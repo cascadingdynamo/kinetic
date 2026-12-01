@@ -176,7 +176,9 @@ The contract (this is what keeps it deterministic and safe):
 - **Fonts:** only fonts bundled in the project/app are used. Rendering waits until fonts and images are loaded, so a frame never draws with a fallback font or a missing image.
 - **Preview** renders frame-by-frame on demand (scrubbing = render that frame). Playback renders at project fps, skips frames if behind, and never changes *what* a frame looks like, only which frames get shown.
 - **Export** renders every frame offline (not real time) → WebCodecs `VideoEncoder` (H.264) → MP4 muxer (e.g. Mediabunny). Audio is mixed with `OfflineAudioContext` → `AudioEncoder` (AAC) → muxed. Output: MP4, H.264 + AAC, 1080×1920, project fps. Export runs off the UI thread (worker or hidden window), shows progress, and can be cancelled.
-- **Risk to verify first (spike):** H.264 encoding support via WebCodecs in Electron on Linux/SteamOS. Fallback if unsupported or unreliable: a bundled FFmpeg binary fed raw frames. The encoder sits behind an interface so the two can be swapped.
+- **Spike results (2026-11-30, Steam Deck, Electron 45):** H.264 at 1080×1920 works via WebCodecs (software OpenH264, ~90 fps). Native AAC is **not** available, so audio uses Mediabunny's official `@mediabunny/aac-encoder` extension (WASM libavcodec AAC, verified working in the render worker). This was the owner's decision. Hardware H.264 through VA-API probes as supported with Chromium flags, but real encodes fail on the Deck today. Details: `docs/superpowers/spikes/2026-11-30-export-webcodecs.md`.
+- The encoder sits behind an interface, so encoders can be added or swapped (hardware encoders, FFmpeg, other formats) without touching the rest of the app.
+- **Hardware-adaptive performance (future milestone, owner request):** a capability probe at startup and before each export ranks the available encoders (VA-API / NVENC / Quick Sync / Media Foundation / VideoToolbox hardware first, software fallback). An encoder counts as usable only after a real test encode succeeds, not just a "supported" answer, because on the Deck the probe said yes but encoding failed. The same probe tunes render parallelism and preview quality. Everything detected and chosen is shown, and can be overridden, in a Performance settings section.
 
 ### 7.4 Edit operations, history and the store
 
@@ -282,7 +284,8 @@ Each milestone ends with something the owner can see and react to.
 3. **Editing:** edit operations + history wired to Timeline and Inspector, keyframes in the UI, autosave, the `apply` CLI command.
 4. **Media + export UI:** assets panel, audio clips + mixing, export dialog with progress/cancel.
 5. **Packaging:** AppImage for Linux with a desktop entry (launch without a terminal, addable to Steam). Windows/macOS builds configured.
-6. **AI integration:** MCP server, generated `AGENTS.md`, `inspect` command, example projects, then the in-app AI panel driving local Claude Code. (The MCP server can move earlier, right after milestone 3, since it's also the best way for an agent to test the app.)
+6. **Hardware-adaptive performance:** capability probe, encoder ranking with verified test encodes, adaptive preview/render settings, Performance settings section.
+7. **AI integration:** MCP server, generated `AGENTS.md`, `inspect` command, example projects, then the in-app AI panel driving local Claude Code. (The MCP server can move earlier, right after milestone 3, since it's also the best way for an agent to test the app.)
 
 ## 10. Open items
 
