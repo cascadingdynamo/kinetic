@@ -170,17 +170,27 @@ describe("closed unexpectedly", () => {
     const box = `${boxes}[0]`;
     const sysBox = `${boxes}[1]`;
     const shape = `JSON.stringify([...document.querySelectorAll('dialog[open] footer button, dialog[open] footer label')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })) + JSON.stringify((() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })())`;
-    await new Promise((r) => setTimeout(r, 600)); // let the dialog finish opening
+    // The dialog has finished opening when nothing animates.
+    await vi.waitFor(async () =>
+      expect(await second.ui("document.getAnimations().length")).toBe(0),
+    );
     const footerBefore = await second.ui(shape);
     await second.ui(`${box}.click()`);
     expect(await second.ui(`${box}.checked`)).toBe(false);
     await second.ui(`${box}.click()`);
     expect(await second.ui(`${box}.checked`)).toBe(true);
     // Unticking system info changes the copied text, and moves nothing.
+    let mark = 0;
     const copied = async () => {
+      // A marker on the clipboard first, so the copy is known to have landed when it is gone.
+      await second.ui(`window.kinetic.clipboard.writeText("copy-pending-${++mark}").then(() => 0)`);
       expect(await clickButton(second, "Copy as text")).toBe(true);
-      await new Promise((r) => setTimeout(r, 300));
-      return await second.clipboardText();
+      let text = "";
+      await vi.waitFor(async () => {
+        text = await second.clipboardText();
+        expect(text.startsWith("copy-pending-")).toBe(false);
+      });
+      return text;
     };
     expect(await copied()).toMatch(/^ {2}OS: .+ \(.+\)$/m);
     await second.ui(`${sysBox}.click()`);

@@ -30,6 +30,10 @@ async function until(a: AppHarness, js: string) {
   }
   throw new Error(`timed out waiting for: ${js}`);
 }
+/** Two animation frames: a render, its layout effects and any queued scroll events have run. */
+const frames = (a: AppHarness) =>
+  a.ui("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
+const LINES = "document.querySelectorAll('[data-output-line]').length";
 const PALETTE = "!!document.querySelector('[data-palette]')";
 const SHORTCUTS = "!!document.querySelector('[data-shortcut-list]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
@@ -126,10 +130,12 @@ describe("commands", () => {
     // At the bottom, the view follows new lines.
     await until(a, `${SCROLL}.scrollHeight - ${SCROLL}.scrollTop - ${SCROLL}.clientHeight < 9`);
     // The reader scrolls up: more lines arrive and the view stays where it is.
-    await a.ui(`${SCROLL}.scrollTop = 0; ${SCROLL}.dispatchEvent(new Event('scroll')); 0`);
-    await sleep(100);
+    await a.ui(`${SCROLL}.scrollTop = 0; 0`);
+    await frames(a);
+    const n = (await a.ui(LINES)) as number;
     await run(5);
-    await sleep(200);
+    await until(a, `${LINES} === ${n + 5}`);
+    await frames(a);
     expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(0);
   });
 
@@ -175,16 +181,18 @@ describe("commands", () => {
     await fails(80);
     const SCROLL = "document.querySelector('.k-output-scroll')";
     await until(a, `${SCROLL}.scrollHeight > ${SCROLL}.clientHeight`);
-    await a.ui(`${SCROLL}.scrollTop = 300; ${SCROLL}.dispatchEvent(new Event('scroll')); 0`);
-    await sleep(100);
+    await a.ui(`${SCROLL}.scrollTop = 300; 0`);
+    await frames(a);
     await run("window.show.timeline");
-    await sleep(200);
+    await until(a, `!${SCROLL}?.isConnected`);
     await run("window.show.output");
     await until(a, `!!${SCROLL} && ${SCROLL}.clientHeight > 0`);
-    await sleep(200);
+    await frames(a);
     expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(300);
+    const n = (await a.ui(LINES)) as number;
     await fails(1);
-    await sleep(200);
+    await until(a, `${LINES} === ${n + 1}`);
+    await frames(a);
     expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(300);
   });
 

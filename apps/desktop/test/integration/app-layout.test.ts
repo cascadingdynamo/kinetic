@@ -70,6 +70,21 @@ const GROUP_OF = (id: string) =>
      : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
+/** Panel `id`'s group rect once the slide is over: no group sliding or waiting to slide, no
+    running animation, and the same rect on two looks in a row. */
+async function settledRect(a: AppHarness, id: string): Promise<Rect> {
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const r = (await a.ui(`(() => {
+      const busy = document.getAnimations().length > 0 ||
+        !!document.querySelector('[data-dock] .k-sliding, [data-dock] [style*="translate("]');
+      return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
+    if (r !== "" && r === last) return JSON.parse(r) as Rect;
+    last = r;
+    await sleep(50);
+  }
+  throw new Error(`the group of ${id} never settled`);
+}
 
 async function openMenuBar(a: AppHarness, title: string) {
   await a.ui(
@@ -313,8 +328,7 @@ describe.each([
     )) as Rect | null;
     expect(below).not.toBeNull();
     await clickMenuItem(a, "New row below");
-    await sleep(400); // the slide
-    expect(off((await a.ui(groupRect("checks"))) as Rect, below as Rect)).toBeLessThanOrEqual(6);
+    expect(off(await settledRect(a, "checks"), below as Rect)).toBeLessThanOrEqual(6);
 
     // a span: Inspector next to Preview, as a full-width row above everything
     await rightClickTab(a, "inspector");
@@ -326,8 +340,7 @@ describe.each([
     )) as Rect | null;
     expect(span).not.toBeNull();
     await clickMenuItem(a, "Full-width row above");
-    await sleep(400);
-    const got = (await a.ui(groupRect("inspector"))) as Rect;
+    const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(6);
     const dockW = (await a.ui(
       "document.querySelector('[data-dock]').getBoundingClientRect().width",
