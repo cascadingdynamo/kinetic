@@ -1,6 +1,8 @@
 name: CI
 on:
+  # Pull requests and main only: branch pushes are backups and the owner's Actions minutes are limited.
   push:
+    branches: [main]
   pull_request:
 jobs:
   check:
