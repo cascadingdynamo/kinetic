@@ -3,7 +3,8 @@ import "./look/index.css";
 import { createRoot } from "react-dom/client";
 import { setOverlay } from "./commands/overlays.js";
 import { installUiDiagnostics } from "./diagnostics.js";
-import { createKineticApi } from "./extension-api/host.js";
+import { activateExtensions, createKineticApi } from "./extension-api/host.js";
+import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
@@ -26,6 +27,9 @@ Object.assign(window, {
 
 // Temporary test handle (extended in a later task, then gated behind test hooks).
 Object.assign(window, { __kineticTest: { registerPanel, api: createKineticApi("test") } });
+
+// Built-in features start before the first render, so their panels exist when the saved layout is restored.
+activateExtensions(BUILT_IN_EXTENSIONS);
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);

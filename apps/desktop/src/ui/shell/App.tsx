@@ -26,7 +26,7 @@ import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
-import { ProblemsStatus, StatusBar } from "./StatusBar.js";
+import { StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
 
 export interface AppProps {
@@ -93,6 +93,7 @@ export function App({ menuBar, children }: AppProps) {
         )}
       </main>
       <StatusBar
+        items={!kit}
         left={
           kit ? (
             <KitStatus />
@@ -104,12 +105,7 @@ export function App({ menuBar, children }: AppProps) {
             </>
           )
         }
-        right={
-          <>
-            {!kit && <ProblemsStatus />}
-            <StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>
-          </>
-        }
+        right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />

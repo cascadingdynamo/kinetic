@@ -1,45 +1,36 @@
 /** The status bar along the bottom of the window: StatusItems, grouped left and right. */
 import { type ReactNode, useSyncExternalStore } from "react";
-import { runCommand } from "../commands/registry.js";
-import { AlertIcon, CheckIcon, CloseIcon } from "../look/icons.js";
-import { StatusItem } from "../look/kit/StatusItem.js";
-import { listProblems, problemCounts, subscribeProblems } from "../problems/registry.js";
-import { useStore } from "../store.js";
+import {
+  getStatusItemsVersion,
+  type StatusItemEntry,
+  statusItems,
+  subscribeStatusItems,
+} from "./status-items.js";
 
 export interface StatusBarProps {
   left?: ReactNode;
   right?: ReactNode;
+  /** Show the items extensions registered (off in the #kit showcase). Default true. */
+  items?: boolean;
 }
 
-export function StatusBar({ left, right }: StatusBarProps) {
+function Registered({ items }: { items: readonly StatusItemEntry[] }) {
+  return items.map((i) => <i.component key={i.id} api={i.api} />);
+}
+
+/** Registered items follow each side's slot, so the app version stays last on the right. */
+export function StatusBar({ left, right, items = true }: StatusBarProps) {
+  useSyncExternalStore(subscribeStatusItems, getStatusItemsVersion);
   return (
     <footer className="k-statusbar">
-      <div className="k-statusbar-left">{left}</div>
-      <div className="k-statusbar-right">{right}</div>
+      <div className="k-statusbar-left">
+        {left}
+        {items && <Registered items={statusItems("left")} />}
+      </div>
+      <div className="k-statusbar-right">
+        {items && <Registered items={statusItems("right")} />}
+        {right}
+      </div>
     </footer>
-  );
-}
-
-/** How many problems the project has (project problems and failed clips); opens the Problems panel. */
-export function ProblemsStatus() {
-  useSyncExternalStore(subscribeProblems, listProblems);
-  const { errors, warnings } = problemCounts();
-  const total = errors + warnings;
-  const open = useStore((s) => s.project !== null);
-  if (!open && total === 0) return null;
-  const tone = total === 0 ? "ok" : errors > 0 ? "bad" : "warn";
-  const text = total === 0 ? "No problems" : total === 1 ? "1 problem" : `${total} problems`;
-  const icon = total === 0 ? <CheckIcon /> : errors > 0 ? <CloseIcon /> : <AlertIcon />;
-  return (
-    <span data-status="problems" data-count={total}>
-      <StatusItem
-        tone={tone}
-        icon={icon}
-        tooltip="Show problems"
-        onClick={() => void runCommand("window.show.problems")}
-      >
-        {text}
-      </StatusItem>
-    </span>
   );
 }

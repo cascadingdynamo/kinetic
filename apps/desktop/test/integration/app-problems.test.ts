@@ -267,4 +267,35 @@ describe("problems", () => {
     await a.ui("(window.__off(), 0)");
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"));
   });
+  it("the count appearing, changing or disappearing does not move the version label", async () => {
+    // The version label is the last item on the right; the count sits to its left.
+    const VERSION = `(() => {
+      const r = document.querySelector('.k-statusbar-right').lastElementChild.getBoundingClientRect();
+      return [r.left, r.right, r.top, r.height];
+    })()`;
+    const COUNT = "document.querySelector('[data-status=problems]')?.dataset.count";
+
+    // No project and no problems: the count is hidden.
+    const bare = await launchApp({ size: [1280, 800] });
+    app = bare;
+    await vi.waitFor(
+      async () =>
+        expect(await bare.ui("!!document.querySelector('.k-statusbar-right')")).toBe(true),
+      { timeout: 15000 },
+    );
+    expect(await bare.ui(COUNT)).toBeUndefined();
+    const hidden = await bare.ui(VERSION);
+    await bare.quit();
+    app = undefined;
+
+    // A project is open: the count shows "No problems", then "1 problem".
+    const { a } = await open("ok");
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    expect(await a.ui(VERSION)).toEqual(hidden);
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerProblemSource({ id: 'test.src', get: () => [{ severity: 'warning', message: 'x' }], subscribe: () => () => {} }), 0)",
+    );
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("1"));
+    expect(await a.ui(VERSION)).toEqual(hidden);
+  });
 });

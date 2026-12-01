@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const FORBIDDEN = /\b(window|document|navigator|globalThis)\b|__kinetic/g;
+// A name right after a quote is text, not a global (the command id "window.show.problems").
+const FORBIDDEN = /(?<!["'`])\b(window|document|navigator|globalThis)\b|__kinetic/g;
 
 function files(dir: string): string[] {
   if (!existsSync(dir)) return [];
@@ -41,7 +42,10 @@ describe("extension code", () => {
     try {
       mkdirSync(join(tmp, "x"));
       writeFileSync(join(tmp, "x/index.ts"), "window.kinetic; globalThis.__kineticTest;\n");
-      writeFileSync(join(tmp, "x/ok.ts"), "const windowSize = 1; // a word, not a global\n");
+      writeFileSync(
+        join(tmp, "x/ok.ts"),
+        'const windowSize = 1; // a word, not a global\nrun("window.show.problems");\n',
+      );
       expect(globalsIn(tmp)).toEqual([
         "x/index.ts: window",
         "x/index.ts: globalThis",
