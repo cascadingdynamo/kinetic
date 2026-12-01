@@ -15,7 +15,7 @@ describe("commandErrorText", () => {
     ).toBe("\u201cOpen project\u201d didn't work: Folder is gone");
   });
 
-  it("a failing command's toast message is one line and at most 200 characters", () => {
+  it("a failing command's message is one line and at most 200 characters", () => {
     const t = commandErrorText("X", new Error(`${"a".repeat(500)}\nstack`));
     expect(t.includes("\n")).toBe(false);
     expect(t.length).toBeLessThanOrEqual(200);

@@ -19,8 +19,12 @@ export interface ProjectPayload {
   reason: "open" | "reload" | "gone";
 }
 
-/** The answer to opening a project: on failure, a message fit to show the user as it is. */
-export type OpenResult = { ok: true } | { ok: false; message: string };
+/**
+ * The answer to opening a project: on failure, a message fit to show the user as it is.
+ * `project` is true when the cause is the user's own project (a missing folder, bad files): it
+ * goes to Output. Without it the failure is an application issue.
+ */
+export type OpenResult = { ok: true } | { ok: false; message: string; project?: true };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
 export interface LastSession {

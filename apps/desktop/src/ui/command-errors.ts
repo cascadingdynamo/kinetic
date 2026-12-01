@@ -24,11 +24,16 @@ export function commandErrorText(title: string, error: unknown): string {
   return text.length <= MAX ? text : `${text.slice(0, MAX - 1)}\u2026`;
 }
 
-/** The full message, plus the stack when the error has one. */
+/** The full message; for an unexpected error also its stack (without the first line, which repeats the message). */
 function detailOf(error: unknown): string {
   const message = ipcMessage(error);
+  if (isProjectError(error)) return message;
   const stack = error instanceof Error ? error.stack : undefined;
-  return stack && !stack.startsWith(message) ? `${message}\n${stack}` : (stack ?? message);
+  const frames = stack
+    ?.split("\n")
+    .filter((l) => /^\s+at /.test(l))
+    .join("\n");
+  return frames ? `${message}\n${frames}` : message;
 }
 
 function internalProblemToast(): void {
@@ -47,28 +52,34 @@ function internalProblemToast(): void {
   ]);
 }
 
+/**
+ * Reports a failed action: always to diagnostics; a project error to Output, anything else to
+ * the internal-problem toast.
+ */
+export function reportFailure(command: Pick<Command, "id" | "title">, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "error",
+      proc: "ui",
+      msg: "command failed",
+      data: { command: command.id, message: firstLine(error) },
+    },
+  });
+  if (isProjectError(error)) {
+    appendOutput({
+      level: "error",
+      source: command.title,
+      text: commandErrorText(command.title, error),
+      detail: detailOf(error),
+    });
+  } else {
+    internalProblemToast();
+  }
+}
+
 /** Routes failing commands: project errors to Output, the rest to a toast; all to diagnostics. */
 export function installCommandErrorReporter(): () => void {
-  return setCommandErrorReporter((command: Command, error: unknown) => {
-    sendDiag({
-      type: "log",
-      payload: {
-        t: new Date().toISOString(),
-        level: "error",
-        proc: "ui",
-        msg: "command failed",
-        data: { command: command.id, message: firstLine(error) },
-      },
-    });
-    if (isProjectError(error)) {
-      appendOutput({
-        level: "error",
-        source: command.title,
-        text: commandErrorText(command.title, error),
-        detail: detailOf(error),
-      });
-    } else {
-      internalProblemToast();
-    }
-  });
+  return setCommandErrorReporter(reportFailure);
 }

@@ -85,7 +85,11 @@ describe("opening a project", () => {
     await until(app, START);
     const empty = temp();
     const r = await app.ui(`window.kinetic.project.open(${JSON.stringify(empty)})`);
-    expect(r).toEqual({ ok: false, message: "No project.json in this folder" });
+    expect(r).toEqual({
+      ok: false,
+      message: "No project.json in this folder",
+      project: true,
+    });
     expect(await app.ui(START)).toBe(true);
   });
 

@@ -23,7 +23,7 @@ import {
   redactReport,
 } from "../diagnostics/index.js";
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
-import { ipcMessage } from "../shared/project-error.js";
+import { ipcMessage, isProjectError } from "../shared/project-error.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -237,7 +237,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     } catch (e) {
       const message = ipcMessage(e);
       if (message === MISSING) await forgetRecent(dir);
-      return { ok: false, message };
+      return isProjectError(e) ? { ok: false, message, project: true } : { ok: false, message };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project" };
     if (!payload.load) {
@@ -247,6 +247,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return {
         ok: false,
         message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
+        project: true,
       };
     }
     if (mine !== latest || wc.isDestroyed()) {

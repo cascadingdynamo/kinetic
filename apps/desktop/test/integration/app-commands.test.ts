@@ -136,15 +136,75 @@ describe("commands", () => {
   it("the status bar's version label does not move when the Output status appears or clears", async () => {
     const a = await openOk();
     await registerFail(a);
+    // Everything beside the Output slot: the version label, the problem count and the slot itself.
     const LABEL =
-      "[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop().getBoundingClientRect().left";
-    const before = (await a.ui(LABEL)) as number;
+      "[[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop(), document.querySelector('[data-status=output]'), document.querySelector('[data-status=problems]')].filter(Boolean).map(e => Math.round(e.getBoundingClientRect().left * 10) / 10)";
+    const before = await a.ui(LABEL);
     await runFromPalette(a, "fail on");
     await until(a, `${STATUS}?.textContent === '1 new error'`);
-    expect(await a.ui(LABEL)).toBe(before);
+    expect(await a.ui(LABEL)).toEqual(before);
     await a.ui(`${STATUS}.querySelector('button').click()`);
     await until(a, `${STATUS}.textContent === ''`);
-    expect(await a.ui(LABEL)).toBe(before);
+    expect(await a.ui(LABEL)).toEqual(before);
+  });
+
+  it("opening Output from its tab or the Window menu clears '1 new error'", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+    await run("window.show.output");
+    await until(a, "!!document.querySelector('[data-panel-body=output]')");
+    await run("window.show.timeline"); // Output is now a hidden tab
+    await until(a, "!document.querySelector('[data-panel-body=output]')?.getClientRects().length");
+    await runFromPalette(a, "fail on");
+    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    await run("window.show.output");
+    await until(a, `${STATUS}.textContent === ''`);
+  });
+
+  it("a hidden Output tab keeps the reader's place when it comes back and a line arrives", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    const run = (id: string) => a.ui(`window.__kineticTest.api.runCommand('${id}').then(() => 0)`);
+    await run("window.show.output");
+    await until(a, "!!document.querySelector('[data-panel-body=output]')");
+    const fails = (n: number) =>
+      a.ui(
+        `(async () => { for (let i = 0; i < ${n}; i++) await window.__kineticTest.api.runCommand('test.fail'); return 0 })()`,
+      );
+    await fails(80);
+    const SCROLL = "document.querySelector('.k-output-scroll')";
+    await until(a, `${SCROLL}.scrollHeight > ${SCROLL}.clientHeight`);
+    await a.ui(`${SCROLL}.scrollTop = 300; ${SCROLL}.dispatchEvent(new Event('scroll')); 0`);
+    await sleep(100);
+    await run("window.show.timeline");
+    await sleep(200);
+    await run("window.show.output");
+    await until(a, `!!${SCROLL} && ${SCROLL}.clientHeight > 0`);
+    await sleep(200);
+    expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(300);
+    await fails(1);
+    await sleep(200);
+    expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(300);
+  });
+
+  it("text in an Output row can be selected without toggling its details", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    await a.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
+    await a.ui("window.__kineticTest.api.runCommand('window.show.output').then(() => 0)");
+    await until(a, "!!document.querySelector('[data-output-line]')");
+    const BTN = "document.querySelector('[data-output-line] button[aria-expanded]')";
+    expect(await a.ui(`${BTN}.getAttribute('aria-expanded')`)).toBe("false");
+    expect(await a.ui(`${BTN}.getBoundingClientRect().width >= 24`)).toBe(true);
+    // Clicking the text does nothing to the details.
+    await a.ui("document.querySelector('.k-output-text').click(); 0");
+    expect(await a.ui(`${BTN}.getAttribute('aria-expanded')`)).toBe("false");
+    await a.ui(`${BTN}.click(); 0`);
+    await until(a, "!!document.querySelector('.k-output-detail')");
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector('.k-output-text')).userSelect`),
+    ).not.toBe("none");
   });
 
   it("Ctrl+K again closes the palette", async () => {
