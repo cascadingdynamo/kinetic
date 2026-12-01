@@ -58,7 +58,7 @@ describe("settings dialog", () => {
       "document.querySelector('[data-settings] input[type=range]')?.value === '150'",
     );
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
-    expect(await app.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1.5);
+    await until(app, "window.kinetic.settings.get().then(s => s.uiScale === 1.5)");
   });
 
   it("choosing the Kate preset fills the editor command", async () => {
@@ -70,8 +70,10 @@ describe("settings dialog", () => {
       app,
       "document.querySelector('[data-settings] input[type=text]:not([inputmode])')?.value === 'kate --line {line} {file}'",
     );
-    expect(await app.ui("window.kinetic.settings.get().then(s => s.editorCommand)")).toBe(
-      "kate --line {line} {file}",
+    // The field updates before the save reaches main, so wait for the stored value too.
+    await until(
+      app,
+      "window.kinetic.settings.get().then(s => s.editorCommand === 'kate --line {line} {file}')",
     );
   });
 
