@@ -31,6 +31,7 @@ function init(
   extra: {
     keepSessions?: number;
     gpuProvider?: () => unknown;
+    newId?: () => string;
     envProvider?: () => import("../../../src/diagnostics/index.js").CrashReport["env"];
   } = {},
 ): Diagnostics {
@@ -229,6 +230,36 @@ describe("hostile data and failing providers", () => {
     expect(() => writeReportSync(crashes, { id: "same-id" } as CrashReport)).toThrow(/EEXIST/);
   });
 
+  it("serializes toJSON objects, Map and Set sensibly", async () => {
+    const d = init();
+    const dir2 = await d.reportCrash({
+      kind: "exception",
+      proc: "cli",
+      message: "t",
+      details: {
+        url: new URL("http://x.test/a"),
+        m: new Map([["k", 1]]),
+        s: new Set([1, 2]),
+        b: Buffer.from("hi"),
+      },
+    });
+    const r = JSON.parse(readFileSync(join(dir2, "report.json"), "utf8"));
+    expect(r.details.url).toBe("http://x.test/a");
+    expect(r.details.m).toEqual({ k: 1 });
+    expect(r.details.s).toEqual([1, 2]);
+    expect(r.details.b.type).toBe("Buffer");
+  });
+
+  it("an id collision regenerates the id and never overwrites", async () => {
+    const ids = ["same", "same", "other"];
+    const d = init({ newId: () => ids.shift() as string });
+    const first = await d.reportCrash({ kind: "exception", proc: "cli", message: "one" });
+    const second = await d.reportCrash({ kind: "exception", proc: "cli", message: "two" });
+    expect(basename(first)).toBe("same");
+    expect(basename(second)).toBe("other");
+    expect((await d.readReport("same")).message).toBe("one");
+  });
+
   it("a hanging sink times out, is named in a warn, and reporting still returns", async () => {
     const d = init();
     d.addSink({ name: "stuck", onCrash: () => new Promise(() => {}) });
@@ -242,6 +273,21 @@ describe("hostile data and failing providers", () => {
 });
 
 describe("redactPaths", () => {
+  it("redacts HOME before any non-name character, but not a longer sibling name", () => {
+    const home = process.env.HOME;
+    process.env.HOME = "/home/deck";
+    try {
+      expect(redactPaths('cwd "/home/deck" x')).toBe('cwd "~" x');
+      expect(redactPaths("/home/deck:/usr/bin")).toBe("~:/usr/bin");
+      expect(redactPaths("in /home/deck, then")).toBe("in ~, then");
+      expect(redactPaths("at f (/home/deck/a.ts:1:2)\n    at g (/home/deck\n    at h")).toBe(
+        "at f (~/a.ts:1:2)\n    at g (~\n    at h",
+      );
+      expect(redactPaths("/home/deck2/x /home/deck-old")).toBe("/home/deck2/x /home/deck-old");
+    } finally {
+      process.env.HOME = home;
+    }
+  });
   it("does not touch a longer sibling name, and handles a trailing slash on HOME", () => {
     const home = process.env.HOME;
     try {

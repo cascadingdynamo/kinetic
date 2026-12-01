@@ -20,6 +20,19 @@ export function sanitize(value: unknown, ancestors: object[] = [], depth = 0): u
         if (value instanceof Date)
           return Number.isNaN(value.getTime()) ? null : value.toISOString();
         const next = [...ancestors, value];
+        if (value instanceof Map) {
+          return sanitize(
+            Object.fromEntries([...value].map(([k, v]) => [String(k), v])),
+            next,
+            depth + 1,
+          );
+        }
+        if (value instanceof Set) return sanitize([...value], next, depth + 1);
+        const toJSON = (value as { toJSON?: unknown }).toJSON;
+        if (typeof toJSON === "function") {
+          const json: unknown = toJSON.call(value);
+          return json === value ? "[Circular]" : sanitize(json, next, depth + 1);
+        }
         if (Array.isArray(value)) return value.map((v) => sanitize(v, next, depth + 1) ?? null);
         const out: Record<string, unknown> = {};
         for (const k of Object.keys(value)) {

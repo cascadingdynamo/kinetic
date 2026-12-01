@@ -64,6 +64,8 @@ export interface InitOptions {
   /** Test seams: override how the GPU info and the whole env section are collected. */
   gpuProvider?: () => unknown;
   envProvider?: () => CrashEnv;
+  /** Test seam: report id generator. */
+  newId?: () => string;
 }
 
 export function initDiagnostics(o: InitOptions): Diagnostics {
@@ -86,7 +88,8 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
     listReports: () => listReportsIn(crashesDir),
     readReport: (id) => readReportIn(crashesDir, id),
     async reportCrash(c) {
-      let id = newReportId();
+      const makeId = o.newId ?? newReportId;
+      let id = makeId();
       // Core fields are always written. Every optional section is built defensively.
       const attempt = <T>(fn: () => T, fallback: T): T => {
         try {
@@ -132,7 +135,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         dir = writeReportSync(crashesDir, report);
       } catch (err) {
         // EEXIST: id collision, regenerate once and never overwrite. Anything else: retry slimmed down.
-        id = newReportId();
+        id = makeId();
         report = { ...report, id };
         if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
           report = { ...report, recentOperations: [], logTail: [] };
