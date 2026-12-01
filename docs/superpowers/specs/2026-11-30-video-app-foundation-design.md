@@ -290,6 +290,8 @@ The foundation is judged on not breaking. Tests are part of every milestone:
 
 Each milestone ends with something the owner can see and react to.
 
+**Status (2026-12-01):** milestones 0 and 1 shipped as **Kinetic v0.1.0**. As built, the CLI lives in `apps/desktop` (validation needs the render worker), not in `packages/project` as §7.5 first said.
+
 0. **Spikes (throwaway):** WebCodecs H.264 + AAC export inside Electron on the Steam Deck; font loading determinism; a docking-library bug hunt (reproduce what the owner hit).
 1. **Engine + project format, no UI:** schema, validation, built-in components, the component contract, resolve/render, the CLI with `validate`, `render-frame` and `export`. Result: an agent can make a real MP4 from a project folder.
 2. **App shell:** Electron window, panel system + layout persistence, Preview with playback, open project, file watching + hot reload, Problems panel.
@@ -301,9 +303,36 @@ Each milestone ends with something the owner can see and react to.
 
 ## 10. Open items
 
-- **App name:** placeholder "video-app."
+- **App name:** decided: **Kinetic** (2026-11-30). File names under `docs/superpowers/` keep the old placeholder as history.
 - **Sharing the app with others:** the AI panel depends on a local, logged-in Claude Code. Fine for personal use; an API-key backend would be needed before distributing widely.
 
 ## 11. Left to the builder
 
 Exact schema/validation library, store library, MP4 muxer library, test fixture contents, file layout within packages, styling approach, exact easing list and helper APIs, and the precise CLI output format. All must respect the contracts and rules above.
+
+## 12. Agreed directions (not yet scheduled)
+
+The owner agreed to these during milestone 1. Each needs its own design pass before planning.
+
+- **One capability, two interfaces.** Every ability exists once, as an edit operation or tool, and both the AI and the UI use it. Neither side gets a feature the other can't reach.
+- **Provider pattern for local vs. cloud.** Each swappable ability (transcription, image cut-out, AI agent, encoders, image-to-video) has one provider interface. Every provider must pass a shared contract-test suite. The app's own tests run against a fake provider. Cloud responses are recorded once and replayed in CI. Live tests run only when a key or model is present, and are skipped visibly otherwise. Settings offer Local / Cloud / Off for each ability, driven by the capability probe.
+- **Templates and presets** (a gallery and "Save as template"), plus a **per-project style guide** (a Brand panel) that the AI must follow.
+- **Helping AI edit with taste:**
+  - Start from templates rather than a blank canvas.
+  - Give the AI eyes: contact sheets and low-res clip previews.
+  - **Edit linting** as Problems: reading time vs. text on screen, safe areas, extreme shot lengths, a hook in the first second, beat alignment, text contrast.
+  - **Taste memory:** the owner's feedback is saved into the style guide.
+  - **Variants:** the AI makes 2–3 versions and the owner picks one.
+- **Candidate AI tools (M7):** `describe_frame`, `render_contact_sheet`, `render_clip`, `preview_operations` (dry run), safe-area check, text measuring, and asset waveform / beat markers.
+- **Origin use case: interesting video from still images, cheap path first.**
+  - Parallax from layered images (works today with `Image` and transform keyframes; needs a preset).
+  - "Text behind subject".
+  - Collages and masked reveals.
+  - A **background-removal provider** (a small local model via WASM/WebGPU, or cloud) as the first AI provider.
+  - Depth and 2.5D effects later (GPU shaders).
+  - AI image-to-video as a cloud provider once footage clips exist.
+  - Suggested first templates: Parallax, Text behind subject, Photo collage.
+- **Captions:**
+  - Word-by-word captions driven by transcript data in `project.json`.
+  - A "transcriber" provider. This Deck has no C compilers, so local Whisper must run inside Electron (transformers.js or whisper.cpp built for WebAssembly).
+  - Spike to time a 60 s transcription before planning. This depends on audio (M4).

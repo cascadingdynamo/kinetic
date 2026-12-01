@@ -2,6 +2,8 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-v0.1.0.md`.
+
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
 - Commit messages: `type(scope): summary`.
