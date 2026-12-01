@@ -35,7 +35,7 @@ The clip then stays disabled, across renders and exports, until the component co
 - Every other phase (loading the project, encoding a PNG or video frame, finishing the file) fails the job if it makes no progress for 30 seconds: `rendering made no progress for 30000 ms while <phase>`.
 - The host page sends a heartbeat every second from its own main thread. If main hears nothing for 5 seconds, it fails the pending jobs (`render host stopped responding ...`), kills the page's process, writes one `renderer-gone` crash report with `details.reason: "unresponsive"`, and opens a fresh window. It does not wait for Electron to notice the process is gone.
 - Silence is measured on a monotonic clock. When the main process itself was not running (the device slept, the process was stalled), or the system reports a resume, the count starts afresh instead of blaming the page.
-- A fresh window that never becomes ready is retried after 1, 2 and 4 seconds. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...`.
+- A fresh window that never becomes ready (it freezes or its process dies before saying ready) is retried after 1, 2 and 4 seconds, one window at a time. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...`.
 
 ## Containment of component code
 Component code is written by people and AI alike, so the render host is the runtime boundary:

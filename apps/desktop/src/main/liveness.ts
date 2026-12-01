@@ -4,8 +4,10 @@
  * - `HeartbeatMonitor` judges silence on a monotonic clock. If the checker itself ran late (the
  *   whole process was suspended or stalled, e.g. the device slept), it starts counting afresh
  *   instead of blaming the page.
- * - `RestartPolicy` limits restarts of a page that never became ready: exponential backoff, then
- *   give up so jobs fail with a clear error instead of a kill/reopen loop.
+ * - `RestartPolicy` limits restarts of a page that never became ready (frozen and killed, or
+ *   crashed): exponential backoff, then give up so jobs fail with a clear error instead of a loop.
+ * - `ReopenTimer` holds the one delayed reopen; a newer one or a direct open replaces it, so a
+ *   backoff never opens a second window.
  */
 
 export interface HeartbeatOptions {
@@ -70,8 +72,8 @@ export class RestartPolicy {
     this.failedStarts = 0;
   }
 
-  /** The page was killed for being unresponsive. `wasReady`: it had become ready before. */
-  killed(wasReady: boolean): RestartDecision {
+  /** The page was lost: killed for being unresponsive, or its process died. `wasReady`: it had become ready before. */
+  lost(wasReady: boolean): RestartDecision {
     if (wasReady) {
       this.failedStarts = 0;
       return { action: "reopen", delayMs: 0 };
@@ -79,5 +81,28 @@ export class RestartPolicy {
     this.failedStarts++;
     if (this.failedStarts > this.maxFailedStarts) return { action: "give-up" };
     return { action: "reopen", delayMs: this.baseDelayMs * 2 ** (this.failedStarts - 1) };
+  }
+}
+
+/** At most one pending delayed reopen. */
+export class ReopenTimer {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  get pending(): boolean {
+    return this.timer !== undefined;
+  }
+
+  /** Calls `open` after `delayMs`, replacing any reopen still pending. */
+  schedule(delayMs: number, open: () => void): void {
+    this.cancel();
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      open();
+    }, delayMs);
+  }
+
+  cancel(): void {
+    clearTimeout(this.timer);
+    this.timer = undefined;
   }
 }

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { HeartbeatMonitor, RestartPolicy } from "../../src/main/liveness.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "../../src/main/liveness.js";
 
 function clock() {
   let t = 1000;
@@ -61,18 +61,68 @@ describe("HeartbeatMonitor", () => {
 describe("RestartPolicy", () => {
   it("backs off for a page that never becomes ready, then gives up", () => {
     const p = new RestartPolicy(3, 1000);
-    expect(p.killed(false)).toEqual({ action: "reopen", delayMs: 1000 });
-    expect(p.killed(false)).toEqual({ action: "reopen", delayMs: 2000 });
-    expect(p.killed(false)).toEqual({ action: "reopen", delayMs: 4000 });
-    expect(p.killed(false)).toEqual({ action: "give-up" });
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 1000 });
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 2000 });
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 4000 });
+    expect(p.lost(false)).toEqual({ action: "give-up" });
   });
 
   it("reopens at once after a page that was ready freezes, and ready() resets the count", () => {
     const p = new RestartPolicy(3, 1000);
-    p.killed(false);
-    p.killed(false);
+    p.lost(false);
+    p.lost(false);
     p.ready();
-    expect(p.killed(true)).toEqual({ action: "reopen", delayMs: 0 });
-    expect(p.killed(false)).toEqual({ action: "reopen", delayMs: 1000 });
+    expect(p.lost(true)).toEqual({ action: "reopen", delayMs: 0 });
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 1000 });
+  });
+
+  it("treats a crash before ready like a freeze before ready (backoff, then give up)", () => {
+    // render-process-gone and a missing heartbeat both report the page as lost
+    const p = new RestartPolicy(2, 500);
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 500 });
+    expect(p.lost(false)).toEqual({ action: "reopen", delayMs: 1000 });
+    expect(p.lost(false)).toEqual({ action: "give-up" });
+  });
+});
+
+describe("ReopenTimer", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("opens once after the delay", () => {
+    vi.useFakeTimers();
+    const t = new ReopenTimer();
+    const open = vi.fn();
+    t.schedule(1000, open);
+    expect(t.pending).toBe(true);
+    vi.advanceTimersByTime(999);
+    expect(open).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(t.pending).toBe(false);
+  });
+
+  it("a newer schedule replaces the pending one: never two windows", () => {
+    vi.useFakeTimers();
+    const t = new ReopenTimer();
+    const first = vi.fn();
+    const second = vi.fn();
+    t.schedule(1000, first);
+    t.schedule(2000, second);
+    vi.advanceTimersByTime(5000);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancel() (a window opened some other way, or close) stops the pending open", () => {
+    vi.useFakeTimers();
+    const t = new ReopenTimer();
+    const open = vi.fn();
+    t.schedule(1000, open);
+    t.cancel();
+    vi.advanceTimersByTime(5000);
+    expect(open).not.toHaveBeenCalled();
+    expect(t.pending).toBe(false);
   });
 });

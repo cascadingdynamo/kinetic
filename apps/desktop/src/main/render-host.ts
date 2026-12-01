@@ -14,8 +14,8 @@
  * arrives for `heartbeatTimeoutMs`, pending jobs fail, the renderer is killed and a fresh window
  * is loaded, without waiting for Electron's render-process-gone (which can take over a minute
  * on SteamOS while the system collects a core dump). Silence is measured on a monotonic clock and
- * ignored across a suspend (see liveness.ts). A window that never becomes ready is retried with
- * backoff, then the host is marked broken and jobs fail with "render host failed to start".
+ * ignored across a suspend (see liveness.ts). A window that never becomes ready (frozen, or its
+ * process died) is retried with backoff, then the host is marked broken and jobs fail with "render host failed to start".
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -31,7 +31,7 @@ import type { ComponentInfo } from "../worker/describe-components.js";
 import type { HostJob, HostReply, JobLimits, LoadAsset, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
-import { HeartbeatMonitor, RestartPolicy } from "./liveness.js";
+import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import type { LoadedProject } from "./project-folder.js";
 import { RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 
@@ -116,8 +116,8 @@ export class RenderHost {
   private readonly onResume = () => this.heartbeat.reset();
   /** The current window has said "ready". */
   private windowReady = false;
-  /** A delayed reopen (backoff) is scheduled. */
-  private reopening: ReturnType<typeof setTimeout> | undefined;
+  /** The delayed reopen (backoff), if one is scheduled. */
+  private readonly reopening = new ReopenTimer();
   /** Set when the host gave up restarting its page; every job fails with it. */
   private broken: Error | undefined;
   private readonly pending = new Map<number, Pending>();
@@ -175,6 +175,8 @@ export class RenderHost {
 
   /** Creates and loads a fresh host window; events of any older window are ignored. */
   private openWindow(): void {
+    // Whatever opens a window now, a backoff reopen still pending must not open a second one.
+    this.reopening.cancel();
     const win = new BrowserWindow({
       show: false,
       width: 320,
@@ -211,8 +213,15 @@ export class RenderHost {
       if (!current()) return;
       // The crash report itself comes from the diagnostics capture (app "render-process-gone").
       this.diag.log("error", "render host process gone", { reason: details.reason });
+      // A page that dies before it is ready counts as a failed start: backoff, then give up.
+      const decision = this.restarts.lost(this.windowReady);
+      if (decision.action === "give-up") {
+        this.markBroken("crashed before becoming ready, repeatedly");
+        return;
+      }
       this.replaceWindow(
         new Error(`render host process gone (${details.reason}); the job was not completed`),
+        decision.delayMs,
       );
     });
 
@@ -250,15 +259,15 @@ export class RenderHost {
         this.markReady = res;
       });
       releaseOld();
-      this.reopening = setTimeout(() => {
-        this.reopening = undefined;
+      this.reopening.schedule(delayMs, () => {
         if (!this.closed && !this.broken) this.openWindow();
-      }, delayMs);
+      });
     }
     if (!old.isDestroyed()) old.destroy();
   }
 
   private markBroken(attempts: string): void {
+    this.reopening.cancel();
     this.broken = new Error(`render host failed to start: its page ${attempts}`);
     this.diag.log("error", "render host gave up restarting its page", {});
     this.failPending(this.broken);
@@ -269,7 +278,7 @@ export class RenderHost {
   }
 
   private checkHeartbeat(): void {
-    if (this.closed || this.broken || this.reopening) return;
+    if (this.closed || this.broken || this.reopening.pending) return;
     const silence = this.heartbeat.tick();
     if (silence === undefined) return;
     const silentMs = Math.round(silence);
@@ -292,7 +301,7 @@ export class RenderHost {
         // already gone
       }
     }
-    const decision = this.restarts.killed(wasReady);
+    const decision = this.restarts.lost(wasReady);
     if (decision.action === "give-up") {
       this.markBroken("never became ready after repeated restarts");
       return;
@@ -523,7 +532,7 @@ export class RenderHost {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.liveness);
-    clearTimeout(this.reopening);
+    this.reopening.cancel();
     powerMonitor.off("resume", this.onResume);
     this.markReady();
     const err = new Error("render host is closed");
