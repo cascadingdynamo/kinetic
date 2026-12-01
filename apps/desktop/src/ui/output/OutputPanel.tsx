@@ -17,6 +17,8 @@ import {
 import { AlertIcon, CloseIcon, CollapseIcon, ExpandIcon, InfoIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { usePanelVisibility } from "../panels/visibility.js";
+import { useStore } from "../store.js";
 import {
   clearOutput,
   formatOutput,
@@ -81,56 +83,53 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
   );
 }
 
+const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM;
+
 export function OutputPanel() {
   const list = useSyncExternalStore(subscribeOutput, listOutput);
   const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set());
   const [note, setNote] = useState("");
   const root = useRef<HTMLDivElement>(null);
-  const scroller = useRef<HTMLDivElement>(null);
+  const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
-  const top = useRef(0);
-  const shown = useRef(false);
+  const visibility = usePanelVisibility();
+  const visible = useSyncExternalStore(visibility.subscribe, visibility.visible);
+  // Behind the start screen the dock is inert: nobody can see Output there.
+  const usable = useStore((s) => s.project !== null);
 
+  // Only a scroller on the page has a real place: a late scroll event on a hidden (detached)
+  // tab reads 0 everywhere and would look like "at the end".
   const onScroll = useCallback(() => {
     const el = scroller.current;
-    if (!el) return;
-    top.current = el.scrollTop;
-    follow.current = el.scrollHeight - el.scrollTop - el.clientHeight <= AT_BOTTOM;
+    if (!el?.isConnected || el.clientHeight === 0) return;
+    follow.current = atEnd(el);
   }, []);
 
-  // New lines: stay at the bottom only if the reader already was.
+  // New lines: stay at the end only if the reader already was.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the log changes
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && follow.current) el.scrollTop = el.scrollHeight;
+    if (el && follow.current && el.isConnected) el.scrollTop = el.scrollHeight;
   }, [list]);
 
-  // The dock keeps a hidden tab mounted but detaches it, and a detached scroller forgets its
-  // position. When the panel is drawn again: put the view back (or at the end, if it was
-  // following), and count the errors as seen.
-  useLayoutEffect(() => {
-    const el = root.current;
-    if (!el) return;
-    const sync = () => {
-      const visible = el.getClientRects().length > 0;
-      if (visible && !shown.current) {
-        const sc = scroller.current;
-        if (sc) sc.scrollTop = follow.current ? sc.scrollHeight : top.current;
-        markOutputSeen();
-      }
-      shown.current = visible;
-    };
-    sync();
-    const ro = new ResizeObserver(sync);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
+  // The panel host has put the view back where it was (or at the new end, if it was following:
+  // data-keep-scroll="end"); read the place again from there.
+  useEffect(
+    () =>
+      visibility.subscribe(() => {
+        const el = scroller.current;
+        if (visibility.visible() && el?.isConnected && el.clientHeight > 0) {
+          follow.current = atEnd(el);
+        }
+      }),
+    [visibility],
+  );
 
-  // New errors while the panel is drawn count as seen too.
+  // Errors count as seen while Output is shown where the user can see it.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the log changes
   useEffect(() => {
-    if ((root.current?.getClientRects().length ?? 0) > 0) markOutputSeen();
-  }, [list]);
+    if (visible && usable && !root.current?.closest("[inert]")) markOutputSeen();
+  }, [list, visible, usable]);
 
   useEffect(() => {
     if (note === "") return;
@@ -183,6 +182,7 @@ export function OutputPanel() {
           className="k-output-scroll"
           ref={scroller}
           onScroll={onScroll}
+          data-keep-scroll="end"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must be reachable by keyboard
           tabIndex={0}
           aria-label="Output log"

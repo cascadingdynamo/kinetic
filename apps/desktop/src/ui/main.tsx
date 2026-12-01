@@ -5,7 +5,7 @@ import { setOverlay } from "./commands/overlays.js";
 import { installUiDiagnostics } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
-import { registerPanel } from "./panels/registry.js";
+import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -23,7 +23,13 @@ exposeForTests("__kineticPreview", {
   store: useStore,
   goTo: () => setOverlay("goto"),
 });
-exposeForTests("__kineticTest", { registerPanel, api: createKineticApi("test") });
+exposeForTests("__kineticTest", {
+  registerPanel,
+  /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
+  panels: () =>
+    getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
+  api: createKineticApi("test"),
+});
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);

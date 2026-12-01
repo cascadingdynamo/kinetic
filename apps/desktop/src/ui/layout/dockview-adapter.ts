@@ -13,6 +13,8 @@ import {
   type ITabRenderer,
   type TabPartInitParameters,
 } from "dockview-core";
+import type { PanelVisibility } from "../panels/visibility.js";
+import { keepScroll } from "./keep-scroll.js";
 import { removePanel, type SerializedLayout } from "./tree.js";
 
 /** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var. */
@@ -131,7 +133,7 @@ const R = (el: Element) => el.getBoundingClientRect();
 
 export interface DockOptions {
   /** Renders panel `panelId` into `el`; returns the cleanup. */
-  render(panelId: string, el: HTMLElement): () => void;
+  render(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void;
   tabs: TabHooks;
 }
 
@@ -153,13 +155,43 @@ export class Dock {
       createComponent: ({ name }) => {
         const element = document.createElement("div");
         element.className = "k-panel-host";
+        // A hidden tab's content is detached (Dockview calls element.remove()), which loses
+        // every scroll position inside it: the keeper takes them just before and puts them back
+        // in onShow, right after the content is attached again.
+        const keeper = keepScroll(element);
+        element.remove = () => {
+          keeper.beforeDetach();
+          Element.prototype.remove.call(element);
+        };
+        const listeners = new Set<() => void>();
+        let visible = false;
         let cleanup: (() => void) | null = null;
+        const offs: { dispose(): void }[] = [];
         return {
           element,
-          init: () => {
-            cleanup = opts.render(name, element);
+          init: (p) => {
+            visible = p.api.isVisible;
+            offs.push(
+              p.api.onDidVisibilityChange((e) => {
+                if (e.isVisible === visible) return;
+                visible = e.isVisible;
+                for (const l of listeners) l();
+              }),
+            );
+            cleanup = opts.render(name, element, {
+              visible: () => visible,
+              subscribe: (l) => {
+                listeners.add(l);
+                return () => listeners.delete(l);
+              },
+            });
           },
+          onShow: () => keeper.restore(),
           dispose: () => {
+            for (const o of offs) o.dispose();
+            offs.length = 0;
+            listeners.clear();
+            keeper.dispose();
             cleanup?.();
             cleanup = null;
           },

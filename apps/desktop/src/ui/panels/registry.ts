@@ -15,6 +15,11 @@ export interface PanelDef<P extends object = object> {
   props?: P;
   /** Where "Show <panel>" puts it when it is closed. */
   defaultPlacement: Placement;
+  /**
+   * Set only when the tab-switch scroll test (test/integration/app-panel-scroll.test.ts) cannot
+   * cover this panel: the reason, which the test lists.
+   */
+  scrollCheckOptOut?: string;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds panels of any props type

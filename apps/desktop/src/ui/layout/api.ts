@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
+import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import {
   createDragMachine,
@@ -94,15 +95,19 @@ function presetJson(name: string): SerializedLayout | null {
   return validateLayout(layoutJson, known()) ? layoutJson : null;
 }
 
-function renderPanel(panelId: string, el: HTMLElement): () => void {
+function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
   const root = createRoot(el);
   root.render(
     createElement(
-      PanelErrorBoundary,
-      { panelId, title: def.title },
-      createElement(def.component, def.props ?? {}),
+      PanelVisibilityContext.Provider,
+      { value: visibility },
+      createElement(
+        PanelErrorBoundary,
+        { panelId, title: def.title },
+        createElement(def.component, def.props ?? {}),
+      ),
     ),
   );
   return () => queueMicrotask(() => root.unmount());
