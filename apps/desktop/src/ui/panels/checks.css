@@ -7,7 +7,7 @@
 .k-checks-summary {
   margin: 0;
   padding: var(--k-space-2) var(--k-space-3);
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
   color: var(--k-dim);
   font-size: var(--k-text-sm);
 }
@@ -30,7 +30,7 @@
   font-weight: var(--k-weight-strong);
 }
 .k-check {
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-check-row {
   display: flex;

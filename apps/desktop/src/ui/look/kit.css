@@ -54,7 +54,7 @@ textarea {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--k-line);
-  border: 2px solid transparent;
+  border: var(--k-line-w-strong) solid transparent;
   border-radius: var(--k-radius-full);
   background-clip: padding-box;
 }
@@ -89,7 +89,7 @@ textarea {
   gap: var(--k-space-2);
   height: var(--k-control-h);
   padding: 0 var(--k-space-3);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
   background: var(--k-panel-2);
   color: var(--k-text);
@@ -206,7 +206,7 @@ textarea {
 }
 .k-tip {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--k-z-tip);
   max-width: var(--k-tip-max-w);
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
@@ -239,7 +239,7 @@ textarea {
 
 .k-menu {
   position: fixed;
-  z-index: 900;
+  z-index: var(--k-z-menu);
   min-width: var(--k-menu-min-w);
   padding: var(--k-space-1);
   border-radius: var(--k-radius);
@@ -283,7 +283,7 @@ textarea {
 }
 .k-menu-sep {
   border: 0;
-  height: 1px;
+  height: var(--k-line-w);
   margin: var(--k-space-1) var(--k-space-2);
   background: var(--k-line);
 }
@@ -317,7 +317,7 @@ textarea {
   align-items: center;
   gap: var(--k-space-2);
   padding: var(--k-space-3) var(--k-space-3) var(--k-space-3) var(--k-space-4);
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-dialog-title {
   flex: 1;
@@ -337,7 +337,7 @@ textarea {
   justify-content: flex-end;
   gap: var(--k-space-2);
   padding: var(--k-space-3) var(--k-space-4);
-  border-top: 1px solid var(--k-line);
+  border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
 
@@ -365,7 +365,7 @@ textarea {
   height: var(--k-control-h);
   width: 100%;
   padding: 0 var(--k-space-2);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
   background: var(--k-bg);
   color: var(--k-text);
@@ -382,7 +382,7 @@ textarea {
 .k-input:focus {
   outline: none;
   border-color: var(--k-accent);
-  box-shadow: 0 0 0 1px var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
 }
 .k-input[aria-invalid="true"] {
   border-color: var(--k-bad);
@@ -467,7 +467,7 @@ textarea {
   left: var(--k-toggle-inset);
   width: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
   height: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
-  border-radius: 50%;
+  border-radius: var(--k-radius-full);
   background: var(--k-dim);
   transition:
     transform var(--k-dur-fast) var(--k-ease),
@@ -547,7 +547,7 @@ textarea {
   width: var(--k-empty-icon);
   height: var(--k-empty-icon);
   margin-bottom: var(--k-space-1);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
@@ -646,8 +646,8 @@ button.k-status-item:hover {
 }
 .k-visually-hidden {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: var(--k-sr-size);
+  height: var(--k-sr-size);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
@@ -665,7 +665,7 @@ button.k-status-item:hover {
   align-items: center;
   gap: var(--k-space-1);
   padding: 0 var(--k-space-2);
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
 .k-mark {
@@ -697,7 +697,7 @@ button.k-status-item:hover {
   display: flex;
   align-items: stretch;
   padding: 0 var(--k-space-1);
-  border-top: 1px solid var(--k-line);
+  border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
 .k-statusbar-left,
@@ -713,7 +713,7 @@ button.k-status-item:hover {
   position: fixed;
   right: var(--k-space-4);
   bottom: calc(var(--k-status-h) + var(--k-space-4));
-  z-index: 800;
+  z-index: var(--k-z-toast);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -733,9 +733,9 @@ button.k-status-item:hover {
 
 .k-kit {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 1.2fr);
-  grid-template-rows: auto minmax(200px, 1fr);
-  gap: 1px;
+  grid-template-columns: minmax(0, 3fr) minmax(var(--k-kit-side-min), 1.2fr);
+  grid-template-rows: auto minmax(var(--k-kit-row-min), 1fr);
+  gap: var(--k-line-w);
   height: 100%;
   overflow: auto;
   background: var(--k-line);
@@ -766,14 +766,14 @@ button.k-status-item:hover {
   gap: var(--k-space-2);
 }
 .k-kit-gap {
-  width: 1px;
+  width: var(--k-line-w);
   height: var(--k-control-h-sm);
   margin: 0 var(--k-space-2);
   background: var(--k-line);
 }
 .k-kit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
   gap: var(--k-space-4);
 }
 .k-kit-col {
@@ -888,7 +888,7 @@ button.k-status-item:hover {
   inset: 0;
   display: grid;
   place-items: center;
-  z-index: 1;
+  z-index: var(--k-z-raise);
   overflow: auto;
   padding: var(--k-space-6);
   background: var(--k-bg);
@@ -908,7 +908,7 @@ button.k-status-item:hover {
   width: var(--k-empty-icon);
   height: var(--k-empty-icon);
   margin-bottom: var(--k-space-1);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
@@ -1029,7 +1029,7 @@ button.k-status-item:hover {
 .k-drop {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--k-z-drop);
   display: grid;
   place-items: center;
   padding: var(--k-space-4);
@@ -1044,7 +1044,7 @@ button.k-status-item:hover {
   width: 100%;
   height: 100%;
   justify-content: center;
-  border: 2px dashed var(--k-accent);
+  border: var(--k-line-w-strong) dashed var(--k-accent);
   border-radius: var(--k-radius-lg);
   background: var(--k-accent-fill);
   text-align: center;
@@ -1107,9 +1107,9 @@ button.k-status-item:hover {
 .k-report-pre {
   margin: 0;
   padding: var(--k-space-2) var(--k-space-3);
-  max-height: 200px;
+  max-height: var(--k-report-pre-max-h);
   overflow: auto;
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
   background: var(--k-panel);
   font-family: var(--k-font-mono);

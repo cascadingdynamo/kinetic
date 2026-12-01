@@ -10,7 +10,7 @@
   align-items: center;
   gap: var(--k-space-1);
   padding: var(--k-space-1) var(--k-space-2);
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 /* A fixed slot, so "Copied" appearing moves nothing. */
 .k-output-note {
@@ -32,7 +32,7 @@
   list-style: none;
 }
 .k-output-line {
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
   font-size: var(--k-text-sm);
 }
 .k-output-row {
@@ -100,8 +100,8 @@
 /* The word is for screen readers: the icon shape and colour carry it for the eye. */
 .k-output-level-word {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: var(--k-sr-size);
+  height: var(--k-sr-size);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;

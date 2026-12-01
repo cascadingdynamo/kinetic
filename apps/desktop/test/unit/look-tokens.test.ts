@@ -3,13 +3,12 @@
  * No colour literal (hex, rgb/hsl/oklch functions, named colours) anywhere else under src/ui,
  * and in tokens.css only the base block holds literals; everything else is derived.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { finding, stripComments, UI_DIR, uiFiles } from "./look-scan.js";
 
-const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "ui");
-const tokensFile = join(uiDir, "look", "tokens.css");
+const tokensFile = join(UI_DIR, "look", "tokens.css");
 
 const NAMED = [
   "white",
@@ -37,17 +36,9 @@ const LITERAL = new RegExp(
   "i",
 );
 
-function files(dir: string): string[] {
-  return readdirSync(dir).flatMap((n) => {
-    const p = join(dir, n);
-    return statSync(p).isDirectory() ? files(p) : /\.(css|tsx?|html)$/.test(n) ? [p] : [];
-  });
-}
-
 /** Lines with a colour literal; comments are skipped, color-mix's `in oklab` is not a literal. */
-function literals(text: string): string[] {
-  const noComments = text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  return noComments
+function literals(text: string, kind: "css" | "ts" = "ts"): string[] {
+  return stripComments(text, kind)
     .split("\n")
     .map((l) => l.replace(/in oklab/g, ""))
     .filter((l) => LITERAL.test(l))
@@ -56,9 +47,13 @@ function literals(text: string): string[] {
 
 describe("look tokens", () => {
   it("no colour literal outside tokens.css under src/ui", () => {
-    const found = files(uiDir)
+    const found = uiFiles(/\.(css|tsx?|html)$/)
       .filter((f) => f !== tokensFile)
-      .flatMap((f) => literals(readFileSync(f, "utf8")).map((l) => `${relative(uiDir, f)}: ${l}`));
+      .flatMap((f) =>
+        literals(readFileSync(f, "utf8"), /\.tsx?$/.test(f) ? "ts" : "css").map((l) =>
+          finding(f, l),
+        ),
+      );
     expect(found).toEqual([]);
   });
 

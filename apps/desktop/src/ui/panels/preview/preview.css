@@ -8,7 +8,8 @@
 .k-preview--full {
   position: fixed;
   inset: 0;
-  z-index: 750; /* over the whole shell; menus, tooltips and toasts stay above */
+  /* over the whole shell; menus, tooltips and toasts stay above */
+  z-index: var(--k-z-preview-full);
 }
 .k-preview-away {
   background: var(--k-bg);
@@ -39,7 +40,7 @@
 }
 .k-preview-stage {
   position: relative;
-  outline: 1px solid var(--k-line);
+  outline: var(--k-line-w) solid var(--k-line);
 }
 .k-preview-canvas {
   display: block;
@@ -98,7 +99,7 @@
 .k-transport {
   flex: none;
   container-type: inline-size;
-  border-top: 1px solid var(--k-line);
+  border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
 .k-scrub {
@@ -135,7 +136,7 @@
   margin-left: calc(var(--k-playhead) / -2);
   border-radius: var(--k-radius-full);
   background: var(--k-accent);
-  box-shadow: 0 0 0 var(--k-playhead-line) var(--k-panel);
+  box-shadow: var(--k-shadow-playhead);
   transition: transform var(--k-dur-fast) var(--k-ease);
 }
 .k-scrub:hover .k-scrub-head,

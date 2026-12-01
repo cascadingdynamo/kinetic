@@ -15,7 +15,7 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 | Commands | `apps/desktop/src/ui/commands/registry.ts` | every action is a named command |
 | Layout | `apps/desktop/src/ui/layout/` | the only code that talks to the docking library |
 | Store | `apps/desktop/src/ui/store.ts` | the one state panels read |
-| Look | `apps/desktop/src/ui/look/` | colour tokens and the small component kit |
+| Look | `apps/desktop/src/ui/look/` | tokens and the small component kit; see [look](look.md) |
 
 ## Panels
 A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Live Checks, Output, and placeholders for Inspector and Timeline.
