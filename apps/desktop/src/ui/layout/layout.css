@@ -1,0 +1,159 @@
+/*
+ * The dock's look. Dockview's own stylesheet (structure only, its themes stripped at build time)
+ * is imported by look/index.css; here every --dv-* variable it reads is set from our tokens, so
+ * a retheme of tokens.css reaches the dock with no edit here.
+ */
+.k-dockview {
+  color-scheme: dark;
+  --dv-background-color: var(--k-bg);
+  --dv-group-view-background-color: var(--k-panel);
+  --dv-tabs-and-actions-container-background-color: var(--k-bg);
+  --dv-tabs-and-actions-container-height: var(--k-tab-h);
+  --dv-tabs-and-actions-container-font-size: var(--k-text-md);
+  --dv-tabs-container-scrollbar-color: var(--k-line-strong);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--k-panel);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--k-panel);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-activegroup-visiblepanel-tab-color: var(--k-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--k-dim);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--k-dim);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--k-faint);
+  --dv-tab-divider-color: var(--k-line);
+  --dv-separator-border: var(--k-line);
+  --dv-paneview-header-border-color: var(--k-line);
+  --dv-paneview-active-outline-color: var(--k-accent);
+  --dv-icon-hover-background-color: var(--k-hover);
+  --dv-drag-over-background-color: var(--k-accent-fill);
+  --dv-drag-over-border-color: var(--k-accent);
+  --dv-drag-over-border: none;
+  --dv-scrollbar-background-color: var(--k-line-strong);
+  --dv-context-menu-background-color: var(--k-raised);
+  --dv-context-menu-color: var(--k-text);
+  --dv-floating-box-shadow: var(--k-shadow);
+  --dv-floating-border: 1px solid var(--k-line);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: transparent;
+  --dv-overlay-z-index: 50;
+  --dv-tab-font-size: inherit;
+  --dv-border-radius: 0px;
+  --dv-tab-margin: 0;
+  --dv-spacing-padding: 0px;
+  --dv-tab-border-radius: 0px;
+  --dv-sash-border-radius: 0px;
+  --dv-dropdown-border-radius: var(--k-radius);
+  --dv-tab-close-icon-size: inherit;
+  --dv-transition-duration: var(--k-dur);
+  height: 100%;
+  font-size: var(--k-text-md);
+}
+
+/* The active group's visible tab gets an accent mark on its top edge: which panel has focus. */
+.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--k-accent);
+}
+.k-dockview .dv-tab:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+
+/* Our tab (KTab). */
+.k-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: 100%;
+  padding: 0 var(--k-space-1) 0 var(--k-space-3);
+  user-select: none;
+  touch-action: none;
+}
+.k-tab-title {
+  white-space: nowrap;
+}
+.k-tab-close {
+  display: grid;
+  place-items: center;
+  width: var(--k-control-h-sm);
+  height: var(--k-control-h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.dv-tab:hover .k-tab-close,
+.dv-tab:focus-within .k-tab-close,
+.dv-tab.dv-active-tab .k-tab-close {
+  opacity: 1;
+}
+.k-tab-close .k-icon {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.dv-tab .k-tab-close:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+
+/* Dividers: Dockview draws a 4px sash centred on the 1px line; widen its grab area to
+   --k-sash-hit around the same centre (4px is Dockview's fixed sash width), and light the line while hovered. */
+.k-dockview .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
+  width: var(--k-sash-hit);
+  margin-left: calc((4px - var(--k-sash-hit)) / 2);
+}
+.k-dockview .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
+  height: var(--k-sash-hit);
+  margin-top: calc((4px - var(--k-sash-hit)) / 2);
+}
+.k-dockview .dv-sash.dv-enabled::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--k-accent);
+  opacity: 0;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.k-dockview .dv-horizontal > .dv-sash-container > .dv-sash::after {
+  width: calc(var(--k-space-1) / 2);
+}
+.k-dockview .dv-vertical > .dv-sash-container > .dv-sash::after {
+  height: calc(var(--k-space-1) / 2);
+}
+.k-dockview .dv-sash.dv-enabled:hover::after,
+.k-dockview .dv-sash.dv-enabled:active::after {
+  opacity: 1;
+  transition-delay: var(--k-dur-fast);
+}
+
+/* Panel content */
+.k-panel-host {
+  height: 100%;
+}
+.k-panel {
+  height: 100%;
+  overflow: auto;
+  background: var(--k-panel);
+}
+
+/* Slide after a move (FLIP); --k-dur is 0 under reduced motion. */
+.k-sliding {
+  transition: transform var(--k-dur) var(--k-ease);
+}
+
+/* The hidden twins: same size as the dock, never seen, never hit. */
+.k-dock-twin {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* The dock fills the shell's dock area. */
+.k-dock-host {
+  position: absolute;
+  inset: 0;
+}

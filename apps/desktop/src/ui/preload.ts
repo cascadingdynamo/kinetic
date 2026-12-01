@@ -13,6 +13,7 @@ const bridge: KineticBridge = {
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),
+    notice: () => ipcRenderer.invoke("settings:notice"),
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),

@@ -8,11 +8,14 @@ import type { SettingsStore } from "./settings.js";
 
 export interface BridgeServices {
   settings: SettingsStore;
+  /** The notice from loading settings; handed to the UI once (it shows it as a toast). */
+  settingsNotice?: string | undefined;
 }
 
 const CHANNELS = [
   "settings:get",
   "settings:update",
+  "settings:notice",
   "window:setZoom",
   "window:setFullScreen",
   "window:isFullScreen",
@@ -26,6 +29,12 @@ export function registerBridgeHandlers(services: BridgeServices): () => void {
       throw new Error("settings:update expects an object");
     }
     return services.settings.update(patch as Partial<Settings>);
+  });
+  let notice = services.settingsNotice ?? null;
+  ipcMain.handle("settings:notice", () => {
+    const n = notice;
+    notice = null;
+    return n;
   });
   // Interface size: zooms the calling page; same range as settings.uiScale.
   ipcMain.handle("window:setZoom", (e, factor: unknown) => {

@@ -108,8 +108,11 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // The last menu bar title has focus; Tab moves on to the "Open project" button.
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    // Focus the control just before the Preview panel's "Open project" button (the Preview
+    // tab), then Tab moves on to the button, as a keyboard user would.
+    await app.ui(
+      "document.querySelector('[data-dock] .k-tab[data-panel=preview]').closest('.dv-tab').focus()",
+    );
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
     await vi.waitFor(

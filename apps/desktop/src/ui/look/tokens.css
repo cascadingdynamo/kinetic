@@ -89,6 +89,8 @@
   --k-control-h-sm: 22px; /* compact buttons and icon buttons in toolbars */
   --k-bar-h: 32px; /* menu bar */
   --k-status-h: 24px; /* status bar */
+  --k-tab-h: 32px; /* panel tab strip */
+  --k-sash-hit: 8px; /* grab area of a divider between panels (the line itself stays 1px) */
 
   /* Sizes of particular components */
   --k-icon: 16px;

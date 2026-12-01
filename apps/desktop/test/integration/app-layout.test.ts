@@ -1,0 +1,320 @@
+/**
+ * The dock in the real window: presets, persistence, the Window and Layout menus, maximise,
+ * the tab menu, the Compact suggestion and the dividers. Set KINETIC_LOOK_SHOTS=<folder> to save
+ * screenshots of the Edit preset and of the open tab menu.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { type AppHarness, launchApp } from "./app-harness.js";
+
+const apps: AppHarness[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const a of apps.splice(0)) await a.quit();
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(a: AppHarness, js: string, tries = 50) {
+  for (let i = 0; i < tries; i++) {
+    if (await a.ui(js)) return;
+    await sleep(100);
+  }
+  throw new Error(`timed out waiting for: ${js}`);
+}
+function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+function type(a: AppHarness, text: string) {
+  for (const ch of text) press(a, ch);
+}
+function dblclick(a: AppHarness, x: number, y: number) {
+  for (const clickCount of [1, 2]) {
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount });
+  }
+}
+const shots = process.env.KINETIC_LOOK_SHOTS;
+async function shot(a: AppHarness, name: string) {
+  if (!shots) return;
+  await sleep(500);
+  mkdirSync(shots, { recursive: true });
+  writeFileSync(join(shots, name), await a.capture());
+}
+const tmpUserData = () => {
+  const d = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+  dirs.push(d);
+  return d;
+};
+
+type Rect = { x: number; y: number; w: number; h: number };
+const L = "window.__kineticLayout";
+const READY = `!!${L} && document.querySelectorAll('[data-dock] .k-tab').length > 0`;
+/** The rect of the group holding panel `id` (null when it is not shown). */
+const groupRect = (id: string) =>
+  `(() => { const t = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]');
+     const g = t && t.closest('.dv-groupview'); if (!g) return null;
+     const r = g.getBoundingClientRect(); if (!r.width) return null;
+     return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
+const tabCentre = (id: string) =>
+  `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
+     return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
+const OPEN = `${L}.openPanels().slice().sort()`;
+const off = (a: Rect, b: Rect) =>
+  Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
+
+async function openMenuBar(a: AppHarness, title: string) {
+  await a.ui(
+    `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(title)}).click()`,
+  );
+  await until(a, "!!document.querySelector('[role=menu]')");
+}
+async function menuLabels(a: AppHarness): Promise<string[]> {
+  return (await a.ui(
+    "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent)",
+  )) as string[];
+}
+async function clickMenuItem(a: AppHarness, label: string) {
+  const ok = await a.ui(
+    `(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
+       .find(b => b.firstChild.textContent === ${JSON.stringify(label)});
+       if (!b || b.disabled) return false; b.click(); return true; })()`,
+  );
+  expect(ok, `menu item "${label}"`).toBe(true);
+}
+async function rightClickTab(a: AppHarness, id: string) {
+  const [x, y] = (await a.ui(tabCentre(id))) as [number, number];
+  a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
+  a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
+  await until(a, "!!document.querySelector('[role=menu]')");
+}
+const settings = (a: AppHarness) =>
+  a.ui("window.kinetic.settings.get()") as Promise<Record<string, unknown>>;
+
+describe.each([
+  [1280, 800],
+  [2259, 1271],
+] as const)("layout at %ix%i", (width, height) => {
+  const start = async (userDataDir?: string) => {
+    const a = await launchApp({ size: [width, height], ...(userDataDir ? { userDataDir } : {}) });
+    apps.push(a);
+    await until(a, READY);
+    return a;
+  };
+  const relaunch = async (a: AppHarness) => {
+    const dir = a.userDataDir;
+    apps.splice(apps.indexOf(a), 1);
+    await a.quit();
+    return start(dir);
+  };
+
+  it("Edit preset at large size shows Problems, Preview, Inspector, Timeline", async () => {
+    const a = await start();
+    expect(await a.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    const [pr, pv, ins, tl] = (await Promise.all(
+      ["problems", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
+    )) as Rect[];
+    if (!pr || !pv || !ins || !tl) throw new Error("a panel is not shown");
+    expect(pr.x + pr.w).toBeLessThanOrEqual(pv.x + 1);
+    expect(pv.x + pv.w).toBeLessThanOrEqual(ins.x + 1);
+    expect(pv.w).toBeGreaterThan(pr.w);
+    expect(tl.y).toBeGreaterThanOrEqual(pv.y + pv.h - 1);
+    expect(tl.w).toBeGreaterThan(pr.w + pv.w + ins.w - 4); // full width
+    expect(
+      await a.ui("document.querySelector('[data-placeholder=timeline]').textContent"),
+    ).toContain("Arrives in milestone 3");
+    await shot(a, `task-7-edit-${width}x${height}.png`);
+  });
+
+  it("layout saved and restored across relaunch", async () => {
+    const a = await start(tmpUserData());
+    await a.ui(`${L}.closePanel("inspector")`);
+    await until(
+      a,
+      `window.kinetic.settings.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
+    );
+    const b = await relaunch(a);
+    expect(await b.ui(OPEN)).toEqual(["preview", "problems", "timeline"]);
+  });
+
+  it("corrupt saved layout → Edit preset + notice", async () => {
+    const dir = tmpUserData();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 1, layout: { grid: { root: { type: "branch", data: [] } } } }),
+    );
+    const a = await start(dir);
+    expect(await a.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    await until(
+      a,
+      `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("saved layout couldn't be read"))`,
+    );
+  });
+
+  it("an unreadable settings file is reset with a notice, shown once", async () => {
+    const dir = tmpUserData();
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const a = await start(dir);
+    const NOTICE = `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes("Settings were unreadable"))`;
+    await until(a, `${NOTICE}.length === 1`);
+    expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
+  });
+
+  it("Window menu reopens a closed panel", async () => {
+    const a = await start();
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="problems"] .k-tab-close').click()`,
+    );
+    await until(a, `!${L}.openPanels().includes("problems")`);
+    await openMenuBar(a, "Window");
+    expect(await menuLabels(a)).toEqual(
+      expect.arrayContaining(["Show Preview", "Show Problems", "Show Inspector", "Show Timeline"]),
+    );
+    await clickMenuItem(a, "Show Problems");
+    await until(a, `${L}.openPanels().includes("problems")`);
+    expect(await a.ui(groupRect("problems"))).not.toBeNull();
+  });
+
+  it("double-click tab maximises, again restores", async () => {
+    const a = await start();
+    const before = (await a.ui(groupRect("preview"))) as Rect;
+    const [x, y] = (await a.ui(tabCentre("preview"))) as [number, number];
+    dblclick(a, x, y);
+    await until(a, `${L}.isMaximized("preview")`);
+    const max = (await a.ui(groupRect("preview"))) as Rect;
+    expect(max.w).toBeGreaterThan(before.w);
+    expect(await a.ui(groupRect("problems"))).toBeNull();
+    const [x2, y2] = (await a.ui(tabCentre("preview"))) as [number, number];
+    dblclick(a, x2, y2);
+    await until(a, `!${L}.isMaximized("preview")`);
+    await sleep(100);
+    expect(off((await a.ui(groupRect("preview"))) as Rect, before)).toBeLessThanOrEqual(1);
+  });
+
+  it("tab menu 'New row below' then 'Span full width' match their previews (0–6 px)", async () => {
+    const a = await start();
+    await a.ui(`${L}.applyPreset("Compact")`);
+    await until(a, `${L}.openPanels().length === 4 && !!(${groupRect("problems")})`);
+
+    await rightClickTab(a, "inspector");
+    await shot(a, `task-7-tab-menu-${width}x${height}.png`);
+    const below = (await a.ui(
+      `${L}.previewChoice("inspector", { k: "bottom", side: "bottom", scope: "panel" })?.moved`,
+    )) as Rect | null;
+    expect(below).not.toBeNull();
+    await clickMenuItem(a, "New row below");
+    await sleep(400); // the slide
+    expect(off((await a.ui(groupRect("inspector"))) as Rect, below as Rect)).toBeLessThanOrEqual(6);
+
+    await rightClickTab(a, "inspector");
+    const side = await a.ui(
+      `(() => { const g = ${groupRect("inspector")}; const d = document.querySelector('[data-dock]').getBoundingClientRect();
+         return g.y + g.h / 2 < d.top + d.height / 2 ? "top" : "bottom"; })()`,
+    );
+    const span = (await a.ui(
+      `${L}.previewChoice("inspector", { k: "${side}-span", side: "${side}", scope: "span" })?.moved`,
+    )) as Rect | null;
+    expect(span).not.toBeNull();
+    await clickMenuItem(a, "Span full width");
+    await sleep(400);
+    const got = (await a.ui(groupRect("inspector"))) as Rect;
+    expect(off(got, span as Rect)).toBeLessThanOrEqual(6);
+    const dockW = (await a.ui(
+      "document.querySelector('[data-dock]').getBoundingClientRect().width",
+    )) as number;
+    expect(got.w).toBeGreaterThan(dockW - 4);
+  });
+
+  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
+    const a = await start(tmpUserData());
+    const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
+    if (width >= 1400) {
+      await sleep(800);
+      expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
+      return;
+    }
+    await until(a, `${SUGGESTION}.length === 1`);
+    await a.resize(1100, 700); // still narrow: no second suggestion
+    await sleep(300);
+    expect(await a.ui(`${SUGGESTION}.length`)).toBe(1);
+    await a.ui(
+      `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't ask again").click()`,
+    );
+    await until(a, "window.kinetic.settings.get().then(s => s.dismissedCompactHint === true)");
+    expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
+    const b = await relaunch(a);
+    await sleep(800);
+    expect(await b.ui(`${SUGGESTION}.length`)).toBe(0);
+  });
+
+  it("Save current layout as preset 'Mine' → it appears in the Layout menu and restores after relaunch", async () => {
+    const a = await start(tmpUserData());
+    await a.ui(`${L}.closePanel("inspector")`);
+    await openMenuBar(a, "Layout");
+    await clickMenuItem(a, "Save layout as preset…");
+    await until(a, "document.activeElement?.tagName === 'INPUT'");
+    type(a, "Mine");
+    press(a, "Enter");
+    await until(a, "!document.querySelector('dialog[open]')");
+    await until(
+      a,
+      "window.kinetic.settings.get().then(s => s.userPresets.some(p => p.name === 'Mine'))",
+    );
+    await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
+    await openMenuBar(a, "Layout");
+    expect(await menuLabels(a)).toContain("“Mine” layout (saved)");
+    press(a, "Escape");
+
+    const b = await relaunch(a);
+    await b.ui(`${L}.reset()`);
+    expect(await b.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    await openMenuBar(b, "Layout");
+    await clickMenuItem(b, "“Mine” layout (saved)");
+    await until(b, `!${L}.openPanels().includes("inspector")`);
+    expect(await b.ui(OPEN)).toEqual(["preview", "problems", "timeline"]);
+    expect((await settings(b)).userPresets).toHaveLength(1);
+  });
+
+  it("double-click a divider evens both sides (within 2 px)", async () => {
+    const a = await start();
+    const pr = (await a.ui(groupRect("problems"))) as Rect;
+    const pv = (await a.ui(groupRect("preview"))) as Rect;
+    expect(Math.abs(pr.w - pv.w)).toBeGreaterThan(20);
+    const x = Math.round(pr.x + pr.w);
+    const y = Math.round(pr.y + pr.h / 2);
+    expect(await a.ui(`!!document.elementFromPoint(${x}, ${y})?.closest('.dv-sash')`)).toBe(true);
+    dblclick(a, x, y);
+    await until(
+      a,
+      `(() => { const a = ${groupRect("problems")}, b = ${groupRect("preview")}; return Math.abs(a.w - b.w) <= 2; })()`,
+    );
+    // the other areas keep their sizes
+    const tl = (await a.ui(groupRect("timeline"))) as Rect;
+    expect(tl.w).toBeGreaterThan(width - 40);
+  });
+
+  it("divider hit area is at least 8 px wide", async () => {
+    const a = await start();
+    const sizes = (await a.ui(
+      `[...document.querySelectorAll('[data-dock] .dv-sash')].map(s => {
+         const r = s.getBoundingClientRect();
+         const across = s.closest('.dv-split-view-container').classList.contains('dv-horizontal') ? r.width : r.height;
+         return across; })`,
+    )) as number[];
+    expect(sizes.length).toBeGreaterThanOrEqual(3);
+    for (const s of sizes) expect(s).toBeGreaterThanOrEqual(8);
+    // and it is centred on the line: 3 px either side of the Problems | Preview line hits it
+    const pr = (await a.ui(groupRect("problems"))) as Rect;
+    const x = pr.x + pr.w;
+    const y = Math.round(pr.y + pr.h / 2);
+    for (const dx of [-3, 3]) {
+      expect(await a.ui(`!!document.elementFromPoint(${x + dx}, ${y})?.closest('.dv-sash')`)).toBe(
+        true,
+      );
+    }
+  });
+});

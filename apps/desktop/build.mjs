@@ -3,7 +3,8 @@
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
@@ -48,6 +49,43 @@ const browser = {
   sourcemap: "inline",
   logLevel: "warning",
   define,
+};
+
+// Dockview ships its stylesheet only inside its UMD bundle (injected at run time). Our CSP and
+// our look want it as a file: take the structural rules out of the pinned bundle and drop its
+// themes (`.dockview-theme-*`); our own theme in src/ui/layout/layout.css sets every --dv-* var.
+const require = createRequire(import.meta.url);
+function dockviewStyles() {
+  const umd = readFileSync(require.resolve("dockview-core/dist/dockview-core.js"), "utf8");
+  const m = /s\.textContent = ("(?:[^"\\]|\\.)*");/.exec(umd);
+  if (!m) throw new Error("build: Dockview's stylesheet was not found in dockview-core.js");
+  const css = JSON.parse(m[1]);
+  const rules = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of css) {
+    cur += ch;
+    if (ch === "{") depth++;
+    if (ch === "}" && --depth === 0) {
+      rules.push(cur.trim());
+      cur = "";
+    }
+  }
+  const themed = (r) => /dockview-theme-|^:root|^\.dv-tab-group-color/.test(r.split("{")[0]);
+  return rules.filter((r) => !themed(r)).join("\n");
+}
+const dockviewCss = {
+  name: "dockview-css",
+  setup(b) {
+    b.onResolve({ filter: /^dockview-core\/styles\.css$/ }, (a) => ({
+      path: a.path,
+      namespace: "dv",
+    }));
+    b.onLoad({ filter: /.*/, namespace: "dv" }, () => ({
+      contents: dockviewStyles(),
+      loader: "css",
+    }));
+  },
 };
 
 const drivers = process.argv.flatMap((a, i) =>
@@ -101,6 +139,7 @@ await Promise.all([
     logLevel: "warning",
     target: "chrome140",
     entryPoints: [join(root, "src/ui/look/index.css")],
+    plugins: [dockviewCss],
     outfile: join(dist, "ui.css"),
   }),
   ...drivers.map((driver) =>

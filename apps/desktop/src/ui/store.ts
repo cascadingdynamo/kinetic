@@ -7,7 +7,7 @@ import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import type { LoadPayload } from "../worker/protocol.js";
-import type { ToastTone } from "./look/kit/Toast.js";
+import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 export type SafeArea = "none" | "tiktok" | "shorts" | "reels";
@@ -34,6 +34,7 @@ export interface ToastItem {
   id: number;
   text: string;
   tone?: ToastTone;
+  actions?: ToastAction[];
 }
 
 export interface StoreState {
@@ -54,7 +55,7 @@ export interface StoreState {
   setSafeArea(s: SafeArea): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
-  toast(text: string, tone?: ToastTone): void;
+  toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
   dismissToast(id: number): void;
   stopAndReturn(): void;
 }
@@ -192,8 +193,13 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) => ({ playback: { ...s.playback, dropping } }));
   },
 
-  toast(text, tone) {
-    set((s) => ({ toasts: [...s.toasts, { id: nextToastId++, text, ...(tone ? { tone } : {}) }] }));
+  toast(text, tone, actions) {
+    set((s) => ({
+      toasts: [
+        ...s.toasts,
+        { id: nextToastId++, text, ...(tone ? { tone } : {}), ...(actions ? { actions } : {}) },
+      ],
+    }));
   },
   dismissToast(id) {
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));

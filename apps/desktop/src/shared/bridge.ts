@@ -23,6 +23,9 @@ export interface KineticBridge {
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
+    /** The one-line notice from loading settings (e.g. a corrupt file was reset), given once:
+        later calls return null. */
+    notice(): Promise<string | null>;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */

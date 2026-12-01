@@ -4,12 +4,14 @@
  * Announced politely to screen readers.
  */
 import { useEffect, useState } from "react";
-import { Toast, type ToastTone } from "../look/kit/Toast.js";
+import { Toast, type ToastAction, type ToastTone } from "../look/kit/Toast.js";
 
 export interface ToastEntry {
   id: number;
   text: string;
   tone?: ToastTone;
+  /** A toast with actions waits for an answer: it does not time out. */
+  actions?: ToastAction[];
 }
 
 export const TOAST_MS = 5000;
@@ -46,9 +48,16 @@ function TimedToast({
   onDismiss: (id: number) => void;
 }) {
   useEffect(() => {
-    if (paused) return;
+    if (paused || entry.actions?.length) return;
     const t = setTimeout(() => onDismiss(entry.id), TOAST_MS);
     return () => clearTimeout(t);
-  }, [paused, entry.id, onDismiss]);
-  return <Toast text={entry.text} tone={entry.tone} onDismiss={() => onDismiss(entry.id)} />;
+  }, [paused, entry.id, entry.actions, onDismiss]);
+  return (
+    <Toast
+      text={entry.text}
+      tone={entry.tone}
+      actions={entry.actions}
+      onDismiss={() => onDismiss(entry.id)}
+    />
+  );
 }

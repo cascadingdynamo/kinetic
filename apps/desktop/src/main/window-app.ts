@@ -49,7 +49,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   await app.whenReady();
   const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
   if (notice) diagnostics.log("warn", notice);
-  registerBridgeHandlers({ settings });
+  registerBridgeHandlers({ settings, settingsNotice: notice });
   const saved = settings.get().window;
   const hasSaved = saved.x !== undefined || saved.maximized;
   const bounds = hasSaved

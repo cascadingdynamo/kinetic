@@ -70,12 +70,12 @@ describe("commands", () => {
     await until(app, SHORTCUTS);
   });
 
-  it("menu bar shows File, View, Window, Help", async () => {
+  it("menu bar shows File, View, Layout, Window, Help", async () => {
     app = await launchApp({ size: [1280, 800] });
     const labels = await app.ui(
       "[...document.querySelectorAll('.k-menubar-btn')].map(b => b.textContent)",
     );
-    expect(labels).toEqual(["File", "View", "Window", "Help"]);
+    expect(labels).toEqual(["File", "View", "Layout", "Window", "Help"]);
   });
 
   it("a menu item runs its command", async () => {

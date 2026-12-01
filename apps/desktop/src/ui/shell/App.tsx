@@ -7,14 +7,13 @@ import { type ReactNode, useEffect, useState } from "react";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
-import { installKeyHandler, runCommand } from "../commands/registry.js";
+import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
-import { FolderIcon, KineticMark } from "../look/icons.js";
+import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
-import { Button } from "../look/kit/Button.js";
-import { EmptyState } from "../look/kit/EmptyState.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
+import { Dock } from "./Dock.js";
 import { StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
 
@@ -33,6 +32,11 @@ export function App({ menuBar, children }: AppProps) {
   useEffect(() => {
     const offCommands = registerDefaultCommands({ notify: (text) => toast(text) });
     const offKeys = installKeyHandler(window);
+    // A settings file that could not be read was reset at start: say so once.
+    void window.kinetic.settings
+      .notice()
+      .then((n) => n && toast(n, "warn"))
+      .catch(() => {});
     return () => {
       offKeys();
       offCommands();
@@ -50,29 +54,7 @@ export function App({ menuBar, children }: AppProps) {
           {menuBar}
         </nav>
       </header>
-      <main className="k-dock">
-        {kit ? (
-          <KitShowcase toast={toast} />
-        ) : (
-          (children ?? (
-            <EmptyState
-              icon={<FolderIcon />}
-              title="No project open"
-              body="Open a project folder to preview it here. Kinetic reloads it whenever you save a file."
-              actions={
-                <Button
-                  variant="primary"
-                  tooltip="Open project"
-                  shortcut="Ctrl+O"
-                  onClick={() => void runCommand("file.open")}
-                >
-                  Open project…
-                </Button>
-              }
-            />
-          ))
-        )}
-      </main>
+      <main className="k-dock">{kit ? <KitShowcase toast={toast} /> : (children ?? <Dock />)}</main>
       <StatusBar
         left={kit ? <KitStatus /> : <StatusItem>No project</StatusItem>}
         right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
