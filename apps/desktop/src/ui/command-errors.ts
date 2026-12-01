@@ -5,6 +5,7 @@
  * kinds are logged to diagnostics. A failed action is an event, not a state of the project, so it
  * is never a Problem.
  */
+import { oneLine } from "../shared/one-line.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
 import { type Command, setCommandErrorReporter } from "./commands/registry.js";
 import { sendDiag } from "./diagnostics.js";
@@ -20,8 +21,7 @@ const firstLine = (e: unknown): string => ipcMessage(e).split(/\r?\n/, 1)[0]?.tr
 
 /** `\u201c<title>\u201d didn't work: <reason>`, one line, at most 200 characters. */
 export function commandErrorText(title: string, error: unknown): string {
-  const text = `\u201c${title}\u201d didn't work: ${firstLine(error)}`;
-  return text.length <= MAX ? text : `${text.slice(0, MAX - 1)}\u2026`;
+  return oneLine(`\u201c${title}\u201d didn't work: ${firstLine(error)}`, MAX);
 }
 
 /** The full message; for an unexpected error also its stack (without the first line, which repeats the message). */

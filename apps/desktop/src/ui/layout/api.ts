@@ -5,6 +5,7 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import {
@@ -95,7 +96,13 @@ function renderPanel(panelId: string, el: HTMLElement): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
   const root = createRoot(el);
-  root.render(createElement(def.component, def.props ?? {}));
+  root.render(
+    createElement(
+      PanelErrorBoundary,
+      { panelId, title: def.title },
+      createElement(def.component, def.props ?? {}),
+    ),
+  );
   return () => queueMicrotask(() => root.unmount());
 }
 

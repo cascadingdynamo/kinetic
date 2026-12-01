@@ -441,4 +441,68 @@ describe.each([
       );
     }
   });
+  const CRASH = `document.querySelector('[data-panel-error="test.crash"]')`;
+  const TRY_AGAIN = `${CRASH}?.querySelector('button')`;
+  async function showCrashy(a: AppHarness, crashes: boolean) {
+    await a.ui(
+      `window.__crash = ${crashes}; void window.__kineticTest.api.registerPanel({ id: 'test.crash', title: 'Crashy', defaultPlacement: 'right', component: () => { if (window.__crash) throw new Error('boom\\nat somewhere'); return null; } })`,
+    );
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "show crashy");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+  }
+
+  it("a panel that throws shows a contained error with Try again; the dock and other panels keep working", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    expect(await a.ui(`${CRASH}.textContent`)).toContain("Crashy stopped working");
+    expect(await a.ui(`${CRASH}.textContent`)).toContain("boom");
+    expect(await a.ui(`${CRASH}.textContent`)).not.toContain("somewhere");
+    expect(await a.ui(`${CRASH}.getAttribute('role')`)).toBe("alert");
+    expect(await a.ui("!!document.querySelector('[data-panel-body=problems]')")).toBe(true);
+    // the error fits inside its own group
+    const fits = await a.ui(`(() => { const e = ${CRASH}.getBoundingClientRect();
+      const g = ${CRASH}.closest('.dv-groupview').getBoundingClientRect();
+      return e.left >= g.left - 1 && e.right <= g.right + 1 && e.bottom <= g.bottom + 1; })()`);
+    expect(fits).toBe(true);
+    await a.ui("window.__crash = false");
+    await a.ui(`${TRY_AGAIN}.click()`);
+    await until(a, `!${CRASH}`);
+    expect(await a.ui(`!!${CRASH}`)).toBe(false);
+  });
+
+  it("a panel that still throws after Try again shows the error state again; the other panels stay", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    const before = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("problems"))];
+    await a.ui(`${TRY_AGAIN}.click()`);
+    await sleep(300);
+    expect(await a.ui(`!!${CRASH}`)).toBe(true);
+    expect(await a.ui("!!document.querySelector('[data-panel-body=problems]')")).toBe(true);
+    // no content shift: retrying moves nothing
+    const after = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("problems"))];
+    expect(off(after[0] as Rect, before[0] as Rect)).toBeLessThanOrEqual(1);
+    expect(off(after[1] as Rect, before[1] as Rect)).toBeLessThanOrEqual(1);
+  });
+
+  it("Try again is reachable by keyboard (Tab lands on it, Enter retries)", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    await a.ui("window.__crash = false");
+    for (let i = 0; i < 40 && !(await a.ui(`document.activeElement === ${TRY_AGAIN}`)); i++) {
+      press(a, "Tab");
+      await sleep(30);
+    }
+    expect(await a.ui(`document.activeElement === ${TRY_AGAIN}`)).toBe(true);
+    // a native button activates on the keypress that follows keyDown, so send the char too
+    a.input({ type: "keyDown", keyCode: "Enter" });
+    a.input({ type: "char", keyCode: "\r" });
+    a.input({ type: "keyUp", keyCode: "Enter" });
+    await until(a, `!${CRASH}`);
+  });
 });
