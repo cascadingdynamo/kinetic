@@ -41,7 +41,9 @@ const folders: string[] = [];
 
 startWindowApp({
   onFolder: (f) => folders.push(f),
-  offscreen: true,
+  // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
+  // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
+  ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
   size,
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder ? { folder } : {}),

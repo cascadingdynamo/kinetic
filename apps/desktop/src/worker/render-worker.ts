@@ -1,7 +1,8 @@
 /**
  * Render worker: the only place AI-written component code runs. It has no Node, and the host page's
  * CSP + session filter give it no network. One worker serves one job; the host page terminates it
- * when the job ends, when the watchdog fires, or when the job is cancelled.
+ * when the job ends, when the watchdog fires, or when the job is cancelled. The UI window runs its
+ * own instance for the preview (ui/preview/worker-client.ts), drawing with the same drawFrame.
  */
 import {
   BUILTIN_COMPONENTS,
@@ -310,6 +311,14 @@ async function render(frame: number, skip: Skip): Promise<void> {
   post({ type: "frame", png, clipErrors }, [png.buffer]);
 }
 
+/** Preview frame: the same drawFrame as render/export, handed over as the canvas's own bitmap. */
+function bitmap(frame: number, skip: Skip): void {
+  const l = requireLoaded();
+  const clipErrors = drawFrame(l, frame, skip);
+  const bmp = l.canvas.transferToImageBitmap();
+  post({ type: "bitmap", frame, bitmap: bmp, clipErrors }, [bmp]);
+}
+
 async function exportMp4(skip: Skip): Promise<void> {
   const l = requireLoaded();
   const { width, height, fps, durationFrames } = l.project.settings;
@@ -346,6 +355,8 @@ scope.addEventListener("message", (e) => {
       if (m.type === "load") await load(m);
       else if (m.type === "render")
         await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
+      else if (m.type === "bitmap")
+        bitmap(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
       else if (m.type === "export")
         await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
     } catch (err) {

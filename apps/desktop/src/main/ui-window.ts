@@ -54,6 +54,11 @@ function configureSession(ses: Session, diag?: Diagnostics): void {
 export interface UiWindowOptions {
   /** Render off-screen (tests: visible automated windows get no animation frames here). */
   offscreen?: boolean;
+  /**
+   * Never show the window (tests). Unlike `offscreen` it keeps the normal GPU drawing path: in
+   * off-screen mode the worker's canvas draws text with different anti-aliasing than export.
+   */
+  hidden?: boolean;
   /** Content size (default 1280x800). */
   size?: { width: number; height: number };
   /** Saved window position and size; wins over `size`. */
@@ -73,7 +78,7 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
     ...size,
     // A requested size is the page area; saved bounds are the whole window.
     ...(o.bounds ? {} : { useContentSize: true }),
-    show: !o.offscreen,
+    show: !o.offscreen && !o.hidden,
     title: "Kinetic",
     backgroundColor: "#0e0f12", // --k-bg, so no flash of another colour before the page paints
     webPreferences: {

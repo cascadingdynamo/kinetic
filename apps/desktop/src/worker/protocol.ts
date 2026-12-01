@@ -44,14 +44,16 @@ export type DiagMessage =
       };
     };
 
-// ---- host page -> worker ----
+// ---- host page (or the UI window's preview) -> worker ----
 /** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
 export type ToWorker =
   | ({ type: "load" } & LoadPayload)
   | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
+  /** Preview: draw the frame and send the canvas as an ImageBitmap (no PNG encoding). */
+  | { type: "bitmap"; frame: number; skip: string[]; frameTimeoutMs: number }
   | { type: "export"; skip: string[]; frameTimeoutMs: number };
 
-// ---- worker -> host page ----
+// ---- worker -> host page (or the UI window's preview) ----
 export type FromWorker =
   /** `components`: every registered component's props, as plain data (for inspect jobs). */
   | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
@@ -59,6 +61,8 @@ export type FromWorker =
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
   | { type: "frame"; png: Uint8Array; clipErrors: ClipError[] }
+  /** Answer to `bitmap`: the worker canvas's own pixels (transferToImageBitmap, transferred). */
+  | { type: "bitmap"; frame: number; bitmap: ImageBitmap; clipErrors: ClipError[] }
   | { type: "progress"; done: number; total: number }
   | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
   /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */

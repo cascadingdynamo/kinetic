@@ -6,6 +6,7 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 - **Main process** (`RenderHost` in `apps/desktop/src/main/render-host.ts`): reads the asset files, sends jobs to a hidden window, writes the output file.
 - **Host page** (hidden window, `apps/desktop/src/host/`): starts one render worker per job and runs the watchdog.
 - **Render worker** (`apps/desktop/src/worker/render-worker.ts`): loads the component code, validates the project, loads fonts and images, draws frames on an OffscreenCanvas and encodes the video.
+- **Preview worker** (`PreviewWorker` in `apps/desktop/src/ui/preview/worker-client.ts`): the app window runs its own instance of the same render worker module. It draws each frame with the same code as export and hands it over as an `ImageBitmap` of the worker canvas (`transferToImageBitmap`), so the preview shows the pixels export writes. It has the same watchdog as the host page (default 3 seconds; a skipped clip stays skipped until the component code changes), and only one frame request is in flight: a newer request replaces one still waiting.
 - **Encoder** (`apps/desktop/src/worker/encoder.ts`): the `VideoEncoderBackend` interface, the swap point for other encoders. Today: `WebCodecsMp4Encoder`, H.264 in MP4 (software OpenH264 in Electron on Linux), high quality, a key frame every second. Video only; audio comes later.
 
 Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop/dist/`).
@@ -51,3 +52,5 @@ Component code is written by people and AI alike, so the render host is the runt
 
 ## Tests
 The integration tests in `apps/desktop/test/integration/` build the bundles, launch Electron (sandbox on, no extra flags needed on the Wayland session) and drive a real `RenderHost`. `npm run test:integration` first runs `npm run ensure:electron`, which downloads Electron's binary if npm skipped its install script. CI runs them in the `integration` job of `.github/workflows/ci.yml` (Ubuntu 24.04, a virtual X display, Electron's sandbox on). Golden frames there are compared against a `linux-ci` folder next to `apps/desktop/test/golden/linux/`; until that folder exists the comparisons are skipped and logged, because the references in `apps/desktop/test/golden/linux/` were made on the owner's machine and font rendering differs on CI runners.
+
+The preview test (`apps/desktop/test/integration/app-preview-render.test.ts`) compares the preview worker's frame with `render-frame` output, pixel for pixel. It runs the app window hidden rather than off-screen: in Electron's off-screen mode the worker canvas anti-aliases text differently, so frames would not match.

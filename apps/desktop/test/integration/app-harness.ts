@@ -56,6 +56,11 @@ export async function launchApp(o: {
   size: [number, number];
   userDataDir?: string;
   folder?: string;
+  /**
+   * "offscreen" (default): off-screen rendering, takes input and paints frames. "hidden": a never
+   * shown normal window, whose canvases draw like the render host's (for comparing with export).
+   */
+  mode?: "offscreen" | "hidden";
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
@@ -65,6 +70,7 @@ export async function launchApp(o: {
       KINETIC_USER_DATA: userDataDir,
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
+      ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
     },
   });
 
