@@ -6,10 +6,8 @@ import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { KINETIC_API_VERSION } from "../../src/ui/extension-api/index.js";
 import {
   apiSurface,
-  apiVersion,
-  compareSemver,
+  assertReleaseBump,
   INDEX_PATH,
-  releaseCheck,
   repoRoot,
   SNAPSHOT_PATH,
 } from "./api-surface.js";
@@ -36,15 +34,8 @@ describe("api.surface", () => {
   });
 
   it("a surface change since the last release bumps KINETIC_API_VERSION", (ctx) => {
-    const r = releaseCheck(repoRoot);
-    if (r.before === "") ctx.skip(`index.ts did not exist at ${r.tag}`);
-    if (r.changed) {
-      expect(
-        compareSemver(apiVersion(r.now), apiVersion(r.before)),
-        `The public API changed since ${r.tag}: bump KINETIC_API_VERSION above ${apiVersion(r.before)}.`,
-      ).toBe(1);
-    }
-    expect(compareSemver(apiVersion(r.now), apiVersion(r.before))).toBeGreaterThanOrEqual(0);
+    const r = assertReleaseBump(repoRoot);
+    if (r.skipped) ctx.skip(r.skipped);
   });
 
   it('every public member has a describe("api.<member>") in the contract suite', () => {

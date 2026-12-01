@@ -1,12 +1,15 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   apiSurface,
   apiVersion,
+  assertReleaseBump,
   compareSemver,
+  fileAtTag,
+  INDEX_PATH,
   lastReleaseTag,
   releaseCheck,
 } from "../contract/api-surface.js";
@@ -82,6 +85,75 @@ export type T = { a: string, b: number };
       expect(lastReleaseTag(dir)).toBeNull();
       expect(() => releaseCheck(dir)).toThrow(/fetch-depth: 0/);
       expect(() => releaseCheck(dir)).toThrow(/git fetch --tags/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("release bump check in a temp repo", () => {
+  function repo(): { dir: string; git: (...a: string[]) => void; write: (src: string) => void } {
+    const dir = mkdtempSync(join(tmpdir(), "api-release-"));
+    const git = (...a: string[]) => {
+      const r = spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a],
+        { cwd: dir, encoding: "utf8" },
+      );
+      if (r.status !== 0) throw new Error(r.stderr);
+    };
+    const write = (src: string) => {
+      const f = join(dir, INDEX_PATH);
+      mkdirSync(join(f, ".."), { recursive: true });
+      writeFileSync(f, src);
+    };
+    git("init");
+    return { dir, git, write };
+  }
+  const v = (ver: string, extra = "") =>
+    `export const KINETIC_API_VERSION = "${ver}";\nexport interface A { id: string;${extra} }\n`;
+
+  it("fails when the surface changed without a version bump", () => {
+    const { dir, git, write } = repo();
+    try {
+      write(v("0.1.0"));
+      git("add", ".");
+      git("commit", "-m", "x");
+      git("tag", "v0.1.0");
+      write(v("0.1.0", " extra: number;"));
+      expect(() => assertReleaseBump(dir)).toThrow(/bump KINETIC_API_VERSION above 0\.1\.0/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("passes when the surface changed with a bump, and when nothing changed", () => {
+    const { dir, git, write } = repo();
+    try {
+      write(v("0.1.0"));
+      git("add", ".");
+      git("commit", "-m", "x");
+      git("tag", "v0.1.0");
+      expect(assertReleaseBump(dir)).toEqual({});
+      write(v("0.2.0", " extra: number;"));
+      expect(assertReleaseBump(dir)).toEqual({});
+      write(v("0.0.9"));
+      expect(() => assertReleaseBump(dir)).toThrow(/went down/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("skips only when the file is genuinely absent at the tag; a git error fails loudly", () => {
+    const { dir, git, write } = repo();
+    try {
+      write("x");
+      git("add", ".");
+      git("commit", "-m", "x");
+      git("tag", "v0.1.0");
+      expect(fileAtTag(dir, "v0.1.0", "nope/missing.ts")).toBeNull();
+      expect(() => fileAtTag(dir, "v9.9.9", INDEX_PATH)).toThrow(/ls-tree failed/);
+      expect(() => fileAtTag(join(dir, "no-such-dir"), "v0.1.0", INDEX_PATH)).toThrow();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

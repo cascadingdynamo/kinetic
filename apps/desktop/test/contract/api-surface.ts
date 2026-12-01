@@ -60,8 +60,12 @@ export function compareSemver(a: string, b: string): -1 | 0 | 1 {
   return 0;
 }
 
+function run(cwd: string, args: string[]) {
+  return spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+}
+
 function git(cwd: string, args: string[]): string | null {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
+  const r = run(cwd, args);
   if (r.error || r.status !== 0) return null;
   return r.stdout;
 }
@@ -72,8 +76,18 @@ export function lastReleaseTag(cwd: string): string | null {
   return tag ? tag : null;
 }
 
+/** The file at the tag; null only when the path is genuinely not in that tag. Other git errors throw. */
 export function fileAtTag(cwd: string, tag: string, path: string): string | null {
-  return git(cwd, ["show", `${tag}:${path}`]);
+  const fail = (what: string, r: ReturnType<typeof run>) =>
+    new Error(
+      `git ${what} failed for ${tag}:${path}: ${r.error?.message ?? r.stderr.trim()}. Is the tag checked out completely (git fetch --tags)?`,
+    );
+  const ls = run(cwd, ["ls-tree", "--name-only", tag, "--", path]);
+  if (ls.error || ls.status !== 0) throw fail("ls-tree", ls);
+  if (ls.stdout.trim() === "") return null;
+  const show = run(cwd, ["show", `${tag}:${path}`]);
+  if (show.error || show.status !== 0) throw fail("show", show);
+  return show.stdout;
 }
 
 export function releaseCheck(cwd: string): {
@@ -91,6 +105,27 @@ export function releaseCheck(cwd: string): {
   const before = fileAtTag(cwd, tag, INDEX_PATH) ?? "";
   const now = readFileSync(join(cwd, INDEX_PATH), "utf8");
   return { tag, before, now, changed: apiSurface(before) !== apiSurface(now) };
+}
+
+/**
+ * Throws when the surface changed since the last release without a higher version (or the
+ * version went down). Returns a reason when the check does not apply (no index.ts at the tag).
+ */
+export function assertReleaseBump(cwd: string): { skipped?: string } {
+  const r = releaseCheck(cwd);
+  if (r.before === "") return { skipped: `index.ts did not exist at ${r.tag}` };
+  const c = compareSemver(apiVersion(r.now), apiVersion(r.before));
+  if (c < 0) {
+    throw new Error(
+      `KINETIC_API_VERSION went down since ${r.tag}: ${apiVersion(r.before)} -> ${apiVersion(r.now)}.`,
+    );
+  }
+  if (r.changed && c !== 1) {
+    throw new Error(
+      `The public API changed since ${r.tag}: bump KINETIC_API_VERSION above ${apiVersion(r.before)}.`,
+    );
+  }
+  return {};
 }
 
 if (
