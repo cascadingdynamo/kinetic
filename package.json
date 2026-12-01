@@ -38,6 +38,7 @@
     "changelog": "git-cliff --config cliff.toml",
     "docs:gen": "tsx scripts/docs/generate.ts",
     "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts",
-    "docs:size": "tsx scripts/docs/size-report.ts"
+    "docs:size": "tsx scripts/docs/size-report.ts",
+    "cli": "npm run build -w @video-app/desktop && electron apps/desktop/dist/main.cjs"
   }
 }

@@ -19,7 +19,7 @@ export interface Driver {
 
 let built = false;
 export function buildOnce(): void {
-  if (built) return;
+  if (built || process.env.VIDEO_APP_TEST_BUILT) return;
   execFileSync(process.execPath, ["build.mjs", "--driver", "test/integration/driver.ts"], {
     cwd: desktopDir,
     stdio: "inherit",

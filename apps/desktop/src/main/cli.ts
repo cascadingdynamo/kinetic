@@ -1,0 +1,402 @@
+/**
+ * The CLI (`npm run cli -- <command>`): runs inside Electron's main process, see index.ts.
+ * Commands, options, usage text and exit codes come from the table in cli-commands.ts.
+ *
+ * Expected failures (usage errors, project problems, an unwritable output file) are reported and
+ * exit 1 or 2. Anything else is a crash: a crash report is written and the exit code is 70.
+ */
+import { writeFile } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { BUILTIN_COMPONENTS, type ClipError } from "@video-app/engine";
+import { hasErrors, type Problem, type Project, validateProject } from "@video-app/project";
+import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
+import {
+  commandHelp,
+  EXIT,
+  findCommand,
+  formatProblems,
+  parseArgs,
+  usageText,
+} from "./cli-commands.js";
+import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
+import { RenderBlockedError, RenderHost } from "./render-host.js";
+
+type Options = Record<string, string | true>;
+
+class UsageError extends Error {}
+/** An expected failure that is not a project problem (exit 1, no crash report). */
+class CommandError extends Error {}
+
+function write(stream: NodeJS.WriteStream, text: string): Promise<void> {
+  return new Promise((res) => {
+    stream.write(text, () => res());
+  });
+}
+const out = (text: string) => write(process.stdout, `${text}\n`);
+const err = (text: string) => write(process.stderr, `${text}\n`);
+
+/** `npm run cli` runs in the repository root; resolve paths against where the user ran npm. */
+function userPath(p: string): string {
+  const base =
+    process.env.npm_lifecycle_event === "cli" && process.env.INIT_CWD
+      ? process.env.INIT_CWD
+      : process.cwd();
+  return isAbsolute(p) ? p : resolve(base, p);
+}
+
+/** The project as far as it can be read without its components (for settings and clip lists). */
+function structure(p: LoadedProject): Project | null {
+  return p.json === null ? null : validateProject(p.json, BUILTIN_COMPONENTS).project;
+}
+
+function exitFor(problems: Problem[], clipErrors: ClipError[] = []): number {
+  return hasErrors(problems) || clipErrors.length > 0 ? EXIT.problems : EXIT.ok;
+}
+
+function formatClipErrors(errors: ClipError[]): string {
+  return [
+    "Clips that failed to draw:",
+    ...errors.map(
+      (e) => `  ${e.clipId} (${e.component}) at frame ${e.frame}: ${e.message} [${e.kind}]`,
+    ),
+  ].join("\n");
+}
+
+function summary(problems: Problem[]): string {
+  const errors = problems.filter((p) => p.severity === "error").length;
+  const warnings = problems.length - errors;
+  const n = (k: number, w: string) => `${k} ${w}${k === 1 ? "" : "s"}`;
+  return `${n(errors, "error")}, ${n(warnings, "warning")}`;
+}
+
+/** Prints problems and clip errors in human mode. */
+async function report(problems: Problem[], clipErrors: ClipError[] = []): Promise<void> {
+  if (problems.length > 0) await out(`${formatProblems(problems)}\n${summary(problems)}`);
+  if (clipErrors.length > 0) await out(formatClipErrors(clipErrors));
+}
+
+class Cli {
+  private host: RenderHost | undefined;
+
+  constructor(private readonly diag: Diagnostics) {}
+
+  private async renderHost(): Promise<RenderHost> {
+    this.host ??= await RenderHost.start({ diagnostics: this.diag });
+    return this.host;
+  }
+
+  async close(): Promise<void> {
+    await this.host?.close();
+  }
+
+  /** Loads the folder and validates it in the render host. Blocked projects skip the host. */
+  private async inspectProject(dir: string) {
+    const loaded = await loadProjectFolder(userPath(dir));
+    if (loaded.json === null || loaded.componentCode === null) {
+      return { loaded, problems: loaded.problems, components: {} };
+    }
+    try {
+      const r = await (await this.renderHost()).inspect(loaded);
+      return { loaded, ...r };
+    } catch (e) {
+      if (e instanceof RenderBlockedError) return { loaded, problems: e.problems, components: {} };
+      throw e;
+    }
+  }
+
+  async validate(pos: Record<string, string>, o: Options): Promise<number> {
+    const dir = pos.dir as string;
+    const { problems } = await this.inspectProject(dir);
+    const code = exitFor(problems);
+    if (o.json) {
+      await out(JSON.stringify({ ok: code === EXIT.ok, problems, clipErrors: [] }));
+    } else if (problems.length === 0) {
+      await out(`${dir}: no problems`);
+    } else {
+      await report(problems);
+    }
+    return code;
+  }
+
+  async inspect(pos: Record<string, string>, o: Options): Promise<number> {
+    const dir = pos.dir as string;
+    const { loaded, problems, components } = await this.inspectProject(dir);
+    const project = structure(loaded);
+    const fps = project?.settings.fps ?? 30;
+    const sec = (f: number) => Math.round((f / fps) * 1000) / 1000;
+    const tracks = (project?.tracks ?? []).map((t) => ({
+      id: t.id,
+      name: t.name,
+      kind: t.kind,
+      clips: t.clips.map((c) => ({
+        id: c.id,
+        ...("component" in c ? { component: c.component } : { asset: c.asset }),
+        from: c.from,
+        to: c.from + c.duration,
+        duration: c.duration,
+        fromSeconds: sec(c.from),
+        toSeconds: sec(c.from + c.duration),
+      })),
+    }));
+    const code = exitFor(problems);
+    if (o.json) {
+      await out(
+        JSON.stringify({
+          ok: code === EXIT.ok,
+          problems,
+          clipErrors: [],
+          settings: project?.settings ?? null,
+          tracks,
+          components,
+        }),
+      );
+      return code;
+    }
+    const lines: string[] = [];
+    if (project) {
+      const s = project.settings;
+      lines.push(
+        `${dir}: ${s.width}x${s.height}, ${s.fps} fps, ${s.durationFrames} frames (${sec(s.durationFrames)} s), background ${s.background}`,
+        "",
+        "Tracks (clip frames: from-to, to is exclusive):",
+      );
+      for (const t of tracks) {
+        lines.push(`  ${t.id} "${t.name}" (${t.kind})`);
+        for (const c of t.clips) {
+          const what = "component" in c ? c.component : `audio ${c.asset}`;
+          lines.push(
+            `    ${c.id}  ${what}  ${c.from}-${c.to}  (${c.fromSeconds}-${c.toSeconds} s)`,
+          );
+        }
+      }
+    }
+    const used = new Set(
+      tracks.flatMap((t) => t.clips.map((c) => ("component" in c ? c.component : ""))),
+    );
+    const names = Object.keys(components).sort(
+      (a, b) =>
+        Number(components[b]?.source === "project") - Number(components[a]?.source === "project") ||
+        a.localeCompare(b),
+    );
+    if (names.length > 0) lines.push("", "Components:");
+    for (const name of names) {
+      const c = components[name];
+      if (!c) continue;
+      lines.push(`  ${name} (${c.source}${used.has(name) ? ", used" : ""})`);
+      for (const [prop, d] of Object.entries(c.props)) {
+        const limits = [
+          d.min !== undefined ? `min ${d.min}` : "",
+          d.max !== undefined ? `max ${d.max}` : "",
+          d.options ? `options ${d.options.join("|")}` : "",
+          d.assetKind ? `${d.assetKind} asset` : "",
+        ].filter(Boolean);
+        lines.push(
+          `    ${prop}: ${d.kind}${d.item ? ` of ${d.item.kind}` : ""}, default ${JSON.stringify(d.default)}${limits.length ? `, ${limits.join(", ")}` : ""}${d.animatable ? ", animatable" : ""}`,
+        );
+      }
+    }
+    await out(lines.join("\n"));
+    await report(problems);
+    return code;
+  }
+
+  async renderFrame(pos: Record<string, string>, o: Options): Promise<number> {
+    const frameText = o.frame as string;
+    if (!/^\d+$/.test(frameText)) throw new UsageError("--frame must be a whole number");
+    const frame = Number(frameText);
+    const outFile = userPath(o.out as string);
+    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const total = structure(loaded)?.settings.durationFrames;
+    if (total !== undefined && frame >= total) {
+      throw new UsageError(`frame must be between 0 and ${total - 1}`);
+    }
+    let r: { png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] };
+    try {
+      r = await (await this.renderHost()).renderFrame(loaded, frame);
+    } catch (e) {
+      if (e instanceof RenderBlockedError) return this.blocked(e.problems, o);
+      throw e;
+    }
+    try {
+      await writeFile(outFile, r.png);
+    } catch (e) {
+      throw new CommandError(`cannot write ${outFile}: ${(e as Error).message}`);
+    }
+    const code = exitFor(r.problems, r.clipErrors);
+    if (o.json) {
+      await out(
+        JSON.stringify({
+          ok: code === EXIT.ok,
+          problems: r.problems,
+          clipErrors: r.clipErrors,
+          frame,
+          out: outFile,
+        }),
+      );
+    } else {
+      await out(`Wrote ${outFile} (frame ${frame})`);
+      await report(r.problems, r.clipErrors);
+    }
+    return code;
+  }
+
+  async export(pos: Record<string, string>, o: Options): Promise<number> {
+    const outFile = userPath(o.out as string);
+    const loaded = await loadProjectFolder(userPath(pos.dir as string));
+    const settings = structure(loaded)?.settings;
+    const tty = !o.json && process.stdout.isTTY === true;
+    const started = Date.now();
+    let r: { problems: Problem[]; clipErrors: ClipError[] };
+    try {
+      r = await (await this.renderHost()).exportMp4(loaded, outFile, (done, total) => {
+        if (o.json) void out(JSON.stringify({ type: "progress", done, total }));
+        else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
+      });
+    } catch (e) {
+      if (tty) await out("");
+      if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
+      if (e instanceof Error && e.message.startsWith("cannot write")) {
+        throw new CommandError(e.message);
+      }
+      throw e;
+    }
+    if (tty) await out("");
+    const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
+    const seconds = settings ? settings.durationFrames / settings.fps : null;
+    const code = exitFor(r.problems, r.clipErrors);
+    if (o.json) {
+      await out(
+        JSON.stringify({
+          type: "done",
+          ok: code === EXIT.ok,
+          problems: r.problems,
+          clipErrors: r.clipErrors,
+          out: outFile,
+          seconds,
+          renderSeconds,
+        }),
+      );
+    } else {
+      await out(`Wrote ${outFile} (${seconds ?? "?"} s of video) in ${renderSeconds} s`);
+      await report(r.problems, r.clipErrors);
+    }
+    return code;
+  }
+
+  async diagnostics(pos: Record<string, string>, o: Options): Promise<number> {
+    const base = { ok: true, problems: [], clipErrors: [] };
+    switch (pos.action) {
+      case "path": {
+        const path = diagnosticsDir();
+        await out(o.json ? JSON.stringify({ ...base, path }) : path);
+        return EXIT.ok;
+      }
+      case "list": {
+        const reports = await this.diag.listReports();
+        if (o.json) await out(JSON.stringify({ ...base, reports }));
+        else if (reports.length === 0) await out("No crash reports.");
+        else {
+          await out(
+            reports
+              .map((r) => `${r.id}  ${r.time}  ${r.kind} (${r.proc})  ${r.message}`)
+              .join("\n"),
+          );
+        }
+        return EXIT.ok;
+      }
+      default: {
+        let crash: unknown;
+        try {
+          crash = await this.diag.readReport(pos.id as string);
+        } catch (e) {
+          throw new CommandError((e as Error).message);
+        }
+        await out(
+          JSON.stringify(o.json ? { ...base, report: crash } : crash, null, o.json ? 0 : 2),
+        );
+        return EXIT.ok;
+      }
+    }
+  }
+
+  /** The project cannot be rendered at all: print its problems, exit 1. */
+  private async blocked(
+    problems: Problem[],
+    o: Options,
+    extra: Record<string, unknown> = {},
+  ): Promise<number> {
+    if (o.json) await out(JSON.stringify({ ...extra, ok: false, problems, clipErrors: [] }));
+    else {
+      await err("The project cannot be rendered:");
+      await report(problems);
+    }
+    return EXIT.problems;
+  }
+}
+
+/** Runs one CLI invocation and returns its exit code. */
+export async function runCli(argv: string[], diag: Diagnostics): Promise<number> {
+  const parsed = parseArgs(argv);
+  const json = parsed.ok ? parsed.options.json === true : parsed.json;
+  const fail = async (message: string, code: number, usage?: string) => {
+    if (json) {
+      await out(JSON.stringify({ ok: false, problems: [], clipErrors: [], error: message }));
+    } else {
+      await err(`error: ${message}`);
+      if (usage) await err(`\n${usage}`);
+    }
+    return code;
+  };
+  if (!parsed.ok) {
+    const cmd = parsed.command ? findCommand(parsed.command) : undefined;
+    return fail(parsed.message, EXIT.usage, cmd ? commandHelp(cmd) : usageText());
+  }
+
+  const cli = new Cli(diag);
+  const { positionals: pos, options: o } = parsed;
+  diag.log("info", "cli command", { command: parsed.command });
+  try {
+    switch (parsed.command) {
+      case "validate":
+        return await cli.validate(pos, o);
+      case "inspect":
+        return await cli.inspect(pos, o);
+      case "render-frame":
+        return await cli.renderFrame(pos, o);
+      case "export":
+        return await cli.export(pos, o);
+      case "diagnostics":
+        return await cli.diagnostics(pos, o);
+      default: {
+        // help
+        if (pos.command === undefined) {
+          await out(usageText());
+          return EXIT.ok;
+        }
+        const cmd = findCommand(pos.command);
+        if (!cmd) return await fail(`unknown command: ${pos.command}`, EXIT.usage, usageText());
+        await out(commandHelp(cmd));
+        return EXIT.ok;
+      }
+    }
+  } catch (e) {
+    if (e instanceof UsageError) return fail(e.message, EXIT.usage);
+    if (e instanceof CommandError) return fail(e.message, EXIT.problems);
+    const error = e instanceof Error ? e : new Error(String(e));
+    const dir = await diag
+      .reportCrash({
+        kind: "exception",
+        proc: "cli",
+        message: error.message,
+        ...(error.stack ? { stack: error.stack } : {}),
+        details: { command: parsed.command },
+      })
+      .catch(() => undefined);
+    return fail(
+      `unexpected error: ${error.message}${dir ? ` (crash report: ${dir})` : ""}`,
+      EXIT.crash,
+    );
+  } finally {
+    await cli.close();
+  }
+}

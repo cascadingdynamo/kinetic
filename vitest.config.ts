@@ -20,6 +20,8 @@ export default defineConfig({
           name: "integration",
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,
+          // builds the desktop bundles once, before the files run in parallel
+          globalSetup: ["apps/desktop/test/integration/global-setup.ts"],
           // these tests launch Electron and render/encode real frames
           testTimeout: 60000,
           hookTimeout: 60000,

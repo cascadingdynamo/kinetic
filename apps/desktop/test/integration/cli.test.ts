@@ -1,0 +1,225 @@
+/** Runs the real CLI: `electron dist/main.cjs <command> ...`, as `npm run cli -- ...` does. */
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
+import { PNG } from "pngjs";
+import { afterAll, describe, expect, it } from "vitest";
+import { buildOnce } from "./electron-harness.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const desktopDir = join(here, "..", "..");
+const repoRoot = join(desktopDir, "..", "..");
+const example = join(repoRoot, "examples", "hello-short");
+const fixtures = join(here, "..", "fixtures");
+const tmpRoot = mkdtempSync(join(tmpdir(), "va-cli-"));
+const diagDir = join(tmpRoot, "diagnostics");
+
+interface Run {
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  ms: number;
+}
+
+function cli(...args: string[]): Promise<Run> {
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const started = Date.now();
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+    cwd: tmpRoot,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: diagDir },
+  });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (d: Buffer) => {
+    stdout += d.toString();
+  });
+  child.stderr.on("data", (d: Buffer) => {
+    stderr += d.toString();
+  });
+  return new Promise((resolve) => {
+    child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+  });
+}
+
+/** The single JSON document a non-export command prints with --json. */
+function json(r: Run): Record<string, unknown> {
+  try {
+    return JSON.parse(r.stdout) as Record<string, unknown>;
+  } catch {
+    throw new Error(`stdout is not JSON (exit ${r.code}):\n${r.stdout}\nstderr:\n${r.stderr}`);
+  }
+}
+
+function project(name: string, files: Record<string, string>): string {
+  const dir = join(tmpRoot, name);
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  return dir;
+}
+
+afterAll(() => {
+  rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+describe("validate", () => {
+  it("passes the example project", async () => {
+    const r = await cli("validate", example, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    expect(json(r)).toMatchObject({ ok: true, problems: [], clipErrors: [] });
+    // Starting the render host is most of this; see the task report if it grows.
+    console.info(`validate took ${r.ms} ms`);
+  });
+
+  it("reports a JSON syntax error as file:line:col", async () => {
+    const dir = project("bad-json", {
+      "project.json": '{\n  "schemaVersion": 1,\n  "settings": { oops }\n}\n',
+    });
+    const r = await cli("validate", dir);
+    expect(r.code).toBe(1);
+    expect(r.stdout).toContain("project.json:3:");
+  });
+
+  it("reports a component syntax error with its file, line and column", async () => {
+    const r = await cli("validate", join(fixtures, "syntax-error"));
+    expect(r.code).toBe(1);
+    expect(r.stdout).toMatch(/components\/Bad\.ts:1:\d+/);
+  });
+});
+
+describe("inspect", () => {
+  it("summarizes clips and every component's props", async () => {
+    const r = await cli("inspect", example, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    const out = json(r) as {
+      ok: boolean;
+      settings: { durationFrames: number };
+      tracks: {
+        id: string;
+        clips: { id: string; from: number; to: number; toSeconds: number }[];
+      }[];
+      components: Record<string, { source: string; props: Record<string, { kind: string }> }>;
+    };
+    expect(out.ok).toBe(true);
+    expect(out.settings.durationFrames).toBe(450);
+    expect(out.tracks.flatMap((t) => t.clips).length).toBeGreaterThanOrEqual(8);
+    expect(out.tracks.some((t) => t.clips.length >= 4)).toBe(true);
+    const chart = out.tracks.flatMap((t) => t.clips).find((c) => c.id === "chart");
+    expect(chart).toMatchObject({ from: 90, to: 360, toSeconds: 12 });
+    expect(out.components.BarChart?.source).toBe("project");
+    expect(out.components.BarChart?.props.barGrowFrames?.kind).toBe("int");
+    expect(out.components.Text?.source).toBe("builtin");
+  });
+});
+
+describe("render-frame", () => {
+  it("rejects a frame out of range as a usage error", async () => {
+    const r = await cli(
+      "render-frame",
+      example,
+      "--frame",
+      "9999",
+      "--out",
+      join(tmpRoot, "x.png"),
+    );
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("frame must be between 0 and 449");
+    expect(existsSync(join(tmpRoot, "x.png"))).toBe(false);
+  });
+
+  it("still writes the PNG when a clip fails, exits 1 and names the clip", async () => {
+    const dir = project("unknown-component", {
+      "project.json": JSON.stringify({
+        schemaVersion: 1,
+        settings: { width: 64, height: 64, fps: 30, durationFrames: 10, background: "#000000" },
+        assets: [],
+        tracks: [
+          {
+            id: "t",
+            name: "T",
+            kind: "visual",
+            clips: [{ id: "ghost", component: "Nope", from: 0, duration: 10, props: {} }],
+          },
+        ],
+      }),
+    });
+    const out = join(tmpRoot, "ghost.png");
+    const r = await cli("render-frame", dir, "--frame", "0", "--out", out, "--json");
+    expect(r.code).toBe(1);
+    const res = json(r) as { ok: boolean; clipErrors: { clipId: string; kind: string }[] };
+    expect(res.ok).toBe(false);
+    expect(res.clipErrors).toContainEqual(
+      expect.objectContaining({ clipId: "ghost", kind: "unknown-component" }),
+    );
+    expect(PNG.sync.read(readFileSync(out)).width).toBe(64);
+  });
+});
+
+describe("export", () => {
+  it("writes the 15 s example and streams NDJSON progress", async () => {
+    const out = join(tmpRoot, "a.mp4");
+    const r = await cli("export", example, "--out", out, "--json");
+    expect(r.code, r.stderr).toBe(0);
+    const lines = r.stdout
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l) as Record<string, unknown>);
+    const last = lines[lines.length - 1];
+    expect(last).toMatchObject({ type: "done", ok: true, problems: [], clipErrors: [], out });
+    expect(last?.seconds).toBe(15);
+    const progress = lines.filter((l) => l.type === "progress");
+    expect(progress.length).toBeGreaterThan(1);
+    expect(progress[progress.length - 1]).toEqual({ type: "progress", done: 450, total: 450 });
+    const input = new Input({ source: new BufferSource(readFileSync(out)), formats: ALL_FORMATS });
+    expect(Math.abs((await input.computeDuration()) - 15)).toBeLessThanOrEqual(0.05);
+    console.info(`export took ${r.ms} ms`);
+  }, 300_000);
+});
+
+describe("usage and diagnostics", () => {
+  it("prints the usage text and exits 2 for an unknown command", async () => {
+    const r = await cli("frobnicate");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("unknown command: frobnicate");
+    expect(r.stderr).toContain("Usage: npm run cli -- <command>");
+    expect(r.stderr).toContain("render-frame <dir> --frame <n> --out <file.png> [--json]");
+  });
+
+  it("lists, shows and locates crash reports", async () => {
+    const id = "2026-11-30T10-00-00.000Z-abcdef";
+    mkdirSync(join(diagDir, "crashes", id), { recursive: true });
+    writeFileSync(
+      join(diagDir, "crashes", id, "report.json"),
+      JSON.stringify({
+        formatVersion: 1,
+        id,
+        time: "2026-11-30T10:00:00.000Z",
+        appVersion: "0.0.0-test",
+        kind: "exception",
+        proc: "cli",
+        message: "boom",
+        env: { os: "x", arch: "x", node: "x" },
+        recentOperations: [],
+        logTail: [],
+      }),
+    );
+    const path = await cli("diagnostics", "path", "--json");
+    expect(json(path)).toMatchObject({ ok: true, path: diagDir });
+    const list = await cli("diagnostics", "list");
+    expect(list.code).toBe(0);
+    expect(list.stdout).toContain(id);
+    expect(list.stdout).toContain("boom");
+    const show = await cli("diagnostics", "show", id, "--json");
+    expect(json(show)).toMatchObject({ ok: true, report: { id, message: "boom" } });
+    const missing = await cli("diagnostics", "show", "nope");
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain("Crash report not found: nope");
+  });
+});

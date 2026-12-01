@@ -23,7 +23,7 @@ Everything stays local. Other destinations (for example handing a report to Clau
 The hidden render window and its worker send their log lines and crashes to the main process, which writes them here. Because component code runs in the worker, main ignores malformed events and limits floods: per render job, one report per distinct error (at most 5) and at most 200 log lines; repeats and drops are summed up in one warning. Events outside any job get the same limits per rolling minute. An uncaught error or unhandled rejection in the worker is a crash report with `proc: "worker"`, in the host page `proc: "host"`. A worker stopped by the watchdog is only a warning in the log. If the render window's process dies, the report has kind `renderer-gone`. Inside the desktop app, Electron's native crash reporter is on with uploads off; its dumps go to the native subfolder. Details: [rendering](rendering.md).
 
 ## Exit code
-A crash in the CLI exits with code 70 after the report is written.
+A crash in the CLI exits with code 70 after the report is written. Expected failures are not crashes: project errors exit 1, usage errors 2.
 
 ## Where the code lives
-All of it is in `apps/desktop/src/diagnostics/`. The CLI `diagnostics list | show <id> | path` command arrives with the CLI.
+All of it is in `apps/desktop/src/diagnostics/`. Read reports from the command line with `npm run cli -- diagnostics list`, `show <id>` or `path` ([CLI reference](../generated/cli.md#diagnostics)).

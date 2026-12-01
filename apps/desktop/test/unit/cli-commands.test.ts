@@ -1,0 +1,123 @@
+import type { Problem } from "@video-app/project";
+import { describe, expect, it } from "vitest";
+import {
+  CLI_COMMANDS,
+  cliMarkdown,
+  EXIT,
+  formatProblems,
+  parseArgs,
+  usageText,
+} from "../../src/main/cli-commands.js";
+
+describe("parseArgs", () => {
+  it("parses a command, its positionals and options", () => {
+    expect(
+      parseArgs(["render-frame", "examples/x", "--frame", "12", "--out", "a.png", "--json"]),
+    ).toEqual({
+      ok: true,
+      command: "render-frame",
+      positionals: { dir: "examples/x" },
+      options: { frame: "12", out: "a.png", json: true },
+    });
+  });
+
+  it("accepts --name=value", () => {
+    const r = parseArgs(["export", "p", "--out=a.mp4"]);
+    expect(r.ok && r.options).toEqual({ out: "a.mp4" });
+  });
+
+  it("rejects an unknown command, unknown options and missing arguments", () => {
+    expect(parseArgs(["frobnicate"])).toMatchObject({
+      ok: false,
+      message: "unknown command: frobnicate",
+    });
+    expect(parseArgs([])).toMatchObject({ ok: false, message: "no command given" });
+    expect(parseArgs(["validate", "p", "--nope"])).toMatchObject({
+      ok: false,
+      message: "validate: unknown option --nope",
+    });
+    expect(parseArgs(["validate"])).toMatchObject({
+      ok: false,
+      message: "validate: missing <dir>",
+    });
+    expect(parseArgs(["render-frame", "p", "--out", "a.png"])).toMatchObject({
+      ok: false,
+      message: "render-frame: missing --frame <n>",
+    });
+    expect(parseArgs(["export", "p", "--out"])).toMatchObject({
+      ok: false,
+      message: "export: --out needs a value",
+    });
+    expect(parseArgs(["validate", "p", "q"])).toMatchObject({
+      ok: false,
+      message: "validate: unexpected argument q",
+    });
+  });
+
+  it("checks the diagnostics action", () => {
+    expect(parseArgs(["diagnostics", "show", "abc"])).toMatchObject({
+      ok: true,
+      positionals: { action: "show", id: "abc" },
+    });
+    expect(parseArgs(["diagnostics", "show"])).toMatchObject({
+      ok: false,
+      message: "diagnostics: show needs a report <id>",
+    });
+    expect(parseArgs(["diagnostics", "wipe"])).toMatchObject({
+      ok: false,
+      message: "diagnostics: <action> must be one of list, show, path",
+    });
+  });
+
+  it("keeps the --json flag visible on errors so the error can be printed as JSON", () => {
+    expect(parseArgs(["frobnicate", "--json"])).toMatchObject({ ok: false, json: true });
+  });
+});
+
+describe("formatProblems", () => {
+  it("groups by file with file:line:col, severity, code and JSON path", () => {
+    const problems: Problem[] = [
+      { severity: "warning", code: "unknown-prop", message: "Unknown prop", path: ["tracks", 0] },
+      {
+        severity: "error",
+        code: "component-build",
+        message: "Unexpected ;",
+        path: [],
+        file: "components/Bad.ts",
+        line: 1,
+        column: 39,
+      },
+      {
+        severity: "error",
+        code: "json-syntax",
+        message: "Unexpected token",
+        path: [],
+        file: "project.json",
+        line: 3,
+        column: 5,
+      },
+    ];
+    expect(formatProblems(problems)).toBe(
+      [
+        "components/Bad.ts",
+        "  error    components/Bad.ts:1:39  Unexpected ; (component-build)",
+        "project.json",
+        "  error    project.json:3:5  Unexpected token (json-syntax)",
+        "  warning  project.json  tracks[0]  Unknown prop (unknown-prop)",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("the command table", () => {
+  it("drives the usage text and the generated reference", () => {
+    const usage = usageText();
+    const md = cliMarkdown();
+    for (const c of CLI_COMMANDS) {
+      expect(usage).toContain(c.usage);
+      expect(md).toContain(`## ${c.name}\n`);
+      expect(md).toContain(c.usage);
+    }
+    expect(EXIT).toEqual({ ok: 0, problems: 1, usage: 2, crash: 70 });
+  });
+});
