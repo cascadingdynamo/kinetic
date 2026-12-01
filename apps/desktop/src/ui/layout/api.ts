@@ -8,9 +8,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { getPanel, getPanels } from "../panels/registry.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
-import type { Choice } from "./regions.js";
+import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
-import { createBeside, type SerializedLayout, type Side } from "./tree.js";
+import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
 import { validateLayout } from "./validate.js";
 
 export type { SerializedLayout } from "./tree.js";
@@ -83,45 +83,94 @@ function renderPanel(panelId: string, el: HTMLElement): () => void {
   return () => queueMicrotask(() => root.unmount());
 }
 
-function sideOfCentre(groupEl: HTMLElement, axis: "x" | "y"): Side {
-  const g = groupEl.getBoundingClientRect();
-  const d = need().el.getBoundingClientRect();
-  if (axis === "x") return g.left + g.width / 2 < d.left + d.width / 2 ? "left" : "right";
-  return g.top + g.height / 2 < d.top + d.height / 2 ? "top" : "bottom";
+/** Called when a move choice in a menu is hovered or focused (null: the menu closed). */
+export type ChoiceHover = (panelId: string, choice: LayoutChoice | null) => void;
+const hoverListeners = new Set<ChoiceHover>();
+/** A compass choice aimed at `group`. */
+const aim = (c: Choice, group: string): LayoutChoice => ({
+  k: c.k,
+  ...(c.side ? { side: c.side } : {}),
+  ...(c.scope ? { scope: c.scope } : {}),
+  group,
+});
+const hover = (panelId: string, choice: LayoutChoice | null) => {
+  for (const cb of hoverListeners) cb(panelId, choice);
+};
+
+const CREATE_LABEL: Record<Side, string> = {
+  left: "New column left",
+  right: "New column right",
+  top: "New row above",
+  bottom: "New row below",
+};
+const SPAN_LABEL: Record<Side, [full: string, partial: string]> = {
+  left: ["Full-height column left", "Tall column left"],
+  right: ["Full-height column right", "Tall column right"],
+  top: ["Full-width row above", "Wide row above"],
+  bottom: ["Full-width row below", "Wide row below"],
+};
+
+/** The choices the compass would offer for moving `panelId` over `targetId`'s panel: the same
+    candidates, minus spans that duplicate the plain choice, minus no-ops and equal results. */
+export function choicesOver(
+  panelId: string,
+  targetId: string,
+): { label: string; choice: LayoutChoice }[] {
+  const d = need();
+  const target = d.api.getPanel(targetId);
+  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
+  const group = target.group.id;
+  const snap = d.api.toJSON();
+  const plans = new Map<ChoiceKey, Plan>();
+  const candidates = COMPASS_CHOICES.filter(
+    (c) => !(c.scope === "span" && c.side && isDuplicateSpan(snap, group, c.side)),
+  ).map((c) => {
+    const plan = layout.previewChoice(panelId, aim(c, group));
+    if (plan) plans.set(c.k, plan);
+    return { choice: c, signature: plan?.signature ?? null };
+  });
+  const { width, height } = d.size();
+  return dedupeChoices(candidates).map((c) => {
+    const choice = aim(c, group);
+    if (c.k === "stack" || !c.side) {
+      return { label: `Stack with ${target.title ?? targetId}`, choice };
+    }
+    if (c.scope !== "span") return { label: CREATE_LABEL[c.side], choice };
+    const m = plans.get(c.k)?.moved;
+    const horizontal = c.side === "left" || c.side === "right";
+    const full = !!m && (horizontal ? m.h >= height - 2 : m.w >= width - 2);
+    return { label: SPAN_LABEL[c.side][full ? 0 : 1], choice };
+  });
 }
 
-/** The tab menu's entries for `panelId`, each already checked against the shadow twin. */
-function tabMenuItems(panelId: string): (TabMenuItem | "separator")[] {
+/** Step one: one entry per other open panel; choosing it opens step two at the same place. */
+function moveEntries(panelId: string, at: { x: number; y: number }): TabMenuItem[] {
+  return need()
+    .api.panels.filter((p) => p.id !== panelId)
+    .map((p) => {
+      const enabled = choicesOver(panelId, p.id).length > 0;
+      return {
+        label: `Next to ${p.title ?? p.id}…`,
+        enabled,
+        run: () => openChooser(panelId, p.id, at),
+      };
+    });
+}
+
+/** The tab's right-click menu: the move entries, then maximise and close. */
+function tabMenuItems(
+  panelId: string,
+  at: { x: number; y: number },
+): (TabMenuItem | "separator")[] {
   const d = need();
   const panel = d.api.getPanel(panelId);
   if (!panel) return [];
   const group = panel.group;
-  const item = (label: string, c: LayoutChoice): TabMenuItem => ({
-    label,
-    enabled: layout.previewChoice(panelId, c) !== null,
-    run: () => layout.applyChoice(panelId, c),
-  });
-  const create = (label: string, side: Side, scope: "panel" | "span") =>
-    item(label, { k: scope === "span" ? `${side}-span` : side, side, scope });
-  const stacks = d.api.groups
-    .filter((g) => g !== group)
-    .map((g) =>
-      item(`Stack with ${g.panels.map((p) => p.title ?? p.id).join(" · ")}`, {
-        k: "stack",
-        group: g.id,
-      }),
-    );
+  const moves = moveEntries(panelId, at);
   const maximized = group.api.isMaximized();
   return [
-    ...stacks,
-    ...(stacks.length ? ["separator" as const] : []),
-    create("New column left", "left", "panel"),
-    create("New column right", "right", "panel"),
-    create("New row above", "top", "panel"),
-    create("New row below", "bottom", "panel"),
-    create("Span full width", sideOfCentre(group.element, "y"), "span"),
-    create("Span full height", sideOfCentre(group.element, "x"), "span"),
-    "separator",
+    ...moves,
+    ...(moves.length ? ["separator" as const] : []),
     {
       label: maximized ? "Restore size" : "Maximise",
       enabled: d.api.groups.length > 1 || maximized,
@@ -139,18 +188,38 @@ function tabMenuItems(panelId: string): (TabMenuItem | "separator")[] {
   ];
 }
 
-function openTabMenu(panelId: string, x: number, y: number): void {
+function showMenu(
+  label: string,
+  at: { x: number; y: number },
+  items: (TabMenuItem | "separator")[],
+  panelId: string,
+): void {
   if (!menuHost) return;
-  const close = () => menuHost?.root.render(null);
+  const close = () => {
+    menuHost?.root.render(null);
+    hover(panelId, null);
+  };
   menuHost.root.render(
-    createElement(TabMenu, {
-      key: `${panelId}:${x}:${y}:${Date.now()}`,
-      at: { x, y },
-      panelTitle: titleOf(panelId),
-      items: tabMenuItems(panelId),
-      onClose: close,
+    createElement(TabMenu, { key: `${label}:${Date.now()}`, at, label, items, onClose: close }),
+  );
+}
+
+function openTabMenu(panelId: string, x: number, y: number): void {
+  const at = { x, y };
+  showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
+}
+
+/** Step two: where to put `panelId` relative to `targetId`. */
+function openChooser(panelId: string, targetId: string, at: { x: number; y: number }): void {
+  const items = choicesOver(panelId, targetId).map(
+    ({ label, choice }): TabMenuItem => ({
+      label,
+      enabled: true,
+      run: () => layout.applyChoice(panelId, choice),
+      hover: () => hover(panelId, choice),
     }),
   );
+  showMenu(`Move ${titleOf(panelId)} next to ${titleOf(targetId)}`, at, items, panelId);
 }
 
 /** Adds a closed panel at its default place, sized like the presets' side panels. */
@@ -199,6 +268,23 @@ export const layout = {
     menuHost = null;
     dock?.dispose();
     dock = null;
+  },
+
+  /** Opens the move chooser for `panelId` (default: the active panel) below its tab. */
+  openMoveChooser(panelId?: string): void {
+    const d = need();
+    const id = panelId ?? d.api.activePanel?.id;
+    const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
+    if (!id || !tab) return;
+    const r = tab.getBoundingClientRect();
+    const at = { x: r.left, y: r.bottom };
+    showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+  },
+
+  /** Subscribes to hovered move choices in the menus (Task 8 draws their preview). */
+  onChoiceHover(cb: ChoiceHover): () => void {
+    hoverListeners.add(cb);
+    return () => hoverListeners.delete(cb);
   },
 
   /** Ids of the panels open now. */

@@ -12,6 +12,8 @@ export type MenuEntry =
       shortcut?: string;
       disabled?: boolean;
       onSelect: () => void;
+      /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
+      onHover?: () => void;
     }
   | { separator: true };
 
@@ -139,6 +141,8 @@ function MenuItem({
       className="k-menu-item"
       disabled={item.disabled}
       tabIndex={-1}
+      onPointerEnter={item.onHover}
+      onFocus={item.onHover}
       onClick={() => {
         onClose();
         item.onSelect();

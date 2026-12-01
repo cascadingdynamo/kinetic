@@ -64,6 +64,10 @@ const tabCentre = (id: string) =>
   `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
 const OPEN = `${L}.openPanels().slice().sort()`;
+/** The id of the group holding panel `id`, from the serialized layout. */
+const GROUP_OF = (id: string) =>
+  `(() => { const find = (n) => n.type === "leaf" ? (n.data.views.includes("${id}") ? n.data.id : null)
+     : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
 
@@ -195,31 +199,53 @@ describe.each([
     expect(off((await a.ui(groupRect("preview"))) as Rect, before)).toBeLessThanOrEqual(1);
   });
 
-  it("tab menu 'New row below' then 'Span full width' match their previews (0–6 px)", async () => {
+  it("tab menu: Problems → next to Preview offers the compass choices; they land where previewed (0–6 px)", async () => {
     const a = await start();
-    await a.ui(`${L}.applyPreset("Compact")`);
-    await until(a, `${L}.openPanels().length === 4 && !!(${groupRect("problems")})`);
-
-    await rightClickTab(a, "inspector");
+    await a.ui(
+      "window.__hov = []; window.__kineticLayout.onChoiceHover((p, c) => window.__hov.push(c && c.k)); 0",
+    );
+    await rightClickTab(a, "problems");
+    const first = await menuLabels(a);
+    expect(first).toEqual(
+      expect.arrayContaining(["Next to Preview…", "Next to Inspector…", "Next to Timeline…"]),
+    );
+    expect(first).toEqual(expect.arrayContaining(["Maximise", "Close", "Close others"]));
+    await clickMenuItem(a, "Next to Preview…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    const second = await menuLabels(a);
+    expect(second).toEqual(
+      expect.arrayContaining([
+        "Stack with Preview",
+        "New column left",
+        "New column right",
+        "New row above",
+        "New row below",
+      ]),
+    );
+    expect(new Set(second).size).toBe(second.length);
     await shot(a, `task-7-tab-menu-${width}x${height}.png`);
+    // the hover hook fires as the chooser's items take focus (Task 8 draws the preview there)
+    expect(((await a.ui("window.__hov")) as unknown[]).length).toBeGreaterThan(0);
+
+    const previewGroup = await a.ui(GROUP_OF("preview"));
     const below = (await a.ui(
-      `${L}.previewChoice("inspector", { k: "bottom", side: "bottom", scope: "panel" })?.moved`,
+      `${L}.previewChoice("problems", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(previewGroup)} })?.moved`,
     )) as Rect | null;
     expect(below).not.toBeNull();
     await clickMenuItem(a, "New row below");
     await sleep(400); // the slide
-    expect(off((await a.ui(groupRect("inspector"))) as Rect, below as Rect)).toBeLessThanOrEqual(6);
+    expect(off((await a.ui(groupRect("problems"))) as Rect, below as Rect)).toBeLessThanOrEqual(6);
 
+    // a span: Inspector next to Preview, as a full-width row above everything
     await rightClickTab(a, "inspector");
-    const side = await a.ui(
-      `(() => { const g = ${groupRect("inspector")}; const d = document.querySelector('[data-dock]').getBoundingClientRect();
-         return g.y + g.h / 2 < d.top + d.height / 2 ? "top" : "bottom"; })()`,
-    );
+    await clickMenuItem(a, "Next to Preview…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    expect(await menuLabels(a)).toContain("Full-width row above");
     const span = (await a.ui(
-      `${L}.previewChoice("inspector", { k: "${side}-span", side: "${side}", scope: "span" })?.moved`,
+      `${L}.previewChoice("inspector", { k: "top-span", side: "top", scope: "span", group: ${JSON.stringify(previewGroup)} })?.moved`,
     )) as Rect | null;
     expect(span).not.toBeNull();
-    await clickMenuItem(a, "Span full width");
+    await clickMenuItem(a, "Full-width row above");
     await sleep(400);
     const got = (await a.ui(groupRect("inspector"))) as Rect;
     expect(off(got, span as Rect)).toBeLessThanOrEqual(6);
@@ -227,6 +253,23 @@ describe.each([
       "document.querySelector('[data-dock]').getBoundingClientRect().width",
     )) as number;
     expect(got.w).toBeGreaterThan(dockW - 4);
+  });
+
+  it("Ctrl+K 'Move panel' opens the chooser for the active panel", async () => {
+    const a = await start();
+    await a.ui(`${L}.showPanel("timeline")`);
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "move panel");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
+    expect(await menuLabels(a)).toEqual(
+      expect.arrayContaining(["Next to Preview…", "Next to Problems…", "Next to Inspector…"]),
+    );
+    await clickMenuItem(a, "Next to Problems…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Problems"]')`);
+    expect(await menuLabels(a)).toContain("Stack with Problems");
   });
 
   it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
@@ -284,6 +327,7 @@ describe.each([
     const pr = (await a.ui(groupRect("problems"))) as Rect;
     const pv = (await a.ui(groupRect("preview"))) as Rect;
     expect(Math.abs(pr.w - pv.w)).toBeGreaterThan(20);
+    const insBefore = (await a.ui(groupRect("inspector"))) as Rect;
     const x = Math.round(pr.x + pr.w);
     const y = Math.round(pr.y + pr.h / 2);
     expect(await a.ui(`!!document.elementFromPoint(${x}, ${y})?.closest('.dv-sash')`)).toBe(true);
@@ -293,9 +337,34 @@ describe.each([
       `(() => { const a = ${groupRect("problems")}, b = ${groupRect("preview")}; return Math.abs(a.w - b.w) <= 2; })()`,
     );
     // the other areas keep their sizes
+    const ins = (await a.ui(groupRect("inspector"))) as Rect;
+    expect(Math.abs(ins.w - insBefore.w)).toBeLessThanOrEqual(1);
     const tl = (await a.ui(groupRect("timeline"))) as Rect;
     expect(tl.w).toBeGreaterThan(width - 40);
   });
+
+  for (const which of ["first", "middle"] as const) {
+    it(`double-click the ${which} divider of three columns evens its two neighbours only`, async () => {
+      const a = await start();
+      // columns at 15 % / 25 % / 60 % (the review's 200 / 300 / 500 case): uneven enough that a
+      // divider confusing its neighbours would show
+      await a.ui(`(() => { const j = ${L}.serialize(); const row = j.grid.root.data[0];
+        const w = j.grid.width; [0.15, 0.25, 0.6].forEach((f, i) => { row.data[i].size = w * f; });
+        ${L}.restoreOrDefault(j); })()`);
+      const ids = ["problems", "preview", "inspector"];
+      const before = (await Promise.all(ids.map((id) => a.ui(groupRect(id))))) as Rect[];
+      const [l, r, other] = which === "first" ? [0, 1, 2] : [1, 2, 0];
+      const left = before[l] as Rect;
+      dblclick(a, Math.round(left.x + left.w), Math.round(left.y + left.h / 2));
+      await until(
+        a,
+        `(() => { const a = ${groupRect(ids[l] as string)}, b = ${groupRect(ids[r] as string)}; return Math.abs(a.w - b.w) <= 2; })()`,
+      );
+      await sleep(100);
+      const after = (await a.ui(groupRect(ids[other] as string))) as Rect;
+      expect(Math.abs(after.w - (before[other] as Rect).w)).toBeLessThanOrEqual(1);
+    });
+  }
 
   it("divider hit area is at least 8 px wide", async () => {
     const a = await start();

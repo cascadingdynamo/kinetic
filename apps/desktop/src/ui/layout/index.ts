@@ -5,6 +5,7 @@
  */
 export {
   BUILT_IN_PRESETS,
+  type ChoiceHover,
   type Layout,
   type LayoutChoice,
   layout,

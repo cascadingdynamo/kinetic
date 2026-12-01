@@ -353,13 +353,24 @@ function evenSash(sash: HTMLElement): void {
     const r = R(el);
     return horizontal ? [r.left, r.right] : [r.top, r.bottom];
   };
-  const near = (a: number) => Math.abs(a - c) <= s.width + s.height; // within one sash
+  // The views either side of the divider: the one ending nearest its centre line, and the one
+  // starting nearest it, both within one divider thickness (measured along the split axis).
+  const thick = horizontal ? s.width : s.height;
   let a: number[] | undefined;
   let b: number[] | undefined;
+  let aGap = thick;
+  let bGap = thick;
   for (const v of views.children) {
     const [lo = 0, hi = 0] = span(v);
-    if (hi > lo && near(hi) && lo < c) a = [lo, hi];
-    if (hi > lo && near(lo) && hi > c) b = [lo, hi];
+    if (hi <= lo) continue;
+    if (lo < c && Math.abs(hi - c) <= aGap) {
+      aGap = Math.abs(hi - c);
+      a = [lo, hi];
+    }
+    if (hi > c && Math.abs(lo - c) <= bGap) {
+      bGap = Math.abs(lo - c);
+      b = [lo, hi];
+    }
   }
   if (!a || !b) return;
   const delta = Math.round(((b[1] ?? 0) - (b[0] ?? 0) - ((a[1] ?? 0) - (a[0] ?? 0))) / 2);

@@ -43,6 +43,13 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       run: deps.savePreset,
     },
     {
+      id: "layout.movePanel",
+      title: "Move panel…",
+      category: "Layout",
+      when: () => layout.openPanels().length > 1,
+      run: () => layout.openMoveChooser(),
+    },
+    {
       id: "layout.reset",
       title: "Reset layout",
       category: "Layout",
