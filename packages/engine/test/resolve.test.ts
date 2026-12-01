@@ -138,6 +138,51 @@ describe("resolveFrame", () => {
   });
 });
 
+describe("resolveFrame leftover keys", () => {
+  const Card = defineComponent<unknown>({
+    name: "Card",
+    props: {
+      box: p.object({ w: p.number({ default: 1 }) }),
+      items: p.list(p.object({ w: p.number() }), { default: [{ w: 9 }] }),
+      size: p.number({ default: 5 }),
+    },
+    draw: () => {},
+  });
+  const cards: ComponentRegistry = new Map([["Card", Card]]);
+  const card = (props: object, transform?: object) => ({
+    id: "k",
+    component: "Card",
+    from: 0,
+    duration: 10,
+    props,
+    ...(transform ? { transform } : {}),
+  });
+
+  it("keeps an object or list value with a stray key and drops only the key", () => {
+    const pr = proj([
+      vt([card({ box: { w: 3, extra: 1 }, items: [{ w: 1 }, { w: 2, zz: true }] })]),
+    ]);
+    const item = resolveFrame(pr, cards, 0).items[0];
+    expect(item?.props.box).toEqual({ w: 3 });
+    expect(item?.props.items).toEqual([{ w: 1 }, { w: 2 }]);
+    expect(item?.propIssues).toEqual([]);
+  });
+
+  it("still falls back for a keyframe with an unknown key (validation reports it as an error)", () => {
+    const pr = proj([
+      vt([
+        card(
+          { size: { keyframes: [{ frame: 0, value: 0, ease: "easeInCubic" }] } },
+          { x: { keyframes: [{ frame: 0, value: 7, extra: 1 }] } },
+        ),
+      ]),
+    ]);
+    const item = resolveFrame(pr, cards, 0).items[0];
+    expect(item?.props.size).toBe(5);
+    expect(item?.propIssues).toEqual(["transform.x", "size"]);
+  });
+});
+
 describe("resolveFrame keyframes", () => {
   it("keyframes are absolute project frames, not clip-relative", () => {
     const pr = proj([

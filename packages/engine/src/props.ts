@@ -150,16 +150,58 @@ const easingSchema = z.union([
   }),
 ]);
 
+/**
+ * `def.schema` with every object (at any depth of lists and objects) ignoring keys it does not
+ * know instead of failing. Rendering uses it so leftover data never discards a value.
+ */
+function stripping(def: PropDef): z.ZodType {
+  if (def.kind === "object" && def.shape) {
+    const zs: Record<string, z.ZodType> = {};
+    for (const [k, d] of Object.entries(def.shape)) zs[k] = stripping(d);
+    return z.object(zs);
+  }
+  if (def.kind === "list" && def.item) return z.array(stripping(def.item));
+  return def.schema;
+}
+
+export interface PropValueSchemaOptions {
+  /**
+   * Unknown keys inside object values (p.object, list items): "reject" (default; validation
+   * reports them) or "strip" (rendering: drop them, keep the rest). Keys inside keyframes and
+   * next to `keyframes` are always rejected: a typo there would silently change the animation.
+   */
+  unknownKeys?: "reject" | "strip";
+}
+
 /** Accepts the static value, or (if animatable) `{ keyframes: [...] }` (ordering is checked by the project package). */
-export function propValueSchema(def: PropDef): z.ZodType {
-  if (!def.animatable) return def.schema;
+export function propValueSchema(def: PropDef, o: PropValueSchemaOptions = {}): z.ZodType {
+  const cache = o.unknownKeys === "strip" ? stripCache : rejectCache;
+  let schema = cache.get(def);
+  if (!schema) {
+    schema = buildValueSchema(def, o);
+    cache.set(def, schema);
+  }
+  return schema;
+}
+
+// Rendering asks for the same prop's schema on every frame; build it once per PropDef.
+const stripCache = new WeakMap<PropDef, z.ZodType>();
+const rejectCache = new WeakMap<PropDef, z.ZodType>();
+
+function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
+  const value = o.unknownKeys === "strip" ? stripping(def) : def.schema;
+  if (!def.animatable) return value;
   const keyframe = z.strictObject({
     frame: z.number().int().min(0),
-    value: def.schema,
+    value,
     easing: easingSchema.optional(),
   });
-  return z.union([def.schema, z.strictObject({ keyframes: z.array(keyframe).min(1) })]);
+  return z.union([value, z.strictObject({ keyframes: z.array(keyframe).min(1) })]);
 }
+
+/** The keys a keyframes wrapper and a single keyframe may have. */
+export const KEYFRAMES_KEYS = ["keyframes"] as const;
+export const KEYFRAME_KEYS = ["frame", "value", "easing"] as const;
 
 // Relies on structuredClone as a host global (browsers, workers and Node >= 17).
 export function defaultProps(def: { props: Record<string, PropDef> }): Record<string, unknown> {

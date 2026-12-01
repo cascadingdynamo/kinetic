@@ -1,6 +1,8 @@
 import {
   type ComponentRegistry,
   isKeyframed,
+  KEYFRAME_KEYS,
+  KEYFRAMES_KEYS,
   type PropDef,
   p,
   propValueSchema,
@@ -151,15 +153,27 @@ export function validateProject(
 
   function reportZod(err: z.ZodError, base: Path, clipId: string, keyframed = false): void {
     // When the value is keyframed, explain the keyframes branch (the union's second member).
-    const emit = (issue: z.core.$ZodIssue): void => {
+    const emit = (issue: z.core.$ZodIssue, inKeyframes: boolean): void => {
       const ip = [...base, ...toPath(issue.path)];
       if (issue.code === "invalid_union" && keyframed && issue.errors[1]) {
-        for (const sub of issue.errors[1]) emit(sub);
+        for (const sub of issue.errors[1]) emit(sub, true);
         return;
       }
       if (issue.code === "unrecognized_keys") {
+        // A typo inside a keyframe or next to `keyframes` silently changes the animation: error.
+        // Leftover keys anywhere else (inside object values) are only warnings.
+        const wrapper = inKeyframes && issue.path.length === 0;
+        const keyframe = inKeyframes && issue.path.length === 2 && issue.path[0] === "keyframes";
         for (const key of issue.keys) {
-          add("warning", "unknown-prop", `Unknown key "${key}"`, [...ip, key], clipId);
+          if (wrapper) {
+            const msg = `Unknown key "${key}" next to "keyframes"${didYouMean(key, KEYFRAMES_KEYS)}`;
+            add("error", "invalid-prop", msg, [...ip, key], clipId);
+          } else if (keyframe) {
+            const msg = `Unknown keyframe key "${key}"${didYouMean(key, KEYFRAME_KEYS)}`;
+            add("error", "invalid-prop", msg, [...ip, key], clipId);
+          } else {
+            add("warning", "unknown-prop", `Unknown key "${key}"`, [...ip, key], clipId);
+          }
         }
         return;
       }
@@ -170,7 +184,7 @@ export function validateProject(
       }
       add("error", "invalid-prop", message, ip, clipId);
     };
-    for (const issue of err.issues) emit(issue);
+    for (const issue of err.issues) emit(issue, keyframed);
   }
 
   function checkTransform(
@@ -238,6 +252,34 @@ export function validateProject(
   }
 
   return { project, problems };
+}
+
+/** ` (did you mean "x"?)` for the closest allowed key within 2 edits (or sharing its first 3 letters), else "". */
+function didYouMean(key: string, allowed: readonly string[]): string {
+  let best: string | undefined;
+  let bestDistance = 3;
+  for (const a of allowed) {
+    const sharesStart = key.length >= 3 && a.startsWith(key.slice(0, 3));
+    const d = Math.min(editDistance(key, a), sharesStart ? 2 : 3);
+    if (d < bestDistance) {
+      best = a;
+      bestDistance = d;
+    }
+  }
+  return best === undefined ? "" : ` (did you mean "${best}"?)`;
+}
+
+function editDistance(a: string, b: string): number {
+  let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    const row = [i];
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      row[j] = Math.min((prev[j] ?? 0) + 1, (row[j - 1] ?? 0) + 1, (prev[j - 1] ?? 0) + cost);
+    }
+    prev = row;
+  }
+  return prev[b.length] ?? 0;
 }
 
 export { hasErrors };

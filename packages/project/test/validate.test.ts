@@ -79,6 +79,49 @@ describe("validateProject", () => {
     expect(r.problems[0]?.message).toMatch(/int/i);
   });
 
+  it("rejects unknown keys inside a keyframe as an error, with a did-you-mean hint", () => {
+    const j = minimal();
+    setClips(j, [
+      clip("a", 0, 30, {
+        props: { size: { keyframes: [{ frame: 0, value: 0, ease: "easeInCubic" }] } },
+        transform: { x: { keyframes: [{ frame: 0, value: 0, frmae: 2 }] } },
+      }),
+    ]);
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.transform.x.keyframes.0.frmae"],
+      ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.0.ease"],
+    ]);
+    const messages = r.problems.map((x) => x.message);
+    expect(messages[1]).toBe('Unknown keyframe key "ease" (did you mean "easing"?)');
+    expect(messages[0]).toBe('Unknown keyframe key "frmae" (did you mean "frame"?)');
+    expect(hasErrors(r.problems)).toBe(true);
+  });
+
+  it("rejects unknown keys next to keyframes as an error", () => {
+    const j = minimal();
+    setClips(j, [
+      clip("a", 0, 30, {
+        props: { size: { keyframes: [{ frame: 0, value: 0 }], loop: true, keyframe: 1 } },
+      }),
+    ]);
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => [x.code, x.severity, x.path.join("."), x.message])).toEqual([
+      [
+        "invalid-prop",
+        "error",
+        "tracks.0.clips.0.props.size.loop",
+        'Unknown key "loop" next to "keyframes"',
+      ],
+      [
+        "invalid-prop",
+        "error",
+        "tracks.0.clips.0.props.size.keyframe",
+        'Unknown key "keyframe" next to "keyframes" (did you mean "keyframes"?)',
+      ],
+    ]);
+  });
+
   it("checks transform keyframes", () => {
     const j = minimal();
     setClips(j, [

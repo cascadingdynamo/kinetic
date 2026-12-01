@@ -18,9 +18,12 @@ export {
 } from "./keyframes.js";
 export {
   defaultProps,
+  KEYFRAME_KEYS,
+  KEYFRAMES_KEYS,
   type PropDef,
   type PropKind,
   type PropMeta,
+  type PropValueSchemaOptions,
   p,
   propValueSchema,
 } from "./props.js";

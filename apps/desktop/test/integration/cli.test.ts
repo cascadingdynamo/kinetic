@@ -1,6 +1,14 @@
 /** Runs the real CLI: `electron dist/main.cjs <command> ...`, as the `kinetic` command does. */
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -92,6 +100,19 @@ describe("validate", () => {
     const r = await cli("validate", dir);
     expect(r.code).toBe(1);
     expect(r.stdout).toContain("project.json:3:");
+  });
+
+  it("fails on a keyframe key typo (exit 1) and names the right key", async () => {
+    const text = readFileSync(join(example, "project.json"), "utf8");
+    const json0 = JSON.parse(text) as { tracks: { clips: { transform?: unknown }[] }[] };
+    const clip0 = json0.tracks[0]?.clips[0] as { transform?: Record<string, unknown> };
+    clip0.transform = { opacity: { keyframes: [{ frame: 0, value: 0, ease: "easeInCubic" }] } };
+    const dir = project("keyframe-typo", { "project.json": JSON.stringify(json0) });
+    cpSync(join(example, "components"), join(dir, "components"), { recursive: true });
+    cpSync(join(example, "assets"), join(dir, "assets"), { recursive: true });
+    const r = await cli("validate", dir);
+    expect(r.code, r.stderr).toBe(1);
+    expect(r.stdout).toContain('Unknown keyframe key "ease" (did you mean "easing"?)');
   });
 
   it("reports a component syntax error with its file, line and column", async () => {

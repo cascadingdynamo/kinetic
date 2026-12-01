@@ -95,8 +95,12 @@ export function resolveFrame(
           const raw = clip.props[name];
           if (raw === undefined) {
             props[name] = structuredClone(pd.default);
-          } else if (propValueSchema(pd).safeParse(raw).success) {
-            props[name] = resolveProp(pd, raw, frame);
+            continue;
+          }
+          // Leftover keys in object values are only warnings: drop them, keep the value.
+          const parsed = propValueSchema(pd, { unknownKeys: "strip" }).safeParse(raw);
+          if (parsed.success) {
+            props[name] = resolveProp(pd, parsed.data, frame);
           } else {
             props[name] = structuredClone(pd.default);
             propIssues.push(name);
