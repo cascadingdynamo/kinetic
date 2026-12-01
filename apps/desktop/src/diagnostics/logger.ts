@@ -2,7 +2,8 @@ import { appendFile, appendFileSync, writeFileSync } from "node:fs";
 import { sanitize, sanitizeRecord } from "./sanitize.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
-export type ProcName = "main" | "cli" | "host" | "worker" | "ui";
+/** `app` is the window app's main process, `ui` its page, `cli` a command-line run. */
+export type ProcName = "main" | "cli" | "app" | "host" | "worker" | "ui";
 
 export interface LogEvent {
   /** ISO time */

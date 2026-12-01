@@ -1,0 +1,60 @@
+import type { CrashReport } from "./crash-report.js";
+import { redactPaths } from "./sinks.js";
+
+const json = (v: unknown) => JSON.stringify(v);
+
+/**
+ * A crash report as plain text for pasting into a message or an issue. The user's home folder is
+ * replaced with `~` (same rule as any sink that leaves the machine).
+ */
+export function formatReportText(r: CrashReport): string {
+  const lines: string[] = [
+    `Kinetic ${r.appVersion} crash report ${r.id}`,
+    "",
+    "What happened",
+    `  Time: ${r.time}`,
+    `  Kind: ${r.kind}`,
+    `  Where: ${r.proc}`,
+    `  Message: ${r.message}`,
+  ];
+  if (r.stack) lines.push("", "Stack", ...r.stack.split("\n").map((l) => `  ${l}`));
+  if (r.details) lines.push("", "Details", `  ${json(r.details)}`);
+  lines.push(
+    "",
+    "This computer",
+    `  OS: ${r.env.os} (${r.env.arch})`,
+    `  Node: ${r.env.node}`,
+    ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
+    ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
+  );
+  lines.push(
+    "",
+    "Recent edits",
+    ...(r.recentOperations.length === 0
+      ? ["  None"]
+      : r.recentOperations.map((o) => `  ${json(o)}`)),
+  );
+  lines.push(
+    "",
+    "Recent log",
+    ...(r.logTail.length === 0
+      ? ["  Nothing logged"]
+      : r.logTail.map(
+          (e) => `  ${e.t} ${e.level} ${e.proc} ${e.msg}${e.data ? ` ${json(e.data)}` : ""}`,
+        )),
+  );
+  return redactPaths(`${lines.join("\n")}\n`);
+}
+
+/** The same report with the home folder replaced by `~` in every string (what the viewer shows). */
+export function redactReport(r: CrashReport): CrashReport {
+  const walk = (v: unknown): unknown => {
+    if (typeof v === "string") return redactPaths(v);
+    if (Array.isArray(v)) return v.map(walk);
+    if (typeof v === "object" && v !== null) {
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x)]));
+    }
+    return v;
+  };
+  return walk(r) as CrashReport;
+}

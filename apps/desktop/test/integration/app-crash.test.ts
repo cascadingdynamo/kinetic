@@ -1,0 +1,213 @@
+/**
+ * "Closed unexpectedly": the dialog at launch after the app was killed or its window reported an
+ * error, and the report viewer. A CLI run between sessions never counts.
+ */
+import { spawn } from "node:child_process";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { buildOnce } from "./electron-harness.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const desktopDir = join(here, "..", "..");
+const fixtures = join(here, "..", "fixtures");
+/** Set to a folder to also save screenshots of the dialog and the viewer there. */
+const SHOTS = process.env.KINETIC_SHOTS_DIR;
+
+const apps: AppHarness[] = [];
+const temps: string[] = [];
+afterEach(async () => {
+  for (const a of apps.splice(0)) await a.quit().catch(() => {});
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function temp(): string {
+  const d = mkdtempSync(join(tmpdir(), "kinetic-crash-"));
+  temps.push(d);
+  return d;
+}
+
+async function launch(o: { userDataDir: string; diagnosticsDir: string; folder?: string }) {
+  const app = await launchApp({ size: [1280, 800], ...o });
+  apps.push(app);
+  return app;
+}
+
+const DIALOG = "document.querySelector('[data-crash-dialog]')?.closest('dialog[open]')";
+const dialogOpen = (app: AppHarness) => app.ui(`!!${DIALOG}`);
+const clickButton = (app: AppHarness, label: string) =>
+  app.ui(`(() => {
+    const b = [...document.querySelectorAll('dialog[open] button')].find(
+      (x) => x.textContent?.trim() === ${JSON.stringify(label)});
+    if (!b) return false;
+    b.click();
+    return true;
+  })()`);
+const buttons = (app: AppHarness) =>
+  app.ui(
+    `[...document.querySelectorAll('dialog[open] footer button')].map((b) => b.textContent?.trim())`,
+  );
+
+describe("closed unexpectedly", () => {
+  it("kill the app process, relaunch → dialog shows; Dismiss → next launch no dialog", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    expect(await dialogOpen(first)).toBe(false);
+    await first.kill();
+
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
+      "Kinetic closed unexpectedly last time",
+    );
+    // Killed from outside: no report was written, so no "View report". The project it had open
+    // waits for "Reopen project" instead of opening by itself.
+    expect(await buttons(second)).toEqual(["Open diagnostics folder", "Reopen project", "Dismiss"]);
+    expect(await second.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
+    if (SHOTS) {
+      mkdirSync(SHOTS, { recursive: true });
+      await new Promise((r) => setTimeout(r, 400));
+      writeFileSync(join(SHOTS, "task-14-crash-dialog.png"), await second.capture());
+    }
+    expect(await clickButton(second, "Dismiss")).toBe(true);
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.quit();
+
+    const third = await launch({ userDataDir, diagnosticsDir });
+    // The page asks main as it starts; give the dialog every chance to appear.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(third)).toBe(false);
+  }, 90000);
+
+  it("Reopen project opens the project that was open", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.kill();
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    expect(await clickButton(second, "Reopen project")).toBe(true);
+    await vi.waitFor(
+      async () =>
+        expect(await second.ui("window.__kineticPreview.store.getState().project?.name")).toBe(
+          "hello-short",
+        ),
+      { timeout: 15000 },
+    );
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+  }, 90000);
+
+  it("a window error → next launch shows the dialog and the report viewer", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
+    await vi.waitFor(() => {
+      const crashes = join(diagnosticsDir, "crashes");
+      expect(existsSync(crashes) && readdirSync(crashes).length).toBe(1);
+    });
+    await first.quit(); // a clean quit: the window's error report alone makes it count
+
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    expect(await buttons(second)).toEqual([
+      "View report",
+      "Open diagnostics folder",
+      "Reopen project",
+      "Dismiss",
+    ]);
+    expect(await clickButton(second, "View report")).toBe(true);
+    await vi.waitFor(async () =>
+      expect(
+        await second.ui("document.querySelector('[data-report-viewer]')?.textContent"),
+      ).toContain("Test window error"),
+    );
+    const headings = await second.ui(
+      "[...document.querySelectorAll('[data-report-viewer] h3')].map((h) => h.textContent)",
+    );
+    expect(headings).toEqual(
+      expect.arrayContaining([
+        "What happened",
+        "Stack",
+        "Your setup",
+        "Recent edits",
+        "Recent log",
+      ]),
+    );
+    expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
+      "Crash report",
+    );
+    if (SHOTS) {
+      await new Promise((r) => setTimeout(r, 400));
+      writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());
+    }
+    // Close goes back to the dialog; Dismiss ends it.
+    expect(await clickButton(second, "Close")).toBe(true);
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true));
+    expect(await clickButton(second, "Dismiss")).toBe(true);
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+  }, 90000);
+
+  it("a CLI render with a throwing component between sessions → no dialog", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.quit();
+
+    // The real CLI, on a project whose component throws, writing to the same diagnostics folder.
+    const project = join(temp(), "throws");
+    cpSync(join(fixtures, "hang"), project, { recursive: true });
+    writeFileSync(
+      join(project, "components", "Spin.ts"),
+      `import { defineComponent } from "kinetic";
+export default defineComponent({ name: "Spin", props: {}, draw() { throw new Error("component bug"); } });
+`,
+    );
+    await runCli(["validate", project, "--json"], diagnosticsDir);
+    // And a CLI crash report, as an unexpected CLI failure would leave (see diagnostics tests).
+    const id = `${new Date(Date.now() + 1000).toISOString().replace(/:/g, "-")}-cafe01`;
+    mkdirSync(join(diagnosticsDir, "crashes", id), { recursive: true });
+    writeFileSync(
+      join(diagnosticsDir, "crashes", id, "report.json"),
+      JSON.stringify({
+        formatVersion: 1,
+        id,
+        time: new Date(Date.now() + 1000).toISOString(),
+        appVersion: "0.0.0-test",
+        kind: "exception",
+        proc: "cli",
+        message: "boom",
+        env: { os: "x", arch: "x", node: "x" },
+        recentOperations: [],
+        logTail: [],
+      }),
+    );
+
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(second)).toBe(false);
+  }, 90000);
+});
+
+function runCli(args: string[], diagnosticsDir: string): Promise<number | null> {
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+    stdio: "ignore",
+    env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagnosticsDir },
+  });
+  return new Promise((resolve) => child.on("close", resolve));
+}

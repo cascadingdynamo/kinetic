@@ -108,6 +108,7 @@
   --k-tip-max-w: 320px;
   --k-menu-min-w: 220px;
   --k-dialog-w: 480px;
+  --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-toast-min-w: 240px;
   --k-toast-max-w: 420px;
   --k-toggle-w: 28px;

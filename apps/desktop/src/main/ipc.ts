@@ -6,15 +6,24 @@ import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   BrowserWindow,
+  clipboard,
   dialog,
   type IpcMainInvokeEvent,
   ipcMain,
   shell,
   type WebContents,
 } from "electron";
-import type { OpenResult, ProjectPayload } from "../shared/bridge.js";
+import {
+  DIAGNOSTICS_CHANNEL,
+  type Diagnostics,
+  diagnosticsDir,
+  formatReportText,
+  redactReport,
+} from "../diagnostics/index.js";
+import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
+import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
 
@@ -26,6 +35,10 @@ export interface BridgeServices {
   getWindow?: () => BrowserWindow | undefined;
   /** The example project's folder (it ships with the repo, not with every build). */
   exampleDir?: string | undefined;
+  /** Reports, and where events from the UI page are written. */
+  diagnostics?: Diagnostics | undefined;
+  /** How the last window session ended; handed to the UI once (it shows the dialog). */
+  lastSession?: LastSession | undefined;
 }
 
 export interface BridgeHandlers {
@@ -53,6 +66,11 @@ const CHANNELS = [
   "project:revealFolder",
   "project:openInEditor",
   "project:locateClip",
+  "diagnostics:lastSession",
+  "diagnostics:listReports",
+  "diagnostics:readReport",
+  "diagnostics:copyReport",
+  "diagnostics:openFolder",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -103,6 +121,53 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("window:setTitle", (e, title: unknown) => {
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
+  });
+
+  // ---- diagnostics ----
+  // Events from the UI page (its own errors, the preview worker's crashes and watchdog stops) are
+  // written by main only; the page is untrusted, so they get the host relay's checks and limits.
+  const relay = new HostDiagnosticsRelay(
+    services.diagnostics ?? { log() {}, ingest() {}, reportCrash: async () => "" },
+    undefined,
+    undefined,
+    ["ui", "worker"],
+  );
+  ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
+    const win = services.getWindow?.();
+    if (!win || win.isDestroyed()) return;
+    if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return;
+    relay.accept(msg, () => false);
+  });
+  let launchSession: LastSession | undefined = services.lastSession;
+  ipcMain.handle("diagnostics:lastSession", (e): LastSession => {
+    requireUi(e, "diagnostics:lastSession");
+    const s = launchSession ?? { crashed: false };
+    launchSession = undefined; // once: a page reload must not bring the dialog back
+    return s;
+  });
+  const diag = (call: string): Diagnostics => {
+    if (!services.diagnostics) throw new Error(`${call} is not available`);
+    return services.diagnostics;
+  };
+  ipcMain.handle("diagnostics:listReports", (e) => {
+    requireUi(e, "diagnostics:listReports");
+    return diag("diagnostics:listReports").listReports();
+  });
+  ipcMain.handle("diagnostics:readReport", async (e, id: unknown) => {
+    requireUi(e, "diagnostics:readReport");
+    if (typeof id !== "string") throw new Error("diagnostics:readReport expects a report id");
+    return redactReport(await diag("diagnostics:readReport").readReport(id));
+  });
+  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown) => {
+    requireUi(e, "diagnostics:copyReport");
+    if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
+    clipboard.writeText(formatReportText(await diag("diagnostics:copyReport").readReport(id)));
+  });
+  // The folder only, never a file inside it: a file would be opened by whatever the system picks.
+  ipcMain.handle("diagnostics:openFolder", async (e) => {
+    requireUi(e, "diagnostics:openFolder");
+    const failure = await shell.openPath(diagnosticsDir());
+    if (failure) throw new Error("Couldn't open the diagnostics folder");
   });
 
   // ---- project ----
@@ -277,6 +342,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     dispose() {
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
+      ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
+      relay.endAll();
     },
   };
 }

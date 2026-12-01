@@ -25,6 +25,11 @@ Everything stays local. Other destinations (for example handing a report to Clau
 ## The render host
 The hidden render window and its worker send their log lines and crashes to the main process, which writes them here. Because component code runs in the worker, main ignores malformed events and limits floods: per render job, one report per distinct error (at most 5) and at most 200 log lines; repeats and drops are summed up in one warning. Events outside any job get the same limits per rolling minute. An uncaught error or unhandled rejection in the worker is a crash report with `proc: "worker"`, in the host page `proc: "host"`. A worker stopped by the watchdog is only a warning in the log. If the render window's process dies, the report has kind `renderer-gone`. In every Electron process that starts diagnostics (the CLI and the desktop app), Electron's native crash reporter is on with uploads off; its dumps go to the native subfolder, and a dead render or child process is a crash report even in the middle of a CLI command. Details: [rendering](rendering.md).
 
+## The desktop app: "closed unexpectedly"
+The window app writes its reports with `proc: "app"` (its main process) or `proc: "ui"` (the window's page, which sends its own errors and unhandled rejections to main; the page never writes files). The preview worker's crashes and watchdog stops arrive as `proc: "worker"`.
+
+A small file in the user-data folder, `session.marker`, says whether the last window session ended normally. If it did not (the app was killed, crashed or lost power), or an `app` or `ui` report was written during it, the next launch shows "Kinetic closed unexpectedly last time" with View report, Open diagnostics folder, Reopen project and Dismiss. The project that was open is not reopened on its own that time. Reports from `cli`, `host` and `worker` never count, and CLI runs never touch the marker. The report viewer is read-only; "Copy as text" copies the report with your home folder hidden.
+
 ## Exit code
 A crash in the CLI exits with code 70 after the report is written. Expected failures are not crashes: project errors exit 1, usage errors 2.
 

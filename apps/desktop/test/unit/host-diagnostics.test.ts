@@ -174,4 +174,28 @@ describe("HostDiagnosticsRelay: untagged events and bounded memory", () => {
       data: { jobId: 7, unreported: 9995 },
     });
   });
+  describe("for the UI page", () => {
+    const ui = (f: ReturnType<typeof fake>) =>
+      new HostDiagnosticsRelay(f.diag, undefined, undefined, ["ui", "worker"]);
+    const event = (proc: string) => ({
+      type: "crash",
+      payload: { kind: "exception", proc, message: `from ${proc}` },
+    });
+
+    it("accepts proc ui and worker, and nothing else", () => {
+      const f = fake();
+      const relay = ui(f);
+      relay.accept(event("ui"), () => false);
+      relay.accept(event("worker"), () => false);
+      relay.accept(event("app"), () => false); // would trigger the dialog: never from a page
+      relay.accept(event("cli"), () => false);
+      expect(f.reports.map((r) => r.proc)).toEqual(["ui", "worker"]);
+    });
+
+    it("the host relay still refuses proc ui", () => {
+      const f = fake();
+      new HostDiagnosticsRelay(f.diag).accept(event("ui"), () => false);
+      expect(f.reports).toEqual([]);
+    });
+  });
 });

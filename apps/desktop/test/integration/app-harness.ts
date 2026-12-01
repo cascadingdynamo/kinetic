@@ -46,8 +46,12 @@ export interface AppHarness {
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
     files: string[],
   ): Promise<void>;
+  /** Kills the app without letting it quit (as a crash or a power cut would). */
+  kill(): Promise<void>;
   quit(): Promise<void>;
   userDataDir: string;
+  /** The diagnostics folder this launch writes to. */
+  diagnosticsDir: string;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -55,6 +59,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export async function launchApp(o: {
   size: [number, number];
   userDataDir?: string;
+  /** Keeps reports across launches (default: a fresh folder per launch). */
+  diagnosticsDir?: string;
   folder?: string;
   /**
    * "offscreen" (default): off-screen rendering, takes input and paints frames. "hidden": a never
@@ -68,6 +74,7 @@ export async function launchApp(o: {
     script: "test-app-driver.cjs",
     env: {
       KINETIC_USER_DATA: userDataDir,
+      ...(o.diagnosticsDir ? { KINETIC_DIAGNOSTICS_DIR: o.diagnosticsDir } : {}),
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
@@ -97,6 +104,7 @@ export async function launchApp(o: {
 
   const harness: AppHarness = {
     userDataDir,
+    diagnosticsDir: driver.diagDir,
     input,
     async ui(js) {
       return await driver.call<unknown>({ cmd: "eval", js });
@@ -129,6 +137,9 @@ export async function launchApp(o: {
     },
     async capture() {
       return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");
+    },
+    async kill() {
+      await driver.kill();
     },
     async quit() {
       await driver.quit();

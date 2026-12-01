@@ -34,8 +34,9 @@ import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 export { DIAGNOSTICS_CHANNEL } from "./channel.js";
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
 export { resolveAppVersion } from "./crash-report.js";
-export type { LogEvent, LogLevel } from "./logger.js";
+export type { LogEvent, LogLevel, ProcName } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
+export { formatReportText, redactReport } from "./report-text.js";
 export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
 
@@ -54,7 +55,7 @@ export interface Diagnostics {
 }
 
 export interface InitOptions {
-  proc: "main" | "cli";
+  proc: "main" | "cli" | "app";
   appVersion: string;
   /** Session logs to keep (default 20). */
   keepSessions?: number;

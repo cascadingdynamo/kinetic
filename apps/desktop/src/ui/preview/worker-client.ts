@@ -16,11 +16,13 @@
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import {
+  type DiagMessage,
   type FromWorker,
   type LoadPayload,
   type ToWorker,
   watchdogMessage,
 } from "../../worker/protocol.js";
+import { sendDiag } from "../diagnostics.js";
 
 export const DEFAULT_FRAME_TIMEOUT_MS = 3000;
 /** Same limit as the render host's stall guard. */
@@ -92,7 +94,17 @@ export class PreviewWorker {
   private drawing = false;
   private disposed = false;
 
-  constructor(o: { frameTimeoutMs?: number; stallTimeoutMs?: number } = {}) {
+  private readonly onDiag: (m: DiagMessage) => void;
+
+  /** `onDiag` receives the worker's crash events and the watchdog's stops (default: to main). */
+  constructor(
+    o: {
+      frameTimeoutMs?: number;
+      stallTimeoutMs?: number;
+      onDiag?: (m: DiagMessage) => void;
+    } = {},
+  ) {
+    this.onDiag = o.onDiag ?? sendDiag;
     this.frameTimeoutMs = o.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS;
     this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
@@ -199,6 +211,13 @@ export class PreviewWorker {
     if (q) this.send(q.frame, q.waiter);
   }
 
+  private warn(msg: string, data: Record<string, unknown>): void {
+    this.onDiag({
+      type: "log",
+      payload: { t: new Date().toISOString(), level: "warn", proc: "worker", msg, data },
+    });
+  }
+
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
@@ -216,6 +235,7 @@ export class PreviewWorker {
     const ms = this.stallTimeoutMs;
     this.timer = setTimeout(() => {
       this.timer = undefined;
+      this.warn("preview worker stopped: no progress", { phase, timeoutMs: ms });
       this.failAll(new PreviewRenderError(stallMessage(ms, phase)));
     }, ms);
   }
@@ -273,7 +293,8 @@ export class PreviewWorker {
         return;
       }
       case "diag":
-        if (m.msg.type === "crash") console.warn("preview worker:", m.msg.payload.message);
+        // Written by main as proc "worker": a worker crash is not the window app closing.
+        this.onDiag(m.msg);
         return;
       default:
         return;
@@ -284,6 +305,12 @@ export class PreviewWorker {
   private restart(clipId: string, component: string, frame: number): void {
     const ms = this.frameTimeoutMs;
     const req = this.inFlight;
+    this.warn("preview worker stopped by the watchdog", {
+      clipId,
+      component,
+      frame,
+      timeoutMs: ms,
+    });
     // A skip belongs to the code that froze; newer code gets its own chance.
     if (!req || req.code === this.payload?.componentCode) this.skip.add(clipId);
     if (req && !req.stopped.has(clipId)) {

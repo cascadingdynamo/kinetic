@@ -1,7 +1,7 @@
 /**
  * Dialog: a modal sheet for a focused task (settings, crash report, shortcut list). Built on the
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
- * close button and `onClose` all close it; focus returns to what had it before.
+ * close button and `onClose` all close it; focus returns to what had it before. An element marked `data-autofocus` gets focus first.
  */
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { CloseIcon } from "../icons.js";
@@ -14,23 +14,31 @@ export interface DialogProps {
   children: ReactNode;
   /** Buttons at the bottom, right-aligned; the primary action goes last. */
   footer?: ReactNode;
+  /** A wider sheet, for reading text (a report). */
+  wide?: boolean;
+  /** Lets many footer buttons wrap onto a second row instead of overflowing. */
+  footerWrap?: boolean;
 }
 
-export function Dialog({ open, title, onClose, children, footer }: DialogProps) {
+export function Dialog({ open, title, onClose, children, footer, wide, footerWrap }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
   useEffect(() => {
     const d = ref.current;
     if (!d) return;
-    if (open && !d.open) d.showModal();
+    if (open && !d.open) {
+      d.showModal();
+      // Focus starts on the safe, closing action (not the close icon, which would show a tooltip).
+      d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+    }
     if (!open && d.open) d.close();
   }, [open]);
 
   return (
     <dialog
       ref={ref}
-      className="k-dialog"
+      className={wide ? "k-dialog k-dialog--wide" : "k-dialog"}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
@@ -46,7 +54,11 @@ export function Dialog({ open, title, onClose, children, footer }: DialogProps) 
             <IconButton icon={<CloseIcon />} label="Close" shortcut="Esc" onClick={onClose} />
           </header>
           <div className="k-dialog-body">{children}</div>
-          {footer && <footer className="k-dialog-foot">{footer}</footer>}
+          {footer && (
+            <footer className={footerWrap ? "k-dialog-foot k-foot-wrap" : "k-dialog-foot"}>
+              {footer}
+            </footer>
+          )}
         </>
       )}
     </dialog>

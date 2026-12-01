@@ -13,6 +13,8 @@ export interface Driver {
   /** stderr of the Electron process so far (for debugging failures). */
   stderr(): string;
   call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
+  /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
+  kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
   quit(): Promise<void>;
 }
@@ -33,7 +35,9 @@ export async function startDriver(
 ): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
-  const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
+  // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
+  const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
+  const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   const child: ChildProcess = spawn(
     electron,
     [join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
@@ -84,14 +88,21 @@ export async function startDriver(
         child.send({ ...cmd, id });
       });
     },
+    async kill() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill("SIGKILL");
+      await exited;
+    },
     async quit() {
-      if (child.exitCode !== null) return;
+      if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise((r) => child.once("exit", r));
       await driver.call({ cmd: "quit" }).catch(() => {});
       const t = setTimeout(() => child.kill("SIGKILL"), 5000);
       await exited;
       clearTimeout(t);
-      if (!process.env.KEEP_TEST_DIAGNOSTICS) rmSync(diagDir, { recursive: true, force: true });
+      if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
+        rmSync(diagDir, { recursive: true, force: true });
     },
   };
   return driver;

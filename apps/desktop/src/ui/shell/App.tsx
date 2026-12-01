@@ -18,6 +18,7 @@ import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
+import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus } from "./PlaybackStatus.js";
@@ -105,6 +106,7 @@ export function App({ menuBar, children }: AppProps) {
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
       <GoToFrame open={overlay === "goto"} onClose={() => setOverlay(null)} />
+      <CrashDialog />
       <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>

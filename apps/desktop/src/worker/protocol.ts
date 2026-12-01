@@ -28,7 +28,7 @@ export type DiagMessage =
       payload: {
         t: string;
         level: "debug" | "info" | "warn" | "error";
-        proc: "host" | "worker";
+        proc: "host" | "worker" | "ui";
         msg: string;
         data?: Record<string, unknown>;
       };
@@ -37,7 +37,7 @@ export type DiagMessage =
       type: "crash";
       payload: {
         kind: "exception" | "rejection" | "worker-error";
-        proc: "host" | "worker";
+        proc: "host" | "worker" | "ui";
         message: string;
         stack?: string;
         details?: Record<string, unknown>;

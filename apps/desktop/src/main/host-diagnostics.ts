@@ -10,11 +10,17 @@
  * Events not tagged with a running job share bucket 0, which applies the same caps per rolling
  * minute (`UNTAGGED_WINDOW_MS`): it is summarized and started afresh once a minute has passed.
  */
-import type { CrashInput, Diagnostics, LogEvent, LogLevel } from "../diagnostics/index.js";
+import type {
+  CrashInput,
+  Diagnostics,
+  LogEvent,
+  LogLevel,
+  ProcName,
+} from "../diagnostics/index.js";
 
 const LEVELS = new Set<LogLevel>(["debug", "info", "warn", "error"]);
 const KINDS = new Set(["exception", "rejection", "worker-error"]);
-const PROCS = new Set(["host", "worker"]);
+const HOST_PROCS = ["host", "worker"] as const;
 const MAX_MESSAGE = 2000;
 const MAX_STACK = 8000;
 export const UNTAGGED_WINDOW_MS = 60000;
@@ -45,6 +51,8 @@ export class HostDiagnosticsRelay {
     private readonly diag: Pick<Diagnostics, "log" | "ingest" | "reportCrash">,
     private readonly limits: RelayLimits = { maxReportsPerJob: 5, maxLogsPerJob: 200 },
     private readonly now: () => number = () => performance.now(),
+    /** Which `proc` labels a sender may use: the host page and worker, or the UI page. */
+    private readonly procs: readonly string[] = HOST_PROCS,
   ) {}
 
   private bucket(id: number): Bucket {
@@ -76,8 +84,8 @@ export class HostDiagnosticsRelay {
   accept(msg: unknown, isRunning: (jobId: number) => boolean): void {
     if (!isRecord(msg) || !isRecord(msg.payload)) return;
     const pl = msg.payload;
-    if (typeof pl.proc !== "string" || !PROCS.has(pl.proc)) return;
-    const proc = pl.proc as "host" | "worker";
+    if (typeof pl.proc !== "string" || !this.procs.includes(pl.proc)) return;
+    const proc = pl.proc as ProcName;
     const tag = msg.jobId;
     const id = typeof tag === "number" && Number.isInteger(tag) && isRunning(tag) ? tag : 0;
 

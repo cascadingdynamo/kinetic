@@ -301,6 +301,9 @@ textarea {
   color: var(--k-text);
   overflow: hidden;
 }
+.k-dialog--wide {
+  width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));
+}
 .k-dialog[open] {
   display: flex;
   flex-direction: column;
@@ -976,4 +979,74 @@ button.k-status-item:hover {
 .k-drop-body {
   margin: 0;
   color: var(--k-dim);
+}
+
+/* ---- crash dialog and report viewer (shell/CrashDialog.tsx, shell/ReportViewer.tsx) ---- */
+.k-crash-text {
+  margin: 0;
+  color: var(--k-text);
+  line-height: var(--k-leading);
+}
+.k-crash-note {
+  margin: 0;
+  color: var(--k-dim);
+  line-height: var(--k-leading);
+}
+.k-foot-wrap {
+  flex-wrap: wrap;
+}
+.k-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-4);
+}
+.k-report-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+}
+.k-report-head {
+  margin: 0;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+.k-report-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--k-space-1) var(--k-space-3);
+  margin: 0;
+}
+.k-report-facts dt {
+  color: var(--k-dim);
+}
+.k-report-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.k-report-pre {
+  margin: 0;
+  padding: var(--k-space-2) var(--k-space-3);
+  max-height: 200px;
+  overflow: auto;
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-panel);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+  line-height: var(--k-leading-tight);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.k-report-pre:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-report-empty {
+  margin: 0;
+  color: var(--k-faint);
+}
+.k-report-fact {
+  display: contents;
 }

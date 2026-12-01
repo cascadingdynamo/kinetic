@@ -5,6 +5,8 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, screen } from "electron";
+import type { LastSession } from "../shared/bridge.js";
+import { lastSession, markCleanExit, markRunning } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
@@ -42,7 +44,7 @@ const EXAMPLE_DIR = join(
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
-  const diagnostics = startApp({ ...(userDataDir ? { userDataDir } : {}) });
+  const diagnostics = startApp({ proc: "app", ...(userDataDir ? { userDataDir } : {}) });
   if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
     // Another instance owns the window; it gets our folder through its second-instance event.
     await diagnostics.flush();
@@ -67,8 +69,23 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   await app.whenReady();
   const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
   if (notice) diagnostics.log("warn", notice);
+  // How the last session ended, read before this one marks itself as running. Only the window app
+  // uses the marker; a crash leaves it behind, a normal quit clears it.
+  const userData = app.getPath("userData");
+  const reports = await diagnostics.listReports().catch(() => []);
+  const previous = lastSession(userData, reports);
+  const prior: LastSession = previous.crashed
+    ? {
+        ...previous,
+        ...(settings.get().lastProject ? { lastProject: settings.get().lastProject } : {}),
+      }
+    : previous;
+  markRunning(userData);
+  app.on("will-quit", () => markCleanExit(userData));
   handlers = registerBridgeHandlers({
     settings,
+    diagnostics,
+    lastSession: prior,
     settingsNotice: notice,
     getWindow: () => currentWindow,
     exampleDir: EXAMPLE_DIR,
@@ -97,7 +114,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     handlers.openFolder(o.folder);
   } else {
     // No folder asked for: continue with the last project, if it is still there.
-    const last = settings.get().lastProject;
+    // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
+    // brought the app down, opening it again at once would only repeat it.
+    const last = prior.crashed ? undefined : settings.get().lastProject;
     if (last) handlers.openFolder(last, { quiet: true });
   }
   app.on("window-all-closed", () => app.quit());
@@ -110,6 +129,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     async quit() {
       await saveBounds.flush();
       await diagnostics.flush();
+      markCleanExit(userData);
       app.exit(0);
     },
   };

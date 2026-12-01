@@ -4,7 +4,8 @@
  * so it holds types only (no Node, no electron).
  */
 import type { Problem } from "@kinetic/project";
-import type { LoadPayload } from "../worker/protocol.js";
+import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
+import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { Settings } from "./settings-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -21,6 +22,15 @@ export interface ProjectPayload {
 /** The answer to opening a project: on failure, a message fit to show the user as it is. */
 export type OpenResult = { ok: true } | { ok: false; message: string };
 
+/** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
+export interface LastSession {
+  crashed: boolean;
+  /** The newest report from the app or the UI written since that session started. */
+  reportId?: string;
+  /** The project that was open, so the dialog can offer to reopen it. */
+  lastProject?: string;
+}
+
 export interface KineticBridge {
   app: { version: string };
   settings: {
@@ -29,6 +39,20 @@ export interface KineticBridge {
     /** The one-line notice from loading settings (e.g. a corrupt file was reset), given once:
         later calls return null. */
     notice(): Promise<string | null>;
+  };
+  diagnostics: {
+    /** Whether the last window session ended badly; answers once per launch, then crashed:false. */
+    lastSession(): Promise<LastSession>;
+    /** Crash reports, newest first. */
+    listReports(): Promise<CrashSummary[]>;
+    /** One report, with the home folder hidden as `~`. Rejects for an unknown id. */
+    readReport(id: string): Promise<CrashReport>;
+    /** Copies a report to the clipboard as plain text (home folder hidden). */
+    copyReport(id: string): Promise<void>;
+    /** Opens the diagnostics folder (never a file in it) in the file manager. */
+    openFolder(): Promise<void>;
+    /** Sends a log line or an error to main, which writes it. Fire and forget. */
+    send(msg: DiagMessage): void;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */

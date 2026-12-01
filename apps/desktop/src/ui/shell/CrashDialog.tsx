@@ -1,0 +1,74 @@
+/**
+ * Shown at launch when the last window session did not end normally. Asked of main once per
+ * launch (main decides: see main/crash-marker.ts), so a page reload does not bring it back.
+ */
+import { useEffect, useState } from "react";
+import type { LastSession } from "../../shared/bridge.js";
+import { Button } from "../look/kit/Button.js";
+import { Dialog } from "../look/kit/Dialog.js";
+import { folderName, openProjectFolder } from "../project.js";
+import { useStore } from "../store.js";
+import { ReportViewer } from "./ReportViewer.js";
+
+export function CrashDialog() {
+  const toast = useStore((s) => s.toast);
+  const [session, setSession] = useState<LastSession | null>(null);
+  const [viewing, setViewing] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    window.kinetic?.diagnostics
+      ?.lastSession()
+      .then((s) => live && s.crashed && setSession(s))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const dismiss = () => {
+    setViewing(false);
+    setSession(null);
+  };
+  const openFolder = () =>
+    window.kinetic.diagnostics.openFolder().catch(() => toast("Couldn't open the folder", "bad"));
+  const reopen = async () => {
+    if (session?.lastProject && (await openProjectFolder(session.lastProject))) dismiss();
+  };
+
+  const { reportId, lastProject } = session ?? {};
+  return (
+    <>
+      <Dialog
+        open={session !== null && !viewing}
+        title="Kinetic closed unexpectedly last time"
+        onClose={dismiss}
+        footer={
+          <>
+            {reportId && <Button onClick={() => setViewing(true)}>View report</Button>}
+            <Button onClick={() => void openFolder()}>Open diagnostics folder</Button>
+            {lastProject && <Button onClick={() => void reopen()}>Reopen project</Button>}
+            <Button variant="primary" data-autofocus onClick={dismiss}>
+              Dismiss
+            </Button>
+          </>
+        }
+        footerWrap
+      >
+        <div data-crash-dialog className="k-stack">
+          <p className="k-crash-text">
+            {reportId
+              ? "Kinetic saved a report about it on this computer. Nothing was sent anywhere."
+              : "Kinetic didn't get to save a report. It may have been stopped from outside."}
+          </p>
+          {lastProject && (
+            <p className="k-crash-note">
+              It didn't reopen {folderName(lastProject)} on its own, in case that caused this.
+            </p>
+          )}
+        </div>
+      </Dialog>
+      <ReportViewer id={viewing && reportId ? reportId : null} onClose={() => setViewing(false)} />
+    </>
+  );
+}

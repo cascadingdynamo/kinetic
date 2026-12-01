@@ -2,6 +2,7 @@ import type { ClipError } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
 import {
+  type DiagMessage,
   disabledMessage,
   type FromWorker,
   type LoadPayload,
@@ -313,5 +314,46 @@ describe("PreviewWorker", () => {
     pw.dispose();
     expect(w.terminated).toBe(true);
     await expect(f).rejects.toThrow();
+  });
+  describe("diagnostics", () => {
+    it("sends the worker's crash events to diagnostics, as proc worker", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ onDiag: (m) => sent.push(m) });
+      const w = await loadedWorker(pw);
+      const crash: DiagMessage = {
+        type: "crash",
+        payload: { kind: "worker-error", proc: "worker", message: "boom" },
+      };
+      w.reply({ type: "diag", msg: crash });
+      expect(sent).toEqual([crash]);
+    });
+
+    it("sends a watchdog restart as a worker warning (ids and numbers only)", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ frameTimeoutMs: 500, onDiag: (m) => sent.push(m) });
+      const w = await loadedWorker(pw);
+      void pw.frame(10);
+      w.reply({ type: "drawing", clipId: "slow", component: "Spin", frame: 10 });
+      vi.advanceTimersByTime(500);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({
+        type: "log",
+        payload: {
+          level: "warn",
+          proc: "worker",
+          data: { clipId: "slow", component: "Spin", frame: 10, timeoutMs: 500 },
+        },
+      });
+    });
+
+    it("sends a stalled worker as a worker warning", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ stallTimeoutMs: 1000, onDiag: (m) => sent.push(m) });
+      const done = pw.load(payload());
+      const failed = failure(done);
+      vi.advanceTimersByTime(1000);
+      await failed;
+      expect(sent).toMatchObject([{ type: "log", payload: { level: "warn", proc: "worker" } }]);
+    });
   });
 });
