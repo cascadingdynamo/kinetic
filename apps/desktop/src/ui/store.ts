@@ -1,0 +1,186 @@
+/**
+ * The single app store every panel reads. Project data changes only through `applyPayload`
+ * (milestone 3 plugs its edit operations in at that seam).
+ */
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
+import { create } from "zustand";
+import type { ProjectPayload } from "../shared/bridge.js";
+import type { LoadPayload } from "../worker/protocol.js";
+import type { ToastTone } from "./look/kit/Toast.js";
+
+export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
+export type SafeArea = "none" | "tiktok" | "shorts" | "reels";
+
+export interface ProjectState {
+  dir: string;
+  name: string;
+  load: LoadPayload;
+  fps: number;
+  durationFrames: number;
+}
+
+export interface PlaybackState {
+  frame: number;
+  playing: boolean;
+  speed: Speed;
+  loop: boolean;
+  /** where playback started, so Stop can return there */
+  playStart: number | null;
+  dropping: boolean;
+}
+
+export interface ToastItem {
+  id: number;
+  text: string;
+  tone?: ToastTone;
+}
+
+export interface StoreState {
+  project: ProjectState | null;
+  problems: Problem[];
+  clipErrors: ClipError[];
+  playback: PlaybackState;
+  view: { zoom: "fit" | number; safeArea: SafeArea };
+  toasts: ToastItem[];
+  applyPayload(p: ProjectPayload): void;
+  setFrame(n: number): void;
+  play(): void;
+  pause(): void;
+  togglePlay(): void;
+  shuttle(dir: -1 | 0 | 1): void;
+  setLoop(b: boolean): void;
+  setZoom(z: "fit" | number): void;
+  setSafeArea(s: SafeArea): void;
+  setClipErrors(e: ClipError[]): void;
+  setDropping(b: boolean): void;
+  toast(text: string, tone?: ToastTone): void;
+  dismissToast(id: number): void;
+  stopAndReturn(): void;
+}
+
+const GONE: Problem = {
+  severity: "error",
+  code: "missing-asset-file",
+  message: "project folder is gone",
+  path: [],
+};
+
+const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
+const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
+
+function clamp(n: number, duration: number): number {
+  return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
+}
+
+function readSettings(load: LoadPayload): { fps: number; durationFrames: number } {
+  const settings = (load.project as { settings?: { fps?: number; durationFrames?: number } } | null)
+    ?.settings;
+  return { fps: settings?.fps ?? 30, durationFrames: settings?.durationFrames ?? 1 };
+}
+
+let nextToastId = 1;
+
+export const useStore = create<StoreState>()((set, get) => ({
+  project: null,
+  problems: [],
+  clipErrors: [],
+  playback: {
+    frame: 0,
+    playing: false,
+    speed: 1,
+    loop: false,
+    playStart: null,
+    dropping: false,
+  },
+  view: { zoom: "fit", safeArea: "none" },
+  toasts: [],
+
+  applyPayload(p) {
+    if (p.load) {
+      const { fps, durationFrames } = readSettings(p.load);
+      set((s) => ({
+        project: { dir: p.dir, name: p.name, load: p.load as LoadPayload, fps, durationFrames },
+        problems: p.problems,
+        clipErrors: [],
+        playback: { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+      }));
+    } else {
+      set({ problems: p.reason === "gone" ? [...p.problems, GONE] : p.problems });
+    }
+  },
+
+  setFrame(n) {
+    set((s) => ({
+      playback: { ...s.playback, frame: clamp(n, s.project?.durationFrames ?? 1) },
+    }));
+  },
+
+  play() {
+    set((s) =>
+      s.playback.playing
+        ? s
+        : { playback: { ...s.playback, playing: true, playStart: s.playback.frame } },
+    );
+  },
+  pause() {
+    set((s) => ({ playback: { ...s.playback, playing: false, speed: 1 } }));
+  },
+  togglePlay() {
+    if (get().playback.playing) get().pause();
+    else get().play();
+  },
+  shuttle(dir) {
+    if (dir === 0) return get().pause();
+    set((s) => {
+      const { playing, speed, frame } = s.playback;
+      let next: Speed;
+      if (!playing) next = dir === 1 ? 1 : -1;
+      else if (dir === 1) next = speed > 0 ? (FASTER[speed] ?? 4) : 1;
+      else next = speed < 0 ? (FASTER_BACK[speed] ?? -4) : -1;
+      return {
+        playback: {
+          ...s.playback,
+          playing: true,
+          speed: next,
+          playStart: playing ? s.playback.playStart : frame,
+        },
+      };
+    });
+  },
+
+  setLoop(loop) {
+    set((s) => ({ playback: { ...s.playback, loop } }));
+  },
+  setZoom(zoom) {
+    set((s) => ({ view: { ...s.view, zoom } }));
+  },
+  setSafeArea(safeArea) {
+    set((s) => ({ view: { ...s.view, safeArea } }));
+  },
+  setClipErrors(clipErrors) {
+    set({ clipErrors });
+  },
+  setDropping(dropping) {
+    set((s) => ({ playback: { ...s.playback, dropping } }));
+  },
+
+  toast(text, tone) {
+    set((s) => ({ toasts: [...s.toasts, { id: nextToastId++, text, ...(tone ? { tone } : {}) }] }));
+  },
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+
+  stopAndReturn() {
+    set((s) => ({
+      playback: {
+        ...s.playback,
+        playing: false,
+        speed: 1,
+        frame: s.playback.playStart ?? s.playback.frame,
+        playStart: null,
+      },
+    }));
+  },
+}));

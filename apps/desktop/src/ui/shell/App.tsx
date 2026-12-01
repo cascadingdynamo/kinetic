@@ -3,7 +3,7 @@
  * the menu bar from the command registry, the dock area from the layout module, the status bar
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
@@ -14,24 +14,19 @@ import { KitShowcase } from "../look/KitShowcase.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { useStore } from "../store.js";
 import { StatusBar } from "./StatusBar.js";
-import { type ToastEntry, Toasts } from "./Toasts.js";
+import { Toasts } from "./Toasts.js";
 
 export interface AppProps {
   menuBar?: ReactNode;
   children?: ReactNode;
 }
 
-let nextToastId = 1;
-
 export function App({ menuBar, children }: AppProps) {
-  const [toasts, setToasts] = useState<ToastEntry[]>([]);
-  const toast = useCallback((text: string, tone?: ToastEntry["tone"]) => {
-    setToasts((ts) => [...ts, { id: nextToastId++, text, ...(tone ? { tone } : {}) }]);
-  }, []);
-  const dismiss = useCallback((id: number) => {
-    setToasts((ts) => ts.filter((t) => t.id !== id));
-  }, []);
+  const toasts = useStore((s) => s.toasts);
+  const toast = useStore((s) => s.toast);
+  const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const overlay = useOverlay();
 

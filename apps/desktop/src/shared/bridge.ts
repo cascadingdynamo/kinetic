@@ -3,7 +3,20 @@
  * namespace per feature; main implements each, the UI only calls. Shared by main, preload and UI,
  * so it holds types only (no Node, no electron).
  */
+import type { Problem } from "@kinetic/project";
+import type { LoadPayload } from "../worker/protocol.js";
 import type { Settings } from "./settings-schema.js";
+
+/** What main sends the UI when a project opens, reloads or disappears. */
+export interface ProjectPayload {
+  dir: string;
+  name: string;
+  /** null when the project can't be rendered (see `problems`) */
+  load: LoadPayload | null;
+  problems: Problem[];
+  changed: string[];
+  reason: "open" | "reload" | "gone";
+}
 
 export interface KineticBridge {
   app: { version: string };
