@@ -62,6 +62,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const window = createUiWindow({
     ...(o.offscreen ? { offscreen: true } : {}),
     ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
+    zoom: settings.get().uiScale,
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();

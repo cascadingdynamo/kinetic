@@ -1,0 +1,40 @@
+/**
+ * IconButton: an action shown as an icon only. `label` is required: it is the accessible name and
+ * the tooltip ("Play (Space)" with a shortcut). `pressed` makes it a toggle (aria-pressed).
+ */
+import type { ButtonHTMLAttributes, ReactNode } from "react";
+import { Tooltip } from "./Tooltip.js";
+
+export interface IconButtonProps
+  extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "title"> {
+  icon: ReactNode;
+  label: string;
+  shortcut?: string;
+  pressed?: boolean;
+  size?: "md" | "sm";
+}
+
+export function IconButton({
+  icon,
+  label,
+  shortcut,
+  pressed,
+  size = "md",
+  className,
+  ...rest
+}: IconButtonProps) {
+  const cls = ["k-iconbtn", size === "sm" && "k-iconbtn--sm", className].filter(Boolean).join(" ");
+  return (
+    <Tooltip title={label} shortcut={shortcut}>
+      <button
+        type="button"
+        className={cls}
+        aria-label={label}
+        {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+        {...rest}
+      >
+        {icon}
+      </button>
+    </Tooltip>
+  );
+}

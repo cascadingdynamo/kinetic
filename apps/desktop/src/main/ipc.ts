@@ -3,12 +3,14 @@
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
 import { ipcMain } from "electron";
-import type { Settings } from "../shared/settings-schema.js";
+import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import type { SettingsStore } from "./settings.js";
 
 export interface BridgeServices {
   settings: SettingsStore;
 }
+
+const CHANNELS = ["settings:get", "settings:update", "window:setZoom"] as const;
 
 /** Registers the handlers; returns a function that removes them again. */
 export function registerBridgeHandlers(services: BridgeServices): () => void {
@@ -19,8 +21,15 @@ export function registerBridgeHandlers(services: BridgeServices): () => void {
     }
     return services.settings.update(patch as Partial<Settings>);
   });
+  // Interface size: zooms the calling page; same range as settings.uiScale.
+  ipcMain.handle("window:setZoom", (e, factor: unknown) => {
+    const ok = SettingsSchema.shape.uiScale.safeParse(factor);
+    if (!ok.success || typeof factor !== "number") {
+      throw new Error("window:setZoom expects a number from 0.8 to 2");
+    }
+    e.sender.setZoomFactor(factor);
+  });
   return () => {
-    ipcMain.removeHandler("settings:get");
-    ipcMain.removeHandler("settings:update");
+    for (const c of CHANNELS) ipcMain.removeHandler(c);
   };
 }

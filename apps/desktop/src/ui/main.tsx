@@ -1,9 +1,6 @@
-/** The UI window's page: mounts the app into #root. */
+/** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
 import { createRoot } from "react-dom/client";
-
-function App() {
-  return <div>Kinetic</div>;
-}
+import { App } from "./shell/App.js";
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);

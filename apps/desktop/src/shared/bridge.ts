@@ -11,6 +11,10 @@ export interface KineticBridge {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
   };
+  window: {
+    /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */
+    setZoom(factor: number): Promise<void>;
+  };
 }
 
 declare global {

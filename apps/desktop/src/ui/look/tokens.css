@@ -1,0 +1,85 @@
+/*
+ * Kinetic design tokens: the only source of colour, spacing, type, radius, focus and motion.
+ * One dark theme, calm, with a video-editor feel. Panels and kit components use var(--k-*) only:
+ * no raw hex, px or ms values outside this file.
+ *
+ * Elevation is shown by luminance steps (bg < panel < panel-2 < raised), separated by 1px lines;
+ * only floating layers (menus, dialogs, toasts) get a shadow. The accent is spent sparingly:
+ * keyboard focus, the primary action, the selected or "on" state, and (later) the playhead.
+ */
+:root {
+  /* Colour: surfaces, darkest first */
+  --k-bg: #0e0f12;
+  --k-panel: #16181d;
+  --k-panel-2: #1d2026;
+  --k-raised: #23262d; /* floating layers: menus, tooltips, dialogs, toasts */
+  --k-line: #2a2e36;
+  --k-line-strong: #3a3f49; /* control borders on hover, dividers that must read */
+
+  /* Colour: text, strongest first */
+  --k-text: #e8e9ec;
+  --k-dim: #9a9fab; /* labels, secondary text (6.8:1 on panel) */
+  --k-faint: #646a77; /* hints, disabled, decoration only (not for body text) */
+
+  /* Colour: accent and status */
+  --k-accent: #ff6a4d;
+  --k-accent-hover: #ff8166;
+  --k-accent-fill: #ff6a4d2e;
+  --k-on-accent: #1a0b07; /* text and icons on an accent fill */
+  --k-ok: #3ecf8e;
+  --k-warn: #f2b84b;
+  --k-bad: #ff5a5a;
+  --k-bad-fill: #ff5a5a24;
+
+  /* Colour: interaction overlays (laid over any surface) */
+  --k-hover: #ffffff0d;
+  --k-press: #ffffff17;
+  --k-scrim: #05060899;
+  --k-shadow: 0 12px 32px #000000b3, 0 0 0 1px #00000066;
+
+  /* Spacing: a 4px grid */
+  --k-space-1: 4px;
+  --k-space-2: 8px;
+  --k-space-3: 12px;
+  --k-space-4: 16px;
+  --k-space-5: 24px;
+  --k-space-6: 32px;
+
+  /* Type: system UI faces only (the CSP blocks remote fonts) */
+  --k-font: system-ui, "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+  --k-font-mono: ui-monospace, "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+  --k-text-xs: 11px;
+  --k-text-sm: 12.5px;
+  --k-text-md: 13px;
+  --k-text-lg: 15px;
+  --k-text-xl: 18px;
+  --k-leading: 1.45;
+  --k-weight-strong: 600;
+
+  /* Shape */
+  --k-radius: 6px; /* controls */
+  --k-radius-sm: 4px; /* tooltips, keycaps, small marks */
+  --k-radius-lg: 10px; /* dialogs and other floating sheets */
+  --k-control-h: 28px; /* buttons, fields, selects */
+  --k-control-h-sm: 22px; /* compact buttons and icon buttons in toolbars */
+  --k-bar-h: 32px; /* menu bar */
+  --k-status-h: 24px; /* status bar */
+
+  /* Focus: always a 2px accent ring, offset so it reads on any fill */
+  --k-focus: 2px solid var(--k-accent);
+  --k-focus-offset: 2px;
+
+  /* Motion: short and quiet; answers the user's action, never decorates */
+  --k-dur-fast: 120ms;
+  --k-dur: 220ms;
+  --k-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --k-dur-fast: 0ms;
+    --k-dur: 0ms;
+  }
+}

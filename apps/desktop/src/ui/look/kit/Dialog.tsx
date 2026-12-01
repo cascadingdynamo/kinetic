@@ -1,0 +1,54 @@
+/**
+ * Dialog: a modal sheet for a focused task (settings, crash report, shortcut list). Built on the
+ * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
+ * close button and `onClose` all close it; focus returns to what had it before.
+ */
+import { type ReactNode, useEffect, useId, useRef } from "react";
+import { CloseIcon } from "../icons.js";
+import { IconButton } from "./IconButton.js";
+
+export interface DialogProps {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  /** Buttons at the bottom, right-aligned; the primary action goes last. */
+  footer?: ReactNode;
+}
+
+export function Dialog({ open, title, onClose, children, footer }: DialogProps) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) d.showModal();
+    if (!open && d.open) d.close();
+  }, [open]);
+
+  return (
+    <dialog
+      ref={ref}
+      className="k-dialog"
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+    >
+      {open && (
+        <>
+          <header className="k-dialog-head">
+            <h2 id={titleId} className="k-dialog-title">
+              {title}
+            </h2>
+            <IconButton icon={<CloseIcon />} label="Close" shortcut="Esc" onClick={onClose} />
+          </header>
+          <div className="k-dialog-body">{children}</div>
+          {footer && <footer className="k-dialog-foot">{footer}</footer>}
+        </>
+      )}
+    </dialog>
+  );
+}

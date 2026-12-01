@@ -1,5 +1,5 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
-// (hidden render host page), ui-preload.cjs, ui.js + ui.html (the UI window), render-worker.js (module worker).
+// (hidden render host page), ui-preload.cjs, ui.js + ui.css + ui.html (the UI window), render-worker.js (module worker).
 // Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
 // dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
@@ -94,6 +94,14 @@ await Promise.all([
     jsx: "automatic",
     entryPoints: [join(root, "src/ui/main.tsx")],
     outfile: join(dist, "ui.js"),
+  }),
+  // The UI's look: tokens + kit styles in one sheet, served next to ui.js (CSP: style-src 'self').
+  build({
+    bundle: true,
+    logLevel: "warning",
+    target: "chrome140",
+    entryPoints: [join(root, "src/ui/look/index.css")],
+    outfile: join(dist, "ui.css"),
   }),
   ...drivers.map((driver) =>
     build({

@@ -14,5 +14,8 @@ const bridge: KineticBridge = {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),
   },
+  window: {
+    setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
+  },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

@@ -39,6 +39,9 @@ startWindowApp({
   ...(folder ? { folder } : {}),
 }).then((app) => {
   const wc = app.window.webContents;
+  // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
+  // or the page never has focus and :focus / :focus-visible never match.
+  app.window.focus();
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
       case "eval":

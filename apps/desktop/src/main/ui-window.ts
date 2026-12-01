@@ -27,6 +27,7 @@ export const UI_URL = `${UI_SCHEME}://app/index.html`;
 const SERVED: Record<string, { file: string; type: string }> = {
   "/index.html": { file: "ui.html", type: "text/html; charset=utf-8" },
   "/ui.js": { file: "ui.js", type: "text/javascript; charset=utf-8" },
+  "/ui.css": { file: "ui.css", type: "text/css; charset=utf-8" },
   "/render-worker.js": { file: "render-worker.js", type: "text/javascript; charset=utf-8" },
 };
 
@@ -57,6 +58,8 @@ export interface UiWindowOptions {
   size?: { width: number; height: number };
   /** Saved window position and size; wins over `size`. */
   bounds?: { x?: number | undefined; y?: number | undefined; width: number; height: number };
+  /** Interface size: the page's zoom factor (settings.uiScale), so everything scales together. */
+  zoom?: number;
   diagnostics?: Diagnostics;
 }
 
@@ -72,7 +75,7 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
     ...(o.bounds ? {} : { useContentSize: true }),
     show: !o.offscreen,
     title: "Kinetic",
-    backgroundColor: "#1e1e1e",
+    backgroundColor: "#0e0f12", // --k-bg, so no flash of another colour before the page paints
     webPreferences: {
       partition: PARTITION,
       preload: join(bundleDir, "ui-preload.cjs"),
@@ -82,6 +85,7 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
       nodeIntegrationInWorker: false,
       sandbox: true,
       spellcheck: false,
+      zoomFactor: o.zoom ?? 1,
       ...(o.offscreen ? { offscreen: true } : {}),
     },
   });
