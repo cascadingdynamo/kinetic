@@ -13,7 +13,7 @@
 - `docs/superpowers/handoffs/2026-12-01-after-m2-build.md`, "Deferred minors".
 - `docs/superpowers/specs/2026-11-30-video-app-foundation-design.md` §9 (milestones) and §12 ("One capability, two interfaces").
 - `docs/decisions/0005-commands-extension-point.md`, `0003-documentation-hygiene.md`, `0001-...` (ADR template).
-- The owner-agreed scope recorded in Task 11's ADR.
+- The owner-agreed scope recorded in Task 12's ADR.
 
 ## Global Constraints
 
@@ -23,7 +23,7 @@
 - Before each commit check `git config user.name` is `cascade` and `git config core.bare` is `false`. Never skip the pre-commit hook (`npm run check:fast`).
 - Run the full `npm run check` (adds integration tests) before a task is reported done. Integration tests launch offscreen Electron windows through `apps/desktop/test/integration/app-harness.ts`.
 - Push the branch after each completed, reviewed task (owner rule: backups). Do not push only to trigger CI (Actions minutes are scarce); do not open the PR until the final review passes.
-- Doc-touch rule is PR-level: Task 11 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
+- Doc-touch rule is PR-level: Task 12 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
 - `KINETIC_API_VERSION = "0.1.0"`. While 0.x, any minor may break; 1.0 only after two features have lived behind the API through one milestone unchanged.
 - Everything public lives in `apps/desktop/src/ui/extension-api/index.ts` (types and the version constant only; it imports nothing from the app, only `react` types).
 - Out of scope: `applyOperations` (comes with M3 operations), plugin format, manifest, install flow, sandbox, version-range checking, the "Project info" demo extension, the drag overlay (Option A redesign comes separately), AppImage packaging (next PR).
@@ -426,6 +426,8 @@ git commit -m "refactor(desktop): move the status problem count behind the exten
 
 ### Task 5: Command errors reach the user (toast) and the diagnostics log (UI copy)
 
+> **Revised by the owner (2026-12-01):** failed commands go to a new **Output panel** (events over time) with an unseen-error status item, not a toast. The revised task text is in the SDD workspace brief `task-5-brief.md` and is summarised in ADR 0007. The original text below is kept for history.
+
 **UI task (copy).** Implementer and reviewer load `design-skills:ux-writing` and `design-skills:interaction-design`.
 
 Decision: command failures go to a toast plus a diagnostics log entry. They are **not** Problems. Problems describes the project, and a failed action is an event, not a state of the project.
@@ -718,7 +720,44 @@ git commit -m "fix(desktop): rebuild a stale dev launch and report startup failu
 
 ---
 
-### Task 10: Crash reports: a readable OS name and optional system info (UI)
+### Task 10: The Output run log, saved for agents and included in crash reports
+
+Split out of Task 5 (owner, 2026-12-01): Output works like a code console. It is **per run** (one app launch), **readable by agents** for debugging, and **included in crash reports** so that anything unintentional can be traced.
+
+**Files:**
+- Modify: `apps/desktop/src/ui/output/log.ts`, `apps/desktop/src/main/ipc.ts`, `apps/desktop/src/shared/bridge.ts`, `apps/desktop/src/ui/preload.ts`, the diagnostics folder helpers in main, `apps/desktop/src/diagnostics/crash-report.ts`, `apps/desktop/src/diagnostics/report-text.ts`, `apps/desktop/src/ui/shell/ReportViewer.tsx`
+- Create: `apps/desktop/src/main/output-log.ts`
+- Test: `apps/desktop/test/unit/output-log-file.test.ts` (new), `apps/desktop/test/unit/report-text.test.ts`, the report-viewer integration test
+
+**Interfaces:**
+- Consumes: `OutputEntry`, `appendOutput` (Task 5).
+- Produces:
+  - IPC `output:append(entry)`, guarded with `requireUi`. It accepts only a valid `OutputEntry` shape, cuts `text` to 4 KB and `detail` to 16 KB, and rejects anything else.
+  - Every `appendOutput` also sends the entry to main.
+  - `main/output-log.ts` exports `startOutputRun(dir: string, now?: Date, pid?: number): OutputRun`, where `OutputRun` is `{ path: string; append(e: OutputEntry): void; tail(n: number): OutputEntry[] }`. Each entry is written as one JSON line to `<diagnostics>/output/run-<ISO>-<pid>.jsonl` and mirrored to `<diagnostics>/output/latest.jsonl`, which is cleared at launch. Only the newest 10 run files are kept. Paths in the saved text are scrubbed the same way crash reports scrub the home folder.
+  - When a project opens, Output gets an info line `Opened <folder name>`. `clearOutput()` clears only the panel; the run file is untouched.
+  - The crash report gains `outputTail?: OutputEntry[]`, the last 50 entries of this run. It is left out if the file can't be read.
+  - `formatReportText(r, opts?: { includeOutput?: boolean })` prints an "Output (this run)" section. `includeOutput` defaults to true.
+  - ReportViewer gets an **Include output log** checkbox, ticked by default, next to "Copy as text". Ticking it must not shift the layout.
+  - Older reports without `outputTail` still read correctly.
+
+- [ ] **Step 1: Write the failing tests:**
+  - "the output run file gets one JSON line per entry and latest.jsonl mirrors it"
+  - "only the newest 10 run files are kept"
+  - "output:append rejects a malformed entry and caps long text"
+  - "a crash report includes the last 50 output entries of this run"
+  - "Copy as text without 'Include output log' leaves the Output section out"
+  - "opening a project adds an 'Opened <name>' line"
+- [ ] **Step 2:** Run them and check that they fail.
+- [ ] **Step 3:** Implement the signatures above.
+- [ ] **Step 4:** Run `npm run check` and expect it to pass.
+- [ ] **Step 5:** Commit with `feat(desktop): keep a per-run output log for agents and crash reports`.
+
+---
+
+### Task 11: Crash reports: a readable OS name and optional system info (UI)
+
+(Task 10 adds `formatReportText(r, { includeOutput })` and an **Include output log** box first; put the system-info box beside it.)
 
 Owner request (2026-12-01): crash reports must be able to include system info such as the OS, and including it is the user's choice. The owner switches between Windows and SteamOS, so the OS must be named in words a person recognises. Today `collectEnv` writes `${type()} ${release()}` (e.g. `Linux 7.2.7-valve2-...`, `Windows_NT 10.0.22631`), and "Copy as text" always includes the "This computer" section.
 
@@ -765,7 +804,7 @@ git commit -m "feat(desktop): name the os in crash reports and let the user leav
 
 ---
 
-### Task 11: ADR 0007, docs and roadmap
+### Task 12: ADR 0007, docs and roadmap
 
 **Files:**
 - Create: `docs/decisions/0007-extension-api.md` (template: `0001`)
@@ -784,7 +823,7 @@ git commit -m "feat(desktop): name the os in crash reports and let the user leav
   - **No plugin format yet** (no manifest, install, sandbox, version ranges) until both hold: (a) the API is 1.0; (b) there are two real outside candidates (e.g. puppet #2 plus a component pack).
   - **Where extensions live:** for now in this repo under `apps/desktop/src/ui/extensions/`, where the arch rule gives the same isolation a separate repo would. A separate plugin-library repo comes later, once all three hold: the API is 1.0, a plugin format and manifest exist, and there are plugins with their own release cadence or for other users.
   - **Open questions (owner):** panel trust (in-page trusted vs sandboxed frame); who extensions are for (you and your agents vs strangers); per-project pinning vs per-user install.
-  - Also recorded: command failures are toasts plus diagnostics logs, not Problems. Crash reports name the OS in words and system info is the user's choice when copying. The `window.__kinetic*` test handles exist only with test hooks on.
+  - Also recorded: command failures go to the Output panel (events) plus diagnostics logs, not toasts and not Problems (state). Next door: `api.log(...)` so extensions can write to Output. Crash reports name the OS in words and system info is the user's choice when copying. The `window.__kinetic*` test handles exist only with test hooks on.
 
 - [ ] **Step 2: Update CLAUDE.md**
   - Add a row: `Feature that should work like an outside extension (status item, problem source, panel + command) | **Extension API** (kineticApi 0.x, apps/desktop/src/ui/extension-api/index.ts); in-tree extensions live in ui/extensions/ and may import only that file`.
