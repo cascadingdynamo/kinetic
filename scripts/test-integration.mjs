@@ -3,7 +3,15 @@
 // Usage: node scripts/test-integration.mjs [vitest args]   (CI keeps its own xvfb; see ci.yml)
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  accessSync,
+  existsSync,
+  constants as fsConstants,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants } from "node:os";
@@ -15,7 +23,15 @@ const WIDTH = 2600;
 const HEIGHT = 1700;
 
 /** Is `name` an executable on PATH? */
-export function findOnPath(name, env = process.env, exists = existsSync) {
+const isExecutable = (p) => {
+  try {
+    accessSync(p, fsConstants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+};
+export function findOnPath(name, env = process.env, exists = isExecutable) {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (dir && exists(join(dir, name))) return join(dir, name);
   }
@@ -69,14 +85,6 @@ export function exitCodeFor(code, sig) {
   return sig ? 128 + (osConstants.signals[sig] ?? 2) : 1;
 }
 
-/**
- * Which recorded runs are stale: their wrapper is gone (a hard kill leaves them behind).
- * `isAlive(pid, start)` must be false for a dead pid or one reused by another process.
- */
-export function staleRuns(runs, isAlive) {
-  return runs.filter((r) => !isAlive(r.wrapperPid, r.wrapperStart));
-}
-
 /** Start time of a process (clock ticks since boot, /proc field 22), or null if it is gone. */
 export function procStart(pid) {
   try {
@@ -87,30 +95,114 @@ export function procStart(pid) {
   }
 }
 
+/** Process group id (/proc field 5), or null. */
+function procPgid(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[2]);
+  } catch {
+    return null;
+  }
+}
+
+function procCmdline(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ");
+  } catch {
+    return null;
+  }
+}
+
+/** Pids of processes whose environment has WAYLAND_DISPLAY=<socket> (ours: only we set that name). */
+function pidsByEnv(socket) {
+  const found = [];
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      if (
+        readFileSync(`/proc/${name}/environ`, "utf8")
+          .split("\0")
+          .includes(`WAYLAND_DISPLAY=${socket}`)
+      ) {
+        found.push(Number(name));
+      }
+    } catch {}
+  }
+  return found;
+}
+
 const RUN_PREFIX = "kinetic-test-";
 const killQuietly = (pid, sig = "SIGKILL") => {
   try {
     process.kill(pid, sig);
   } catch {}
 };
+const realDeps = () => ({
+  hasProc: existsSync("/proc/self/stat"),
+  list: (dir) => readdirSync(dir),
+  read: (path) => readFileSync(path, "utf8"),
+  remove: (path) => rmSync(path, { force: true }),
+  start: procStart,
+  pgid: procPgid,
+  cmdline: procCmdline,
+  byEnv: pidsByEnv,
+  kill: (pid, sig) => process.kill(pid, sig),
+  self: process.pid,
+  parent: process.ppid,
+});
 
-/** Kills what earlier hard-killed runs left (kwin, the test process group) and removes their files. */
-export function reapStale(runtime) {
-  const runs = [];
-  for (const f of readdirSync(runtime)) {
+/** A pid we may ever signal: an integer above 1, and not this process or its parent. */
+export const validPid = (n, d) => Number.isInteger(n) && n > 1 && n !== d.self && n !== d.parent;
+
+/** Is `rec` ({pid, start}) still the same process, and does its command line contain `needle`? */
+function same(rec, needle, d) {
+  if (!rec || !validPid(rec.pid, d) || typeof rec.start !== "string" || !rec.start) return false;
+  if (d.start(rec.pid) !== rec.start) return false;
+  const cmd = d.cmdline(rec.pid);
+  return typeof cmd === "string" && cmd.includes(needle);
+}
+
+/**
+ * Kills what earlier hard-killed runs left (kwin, the test process group) and removes their
+ * files. It signals a process only after proving it is the one we started: same start time
+ * and a command line naming our private socket (kwin) or vitest (group leader). Malformed
+ * records are deleted without signalling anything. Without /proc nothing is reaped.
+ */
+export function reapStale(runtime, d = realDeps()) {
+  if (!d.hasProc) return 0;
+  let reaped = 0;
+  for (const f of d.list(runtime)) {
     if (!f.startsWith(RUN_PREFIX) || !f.endsWith(".json")) continue;
+    const file = join(runtime, f);
+    let r;
     try {
-      runs.push({ ...JSON.parse(readFileSync(join(runtime, f), "utf8")), file: f });
-    } catch {}
+      r = JSON.parse(d.read(file));
+    } catch {
+      d.remove(file);
+      continue;
+    }
+    const socket =
+      typeof r?.socket === "string" && /^kinetic-test-[\w-]+$/.test(r.socket) ? r.socket : null;
+    const w = r?.wrapper;
+    if (!socket || !w || !validPid(w.pid, d) || typeof w.start !== "string" || !w.start) {
+      d.remove(file);
+      continue;
+    }
+    if (d.start(w.pid) === w.start) continue; // its wrapper is still running: not stale
+    if (same(r.kwin, socket, d)) d.kill(r.kwin.pid, "SIGKILL");
+    if (r.group) {
+      // the group leader must be the vitest we started, and lead its own group
+      if (same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
+        d.kill(-r.group.pid, "SIGKILL");
+      }
+    } else {
+      // killed before the group was recorded: find the children by the private socket in their env
+      for (const pid of d.byEnv(socket)) if (validPid(pid, d)) d.kill(pid, "SIGKILL");
+    }
+    for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
+    reaped++;
   }
-  const stale = staleRuns(runs, (pid, start) => procStart(pid) === start);
-  for (const r of stale) {
-    if (r.groupPid) killQuietly(-r.groupPid);
-    if (r.kwinPid) killQuietly(r.kwinPid);
-    for (const f of [r.file, r.socket, `${r.socket}.lock`])
-      rmSync(join(runtime, f), { force: true });
-  }
-  return stale.length;
+  return reaped;
 }
 
 function connects(path) {
@@ -143,11 +235,24 @@ async function runKwin(kwin, extra) {
       rmSync(join(runtime, f), { force: true });
   };
   process.on("exit", cleanup);
-  // Registered before kwin starts, so a signal during startup cannot leak it.
+  // Registered before kwin starts, so a signal during startup cannot leak it. The test group
+  // gets SIGTERM first and SIGKILL after a short grace period.
   for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
     process.on(sig, () => {
-      cleanup();
-      process.exit(128 + osConstants.signals[sig]);
+      const code = 128 + osConstants.signals[sig];
+      if (!child?.pid) {
+        cleanup();
+        process.exit(code);
+      }
+      killQuietly(-child.pid, "SIGTERM");
+      setTimeout(() => {
+        cleanup();
+        process.exit(code);
+      }, 3000).unref?.();
+      child.once("exit", () => {
+        cleanup();
+        process.exit(code);
+      });
     });
   }
 
@@ -167,15 +272,9 @@ async function runKwin(kwin, extra) {
   comp.on("exit", () => {
     compDead = true;
   });
-  writeFileSync(
-    join(runtime, stateFile),
-    JSON.stringify({
-      wrapperPid: process.pid,
-      wrapperStart: procStart(process.pid),
-      kwinPid: comp.pid,
-      socket,
-    }),
-  );
+  const record = (pid) => ({ pid, start: procStart(pid) });
+  const state = { socket, wrapper: record(process.pid), kwin: record(comp.pid) };
+  writeFileSync(join(runtime, stateFile), JSON.stringify(state));
 
   let ready = false;
   for (let i = 0; i < 100 && !compDead; i++) {
@@ -205,8 +304,15 @@ async function runKwin(kwin, extra) {
     env: kwinEnv(process.env, socket),
     detached: true,
   });
-  const state = JSON.parse(readFileSync(join(runtime, stateFile), "utf8"));
-  writeFileSync(join(runtime, stateFile), JSON.stringify({ ...state, groupPid: child.pid }));
+  child.on("error", (e) => {
+    console.error(`could not start vitest: ${e}`);
+    cleanup();
+    process.exit(1);
+  });
+  if (child.pid) {
+    // Written in the same tick as the spawn; a kill in between is still found by its env.
+    writeFileSync(join(runtime, stateFile), JSON.stringify({ ...state, group: record(child.pid) }));
+  }
   child.on("exit", (code, sig) => {
     cleanup();
     process.exit(exitCodeFor(code, sig));
