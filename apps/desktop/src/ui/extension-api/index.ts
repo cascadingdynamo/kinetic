@@ -12,7 +12,10 @@
  */
 import type { FC } from "react";
 
-/** Bumped on every change to this file. While 0.x, any minor may break. */
+/**
+ * Once released, bumped on every change to this file (the renames before the first release kept
+ * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
+ */
 export const KINETIC_API_VERSION = "0.1.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
@@ -29,7 +32,10 @@ export interface ApiPanel {
   title: string;
   /** Gets the API object it was registered through. */
   component: FC<{ api: KineticApi }>;
-  /** Where "Show <panel>" puts it when it is closed. */
+  /**
+   * Where "Show <panel>" puts it when it is closed. "bottom" opens it as a tab beside the
+   * Timeline when the Timeline is open, otherwise as a new row along the bottom.
+   */
   defaultPlacement: ApiPlacement;
 }
 

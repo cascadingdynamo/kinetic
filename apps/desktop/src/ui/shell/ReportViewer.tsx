@@ -73,9 +73,7 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
           <div className="k-report-options">
             <label
               className="k-report-option"
-              title={
-                hasOutput ? undefined : "This report was made before Kinetic kept an output log"
-              }
+              title={hasOutput ? undefined : "This report has no output log"}
             >
               <input
                 type="checkbox"
