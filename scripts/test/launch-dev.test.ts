@@ -47,12 +47,13 @@ function fixture(opts: { electronBody?: string; tools?: string[]; build?: string
   const marker = join(tmp, "build-ran");
   const buildScript = script(
     join(tmp, "build.cjs"),
-    opts.build ?? `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");`,
+    opts.build ??
+      `require("node:fs").writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ git: Object.keys(process.env).filter((k) => k.startsWith("GIT_")), r: process.env.ELECTRON_RUN_AS_NODE ?? null }));`,
   );
   const electron = script(
     join(tmp, "electron"),
     opts.electronBody ??
-      `require("node:fs").writeFileSync(${JSON.stringify(join(tmp, "electron-env"))}, JSON.stringify({ pid: process.pid, r: process.env.ELECTRON_RUN_AS_NODE ?? null, args: process.argv.slice(2) })); setTimeout(() => {}, 30000);`,
+      `require("node:fs").writeFileSync(${JSON.stringify(join(tmp, "electron-env"))}, JSON.stringify({ pid: process.pid, git: Object.keys(process.env).filter((k) => k.startsWith("GIT_")), r: process.env.ELECTRON_RUN_AS_NODE ?? null, args: process.argv.slice(2) })); setTimeout(() => {}, 30000);`,
   );
   const dialogLog = join(tmp, "dialogs");
   for (const tool of opts.tools ?? []) {
@@ -100,6 +101,20 @@ describe("dev menu launcher (launch-dev.mjs)", () => {
     utimesSync(join(f.desktop, "src/a.ts"), fresh, fresh);
     run(f);
     expect(existsSync(f.marker)).toBe(true);
+  });
+
+  it("strips GIT_* from the build and the app, and ELECTRON_RUN_AS_NODE from the app only", () => {
+    const f = fixture();
+    const fresh = new Date(Date.now() + 5_000);
+    utimesSync(join(f.desktop, "src/a.ts"), fresh, fresh);
+    run(f);
+    const build = JSON.parse(readFileSync(f.marker, "utf8"));
+    expect(build.git).toEqual([]);
+    expect(build.r).toBe("1"); // the build runs as Node under Electron
+    const app = JSON.parse(readFileSync(join(tmp, "electron-env"), "utf8"));
+    expect(app.git).toEqual([]);
+    expect(app.r).toBeNull();
+    process.kill(app.pid);
   });
 
   it("does not rebuild when dist is current", () => {
