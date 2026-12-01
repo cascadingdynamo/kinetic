@@ -40,6 +40,11 @@ describe("reloadToast", () => {
       tone: "bad",
     });
   });
+  it("a version that renders with errors is not 'showing the last good version'", () => {
+    expect(reloadToast(payload({ problems: [bad], changed: ["project.json"] }))?.text).toBe(
+      "project.json reloaded",
+    );
+  });
   it("folder gone and open", () => {
     expect(reloadToast(payload({ load: null, reason: "gone" }))?.text).toBe(
       "Project folder is gone · showing the last good version",

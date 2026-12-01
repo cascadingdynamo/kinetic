@@ -22,6 +22,8 @@ const exists = (path: string, kind: "file" | "dir"): Promise<boolean> =>
 
 /** Events within this long of each other become one reload. */
 export const RELOAD_DEBOUNCE_MS = 150;
+/** Pauses before each retry of a failed folder watch; after the last one watching stays off. */
+const WATCH_RETRY_MS = [200, 800, 2000];
 
 /** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
 function assetPaths(json: unknown): string[] {
@@ -50,7 +52,8 @@ export class ProjectSession {
   private start(loaded: LoadedProject, send: (p: ProjectPayload) => void): void {
     this.send = send;
     this.remember(loaded);
-    this.startWatcher();
+    const err = this.startWatcher();
+    if (err !== undefined) void this.onWatchError(err);
   }
 
   private remember(loaded: LoadedProject): void {
@@ -59,13 +62,15 @@ export class ProjectSession {
     if (loaded.json !== null) this.assets = new Set(assetPaths(loaded.json));
   }
 
-  private startWatcher(): void {
+  /** Starts the folder watch. Returns the error when the OS refuses (unreadable subfolder, limit). */
+  private startWatcher(): unknown {
     try {
       const w = watch(this.dir, { recursive: true }, (_event, name) => this.onEvent(name));
-      w.on("error", () => void this.onWatchError());
+      w.on("error", (e) => void this.onWatchError(e));
       this.watcher = w;
-    } catch {
-      void this.onWatchError();
+      return undefined;
+    } catch (e) {
+      return e ?? new Error("unknown");
     }
   }
 
@@ -90,17 +95,53 @@ export class ProjectSession {
     }, RELOAD_DEBOUNCE_MS);
   }
 
-  private async onWatchError(): Promise<void> {
-    if (this.closed) return;
+  /**
+   * The watch failed. A missing folder is "gone". Otherwise retry a few times with a growing
+   * pause (never rescanning in a tight loop); if it still fails, say so once and stop.
+   */
+  private async onWatchError(cause: unknown): Promise<void> {
+    if (this.closed || this.gone) return;
     this.watcher?.close();
     this.watcher = undefined;
-    if (await exists(this.dir, "dir")) {
-      this.startWatcher();
-      this.changed.add("project.json");
-      this.schedule();
-    } else {
-      this.goneNow();
+    if (!(await exists(this.dir, "dir"))) return this.goneNow();
+    if (this.watchFails >= WATCH_RETRY_MS.length) {
+      this.stopWatching();
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      this.report(
+        `Kinetic can't watch this folder for changes: ${reason}. Reopen the project to try again.`,
+        [],
+      );
+      return;
     }
+    const delay = WATCH_RETRY_MS[this.watchFails++] ?? 1000;
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.closed || this.gone) return;
+      const err = this.startWatcher();
+      if (err !== undefined) void this.onWatchError(err);
+      else {
+        this.changed.add("project.json"); // look again: we may have missed changes
+        this.schedule();
+      }
+    }, delay);
+  }
+  private watchFails = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | undefined;
+
+  /** Tells the UI about a problem; no load, so the last good project stays on screen. */
+  private report(message: string, changed: string[]): void {
+    this.send({
+      dir: this.dir,
+      name: basename(this.dir),
+      load: null,
+      problems: [
+        ...this.problems.filter((p) => p.message !== message),
+        { severity: "error", code: "schema", message, path: [] },
+      ],
+      changed,
+      reason: "reload",
+    });
   }
 
   private goneNow(): void {
@@ -121,6 +162,8 @@ export class ProjectSession {
   private stopWatching(): void {
     if (this.timer !== undefined) clearTimeout(this.timer);
     this.timer = undefined;
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     this.watcher?.close();
     this.watcher = undefined;
   }
@@ -129,14 +172,17 @@ export class ProjectSession {
     if (this.closed || this.gone) return;
     if (this.running) return; // the running reload schedules another when it ends
     this.running = true;
+    let changedNow: string[] = [];
     try {
-      const changed = [...this.changed].sort();
+      changedNow = [...this.changed].sort();
+      const changed = changedNow;
       this.changed.clear();
       if (!(await exists(this.dir, "dir"))) return this.goneNow();
       const loaded = await loadProjectFolder(this.dir);
       const load = await buildLoadPayload(loaded);
       if (this.closed || this.gone) return;
       this.remember(loaded);
+      this.watchFails = 0;
       this.send({
         dir: this.dir,
         name: basename(this.dir),
@@ -145,12 +191,12 @@ export class ProjectSession {
         changed,
         reason: "reload",
       });
-    } catch {
-      // The folder changed under us (a file vanished mid-read); the events that did it come next.
-      if (!this.closed && !(await exists(this.dir, "dir"))) this.goneNow();
-      else if (!this.closed) {
-        this.changed.add("project.json");
-      }
+    } catch (e) {
+      // A reload that throws is reported and NOT retried: the next file change tries again.
+      if (this.closed) return;
+      if (!(await exists(this.dir, "dir"))) return this.goneNow();
+      const why = e instanceof Error ? e.message : String(e);
+      this.report(`Couldn't reload the project: ${why}`, changedNow);
     } finally {
       this.running = false;
       if (!this.closed && !this.gone && this.changed.size > 0) this.schedule();

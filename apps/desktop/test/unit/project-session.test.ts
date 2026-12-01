@@ -1,4 +1,13 @@
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +179,65 @@ describe("ProjectSession watching", () => {
     temps.push(`${dir}-moved`);
     await settle();
     expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
+  });
+
+  it("a folder that cannot be watched: bounded retries, then one clear problem, no loop", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dir = join(temp(), "proj");
+    cpSync(fx("ok"), dir, { recursive: true });
+    const locked = join(dir, "components", "locked");
+    mkdirSync(locked);
+    chmodSync(locked, 0o000);
+    try {
+      const got: ProjectPayload[] = [];
+      const s = await ProjectSession.open(dir, (p) => got.push(p));
+      sessions.push(s);
+      for (let i = 0; i < 8; i++) {
+        await real(30); // the existence check reads the real disk
+        await vi.advanceTimersByTimeAsync(3000);
+      }
+      const after = got.slice(1);
+      expect(after).toHaveLength(1);
+      expect(after[0]?.load).toBeNull();
+      expect(after[0]?.problems.map((p) => p.message).join()).toContain(
+        "Kinetic can't watch this folder for changes",
+      );
+      expect(s.isWatching).toBe(false);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      chmodSync(locked, 0o755);
+    }
+  });
+
+  it("a reload that throws is reported once and not retried", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const dir = join(temp(), "proj");
+    cpSync(fx("ok"), dir, { recursive: true });
+    mkdirSync(join(dir, "assets"));
+    const asset = join(dir, "assets", "a.png");
+    writeFileSync(asset, "x");
+    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    proj.assets = [{ id: "a", type: "image", path: "assets/a.png" }];
+    writeFileSync(join(dir, "project.json"), JSON.stringify(proj));
+    const got: ProjectPayload[] = [];
+    const s = await ProjectSession.open(dir, (p) => got.push(p));
+    sessions.push(s);
+    chmodSync(asset, 0o000);
+    try {
+      writeFileSync(join(dir, "project.json"), JSON.stringify({ ...proj, extra: 1 }));
+      await settle();
+      for (let i = 0; i < 4; i++) {
+        await real(30);
+        await vi.advanceTimersByTimeAsync(3000);
+      }
+      const r = reloads(got);
+      expect(r).toHaveLength(1);
+      expect(r[0]?.load).toBeNull();
+      expect(r[0]?.problems.some((p) => p.severity === "error")).toBe(true);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      chmodSync(asset, 0o644);
+    }
   });
 
   it("close stops the watching: no payload after close", async () => {

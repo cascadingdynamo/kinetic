@@ -110,7 +110,7 @@ export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone
   if (p.reason === "gone") {
     return { text: "Project folder is gone · showing the last good version", tone: "bad" };
   }
-  if (p.load === null || p.problems.some((x) => x.severity === "error")) {
+  if (p.load === null) {
     return { text: "Project has errors · showing the last good version", tone: "bad" };
   }
   const parts: string[] = [];
