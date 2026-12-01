@@ -161,6 +161,7 @@ export function propValueSchema(def: PropDef): z.ZodType {
   return z.union([def.schema, z.strictObject({ keyframes: z.array(keyframe).min(1) })]);
 }
 
+// Relies on structuredClone as a host global (browsers, workers and Node >= 17).
 export function defaultProps(def: { props: Record<string, PropDef> }): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, d] of Object.entries(def.props)) out[k] = structuredClone(d.default);
