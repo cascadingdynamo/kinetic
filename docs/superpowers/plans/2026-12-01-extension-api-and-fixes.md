@@ -13,7 +13,7 @@
 - `docs/superpowers/handoffs/2026-12-01-after-m2-build.md`, "Deferred minors".
 - `docs/superpowers/specs/2026-11-30-video-app-foundation-design.md` §9 (milestones) and §12 ("One capability, two interfaces").
 - `docs/decisions/0005-commands-extension-point.md`, `0003-documentation-hygiene.md`, `0001-...` (ADR template).
-- The owner-agreed scope recorded in Task 10's ADR.
+- The owner-agreed scope recorded in Task 11's ADR.
 
 ## Global Constraints
 
@@ -23,7 +23,7 @@
 - Before each commit check `git config user.name` is `cascade` and `git config core.bare` is `false`. Never skip the pre-commit hook (`npm run check:fast`).
 - Run the full `npm run check` (adds integration tests) before a task is reported done. Integration tests launch offscreen Electron windows through `apps/desktop/test/integration/app-harness.ts`.
 - Push the branch after each completed, reviewed task (owner rule: backups). Do not push only to trigger CI (Actions minutes are scarce); do not open the PR until the final review passes.
-- Doc-touch rule is PR-level: Task 10 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
+- Doc-touch rule is PR-level: Task 11 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
 - `KINETIC_API_VERSION = "0.1.0"`. While 0.x, any minor may break; 1.0 only after two features have lived behind the API through one milestone unchanged.
 - Everything public lives in `apps/desktop/src/ui/extension-api/index.ts` (types and the version constant only; it imports nothing from the app, only `react` types).
 - Out of scope: `applyOperations` (comes with M3 operations), plugin format, manifest, install flow, sandbox, version-range checking, the "Project info" demo extension, the drag overlay (Option A redesign comes separately), AppImage packaging (next PR).
@@ -718,7 +718,54 @@ git commit -m "fix(desktop): rebuild a stale dev launch and report startup failu
 
 ---
 
-### Task 10: ADR 0007, docs and roadmap
+### Task 10: Crash reports: a readable OS name and optional system info (UI)
+
+Owner request (2026-12-01): crash reports must be able to include system info such as the OS, and including it is the user's choice. The owner switches between Windows and SteamOS, so the OS must be named in words a person recognises. Today `collectEnv` writes `${type()} ${release()}` (e.g. `Linux 7.2.7-valve2-...`, `Windows_NT 10.0.22631`), and "Copy as text" always includes the "This computer" section.
+
+**UI task.** Implementer and reviewer load `design-skills:interaction-design`, `design-skills:ux-writing` and `design-skills:accessibility-audit`. No content shift when the option is toggled.
+
+**Files:**
+- Modify: `apps/desktop/src/diagnostics/crash-report.ts` (`CrashEnv.osName`), `apps/desktop/src/diagnostics/report-text.ts`, `apps/desktop/src/main/ipc.ts` (`diagnostics:copyReport`), `apps/desktop/src/shared/bridge.ts`, `apps/desktop/src/ui/preload.ts`, `apps/desktop/src/ui/shell/ReportViewer.tsx`
+- Test: `apps/desktop/test/unit/report-text.test.ts`, `apps/desktop/test/unit/os-name.test.ts` (new), the existing crash/report integration test
+
+**Interfaces:**
+- Produces:
+  - `osName(platform: NodeJS.Platform, release: string, readOsRelease?: () => string | undefined, version?: string): string` in `crash-report.ts`. Linux: `PRETTY_NAME` from `/etc/os-release` (e.g. `SteamOS`), falling back to `Linux <release>`. Windows: `os.version()` (e.g. `Windows 11 Pro`), falling back to `Windows <release>`. macOS: `macOS <release>`. `CrashEnv` gains `osName?: string` (optional, so older reports still read).
+  - `formatReportText(r, opts?: { includeSystem?: boolean }): string`. Default `true`. When false, the "This computer" section is replaced by `This computer: not included`.
+  - `kinetic.diagnostics.copyReport(id: string, opts?: { includeSystem?: boolean }): Promise<void>`. IPC validates `opts` (a plain object with an optional boolean, anything else throws).
+  - ReportViewer: a checkbox labelled **Include system info (OS, app versions, graphics)**, checked by default, next to "Copy as text". It is remembered for the session only. The System row shows `osName (arch)` when present, otherwise the old `os (arch)`.
+
+- [ ] **Step 1: Write the failing tests**
+
+```ts
+// os-name.test.ts
+it("names SteamOS from os-release", () => expect(osName("linux", "7.2.7-valve2", () => 'NAME="SteamOS"\nPRETTY_NAME="SteamOS"\n')).toBe("SteamOS"));
+it("falls back to Linux <release> without os-release", () => expect(osName("linux", "6.1.0", () => undefined)).toBe("Linux 6.1.0"));
+it("uses the Windows product name", () => expect(osName("win32", "10.0.22631", undefined, "Windows 11 Pro")).toBe("Windows 11 Pro"));
+// report-text.test.ts
+it("includes the system section by default, with the readable OS name", () => expect(formatReportText(report)).toContain("OS: SteamOS (x64)"));
+it("leaves out every system detail when includeSystem is false", () => { const t = formatReportText(report, { includeSystem: false }); expect(t).toContain("This computer: not included"); expect(t).not.toMatch(/Electron|Chromium|x64|SteamOS/); });
+it("an old report without osName still prints its os string", ...);
+```
+
+- [ ] **Step 2: Run them and see them fail.** Run: `npx vitest run --project unit apps/desktop/test/unit/os-name.test.ts apps/desktop/test/unit/report-text.test.ts`. Expected: FAIL.
+
+- [ ] **Step 3: Implement** using the signatures above. `readOsRelease` defaults to a guarded `readFileSync("/etc/os-release")`, which must never throw.
+
+- [ ] **Step 4: Integration.** In the existing report-viewer test, uncheck the box, click "Copy as text", read the clipboard, and expect no `OS:` line. With the box checked, expect an `OS:` line. Also check that the dialog's size doesn't change when the box is toggled.
+
+- [ ] **Step 5: Run the tests.** Run `npm run check`. Expected: PASS.
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add apps/desktop/src apps/desktop/test
+git commit -m "feat(desktop): name the os in crash reports and let the user leave system info out"
+```
+
+---
+
+### Task 11: ADR 0007, docs and roadmap
 
 **Files:**
 - Create: `docs/decisions/0007-extension-api.md` (template: `0001`)
@@ -737,7 +784,7 @@ git commit -m "fix(desktop): rebuild a stale dev launch and report startup failu
   - **No plugin format yet** (no manifest, install, sandbox, version ranges) until both hold: (a) the API is 1.0; (b) there are two real outside candidates (e.g. puppet #2 plus a component pack).
   - **Where extensions live:** for now in this repo under `apps/desktop/src/ui/extensions/`, where the arch rule gives the same isolation a separate repo would. A separate plugin-library repo comes later, once all three hold: the API is 1.0, a plugin format and manifest exist, and there are plugins with their own release cadence or for other users.
   - **Open questions (owner):** panel trust (in-page trusted vs sandboxed frame); who extensions are for (you and your agents vs strangers); per-project pinning vs per-user install.
-  - Also recorded: command failures are toasts plus diagnostics logs, not Problems. The `window.__kinetic*` test handles exist only with test hooks on.
+  - Also recorded: command failures are toasts plus diagnostics logs, not Problems. Crash reports name the OS in words and system info is the user's choice when copying. The `window.__kinetic*` test handles exist only with test hooks on.
 
 - [ ] **Step 2: Update CLAUDE.md**
   - Add a row: `Feature that should work like an outside extension (status item, problem source, panel + command) | **Extension API** (kineticApi 0.x, apps/desktop/src/ui/extension-api/index.ts); in-tree extensions live in ui/extensions/ and may import only that file`.
