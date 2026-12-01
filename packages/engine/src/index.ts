@@ -24,3 +24,9 @@ export {
   propValueSchema,
 } from "./props.js";
 export { seededRandom } from "./random.js";
+export {
+  defaultTransform,
+  TRANSFORM_KEYS,
+  type Transform,
+  type TransformKey,
+} from "./transform.js";
