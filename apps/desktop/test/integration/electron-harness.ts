@@ -13,6 +13,10 @@ export interface Driver {
   /** stderr of the Electron process so far (for debugging failures). */
   stderr(): string;
   call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
+  /** Sends a signal to Electron and waits for it to exit. */
+  signal(sig: NodeJS.Signals): Promise<void>;
+  /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
+  kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
   quit(): Promise<void>;
 }
@@ -20,21 +24,30 @@ export interface Driver {
 let built = false;
 export function buildOnce(): void {
   if (built || process.env.KINETIC_TEST_BUILT) return;
-  execFileSync(process.execPath, ["build.mjs", "--driver", "test/integration/driver.ts"], {
+  const drivers = ["test/integration/driver.ts", "test/integration/app-driver.ts"];
+  execFileSync(process.execPath, ["build.mjs", ...drivers.flatMap((d) => ["--driver", d])], {
     cwd: desktopDir,
     stdio: "inherit",
   });
   built = true;
 }
 
-export async function startDriver(): Promise<Driver> {
+export async function startDriver(
+  o: { script?: string; env?: Record<string, string> } = {},
+): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
-  const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
-  const child: ChildProcess = spawn(electron, [join(desktopDir, "dist", "test-driver.cjs")], {
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
-  });
+  // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
+  const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
+  const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
+  const child: ChildProcess = spawn(
+    electron,
+    [join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
+    {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+    },
+  );
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
     err += d.toString();
@@ -77,14 +90,29 @@ export async function startDriver(): Promise<Driver> {
         child.send({ ...cmd, id });
       });
     },
+    async signal(sig) {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill(sig);
+      const t = setTimeout(() => child.kill("SIGKILL"), 8000);
+      await exited;
+      clearTimeout(t);
+    },
+    async kill() {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill("SIGKILL");
+      await exited;
+    },
     async quit() {
-      if (child.exitCode !== null) return;
+      if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise((r) => child.once("exit", r));
       await driver.call({ cmd: "quit" }).catch(() => {});
       const t = setTimeout(() => child.kill("SIGKILL"), 5000);
       await exited;
       clearTimeout(t);
-      if (!process.env.KEEP_TEST_DIAGNOSTICS) rmSync(diagDir, { recursive: true, force: true });
+      if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
+        rmSync(diagDir, { recursive: true, force: true });
     },
   };
   return driver;

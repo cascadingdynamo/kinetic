@@ -1,0 +1,586 @@
+/**
+ * The layout API behind index.ts (the only file other UI code imports from layout/). Everything
+ * Dockview-specific stays behind it (see dockview-adapter.ts), so the docking library can be
+ * swapped by rewriting the inside and keeping these functions.
+ */
+import { createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { getPanel, getPanels } from "../panels/registry.js";
+import { type Box, Dock } from "./dockview-adapter.js";
+import {
+  createDragMachine,
+  type DragDeps,
+  type DragMachine,
+  type PlannedChoice,
+  planView,
+} from "./drag.js";
+import { createOverlay, type Overlay } from "./Overlay.js";
+import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
+import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
+import { TabMenu, type TabMenuItem } from "./TabMenu.js";
+import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
+import { validateLayout } from "./validate.js";
+
+export type { SerializedLayout } from "./tree.js";
+export { BUILT_IN_PRESETS, validateLayout };
+
+/** Where to put a panel: a compass choice, aimed at a group (default: the panel's own group).
+    For "stack", `index` is the tab slot (default: last). */
+export type LayoutChoice = Pick<Choice, "k" | "side" | "scope"> & {
+  group?: string;
+  index?: number;
+};
+
+/** A choice's result, measured on the hidden twin before anything moves. */
+export interface Plan {
+  boxes: Box[];
+  /** the box of the group the moved panel ends up in */
+  moved: Box;
+  /** the full layout for create choices (stacking uses Dockview's moveTo instead) */
+  json?: SerializedLayout;
+  signature: string;
+}
+
+export interface UserPreset {
+  name: string;
+  layout: unknown;
+}
+
+export const RESTORE_NOTICE = "Your saved layout couldn't be read, so the Edit layout is back.";
+
+let dock: Dock | null = null;
+let overlay: Overlay | null = null;
+/** The overlay's React root is made on first use, so it costs nothing at startup. */
+const ov = (): Overlay => {
+  overlay ??= createOverlay();
+  return overlay;
+};
+let drag: DragMachine | null = null;
+let menuHost: { el: HTMLElement; root: Root } | null = null;
+let userPresets: UserPreset[] = [];
+let beforeFocus: SerializedLayout | null = null;
+const changeListeners = new Set<() => void>();
+const presetListeners = new Set<() => void>();
+
+const known = () => getPanels().map((p) => p.id);
+const titleOf = (id: string) => getPanel(id)?.title ?? id;
+
+function need(): Dock {
+  if (!dock) throw new Error("layout.mount() has not run");
+  return dock;
+}
+
+function signature(boxes: Box[]): string {
+  return boxes
+    .map((b) => `${[b.x, b.y, b.w, b.h].map(Math.round).join(",")}:${b.panels.join(",")}`)
+    .sort()
+    .join("|");
+}
+
+/** Replaces the real layout with `j` (already validated). */
+function load(j: SerializedLayout): void {
+  const d = need();
+  if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
+  d.api.fromJSON(j);
+}
+
+function presetJson(name: string): SerializedLayout | null {
+  if (isBuiltInPreset(name)) return presetLayout(name, need().size(), known(), titleOf);
+  const p = userPresets.find((u) => u.name === name);
+  return p && validateLayout(p.layout, known()) ? p.layout : null;
+}
+
+function renderPanel(panelId: string, el: HTMLElement): () => void {
+  const def = getPanel(panelId);
+  if (!def) return () => {};
+  const root = createRoot(el);
+  root.render(createElement(def.component));
+  return () => queueMicrotask(() => root.unmount());
+}
+
+/** Called when a move choice in a menu is hovered or focused (null: the menu closed). */
+export type ChoiceHover = (panelId: string, choice: LayoutChoice | null) => void;
+const hoverListeners = new Set<ChoiceHover>();
+/** A compass choice aimed at `group`. */
+const aim = (c: Choice, group: string): LayoutChoice => ({
+  k: c.k,
+  ...(c.side ? { side: c.side } : {}),
+  ...(c.scope ? { scope: c.scope } : {}),
+  group,
+});
+const hover = (panelId: string, choice: LayoutChoice | null) => {
+  for (const cb of hoverListeners) cb(panelId, choice);
+};
+
+const CREATE_LABEL: Record<Side, string> = {
+  left: "New column left",
+  right: "New column right",
+  top: "New row above",
+  bottom: "New row below",
+};
+const SPAN_LABEL: Record<Side, [full: string, partial: string]> = {
+  left: ["Full-height column left", "Tall column left"],
+  right: ["Full-height column right", "Tall column right"],
+  top: ["Full-width row above", "Wide row above"],
+  bottom: ["Full-width row below", "Wide row below"],
+};
+
+/** The choices the compass offers for dropping `panelId` on group `group` (stacking with
+    `targetTitle`): the candidates minus spans that duplicate the plain choice, minus no-ops and
+    equal results, each with its measured plan and its words. */
+function plannedChoices(panelId: string, group: string, targetTitle: string): PlannedChoice[] {
+  const d = need();
+  const snap = d.api.toJSON();
+  const plans = new Map<ChoiceKey, Plan>();
+  const candidates = COMPASS_CHOICES.filter(
+    (c) => !(c.scope === "span" && c.side && isDuplicateSpan(snap, group, c.side)),
+  ).map((c) => {
+    const plan = layout.previewChoice(panelId, aim(c, group));
+    if (plan) plans.set(c.k, plan);
+    return { choice: c, signature: plan?.signature ?? null };
+  });
+  return dedupeChoices(candidates).flatMap((c) => {
+    const plan = plans.get(c.k);
+    return plan ? [{ choice: c, plan, label: choiceLabel(c, plan, targetTitle) }] : [];
+  });
+}
+
+/** Words for a choice (interim: the visual labels are a check-in 2 item). */
+function choiceLabel(c: Pick<Choice, "k" | "side" | "scope">, plan: Plan, target: string): string {
+  if (c.k === "stack" || !c.side) return `Stack with ${target}`;
+  if (c.scope !== "span") return CREATE_LABEL[c.side];
+  const { width, height } = need().size();
+  const m = plan.moved;
+  const horizontal = c.side === "left" || c.side === "right";
+  const full = horizontal ? m.h >= height - 2 : m.w >= width - 2;
+  return SPAN_LABEL[c.side][full ? 0 : 1];
+}
+
+/** The title of the panel a group shows. */
+function groupTitle(group: string): string {
+  const g = need().api.groups.find((x) => x.id === group);
+  const p = g?.activePanel ?? g?.panels[0];
+  return p ? titleOf(p.id) : "";
+}
+
+/** The choices the compass would offer for moving `panelId` over `targetId`'s panel. */
+export function choicesOver(
+  panelId: string,
+  targetId: string,
+): { label: string; choice: LayoutChoice }[] {
+  const d = need();
+  const target = d.api.getPanel(targetId);
+  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
+  const group = target.group.id;
+  return plannedChoices(panelId, group, target.title ?? targetId).map((p) => ({
+    label: p.label,
+    choice: aim(p.choice, group),
+  }));
+}
+
+function dockRect() {
+  const r = need().el.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+
+/** The drag's window: geometry and effects for drag.ts's state machine. */
+function dragDeps(): DragDeps {
+  let lifted: HTMLElement | null = null;
+  return {
+    begin(panelId, tabEl) {
+      const d = need();
+      menuHost?.root.render(null);
+      document.body.classList.add("k-dragging");
+      tabEl.classList.add("is-lifted");
+      lifted = tabEl;
+      const current = d.currentBoxes();
+      const own = current.find((b) => b.panels.includes(panelId));
+      const lone = !!own && own.panels.length === 1;
+      return {
+        dock: dockRect(),
+        current,
+        lifted: lone ? d.lift(panelId) : current,
+        home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
+      };
+    },
+    title: titleOf,
+    choices: (panelId, group) => plannedChoices(panelId, group, groupTitle(group)),
+    render: (v) => ov().render(v),
+    end(e) {
+      document.body.classList.remove("k-dragging");
+      lifted?.classList.remove("is-lifted");
+      lifted = null;
+      // on apply, what was shown is done; if it can no longer be done, snap back instead
+      if (e.kind === "apply" && layout.applyChoice(e.panelId, e.choice)) {
+        ov().render(null);
+        return;
+      }
+      const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
+      const r = tab?.getBoundingClientRect();
+      ov().snapBack(r ? { x: r.left, y: r.top } : null);
+    },
+    listen(h) {
+      const key = (e: KeyboardEvent) => {
+        if (e.key === "Escape") e.preventDefault();
+        h.key(e);
+      };
+      addEventListener("pointermove", h.move);
+      addEventListener("pointerup", h.up);
+      addEventListener("pointercancel", h.cancel);
+      addEventListener("keydown", key, true);
+      addEventListener("blur", h.blur);
+      // a layout change (Ctrl+B, a preset, a command) or a resize makes the measured boxes stale;
+      // the drop's own change comes after this unsubscribes
+      const offLayout = need().api.onDidLayoutChange(() => h.changed());
+      const resize = () => h.changed();
+      addEventListener("resize", resize);
+      return () => {
+        offLayout.dispose();
+        removeEventListener("resize", resize);
+        removeEventListener("pointermove", h.move);
+        removeEventListener("pointerup", h.up);
+        removeEventListener("pointercancel", h.cancel);
+        removeEventListener("keydown", key, true);
+        removeEventListener("blur", h.blur);
+      };
+    },
+  };
+}
+
+/** A menu choice is hovered: show its result in the drag overlay (null: hide it). */
+function previewHovered(panelId: string, choice: LayoutChoice | null): void {
+  if (drag && drag.state().kind !== "idle") return;
+  const plan = choice ? layout.previewChoice(panelId, choice) : null;
+  if (!choice || !plan) {
+    overlay?.render(null);
+    return;
+  }
+  const group = choice.group ?? need().api.getPanel(panelId)?.group.id ?? "";
+  ov().render(
+    planView(
+      { title: titleOf },
+      panelId,
+      plan,
+      choiceLabel(choice, plan, groupTitle(group)),
+      dockRect(),
+    ),
+  );
+}
+
+/** Step one: one entry per other open panel; choosing it opens step two at the same place. */
+function moveEntries(panelId: string, at: { x: number; y: number }): TabMenuItem[] {
+  return need()
+    .api.panels.filter((p) => p.id !== panelId)
+    .map((p) => {
+      const enabled = choicesOver(panelId, p.id).length > 0;
+      return {
+        label: `Next to ${p.title ?? p.id}…`,
+        enabled,
+        run: () => openChooser(panelId, p.id, at),
+      };
+    });
+}
+
+/** The tab's right-click menu: the move entries, then maximise and close. */
+function tabMenuItems(
+  panelId: string,
+  at: { x: number; y: number },
+): (TabMenuItem | "separator")[] {
+  const d = need();
+  const panel = d.api.getPanel(panelId);
+  if (!panel) return [];
+  const group = panel.group;
+  const moves = moveEntries(panelId, at);
+  const maximized = group.api.isMaximized();
+  return [
+    ...moves,
+    ...(moves.length ? ["separator" as const] : []),
+    {
+      label: maximized ? "Restore size" : "Maximise",
+      enabled: d.api.groups.length > 1 || maximized,
+      run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
+      shortcut: "Double-click",
+    },
+    { label: "Close", enabled: true, run: () => layout.closePanel(panelId) },
+    {
+      label: "Close others",
+      enabled: group.panels.length > 1,
+      run: () => {
+        for (const p of [...group.panels]) if (p.id !== panelId) p.api.close();
+      },
+    },
+  ];
+}
+
+function showMenu(
+  label: string,
+  at: { x: number; y: number },
+  items: (TabMenuItem | "separator")[],
+  panelId: string,
+): void {
+  if (!menuHost) return;
+  const close = () => {
+    menuHost?.root.render(null);
+    hover(panelId, null);
+  };
+  menuHost.root.render(
+    createElement(TabMenu, { key: `${label}:${Date.now()}`, at, label, items, onClose: close }),
+  );
+}
+
+function openTabMenu(panelId: string, x: number, y: number): void {
+  const at = { x, y };
+  showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
+}
+
+/** Step two: where to put `panelId` relative to `targetId`. */
+function openChooser(panelId: string, targetId: string, at: { x: number; y: number }): void {
+  const items = choicesOver(panelId, targetId).map(
+    ({ label, choice }): TabMenuItem => ({
+      label,
+      enabled: true,
+      run: () => layout.applyChoice(panelId, choice),
+      hover: () => hover(panelId, choice),
+    }),
+  );
+  showMenu(`Move ${titleOf(panelId)} next to ${titleOf(targetId)}`, at, items, panelId);
+}
+
+/** Adds a closed panel at its default place, sized like the presets' side panels. */
+function addAtDefault(id: string): void {
+  const d = need();
+  const def = getPanel(id);
+  if (!def) return;
+  const { width, height } = d.size();
+  const base = { id, component: id, title: def.title };
+  const preview = d.api.getPanel("preview");
+  if (def.defaultPlacement === "centre") {
+    d.api.addPanel(preview ? { ...base, position: { referencePanel: preview } } : base);
+    return;
+  }
+  if (d.api.panels.length === 0) {
+    d.api.addPanel(base);
+    return;
+  }
+  const direction = { left: "left", right: "right", bottom: "below" } as const;
+  const p = d.api.addPanel({ ...base, position: { direction: direction[def.defaultPlacement] } });
+  if (def.defaultPlacement === "bottom") p.group.api.setSize({ height: Math.round(height * 0.3) });
+  else p.group.api.setSize({ width: Math.round(width * 0.22) });
+}
+
+export const layout = {
+  /** Creates the dock in `el` (once). */
+  mount(el: HTMLElement): void {
+    if (dock) return;
+    dock = new Dock(el, {
+      render: renderPanel,
+      tabs: {
+        menu: openTabMenu,
+        press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
+      },
+    });
+    drag = createDragMachine(dragDeps());
+    hoverListeners.add(previewHovered);
+    dock.api.onDidLayoutChange(() => {
+      for (const cb of changeListeners) cb();
+    });
+    const host = document.createElement("div");
+    host.className = "k-layout-layer";
+    document.body.append(host);
+    menuHost = { el: host, root: createRoot(host) };
+  },
+
+  /** Tears the dock down (tests, hot reload). */
+  unmount(): void {
+    drag?.cancel("blur");
+    drag = null;
+    hoverListeners.delete(previewHovered);
+    overlay?.dispose();
+    overlay = null;
+    menuHost?.root.unmount();
+    menuHost?.el.remove();
+    menuHost = null;
+    dock?.dispose();
+    dock = null;
+  },
+
+  /** Opens the move chooser for `panelId` (default: the active panel) below its tab. */
+  openMoveChooser(panelId?: string): void {
+    const d = need();
+    const id = panelId ?? d.api.activePanel?.id;
+    const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
+    if (!id || !tab) return;
+    const r = tab.getBoundingClientRect();
+    const at = { x: r.left, y: r.bottom };
+    showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+  },
+
+  /** Subscribes to hovered move choices in the menus (Task 8 draws their preview). */
+  onChoiceHover(cb: ChoiceHover): () => void {
+    hoverListeners.add(cb);
+    return () => hoverListeners.delete(cb);
+  },
+
+  /** Ids of the panels open now. */
+  openPanels(): string[] {
+    return dock ? dock.api.panels.map((p) => p.id) : [];
+  },
+
+  /** Focuses the panel if it is open; otherwise adds it at its default place. */
+  showPanel(id: string): void {
+    const d = need();
+    if (!d.api.getPanel(id)) addAtDefault(id);
+    const p = d.api.getPanel(id);
+    if (!p) return;
+    if (d.api.hasMaximizedGroup() && !p.group.api.isMaximized()) d.api.exitMaximizedGroup();
+    p.api.setActive();
+  },
+
+  closePanel(id: string): void {
+    need().api.getPanel(id)?.api.close();
+  },
+
+  maximize(id: string): void {
+    const p = need().api.getPanel(id);
+    if (p && !p.group.api.isMaximized()) p.group.api.maximize();
+  },
+
+  restore(): void {
+    const d = need();
+    if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
+  },
+
+  isMaximized(id: string): boolean {
+    return need().api.getPanel(id)?.group.api.isMaximized() ?? false;
+  },
+
+  /** Applies a built-in or saved preset; false if there is none by that name (or it is broken). */
+  applyPreset(name: string): boolean {
+    const j = presetJson(name);
+    if (!j) return false;
+    beforeFocus = null;
+    load(j);
+    return true;
+  },
+
+  presetNames(): string[] {
+    return [...BUILT_IN_PRESETS, ...userPresets.map((p) => p.name)];
+  },
+
+  userPresets(): UserPreset[] {
+    return userPresets;
+  },
+
+  /** Sets the saved presets (from settings). */
+  setUserPresets(list: UserPreset[]): void {
+    userPresets = list.filter((p) => !isBuiltInPreset(p.name));
+    for (const cb of presetListeners) cb();
+  },
+
+  /** Saves the current layout under `name` (replacing one of that name). Built-in names are
+      reserved: returns false for them. */
+  savePreset(name: string): boolean {
+    const n = name.trim();
+    if (!n || isBuiltInPreset(n)) return false;
+    const entry = { name: n, layout: need().api.toJSON() };
+    const i = userPresets.findIndex((p) => p.name === n);
+    userPresets = i < 0 ? [...userPresets, entry] : userPresets.with(i, entry);
+    for (const cb of presetListeners) cb();
+    return true;
+  },
+
+  onPresetsChange(cb: () => void): () => void {
+    presetListeners.add(cb);
+    return () => presetListeners.delete(cb);
+  },
+
+  /** Back to the default (Edit) layout. */
+  reset(): void {
+    layout.applyPreset("Edit");
+  },
+
+  /** Ctrl+B: switch to Focus, or back to the layout from before it. */
+  toggleFocus(): void {
+    const d = need();
+    if (beforeFocus) {
+      const back = beforeFocus;
+      beforeFocus = null;
+      if (validateLayout(back, known())) load(back);
+      return;
+    }
+    const was = d.api.toJSON();
+    if (layout.applyPreset("Focus")) beforeFocus = was;
+  },
+
+  serialize(): SerializedLayout {
+    return need().api.toJSON();
+  },
+
+  /** Restores a saved layout, or the Edit preset when there is none. Anything invalid also gets
+      the Edit preset, plus a one-line notice to show. */
+  restoreOrDefault(saved: unknown): { notice?: string } {
+    if (saved === undefined || saved === null) {
+      layout.reset();
+      return {};
+    }
+    if (validateLayout(saved, known())) {
+      try {
+        load(saved);
+        // Dockview clears the layout when its own check fails; treat that as broken too.
+        if (need().api.panels.length > 0) return {};
+      } catch {
+        // falls through to the default
+      }
+    }
+    layout.reset();
+    return { notice: RESTORE_NOTICE };
+  },
+
+  onChange(cb: () => void): () => void {
+    changeListeners.add(cb);
+    return () => changeListeners.delete(cb);
+  },
+
+  /** What `choice` would do to `panelId`, measured on the shadow twin; null if nothing would
+      change (or the choice is impossible). Shared by the drag overlay and the tab menu. */
+  previewChoice(panelId: string, choice: LayoutChoice): Plan | null {
+    const d = need();
+    const panel = d.api.getPanel(panelId);
+    if (!panel) return null;
+    const group = choice.group ?? panel.group.id;
+    const snap = d.api.toJSON();
+    let boxes: Box[] | null;
+    let json: SerializedLayout | undefined;
+    if (choice.k === "stack") {
+      if (group === panel.group.id && choice.index === undefined) return null;
+      boxes = d.measureStack(snap, panelId, group, choice.index);
+    } else {
+      if (!choice.side || !choice.scope) return null;
+      const j = createBeside(snap, panelId, group, choice.side, choice.scope);
+      if (!j) return null;
+      json = j;
+      boxes = d.measure(j, panelId);
+    }
+    if (!boxes) return null;
+    const sig = signature(boxes);
+    if (sig === signature(d.currentBoxes())) return null;
+    const moved = boxes.find((b) => b.moved);
+    if (!moved) return null;
+    return { boxes, moved, signature: sig, ...(json ? { json } : {}) };
+  },
+
+  /** Does exactly what `previewChoice` showed, then slides the panels into place. */
+  applyChoice(panelId: string, choice: LayoutChoice): boolean {
+    const d = need();
+    const plan = layout.previewChoice(panelId, choice);
+    if (!plan) return false;
+    const before = d.rectsByPanel();
+    if (plan.json) load(plan.json);
+    else d.stack(panelId, plan.moved.group, choice.index);
+    d.api.getPanel(panelId)?.api.setActive();
+    d.slideFrom(before, panelId);
+    return true;
+  },
+};
+
+export type Layout = typeof layout;

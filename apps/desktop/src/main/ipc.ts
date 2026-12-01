@@ -1,0 +1,378 @@
+/**
+ * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
+ * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
+ */
+import { stat } from "node:fs/promises";
+import { dirname } from "node:path";
+import {
+  BrowserWindow,
+  clipboard,
+  dialog,
+  type IpcMainEvent,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  shell,
+  type WebContents,
+} from "electron";
+import {
+  DIAGNOSTICS_CHANNEL,
+  DIAGNOSTICS_WORKER_CHANNEL,
+  type Diagnostics,
+  diagnosticsDir,
+  formatReportText,
+  redactReport,
+} from "../diagnostics/index.js";
+import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import { findClipSource, openInEditor } from "./editor.js";
+import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { ProjectSession } from "./project-session.js";
+import { addRecent, type SettingsStore } from "./settings.js";
+
+export interface BridgeServices {
+  settings: SettingsStore;
+  /** The notice from loading settings; handed to the UI once (it shows it as a toast). Later
+      notices (`queueNotice`) use the same one-shot slot. */
+  settingsNotice?: string | undefined;
+  /** The UI window, for projects opened by the app itself (launch folder, second launch). */
+  getWindow?: () => BrowserWindow | undefined;
+  /** The example project's folder (it ships with the repo, not with every build). */
+  exampleDir?: string | undefined;
+  /** Reports, and where events from the UI page are written. */
+  diagnostics?: Diagnostics | undefined;
+  /** How the last window session ended; handed to the UI once (it shows the dialog). */
+  lastSession?: LastSession | undefined;
+  /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
+  onCrashSeen?: (() => void) | undefined;
+}
+
+export interface BridgeHandlers {
+  /**
+   * Opens a project the app was asked to open (command line, second launch, last project).
+   * Until the page listens, the newest request waits; a failure is sent to the page, or, for
+   * `quiet` requests (the last project), dropped.
+   */
+  openFolder(dir: string, opts?: { quiet?: boolean }): void;
+  /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
+  queueNotice(text: string): void;
+  /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
+  notify(text: string): void;
+  dispose(): void;
+}
+
+const CHANNELS = [
+  "settings:get",
+  "settings:update",
+  "settings:notice",
+  "window:setZoom",
+  "window:setFullScreen",
+  "window:isFullScreen",
+  "window:setTitle",
+  "project:openDialog",
+  "project:open",
+  "project:openExample",
+  "project:close",
+  "project:revealFolder",
+  "project:openInEditor",
+  "project:locateClip",
+  "diagnostics:lastSession",
+  "diagnostics:dismissLastSession",
+  "diagnostics:listReports",
+  "diagnostics:readReport",
+  "diagnostics:copyReport",
+  "diagnostics:openFolder",
+] as const;
+
+const MISSING = "This folder doesn't exist";
+
+/** Registers the handlers. */
+export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
+  /** True only for a call from the main frame of the app's own UI window. */
+  const fromUi = (e: IpcMainInvokeEvent): boolean => {
+    const win = services.getWindow?.();
+    if (!win || win.isDestroyed()) return false;
+    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+  };
+  const requireUi = (e: IpcMainInvokeEvent, call: string) => {
+    if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
+  };
+
+  ipcMain.handle("settings:get", () => services.settings.get());
+  ipcMain.handle("settings:update", (e, patch: unknown) => {
+    // The patch may set `editorCommand`, which main later starts: only our own window may.
+    requireUi(e, "settings:update");
+    if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+      throw new Error("settings:update expects an object");
+    }
+    return services.settings.update(patch as Partial<Settings>);
+  });
+  let notice = services.settingsNotice ?? null;
+  ipcMain.handle("settings:notice", () => {
+    const n = notice;
+    notice = null;
+    return n;
+  });
+  // Interface size: zooms the calling page; same range as settings.uiScale.
+  ipcMain.handle("window:setZoom", (e, factor: unknown) => {
+    const ok = SettingsSchema.shape.uiScale.safeParse(factor);
+    if (!ok.success || typeof factor !== "number") {
+      throw new Error("window:setZoom expects a number from 0.8 to 2");
+    }
+    e.sender.setZoomFactor(factor);
+  });
+  ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
+    if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
+    BrowserWindow.fromWebContents(e.sender)?.setFullScreen(on);
+  });
+  ipcMain.handle(
+    "window:isFullScreen",
+    (e) => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false,
+  );
+  ipcMain.handle("window:setTitle", (e, title: unknown) => {
+    if (typeof title !== "string") throw new Error("window:setTitle expects a string");
+    BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
+  });
+
+  // ---- diagnostics ----
+  // Events from the UI page (its own errors, the preview worker's crashes and watchdog stops) are
+  // written by main only; the page is untrusted, so they get the host relay's checks and limits.
+  const relay = new HostDiagnosticsRelay(
+    services.diagnostics ?? { log() {}, ingest() {}, reportCrash: async () => "" },
+    undefined,
+    undefined,
+    ["ui", "worker"],
+  );
+  const fromUiFrame = (e: IpcMainEvent): boolean => {
+    const win = services.getWindow?.();
+    if (!win || win.isDestroyed()) return false;
+    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+  };
+  ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
+    if (fromUiFrame(e)) relay.accept(msg, () => false);
+  });
+  // The preview worker's events, passed on by the page: always proc "worker", whatever they say.
+  ipcMain.on(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
+    if (fromUiFrame(e)) relay.accept(asWorker(msg), () => false);
+  });
+  let launchSession: LastSession | undefined = services.lastSession;
+  ipcMain.handle("diagnostics:lastSession", (e): LastSession => {
+    requireUi(e, "diagnostics:lastSession");
+    const s = launchSession ?? { crashed: false };
+    launchSession = undefined; // once: a page reload must not bring the dialog back
+    return s;
+  });
+  ipcMain.handle("diagnostics:dismissLastSession", (e) => {
+    requireUi(e, "diagnostics:dismissLastSession");
+    services.onCrashSeen?.();
+  });
+  const diag = (call: string): Diagnostics => {
+    if (!services.diagnostics) throw new Error(`${call} is not available`);
+    return services.diagnostics;
+  };
+  ipcMain.handle("diagnostics:listReports", (e) => {
+    requireUi(e, "diagnostics:listReports");
+    return diag("diagnostics:listReports").listReports();
+  });
+  ipcMain.handle("diagnostics:readReport", async (e, id: unknown) => {
+    requireUi(e, "diagnostics:readReport");
+    if (typeof id !== "string") throw new Error("diagnostics:readReport expects a report id");
+    return redactReport(await diag("diagnostics:readReport").readReport(id));
+  });
+  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown) => {
+    requireUi(e, "diagnostics:copyReport");
+    if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
+    clipboard.writeText(formatReportText(await diag("diagnostics:copyReport").readReport(id)));
+  });
+  // The folder only, never a file inside it: a file would be opened by whatever the system picks.
+  ipcMain.handle("diagnostics:openFolder", async (e) => {
+    requireUi(e, "diagnostics:openFolder");
+    const failure = await shell.openPath(diagnosticsDir());
+    if (failure) throw new Error("Couldn't open the diagnostics folder");
+  });
+
+  // ---- project ----
+  let session: ProjectSession | undefined;
+  let lastPayload: ProjectPayload | undefined;
+  let listening = false;
+  let pending: { dir: string; quiet: boolean } | undefined;
+  /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
+  let latest = 0;
+
+  const forgetRecent = (dir: string) => {
+    const s = services.settings.get();
+    const recent = s.recent.filter((d) => d !== dir);
+    const patch: Partial<Settings> = { recent };
+    if (s.lastProject === dir) patch.lastProject = undefined;
+    return services.settings.update(patch).catch(() => {});
+  };
+
+  async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
+    const mine = ++latest;
+    let payload: ProjectPayload | undefined;
+    let next: ProjectSession;
+    let opened = false;
+    try {
+      next = await ProjectSession.open(dir, (p) => {
+        if (!opened) {
+          payload = p; // the opening payload: held until this open is known to be the newest
+          return;
+        }
+        // Later payloads are the watcher's (reload, gone): straight to the page.
+        if (session !== next || wc.isDestroyed()) return;
+        // A page reload gets the last good project again, as an open.
+        if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
+        wc.send("project:payload", p);
+      });
+      opened = true;
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (message === MISSING) await forgetRecent(dir);
+      return { ok: false, message };
+    }
+    if (!payload) return { ok: false, message: "Couldn't open this project" };
+    if (!payload.load) {
+      next.close();
+      const first = payload.problems.find((p) => p.severity === "error");
+      const where = first?.line !== undefined ? ` (line ${first.line})` : "";
+      return {
+        ok: false,
+        message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
+      };
+    }
+    if (mine !== latest || wc.isDestroyed()) {
+      next.close();
+      return { ok: true };
+    }
+    session?.close();
+    session = next;
+    lastPayload = payload;
+    wc.send("project:payload", payload);
+    await services.settings
+      .update({
+        recent: addRecent(services.settings.get().recent, next.dir),
+        lastProject: next.dir,
+      })
+      .catch(() => {});
+    return { ok: true };
+  }
+
+  const uiContents = (): WebContents | undefined => {
+    const win = services.getWindow?.();
+    return win && !win.isDestroyed() ? win.webContents : undefined;
+  };
+
+  async function runRequest(dir: string, quiet: boolean): Promise<void> {
+    const wc = uiContents();
+    if (!wc) return;
+    const r = await openProject(dir, wc);
+    if (!r.ok && !quiet && !wc.isDestroyed()) wc.send("project:error", r.message);
+    if (!r.ok && quiet) await forgetRecent(dir);
+  }
+
+  ipcMain.on("project:listening", (e) => {
+    listening = true;
+    if (pending) {
+      const { dir, quiet } = pending;
+      pending = undefined;
+      void runRequest(dir, quiet);
+    } else if (session && lastPayload && !e.sender.isDestroyed()) {
+      // The page was reloaded: it starts empty, so it gets the open project again.
+      e.sender.send("project:payload", lastPayload);
+    }
+  });
+  ipcMain.handle("project:openDialog", async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const last = services.settings.get().lastProject;
+    const options = {
+      title: "Open project",
+      properties: ["openDirectory" as const],
+      ...(last ? { defaultPath: dirname(last) } : {}),
+    };
+    const r = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle("project:open", (e, dir: unknown) => {
+    if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
+    return openProject(dir, e.sender);
+  });
+  ipcMain.handle("project:openExample", async (e): Promise<OpenResult> => {
+    const dir = services.exampleDir;
+    const there = dir
+      ? await stat(dir).then(
+          (s) => s.isDirectory(),
+          () => false,
+        )
+      : false;
+    if (!dir || !there) {
+      return { ok: false, message: "The example project isn't included in this build" };
+    }
+    return openProject(dir, e.sender);
+  });
+  ipcMain.handle("project:close", async () => {
+    latest++;
+    session?.close();
+    session = undefined;
+    lastPayload = undefined;
+    await services.settings.update({ lastProject: undefined }).catch(() => {});
+  });
+  ipcMain.handle("project:revealFolder", async () => {
+    if (session) await shell.openPath(session.dir);
+  });
+
+  // Opens a project file (project.json or a component) in the editor, at a line.
+  ipcMain.handle("project:openInEditor", async (e, file: unknown, line: unknown) => {
+    requireUi(e, "project:openInEditor");
+    if (!session) throw new Error("Open a project first");
+    if (typeof file !== "string") throw new Error("project:openInEditor expects a file name");
+    if (line !== undefined && line !== null && typeof line !== "number") {
+      throw new Error("The line must be a positive whole number");
+    }
+    await openInEditor(
+      {
+        dir: session.dir,
+        editorCommand: services.settings.get().editorCommand,
+      },
+      file,
+      line ?? undefined,
+    );
+  });
+  // Where a failing clip's code is, so its row can open the file.
+  ipcMain.handle("project:locateClip", async (e, clip: unknown) => {
+    requireUi(e, "project:locateClip");
+    const c = clip as { clipId?: unknown; component?: unknown; kind?: unknown } | null;
+    if (
+      !session ||
+      typeof c?.clipId !== "string" ||
+      typeof c.component !== "string" ||
+      typeof c.kind !== "string"
+    ) {
+      return null;
+    }
+    return findClipSource(session.dir, { clipId: c.clipId, component: c.component, kind: c.kind });
+  });
+
+  return {
+    queueNotice(text) {
+      notice = text;
+    },
+    notify(text) {
+      const wc = uiContents();
+      if (wc && listening) wc.send("app:notice", text);
+      else notice = text;
+    },
+    openFolder(dir, opts = {}) {
+      const quiet = opts.quiet ?? false;
+      if (!listening) pending = { dir, quiet };
+      else void runRequest(dir, quiet);
+    },
+    dispose() {
+      for (const c of CHANNELS) ipcMain.removeHandler(c);
+      ipcMain.removeAllListeners("project:listening");
+      ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
+      ipcMain.removeAllListeners(DIAGNOSTICS_WORKER_CHANNEL);
+      relay.endAll();
+    },
+  };
+}

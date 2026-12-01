@@ -1,0 +1,161 @@
+/**
+ * Opening a project in the real window: start screen, the example, recent and relaunch, dropping a
+ * folder, and a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
+ */
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, launchApp } from "./app-harness.js";
+
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const example = join(desktopDir, "..", "..", "examples", "hello-short");
+
+let app: AppHarness | undefined;
+const temps: string[] = [];
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+const temp = (): string => {
+  const d = mkdtempSync(join(tmpdir(), "kinetic-open-"));
+  temps.push(d);
+  return d;
+};
+
+const START = "!!document.querySelector('[data-start-screen]')";
+const DROP = "!!document.querySelector('[data-drop-overlay]')";
+const shots = process.env.KINETIC_LOOK_SHOTS;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function shot(a: AppHarness, name: string) {
+  if (!shots) return;
+  await sleep(600);
+  mkdirSync(shots, { recursive: true });
+  writeFileSync(join(shots, name), await a.capture());
+}
+const until = (a: AppHarness, js: string) =>
+  vi.waitFor(async () => expect(await a.ui(js)).toBeTruthy(), { timeout: 10000 });
+const buttons =
+  "[...document.querySelectorAll('[data-start-screen] button')].map(b => b.textContent)";
+
+describe("opening a project", () => {
+  it("no last project → start screen with Open, Recent, Open example", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+    expect(await app.ui(buttons)).toEqual(["Open project…", "Open example"]);
+    expect(await app.ui("document.querySelector('.k-start-recent-title')?.textContent")).toBe(
+      "Recent",
+    );
+    expect(await app.title()).toBe("Kinetic");
+    await shot(app, "task-9-start-screen.png");
+  });
+
+  it("Open example → title 'hello-short · Kinetic', recent has it, relaunch reopens it", async () => {
+    const userDataDir = temp();
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+    await app.ui(
+      "[...document.querySelectorAll('[data-start-screen] button')].find(b => b.textContent === 'Open example').click()",
+    );
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    const settings = (await app.ui("window.kinetic.settings.get()")) as {
+      recent: string[];
+      lastProject: string;
+    };
+    expect(settings.recent[0]).toBe(example);
+    expect(settings.lastProject).toBe(example);
+    expect(await app.ui("document.querySelector('.k-statusbar')?.textContent")).toContain(
+      "hello-short",
+    );
+    await shot(app, "task-9-project-open.png");
+    await app.quit();
+
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+  });
+
+  it("a folder without project.json shows the message and stays on the start screen", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+    const empty = temp();
+    const r = await app.ui(`window.kinetic.project.open(${JSON.stringify(empty)})`);
+    expect(r).toEqual({ ok: false, message: "No project.json in this folder" });
+    expect(await app.ui(START)).toBe(true);
+  });
+
+  it("Close project returns to the start screen and the next launch starts there", async () => {
+    const userDataDir = temp();
+    app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
+    await until(app, `!${START}`);
+    // Through the File menu, as a user would.
+    await app.ui("[...document.querySelectorAll('.k-menubar-btn')][0].click()");
+    await until(app, "!!document.querySelector('[role=menu]')");
+    await app.ui(
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close project')).click()",
+    );
+    await until(app, START);
+    expect(await app.title()).toBe("Kinetic");
+    await app.quit();
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+  });
+});
+
+describe("dropping a folder", () => {
+  it("dropping exactly one folder shows 'Open project' overlay and opens it; a file shows nothing", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+
+    const file = join(temp(), "notes.txt");
+    writeFileSync(file, "hi");
+    await app.dragFiles("dragEnter", [file]);
+    await app.dragFiles("dragOver", [file]);
+    await sleep(200);
+    expect(await app.ui(DROP)).toBe(false);
+    await app.dragFiles("dragCancel", [file]);
+
+    const two = [temp(), temp()];
+    await app.dragFiles("dragEnter", two);
+    await app.dragFiles("dragOver", two);
+    await sleep(200);
+    expect(await app.ui(DROP)).toBe(false);
+    await app.dragFiles("dragCancel", two);
+
+    await app.dragFiles("dragEnter", [example]);
+    await app.dragFiles("dragOver", [example]);
+    await until(app, DROP);
+    expect(await app.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
+      "Open project",
+    );
+    await shot(app, "task-9-drop-overlay.png");
+    await app.dragFiles("drop", [example]);
+    await until(app, `!${DROP}`);
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+  });
+});
+
+describe("second launch", () => {
+  it("second launch with a folder focuses the first window and opens that folder", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+    const electron = createRequire(import.meta.url)("electron") as unknown as string;
+    const code = await new Promise<number | null>((resolve) => {
+      const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), example], {
+        stdio: "ignore",
+        env: { ...process.env, KINETIC_USER_DATA: app?.userDataDir ?? "" },
+      });
+      c.on("exit", resolve);
+    });
+    expect(code).toBe(0);
+    await until(app, `!${START}`);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    expect(await app.folders()).toEqual([example]);
+  });
+});

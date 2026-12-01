@@ -1,0 +1,316 @@
+/*
+ * The dock's look. Dockview's own stylesheet (structure only, its themes stripped at build time)
+ * is imported by look/index.css; here every --dv-* variable it reads is set from our tokens, so
+ * a retheme of tokens.css reaches the dock with no edit here.
+ */
+.k-dockview {
+  color-scheme: dark;
+  --dv-background-color: var(--k-bg);
+  --dv-group-view-background-color: var(--k-panel);
+  --dv-tabs-and-actions-container-background-color: var(--k-bg);
+  --dv-tabs-and-actions-container-height: var(--k-tab-h);
+  --dv-tabs-and-actions-container-font-size: var(--k-text-md);
+  --dv-tabs-container-scrollbar-color: var(--k-line-strong);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--k-panel);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--k-panel);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-activegroup-visiblepanel-tab-color: var(--k-text);
+  --dv-activegroup-hiddenpanel-tab-color: var(--k-dim);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--k-dim);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--k-faint);
+  --dv-tab-divider-color: var(--k-line);
+  --dv-separator-border: var(--k-line);
+  --dv-paneview-header-border-color: var(--k-line);
+  --dv-paneview-active-outline-color: var(--k-accent);
+  --dv-icon-hover-background-color: var(--k-hover);
+  --dv-drag-over-background-color: var(--k-accent-fill);
+  --dv-drag-over-border-color: var(--k-accent);
+  --dv-drag-over-border: none;
+  --dv-scrollbar-background-color: var(--k-line-strong);
+  --dv-context-menu-background-color: var(--k-raised);
+  --dv-context-menu-color: var(--k-text);
+  --dv-floating-box-shadow: var(--k-shadow);
+  --dv-floating-border: 1px solid var(--k-line);
+  --dv-sash-color: transparent;
+  --dv-active-sash-color: transparent;
+  --dv-overlay-z-index: 50;
+  --dv-tab-font-size: inherit;
+  --dv-border-radius: 0px;
+  --dv-tab-margin: 0;
+  --dv-spacing-padding: 0px;
+  --dv-tab-border-radius: 0px;
+  --dv-sash-border-radius: 0px;
+  --dv-dropdown-border-radius: var(--k-radius);
+  --dv-tab-close-icon-size: inherit;
+  --dv-transition-duration: var(--k-dur);
+  height: 100%;
+  font-size: var(--k-text-md);
+}
+
+/* The active group's visible tab gets an accent mark on its top edge: which panel has focus. */
+.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--k-accent);
+}
+.k-dockview .dv-tab:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+
+/* Our tab (KTab). */
+.k-tab {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: 100%;
+  padding: 0 var(--k-space-1) 0 var(--k-space-3);
+  user-select: none;
+  touch-action: none;
+}
+.k-tab-title {
+  white-space: nowrap;
+}
+.k-tab-close {
+  display: grid;
+  place-items: center;
+  width: var(--k-control-h-sm);
+  height: var(--k-control-h-sm);
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-faint);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.dv-tab:hover .k-tab-close,
+.dv-tab:focus-within .k-tab-close,
+.dv-tab.dv-active-tab .k-tab-close {
+  opacity: 1;
+}
+.k-tab-close .k-icon {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.dv-tab .k-tab-close:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+
+/* Dividers: Dockview draws a 4px sash centred on the 1px line; widen its grab area to
+   --k-sash-hit around the same centre (4px is Dockview's fixed sash width), and light the line while hovered. */
+.k-dockview .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
+  width: var(--k-sash-hit);
+  margin-left: calc((4px - var(--k-sash-hit)) / 2);
+}
+.k-dockview .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
+  height: var(--k-sash-hit);
+  margin-top: calc((4px - var(--k-sash-hit)) / 2);
+}
+.k-dockview .dv-sash.dv-enabled::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--k-accent);
+  opacity: 0;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.k-dockview .dv-horizontal > .dv-sash-container > .dv-sash::after {
+  width: calc(var(--k-space-1) / 2);
+}
+.k-dockview .dv-vertical > .dv-sash-container > .dv-sash::after {
+  height: calc(var(--k-space-1) / 2);
+}
+.k-dockview .dv-sash.dv-enabled:hover::after,
+.k-dockview .dv-sash.dv-enabled:active::after {
+  opacity: 1;
+  transition-delay: var(--k-dur-fast);
+}
+
+/* Panel content */
+.k-panel-host {
+  height: 100%;
+}
+.k-panel {
+  height: 100%;
+  overflow: auto;
+  background: var(--k-panel);
+}
+
+/* Slide after a move (FLIP); --k-dur is 0 under reduced motion. */
+.k-sliding {
+  transition: transform var(--k-dur) var(--k-ease);
+}
+
+/* The hidden twins: same size as the dock, never seen, never hit. */
+.k-dock-twin {
+  position: fixed;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* The dock fills the shell's dock area. */
+.k-dock-host {
+  position: absolute;
+  inset: 0;
+}
+
+/* ===== Panel drag (drag.ts, Overlay.tsx) ===== */
+/* While a panel is dragged: the grabbing cursor everywhere and no text selection. */
+body.k-dragging,
+body.k-dragging * {
+  /* biome-ignore lint/complexity/noImportantStyles: the drag outranks every element's own cursor */
+  cursor: grabbing !important;
+  /* biome-ignore lint/complexity/noImportantStyles: and every element's own text selection */
+  user-select: none !important;
+}
+.k-tab.is-lifted {
+  opacity: 0.4;
+}
+
+/* Above the dock, below menus (900) so a menu's hover preview shows under the menu. */
+.k-drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 700;
+  pointer-events: none;
+}
+.k-drag-scrim {
+  position: fixed;
+  background: var(--k-scrim-strong);
+}
+
+/* One outline per group, at the group's exact box; the outline is inset from it. */
+.k-drag-box {
+  position: fixed;
+  box-sizing: border-box;
+  padding: calc(var(--k-space-1) - 1px);
+  transition:
+    left var(--k-dur-snap) var(--k-ease),
+    top var(--k-dur-snap) var(--k-ease),
+    width var(--k-dur-snap) var(--k-ease),
+    height var(--k-dur-snap) var(--k-ease);
+}
+.k-drag-outline {
+  display: flex;
+  align-items: flex-start;
+  height: 100%;
+  overflow: hidden;
+  border: 1.5px solid var(--k-outline);
+  border-radius: var(--k-radius);
+}
+.k-drag-label {
+  margin: var(--k-space-2);
+  overflow: hidden;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-drag-box[data-kind="hover"] .k-drag-outline {
+  border-color: var(--k-outline-strong);
+}
+.k-drag-box[data-kind="home"] .k-drag-outline {
+  border: 2px dashed var(--k-outline-strong);
+  background: var(--k-hover);
+}
+.k-drag-box[data-kind="home"] .k-drag-label {
+  color: var(--k-text);
+}
+.k-drag-box[data-kind="moved"] .k-drag-outline {
+  border: 2px solid var(--k-accent);
+  background: var(--k-accent-fill);
+}
+.k-drag-box[data-kind="moved"] .k-drag-label {
+  padding: calc(var(--k-space-1) / 2) var(--k-space-2);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+}
+
+/* The compass: only on the hovered panel; the active icon lit, the others at 40 %. */
+.k-compass {
+  position: fixed;
+  inset: 0;
+  animation: k-compass-in var(--k-dur-fast) var(--k-ease);
+}
+@keyframes k-compass-in {
+  from {
+    opacity: 0;
+  }
+}
+.k-compass-btn {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  width: var(--k-compass-btn);
+  height: var(--k-compass-btn);
+  margin: calc(var(--k-compass-btn) / -2) 0 0 calc(var(--k-compass-btn) / -2);
+  border: 1px solid var(--k-outline);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-raised);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow);
+  transition:
+    background var(--k-dur-fast) var(--k-ease),
+    border-color var(--k-dur-fast) var(--k-ease),
+    opacity var(--k-dur-fast) var(--k-ease),
+    transform var(--k-dur-fast) var(--k-ease);
+}
+.k-compass-btn .k-icon {
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
+}
+.k-compass-btn.is-outer {
+  width: var(--k-compass-btn-outer);
+  height: var(--k-compass-btn-outer);
+  margin: calc(var(--k-compass-btn-outer) / -2) 0 0 calc(var(--k-compass-btn-outer) / -2);
+  border-style: dashed;
+  background: var(--k-panel-2);
+}
+.k-compass-btn.is-outer .k-icon {
+  width: var(--k-icon);
+  height: var(--k-icon);
+}
+.k-compass-btn.is-hot {
+  border-color: var(--k-accent);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+  transform: scale(1.08);
+}
+.k-compass.has-hot .k-compass-btn:not(.is-hot) {
+  opacity: 0.4;
+}
+
+/* The ghost follows the pointer; on cancel it flies back to its tab. */
+.k-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: var(--k-space-1) var(--k-space-3);
+  border: 1px solid var(--k-accent);
+  border-radius: var(--k-radius);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow);
+  white-space: nowrap;
+}
+.k-drag-ghost-title {
+  display: block;
+  font-weight: var(--k-weight-strong);
+}
+.k-drag-ghost-hint {
+  display: block;
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+}
+.k-drag-ghost.is-returning {
+  opacity: 0.2;
+  transition:
+    transform var(--k-dur-snap) ease-in,
+    opacity var(--k-dur-snap) ease-in;
+}

@@ -1,0 +1,48 @@
+{
+  "grid": {
+    "root": {
+      "type": "branch",
+      "data": [
+        {
+          "type": "branch",
+          "data": [
+            {
+              "type": "leaf",
+              "data": { "views": ["problems", "assets"], "activeView": "problems", "id": "2" },
+              "size": 350
+            },
+            {
+              "type": "leaf",
+              "data": { "views": ["preview"], "activeView": "preview", "id": "1" },
+              "size": 700
+            },
+            {
+              "type": "leaf",
+              "data": { "views": ["inspector", "code"], "activeView": "inspector", "id": "3" },
+              "size": 350
+            }
+          ],
+          "size": 600
+        },
+        {
+          "type": "leaf",
+          "data": { "views": ["timeline"], "activeView": "timeline", "id": "4" },
+          "size": 300
+        }
+      ],
+      "size": 1400
+    },
+    "width": 1400,
+    "height": 900,
+    "orientation": "VERTICAL"
+  },
+  "panels": {
+    "preview": { "id": "preview", "contentComponent": "preview", "title": "Preview" },
+    "problems": { "id": "problems", "contentComponent": "problems", "title": "Problems" },
+    "assets": { "id": "assets", "contentComponent": "assets", "title": "Assets" },
+    "inspector": { "id": "inspector", "contentComponent": "inspector", "title": "Inspector" },
+    "code": { "id": "code", "contentComponent": "code", "title": "Code" },
+    "timeline": { "id": "timeline", "contentComponent": "timeline", "title": "Timeline" }
+  },
+  "activeGroup": "1"
+}

@@ -5,6 +5,7 @@
     "rootDir": ".",
     "tsBuildInfoFile": "dist/.tsbuildinfo",
     "types": ["node"],
+    "jsx": "react-jsx",
     "lib": ["ES2024", "DOM", "WebWorker"]
   },
   "include": ["src", "test"],

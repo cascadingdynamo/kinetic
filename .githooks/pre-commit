@@ -5,4 +5,7 @@ if [ "$(git symbolic-ref --short -q HEAD)" = "main" ]; then
   echo "Commits on main are not allowed. main is for releases. Use a feature branch." >&2
   exit 1
 fi
+# Hooks run from a worktree inherit GIT_DIR etc.; tests must not see them or they write to the real repo.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
 exec npm run check:fast

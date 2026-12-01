@@ -1,0 +1,159 @@
+/**
+ * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
+ * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs, Escape or
+ * Tab closes; the first enabled item takes focus on open and focus returns to the opener on close.
+ * A click outside closes it.
+ */
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+export type MenuEntry =
+  | {
+      label: string;
+      shortcut?: string;
+      disabled?: boolean;
+      onSelect: () => void;
+      /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
+      onHover?: () => void;
+    }
+  | { separator: true };
+
+export interface MenuProps {
+  /** Where the menu's top-left corner goes (client px); it shifts to stay inside the window. */
+  at: { x: number; y: number };
+  items: MenuEntry[];
+  onClose: () => void;
+  /** Accessible name, e.g. the menu bar title ("File"). */
+  label?: string;
+  /** Draws the menu in place, without floating or taking focus (kit showcase, previews). */
+  inline?: boolean;
+}
+
+const EDGE = 4;
+
+export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el || inline) return;
+    const r = el.getBoundingClientRect();
+    setPos({
+      left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
+      top: Math.max(EDGE, Math.min(at.y, window.innerHeight - r.height - EDGE)),
+    });
+  }, [at.x, at.y, inline]);
+
+  // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
+  // focus hidden elements. On close, focus goes back to whatever opened the menu.
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!placed || inline || !el) return;
+    const opener = document.activeElement as HTMLElement | null;
+    enabledItems(el)[0]?.focus();
+    return () => {
+      if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
+        opener.focus();
+      }
+    };
+  }, [placed, inline]);
+
+  useEffect(() => {
+    if (inline) return;
+    const away = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose, inline]);
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    const el = ref.current;
+    if (!el) return;
+    const list = enabledItems(el);
+    const i = list.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (n: number) => list[(n + list.length) % list.length]?.focus();
+    switch (e.key) {
+      case "ArrowDown":
+        go(i + 1);
+        break;
+      case "ArrowUp":
+        go(i < 0 ? -1 : i - 1);
+        break;
+      case "Home":
+        go(0);
+        break;
+      case "End":
+        go(-1);
+        break;
+      case "Escape":
+        onClose();
+        break;
+      case "Tab":
+        if (inline) return;
+        onClose();
+        break;
+      default:
+        return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label={label}
+      className={inline ? "k-menu k-menu--inline" : "k-menu"}
+      tabIndex={-1}
+      onKeyDown={onKeyDown}
+      style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}
+    >
+      {items.map((item, i) =>
+        "separator" in item ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity of their own
+          <hr key={`sep-${i}`} className="k-menu-sep" />
+        ) : (
+          <MenuItem key={item.label} item={item} onClose={onClose} />
+        ),
+      )}
+    </div>
+  );
+}
+
+function MenuItem({
+  item,
+  onClose,
+}: {
+  item: Exclude<MenuEntry, { separator: true }>;
+  onClose: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      className="k-menu-item"
+      disabled={item.disabled}
+      tabIndex={-1}
+      onPointerEnter={item.onHover}
+      onFocus={item.onHover}
+      onClick={() => {
+        onClose();
+        item.onSelect();
+      }}
+    >
+      <span>{item.label}</span>
+      {item.shortcut && <span className="k-kbd">{item.shortcut}</span>}
+    </button>
+  );
+}
+
+function enabledItems(el: HTMLElement): HTMLButtonElement[] {
+  return [...el.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)")];
+}

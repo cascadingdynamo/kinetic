@@ -1,0 +1,58 @@
+/** The keyboard shortcut list (?): every command that has a shortcut, grouped by category. */
+import { useMemo, useSyncExternalStore } from "react";
+import { Button } from "../look/kit/Button.js";
+import { Dialog } from "../look/kit/Dialog.js";
+import { formatShortcut } from "./keys.js";
+import { setOverlay } from "./overlays.js";
+import {
+  availableCommands,
+  CATEGORY_ORDER,
+  type Command,
+  getCommandsVersion,
+  subscribeCommands,
+} from "./registry.js";
+
+export function ShortcutList({ open }: { open: boolean }) {
+  const close = () => setOverlay(null);
+  const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
+  const groups = useMemo(() => {
+    void version;
+    const withKeys = availableCommands().filter((c) => c.shortcut);
+    return CATEGORY_ORDER.map((category) => ({
+      category,
+      items: withKeys.filter((c) => c.category === category),
+    })).filter((g) => g.items.length > 0);
+  }, [version]);
+  return (
+    <Dialog
+      open={open}
+      title="Keyboard shortcuts"
+      onClose={close}
+      footer={
+        <Button variant="primary" onClick={close}>
+          Done
+        </Button>
+      }
+    >
+      <div data-shortcut-list className="k-keylist">
+        {groups.length === 0 ? (
+          <p className="k-palette-empty">No shortcuts yet.</p>
+        ) : (
+          groups.map((g) => (
+            <section key={g.category} aria-label={g.category}>
+              <h3 className="k-keylist-head">{g.category}</h3>
+              <ul className="k-keylist-rows">
+                {g.items.map((c: Command) => (
+                  <li key={c.id} className="k-keylist-row">
+                    <span>{c.title}</span>
+                    <span className="k-kbd">{c.shortcut ? formatShortcut(c.shortcut) : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ))
+        )}
+      </div>
+    </Dialog>
+  );
+}

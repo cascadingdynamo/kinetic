@@ -1,0 +1,252 @@
+/**
+ * Problems panel, status bar count and open-in-editor, in the real window. The editor is a tiny
+ * script that records the arguments it was started with. Set KINETIC_LOOK_SHOTS=<folder> to save
+ * screenshots of the panel (a schema error, a component build error and a clip error) and the
+ * status bar.
+ */
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, launchApp } from "./app-harness.js";
+
+const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
+const STORE = "window.__kineticPreview.store.getState()";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let app: AppHarness | undefined;
+const temps: string[] = [];
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+function temp(): string {
+  const d = mkdtempSync(join(tmpdir(), "kinetic-problems-"));
+  temps.push(d);
+  return d;
+}
+/** A copy of a fixture project, so a test can change its files. */
+function copyFixture(name: string): string {
+  const d = join(temp(), name);
+  cpSync(join(fixtures, name), d, { recursive: true });
+  return d;
+}
+
+async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
+  const dir = copyFixture(name);
+  const a = await launchApp({ size: [1280, 800], folder: dir });
+  app = a;
+  await vi.waitFor(async () => expect(await a.ui(`!!${STORE}.project`)).toBe(true), {
+    timeout: 15000,
+  });
+  return { a, dir };
+}
+
+describe("problems", () => {
+  it("a component that throws shows a clip error row; clicking calls openInEditor with file and line", async () => {
+    const { a } = await open("problems");
+    // The editor: a script that writes the arguments it got, one per line.
+    const log = join(temp(), "editor.log");
+    const script = join(temp(), "editor.sh");
+    writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n`);
+    chmodSync(script, 0o755);
+    await a.ui(
+      `window.kinetic.settings.update({ editorCommand: ${JSON.stringify(`"${script}" --at {line} {file}`)} })`,
+    );
+
+    const row = "[data-clip-id=c1] [data-clip-error=draw-threw] button";
+    await vi.waitFor(
+      async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
+      {
+        timeout: 15000,
+      },
+    );
+    const text = (await a.ui(`document.querySelector('${row}').textContent`)) as string;
+    expect(text).toContain("Error");
+    expect(text).toContain("Boom could not draw");
+    expect(text).toContain("Boom, frame 0");
+    // The status bar counts it.
+    expect(await a.ui("document.querySelector('[data-status=problems]')?.dataset.count")).toBe("1");
+
+    await a.ui(`document.querySelector('${row}').click()`);
+    await vi.waitFor(() => expect(existsSync(log)).toBe(true), { timeout: 10000 });
+    await vi.waitFor(() => expect(readFileSync(log, "utf8").split("\n").length).toBeGreaterThan(2));
+    const [flag, line, file] = readFileSync(log, "utf8").trim().split("\n");
+    expect(flag).toBe("--at");
+    expect(line).toBe("6"); // the draw() line of Boom.ts
+    expect(file?.endsWith(join("components", "Boom.ts"))).toBe(true);
+  });
+
+  it("refuses to open a file outside the project, and calls from anything but the UI window", async () => {
+    const { a } = await open("problems");
+    const call = (f: string) =>
+      a.ui(
+        `window.kinetic.project.openInEditor(${JSON.stringify(f)}, 1).then(() => "opened", (e) => e.message)`,
+      ) as Promise<string>;
+    expect(await call("/etc/passwd")).toContain("outside the project folder");
+    expect(await call("../../etc/passwd")).toContain("outside the project folder");
+    expect(await call("components/Missing.ts")).toContain("doesn't exist");
+    const bad = (await a.ui(
+      `window.kinetic.project.openInEditor("project.json", 0).then(() => "opened", (e) => e.message)`,
+    )) as string;
+    expect(bad).toContain("line");
+  });
+
+  it("the status bar count opens the Problems panel", async () => {
+    const { a } = await open("problems");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-status=problems]')?.dataset.count")).toBe(
+        "1",
+      ),
+    );
+    expect(await a.ui("document.querySelector('[data-status=problems] button').textContent")).toBe(
+      "1 problem",
+    );
+    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[data-panel-body=problems]')")).toBe(true),
+    );
+  });
+
+  it("hanging draw() in playback: clip shows placeholder, playback continues, UI responds within 200 ms", async () => {
+    const { a } = await open("hang");
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[data-preview-canvas]')?.dataset.shown")).toBe(
+          "0",
+        ),
+      { timeout: 15000 },
+    );
+    a.input({ type: "keyDown", keyCode: "Space" });
+    a.input({ type: "keyUp", keyCode: "Space" });
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    // Playback reaches the clip at frame 20 (about 0.7 s) and draw() hangs there.
+    await sleep(1500);
+    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
+    let slowest = 0;
+    for (let i = 0; i < 5; i++) {
+      const t = Date.now();
+      await a.ui("1 + 1");
+      slowest = Math.max(slowest, Date.now() - t);
+      await sleep(100);
+    }
+    expect(slowest).toBeLessThan(200);
+
+    // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui(`${STORE}.clipErrors.map((c) => c.kind + ":" + c.clipId)`)).toEqual([
+          "timed-out:spin",
+        ]),
+      { timeout: 15000 },
+    );
+    const f1 = (await a.ui(`${STORE}.playback.frame`)) as number;
+    await sleep(600);
+    const f2 = (await a.ui(`${STORE}.playback.frame`)) as number;
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
+    expect(f2).toBeGreaterThan(f1 + 5);
+    // The canvas centre is the placeholder's red (#ff2d55).
+    const px = await a.ui(`(() => {
+      const src = document.querySelector('[data-preview-canvas]');
+      const c = document.createElement('canvas');
+      c.width = src.width; c.height = src.height;
+      const g = c.getContext('2d');
+      g.drawImage(src, 0, 0);
+      return Array.from(g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data);
+    })()`);
+    expect(px).toEqual([255, 45, 85, 255]);
+    expect(
+      await a.ui("!!document.querySelector('[data-clip-id=spin] [data-clip-error=timed-out]')"),
+    ).toBe(true);
+  });
+
+  it("lists a component build error, a missing file and a clip error; then a schema error", async () => {
+    const { a, dir } = await open("problems");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(1), {
+      timeout: 15000,
+    });
+    const shots = process.env.KINETIC_LOOK_SHOTS;
+    const shoot = async (name: string) => {
+      if (!shots) return;
+      mkdirSync(shots, { recursive: true });
+      await sleep(300);
+      writeFileSync(join(shots, name), await a.capture());
+    };
+    const codes = async () => (await a.ui(`${STORE}.problems.map((p) => p.code)`)) as string[];
+    const rows = () => a.ui("document.querySelectorAll('.k-problem').length");
+
+    // A component that does not build: the open project stays, the clip error stays too.
+    writeFileSync(
+      join(dir, "components", "Broken.ts"),
+      "export default {\n  name: 'Broken',\n  draw( {\n",
+    );
+    const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+    proj.assets = [{ id: "logo", type: "image", path: "assets/logo.png" }];
+    writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+    await vi.waitFor(async () => expect(await codes()).toContain("component-build"), {
+      timeout: 15000,
+    });
+    expect(await codes()).toContain("missing-asset-file");
+    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await vi.waitFor(async () => expect(await rows()).toBe(3));
+    expect(await a.ui("document.querySelector('[data-status=problems]').textContent")).toBe(
+      "3 problems",
+    );
+    await shoot("task-13-problems-build.png");
+
+    // A project.json that breaks the schema.
+    rmSync(join(dir, "components", "Broken.ts"));
+    proj.assets = [];
+    proj.settings.fps = "fast";
+    writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2));
+    await vi.waitFor(async () => expect(await codes()).toEqual(["schema"]), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await rows()).toBe(2));
+    await shoot("task-13-problems-schema.png");
+  });
+
+  it("a mistake only the preview worker finds (an invalid prop) shows in Problems, the count and the title; fixing it clears them", async () => {
+    const { a, dir } = await open("ok");
+    const file = join(dir, "project.json");
+    const proj = JSON.parse(readFileSync(file, "utf8"));
+    const COUNT = "document.querySelector('[data-status=problems]')?.dataset.count";
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+
+    proj.tracks[0].clips[0].props.size = -5; // Badge's size has min 1
+    writeFileSync(file, JSON.stringify(proj, null, 2));
+    await vi.waitFor(
+      async () =>
+        expect(
+          await a.ui(`window.__kineticPreview.store.getState().workerProblems.map((p) => p.code)`),
+        ).toContain("invalid-prop"),
+      { timeout: 15000 },
+    );
+    expect(await a.ui(`${STORE}.problems`)).toEqual([]); // main didn't find it
+    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await vi.waitFor(async () =>
+      expect(
+        await a.ui(
+          "[...document.querySelectorAll('.k-problem')].some((r) => /size/.test(r.textContent))",
+        ),
+      ).toBe(true),
+    );
+    expect(Number(await a.ui(COUNT))).toBeGreaterThanOrEqual(1);
+    await vi.waitFor(async () => expect(await a.title()).toContain("— problems"));
+
+    proj.tracks[0].clips[0].props.size = 300;
+    writeFileSync(file, JSON.stringify(proj, null, 2));
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await a.title()).not.toContain("— problems"));
+    expect(await a.ui("document.querySelectorAll('.k-problem').length")).toBe(0);
+  });
+});

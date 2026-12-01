@@ -1,0 +1,98 @@
+/**
+ * Dropping a project folder on the window opens it. Only a native drag carrying exactly one
+ * folder shows the full-window "Open project" overlay; a file, several items or a drag inside
+ * the app (panels use pointer events, never native drag and drop) show nothing.
+ *
+ * While a drag is in flight the page can't read the dropped item, only its kind and type: a
+ * folder is one "file" item with no type. At drop the folder is confirmed (an entry that is a
+ * directory) before anything opens.
+ */
+import { useEffect, useState } from "react";
+import { openProjectFolder } from "../project.js";
+import { useStore } from "../store.js";
+
+function carriesFiles(dt: DataTransfer | null): dt is DataTransfer {
+  return dt !== null && Array.from(dt.types).includes("Files");
+}
+/** Exactly one item that may be a folder (kind "file", no type). */
+function mayBeOneFolder(dt: DataTransfer): boolean {
+  const first = dt.items[0];
+  return dt.items.length === 1 && first?.kind === "file" && first.type === "";
+}
+
+export function FileDropOverlay() {
+  const [over, setOver] = useState(false);
+
+  useEffect(() => {
+    // dragenter/dragleave fire for every element crossed; count them to know when the drag leaves.
+    let depth = 0;
+    const toast = useStore.getState().toast;
+    const hide = () => {
+      depth = 0;
+      setOver(false);
+    };
+    const onEnter = (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      depth++;
+      e.preventDefault();
+      setOver(mayBeOneFolder(e.dataTransfer));
+    };
+    const onOver = (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      // Always cancel, or the page would navigate to a dropped file.
+      e.preventDefault();
+      const ok = mayBeOneFolder(e.dataTransfer);
+      e.dataTransfer.dropEffect = ok ? "copy" : "none";
+      setOver(ok);
+    };
+    const onLeave = (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) setOver(false);
+    };
+    const onDrop = (e: DragEvent) => {
+      if (!carriesFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      hide();
+      const items = e.dataTransfer.items;
+      const item = items.length === 1 ? items[0] : undefined;
+      if (!item) {
+        toast("Drop one project folder to open it.", "warn");
+        return;
+      }
+      const file = item.getAsFile();
+      if (!file || !item.webkitGetAsEntry()?.isDirectory) {
+        toast("That's a file. Drop the project folder instead.", "warn");
+        return;
+      }
+      const dir = window.kinetic.project.pathForFile(file);
+      if (dir === "") {
+        toast("Couldn't read that folder's location.", "bad");
+        return;
+      }
+      void openProjectFolder(dir);
+    };
+    window.addEventListener("dragenter", onEnter);
+    window.addEventListener("dragover", onOver);
+    window.addEventListener("dragleave", onLeave);
+    window.addEventListener("drop", onDrop);
+    window.addEventListener("dragend", hide);
+    return () => {
+      window.removeEventListener("dragenter", onEnter);
+      window.removeEventListener("dragover", onOver);
+      window.removeEventListener("dragleave", onLeave);
+      window.removeEventListener("drop", onDrop);
+      window.removeEventListener("dragend", hide);
+    };
+  }, []);
+
+  if (!over) return null;
+  return (
+    <div className="k-drop" data-drop-overlay role="status">
+      <div className="k-drop-card">
+        <h2 className="k-drop-title">Open project</h2>
+        <p className="k-drop-body">Release to open this folder.</p>
+      </div>
+    </div>
+  );
+}

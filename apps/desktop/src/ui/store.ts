@@ -1,0 +1,270 @@
+/**
+ * The single app store every panel reads. Project data changes only through `applyPayload`
+ * (milestone 3 plugs its edit operations in at that seam).
+ */
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
+import { create } from "zustand";
+import type { ProjectPayload } from "../shared/bridge.js";
+import type { LoadPayload } from "../worker/protocol.js";
+import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
+
+export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
+export type SafeArea = "none" | "tiktok" | "shorts" | "reels";
+
+export interface ProjectState {
+  dir: string;
+  name: string;
+  load: LoadPayload;
+  fps: number;
+  durationFrames: number;
+}
+
+export interface PlaybackState {
+  frame: number;
+  playing: boolean;
+  speed: Speed;
+  loop: boolean;
+  /** where playback started, so Stop can return there */
+  playStart: number | null;
+  dropping: boolean;
+}
+
+export interface ToastItem {
+  id: number;
+  text: string;
+  tone?: ToastTone;
+  actions?: ToastAction[];
+}
+
+export interface StoreState {
+  project: ProjectState | null;
+  /** Problems main found (JSON syntax, bundling, asset files). */
+  problems: Problem[];
+  /** Problems the preview worker found loading the current project (schema, props, unknown
+      components, fonts/images that don't decode). Cleared by every payload. Show
+      `allProblems(state)`, not either list alone. */
+  workerProblems: Problem[];
+  clipErrors: ClipError[];
+  playback: PlaybackState;
+  view: { zoom: "fit" | number; safeArea: SafeArea };
+  toasts: ToastItem[];
+  applyPayload(p: ProjectPayload): void;
+  /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
+  setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
+  /** Back to no project open (the user closed it). */
+  closeProject(): void;
+  setFrame(n: number): void;
+  play(): void;
+  pause(): void;
+  togglePlay(): void;
+  shuttle(dir: -1 | 0 | 1): void;
+  setLoop(b: boolean): void;
+  setZoom(z: "fit" | number): void;
+  setSafeArea(s: SafeArea): void;
+  setClipErrors(e: ClipError[]): void;
+  setDropping(b: boolean): void;
+  toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
+  dismissToast(id: number): void;
+  stopAndReturn(): void;
+}
+
+const GONE: Problem = {
+  severity: "error",
+  code: "project-folder-gone",
+  message: "project folder is gone",
+  path: [],
+};
+
+const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
+const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
+
+function clamp(n: number, duration: number): number {
+  return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
+}
+
+/** fps and duration from a loaded project's settings, or null when they are missing or invalid. */
+function readSettings(load: LoadPayload): { fps: number; durationFrames: number } | null {
+  const project: unknown = load.project;
+  const settings =
+    typeof project === "object" && project !== null && "settings" in project
+      ? project.settings
+      : null;
+  if (typeof settings !== "object" || settings === null) return null;
+  const fps = "fps" in settings ? settings.fps : null;
+  const durationFrames = "durationFrames" in settings ? settings.durationFrames : null;
+  if (typeof fps !== "number" || !(fps > 0)) return null;
+  if (!Number.isInteger(durationFrames) || (durationFrames as number) < 1) return null;
+  return { fps, durationFrames: durationFrames as number };
+}
+
+const INITIAL_PLAYBACK: PlaybackState = {
+  frame: 0,
+  playing: false,
+  speed: 1,
+  loop: false,
+  playStart: null,
+  dropping: false,
+};
+
+let nextToastId = 1;
+
+const problemKey = (p: Problem) => JSON.stringify([p.severity, p.code, p.message, p.path]);
+let merged: { problems: Problem[]; worker: Problem[]; all: Problem[] } | undefined;
+
+/**
+ * Every problem of the open project: main's, then the worker's, each listed once. Returns the
+ * same array while neither list changes, so it is safe as a store selector.
+ */
+export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">): Problem[] {
+  if (merged?.problems === s.problems && merged.worker === s.workerProblems) return merged.all;
+  let all = s.problems;
+  if (s.workerProblems.length > 0) {
+    const seen = new Set(s.problems.map(problemKey));
+    const extra = s.workerProblems.filter((p) => {
+      const k = problemKey(p);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (extra.length > 0) all = [...s.problems, ...extra];
+  }
+  merged = { problems: s.problems, worker: s.workerProblems, all };
+  return all;
+}
+
+export const useStore = create<StoreState>()((set, get) => ({
+  project: null,
+  problems: [],
+  workerProblems: [],
+  clipErrors: [],
+  playback: INITIAL_PLAYBACK,
+  view: { zoom: "fit", safeArea: "none" },
+  toasts: [],
+
+  applyPayload(p) {
+    const load = p.load;
+    const settings = load ? readSettings(load) : null;
+    if (load && settings) {
+      const { fps, durationFrames } = settings;
+      set((s) => ({
+        project: { dir: p.dir, name: p.name, load, fps, durationFrames },
+        problems: p.problems,
+        workerProblems: [],
+        clipErrors: [],
+        playback:
+          p.reason === "open"
+            ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
+            : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+      }));
+      return;
+    }
+    // Not renderable (or settings missing): keep the last good project, replace problems.
+    const extra: Problem[] = [];
+    if (load) {
+      extra.push({
+        severity: "error",
+        code: "schema",
+        message: "project settings (fps, durationFrames) are missing or invalid",
+        path: ["settings"],
+      });
+    }
+    if (p.reason === "gone") extra.push(GONE);
+    set({ problems: [...p.problems, ...extra], workerProblems: [] });
+  },
+
+  setWorkerProblems(load, problems) {
+    if (get().project?.load !== load) return;
+    set({ workerProblems: problems });
+  },
+
+  closeProject() {
+    set({
+      project: null,
+      problems: [],
+      workerProblems: [],
+      clipErrors: [],
+      playback: { ...INITIAL_PLAYBACK },
+    });
+  },
+
+  setFrame(n) {
+    set((s) => ({
+      playback: { ...s.playback, frame: clamp(n, s.project?.durationFrames ?? 1) },
+    }));
+  },
+
+  play() {
+    set((s) =>
+      s.playback.playing
+        ? s
+        : { playback: { ...s.playback, playing: true, playStart: s.playback.frame } },
+    );
+  },
+  pause() {
+    set((s) => ({ playback: { ...s.playback, playing: false, speed: 1 } }));
+  },
+  togglePlay() {
+    if (get().playback.playing) get().pause();
+    else get().play();
+  },
+  shuttle(dir) {
+    if (dir === 0) return get().pause();
+    set((s) => {
+      const { playing, speed, frame } = s.playback;
+      let next: Speed;
+      if (!playing) next = dir === 1 ? 1 : -1;
+      else if (dir === 1) next = speed > 0 ? (FASTER[speed] ?? 4) : 1;
+      else next = speed < 0 ? (FASTER_BACK[speed] ?? -4) : -1;
+      return {
+        playback: {
+          ...s.playback,
+          playing: true,
+          speed: next,
+          playStart: playing ? s.playback.playStart : frame,
+        },
+      };
+    });
+  },
+
+  setLoop(loop) {
+    set((s) => ({ playback: { ...s.playback, loop } }));
+  },
+  setZoom(zoom) {
+    set((s) => ({ view: { ...s.view, zoom } }));
+  },
+  setSafeArea(safeArea) {
+    set((s) => ({ view: { ...s.view, safeArea } }));
+  },
+  setClipErrors(clipErrors) {
+    set({ clipErrors });
+  },
+  setDropping(dropping) {
+    set((s) => ({ playback: { ...s.playback, dropping } }));
+  },
+
+  toast(text, tone, actions) {
+    set((s) => ({
+      // The same words again replace the old toast (a burst of saves shows one, not a stack).
+      toasts: [
+        ...s.toasts.filter((t) => t.text !== text || t.actions),
+        { id: nextToastId++, text, ...(tone ? { tone } : {}), ...(actions ? { actions } : {}) },
+      ],
+    }));
+  },
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+  },
+
+  stopAndReturn() {
+    set((s) => ({
+      playback: {
+        ...s.playback,
+        playing: false,
+        speed: 1,
+        frame: s.playback.playStart ?? s.playback.frame,
+        playStart: null,
+      },
+    }));
+  },
+}));

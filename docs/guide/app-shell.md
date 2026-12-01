@@ -1,0 +1,56 @@
+# The app shell
+
+How the Kinetic window is put together: panels, commands, layout, the store, the preview, settings and the crash dialog. Code lives in `apps/desktop/src/ui/` (the page) and `apps/desktop/src/main/` (the Electron side).
+
+## Launching
+- `npm run desktop:dev` builds the desktop app and opens the window.
+- `npm run desktop:install-launcher` adds a **Kinetic (dev)** entry to the app menu. It runs the **last build**, it never rebuilds: after code changes run `npm run desktop:dev` (or `npm run build -w @kinetic/desktop`) first.
+- `kinetic` with no arguments opens the window; with a folder it opens that project. Opening a second time hands the folder to the running window.
+
+## Pieces at a glance
+| Piece | Where | One line |
+|---|---|---|
+| Window | `apps/desktop/src/main/window-app.ts`, `apps/desktop/src/main/ui-window.ts` | secure window, remembers size and position |
+| Panels | `apps/desktop/src/ui/panels/registry.ts` | each dockable panel is one registered `{ id, title, component, defaultPlacement }` |
+| Commands | `apps/desktop/src/ui/commands/registry.ts` | every action is a named command |
+| Layout | `apps/desktop/src/ui/layout/` | the only code that talks to the docking library |
+| Store | `apps/desktop/src/ui/store.ts` | the one state panels read |
+| Look | `apps/desktop/src/ui/look/` | colour tokens and the small component kit |
+
+## Panels
+A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Problems, and placeholders for Inspector and Timeline.
+
+## Commands
+Every action (menu item, shortcut, palette entry, drag twin) is a command with an id, title, category and optional `shortcut`, `when`, `repeat`. Shortcuts are written only in the command definition, never in components. A few keys are reserved for editing (Ctrl+Z, Ctrl+Shift+Z, S, Delete) and cannot be bound. Ctrl+K opens the palette; the Help menu lists every shortcut.
+
+## Layout module and the drag model
+`apps/desktop/src/ui/layout/index.ts` is the public API; everything Dockview-specific stays inside. Pure logic (tree, regions, validation, presets) is separate from the adapter and unit tested.
+- **Dragging a panel:** no hidden pixel zones. While you drag, an overlay shows a compass on the panel under the pointer plus edge regions; the drop target is outlined and previewed with the real resulting size. Release outside any target and the panel slides back to its home spot.
+- **Non-drag twins:** every drag result is also reachable from the tab menu and the command **Move panel...** (pick a panel, then pick what to do). Both use the same choices as the compass.
+- **Persistence:** the layout is saved in settings, validated on load, and falls back to a preset with a notice if it is broken. Presets live in `apps/desktop/src/ui/layout/presets.ts`.
+- Why: [decision 0004](../decisions/0004-docking-drag-model.md).
+
+## The store seam
+Project data enters the page only through `applyPayload` in `apps/desktop/src/ui/store.ts`. The main process (`apps/desktop/src/main/project-session.ts`) opens the folder, watches it, builds a payload (project JSON, component code, problems) and sends it; the page calls `applyPayload`. Panels never read files. A broken edit keeps the last good project and shows the problems. Main finds JSON syntax, bundling and missing-file problems; the preview worker finds the rest (schema, unknown components, invalid props, fonts or images that don't decode) and the page keeps them as `workerProblems`, replaced on every payload. Problems, the status bar count and the window title show both lists together (`allProblems`).
+
+## Preview path
+The Preview panel runs the same export worker as the CLI inside the UI window (`apps/desktop/src/ui/preview/worker-client.ts`), so a preview frame is pixel-identical to an exported one. A watchdog restarts a stalled worker. Playback state and the clock are in `apps/desktop/src/ui/panels/preview/`. Why: [decision 0006](../decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
+
+## Settings
+`apps/desktop/src/main/settings.ts` stores window bounds, UI scale, recent projects, layout, user presets and the editor command in the user data folder. Loading settings never stops the app. A corrupt file is set aside as `settings.json.bad` and defaults are used, with a notice. A file that can't be read at all (no permission, a folder in its place) gives defaults for that session only, with a notice, and the file is left untouched. A recent-projects list longer than 10 is cut to 10; it doesn't reset the other settings. If saving fails later, a notice says so once. The Settings dialog is `apps/desktop/src/ui/shell/SettingsDialog.tsx`. "Open in editor" only opens allow-listed text files, with a detected or chosen editor, never through the shell.
+
+## Crash dialog
+`apps/desktop/src/main/crash-marker.ts` records a clean quit. After an unclean exit, an `app`/`ui` report written after the last clean quit, or a window crash not yet dismissed, the next launch shows the crash dialog (`apps/desktop/src/ui/shell/CrashDialog.tsx`) with a viewer for the report. If the window's page process dies while the app runs, the app reloads the page (the open project comes back) and shows "Kinetic's window stopped responding and was restarted."; the next launch still shows the dialog, even after a normal quit, until the user dismisses it. An error in the page that didn't kill it shows no dialog after a normal quit. Reports are described in [diagnostics](diagnostics.md).
+
+## Tests
+`apps/desktop/test/integration/app-harness.ts` launches the real app. Offscreen windows accept automated input; hidden windows render text like the export, so pixel checks use hidden mode.
+
+## How to add a panel
+1. Create a component file in `apps/desktop/src/ui/panels/` (it reads/writes only the store).
+2. In `apps/desktop/src/ui/panels/builtins.tsx` call `registerPanel({ id, title, component, defaultPlacement })`.
+3. Add a test that the id is in the registry. The Window menu, Ctrl+K and layout validation pick it up on their own.
+
+## How to add a command
+1. Call `registerCommand({ id, title, category, shortcut?, when?, run })`; built-ins are in `apps/desktop/src/ui/commands/defaults.ts`.
+2. Put the shortcut only here, and avoid the reserved keys.
+3. Add a test that it runs and that its shortcut does not clash (registering a clash throws).

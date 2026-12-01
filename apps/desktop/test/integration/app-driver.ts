@@ -1,0 +1,115 @@
+/**
+ * Test-only Electron main entry (bundled to dist/test-app-driver.cjs by `node build.mjs --driver`).
+ * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
+ * evaluate JS in the UI window, send real input events and capture its pixels.
+ */
+import {
+  type KeyboardInputEvent,
+  Menu,
+  type MouseInputEvent,
+  type MouseWheelInputEvent,
+} from "electron";
+import { startWindowApp } from "../../src/main/window-app.js";
+
+type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
+
+type Cmd =
+  | { id: number; cmd: "eval"; js: string }
+  | { id: number; cmd: "input"; ev: AppInput }
+  | { id: number; cmd: "capture" }
+  | { id: number; cmd: "folders" }
+  | { id: number; cmd: "errors" }
+  | { id: number; cmd: "title" }
+  | { id: number; cmd: "nativeMenu" }
+  | {
+      id: number;
+      cmd: "dragFiles";
+      phase: "dragEnter" | "dragOver" | "drop" | "dragCancel";
+      files: string[];
+    }
+  | { id: number; cmd: "resize"; width: number; height: number }
+  | { id: number; cmd: "crashRenderer" }
+  | { id: number; cmd: "quit" };
+
+const send = (m: unknown) => process.send?.(m);
+const errInfo = (e: unknown) =>
+  e instanceof Error
+    ? { name: e.name, message: e.message }
+    : { name: "unknown", message: String(e) };
+
+const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"height":800}') as {
+  width: number;
+  height: number;
+};
+const userDataDir = process.env.KINETIC_USER_DATA;
+const folder = process.env.KINETIC_FOLDER;
+
+const folders: string[] = [];
+
+startWindowApp({
+  onFolder: (f) => folders.push(f),
+  // KINETIC_WINDOW_MODE=hidden: a hidden normal window (GPU canvas, as the render host's), for
+  // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
+  ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
+  size,
+  ...(userDataDir ? { userDataDir } : {}),
+  ...(folder ? { folder } : {}),
+}).then((app) => {
+  const wc = app.window.webContents;
+  // Console errors of the UI window, for the "no console errors" checks.
+  const errors: string[] = [];
+  wc.on("console-message", (e) => {
+    if (e.level === "error") errors.push(e.message);
+  });
+  // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
+  // or the page never has focus and :focus / :focus-visible never match.
+  app.window.focus();
+  const handle = async (c: Cmd): Promise<unknown> => {
+    switch (c.cmd) {
+      case "eval":
+        return await wc.executeJavaScript(c.js);
+      case "input":
+        wc.sendInputEvent(c.ev);
+        return { ok: true };
+      case "capture":
+        return (await wc.capturePage()).toPNG().toString("base64");
+      case "resize":
+        app.window.setSize(c.width, c.height);
+        return { ok: true };
+      case "folders":
+        return folders;
+      case "errors":
+        return errors;
+      case "title":
+        return app.window.getTitle();
+      case "nativeMenu":
+        return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "dragFiles": {
+        // A native drag of real files or folders, sent through the page's input pipeline.
+        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        await wc.debugger.sendCommand("Input.dispatchDragEvent", {
+          type: c.phase,
+          x: 400,
+          y: 300,
+          data: { items: [], files: c.files, dragOperationsMask: 1 },
+        });
+        return { ok: true };
+      }
+      case "crashRenderer":
+        // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer
+        // hangs here without ever reporting the process gone.
+        process.kill(wc.getOSProcessId(), "SIGKILL");
+        return { ok: true };
+      case "quit":
+        setTimeout(() => void app.quit(), 50);
+        return { ok: true };
+    }
+  };
+  process.on("message", (m: Cmd) => {
+    handle(m).then(
+      (result) => send({ id: m.id, result }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+    );
+  });
+  send({ ready: true });
+});

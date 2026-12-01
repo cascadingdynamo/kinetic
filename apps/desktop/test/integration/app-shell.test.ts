@@ -1,0 +1,155 @@
+/** The window app: one secure UI window opened from the custom scheme, and the CLI still works. */
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, launchApp } from "./app-harness.js";
+import { buildOnce } from "./electron-harness.js";
+
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const repoRoot = join(desktopDir, "..", "..");
+
+let app: AppHarness | undefined;
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+});
+
+describe.each([
+  [1280, 800],
+  [2259, 1271],
+] as const)("window app at %ix%i", (width, height) => {
+  const start = async () => {
+    app = await launchApp({ size: [width, height] });
+    return app;
+  };
+
+  it("has no native menu bar, only the app's own menus", async () => {
+    const a = await start();
+    expect(await a.nativeMenu()).toBe(false);
+  });
+
+  it("opens one UI window from the custom scheme", async () => {
+    const a = await start();
+    expect(await a.ui("location.href")).toBe("kinetic-ui://app/index.html");
+  });
+
+  it("renderer is locked down", async () => {
+    const a = await start();
+    expect(await a.ui("typeof require")).toBe("undefined");
+    expect(await a.ui("typeof process")).toBe("undefined");
+    expect(await a.ui("typeof window.kinetic.app.version")).toBe("string");
+  });
+
+  it("remote requests are blocked", async () => {
+    const a = await start();
+    expect(await a.ui("fetch('https://example.com').then(()=>'ok',()=>'blocked')")).toBe("blocked");
+  });
+
+  it("animation frames run in tests", async () => {
+    const a = await start();
+    const n = await a.ui(
+      "new Promise(r=>{let n=0;const t=performance.now();const f=()=>{n++;if(n<=10&&performance.now()-t<5000)requestAnimationFrame(f);else r(n)};requestAnimationFrame(f)})",
+    );
+    expect(n).toBeGreaterThan(10);
+  });
+
+  it("real drags reach the page as pointer events", async () => {
+    const a = await start();
+    await a.ui(
+      "window.__ev=[];for(const t of ['pointerdown','pointermove','pointerup'])addEventListener(t,e=>window.__ev.push(t+':'+e.clientX+','+e.clientY))",
+    );
+    await a.drag([100, 100], [300, 200], { steps: 5 });
+    const ev = (await a.ui("window.__ev")) as string[];
+    expect(ev[0]).toBe("pointerdown:100,100");
+    // moves are frame-aligned and coalesce under load: at least one arrives, the last at the end
+    const moves = ev.filter((e) => e.startsWith("pointermove"));
+    expect(moves.length).toBeGreaterThanOrEqual(1);
+    expect(moves.at(-1)).toBe("pointermove:300,200");
+    expect(ev.at(-1)).toBe("pointerup:300,200");
+  });
+
+  it("captures the window", async () => {
+    const a = await start();
+    const png = await a.capture();
+    expect(png.subarray(1, 4).toString()).toBe("PNG");
+  });
+});
+
+describe("window state", () => {
+  it("window bounds survive relaunch", async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const first = await launchApp({ size: [1280, 800], userDataDir });
+    let size: unknown;
+    try {
+      await first.resize(1000, 700);
+      await vi.waitFor(async () => expect(await first.ui("innerWidth")).not.toBe(1280), {
+        timeout: 5000,
+      });
+      size = await first.ui("[innerWidth, innerHeight]");
+    } finally {
+      await first.quit();
+    }
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir });
+      expect(await app.ui("[innerWidth, innerHeight]")).toEqual(size);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("settings round-trip through the bridge", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
+    expect(await app.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1.5);
+  });
+});
+
+describe("single instance", () => {
+  it("a second launch hands its folder to the first and exits", async () => {
+    const a = await launchApp({ size: [1280, 800] });
+    try {
+      const electron = createRequire(import.meta.url)("electron") as unknown as string;
+      const folder = join(repoRoot, "examples", "hello-short");
+      const started = Date.now();
+      const code = await new Promise<number | null>((resolve) => {
+        const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
+          stdio: "ignore",
+          env: { ...process.env, KINETIC_USER_DATA: a.userDataDir },
+        });
+        c.on("exit", resolve);
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(15000);
+      await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), { timeout: 5000 });
+    } finally {
+      await a.quit();
+    }
+  });
+});
+
+describe("entry point", () => {
+  it("kinetic with no args starts the window app; kinetic validate still runs the CLI", async () => {
+    buildOnce();
+    const electron = createRequire(import.meta.url)("electron") as unknown as string;
+    const run = (args: string[]) =>
+      new Promise<{ code: number | null; stdout: string }>((resolve) => {
+        const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
+          stdio: ["ignore", "pipe", "ignore"],
+        });
+        let stdout = "";
+        c.stdout.on("data", (d: Buffer) => {
+          stdout += d.toString();
+        });
+        c.on("exit", (code) => resolve({ code, stdout }));
+      });
+    const r = await run(["validate", join(repoRoot, "examples", "hello-short"), "--json"]);
+    expect(r.code).toBe(0);
+    expect(() => JSON.parse(r.stdout)).not.toThrow();
+  });
+});

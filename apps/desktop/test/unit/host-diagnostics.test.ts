@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CrashInput, LogEvent } from "../../src/diagnostics/index.js";
-import { HostDiagnosticsRelay } from "../../src/main/host-diagnostics.js";
+import { asWorker, HostDiagnosticsRelay } from "../../src/main/host-diagnostics.js";
 
 function fake() {
   const reports: CrashInput[] = [];
@@ -30,6 +30,30 @@ const crash = (
   type: "crash",
   jobId,
   payload: { kind: "rejection", proc: "worker", message, stack },
+});
+
+describe("asWorker", () => {
+  it("a worker event claiming to be the UI page is recorded as the worker", () => {
+    const f = fake();
+    const relay = new HostDiagnosticsRelay(f.diag, undefined, undefined, ["ui", "worker"]);
+    const forged = {
+      type: "crash",
+      payload: { kind: "exception", proc: "ui", message: "forged" },
+    };
+    relay.accept(asWorker(forged), () => false);
+    relay.accept(
+      asWorker({ type: "log", payload: { level: "warn", proc: "ui", msg: "x" } }),
+      () => false,
+    );
+    expect(f.reports).toEqual([expect.objectContaining({ proc: "worker", message: "forged" })]);
+    expect(f.ingested).toEqual([expect.objectContaining({ proc: "worker", msg: "x" })]);
+    expect(forged.payload.proc).toBe("ui"); // the input is not changed
+  });
+
+  it("leaves anything that isn't an event as it is (the relay drops it)", () => {
+    expect(asWorker(null)).toBeNull();
+    expect(asWorker({ type: "crash" })).toEqual({ type: "crash" });
+  });
 });
 
 describe("HostDiagnosticsRelay", () => {
@@ -172,6 +196,42 @@ describe("HostDiagnosticsRelay: untagged events and bounded memory", () => {
       level: "warn",
       msg: "render host crash reports capped",
       data: { jobId: 7, unreported: 9995 },
+    });
+  });
+  describe("for the UI page", () => {
+    const ui = (f: ReturnType<typeof fake>) =>
+      new HostDiagnosticsRelay(f.diag, undefined, undefined, ["ui", "worker"]);
+    const event = (proc: string) => ({
+      type: "crash",
+      payload: { kind: "exception", proc, message: `from ${proc}` },
+    });
+
+    it("accepts proc ui and worker, and nothing else", () => {
+      const f = fake();
+      const relay = ui(f);
+      relay.accept(event("ui"), () => false);
+      relay.accept(event("worker"), () => false);
+      relay.accept(event("app"), () => false); // would trigger the dialog: never from a page
+      relay.accept(event("cli"), () => false);
+      expect(f.reports.map((r) => r.proc)).toEqual(["ui", "worker"]);
+    });
+
+    it("an identical error from worker does not swallow the ui one", () => {
+      const f = fake();
+      const relay = ui(f);
+      const same = (proc: string) => ({
+        type: "crash",
+        payload: { kind: "exception", proc, message: "same", stack: "Error\n    at f (x:1:1)" },
+      });
+      relay.accept(same("worker"), () => false);
+      relay.accept(same("ui"), () => false);
+      expect(f.reports.map((r) => r.proc)).toEqual(["worker", "ui"]);
+    });
+
+    it("the host relay still refuses proc ui", () => {
+      const f = fake();
+      new HostDiagnosticsRelay(f.diag).accept(event("ui"), () => false);
+      expect(f.reports).toEqual([]);
     });
   });
 });

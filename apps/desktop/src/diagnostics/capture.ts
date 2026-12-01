@@ -62,6 +62,19 @@ export function installCapture(target: CaptureTarget, proc: ProcName, crashesDir
   installElectronCapture(target, proc, crashesDir);
 }
 
+/** The UI window's page is served from `kinetic-ui:`; any other renderer is the render host's. */
+export function rendererProc(url: string): ProcName {
+  return url.startsWith("kinetic-ui:") ? "ui" : "host";
+}
+
+function safeUrl(wc: { getURL?: () => string } | undefined): string {
+  try {
+    return wc?.getURL?.() ?? "";
+  } catch {
+    return "";
+  }
+}
+
 /** Only active inside Electron. Covered by the CLI integration tests (cli.test.ts). */
 let electronInstalled = false;
 let electronTarget: CaptureTarget | undefined;
@@ -87,10 +100,10 @@ function installElectronCapture(target: CaptureTarget, proc: ProcName, crashesDi
   };
   electron.app.on(
     "render-process-gone",
-    (_e, _wc, details: { reason?: string; exitCode?: number }) =>
+    (_e, wc: { getURL?: () => string }, details: { reason?: string; exitCode?: number }) =>
       report({
         kind: "renderer-gone",
-        proc: "host",
+        proc: rendererProc(safeUrl(wc)),
         message: `Renderer process gone: ${details?.reason ?? "unknown"}`,
         details: { reason: details?.reason, exitCode: details?.exitCode },
       }),

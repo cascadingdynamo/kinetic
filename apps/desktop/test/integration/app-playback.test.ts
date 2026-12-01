@@ -1,0 +1,295 @@
+/**
+ * Playback in the real window: the Preview panel's keys, the status bar, the G prompt, preview
+ * full screen and the safe-area overlays. Off-screen (it gets animation frames and input). Set
+ * KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused preview, a safe area and the G
+ * prompt (at 1280×800 and 2259×1271).
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+
+let app: AppHarness | undefined;
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+});
+
+const STORE = "window.__kineticPreview.store.getState()";
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type Mod = "shift" | "control";
+function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+function type(a: AppHarness, text: string) {
+  for (const ch of text) press(a, ch);
+}
+const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
+
+async function open(size: [number, number] = [1280, 800]): Promise<AppHarness> {
+  const a = await launchApp({ size, folder: EXAMPLE_PROJECT });
+  app = a;
+  await vi.waitFor(async () => expect(await a.ui(`${STORE}.project?.name`)).toBe("hello-short"), {
+    timeout: 15000,
+  });
+  // The preview has drawn its first frame.
+  await vi.waitFor(
+    async () =>
+      expect(await a.ui("document.querySelector('[data-preview-canvas]')?.dataset.shown")).toBe(
+        "0",
+      ),
+    { timeout: 15000 },
+  );
+  return a;
+}
+
+describe("playback", () => {
+  it("Space plays: frame advances over 500 ms; Space pauses", async () => {
+    const a = await open();
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    await sleep(500);
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+    const f = await frame(a);
+    expect(f).toBeGreaterThan(5);
+    await sleep(300);
+    expect(await frame(a)).toBe(f);
+    // The canvas shows the paused frame.
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-preview-canvas]').dataset.shown")).toBe(
+        String(f),
+      ),
+    );
+  });
+
+  it("→ steps 1, Shift+→ steps 30 (fps)", async () => {
+    const a = await open();
+    press(a, "Right");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(1));
+    press(a, "Right", ["shift"]);
+    await vi.waitFor(async () => expect(await frame(a)).toBe(31));
+    press(a, "Left");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(30));
+    press(a, "Left", ["shift"]);
+    await vi.waitFor(async () => expect(await frame(a)).toBe(0));
+    press(a, "End");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(449));
+    press(a, "Home");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(0));
+  });
+
+  it("holding → keeps stepping (key auto-repeat)", async () => {
+    const a = await open();
+    a.input({ type: "keyDown", keyCode: "Right" });
+    for (let i = 0; i < 4; i++)
+      a.input({ type: "keyDown", keyCode: "Right", modifiers: ["isautorepeat"] });
+    a.input({ type: "keyUp", keyCode: "Right" });
+    await vi.waitFor(async () => expect(await frame(a)).toBe(5));
+  });
+
+  it("L, L → speed 2 shown in status bar; K stops", async () => {
+    const a = await open();
+    press(a, "L");
+    press(a, "L");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.speed`)).toBe(2));
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-status=speed]')?.textContent")).toBe("2×"),
+    );
+    press(a, "K");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+    expect(await a.ui("document.querySelector('[data-status=speed]')")).toBe(null);
+  });
+
+  it("G then 120 Enter → frame 120", async () => {
+    const a = await open();
+    press(a, "G");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
+    );
+    type(a, "120");
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(120));
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
+    );
+    // Esc closes the prompt without moving.
+    press(a, "G");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
+    );
+    type(a, "5");
+    press(a, "Escape");
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
+    );
+    expect(await frame(a)).toBe(120);
+  });
+
+  it("Enter returns to play start", async () => {
+    const a = await open();
+    await a.ui(`${STORE}.setFrame(40)`);
+    press(a, "Space");
+    await sleep(400);
+    await vi.waitFor(async () => expect(await frame(a)).toBeGreaterThan(41));
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+    expect(await frame(a)).toBe(40);
+  });
+
+  it("Space on a focused transport button toggles once", async () => {
+    const a = await open();
+    await a.ui("document.querySelector('[data-transport=toggle]').focus()");
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    await sleep(200);
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+  });
+
+  /** A real mouse click at the centre of the element `selector` finds. */
+  async function click(a: AppHarness, selector: string) {
+    const [x, y] = (await a.ui(
+      `(() => { const r = ${selector}.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`,
+    )) as [number, number];
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await sleep(100);
+  }
+
+  it("after clicking a panel tab, Space still plays", async () => {
+    const a = await open();
+    await click(
+      a,
+      "[...document.querySelectorAll('.dv-tab')].find(t => t.textContent.includes('Problems'))",
+    );
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+  });
+
+  it("after picking a menu item with the mouse, Space plays and opens no menu", async () => {
+    const a = await open();
+    await click(
+      a,
+      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View')",
+    );
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
+    );
+    await click(
+      a,
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom preview to fit'))",
+    );
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),
+    );
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+  });
+
+  it("F shows preview full screen, Esc exits", async () => {
+    const a = await open();
+    press(a, "F");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-preview-full]') != null")).toBe(true),
+    );
+    // The preview covers the whole window.
+    const r = (await a.ui(
+      "(() => { const r = document.querySelector('[data-panel-body=preview]').getBoundingClientRect(); return [r.width, r.height, innerWidth, innerHeight]; })()",
+    )) as number[];
+    expect(r[0]).toBe(r[2]);
+    expect(r[1]).toBe(r[3]);
+    press(a, "Escape");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-preview-full]') != null")).toBe(false),
+    );
+  });
+
+  it("the preview survives a layout change (remount) and keeps its frame", async () => {
+    const a = await open();
+    await a.ui(`${STORE}.setFrame(60)`);
+    await a.ui("window.__kineticLayout.applyPreset('Compact')");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-preview-canvas]')?.dataset.shown")).toBe(
+        "60",
+      ),
+    );
+    press(a, "Space");
+    await sleep(300);
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+    expect(await frame(a)).toBeGreaterThan(60);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("safe-area overlay toggles from View menu", async () => {
+    const a = await open();
+    const openView = async () => {
+      // A click on a title right after its menu closed is taken as "close", not "reopen".
+      await sleep(400);
+      await a.ui(
+        "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View').click()",
+      );
+      await vi.waitFor(async () =>
+        expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
+      );
+    };
+    const pick = (label: string) =>
+      a.ui(
+        `[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes(${JSON.stringify(label)})).click()`,
+      );
+    await openView();
+    await pick("TikTok safe area");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-safe-area]')?.dataset.safeArea")).toBe(
+        "tiktok",
+      ),
+    );
+    await openView();
+    await pick("TikTok safe area");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-safe-area]')")).toBe(null),
+    );
+  });
+});
+
+const shots = process.env.KINETIC_LOOK_SHOTS;
+describe.skipIf(!shots)("preview screenshots", () => {
+  for (const size of [
+    [1280, 800],
+    [2259, 1271],
+  ] as [number, number][]) {
+    it(`saves the preview at ${size[0]}×${size[1]}`, async () => {
+      const a = await launchApp({ size, folder: EXAMPLE_PROJECT });
+      app = a;
+      await vi.waitFor(
+        async () => expect(await a.ui(`${STORE}.project?.name`)).toBe("hello-short"),
+        { timeout: 15000 },
+      );
+      const save = async (name: string) => {
+        await sleep(700);
+        mkdirSync(shots as string, { recursive: true });
+        writeFileSync(join(shots as string, `task-12-${name}-${size[0]}.png`), await a.capture());
+      };
+      await a.ui(`${STORE}.setFrame(200)`);
+      await vi.waitFor(async () =>
+        expect(await a.ui("document.querySelector('[data-preview-canvas]')?.dataset.shown")).toBe(
+          "200",
+        ),
+      );
+      await save("preview");
+      await a.ui(`${STORE}.setSafeArea("tiktok")`);
+      await save("safe-area");
+      await a.ui(`${STORE}.setSafeArea("none")`);
+      await a.ui("window.__kineticPreview.goTo()");
+      await save("goto");
+    });
+  }
+});

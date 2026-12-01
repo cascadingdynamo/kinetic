@@ -1,0 +1,144 @@
+/*
+ * Kinetic design tokens: the only source of colour, spacing, type, radius, size, focus and motion.
+ * One dark theme, calm, with a video-editor feel. Kit and panel styles use var(--k-*) only: no
+ * colour literal (hex, rgb, hsl, named) and no spacing, radius or type-size px outside this file
+ * (test/unit/look-tokens.test.ts enforces the colour rule).
+ *
+ * TO RETHEME, change only the BASE colours below:
+ *   surfaces  --k-bg, --k-panel, --k-panel-2   (darkest first)
+ *   lines     --k-line
+ *   text      --k-text, --k-dim, --k-faint     (strongest first)
+ *   accent    --k-accent                       (one value; every accent tint follows it)
+ *   status    --k-ok, --k-warn, --k-bad
+ * Every other colour is DERIVED from those with color-mix(), so it follows automatically. Variants
+ * mix toward the text colour (or fade to transparent), never toward "white" or "lighter", so they
+ * invert correctly on a light base. After a change, run `npm run test:integration -- app-look`:
+ * it checks text contrast (4.5:1) on every surface using the real rendered colours.
+ *
+ * THEMES (none besides dark yet): the base colours and `color-scheme` live in one block. A future
+ * theme is one `[data-theme="light"] { ...base colours...; color-scheme: light; }` block, nothing
+ * else; the derived block is declared on `:root, [data-theme]`, so it recomputes from whichever
+ * base applies. A light theme may also want its own --k-shadow and --k-on-accent.
+ *
+ * Elevation is shown by luminance steps (bg < panel < panel-2 < raised), separated by 1px lines;
+ * only floating layers (menus, dialogs, toasts) get a shadow. The accent is spent sparingly:
+ * keyboard focus, the primary action, the selected or "on" state, and (later) the playhead.
+ */
+/* ===== Base colours, named by role: the only colour literals ===== */
+:root {
+  color-scheme: dark;
+  --k-bg: #0e0f12;
+  --k-panel: #16181d;
+  --k-panel-2: #1d2026;
+  --k-line: #2a2e36;
+  --k-text: #e8e9ec;
+  --k-dim: #9a9fab; /* labels, secondary text */
+  --k-faint: #838996; /* hints, units, placeholders, disabled: still 4.5:1 on bg/panel/panel-2 */
+  --k-accent: #ff6a4d;
+  --k-ok: #3ecf8e;
+  --k-warn: #f2b84b;
+  --k-bad: #ff5a5a;
+}
+
+/* ===== Derived colours (never literals), then the scales ===== */
+:root,
+[data-theme] {
+  /* surfaces */
+  --k-raised: color-mix(in oklab, var(--k-panel-2) 95%, var(--k-text)); /* menus, tips, toasts */
+  --k-line-strong: color-mix(in oklab, var(--k-line) 88%, var(--k-text)); /* hovered borders */
+  /* accent */
+  --k-accent-hover: color-mix(in oklab, var(--k-accent) 86%, var(--k-text));
+  --k-accent-fill: color-mix(in oklab, var(--k-accent) 18%, transparent); /* selected, on */
+  --k-on-accent: color-mix(in oklab, var(--k-accent) 10%, var(--k-bg)); /* text on accent */
+  /* status */
+  --k-bad-fill: color-mix(in oklab, var(--k-bad) 10%, transparent);
+  /* interaction overlays, laid over any surface */
+  --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
+  --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
+  --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
+  --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* panels dimmed mid-drag */
+  /* outlines of the layout drawn over the scrim while a panel is dragged */
+  --k-outline: color-mix(in oklab, var(--k-text) 35%, transparent);
+  --k-outline-strong: color-mix(in oklab, var(--k-text) 70%, transparent);
+  /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
+  --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
+  /* the preview's safe-area overlay: a light veil over the covered bands (reads on dark video) */
+  --k-safe-veil: color-mix(in oklab, var(--k-text) 14%, transparent);
+  --k-shadow:
+    0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
+
+  /* Spacing: a 4px grid */
+  --k-space-1: 4px;
+  --k-space-2: 8px;
+  --k-space-3: 12px;
+  --k-space-4: 16px;
+  --k-space-5: 24px;
+  --k-space-6: 32px;
+
+  /* Type: system UI faces only (the CSP blocks remote fonts) */
+  --k-font: system-ui, "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+  --k-font-mono: ui-monospace, "Cascadia Mono", "Noto Sans Mono", "DejaVu Sans Mono", monospace;
+  --k-text-xs: 11px;
+  --k-text-sm: 12.5px;
+  --k-text-md: 13px;
+  --k-text-lg: 15px;
+  --k-text-xl: 18px;
+  --k-leading: 1.45;
+  --k-leading-tight: 1.35;
+  --k-weight-strong: 600;
+
+  /* Shape */
+  --k-radius: 6px; /* controls */
+  --k-radius-sm: 4px; /* tooltips, keycaps, small marks */
+  --k-radius-lg: 10px; /* dialogs and other floating sheets */
+  --k-radius-full: 999px; /* pills: toggle tracks, scrollbar thumbs */
+  --k-control-h: 28px; /* buttons, fields, selects */
+  --k-control-h-sm: 22px; /* compact buttons and icon buttons in toolbars */
+  --k-bar-h: 32px; /* menu bar */
+  --k-status-h: 24px; /* status bar */
+  --k-tab-h: 32px; /* panel tab strip */
+  --k-sash-hit: 8px; /* grab area of a divider between panels (the line itself stays 1px) */
+
+  /* Sizes of particular components */
+  --k-icon: 16px;
+  --k-icon-sm: 14px;
+  --k-icon-lg: 20px;
+  --k-scrollbar: 10px;
+  --k-tip-max-w: 320px;
+  --k-menu-min-w: 220px;
+  --k-dialog-w: 480px;
+  --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
+  --k-toast-min-w: 240px;
+  --k-toast-max-w: 420px;
+  --k-toggle-w: 28px;
+  --k-toggle-h: 16px;
+  --k-toggle-inset: 2px;
+  --k-empty-icon: 40px;
+  --k-compass-btn: 44px; /* drag compass: a region's icon */
+  --k-compass-btn-outer: 36px; /* drag compass: a spanning region's icon */
+  --k-scrub-hit: 20px; /* preview scrub bar: grab height */
+  --k-scrub-track: 4px; /* preview scrub bar: the line itself */
+  --k-playhead: 12px; /* preview scrub bar: the playhead knob */
+  --k-playhead-line: 2px;
+  --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
+  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
+
+  /* Focus: always a 2px accent ring, offset so it reads on any fill */
+  --k-focus: 2px solid var(--k-accent);
+  --k-focus-offset: 2px;
+
+  /* Motion: short and quiet; answers the user's action, never decorates */
+  --k-dur-fast: 120ms;
+  --k-dur: 220ms;
+  --k-dur-snap: 180ms; /* outlines settling, a dragged panel snapping back */
+  --k-ease: cubic-bezier(0.2, 0, 0, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --k-dur-fast: 0ms;
+    --k-dur: 0ms;
+    --k-dur-snap: 0ms;
+  }
+}

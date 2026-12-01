@@ -1,0 +1,374 @@
+import type { ClipError } from "@kinetic/engine";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
+import {
+  type DiagMessage,
+  disabledMessage,
+  type FromWorker,
+  type LoadPayload,
+  type ToWorker,
+  watchdogMessage,
+} from "../../src/worker/protocol.js";
+
+/** Stands in for the render worker: records what it is sent, lets the test answer. */
+class FakeWorker {
+  static all: FakeWorker[] = [];
+  sent: ToWorker[] = [];
+  terminated = false;
+  onmessage: ((e: MessageEvent<FromWorker>) => void) | null = null;
+  onerror: ((e: ErrorEvent) => void) | null = null;
+  constructor(
+    readonly url: string,
+    readonly opts: WorkerOptions,
+  ) {
+    FakeWorker.all.push(this);
+  }
+  postMessage(m: ToWorker): void {
+    this.sent.push(m);
+  }
+  terminate(): void {
+    this.terminated = true;
+  }
+  reply(m: FromWorker): void {
+    this.onmessage?.({ data: m } as MessageEvent<FromWorker>);
+  }
+  /** Answers the last `load` with `loaded`. */
+  loaded(): void {
+    this.reply({ type: "loaded", problems: [], components: {} });
+  }
+  /** Answers a bitmap request. */
+  bitmap(frame: number, clipErrors: ClipError[] = []): void {
+    this.reply({ type: "bitmap", frame, bitmap: { frame } as unknown as ImageBitmap, clipErrors });
+  }
+  requests(): Extract<ToWorker, { type: "bitmap" }>[] {
+    return this.sent.filter((m) => m.type === "bitmap");
+  }
+}
+
+const payload = (code = "code-1"): LoadPayload => ({
+  project: { settings: {} },
+  componentCode: code,
+  assets: [],
+});
+
+/** The error a promise rejects with (an "unexpected" error when it resolves). */
+const failure = (p: Promise<unknown>): Promise<Error> =>
+  p.then(
+    () => new Error("unexpectedly resolved"),
+    (e: unknown) => e as Error,
+  );
+
+/** Lets pending promise callbacks run (setTimeout is faked). */
+const flush = async () => {
+  for (let i = 0; i < 5; i++) await Promise.resolve();
+};
+
+beforeEach(() => {
+  FakeWorker.all = [];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  vi.stubGlobal("Worker", FakeWorker);
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function loadedWorker(pw: PreviewWorker, p = payload()): Promise<FakeWorker> {
+  const done = pw.load(p);
+  const w = FakeWorker.all[FakeWorker.all.length - 1] as FakeWorker;
+  w.loaded();
+  await done;
+  return w;
+}
+
+describe("PreviewWorker", () => {
+  it("starts the render worker module and loads the project into it", async () => {
+    const pw = new PreviewWorker({});
+    const w = await loadedWorker(pw);
+    expect(w.url).toBe("render-worker.js");
+    expect(w.opts).toEqual({ type: "module" });
+    expect(w.sent[0]).toEqual({ type: "load", ...payload() });
+  });
+
+  it("asks for a bitmap with the skips and the default 3000 ms budget", async () => {
+    const pw = new PreviewWorker({});
+    const w = await loadedWorker(pw);
+    const f = pw.frame(7);
+    expect(w.requests()).toEqual([{ type: "bitmap", frame: 7, skip: [], frameTimeoutMs: 3000 }]);
+    w.bitmap(7);
+    const r = await f;
+    expect(r.bitmap).toEqual({ frame: 7 });
+    expect(r.clipErrors).toEqual([]);
+  });
+
+  it("newer frame request supersedes a queued one", async () => {
+    const pw = new PreviewWorker({});
+    const w = await loadedWorker(pw);
+    const first = pw.frame(1);
+    const second = pw.frame(2);
+    const third = pw.frame(3);
+    // only one request in flight
+    expect(w.requests().map((m) => m.frame)).toEqual([1]);
+    const secondResult = second.then(
+      () => "resolved",
+      (e: unknown) => (isSuperseded(e) ? "superseded" : "other"),
+    );
+    w.bitmap(1);
+    expect((await first).bitmap).toEqual({ frame: 1 });
+    expect(await secondResult).toBe("superseded");
+    // frame 2 was never drawn; frame 3 is sent next
+    expect(w.requests().map((m) => m.frame)).toEqual([1, 3]);
+    w.bitmap(3);
+    expect((await third).bitmap).toEqual({ frame: 3 });
+  });
+
+  it("timeout → worker restarted, clip skipped, request re-sent", async () => {
+    const pw = new PreviewWorker({ frameTimeoutMs: 500 });
+    const w1 = await loadedWorker(pw);
+    const f = pw.frame(10);
+    w1.reply({ type: "drawing", clipId: "fast", component: "Text", frame: 10 });
+    vi.advanceTimersByTime(400);
+    w1.reply({ type: "drawing", clipId: "slow", component: "Spin", frame: 10 });
+    vi.advanceTimersByTime(499);
+    expect(w1.terminated).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(w1.terminated).toBe(true);
+    expect(FakeWorker.all).toHaveLength(2);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    // reloads the same project, then re-sends the request with the clip skipped
+    expect(w2.sent[0]).toEqual({ type: "load", ...payload() });
+    w2.loaded();
+    await flush();
+    expect(w2.requests()).toEqual([
+      { type: "bitmap", frame: 10, skip: ["slow"], frameTimeoutMs: 500 },
+    ]);
+    w2.reply({ type: "drawing", clipId: "fast", component: "Text", frame: 10 });
+    w2.reply({ type: "drew", frame: 10 });
+    w2.bitmap(10, [
+      {
+        clipId: "slow",
+        component: "Spin",
+        frame: 10,
+        kind: "timed-out",
+        message: disabledMessage(500),
+      },
+    ]);
+    const r = await f;
+    expect(r.bitmap).toEqual({ frame: 10 });
+    // this request reports the stop itself, not "disabled"
+    expect(r.clipErrors).toEqual([
+      {
+        clipId: "slow",
+        component: "Spin",
+        frame: 10,
+        kind: "timed-out",
+        message: watchdogMessage(500),
+      },
+    ]);
+    // later requests keep skipping the clip
+    pw.frame(11);
+    expect(w2.requests()[1]).toEqual({
+      type: "bitmap",
+      frame: 11,
+      skip: ["slow"],
+      frameTimeoutMs: 500,
+    });
+  });
+
+  it("a finished draw disarms the watchdog", async () => {
+    const pw = new PreviewWorker({ frameTimeoutMs: 500 });
+    const w = await loadedWorker(pw);
+    const f = pw.frame(1);
+    w.reply({ type: "drawing", clipId: "a", component: "Text", frame: 1 });
+    w.reply({ type: "drew", frame: 1 });
+    vi.advanceTimersByTime(5000);
+    expect(w.terminated).toBe(false);
+    w.bitmap(1);
+    await f;
+    expect(FakeWorker.all).toHaveLength(1);
+  });
+
+  it("skips cleared when component code changes", async () => {
+    const pw = new PreviewWorker({ frameTimeoutMs: 500 });
+    const w1 = await loadedWorker(pw, payload("code-1"));
+    void pw.frame(1);
+    w1.reply({ type: "drawing", clipId: "slow", component: "Spin", frame: 1 });
+    vi.advanceTimersByTime(500);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    w2.loaded();
+    await flush();
+    w2.bitmap(1);
+    await flush();
+
+    // same code again (e.g. only project.json changed): the skip stays
+    const same = pw.load(payload("code-1"));
+    w2.loaded();
+    await same;
+    void pw.frame(2);
+    expect(w2.requests().at(-1)?.skip).toEqual(["slow"]);
+    w2.bitmap(2);
+    await flush();
+
+    // new component code: the clip runs again
+    const changed = pw.load(payload("code-2"));
+    w2.loaded();
+    await changed;
+    void pw.frame(3);
+    expect(w2.requests().at(-1)?.skip).toEqual([]);
+  });
+
+  it("a fatal answer rejects the request and the next one still runs", async () => {
+    const pw = new PreviewWorker({});
+    const w = await loadedWorker(pw);
+    const f = pw.frame(1);
+    const g = pw.frame(2);
+    w.reply({ type: "fatal", message: "The project has errors", blocked: true });
+    await expect(f).rejects.toThrow("The project has errors");
+    expect(w.requests().map((m) => m.frame)).toEqual([1, 2]);
+    w.bitmap(2);
+    expect((await g).bitmap).toEqual({ frame: 2 });
+  });
+
+  it("a load that's never answered times out, and a newer load recovers", async () => {
+    const pw = new PreviewWorker({ stallTimeoutMs: 1000 });
+    // component code with a loop at module top level: the worker never answers
+    const stuck = failure(pw.load(payload("frozen")));
+    const w1 = FakeWorker.all[0] as FakeWorker;
+    const f = failure(pw.frame(1));
+    vi.advanceTimersByTime(999);
+    expect(w1.terminated).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(w1.terminated).toBe(true);
+    expect((await stuck).message).toBe(stallMessage(1000, "loading the project"));
+    expect((await f).message).toBe(stallMessage(1000, "loading the project"));
+    // the user fixes the code
+    const fixed = pw.load(payload("fixed"));
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent[0]).toEqual({ type: "load", ...payload("fixed") });
+    w2.loaded();
+    await fixed;
+    const g = pw.frame(2);
+    w2.bitmap(2);
+    expect((await g).bitmap).toEqual({ frame: 2 });
+  });
+
+  it("a frame answered with no progress times out", async () => {
+    const pw = new PreviewWorker({ stallTimeoutMs: 1000 });
+    const w = await loadedWorker(pw);
+    const f = failure(pw.frame(1));
+    w.reply({ type: "drawing", clipId: "a", component: "Text", frame: 1 });
+    w.reply({ type: "drew", frame: 1 });
+    vi.advanceTimersByTime(1000);
+    expect(w.terminated).toBe(true);
+    expect((await f).message).toBe(stallMessage(1000, "drawing the frame"));
+  });
+
+  it("a load with new code replaces a worker that still has unanswered work", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw, payload("code-1"));
+    const f = pw.frame(4);
+    // w1 never answers; new code arrives before any timer fires
+    const changed = pw.load(payload("code-2"));
+    expect(w1.terminated).toBe(true);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent).toEqual([
+      { type: "load", ...payload("code-2") },
+      { type: "bitmap", frame: 4, skip: [], frameTimeoutMs: 3000 },
+    ]);
+    w2.loaded();
+    await changed;
+    w2.bitmap(4);
+    expect((await f).bitmap).toEqual({ frame: 4 });
+  });
+
+  it("a load with the same code reuses the busy worker", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw, payload("code-1"));
+    void pw.frame(4);
+    void pw.load(payload("code-1"));
+    expect(w1.terminated).toBe(false);
+    expect(FakeWorker.all).toHaveLength(1);
+  });
+
+  it("a frame after the worker failed reloads the project first", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw);
+    const f = failure(pw.frame(1));
+    w1.onerror?.({ message: "boom", preventDefault() {} } as ErrorEvent);
+    expect((await f).message).toContain("boom");
+    const g = pw.frame(2);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent).toEqual([
+      { type: "load", ...payload() },
+      { type: "bitmap", frame: 2, skip: [], frameTimeoutMs: 3000 },
+    ]);
+    w2.loaded();
+    w2.bitmap(2);
+    expect((await g).bitmap).toEqual({ frame: 2 });
+  });
+
+  it("dispose terminates the worker and rejects what is waiting", async () => {
+    const pw = new PreviewWorker({});
+    const w = await loadedWorker(pw);
+    const f = pw.frame(1);
+    pw.dispose();
+    expect(w.terminated).toBe(true);
+    await expect(f).rejects.toThrow();
+  });
+  describe("diagnostics", () => {
+    it("by default sends worker events on the worker channel (main labels them proc worker)", async () => {
+      const send = vi.fn();
+      const sendWorker = vi.fn();
+      vi.stubGlobal("window", { kinetic: { diagnostics: { send, sendWorker } } });
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw);
+      const forged: DiagMessage = {
+        type: "crash",
+        payload: { kind: "exception", proc: "ui", message: "forged" },
+      };
+      w.reply({ type: "diag", msg: forged });
+      expect(sendWorker).toHaveBeenCalledWith(forged);
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("sends the worker's crash events to diagnostics, as proc worker", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ onDiag: (m) => sent.push(m) });
+      const w = await loadedWorker(pw);
+      const crash: DiagMessage = {
+        type: "crash",
+        payload: { kind: "worker-error", proc: "worker", message: "boom" },
+      };
+      w.reply({ type: "diag", msg: crash });
+      expect(sent).toEqual([crash]);
+    });
+
+    it("sends a watchdog restart as a worker warning (ids and numbers only)", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ frameTimeoutMs: 500, onDiag: (m) => sent.push(m) });
+      const w = await loadedWorker(pw);
+      void pw.frame(10);
+      w.reply({ type: "drawing", clipId: "slow", component: "Spin", frame: 10 });
+      vi.advanceTimersByTime(500);
+      expect(sent).toHaveLength(1);
+      expect(sent[0]).toMatchObject({
+        type: "log",
+        payload: {
+          level: "warn",
+          proc: "worker",
+          data: { clipId: "slow", component: "Spin", frame: 10, timeoutMs: 500 },
+        },
+      });
+    });
+
+    it("sends a stalled worker as a worker warning", async () => {
+      const sent: DiagMessage[] = [];
+      const pw = new PreviewWorker({ stallTimeoutMs: 1000, onDiag: (m) => sent.push(m) });
+      const done = pw.load(payload());
+      const failed = failure(done);
+      vi.advanceTimersByTime(1000);
+      await failed;
+      expect(sent).toMatchObject([{ type: "log", payload: { level: "warn", proc: "worker" } }]);
+    });
+  });
+});
