@@ -25,11 +25,60 @@ Machine: Steam Deck, SteamOS, Wayland session (`DISPLAY=:0` set). Electron 45.5.
     loaded font hashes=33592837,33592837,33592837 fullFrameByteIdentical=true
     mp4 size=57930 (video-only) readback {duration:2, videoCodec:avc, 1080x1920}
 
-`out.mp4` is video-only (no AAC available), kept only as evidence.
+`out.mp4` is video-only (round 1: no AAC available), kept only as evidence. Round 2 produced `out-aac.mp4` (h264 + AAC), the file to watch/listen to. Both are gitignored.
+
+### Round 2 raw evidence (verbatim, sandbox on)
+
+Spike log:
+
+    [main +589ms] renderer: canEncodeAudio(aac) native, before registration=false
+    [main +591ms] renderer: canEncodeAudio(aac) after registerAacEncoder()=true
+    [main +592ms] renderer: canEncodeVideo(avc,1080x1920)=true canEncodeAudio(aac)=true
+    [main +1639ms] renderer: {"readback":{"duration":2.005333333333333,"videoCodec":"avc","w":1080,"h":1920,"audioCodec":"aac","sr":48000,"ch":2}}
+    [main +1642ms] DONE {"ok":true,"hw":"no-preference","avc":true,"aac":true,"fontIdentical":true,"note":""}
+
+`ffprobe -show_entries stream=codec_name,profile,width,height,nb_frames,sample_rate,channels,duration -show_entries format=duration,size out-aac.mp4`:
+
+    [STREAM]
+    codec_name=h264
+    profile=High
+    width=1080
+    height=1920
+    duration=2.000000
+    nb_frames=60
+    [/STREAM]
+    [STREAM]
+    codec_name=aac
+    profile=LC
+    sample_rate=48000
+    channels=2
+    duration=2.005333
+    nb_frames=95
+    [/STREAM]
+    [FORMAT]
+    duration=2.005333
+    size=98177
+    [/FORMAT]
+
+`ffmpeg -v error -i out-aac.mp4 -f null -` printed nothing (clean decode).
+
+### Version pinning
+
+Pin `mediabunny` and `@mediabunny/aac-encoder` to the same exact version (both 1.66.5 here, no caret/tilde); the extension plugs into mediabunny's custom coder API and peer-depends on it. The spike's own package.json uses a range for convenience only.
+
+## Licenses
+
+To confirm before public distribution: none of this is legal advice; the points below quote the packages' own statements.
+
+- **`@mediabunny/aac-encoder` 1.66.5:** `"license": "MPL-2.0"` (package.json; the package LICENSE is the Mozilla Public License 2.0). Distributing it needs MPL-2.0 notice and license text, and source availability for any modified MPL files.
+- **Embedded FFmpeg (libavcodec AAC encoder, as WASM):** the README ("Provenance") states: "FFmpeg is licensed under the LGPL v2.1 or later; this build enables no GPL, version 3 or nonfree components. Its license files are in `licenses/ffmpeg` (COPYING.LGPLv2.1, LICENSE.md). To use a modified FFmpeg, rebuild using the steps above." Pinned source: FFmpeg commit `60a2818f76dcd1fee3155b1791304af104a0fc1b` (`n9.1-dev-2902-g60a2818f76d`), "unmodified", built with Emscripten 4.0.21 and the package's `src/bridge.c`; WASM SHA-256 `023cd419e4cf6d95ca3342f0d5b5e0ee3678bef3c393bc1bf7a8fa94f2a33b0f`. Shipping it means including the LGPL v2.1 text and FFmpeg notices (the `licenses/ffmpeg` folder from the package), and keeping the user able to replace the LGPL library (the package describes this as rebuilding from the stated commit; the app should keep the encoder as a separable, replaceable file rather than fusing it into one opaque bundle) plus a pointer to the corresponding FFmpeg source (the commit above). How the LGPL relinking/replacement requirement applies to a WASM blob inside an Electron app is **to confirm before public distribution**.
+- **Mediabunny 1.66.5:** `"license": "MPL-2.0"`, same notice requirements.
+- **Inter Bold font:** SIL Open Font License 1.1 (`spikes/export-webcodecs/Inter-LICENSE.txt` from the rsms/inter 4.1 release). Include the license text when redistributing the font; it must not be sold on its own.
+- **Bundled FFmpeg fallback option:** if the owner instead bundles an FFmpeg binary, the same LGPL obligations apply to it (and much more if the build includes GPL parts such as libx264 or nonfree codecs); the license of the specific build must be checked. Not evaluated here.
 
 ## Implication
 
-The encoder interface in the plan cannot rely on WebCodecs AAC in Electron here. Options for the owner: bundled FFmpeg for audio (or whole encode) behind the encoder interface, or a non-Chromium AAC encoder (WASM). Not attempted in this spike.
+The encoder interface in the plan cannot rely on WebCodecs AAC in Electron here. Options for the owner: bundled FFmpeg for audio (or whole encode) behind the encoder interface, or a non-Chromium AAC encoder (WASM). Resolved in round 2 by the WASM extension; the bundled FFmpeg option carries LGPL caveats (see Licenses).
 
 ## Round 2 (2026-11-30): AAC extension and hardware encode
 
