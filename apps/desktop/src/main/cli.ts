@@ -246,19 +246,53 @@ class Cli {
     const settings = structure(loaded)?.settings;
     const tty = !o.json && process.stdout.isTTY === true;
     const started = Date.now();
+    // Ctrl+C or a kill stops the export: exportMp4 then removes <out>.partial.
+    const ac = new AbortController();
+    let stoppedBy: NodeJS.Signals | undefined;
+    const stop = (sig: NodeJS.Signals) => {
+      stoppedBy ??= sig;
+      ac.abort();
+    };
+    const onInt = () => stop("SIGINT");
+    const onTerm = () => stop("SIGTERM");
+    process.on("SIGINT", onInt);
+    process.on("SIGTERM", onTerm);
     let r: { problems: Problem[]; clipErrors: ClipError[] };
     try {
-      r = await (await this.renderHost()).exportMp4(loaded, outFile, (done, total) => {
-        if (o.json) void out(JSON.stringify({ type: "progress", done, total }));
-        else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
-      });
+      r = await (await this.renderHost()).exportMp4(
+        loaded,
+        outFile,
+        (done, total) => {
+          if (o.json) void out(JSON.stringify({ type: "progress", done, total }));
+          else if (tty) process.stdout.write(`\rRendering ${done}/${total}`);
+        },
+        ac.signal,
+      );
     } catch (e) {
       if (tty) await out("");
+      if (stoppedBy && e instanceof Error && e.name === "AbortError") {
+        const message = `export stopped by ${stoppedBy}; no file was written`;
+        if (o.json) {
+          await out(
+            JSON.stringify({
+              type: "error",
+              ok: false,
+              problems: [],
+              clipErrors: [],
+              error: message,
+            }),
+          );
+        } else await err(message);
+        return stoppedBy === "SIGINT" ? EXIT.interrupted : EXIT.terminated;
+      }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
       if (e instanceof Error && e.message.startsWith("cannot write")) {
         throw new CommandError(e.message);
       }
       throw e;
+    } finally {
+      process.off("SIGINT", onInt);
+      process.off("SIGTERM", onTerm);
     }
     if (tty) await out("");
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;

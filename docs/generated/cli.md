@@ -86,7 +86,7 @@ Export the whole project as an MP4 (H.264).
 
 Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video's length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.
 
-The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1.
+The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT) or SIGTERM stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.
 
 | Argument | Required | Meaning |
 |---|---|---|
@@ -100,6 +100,8 @@ The file is written as `<out>.partial` and renamed when complete. As with render
 | 1 | the project has errors, a clip failed, or the file cannot be written |
 | 2 | usage error |
 | 70 | unexpected crash (a crash report was written) |
+| 130 | stopped by Ctrl+C (SIGINT); no file was written |
+| 143 | stopped by SIGTERM; no file was written |
 
 ## diagnostics
 

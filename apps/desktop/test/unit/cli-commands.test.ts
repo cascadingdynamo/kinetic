@@ -118,6 +118,13 @@ describe("the command table", () => {
       expect(md).toContain(`## ${c.name}\n`);
       expect(md).toContain(c.usage);
     }
-    expect(EXIT).toEqual({ ok: 0, problems: 1, usage: 2, crash: 70 });
+    expect(EXIT).toEqual({
+      ok: 0,
+      problems: 1,
+      usage: 2,
+      crash: 70,
+      interrupted: 130,
+      terminated: 143,
+    });
   });
 });

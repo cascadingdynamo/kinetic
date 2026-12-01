@@ -399,6 +399,41 @@ describe("crash capture in the CLI", () => {
   );
 });
 
+describe("export interrupted", () => {
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    it(`removes <out>.partial on ${signal} and writes no file`, async () => {
+      buildOnce();
+      const out = join(tmpRoot, `cancel-${signal}.mp4`);
+      const electron = createRequire(import.meta.url)("electron") as unknown as string;
+      const child = spawn(
+        electron,
+        [join(desktopDir, "dist", "main.cjs"), "export", example, "--out", out, "--json"],
+        {
+          cwd: tmpRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString();
+      });
+      const exited = new Promise<number | null>((r) => child.on("close", r));
+      await new Promise<void>((resolve) => {
+        child.stdout.on("data", (d: Buffer) => {
+          if (d.toString().includes('"progress"')) resolve();
+        });
+      });
+      expect(existsSync(`${out}.partial`)).toBe(true);
+      child.kill(signal);
+      const code = await exited;
+      expect(code, stderr).toBe(signal === "SIGINT" ? 130 : 143);
+      expect(existsSync(`${out}.partial`)).toBe(false);
+      expect(existsSync(out)).toBe(false);
+    }, 60_000);
+  }
+});
+
 describe("usage and diagnostics", () => {
   it("prints the usage text and exits 2 for an unknown command", async () => {
     const r = await cli("frobnicate");

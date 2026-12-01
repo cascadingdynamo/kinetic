@@ -6,7 +6,15 @@
  */
 import type { Problem } from "@kinetic/project";
 
-export const EXIT = { ok: 0, problems: 1, usage: 2, crash: 70 } as const;
+export const EXIT = {
+  ok: 0,
+  problems: 1,
+  usage: 2,
+  crash: 70,
+  /** Stopped by SIGINT (Ctrl+C) / SIGTERM: 128 + the signal number, as shells report it. */
+  interrupted: 130,
+  terminated: 143,
+} as const;
 
 export interface CliOption {
   name: string;
@@ -99,7 +107,7 @@ export const CLI_COMMANDS: CliCommand[] = [
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
-      "The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1.",
+      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT) or SIGTERM stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
     ],
     positionals: [DIR],
     options: [
@@ -111,6 +119,8 @@ export const CLI_COMMANDS: CliCommand[] = [
       [EXIT.problems, "the project has errors, a clip failed, or the file cannot be written"],
       [EXIT.usage, "usage error"],
       [EXIT.crash, "unexpected crash (a crash report was written)"],
+      [EXIT.interrupted, "stopped by Ctrl+C (SIGINT); no file was written"],
+      [EXIT.terminated, "stopped by SIGTERM; no file was written"],
     ],
   },
   {
