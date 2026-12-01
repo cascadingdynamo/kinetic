@@ -1,9 +1,10 @@
 # Handoff: after the milestone 2 build (2026-12-01)
 
 ## Where things stand
-- Milestone 2 (app shell) is **built on branch `m2-app-shell`**. A PR into `main` (merge commit) is pending **owner check-in 3**. Nothing is merged and no release is tagged. When released: archive the plan to `docs/archive/<version>/` per CLAUDE.md.
+- Milestone 2 (app shell) is **built on branch `m2-app-shell`**. PR #5 into `main` (merge commit) is pending **owner check-in 3**; the owner leans towards merging after a short try. Merging makes release v0.2.0. Nothing is merged and no release is tagged. When released: archive the plan to `docs/archive/<version>/` per CLAUDE.md.
 - Spec: `docs/superpowers/specs/2026-11-30-m2-app-shell-design.md`. Plan: `docs/superpowers/plans/2026-11-30-m2-app-shell.md`. How it works: `docs/guide/app-shell.md`. Decisions: 0004, 0005, 0006.
 - To try it: `npm run desktop:dev`, or the "Kinetic (dev)" menu entry (runs the last build; rebuild first).
+- Branch `video-formats` (on top of `m2-app-shell`, pushed, reviewed, not merged): named video formats in `packages/project/src/formats.ts` (`VIDEO_FORMATS`, `findFormat`, `aspectLabel`, `describeSize`), an odd-size export warning, the size in the status bar, phone safe areas only for 9:16 (reset in the store). Choosing a size in the app is left to the M3 Inspector (needs operations). After M2 merges, rebase it onto `main` and open its own PR.
 - Full `npm run check` takes about 95 s (three consecutive green runs after the flaky-test fix).
 
 ## Check-in 2 agenda (owner, still open)
@@ -47,7 +48,7 @@
 - #4 series: one series per project, shared identity, strong asset browser.
 
 ## Extensions investigation
-Grounding notes exist (13 base / 11 extension / 3 unsure) in the controller's scratchpad `report/extensions-grounding.md`; commit them on branch `ext-investigation`, which is **not started yet** (create it from `m2-app-shell` head, never merge into M2). Focus: the base app uses the same registries extensions would, a small versioned public API, contract tests, and building one or two core features "as if extensions" before any plugin format. Upload and scheduling are base features.
+Done on branch `ext-investigation` (never merge into M2): write-up `docs/superpowers/spikes/2026-12-01-extensions-investigation.md`. A "Project info" panel and command work behind a small API facade. Next steps: freeze a versioned `kineticApi` with contract tests, build Problems and the M3 Inspector through it, then a plugin format. Six open questions for the owner are in the write-up. Upload and scheduling are base features.
 
 ## Repo-config incident
 In a worktree, the pre-commit hook leaked `GIT_DIR` into the docs test helpers, which damaged the shared `.git/config` (`core.bare=true`, junk user, junk commits pushed). The owner restored it. Fix (68c00ed): hooks and test helpers strip `GIT_*` from the environment, with a regression test. Never run git commands from hooks or scripts without stripping `GIT_*`. Before committing check `git config user.name` is `cascade` and `core.bare` is `false`.
