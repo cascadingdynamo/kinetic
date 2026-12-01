@@ -47,7 +47,7 @@ describe.each([
   it("animation frames run in tests", async () => {
     const a = await start();
     const n = await a.ui(
-      "new Promise(r=>{let n=0;const t=performance.now();const f=()=>{n++;if(performance.now()-t<500)requestAnimationFrame(f);else r(n)};requestAnimationFrame(f)})",
+      "new Promise(r=>{let n=0;const t=performance.now();const f=()=>{n++;if(n<=10&&performance.now()-t<5000)requestAnimationFrame(f);else r(n)};requestAnimationFrame(f)})",
     );
     expect(n).toBeGreaterThan(10);
   });
