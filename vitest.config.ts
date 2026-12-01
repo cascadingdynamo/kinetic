@@ -1,0 +1,23 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    passWithNoTests: true,
+    projects: [
+      {
+        test: {
+          name: "unit",
+          include: ["packages/*/test/**/*.test.ts", "apps/desktop/test/unit/**/*.test.ts"],
+          passWithNoTests: true,
+        },
+      },
+      {
+        test: {
+          name: "integration",
+          include: ["apps/desktop/test/integration/**/*.test.ts"],
+          passWithNoTests: true,
+        },
+      },
+    ],
+  },
+});

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Fast gate: typecheck + lint + architecture + unit tests. Full gate: npm run check
+[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
+exec npm run check:fast

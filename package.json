@@ -1,0 +1,30 @@
+{
+  "name": "video-app",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=26"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.9",
+    "@swc/core": "^1.16.22",
+    "@types/node": "^26.6.11",
+    "dependency-cruiser": "^18.9.0",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -b",
+    "lint": "biome check .",
+    "arch": "depcruise packages apps --config .dependency-cruiser.cjs",
+    "test": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "check:fast": "npm run typecheck && npm run lint && npm run arch && npm test",
+    "check": "npm run check:fast && npm run test:integration"
+  }
+}
