@@ -243,25 +243,29 @@ button { font: inherit; color: inherit; }
 .safe-page { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); justify-items: center; }
 @media (min-width: 760px) { .safe-page { grid-template-columns: auto minmax(0, 360px); justify-content: center; justify-items: stretch; align-items: start; } }
 .framebox {
-  position: relative; width: min(100%, 340px, calc((100svh - 140px) * 9 / 16)); min-width: 220px; aspect-ratio: 9 / 16;
+  position: relative; width: min(100%, calc(min(78svh, 900px) * 9 / 16)); min-width: 220px; aspect-ratio: 9 / 16;
   border-radius: 14px; overflow: hidden; container-type: inline-size; box-shadow: 0 0 0 1px var(--line); touch-action: pan-y;
 }
 .framebox svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .veil { fill: var(--text); opacity: .15; }
+/* a region that shows only on some videos: the same shape, hatched instead of solid */
+.veil-some { fill: url(#some-hatch); opacity: .3; }
 .ghosts { fill: var(--text); opacity: .22; }
 .crop line { stroke: var(--text); stroke-opacity: .55; stroke-dasharray: 7 7; }
 .crop path { stroke: var(--text); stroke-opacity: .55; fill: none; }
-.clear { fill: none; stroke: var(--text); stroke-opacity: .3; stroke-linejoin: round; }
+.clear { fill: none; stroke: var(--text); stroke-opacity: .42; stroke-linejoin: round; }
+.clear-in { fill: none; stroke: var(--text); stroke-opacity: .2; stroke-linejoin: round; }
 .caption {
   position: absolute; left: 17%; top: 58%; width: 58%; padding: 2.2cqw 3cqw; border-radius: 2cqw; touch-action: none; cursor: grab;
   font-weight: 800; font-size: 6.4cqw; line-height: 1.12; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.55);
   outline: 1.5px dashed rgba(255,255,255,.55); outline-offset: 0; transition: background-color .15s, outline-color .15s;
 }
 .caption.warn { background: color-mix(in oklab, var(--warn) 26%, transparent); outline: 2px solid var(--warn); }
+.caption.caution { outline: 1.5px dashed color-mix(in oklab, var(--warn) 80%, transparent); }
 .side { display: grid; gap: 14px; width: 100%; max-width: 420px; min-width: 0; }
 .side .seg { justify-self: start; }
 @media (min-width: 760px) {
-  .framebox { width: clamp(240px, calc((100svh - 170px) * 9 / 16), 380px); position: sticky; top: 16px; }
+  .framebox { width: min(calc(min(78svh, 900px) * 9 / 16), 55vw); position: sticky; top: 16px; }
 }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 #sz-reset { min-width: 9em; }
@@ -374,6 +378,7 @@ td small { color: var(--faint); display: block; font-size: 12.5px; }
       <div class="framebox" id="framebox">
         <svg viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true" focusable="false">
           <defs>
+            <pattern id="some-hatch" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="28" fill="#e8e9ec"/></pattern>
             <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0" stop-color="#241a46"/><stop offset=".45" stop-color="#7a3a6e"/>
               <stop offset=".7" stop-color="#d0646a"/><stop offset="1" stop-color="#f0a35e"/>
@@ -404,6 +409,7 @@ td small { color: var(--faint); display: block; font-size: 12.5px; }
         <div class="controls">
           <label class="pick"><span>Phone</span><select id="sz-dev"></select></label>
           <button type="button" class="toggle" id="crop" aria-pressed="true"><i></i>Crop marks</button>
+          <button type="button" class="toggle" id="optional" aria-pressed="true"><i></i>Show optional areas</button>
         </div>
         <div id="numswrap">
         <table aria-label="Covered areas, in video pixels of 1080 by 1920">
@@ -451,6 +457,11 @@ td small { color: var(--faint); display: block; font-size: 12.5px; }
 //        'width'   fill the screen width
 //        'cover'   fill the whole screen, crop whatever overflows
 //        'contain' show the whole video, bars where it doesn't reach
+//   videoArea: the part of the screen the video is fitted into (optional; default the full screen).
+//     { top, right, bottom, left } in points from each side's SAFE line, 0 = the screen edge itself
+//     (same convention as a region's `near`). Shorts: { top: 0, right: 0, bottom: 51, left: 0 } means the
+//     video runs from the top of the screen down to the top of the 51 pt nav bar above the home bar.
+//     Regions entirely outside the video area (like that nav bar) don't cover the video at all.
 const VIDEO = { w: 1080, h: 1920 };
 
 const DEVICES = [
@@ -460,8 +471,8 @@ const DEVICES = [
   { id: 'iphone-15', name: 'iPhone 15', w: 393, h: 852, insets: { top: 59, right: 0, bottom: 34, left: 0 },
     src: 'published', note: '19.5:9. Size from Apple HIG layout table; insets are the standard iOS values.',
     url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
-  { id: 'iphone-16-pro-max', name: 'iPhone 16 Pro Max', w: 440, h: 956, insets: { top: 62, right: 0, bottom: 34, left: 0 },
-    src: 'published', note: '19.5:9. 1320×2868 px at 3x. The owner’s Reels screenshot is from this size.',
+  { id: 'iphone-17-pro-max', name: 'iPhone 17 Pro Max', w: 440, h: 956, insets: { top: 62, right: 0, bottom: 34, left: 0 },
+    src: 'published', note: '19.5:9. 1320×2868 px at 3x (same size as the 16 Pro Max). The owner’s Reels and Shorts screenshots are from this phone.',
     url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
   { id: 'pixel-8', name: 'Pixel 8', w: 412, h: 915, insets: { top: 36, right: 0, bottom: 24, left: 0 },
     src: 'estimate', note: '20:9. 1080×2400 px at 2.625x. Status bar and gesture-bar heights are estimates.' },
@@ -474,6 +485,7 @@ const ALL_PHONES = DEVICES.map((d) => d.id);
 const PLATFORMS = {
   tiktok: {
     name: 'TikTok', fit: 'height', screens: ALL_PHONES, basis: 'estimate',
+    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // estimate: assumed to run under the tab bar, as on Reels
     summary: 'Estimate. Built from TikTok’s ads safe zone and creator templates, trimmed for normal posts. A TikTok screenshot would pin it down.',
     sources: [
       { src: 'published', url: 'https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads?lang=en', note: 'In-Feed ads safe-zone files (ads, not organic). Values read off the template by Socialync: top 240, bottom 660, left/right 120, button column 180 wide from y 840, on 1080×1920.' },
@@ -494,41 +506,53 @@ const PLATFORMS = {
     ],
   },
   shorts: {
-    name: 'Shorts', fit: 'height', screens: ALL_PHONES, basis: 'estimate',
-    summary: 'Estimate. Built from Google’s safe zone for vertical video ads and creator templates, trimmed for normal Shorts. A Shorts screenshot would pin it down.',
+    name: 'Shorts', fit: 'height', screens: ALL_PHONES, basis: 'measured',
+    videoArea: { top: 0, right: 0, bottom: 51, left: 0 }, // measured: the video stops at the opaque nav bar (91.1% down) in both screenshots
+    summary: 'Measured from two of your Shorts screenshots (iPhone 17 Pro Max). Shorts layouts vary between videos, so each area is the larger of the two; the shop sticker only shows on some videos.',
     sources: [
-      { src: 'published', url: 'https://support.google.com/google-ads/answer/9128498?hl=en', note: 'Google Ads: safe zone for vertical video ads (incl. Shorts). Values are in the image only; as restated by Socialync/Adkit: top 288, bottom 672, left 48, right 192 px on 1080×1920.' },
-      { src: 'published', url: 'https://www.socialync.io/tools/safe-zones/youtube-shorts', note: 'Creator tool restating Google’s figures.' },
-      { src: 'published', url: 'https://www.hopperhq.com/blog/youtube-shorts-dimensions/', note: 'Creator guide: top 180, bottom 390, right 120 px. Other guides give bottom 450–460, right 150–173.' },
+      { src: 'measured', note: 'Owner screenshot shorts-iphone17promax.png: a Featured (promoted) Short. 1186×2576 px = iPhone 17 Pro Max 440×956 pt scaled (2.695 px/pt). Status bar only, no header. Right column from x 1050 px, Like icon top y 1406 to audio square bottom y 2301 (54.6–89.3%); channel row with Subscribe and a “Featured” line from y 2146 (83.3%); nav bar from y 2346 (91.1%), where the video stops (it doesn’t run under the nav); caption text from x 44 (3.7%).' },
+      { src: 'measured', note: 'Owner screenshot shorts2-iphone17promax.png: a regular Short, same phone and scale. Header icons (comments, search, more) at y 205–259 px (8.0–10.1%); Shop product sticker at x 940–1164, y 372–645 px (x 79.3–98.1%, y 14.4–25.0%); channel row from y 2060 (80.0%), then caption, a row of series/related chips, the progress bar and the nav; right column and left margin as in the first screenshot.' },
+      { src: 'published', url: 'https://support.google.com/google-ads/answer/9128498?hl=en', note: 'Google Ads: safe zone for vertical video ads (incl. Shorts): top 288, bottom 672, left 48, right 192 px on 1080×1920 (ads, larger than organic).' },
     ],
     regions: [
-      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 48 },
-        src: 'estimate', note: 'Search and menu icons under the status bar. ~12.5% on an iPhone 15; Google ads says 15%, creator guides ~9%.' },
-      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 64 }, v: { edge: 'bottom', near: 60, far: 440 },
-        src: 'estimate', note: 'Like, dislike, comment, share, remix. Google ads reserves 192 px (18%), creator guides 120–173 px.' },
-      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 48, far: 170 },
-        src: 'estimate', note: 'Channel, Subscribe, title, sound. ~24% with the tab bar on an iPhone 15; ads guidance says 35%, creator guides 20–24%.' },
-      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 48 },
-        src: 'estimate', note: 'YouTube bottom navigation.' },
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 35 },
+        src: 'measured', note: 'Status bar plus the header row (comments, search, more) on regular Shorts: icons end 96 pt down (10.1%), 35 pt below the 62 pt safe inset. Featured Shorts show no header.' },
+      { id: 'shop', label: 'Shop sticker', ghost: 'shop', sometimes: true, h: { edge: 'right', near: 8, far: 92 }, v: { edge: 'top', near: 76, far: 178 },
+        src: 'measured', note: 'Product card with a Shop button, only on some videos: x 79.3–98.1%, y 14.4–25.0% of the screen (138–240 pt down).' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 51 }, v: { edge: 'bottom', near: 68, far: 400 },
+        src: 'measured', note: 'Like, comments, save, share, remix, audio. 51 pt of 440 wide (11.5%); y 54.6–89.3% of 956 pt = 434–102 pt above the screen bottom, minus the 34 pt home bar. Same in both screenshots.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 51, far: 158 },
+        src: 'measured', note: 'Channel and Subscribe, caption, series/related chips and progress bar: y 80.0–91.1% (the regular Short; the Featured one starts lower, at 83.3%).' },
+      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 51 },
+        src: 'measured', note: 'Opaque YouTube nav bar from y 91.1% (85 pt incl. the 34 pt home bar).' },
       { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 16 }, v: null,
-        src: 'published', note: 'Google ads: 48 px of 1080 (4.4%) on a 16:9 screen.' },
+        src: 'measured', note: 'Caption text starts 3.7% from the left (16 pt) in both screenshots.' },
     ],
   },
   reels: {
     name: 'Reels', fit: 'height', screens: ALL_PHONES, basis: 'measured',
-    summary: 'Measured from your Reel screenshot (iPhone 16 Pro Max). Only the split between caption and tab bar is a guess.',
+    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // measured: the video runs under the floating tab bar (reels2)
+    summary: 'Measured from three of your Reels screenshots (iPhone 17 Pro Max). Hatched areas only show sometimes: the header when you scroll back up, and a taller caption and raised button column when a feedback row shows.',
     sources: [
-      { src: 'measured', note: 'Owner screenshot of an organic Reel, 1320×2868 px = iPhone 16 Pro Max, 440×956 pt @3x. Screen fractions: top 5%, right column 12% wide over y 47–87%, bottom 20%, left 4%.' },
+      { src: 'measured', note: 'Owner screenshot of an organic Reel, 1320×2868 px = iPhone 17 Pro Max, 440×956 pt @3x. Screen fractions: top 5%, right column 12% wide over y 47–87%, bottom 20%, left 4%.' },
+      { src: 'measured', note: 'Owner screenshot reels2-iphone17promax.png, 1186×2576 px (2.695 px/pt), measured from the pixels: status bar only; Like icon top y 1211 px (47.0%) to menu icon bottom y 2228 (86.5%), column content from x ~1058 (11%); avatar row from y 2085 (80.9%), See more, progress bar at y 2310–2314 (89.7%), floating rounded tab bar at y 2371–2501 (92.0–97.1%) with gaps at its sides (counted as covered: the bar style varies); text from x 44 (3.7%). All inside the first screenshot’s areas.' },
+      { src: 'measured', note: 'Owner screenshot reels3-header-iphone17promax.png, 1186×2576 px (2.695 px/pt), measured from the pixels: the “Reels | Friends” header with a filter icon at y 206–262 px (8.0–10.2%), which only shows after scrolling back up; a “Not interested / Interested” feedback row at y 2176–2260 (84.5–87.7%) that lifts the avatar row to y 1933 (75.0%) and the button column to Like top y 1083 (42.0%) through menu bottom y 2098 (81.4%); progress bar y 2310–2314; floating tab bar y 2359–2513 (91.6–97.6%); text from x 46.' },
     ],
     regions: [
       { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 0 },
         src: 'measured', note: 'Status bar only, no Reels header. Measured ~48 pt (5%); the model uses the 62 pt safe inset, slightly more.' },
+      { id: 'header', label: 'Reels header', ghost: 'header', sometimes: true, h: null, v: { edge: 'top', near: 14, far: 36 },
+        src: 'measured', note: '“Reels | Friends” and the filter icon, y 8.0–10.2% (76–98 pt down). Only after scrolling back up (reels3).' },
       { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 53 }, v: { edge: 'bottom', near: 90, far: 473 },
         src: 'measured', note: '12% of 440 pt wide; y 47–87% of 956 pt = 124–507 pt above the screen bottom, minus the 34 pt home bar.' },
+      { id: 'buttons-up', label: 'Button column, raised', ghost: null, sometimes: true, h: { edge: 'right', near: 0, far: 53 }, v: { edge: 'bottom', near: 473, far: 521 },
+        src: 'measured', note: 'When a feedback row shows, the column moves up: Like from 42.0% (reels3) instead of 47%. This is the extra part above the usual column.' },
       { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 49, far: 157 },
-        src: 'measured', note: 'Username, Follow, caption, progress. Bottom 20% (191 pt) minus home bar (34) minus tab bar.' },
+        src: 'measured', note: 'Avatar, username and Follow, caption or See more, progress bar. Bottom 20% (191 pt) minus home bar (34) minus tab bar; the second screenshot starts lower (80.9%).' },
+      { id: 'caption-up', label: 'Caption band, taller', ghost: null, sometimes: true, h: null, v: { edge: 'bottom', near: 157, far: 205 },
+        src: 'measured', note: 'A “Not interested / Interested” row (84.5–87.7%) pushes the avatar row up to 75.0% (reels3). This is the extra part above the usual band.' },
       { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 49 },
-        src: 'estimate', note: 'Standard 49 pt iOS tab bar; only the caption/tab split is guessed, the total is measured.' },
+        src: 'measured', note: 'The newer floating tab bar measures 92.0–97.1% (top 43 pt above the home-bar line); the band keeps 49 pt, the classic full-width tab bar, which is larger.' },
       { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 18 }, v: null,
         src: 'measured', note: '4% of 440 pt.' },
     ],
@@ -554,14 +578,24 @@ function axisSpan(spec, len, insStart, insEnd) {
   const d0 = lo === 0 ? 0 : ins + lo, d1 = ins + hi;
   return fromStart ? [d0, d1] : [len - d1, len - d0];
 }
+/** The screen rectangle the video is fitted into, in points (see `videoArea` in the data). */
+function videoAreaRect(platform, device) {
+  const I = device.insets || { top: 0, right: 0, bottom: 0, left: 0 }, a = platform.videoArea || {};
+  const side = (v, ins) => (v ? ins + v : 0);
+  const x0 = side(a.left, I.left), y0 = side(a.top, I.top);
+  return { x: x0, y: y0, w: device.w - x0 - side(a.right, I.right), h: device.h - y0 - side(a.bottom, I.bottom) };
+}
 /**
  * Map a platform's regions on one screen into VIDEO pixel coordinates.
- * Returns { scale, crop: {x, y} (video px cut off each side), bars: {x, y} (screen pt of empty bar
- * each side), rects: [{ id, x0, y0, x1, y1 }] clipped to the video; regions fully off-video are dropped }.
+ * The video is fitted into the platform's video area (default: the whole screen).
+ * Returns { scale, area (screen pt), crop: {x, y} (video px cut off each side), bars: {x, y} (screen pt of
+ * empty bar each side inside the area), rects: [{ id, x0, y0, x1, y1 }] clipped to the video;
+ * regions fully off the video are dropped }.
  */
 function mapRegions(platform, device, video) {
-  const s = fitScale(platform.fit, device, video);
-  const offX = (device.w - video.w * s) / 2, offY = (device.h - video.h * s) / 2;
+  const A = videoAreaRect(platform, device);
+  const s = fitScale(platform.fit, A, video);
+  const offX = A.x + (A.w - video.w * s) / 2, offY = A.y + (A.h - video.h * s) / 2;
   const I = device.insets || { top: 0, right: 0, bottom: 0, left: 0 };
   const clamp = (v, max) => Math.max(0, Math.min(max, v));
   const rects = [];
@@ -571,7 +605,7 @@ function mapRegions(platform, device, video) {
     const y0 = clamp((sy0 - offY) / s, video.h), y1 = clamp((sy1 - offY) / s, video.h);
     if (x1 > x0 && y1 > y0) rects.push({ id: r.id, x0, y0, x1, y1 });
   }
-  return { scale: s, crop: { x: Math.max(0, -offX) / s, y: Math.max(0, -offY) / s }, bars: { x: Math.max(0, offX), y: Math.max(0, offY) }, rects };
+  return { scale: s, area: A, crop: { x: Math.max(0, A.x - offX) / s, y: Math.max(0, A.y - offY) / s }, bars: { x: Math.max(0, offX - A.x), y: Math.max(0, offY - A.y) }, rects };
 }
 /** Worst case over several screens: per region the bounding box of all its rects; largest crop. */
 function worstCase(platform, devices, video) {
@@ -1322,7 +1356,10 @@ $('#toast-x').addEventListener('click', () => { toast.hidden = true; });
 const SVGNS = 'http://www.w3.org/2000/svg', FW = VIDEO.w, FH = VIDEO.h, STORE = 'kinetic.safeZones.v1';
 const DEFAULTS = JSON.parse(JSON.stringify(PLATFORMS));
 const deviceById = (id) => DEVICES.find((d) => d.id === id);
-let plat = 'reels', devSel = 'all', cropOn = true, view = null;
+let plat = 'reels', devSel = 'iphone-17-pro-max', cropOn = true, view = null; // default: the owner's phone
+/* Settings stored next to the platform values (in the app: per project). showOptional: draw regions that
+   only appear on some videos (flagged `sometimes`, e.g. the Shorts shop sticker) and count them in the worst case. */
+const SETTINGS = { showOptional: true };
 const zones = $('#zones'), caption = $('#caption'), framebox = $('#framebox');
 function sv(tag, attrs, parent) {
   const e = document.createElementNS(SVGNS, tag);
@@ -1347,33 +1384,72 @@ const isEdited = (id) => JSON.stringify(numbersOf(PLATFORMS[id])) !== JSON.strin
 function save() {
   const out = {};
   for (const id in PLATFORMS) if (isEdited(id)) out[id] = numbersOf(PLATFORMS[id]);
+  if (!SETTINGS.showOptional) out.settings = { showOptional: false };
   try { if (Object.keys(out).length) localStorage.setItem(STORE, JSON.stringify(out)); else localStorage.removeItem(STORE); } catch (_) { /* storage blocked: edits last this visit */ }
 }
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
   if (saved) for (const id in saved) if (PLATFORMS[id]) applyNumbers(PLATFORMS[id], saved[id]);
+  if (saved && saved.settings && saved.settings.showOptional === false) SETTINGS.showOptional = false;
 } catch (_) { /* no storage: defaults */ }
 
+/** The platform as shown: without its `sometimes` regions when optional areas are off. */
+function shownPlatform(id) {
+  const P = PLATFORMS[id];
+  return SETTINGS.showOptional ? P : { ...P, regions: P.regions.filter((r) => !r.sometimes) };
+}
 function currentView() {
-  const P = PLATFORMS[plat];
+  const P = shownPlatform(plat);
   const devs = P.screens.map(deviceById).filter(Boolean);
   if (devSel === 'all' || !deviceById(devSel)) return { ...worstCase(P, devs, VIDEO), devs };
   const d = deviceById(devSel);
   return { ...mapRegions(P, d, VIDEO), devs: [d] };
 }
 const rectOf = (id) => view.rects.find((r) => r.id === id);
+/** The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
+    a rectangle with a notch for a bottom-right column and one for a top-right sticker. */
+function clearShape(regs, rectFor, cropX) {
+  let y0 = 0, y1 = FH, xl = cropX, xr = FW - cropX, notchX = Infinity, notchY = FH, topX = Infinity, topY = 0;
+  for (const reg of regs) {
+    const r = rectFor(reg.id);
+    if (!r) continue;
+    if (!reg.h && reg.v) { if (reg.v.edge === 'top') y0 = Math.max(y0, r.y1); else y1 = Math.min(y1, r.y0); }
+    else if (!reg.v && reg.h) { if (reg.h.edge === 'left') xl = Math.max(xl, r.x1); else xr = Math.min(xr, r.x0); }
+    else if (reg.h && reg.h.edge === 'right' && reg.v && reg.v.edge === 'top') { topX = Math.min(topX, r.x0); topY = Math.max(topY, r.y1); }
+    else if (reg.h && reg.h.edge === 'right') { notchX = Math.min(notchX, r.x0); notchY = Math.min(notchY, r.y0); }
+  }
+  y0 += 16; y1 -= 16; xl += 16; xr -= 16;
+  const xc = Math.min(notchX - 16, xr), yc = Math.max(y0, Math.min(notchY - 16, y1));
+  const xt = Math.min(topX - 16, xr), yt = Math.min(Math.max(y0, topY + 16), yc);
+  const area = Math.max(0, (xr - xl) * (y1 - y0) - (xr - xc) * (y1 - yc) - (xr - xt) * (yt - y0));
+  return { d: `M${xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}H${xl}Z`, area };
+}
+let tiers = null;
+function computeTiers(P, v) {
+  const rectFor = (id) => v.rects.find((r) => r.id === id);
+  const always = P.regions.filter((g) => !g.sometimes);
+  const devs = P.screens.map(deviceById).filter(Boolean);
+  const widest = Math.max(v.crop.x, worstCase(P, devs, VIDEO).crop.x);
+  const safeCrop = cropOn ? v.crop.x : 0, safestCrop = cropOn ? widest : 0;
+  return {
+    safe: { ...clearShape(always, rectFor, safeCrop), crop: safeCrop, rects: always.map((g) => rectFor(g.id)).filter(Boolean) },
+    safest: { ...clearShape(P.regions, rectFor, safestCrop), crop: safestCrop, rects: P.regions.filter((g) => g.sometimes).map((g) => rectFor(g.id)).filter(Boolean) },
+    widest: widest > v.crop.x + 0.5,
+  };
+}
 function drawZones() {
-  const P = PLATFORMS[plat];
+  const P = shownPlatform(plat);
   view = currentView();
   zones.textContent = '';
   const cx = view.crop.x, s = view.scale;
-  const veil = sv('g', { class: 'veil' }, zones);
+  const veil = sv('g', { class: 'veil' }, zones), veilSome = sv('g', { class: 'veil-some' }, zones);
+  const regOf = (id) => P.regions.find((g) => g.id === id);
   for (const r of view.rects) {
     // push edges that touch the frame past it, so only inner corners are rounded
     // (an edge at or past the crop line counts as touching: the screen edge is there)
     const ex = view.crop.x + 0.5, ey = view.crop.y + 0.5;
     const x0 = r.x0 <= ex ? -60 : r.x0, y0 = r.y0 <= ey ? -60 : r.y0, x1 = r.x1 >= FW - ex ? FW + 60 : r.x1, y1 = r.y1 >= FH - ey ? FH + 60 : r.y1;
-    sv('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 36 }, veil);
+    sv('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 36 }, regOf(r.id) && regOf(r.id).sometimes ? veilSome : veil);
   }
   // faint UI sketches, drawn inside the visible part of the video
   const g = sv('g', { class: 'ghosts' }, zones), pill = (x, y, w, h) => sv('rect', { x, y: y - h / 2, width: Math.max(0, w), height: h, rx: h / 2 }, g);
@@ -1398,23 +1474,21 @@ function drawZones() {
       sv('circle', { cx: vis0 + 34, cy: y, r: 28 }, g);
       pill(vis0 + 76, y, 200, 26); pill(vis0 + 296, y, 100, 26);
       pill(vis0, y + 64, Math.min(600, vis1 - vis0 - 200), 20); pill(vis0, y + 102, Math.min(430, vis1 - vis0 - 300), 20);
+    } else if (reg.ghost === 'shop') {
+      const cw = r.x1 - r.x0, ch = r.y1 - r.y0;
+      sv('rect', { x: r.x0 + 6, y: r.y0 + 6, width: cw - 12, height: ch * 0.74 - 6, rx: 18 }, g);
+      pill(r.x0 + cw * 0.12, r.y1 - ch * 0.11, cw * 0.76, Math.min(56, ch * 0.18));
     } else if (reg.ghost === 'nav') {
       const y = r.y0 + Math.max(bandH / 2, 30), w = vis1 - vis0 + 40;
       for (let i = 0; i < 5; i++) sv('rect', { x: vis0 - 20 + (i + 0.5) * w / 5 - 22, y: y - 18, width: 44, height: 36, rx: 9 }, g);
     }
   }
-  // the clear area left over: text and faces go here
-  let y0 = 0, y1 = FH, xl = cropOn ? cx : 0, xr = FW - (cropOn ? cx : 0), notchX = Infinity, notchY = FH;
-  for (const reg of P.regions) {
-    const r = rectOf(reg.id);
-    if (!r) continue;
-    if (!reg.h && reg.v) { if (reg.v.edge === 'top') y0 = Math.max(y0, r.y1); else y1 = Math.min(y1, r.y0); }
-    else if (!reg.v && reg.h) { if (reg.h.edge === 'left') xl = Math.max(xl, r.x1); else xr = Math.min(xr, r.x0); }
-    else if (reg.h && reg.h.edge === 'right') { notchX = Math.min(notchX, r.x0); notchY = Math.min(notchY, r.y0); }
-  }
-  y0 += 16; y1 -= 16; xl += 16; xr -= 16;
-  const xc = Math.min(notchX - 16, xr), yc = Math.max(y0, Math.min(notchY - 16, y1));
-  sv('path', { class: 'clear', d: `M${xl} ${y0}H${xr}V${yc}H${xc}V${y1}H${xl}Z`, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, zones);
+  // the clear area, in two tiers (no words on the drawing):
+  //   Safe    (solid outline): clear of the areas that always show, at this view's side crop
+  //   Safest  (faint inner outline): also clear of the hatched, sometimes-shown areas and the widest crop of any phone
+  tiers = computeTiers(P, view);
+  sv('path', { class: 'clear', d: tiers.safe.d, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, zones);
+  if (tiers.safest.d !== tiers.safe.d) sv('path', { class: 'clear-in', d: tiers.safest.d, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, zones);
   if (cropOn && cx > 0.5) {
     const c = sv('g', { class: 'crop' }, zones);
     for (const x of [cx, FW - cx]) {
@@ -1429,7 +1503,7 @@ function drawZones() {
 }
 const SRC_WORD = { measured: 'measured', published: 'published', estimate: 'estimate' };
 function fillTable() {
-  const P = PLATFORMS[plat];
+  const P = shownPlatform(plat);
   const pc = (v, of) => (Math.round(v / of * 1000) / 10) + '%';
   const tb = $('#nums');
   tb.textContent = '';
@@ -1440,7 +1514,7 @@ function fillTable() {
   };
   for (const reg of P.regions) {
     const r = rectOf(reg.id);
-    if (!r) { row(reg.label, 'Off the video here', SRC_WORD[reg.src]); continue; }
+    if (!r) { row(reg.label, 'Outside the video', (reg.sometimes ? 'on some videos, ' : '') + 'the video stops before it, ' + SRC_WORD[reg.src]); continue; }
     const px = (v) => Math.round(v) + ' px';
     let main, sub;
     if (!reg.h && reg.v) {          // full-width band
@@ -1456,32 +1530,42 @@ function fillTable() {
     } else {
       main = 'Whole frame'; sub = 'covers everything';
     }
-    row(reg.label, main, sub + ', ' + SRC_WORD[reg.src]);
+    row(reg.label, main, sub + (reg.sometimes ? ', on some videos' : '') + ', ' + SRC_WORD[reg.src]);
   }
   const c = view.crop.x;
   const many = devSel === 'all';
   row('Side crop', c > 0.5 ? Math.round(c) + ' px each side, ' + pc(c, FW) : 'None', many ? 'largest of ' + view.devs.length + ' phones' : (c > 0.5 ? 'taller than 9:16, video zoomed to fill' : 'screen is 16:9, whole video shows'));
+  if (tiers) {
+    const frame = pc(tiers.safe.area, FW * FH), frame2 = pc(tiers.safest.area, FW * FH);
+    row('Safe', frame + ' of the frame', 'inside the solid outline: clear of what always shows' + (many ? ' on any phone' : ' on this phone'));
+    row('Safest', frame2 + ' of the frame', 'inside the faint outline: also clear of the hatched areas' + (tiers.widest ? ' and the widest crop of any phone' : ''));
+  }
 }
-function fillSource() {
+function fillSource(edited = isEdited(plat)) {
   const P = PLATFORMS[plat];
   let t = P.summary;
-  if (isEdited(plat)) t += ' You changed some values here.';
-  const b = isEdited(plat) ? 'edited' : P.basis, tag = document.createElement('span');
+  if (edited) t += ' You changed some values here.';
+  const b = edited ? 'edited' : P.basis, tag = document.createElement('span');
   tag.className = 'basis'; tag.dataset.basis = b; tag.textContent = b[0].toUpperCase() + b.slice(1);
   // "Measured" + "Measured from your…" would stutter: the tag stands in for the summary's first word
   t = t.replace(new RegExp('^' + b + '[.:]?\\s+', 'i'), '');
   $('#sz-src').replaceChildren(tag, t);
   $('#sz-reset').textContent = 'Reset ' + P.name;
-  $('#sz-reset').disabled = !isEdited(plat);
+  $('#sz-reset').disabled = !edited;
 }
 function checkCaption() {
   if (!view) return;
   const f = framebox.getBoundingClientRect(), c = caption.getBoundingClientRect();
   if (!f.width) return;
   const x0 = (c.left - f.left) / f.width * FW, x1 = (c.right - f.left) / f.width * FW, y0 = (c.top - f.top) / f.height * FH, y1 = (c.bottom - f.top) / f.height * FH;
-  const hit = view.rects.some((r) => x1 > r.x0 && x0 < r.x1 && y1 > r.y0 && y0 < r.y1);
-  const side = cropOn ? view.crop.x : 0;
-  caption.classList.toggle('warn', hit || x0 < side || x1 > FW - side);
+  if (!tiers) return;
+  const over = (r) => x1 > r.x0 && x0 < r.x1 && y1 > r.y0 && y0 < r.y1;
+  const out = (c) => x0 < c || x1 > FW - c;
+  // over what always shows (the Safe tier): warning tint; over only hatched areas or the widest crop: a quieter cue
+  const safeHit = tiers.safe.rects.some(over) || out(tiers.safe.crop);
+  const optHit = !safeHit && (tiers.safest.rects.some(over) || out(tiers.safest.crop));
+  caption.classList.toggle('warn', safeHit);
+  caption.classList.toggle('caution', optHit);
 }
 let cap = null;
 caption.addEventListener('pointerdown', (e) => {
@@ -1575,6 +1659,12 @@ function fillDevices() {
 }
 $('#sz-dev').addEventListener('change', (e) => { devSel = e.target.value; drawZones(); });
 document.querySelectorAll('[data-plat]').forEach((b) => b.addEventListener('click', () => setPlat(b.dataset.plat)));
+$('#optional').setAttribute('aria-pressed', String(SETTINGS.showOptional));
+$('#optional').addEventListener('click', (e) => {
+  SETTINGS.showOptional = !SETTINGS.showOptional;
+  e.currentTarget.setAttribute('aria-pressed', String(SETTINGS.showOptional));
+  save(); drawZones();
+});
 $('#crop').addEventListener('click', (e) => { cropOn = !cropOn; e.currentTarget.setAttribute('aria-pressed', String(cropOn)); drawZones(); });
 new ResizeObserver(checkCaption).observe(framebox);
 fillDevices(); buildFields();
@@ -1586,15 +1676,17 @@ function reserveSafe() {
   if (!w || w === reservedW) return;
   reservedW = w;
   box.style.minHeight = ''; src.style.minHeight = '';
-  const keep = { plat, devSel, view };
+  const keep = { plat, devSel, view, opt: SETTINGS.showOptional, tiers };
   let th = 0, sh = 0;
   for (const p in PLATFORMS) {
     plat = p;
-    for (const d of ['all', ...PLATFORMS[p].screens]) { devSel = d; view = currentView(); fillTable(); th = Math.max(th, box.offsetHeight); }
-    fillSource(); if (!isEdited(p)) src.append(' You changed some values here.');
-    sh = Math.max(sh, src.offsetHeight);
+    for (const opt of [true, false]) {
+      SETTINGS.showOptional = opt;
+      for (const d of ['all', ...PLATFORMS[p].screens]) { devSel = d; view = currentView(); tiers = computeTiers(shownPlatform(plat), view); fillTable(); th = Math.max(th, Math.ceil(box.getBoundingClientRect().height)); }
+    }
+    for (const edited of [false, true]) { fillSource(edited); sh = Math.max(sh, Math.ceil(src.getBoundingClientRect().height)); }
   }
-  ({ plat, devSel, view } = keep);
+  ({ plat, devSel, view, tiers } = keep); SETTINGS.showOptional = keep.opt;
   fillTable(); fillSource();
   box.style.minHeight = th + 'px'; src.style.minHeight = sh + 'px';
 }

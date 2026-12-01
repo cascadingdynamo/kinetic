@@ -62,6 +62,12 @@ app.whenReady().then(async () => {
     await js(`(()=>{const s=document.getElementById('sz-dev');s.selectedIndex=0;s.dispatchEvent(new Event('change'));})()`);
   }
   await click('#crop', 150); same('crop marks off: nothing moves', s0, await snap(S)); await click('#crop', 150);
+  await click('[data-plat=shorts]', 250);
+  await click('#optional', 150); same('Shorts, optional areas off: nothing moves', s0, await snap(S));
+  check('optional areas off: the shop sticker row is gone', !(await js(`[...document.querySelectorAll('#nums th')].some(t=>t.textContent==='Shop sticker')`)));
+  await click('#optional', 150); same('optional areas back on: nothing moves', s0, await snap(S));
+  check('optional areas on: the shop sticker row is back', await js(`[...document.querySelectorAll('#nums th')].some(t=>t.textContent==='Shop sticker')`));
+  await click('[data-plat=reels]', 250);
   // an edited value (the source line gains a sentence)
   await js(`(()=>{document.getElementById('sz-adjust').open=true;})()`); await wait(150);
   const S2 = ['.side .seg', '#sz-src', '.controls', '#numswrap', '#sz-adjust > summary', '#sz-fields'];
