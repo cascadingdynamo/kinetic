@@ -24,8 +24,18 @@ export function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
+/** Environment for throwaway-repo git calls: no inherited GIT_* (hooks export GIT_DIR), no user config. */
+export function isolatedGitEnv(home: string = tmpdir()): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  env.GIT_CONFIG_NOSYSTEM = "1";
+  env.GIT_CONFIG_GLOBAL = "/dev/null";
+  env.HOME = home;
+  return env;
+}
+
 export function sh(root: string, ...args: string[]): string {
-  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+  return execFileSync("git", args, { cwd: root, encoding: "utf8", env: isolatedGitEnv(root) });
 }
 
 export function commit(root: string, files: Record<string, string>, message: string): void {
