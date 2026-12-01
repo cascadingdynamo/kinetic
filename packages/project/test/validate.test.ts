@@ -16,6 +16,23 @@ describe("validateProject", () => {
     expect(hasErrors(r.problems)).toBe(false);
   });
 
+  it("warns on an odd width or height, naming the fix", () => {
+    const j = minimal();
+    (j.settings as Json).width = 1081;
+    const r = validateProject(j, registry);
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toMatchObject({
+      code: "odd-size",
+      severity: "warning",
+      path: ["settings", "width"],
+      message: "Export needs an even width and height. Change 1081 to 1080 or 1082.",
+    });
+    expect(r.project).not.toBeNull();
+    const k = minimal();
+    (k.settings as Json).height = 721;
+    expect(validateProject(k, registry).problems[0]?.path).toEqual(["settings", "height"]);
+  });
+
   it("flags overlapping clips on the later clip", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30), clip("b", 20, 30)]);

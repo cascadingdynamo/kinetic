@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
+import { VIDEO_FORMATS } from "@kinetic/project";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import { expand, type Finding, formatFinding, isMain, readText } from "./lib.ts";
 
@@ -46,6 +47,22 @@ generators.push({
 
 // CLI reference: the same command table that drives the CLI's own usage text.
 generators.push({ out: "docs/generated/cli.md", generate: async () => cliMarkdown() });
+
+// Named video formats: the same list the app uses.
+generators.push({
+  out: "docs/generated/video-formats.md",
+  async generate() {
+    return [
+      "# Video formats\n",
+      "| Name | Size | Aspect | Typical use |",
+      "|---|---|---|---|",
+      ...VIDEO_FORMATS.map(
+        (v) => `| ${v.name} | ${v.width} × ${v.height} | ${v.aspect} | ${v.use || "-"} |`,
+      ),
+      "",
+    ].join("\n");
+  },
+});
 
 async function render(g: Generator): Promise<string> {
   return `${HEADER}\n${await g.generate()}`;

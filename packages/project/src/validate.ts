@@ -65,6 +65,19 @@ export function validateProject(
   const assetById = new Map(project.assets.map((a) => [a.id, a]));
   const { durationFrames } = project.settings;
 
+  // H.264 export needs even sizes; the preview still works, so this is only a warning.
+  for (const key of ["width", "height"] as const) {
+    const v = project.settings[key];
+    if (v % 2 !== 0) {
+      add(
+        "warning",
+        "odd-size",
+        `Export needs an even width and height. Change ${v} to ${v - 1} or ${v + 1}.`,
+        ["settings", key],
+      );
+    }
+  }
+
   project.tracks.forEach((t, ti) => {
     checkId(t.id, ["tracks", ti, "id"]);
     t.clips.forEach((c, ci) => {

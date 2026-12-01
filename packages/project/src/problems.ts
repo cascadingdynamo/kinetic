@@ -5,6 +5,7 @@ export type ProblemCode =
   | "duplicate-id"
   | "clip-overlap"
   | "clip-out-of-range"
+  | "odd-size"
   | "keyframes-unordered"
   | "unknown-component"
   | "invalid-prop"
