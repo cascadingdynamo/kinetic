@@ -11,6 +11,7 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 Build the bundles with `npm run build -w @video-app/desktop` (writes `apps/desktop/dist/`).
 
 ## What a render returns
+- `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
 - `exportMp4(project, out, onProgress, signal)` writes `out` and returns problems and clip errors (one entry per clip and error, at the first frame it happened).
 - Problems never stop a render, with three exceptions, where the call fails with `RenderBlockedError` (it carries the problems): the project file is missing or unparsable, it fails schema validation (wrong shape, bad settings), or the component files do not build.

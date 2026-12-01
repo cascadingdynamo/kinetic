@@ -149,6 +149,11 @@ class Run {
           this.problems = m.problems;
           this.reply({ type: "loaded", jobId, problems: m.problems });
         }
+        if (this.job.type === "inspect") {
+          this.reply({ type: "inspected", jobId, components: m.components });
+          this.end();
+          return;
+        }
         this.worker?.postMessage(
           this.job.type === "render"
             ? {

@@ -4,6 +4,7 @@
  */
 import type { ClipError } from "@video-app/engine";
 import type { Problem } from "@video-app/project";
+import type { ComponentInfo } from "./describe-components.js";
 
 export type AssetKind = "image" | "font" | "audio";
 
@@ -52,7 +53,8 @@ export type ToWorker =
 
 // ---- worker -> host page ----
 export type FromWorker =
-  | { type: "loaded"; problems: Problem[] }
+  /** `components`: every registered component's props, as plain data (for inspect jobs). */
+  | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
   | { type: "drawing"; clipId: string; component: string; frame: number }
   /** All clips of the frame are drawn (disarms the per-clip watchdog). */
   | { type: "drew"; frame: number }
@@ -75,6 +77,8 @@ export interface JobLimits {
 export type HostJob =
   | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
   | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
+  /** Load and validate only (no frame drawn); answered with `inspected`. */
+  | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
   | { type: "cancel"; jobId: number };
 
 // ---- host page -> main ----
@@ -85,6 +89,7 @@ export type HostReply =
   /** The watchdog disabled this clip; main remembers it until the component code changes. */
   | { type: "skipped"; jobId: number; clipId: string }
   | { type: "loaded"; jobId: number; problems: Problem[] }
+  | { type: "inspected"; jobId: number; components: Record<string, ComponentInfo> }
   | { type: "frame"; jobId: number; png: Uint8Array; clipErrors: ClipError[] }
   | { type: "progress"; jobId: number; done: number; total: number }
   | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }

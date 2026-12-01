@@ -17,6 +17,7 @@ import {
   withSandbox,
 } from "@video-app/engine";
 import { type Problem, type Project, validateProject } from "@video-app/project";
+import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
 import {
@@ -192,7 +193,18 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     const assets = await loadAssets(m.assets, m.project, problems);
     loaded = { project: v.project, components, assets, canvas, ctx };
   }
-  post({ type: "loaded", problems });
+  let info: Record<string, ComponentInfo> = {};
+  try {
+    info = describeComponents(components);
+  } catch (e) {
+    problems.push({
+      severity: "error",
+      code: "component-build",
+      message: `A component's props could not be described: ${messageOf(e)}`,
+      path: [],
+    });
+  }
+  post({ type: "loaded", problems, components: info });
 }
 
 interface Skip {

@@ -27,6 +27,7 @@ import type { Problem } from "@video-app/project";
 import { app, BrowserWindow, powerMonitor, protocol, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
+import type { ComponentInfo } from "../worker/describe-components.js";
 import type { HostJob, HostReply, JobLimits, LoadAsset, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -83,7 +84,7 @@ export interface RenderHostOptions {
   diagnostics?: Diagnostics;
 }
 
-type Result = Extract<HostReply, { type: "frame" | "done" }>;
+type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
 
 interface Pending {
   /** Task 8 load problems of the project, reported along with the worker's. */
@@ -351,6 +352,7 @@ export class RenderHost {
         return;
       case "frame":
       case "done":
+      case "inspected":
         this.finish(msg.jobId);
         p.resolve(msg);
         return;
@@ -416,6 +418,25 @@ export class RenderHost {
     const limits: JobLimits = { ...this.limits, skip: this.skipsFor(project, codeHash) };
     this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
     return { jobId, result, problems };
+  }
+
+  /**
+   * Loads the project in the worker without drawing: the full validation (props against the
+   * components' schemas, assets) and a plain-data description of every component's props.
+   */
+  async inspect(
+    p: LoadedProject,
+  ): Promise<{ problems: Problem[]; components: Record<string, ComponentInfo> }> {
+    const load = await this.payload(p);
+    const { result, problems } = await this.run(p, load, (jobId, limits) => ({
+      type: "inspect",
+      jobId,
+      load,
+      ...limits,
+    }));
+    const r = await result;
+    if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
+    return { problems: [...p.problems, ...problems], components: r.components };
   }
 
   async renderFrame(
