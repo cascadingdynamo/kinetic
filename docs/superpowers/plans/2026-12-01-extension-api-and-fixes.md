@@ -747,7 +747,7 @@ git commit -m "fix(desktop): rebuild a stale dev launch and report startup failu
 
 - [ ] **Step 3: Update `docs/guide/app-shell.md`**: sections "Extension API", "Problem sources" and "Status items", a line on test hooks under "Tests", and the launcher behaviour under "Launching". Use only paths and scripts that exist, because `docs:check` fails on stale ones.
 
-- [ ] **Step 4: Roadmap (spec §9 and the handoff), a few lines only.** Add a status line to §9: *"Agreed order (2026-12-01): this extension-API + fixes PR; packaging (M5) next, at the latest before M4; then M3; the MCP server right after M3 (moved from M7, as already allowed); then M4."* The handoff repeats it and lists what shipped, the owner's open ADR questions, and the deferred minors this PR closed (command errors, panel error boundary, focus after drop, empty groups, prod test handles, launcher).
+- [ ] **Step 4: Roadmap (spec §9 and the handoff), a few lines only.** Add a status line to §9: *"Agreed order (2026-12-01): this extension-API + fixes PR; then packaging (M5) and the drag-and-dock redesign (Option A, Quiet look) as their own PRs, both before M3; then M3; the MCP server right after M3 (moved from M7, as already allowed); then M4."* The handoff repeats it and lists what shipped, the owner's open ADR questions, and the deferred minors this PR closed (command errors, panel error boundary, focus after drop, empty groups, prod test handles, launcher).
 
 - [ ] **Step 5: Run the checks**
 
