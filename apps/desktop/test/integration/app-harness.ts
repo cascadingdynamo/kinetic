@@ -1,0 +1,92 @@
+/**
+ * Launches the real window app off-screen (see app-driver.ts) and drives it: evaluate JS, send
+ * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
+ * visible windows produce no animation frames, so pointer moves would never arrive.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
+import { startDriver } from "./electron-harness.js";
+
+export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
+
+export interface AppHarness {
+  /** Evaluates JS in the UI window (a promise result is awaited). */
+  ui(js: string): Promise<unknown>;
+  input(ev: AppInput): void;
+  drag(
+    from: [number, number],
+    to: [number, number],
+    opts?: { steps?: number; esc?: boolean; holdMs?: number },
+  ): Promise<void>;
+  capture(): Promise<Buffer>;
+  quit(): Promise<void>;
+  userDataDir: string;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+export async function launchApp(o: {
+  size: [number, number];
+  userDataDir?: string;
+  folder?: string;
+}): Promise<AppHarness> {
+  const ownDir = o.userDataDir === undefined;
+  const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+  const driver = await startDriver({
+    script: "test-app-driver.cjs",
+    env: {
+      KINETIC_USER_DATA: userDataDir,
+      KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
+      ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
+    },
+  });
+
+  const input = (ev: AppInput) => {
+    // Messages to the driver are ordered, so fire-and-forget keeps events in sequence.
+    driver.call({ cmd: "input", ev }).catch(() => {});
+  };
+  const moveTo = async (
+    from: [number, number],
+    to: [number, number],
+    steps: number,
+    modifiers: ("leftbuttondown" | "shift")[] = ["leftbuttondown"],
+  ) => {
+    for (let i = 1; i <= steps; i++) {
+      input({
+        type: "mouseMove",
+        x: Math.round(from[0] + ((to[0] - from[0]) * i) / steps),
+        y: Math.round(from[1] + ((to[1] - from[1]) * i) / steps),
+        modifiers,
+      });
+      await sleep(20);
+    }
+  };
+
+  return {
+    userDataDir,
+    input,
+    async ui(js) {
+      return await driver.call<unknown>({ cmd: "eval", js });
+    },
+    async drag(from, to, opts = {}) {
+      input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+      await moveTo(from, to, opts.steps ?? 10);
+      if (opts.holdMs) await sleep(opts.holdMs);
+      if (opts.esc) {
+        input({ type: "keyDown", keyCode: "Escape" });
+        await sleep(80);
+      }
+      input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+      await sleep(50);
+    },
+    async capture() {
+      return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");
+    },
+    async quit() {
+      await driver.quit();
+      if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
+    },
+  };
+}

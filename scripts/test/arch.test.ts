@@ -36,6 +36,12 @@ describe("architecture guardrails (real rules)", () => {
     mkdirSync(join(nm, "electron"), { recursive: true });
     writeFileSync(join(nm, "electron/package.json"), '{"name":"electron","main":"index.js"}');
     writeFileSync(join(nm, "electron/index.js"), "exports.app = {};");
+    mkdirSync(join(nm, "dockview-core"), { recursive: true });
+    writeFileSync(
+      join(nm, "dockview-core/package.json"),
+      '{"name":"dockview-core","main":"index.js"}',
+    );
+    writeFileSync(join(nm, "dockview-core/index.js"), "module.exports = {};");
     mkdirSync(join(nm, "@kinetic"), { recursive: true });
     symlinkSync(join(tmp, "packages/engine"), join(nm, "@kinetic/engine"), "dir");
     fixture = cruise(tmp);
@@ -53,12 +59,21 @@ describe("architecture guardrails (real rules)", () => {
     ["no-deep-imports", "packages/project/src/bad-deep-relative.ts"],
     ["no-deep-imports", "apps/desktop/src/bad-deep.ts"],
     ["no-unresolvable", "packages/project/src/bad-deep-package.ts"],
+    ["ui-and-shared-are-sandboxed", "apps/desktop/src/ui/bad-node-core.ts"],
+    ["no-electron-in-ui-and-shared", "apps/desktop/src/shared/bad-electron.ts"],
+    ["preload-imports-only-electron-and-shared", "apps/desktop/src/ui/preload.ts"],
+    ["dockview-only-in-layout", "apps/desktop/src/ui/bad-dockview.ts"],
     ["no-circular", "packages/engine/src/circular-a.ts"],
   ];
 
   it.each(expected)("fires %s for %s", (rule, from) => {
     const hit = fixture.summary.violations.find((v) => v.rule.name === rule && v.from === from);
     expect(hit, `${rule} did not fire for ${from}`).toBeDefined();
+  });
+
+  it("allows dockview-core inside src/ui/layout", () => {
+    const hit = fixture.summary.violations.find((v) => v.from.includes("ui/layout/"));
+    expect(hit).toBeUndefined();
   });
 
   it("fires every rule defined in the config", async () => {

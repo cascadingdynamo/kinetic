@@ -20,21 +20,28 @@ export interface Driver {
 let built = false;
 export function buildOnce(): void {
   if (built || process.env.KINETIC_TEST_BUILT) return;
-  execFileSync(process.execPath, ["build.mjs", "--driver", "test/integration/driver.ts"], {
+  const drivers = ["test/integration/driver.ts", "test/integration/app-driver.ts"];
+  execFileSync(process.execPath, ["build.mjs", ...drivers.flatMap((d) => ["--driver", d])], {
     cwd: desktopDir,
     stdio: "inherit",
   });
   built = true;
 }
 
-export async function startDriver(): Promise<Driver> {
+export async function startDriver(
+  o: { script?: string; env?: Record<string, string> } = {},
+): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const diagDir = mkdtempSync(join(tmpdir(), "kinetic-diag-"));
-  const child: ChildProcess = spawn(electron, [join(desktopDir, "dist", "test-driver.cjs")], {
-    stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
-  });
+  const child: ChildProcess = spawn(
+    electron,
+    [join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
+    {
+      stdio: ["ignore", "pipe", "pipe", "ipc"],
+      env: { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+    },
+  );
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
     err += d.toString();

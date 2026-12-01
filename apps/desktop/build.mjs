@@ -1,9 +1,10 @@
 // Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
-// (hidden render host page), render-worker.js (module worker).
-// Usage: node build.mjs [--driver <file.ts>]  (--driver adds a test-only main entry, dist/test-driver.cjs)
+// (hidden render host page), ui-preload.cjs, ui.js + ui.html (the UI window), render-worker.js (module worker).
+// Usage: node build.mjs [--driver <file.ts>]...  (each --driver adds a test-only main entry,
+// dist/test-<file name>.cjs, e.g. driver.ts -> test-driver.cjs)
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 
@@ -49,8 +50,9 @@ const browser = {
   define,
 };
 
-const driverIndex = process.argv.indexOf("--driver");
-const driver = driverIndex > 0 ? process.argv[driverIndex + 1] : undefined;
+const drivers = process.argv.flatMap((a, i) =>
+  a === "--driver" && process.argv[i + 1] ? [process.argv[i + 1]] : [],
+);
 
 mkdirSync(dist, { recursive: true });
 await Promise.all([
@@ -79,12 +81,27 @@ await Promise.all([
     entryPoints: [join(root, "src/worker/render-worker.ts")],
     outfile: join(dist, "render-worker.js"),
   }),
-  driver
-    ? build({
-        ...nodeCjs,
-        entryPoints: [resolve(process.cwd(), driver)],
-        outfile: join(dist, "test-driver.cjs"),
-      })
-    : Promise.resolve(),
+  build({
+    ...nodeCjs,
+    define,
+    banner: {},
+    entryPoints: [join(root, "src/ui/preload.ts")],
+    outfile: join(dist, "ui-preload.cjs"),
+  }),
+  build({
+    ...browser,
+    format: "iife",
+    jsx: "automatic",
+    entryPoints: [join(root, "src/ui/main.tsx")],
+    outfile: join(dist, "ui.js"),
+  }),
+  ...drivers.map((driver) =>
+    build({
+      ...nodeCjs,
+      entryPoints: [resolve(process.cwd(), driver)],
+      outfile: join(dist, `test-${basename(driver).replace(/\.[^.]+$/, "")}.cjs`),
+    }),
+  ),
 ]);
+copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));

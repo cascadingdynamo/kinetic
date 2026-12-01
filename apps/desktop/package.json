@@ -15,12 +15,18 @@
   "dependencies": {
     "@kinetic/engine": "*",
     "@kinetic/project": "*",
+    "dockview-core": "8.11.0",
     "electron": "^45.5.0",
     "esbuild": "^0.28.2",
-    "mediabunny": "1.66.5"
+    "mediabunny": "1.66.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zustand": "5.1.0"
   },
   "devDependencies": {
     "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
     "pixelmatch": "^8.0.0",
     "pngjs": "^7.0.0"
   }

@@ -24,7 +24,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
-import { app, BrowserWindow, powerMonitor, protocol, type Session, session } from "electron";
+import { app, BrowserWindow, powerMonitor, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
@@ -33,7 +33,8 @@ import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import type { LoadedProject } from "./project-folder.js";
-import { RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
+import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
+import { registerSchemes } from "./schemes.js";
 
 declare const __APP_VERSION__: string | undefined;
 
@@ -47,17 +48,9 @@ const SERVED: Record<string, string> = {
   "/render-worker.js": "text/javascript; charset=utf-8",
 };
 
-let schemeRegistered = false;
 /** Must run before the app is ready. Importing this module does it automatically. */
 export function registerRenderHostScheme(): void {
-  if (schemeRegistered) return;
-  schemeRegistered = true;
-  protocol.registerSchemesAsPrivileged([
-    {
-      scheme: RENDER_HOST_SCHEME,
-      privileges: { standard: true, secure: true, supportFetchAPI: true },
-    },
-  ]);
+  registerSchemes();
 }
 if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
 
@@ -147,7 +140,7 @@ export class RenderHost {
       });
     });
     this.ses.webRequest.onBeforeRequest((details, cb) => {
-      const { scheme, allowed } = requestScheme(details.url);
+      const { scheme, allowed } = requestScheme(details.url, RENDER_HOST_ALLOWED);
       if (!allowed) this.diag.log("warn", "render host blocked a request", { scheme });
       cb({ cancel: !allowed });
     });

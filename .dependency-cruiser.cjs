@@ -50,6 +50,38 @@ module.exports = {
       },
     },
     {
+      name: "ui-and-shared-are-sandboxed",
+      comment: "src/ui and src/shared run in the sandboxed page: no Node built-ins, no electron.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/(ui|shared)/" },
+      to: { dependencyTypes: ["core"] },
+    },
+    {
+      name: "no-electron-in-ui-and-shared",
+      comment: "Only the preload may import electron; the rest of src/ui and src/shared may not.",
+      severity: "error",
+      from: {
+        path: "^apps/desktop/src/(ui|shared)/",
+        pathNot: "^apps/desktop/src/ui/preload\\.ts$",
+      },
+      to: { path: "(^|/)node_modules/electron(/|$)" },
+    },
+    {
+      name: "preload-imports-only-electron-and-shared",
+      comment: "The sandboxed preload may import only electron and src/shared.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/ui/preload\\.ts$" },
+      to: { pathNot: ["^apps/desktop/src/shared/", "(^|/)node_modules/electron(/|$)"] },
+    },
+    {
+      name: "dockview-only-in-layout",
+      comment:
+        "Only src/ui/layout may import dockview-core, so the docking library stays swappable.",
+      severity: "error",
+      from: { pathNot: "^apps/desktop/src/ui/layout/" },
+      to: { path: "(^|/)node_modules/dockview-core(/|$)" },
+    },
+    {
       name: "no-unresolvable",
       comment:
         "Unresolvable imports include deep imports like @kinetic/engine/src/x (blocked by package exports).",

@@ -1,0 +1,58 @@
+/**
+ * Test-only Electron main entry (bundled to dist/test-app-driver.cjs by `node build.mjs --driver`).
+ * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
+ * evaluate JS in the UI window, send real input events and capture its pixels.
+ */
+import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
+import { startWindowApp } from "../../src/main/window-app.js";
+
+type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
+
+type Cmd =
+  | { id: number; cmd: "eval"; js: string }
+  | { id: number; cmd: "input"; ev: AppInput }
+  | { id: number; cmd: "capture" }
+  | { id: number; cmd: "quit" };
+
+const send = (m: unknown) => process.send?.(m);
+const errInfo = (e: unknown) =>
+  e instanceof Error
+    ? { name: e.name, message: e.message }
+    : { name: "unknown", message: String(e) };
+
+const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"height":800}') as {
+  width: number;
+  height: number;
+};
+const userDataDir = process.env.KINETIC_USER_DATA;
+const folder = process.env.KINETIC_FOLDER;
+
+startWindowApp({
+  offscreen: true,
+  size,
+  ...(userDataDir ? { userDataDir } : {}),
+  ...(folder ? { folder } : {}),
+}).then((app) => {
+  const wc = app.window.webContents;
+  const handle = async (c: Cmd): Promise<unknown> => {
+    switch (c.cmd) {
+      case "eval":
+        return await wc.executeJavaScript(c.js);
+      case "input":
+        wc.sendInputEvent(c.ev);
+        return { ok: true };
+      case "capture":
+        return (await wc.capturePage()).toPNG().toString("base64");
+      case "quit":
+        setTimeout(() => void app.quit(), 50);
+        return { ok: true };
+    }
+  };
+  process.on("message", (m: Cmd) => {
+    handle(m).then(
+      (result) => send({ id: m.id, result }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+    );
+  });
+  send({ ready: true });
+});
