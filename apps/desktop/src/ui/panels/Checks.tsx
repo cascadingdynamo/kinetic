@@ -110,6 +110,7 @@ export function ChecksPanel() {
       <div className="k-checks-summary">
         <BadgeGroup
           place="inline"
+          announce={false}
           label={summary(errors, warnings)}
           badges={[
             errors > 0 ? (

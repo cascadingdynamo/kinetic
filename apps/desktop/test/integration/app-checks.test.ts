@@ -140,11 +140,13 @@ describe("checks", () => {
       await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
     ).toBe("stable");
     // Changes are announced politely, in words.
-    expect(
-      await a.ui(
-        "document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent",
-      ),
-    ).toBe("2 errors, 1 warning");
+    await vi.waitFor(async () =>
+      expect(
+        await a.ui(
+          "document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent",
+        ),
+      ).toBe("2 errors, 1 warning"),
+    );
   });
 
   it("the Live Checks summary is a badge group with the words in its label", async () => {
@@ -160,10 +162,8 @@ describe("checks", () => {
         `[...${GROUP}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + ':' + b.textContent)`,
       ),
     ).toEqual(["error:2", "warning:1"]);
-    // The words: for assistive technology only (the visually hidden live region).
-    expect(await a.ui(`${GROUP}.querySelector('[role=status]').textContent`)).toBe(
-      "2 errors, 1 warning",
-    );
+    // The words: for assistive technology only. The status bar count is the one live voice.
+    expect(await a.ui(`${GROUP}.querySelector('[role=status]')`)).toBeNull();
     expect(await a.ui(`${GROUP}.querySelector('.k-visually-hidden').textContent`)).toBe(
       "2 errors, 1 warning",
     );
@@ -179,10 +179,48 @@ describe("checks", () => {
         return seen;
       })()`),
     ).toEqual(["2", "1"]);
-    // The old summary line (role=status, words in view) is gone.
+    // No second live region: the old summary line is gone and the panel does not repeat the bar.
     expect(
       await a.ui("document.querySelectorAll('[data-panel-body=checks] [role=status]').length"),
+    ).toBe(0);
+    expect(
+      await a.ui("document.querySelectorAll('[data-status=checks] [role=status]').length"),
     ).toBe(1);
+  });
+
+  it("the count's live region is announced at most once a second, the final text last", async () => {
+    const { a } = await open("ok");
+    const REGION = "document.querySelector('[data-status=checks] [role=status]')";
+    await vi.waitFor(
+      async () => expect(await a.ui(`${REGION}?.textContent`)).toBe("All checks pass"),
+      {
+        timeout: 15000,
+      },
+    );
+    // The region was on the page before its first change.
+    await a.ui(`(() => {
+      window.__said = [];
+      new MutationObserver(() => window.__said.push([performance.now(), ${REGION}.textContent]))
+        .observe(${REGION}, { childList: true, characterData: true, subtree: true });
+      let n = 0; const subs = new Set();
+      window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.churn',
+        get: () => Array.from({ length: n }, () => ({ severity: 'warning', message: 'w' })),
+        subscribe: (f) => { subs.add(f); return () => subs.delete(f) } });
+      window.__churn = (k) => { n = k; for (const f of subs) f(); };
+      return 0; })()`);
+    for (const k of [1, 2, 3, 4, 5]) {
+      await a.ui(`window.__churn(${k}), 0`);
+      await sleep(120);
+    }
+    await vi.waitFor(async () => expect(await a.ui(`${REGION}.textContent`)).toBe("5 warnings"), {
+      timeout: 5000,
+    });
+    const said = (await a.ui("window.__said")) as [number, string][];
+    expect(said.at(-1)?.[1]).toBe("5 warnings");
+    // Five changes in ~0.6 s: at most one announcement per second (the first may be at once).
+    expect(said.length).toBeLessThanOrEqual(2);
+    for (let i = 1; i < said.length; i++)
+      expect((said[i]?.[0] ?? 0) - (said[i - 1]?.[0] ?? 0)).toBeGreaterThanOrEqual(900);
   });
 
   it("the summary badges keep their width from 0 to 99+ checks", async () => {

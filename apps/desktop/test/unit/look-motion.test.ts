@@ -37,6 +37,7 @@ const TIMERS: Record<string, string> = {
   DEFAULT_FRAME_TIMEOUT_MS: "how long one frame may draw before the preview worker restarts",
   DEFAULT_STALL_TIMEOUT_MS: "how long the preview worker may make no progress before it fails",
   SNAP_GRACE_MS: "wait after the ghost's snap-back transition before it is removed",
+  ANNOUNCE_GAP_MS: "least time between two screen-reader announcements of a changing text",
   SLIDE_GRACE_MS: "fallback if transitionend never fires after a panel slide",
 };
 

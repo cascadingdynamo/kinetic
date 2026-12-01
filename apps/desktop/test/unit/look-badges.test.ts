@@ -1,13 +1,18 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures are source text that holds template literals
 /**
  * Badges and status colours come from the kit. Outside `look/` (the kit, its CSS and the tokens):
- *  - no CSS declaration reads or defines a status tone token (`--k-ok`, `--k-warn`, `--k-bad` and
- *    their `-fill`), however it is written (fallbacks, color-mix, aliases, shorthands, !important);
+ *  - no CSS declaration (nor `@property`) reads or defines a status tone token (`--k-ok`,
+ *    `--k-warn`, `--k-bad` and their `-fill`): fallbacks, color-mix, aliases, shorthands,
+ *    `!important` and CSS escapes (`--k-\62 ad`) are all read;
  *  - no CSS rule selects a kit badge or status item (`.k-badge*`, `[data-badge]`,
- *    `[class*="badge"]`, `:is()`, `:where()`), so nothing re-colours or reshapes one;
+ *    `[class*="badge"]`, `:is()`, `:where()`, escapes), so nothing re-colours or reshapes one;
  *  - no TS builds a badge by hand: no string that names one, no `data-badge`, no tone token in a
- *    style or in a class, however the string is put together (concatenation, template parts).
- * The way to show a count or a state is `BadgeGroup` / `Badge` (docs/guide/look.md).
+ *    style or in a class, with the name put together by `+`, template parts, `.concat()`,
+ *    `[..].join()` or JS escapes (`\x62`, `\u0062`).
+ * Known limits (not detected): a name built from a variable or a computed import
+ * (`import("../look/kit/" + n)`), and files that are not `.css`, `.ts` or `.tsx` under `src/ui`
+ * (`index.html` styles, `.js`, `.mts`). The way to show a count or a state is `BadgeGroup` /
+ * `Badge` (docs/guide/look.md).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -57,11 +62,20 @@ function selectors(css: string): string[] {
   return out;
 }
 
+/** CSS escapes read as the characters they stand for (`\62 ad` is `bad`, `\-` is `-`). */
+export function decodeCss(css: string): string {
+  return css.replace(/\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi, (_m, hex?: string, ch?: string) =>
+    hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : (ch ?? ""),
+  );
+}
+
 /** CSS findings in `css` (a file outside the kit). */
-export function cssFindings(file: string, css: string): string[] {
+export function cssFindings(file: string, rawCss: string): string[] {
+  const css = decodeCss(rawCss);
   const found: string[] = [];
   for (const d of cssDeclarations(css)) {
-    if (d.prop.startsWith("@")) continue;
+    // `@property --k-bad` is an at-rule whose value names the token
+    if (d.prop.startsWith("@") && d.prop !== "@property") continue;
     if (TONE.test(d.prop) || TONE.test(d.value)) found.push(finding(file, d.line));
   }
   for (const s of selectors(css)) if (KIT_NAME.test(s)) found.push(finding(file, s));
@@ -73,9 +87,21 @@ export function cssFindings(file: string, css: string): string[] {
  * (Only literal pieces: a name built from a variable is out of reach of a text scan.)
  */
 function joinStrings(text: string): string {
+  const lit = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\$]|\\.)*`/.source;
+  const joined = new RegExp(
+    `\\[\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\]\\s*\\.join\\(\\s*(?:(["'\`])(.*?)\\2)?\\s*\\)`,
+    "g",
+  );
   let out = text;
   for (;;) {
     const next = out
+      // ["k-", "ba", "dge"].join("") and .join("-"): one literal
+      .replace(joined, (_m, items: string, _q: string, sep?: string) => {
+        const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
+        return JSON.stringify(parts.join(sep ?? ","));
+      })
+      // "a".concat("b", ...): the literals side by side join
+      .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
       .replace(/(["'`])\s*\+\s*\1/g, "")
       .replace(/(["'`])\s*\+\s*(["'`])/g, "")
       .replace(/\$\{\s*(["'])([^"'`$]*)\1\s*\}/g, "$2")
@@ -85,10 +111,19 @@ function joinStrings(text: string): string {
   }
 }
 
+/** JS escapes read as the characters they stand for: `\x62`, `\u0062`, `\u{62}`. */
+export function decodeJs(src: string): string {
+  return src.replace(
+    /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|u\{([0-9a-f]{1,6})\})/gi,
+    (_m, a?: string, b?: string, c?: string) =>
+      String.fromCodePoint(Number.parseInt((a ?? b ?? c) as string, 16)),
+  );
+}
+
 /** The lines of TS/TSX source that build a badge by hand or use a tone token. */
 export function tsFindings(file: string, src: string): string[] {
   const text = joinStrings(
-    stripComments(src, "ts")
+    decodeJs(stripComments(src, "ts"))
       // imports and re-exports name the kit's files: their paths are not a use
       .replace(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["'][^"']*["'];?/gm, (m) =>
         m.replace(/[^\n]/g, " "),
@@ -102,7 +137,8 @@ export function tsFindings(file: string, src: string): string[] {
       KIT_NAME.test(m[0].replace(/\$\{[^}]*\}/g, "")),
     );
     const attr = /\bdata-badge|\bdataset\s*(?:\.\s*badge|\[)|\.\s*badge\b/i.test(line);
-    const tone = TONE.test(line) || /--k-\$\{/.test(line) || /--k-["'`]\s*\+/.test(line);
+    const tone =
+      TONE.test(line) || /--k-\$\{/.test(line) || /--k-["'`]\s*(?:\+|\.concat)/.test(line);
     if (named || attr || tone) found.push(finding(file, line));
   });
   return found;
@@ -140,6 +176,14 @@ describe("look badges", () => {
       "a { --k-bad: orchid; }",
       ":root { --k-ok: orchid; }",
       "a { outline-color: var(--k-warn); }",
+      "a{color:var(--k-\\62 ad)}",
+      ".k-b\\61 dge { color: orchid; }",
+      '[class*="ba\\64ge"] { color: orchid; }',
+      ".k-status-it\\65m { color: orchid; }",
+      ".k-visually-h\\69 dden { position: static; }",
+      "a { color: var(--k-\\62\\61 d); }",
+      "@property --k-bad { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      "@property --k-\\77 arn { syntax: '<color>'; inherits: true; initial-value: orchid; }",
       ".k-badge { color: orchid; }",
       ".k-badge--bad { color: orchid; }",
       ".k-badge-slot { width: 9ch; }",
@@ -195,6 +239,17 @@ describe("look badges", () => {
       "const t = `x ${n} k-badge`;",
       'el.setAttribute("class", "k-badge");',
       'const BADGE = "Badge";',
+      'const c = ["k-ba", "dge"].join("");',
+      'const c = ["k-", "ba", "dge"].join("");',
+      "const c = ['k', 'ba', 'dge'].join('');",
+      'const c = ["k-", "badge"].join("");',
+      'const c = "k-bad".concat("ge");',
+      'const c = "k-".concat("badge", " x");',
+      'const v = "var(--k-".concat(t, ")");',
+      'const c = "k-\\x62adge";',
+      'const c = "k-\\u0062adge";',
+      'const c = "k-\\u{62}adge";',
+      'const t = "--k-\\x62ad";',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -214,8 +269,9 @@ describe("look badges", () => {
   });
 
   it("opt-outs stay explained", () => {
-    expect(Object.keys(OPT_OUTS)).toHaveLength(7);
-    for (const o of Object.values(OPT_OUTS))
-      expect((typeof o === "string" ? o : o.reason).trim()).not.toBe("");
+    for (const [key, o] of Object.entries(OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/); // "<path with />: <source line>"
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
   });
 });

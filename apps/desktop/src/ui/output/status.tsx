@@ -7,7 +7,7 @@
 import { useSyncExternalStore } from "react";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
 import { AlertIcon } from "../look/icons.js";
-import { Badge, badgeCount } from "../look/kit/Badge.js";
+import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
 
@@ -20,7 +20,7 @@ function focusLog(tries = 3): void {
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
-  const words = n > 0 ? `${badgeCount(n)} new ${n === 1 ? "error" : "errors"}` : "";
+  const words = n > 0 ? `${n} new ${n === 1 ? "error" : "errors"}` : "";
   return (
     <span data-status="output" data-count={n}>
       <BadgeGroup

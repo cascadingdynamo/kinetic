@@ -735,14 +735,11 @@ button.k-status-item:hover {
 .k-status-slot {
   display: flex;
   align-items: stretch;
-  min-width: 0;
+  flex: none; /* an item never shrinks into its neighbour */
 }
 .k-status-slot > * {
   display: flex;
   align-items: stretch;
-}
-.k-status-slot[data-status-error] {
-  flex: none;
 }
 .k-toasts {
   position: fixed;
