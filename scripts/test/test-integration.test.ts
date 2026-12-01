@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
-import { chooseDisplay, kwinEnv } from "../test-integration.mjs";
+import { chooseDisplay, exitCodeFor, kwinEnv, staleRuns } from "../test-integration.mjs";
 
 const tools = { kwin: "/usr/bin/kwin_wayland", xvfb: null };
 const base = { platform: "linux", env: { XDG_RUNTIME_DIR: "/run/user/1000" }, tools };
@@ -40,5 +40,27 @@ describe("kwinEnv", () => {
     expect(e.WAYLAND_DISPLAY).toBe("s");
     expect(e.DISPLAY).toBeUndefined();
     expect(e.A).toBe("1");
+  });
+});
+
+describe("cleanup helpers", () => {
+  it("picks only runs whose wrapper is gone or its pid was reused", () => {
+    const runs = [
+      { wrapperPid: 1, wrapperStart: "10" },
+      { wrapperPid: 2, wrapperStart: "20" },
+      { wrapperPid: 3, wrapperStart: "30" },
+    ];
+    const alive = (pid: number, start: string) => pid === 1 && start === "10";
+    expect(staleRuns(runs, alive).map((r: { wrapperPid: number }) => r.wrapperPid)).toEqual([2, 3]);
+  });
+  it("maps signals to shell exit codes", () => {
+    expect(exitCodeFor(3, null)).toBe(3);
+    expect(exitCodeFor(null, "SIGTERM")).toBe(143);
+    expect(exitCodeFor(null, "SIGINT")).toBe(130);
+  });
+  it("forces the wayland ozone hint and drops a stale socket fd", () => {
+    const e = kwinEnv({ ELECTRON_OZONE_PLATFORM_HINT: "x11", WAYLAND_SOCKET: "7" }, "s");
+    expect(e.ELECTRON_OZONE_PLATFORM_HINT).toBe("wayland");
+    expect(e.WAYLAND_SOCKET).toBeUndefined();
   });
 });
