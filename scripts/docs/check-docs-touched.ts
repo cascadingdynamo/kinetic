@@ -1,7 +1,7 @@
 import { type Area, arg, git, isMain, matchesAny, readDocMap } from "./lib.ts";
 
 const TEST_FILE = /(^|\/)test\/|\.test\.[cm]?[jt]sx?$/;
-const TRAILER = /^Docs: unaffected\s*[—–-]\s*(\S.*)$/m;
+const TRAILER = /^Docs: unaffected[ \t]*[—–-][ \t]*(\S.*)$/m;
 
 export type Result = { ok: boolean; failures: string[] };
 

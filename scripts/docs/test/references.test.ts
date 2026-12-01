@@ -42,6 +42,25 @@ describe("checkReferences", () => {
     expect(f.map((x) => x.line)).toEqual([1, 2]);
   });
 
+  it("anchors follow GitHub: underscores kept, duplicate suffixes, link markup stripped", () => {
+    const f = findings({
+      "docs/guide/real.md":
+        "# my_func API\n\n## Dup\n\n## Dup\n\n## See [x](http://e.com) `code`\n",
+      "README.md":
+        "[a](docs/guide/real.md#my_func-api)\n[b](docs/guide/real.md#dup-1)\n[c](docs/guide/real.md#see-x-code)\n[d](docs/guide/real.md#dup-2)\n",
+    });
+    expect(f.map((x) => x.line)).toEqual([4]);
+  });
+
+  it("treats dotfiles as paths and ignores CLI flags", () => {
+    const f = findings({
+      "docs/generated/cli.md": "## export\n",
+      ".gitignore": "x",
+      "README.md": "`.nope-config.cjs` `.gitignore` `video-app --help`\n",
+    });
+    expect(f.map((x) => x.problem)).toEqual([expect.stringContaining(".nope-config.cjs")]);
+  });
+
   it("honors the ignore-next-line comment", () => {
     const f = findings({
       "README.md":

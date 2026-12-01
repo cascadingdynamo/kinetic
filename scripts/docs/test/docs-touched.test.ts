@@ -57,6 +57,19 @@ describe("checkDocsTouched", () => {
     expect(checkDocsTouched({ root, base: "main" }).ok).toBe(false);
   });
 
+  it.each([
+    ["a following trailer line", "Docs: unaffected —\n\nCo-Authored-By: C <a@b>"],
+    ["a following list line", "Docs: unaffected\n- foo"],
+  ])("fails when the reason is empty with %s", (_n, trailer) => {
+    const root = setup();
+    commit(
+      root,
+      { "packages/engine/src/a.ts": "export const a = 1;\n" },
+      `refactor: r\n\n${trailer}\n`,
+    );
+    expect(checkDocsTouched({ root, base: "main" }).ok).toBe(false);
+  });
+
   it("passes for docs-only and test-only changes", () => {
     const root = setup();
     commit(root, { "docs/guide/x.md": "x\n", "packages/engine/src/a.test.ts": "x\n" }, "docs: x");

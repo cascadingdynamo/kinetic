@@ -28,20 +28,29 @@ function lines(text: string): Line[] {
   return out;
 }
 
+/** GitHub's heading anchor: markup reduced to text, lowercase, strip punctuation, spaces to hyphens. */
 export function slug(heading: string): string {
   return heading
     .trim()
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/`([^`]*)`/g, "$1")
+    .replace(/\*+/g, "")
+    .replace(/(^|[^\p{L}\p{N}])_+([^_]+?)_+(?![\p{L}\p{N}])/gu, "$1$2")
     .toLowerCase()
-    .replace(/[`*_]/g, "")
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .replace(/\s/g, "-");
 }
 
 function anchors(text: string): Set<string> {
   const set = new Set<string>();
+  const seen = new Map<string, number>();
   for (const l of lines(text)) {
     const m = l.fenced ? null : /^#{1,6}\s+(.*?)\s*#*$/.exec(l.text);
-    if (m?.[1]) set.add(slug(m[1]));
+    if (!m?.[1]) continue;
+    const base = slug(m[1]);
+    const n = seen.get(base) ?? 0;
+    seen.set(base, n + 1);
+    set.add(n === 0 ? base : `${base}-${n}`);
   }
   return set;
 }
@@ -72,7 +81,12 @@ function cliCommands(root: string): Set<string> | undefined {
 
 function looksLikePath(token: string): boolean {
   if (/[\s*<>{}$|]|:\/\/|^[@~$-]|^node:/.test(token)) return false;
-  if (token.startsWith(".") && !token.includes("/")) return false;
+  if (token.startsWith(".") && !token.includes("/")) {
+    return (
+      /^\.[\w-]+\.(ts|tsx|js|mjs|cjs|json|md|sh|ya?ml|toml)$/.test(token) ||
+      /^\.(gitignore|gitattributes|nvmrc|npmrc|editorconfig)$/.test(token)
+    );
+  }
   return token.includes("/") || EXT.test(token);
 }
 
@@ -114,7 +128,7 @@ export function checkReferences(root: string): Finding[] {
       }
 
       if (cli) {
-        const re = /(?:^|[\s`])(?:video-app|npm run cli --) ([\w:-]+)/g;
+        const re = /(?:^|[\s`])(?:video-app|npm run cli --) ([A-Za-z][\w:-]*)/g;
         const cmdLine = l.fenced || l.text.includes("`");
         if (cmdLine) {
           for (const m of l.text.matchAll(re)) {
