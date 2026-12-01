@@ -55,6 +55,7 @@ export function stripComments(text: string, kind: "css" | "ts"): string {
         out += n ?? "";
         i++;
       } else if (c === quote) quote = "";
+      else if (c === "\n" && quote !== "`") quote = ""; // only template literals span lines
       continue;
     }
     if (c === "/" && n === "*") {
@@ -75,12 +76,26 @@ export function stripComments(text: string, kind: "css" | "ts"): string {
   return out;
 }
 
+/** Collapse whitespace; none just inside parentheses or around commas (a wrapped `var(` reads the same). */
+export function normalizeCss(value: string): string {
+  return value
+    .replace(/\s+/g, " ")
+    .replace(/\(\s+/g, "(")
+    .replace(/\s+\)/g, ")")
+    .replace(/\s*,\s*/g, ", ")
+    .replace(/\s*!important\s*$/i, "")
+    .trim();
+}
+
 export interface CssDeclaration {
-  /** Property name (`z-index`, `--dv-x`), or the at-rule (`@media`, `@container`) for a prelude. */
+  /** Property name, lower-case (`z-index`, `--dv-x`), or the at-rule for a prelude. */
   prop: string;
-  /** The value with whitespace collapsed (multi-line values joined), or the at-rule prelude. */
+  /** The value, normalised (`normalizeCss`, `!important` dropped), or the at-rule prelude. */
   value: string;
-  /** The source line the declaration starts on (untrimmed; `finding()` trims). */
+  /**
+   * What `finding()` prints. A one-line declaration: its source line. A declaration over several
+   * lines: its full normalised text `prop: value;` (so two different ones never share a key).
+   */
   line: string;
 }
 
@@ -113,21 +128,21 @@ export function cssDeclarations(css: string): CssDeclaration[] {
       const m = /^(@[\w-]+)\s*([\s\S]*)$/.exec(stmt);
       if (m)
         out.push({
-          prop: m[1] as string,
-          value: (m[2] as string).replace(/\s+/g, " "),
+          prop: (m[1] as string).toLowerCase(),
+          value: normalizeCss(m[2] as string),
           line: lineOf(at),
         });
       return;
     }
     const colon = stmt.indexOf(":");
     if (colon === -1) return;
+    const prop = stmt.slice(0, colon).trim();
+    const value = normalizeCss(stmt.slice(colon + 1));
+    const important = /!important\s*$/i.test(stmt) ? " !important" : "";
     out.push({
-      prop: stmt.slice(0, colon).trim(),
-      value: stmt
-        .slice(colon + 1)
-        .replace(/\s+/g, " ")
-        .trim(),
-      line: lineOf(at),
+      prop: prop.startsWith("--") ? prop : prop.toLowerCase(),
+      value,
+      line: stmt.includes("\n") ? `${prop}: ${value}${important};` : lineOf(at),
     });
   };
   for (let i = 0; i < text.length; i++) {
@@ -158,19 +173,54 @@ export function classSelectors(css: string): string[] {
   return [...names];
 }
 
+/** An opt-out: the reason, or the reason and how many identical findings it covers (default 1). */
+export type OptOut = string | { reason: string; count: number };
+
+const reasonOf = (o: OptOut): string => (typeof o === "string" ? o : o.reason);
+const countOf = (o: OptOut): number => (typeof o === "string" ? 1 : o.count);
+
 /**
- * Compare a guard's findings with its opt-outs. `unlisted`: findings with no opt-out (violations).
- * `stale`: opt-outs matching no finding. `noReason`: opt-outs with an empty reason. All three must
- * be `[]`.
+ * Compare a guard's findings with its opt-outs. An opt-out covers exactly `count` (default 1)
+ * identical findings: `unlisted` has every finding beyond that (so one more identical violation
+ * fails), `stale` has opt-outs that match fewer findings than they claim, `noReason` those with an
+ * empty reason. All three must be `[]`.
  */
 export function checkOptOuts(
   found: string[],
-  optOuts: Record<string, string>,
+  optOuts: Record<string, OptOut>,
 ): { unlisted: string[]; stale: string[]; noReason: string[] } {
+  const seen = new Map<string, number>();
+  const unlisted: string[] = [];
+  for (const f of found) {
+    const n = (seen.get(f) ?? 0) + 1;
+    seen.set(f, n);
+    const entry = optOuts[f];
+    if (entry === undefined || n > countOf(entry)) unlisted.push(f);
+  }
   const keys = Object.keys(optOuts);
   return {
-    unlisted: found.filter((f) => !keys.includes(f)),
-    stale: keys.filter((k) => !found.includes(k)),
-    noReason: keys.filter((k) => !(optOuts[k] ?? "").trim()),
+    unlisted,
+    stale: keys.filter((k) => (seen.get(k) ?? 0) < countOf(optOuts[k] as OptOut)),
+    noReason: keys.filter((k) => !reasonOf(optOuts[k] as OptOut).trim()),
   };
+}
+
+/** A value with each `var(--x)` removed and each `var(--x, fallback)` replaced by its fallback. */
+export function withoutVars(value: string): string {
+  let out = value;
+  for (;;) {
+    const next = out.replace(
+      /var\(\s*[^(),]*(?:,([^()]*))?\)/gi,
+      (_m, fallback?: string) => fallback ?? "",
+    );
+    if (next === out) return out;
+    out = next;
+  }
+}
+
+/** True for a non-zero px, rem or em length in `text` (negative and upper-case included). */
+export function hasRawLength(text: string): boolean {
+  return [...text.matchAll(/(?<![\w.])(\d*\.?\d+)(?:px|rem|em)\b/gi)].some(
+    (m) => Number(m[1]) !== 0,
+  );
 }

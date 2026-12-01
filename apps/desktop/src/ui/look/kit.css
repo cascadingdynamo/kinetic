@@ -675,7 +675,7 @@ button.k-status-item:hover {
   padding: 0 var(--k-space-2) 0 var(--k-space-1);
   color: var(--k-text);
   font-weight: var(--k-weight-strong);
-  letter-spacing: -0.01em;
+  letter-spacing: var(--k-tracking-tight);
 }
 .k-mark .k-icon {
   color: var(--k-accent);
@@ -1183,7 +1183,7 @@ button.k-status-item:hover {
 }
 .k-settings-size {
   display: grid;
-  grid-template-columns: 1fr minmax(0, 7em) auto;
+  grid-template-columns: 1fr minmax(0, var(--k-settings-size-w)) auto;
   align-items: end;
   gap: var(--k-space-3);
 }

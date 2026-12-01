@@ -60,7 +60,7 @@ describe("look tokens", () => {
   it("in tokens.css only the base block has colour literals, the accent exactly once", () => {
     const css = readFileSync(tokensFile, "utf8");
     const [base = "", rest = ""] = css.split(/\/\* =====\s*Derived/);
-    expect(literals(rest)).toEqual([]);
+    expect(literals(rest, "css")).toEqual([]);
     const accent = /--k-accent:\s*(#[0-9a-f]{6})/i.exec(base)?.[1];
     expect(accent).toBeDefined();
     const all = css.toLowerCase().split((accent as string).toLowerCase()).length - 1;

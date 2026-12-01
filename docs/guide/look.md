@@ -23,11 +23,12 @@ Unit tests under `apps/desktop/test/unit/` read the sources and fail on drift. T
 | `apps/desktop/test/unit/look-tokens.test.ts` | no colour literal outside `apps/desktop/src/ui/look/tokens.css`, and only the base block holds literals |
 | `apps/desktop/test/unit/look-units.test.ts` | no raw px outside `apps/desktop/src/ui/look/tokens.css`; `z-index`, `box-shadow`, `*radius` and `font-size` are tokens |
 
-**Finding format.** Every guard reports `` `<path relative to src/ui, with />: <trimmed source line>` ``, for example `look/kit.css: z-index: 1000;`, the same on Windows and Linux.
+**Finding format.** Every guard reports `` `<path relative to src/ui, with />: <trimmed source line>` ``, for example `panels/preview/preview.css: @container (max-width: 460px) {` (a declaration over several lines is keyed by its whole normalised text, `prop: value;`), the same on Windows and Linux.
 
-**Opt-outs.** A rule that cannot be met lists the finding in the guard's own `OPT_OUTS` (at the top of its test file) as `"<finding>": "<reason>"`. The reason is required. An entry that matches nothing is stale and fails the test, like an unlisted violation, so an opt-out is deleted when its line is.
+**Opt-outs.** A rule that cannot be met lists the finding in the guard's own `OPT_OUTS` (at the top of its test file) as `"<finding>": "<reason>"`. The reason is required. An entry covers exactly one occurrence of its line (use `{ reason, count }` for several identical ones), so one more identical violation fails. An entry that matches nothing is stale and fails the test, like an unlisted violation, so an opt-out is deleted when its line is.
 
 ### Units
-- A raw `\d+px` (other than `0px`) in a CSS declaration value outside `apps/desktop/src/ui/look/tokens.css` fails, `--dv-*` properties included. `var(...)` is removed first, so `calc(var(--k-space-1) - var(--k-line-w))` passes. Also any px inside a string in `.ts` or `.tsx`.
-- `z-index` and `--dv-overlay-z-index` are one `var(--k-z-*)`; `box-shadow` is `none` or one `var(--k-shadow*)`; radius is `0` or one `var(--k-radius*)`; `font-size` is `inherit` or one `var(--k-text-*)`.
-- Opt-out today: the preview's `@container (max-width: 460px)`, because a container query condition cannot read a custom property.
+- A raw non-zero `px`, `rem` or `em` length (negative and upper-case included, `var(--x, 4px)` fallbacks included) in a CSS declaration outside `apps/desktop/src/ui/look/tokens.css` fails, `--dv-*` properties included. `calc(var(--k-space-1) - var(--k-line-w))` passes. Other units (`vh`, `vw`, `ch`, `fr`, `%`) are not guarded.
+- `z-index` (and any `--*-z-index`) is one `var(--k-z-*)`; `box-shadow` is `none` or one `var(--k-shadow*)`; radius is `0` or one `var(--k-radius*)` (for different corners use the per-corner properties, one token each); `font-size` is `inherit` or one `var(--k-text-*)`. Property names are case-insensitive and `!important` after a token is fine.
+- In `.ts` and `.tsx`: a px, rem or em length in a string or template (`${n}px` too), and a JSX `style={{ ... }}` that sets a length property (`left`, `width`, `zIndex`, ...) to a number or expression. Measured geometry (drag boxes, Dockview element boxes) is listed as an opt-out with its reason.
+- Opt-outs today: the preview's `@container (max-width: 460px)` (a container query condition cannot read a custom property) and the measured-geometry sites in the layout code and the preview.

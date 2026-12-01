@@ -105,6 +105,7 @@
   --k-text-md: 13px;
   --k-text-lg: 15px;
   --k-text-xl: 18px;
+  --k-tracking-tight: -0.01em; /* the app mark */
   --k-leading: 1.45;
   --k-leading-tight: 1.35;
   --k-weight-strong: 600;
@@ -146,6 +147,7 @@
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */
+  --k-settings-size-w: 7em; /* the settings dialog's size field */
   --k-kit-tile-min: 200px; /* a showcase tile */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
   --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
