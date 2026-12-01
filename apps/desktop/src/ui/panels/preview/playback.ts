@@ -121,9 +121,15 @@ function sync(s: StoreState, prev: StoreState): void {
     } else {
       worker ??= new PreviewWorker();
       const w = worker;
-      w.load(load).catch((e: unknown) => {
-        if (w === worker && loaded === load) setUi({ error: messageOf(e) });
-      });
+      w.load(load).then(
+        // Schema, props and asset-decoding problems are found only here: into Problems.
+        (r) => {
+          if (w === worker && loaded === load) store().setWorkerProblems(load, r.problems);
+        },
+        (e: unknown) => {
+          if (w === worker && loaded === load) setUi({ error: messageOf(e) });
+        },
+      );
     }
   }
 

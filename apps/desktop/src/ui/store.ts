@@ -39,12 +39,19 @@ export interface ToastItem {
 
 export interface StoreState {
   project: ProjectState | null;
+  /** Problems main found (JSON syntax, bundling, asset files). */
   problems: Problem[];
+  /** Problems the preview worker found loading the current project (schema, props, unknown
+      components, fonts/images that don't decode). Cleared by every payload. Show
+      `allProblems(state)`, not either list alone. */
+  workerProblems: Problem[];
   clipErrors: ClipError[];
   playback: PlaybackState;
   view: { zoom: "fit" | number; safeArea: SafeArea };
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
+  /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
+  setWorkerProblems(load: LoadPayload, problems: Problem[]): void;
   /** Back to no project open (the user closed it). */
   closeProject(): void;
   setFrame(n: number): void;
@@ -102,9 +109,34 @@ const INITIAL_PLAYBACK: PlaybackState = {
 
 let nextToastId = 1;
 
+const problemKey = (p: Problem) => JSON.stringify([p.severity, p.code, p.message, p.path]);
+let merged: { problems: Problem[]; worker: Problem[]; all: Problem[] } | undefined;
+
+/**
+ * Every problem of the open project: main's, then the worker's, each listed once. Returns the
+ * same array while neither list changes, so it is safe as a store selector.
+ */
+export function allProblems(s: Pick<StoreState, "problems" | "workerProblems">): Problem[] {
+  if (merged?.problems === s.problems && merged.worker === s.workerProblems) return merged.all;
+  let all = s.problems;
+  if (s.workerProblems.length > 0) {
+    const seen = new Set(s.problems.map(problemKey));
+    const extra = s.workerProblems.filter((p) => {
+      const k = problemKey(p);
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    });
+    if (extra.length > 0) all = [...s.problems, ...extra];
+  }
+  merged = { problems: s.problems, worker: s.workerProblems, all };
+  return all;
+}
+
 export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
+  workerProblems: [],
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", safeArea: "none" },
@@ -118,6 +150,7 @@ export const useStore = create<StoreState>()((set, get) => ({
       set((s) => ({
         project: { dir: p.dir, name: p.name, load, fps, durationFrames },
         problems: p.problems,
+        workerProblems: [],
         clipErrors: [],
         playback:
           p.reason === "open"
@@ -137,13 +170,19 @@ export const useStore = create<StoreState>()((set, get) => ({
       });
     }
     if (p.reason === "gone") extra.push(GONE);
-    set({ problems: [...p.problems, ...extra] });
+    set({ problems: [...p.problems, ...extra], workerProblems: [] });
+  },
+
+  setWorkerProblems(load, problems) {
+    if (get().project?.load !== load) return;
+    set({ workerProblems: problems });
   },
 
   closeProject() {
     set({
       project: null,
       problems: [],
+      workerProblems: [],
       clipErrors: [],
       playback: { ...INITIAL_PLAYBACK },
     });

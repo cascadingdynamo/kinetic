@@ -214,4 +214,39 @@ describe("problems", () => {
     await vi.waitFor(async () => expect(await rows()).toBe(2));
     await shoot("task-13-problems-schema.png");
   });
+
+  it("a mistake only the preview worker finds (an invalid prop) shows in Problems, the count and the title; fixing it clears them", async () => {
+    const { a, dir } = await open("ok");
+    const file = join(dir, "project.json");
+    const proj = JSON.parse(readFileSync(file, "utf8"));
+    const COUNT = "document.querySelector('[data-status=problems]')?.dataset.count";
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+
+    proj.tracks[0].clips[0].props.size = -5; // Badge's size has min 1
+    writeFileSync(file, JSON.stringify(proj, null, 2));
+    await vi.waitFor(
+      async () =>
+        expect(
+          await a.ui(`window.__kineticPreview.store.getState().workerProblems.map((p) => p.code)`),
+        ).toContain("invalid-prop"),
+      { timeout: 15000 },
+    );
+    expect(await a.ui(`${STORE}.problems`)).toEqual([]); // main didn't find it
+    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await vi.waitFor(async () =>
+      expect(
+        await a.ui(
+          "[...document.querySelectorAll('.k-problem')].some((r) => /size/.test(r.textContent))",
+        ),
+      ).toBe(true),
+    );
+    expect(Number(await a.ui(COUNT))).toBeGreaterThanOrEqual(1);
+    await vi.waitFor(async () => expect(await a.title()).toContain("— problems"));
+
+    proj.tracks[0].clips[0].props.size = 300;
+    writeFileSync(file, JSON.stringify(proj, null, 2));
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await a.title()).not.toContain("— problems"));
+    expect(await a.ui("document.querySelectorAll('.k-problem').length")).toBe(0);
+  });
 });

@@ -6,7 +6,7 @@
 import { useSyncExternalStore } from "react";
 import type { ProjectPayload } from "../shared/bridge.js";
 import type { ToastTone } from "./look/kit/Toast.js";
-import { useStore } from "./store.js";
+import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
 
@@ -135,7 +135,7 @@ export function connectProject(): () => void {
   const titleOf = (s: ReturnType<typeof useStore.getState>): string =>
     titleFor(
       s.project?.name ?? null,
-      s.problems.some((p) => p.severity === "error"),
+      allProblems(s).some((p) => p.severity === "error"),
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});

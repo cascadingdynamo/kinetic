@@ -10,7 +10,7 @@ import { NO_EDITOR } from "../../shared/messages.js";
 import { openSettings } from "../commands/overlays.js";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import { useStore } from "../store.js";
+import { allProblems, useStore } from "../store.js";
 
 /** What the page shows for a failed call: main's own words, without Electron's wrapper. */
 export function ipcMessage(e: unknown): string {
@@ -102,7 +102,7 @@ function summary(errors: number, warnings: number): string {
 }
 
 export function ProblemsPanel() {
-  const problems = useStore((s) => s.problems);
+  const problems = useStore(allProblems);
   const clipErrors = useStore((s) => s.clipErrors);
   if (problems.length === 0 && clipErrors.length === 0) {
     return (

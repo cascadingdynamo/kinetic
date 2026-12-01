@@ -1,7 +1,7 @@
 import type { Problem } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
-import { useStore } from "../../src/ui/store.js";
+import { allProblems, useStore } from "../../src/ui/store.js";
 
 function payload(over: Partial<ProjectPayload> = {}, duration = 100): ProjectPayload {
   return {
@@ -22,6 +22,69 @@ function payload(over: Partial<ProjectPayload> = {}, duration = 100): ProjectPay
 const initial = useStore.getState();
 beforeEach(() => useStore.setState(initial, true));
 const s = () => useStore.getState();
+
+describe("worker problems", () => {
+  const schema: Problem = {
+    severity: "error",
+    code: "schema",
+    message: "durationFrames must be at least 1",
+    path: ["tracks", 0, "clips", 0, "duration"],
+  };
+  const asset: Problem = {
+    severity: "warning",
+    code: "missing-asset-file",
+    message: "a",
+    path: [],
+  };
+
+  it("are kept for the project they were found in and shown with main's problems", () => {
+    s().applyPayload(payload({ problems: [asset] }));
+    const load = s().project?.load;
+    if (!load) throw new Error("no project");
+    s().setWorkerProblems(load, [schema]);
+    expect(s().workerProblems).toEqual([schema]);
+    expect(allProblems(s())).toEqual([asset, schema]);
+  });
+
+  it("a problem both found is listed once", () => {
+    s().applyPayload(payload({ problems: [asset] }));
+    const load = s().project?.load;
+    if (!load) throw new Error("no project");
+    s().setWorkerProblems(load, [{ ...asset, path: [] }, schema]);
+    expect(allProblems(s())).toEqual([asset, schema]);
+  });
+
+  it("are cleared by each new payload, and late results for an older load are dropped", () => {
+    s().applyPayload(payload());
+    const old = s().project?.load;
+    if (!old) throw new Error("no project");
+    s().setWorkerProblems(old, [schema]);
+    s().applyPayload(payload({ reason: "reload" }));
+    expect(s().workerProblems).toEqual([]);
+    s().setWorkerProblems(old, [schema]); // the old load's answer, arriving late
+    expect(s().workerProblems).toEqual([]);
+    const current = s().project?.load;
+    if (!current) throw new Error("no project");
+    s().setWorkerProblems(current, [schema]);
+    expect(s().workerProblems).toEqual([schema]);
+    s().applyPayload(payload({ load: null, reason: "reload" }));
+    expect(s().workerProblems).toEqual([]);
+  });
+
+  it("closing the project clears them", () => {
+    s().applyPayload(payload());
+    const load = s().project?.load;
+    if (!load) throw new Error("no project");
+    s().setWorkerProblems(load, [schema]);
+    s().closeProject();
+    expect(s().workerProblems).toEqual([]);
+  });
+
+  it("allProblems returns the same array while nothing changed (safe as a selector)", () => {
+    s().applyPayload(payload({ problems: [asset] }));
+    expect(allProblems(s())).toBe(allProblems(s()));
+  });
+});
 
 describe("store", () => {
   it("applyPayload with load replaces project and clamps frame to new duration", () => {

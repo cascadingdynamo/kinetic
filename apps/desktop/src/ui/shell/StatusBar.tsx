@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { runCommand } from "../commands/registry.js";
 import { AlertIcon, CheckIcon, CloseIcon } from "../look/icons.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { useStore } from "../store.js";
+import { allProblems, useStore } from "../store.js";
 
 export interface StatusBarProps {
   left?: ReactNode;
@@ -21,7 +21,7 @@ export function StatusBar({ left, right }: StatusBarProps) {
 
 /** How many problems the project has (project problems and failed clips); opens the Problems panel. */
 export function ProblemsStatus() {
-  const problems = useStore((s) => s.problems);
+  const problems = useStore(allProblems);
   const clipErrors = useStore((s) => s.clipErrors);
   const open = useStore((s) => s.project !== null);
   if (!open && problems.length === 0) return null;
