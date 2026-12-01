@@ -21,6 +21,8 @@ export interface AppHarness {
     opts?: { steps?: number; esc?: boolean; holdMs?: number },
   ): Promise<void>;
   capture(): Promise<Buffer>;
+  /** Folders the running app was asked to open (its own launch folder, then later launches). */
+  folders(): Promise<string[]>;
   quit(): Promise<void>;
   userDataDir: string;
 }
@@ -80,6 +82,9 @@ export async function launchApp(o: {
       }
       input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
       await sleep(50);
+    },
+    async folders() {
+      return await driver.call<string[]>({ cmd: "folders" });
     },
     async capture() {
       return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");

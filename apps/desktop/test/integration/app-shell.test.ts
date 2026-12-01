@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AppHarness, launchApp } from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
@@ -66,6 +66,29 @@ describe.each([
     const a = await start();
     const png = await a.capture();
     expect(png.subarray(1, 4).toString()).toBe("PNG");
+  });
+});
+
+describe("single instance", () => {
+  it("a second launch hands its folder to the first and exits", async () => {
+    const a = await launchApp({ size: [1280, 800] });
+    try {
+      const electron = createRequire(import.meta.url)("electron") as unknown as string;
+      const folder = join(repoRoot, "examples", "hello-short");
+      const started = Date.now();
+      const code = await new Promise<number | null>((resolve) => {
+        const c = spawn(electron, [join(desktopDir, "dist", "main.cjs"), folder], {
+          stdio: "ignore",
+          env: { ...process.env, KINETIC_USER_DATA: a.userDataDir },
+        });
+        c.on("exit", resolve);
+      });
+      expect(code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(15000);
+      await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), { timeout: 5000 });
+    } finally {
+      await a.quit();
+    }
   });
 });
 

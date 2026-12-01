@@ -12,6 +12,7 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "capture" }
+  | { id: number; cmd: "folders" }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -27,7 +28,10 @@ const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"heigh
 const userDataDir = process.env.KINETIC_USER_DATA;
 const folder = process.env.KINETIC_FOLDER;
 
+const folders: string[] = [];
+
 startWindowApp({
+  onFolder: (f) => folders.push(f),
   offscreen: true,
   size,
   ...(userDataDir ? { userDataDir } : {}),
@@ -43,6 +47,8 @@ startWindowApp({
         return { ok: true };
       case "capture":
         return (await wc.capturePage()).toPNG().toString("base64");
+      case "folders":
+        return folders;
       case "quit":
         setTimeout(() => void app.quit(), 50);
         return { ok: true };

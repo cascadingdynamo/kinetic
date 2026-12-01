@@ -3,7 +3,6 @@
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
 import { app, type BrowserWindow } from "electron";
-import { parseLaunch } from "./launch-args.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -26,16 +25,19 @@ export interface WindowApp {
 let currentWindow: BrowserWindow | undefined;
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
-  const diagnostics = startApp({ ...(o.userDataDir ? { userDataDir: o.userDataDir } : {}) });
-  if (!app.requestSingleInstanceLock()) {
+  const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
+  const diagnostics = startApp({ ...(userDataDir ? { userDataDir } : {}) });
+  if (!app.requestSingleInstanceLock({ folder: o.folder ?? null })) {
     // Another instance owns the window; it gets our folder through its second-instance event.
     await diagnostics.flush();
     app.exit(0);
     return await new Promise<never>(() => {});
   }
-  app.on("second-instance", (_e, argv, workingDirectory) => {
-    const launch = parseLaunch(argv.slice(process.defaultApp ? 2 : 1), workingDirectory);
-    if (launch.mode === "window" && launch.folder) o.onFolder?.(launch.folder);
+  // The folder travels as additionalData (resolved by the second launch), not re-parsed from
+  // argv, which Electron may extend or reorder with Chromium switches.
+  app.on("second-instance", (_e, _argv, _cwd, data) => {
+    const folder = (data as { folder?: unknown } | null)?.folder;
+    if (typeof folder === "string") o.onFolder?.(folder);
     const win = currentWindow;
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
