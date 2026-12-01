@@ -1,5 +1,8 @@
+import { graphicsSummary } from "../shared/graphics-summary.js";
 import type { CrashReport } from "./crash-report.js";
 import { redactPaths } from "./sinks.js";
+
+export { graphicsSummary };
 
 /** An ISO time, or the raw value when it isn't a date (report files are not re-validated). */
 function isoTime(t: unknown): string {
@@ -38,6 +41,7 @@ export function formatReportText(
       `  Node: ${r.env.node}`,
       ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
       ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
+      ...(graphicsSummary(r.env.gpu) ? [`  Graphics: ${graphicsSummary(r.env.gpu)}`] : []),
     );
   }
   lines.push(

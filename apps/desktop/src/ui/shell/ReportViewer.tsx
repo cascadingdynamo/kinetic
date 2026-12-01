@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import type { CrashReport } from "../../diagnostics/index.js";
+import { graphicsSummary } from "../../shared/graphics-summary.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { useStore } from "../store.js";
@@ -70,7 +71,12 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
       footer={
         <>
           <div className="k-report-options">
-            <label className="k-report-option">
+            <label
+              className="k-report-option"
+              title={
+                hasOutput ? undefined : "This report was made before Kinetic kept an output log"
+              }
+            >
               <input
                 type="checkbox"
                 checked={includeOutput && hasOutput}
@@ -85,7 +91,7 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
                 checked={includeSystem}
                 onChange={(e) => setIncludeSystem(e.currentTarget.checked)}
               />
-              Include system info (OS, app versions, graphics)
+              Include system info (OS, graphics, runtime versions)
             </label>
           </div>
           <Button onClick={copy} disabled={!report}>
@@ -174,6 +180,7 @@ function ReportBody({ r }: { r: CrashReport }) {
             ["Electron", r.env.electron],
             ["Chromium", r.env.chrome],
             ["Node", r.env.node],
+            ["Graphics", graphicsSummary(r.env.gpu)],
           ]}
         />
       </Section>

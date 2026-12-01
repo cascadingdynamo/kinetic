@@ -39,7 +39,12 @@ export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-r
 export { fileStamp, resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel, ProcName } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
-export { formatReportForCopy, formatReportText, redactReport } from "./report-text.js";
+export {
+  formatReportForCopy,
+  formatReportText,
+  graphicsSummary,
+  redactReport,
+} from "./report-text.js";
 export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
 

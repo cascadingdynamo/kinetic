@@ -4,6 +4,7 @@ import type { CrashReport } from "../../src/diagnostics/index.js";
 import {
   formatReportForCopy,
   formatReportText,
+  graphicsSummary,
   redactReport,
 } from "../../src/diagnostics/index.js";
 
@@ -118,6 +119,34 @@ describe("system info", () => {
     const t = formatReportText(sys, { includeSystem: false });
     expect(t).toContain("This computer: not included");
     expect(t).not.toMatch(/Electron|Chromium|x64|SteamOS|Node:/);
+  });
+  it("prints one line about graphics from the GPU feature status", () => {
+    const gpu = {
+      gpu_compositing: "enabled",
+      webgl: "enabled_on",
+      rasterization: "disabled_software",
+      video_decode: "unavailable_software",
+      "2d_canvas": "enabled",
+    };
+    expect(formatReportText({ ...sys, env: { ...sys.env, gpu } })).toContain(
+      "  Graphics: GPU compositing on, WebGL on, rasterization off, video decode off",
+    );
+    expect(graphicsSummary(gpu)).toBe(
+      "GPU compositing on, WebGL on, rasterization off, video decode off",
+    );
+  });
+  it("graphics: a status Kinetic could not read says so; an old report without it has no line", () => {
+    expect(graphicsSummary("unavailable: no GPU")).toBe("unavailable: no GPU");
+    expect(graphicsSummary(undefined)).toBeUndefined();
+    expect(graphicsSummary({ other: 1 })).toBeUndefined();
+    expect(formatReportText(sys)).not.toContain("Graphics:");
+  });
+  it("leaves graphics out with the rest when includeSystem is false", () => {
+    const t = formatReportText(
+      { ...sys, env: { ...sys.env, gpu: { webgl: "enabled" } } },
+      { includeSystem: false },
+    );
+    expect(t).not.toContain("Graphics");
   });
   it("an old report without osName still prints its os string", () => {
     expect(formatReportText(report)).toContain("OS: Linux 6 (x64)");

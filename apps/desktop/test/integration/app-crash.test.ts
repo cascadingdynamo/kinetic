@@ -165,8 +165,14 @@ describe("closed unexpectedly", () => {
     const boxes = "[...document.querySelectorAll('dialog[open] footer input[type=checkbox]')]";
     expect(await second.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, true]);
     expect(await second.ui(`${boxes}.map((b) => b.closest('label')?.textContent?.trim())`)).toEqual(
-      ["Include output log", "Include system info (OS, app versions, graphics)"],
+      ["Include output log", "Include system info (OS, graphics, runtime versions)"],
     );
+    // Each option is easy to hit (WCAG 2.5.8: at least 24 px tall).
+    expect(
+      await second.ui(
+        `${boxes}.every((b) => b.closest('label').getBoundingClientRect().height >= 24)`,
+      ),
+    ).toBe(true);
     const box = `${boxes}[0]`;
     const sysBox = `${boxes}[1]`;
     const shape = `JSON.stringify([...document.querySelectorAll('dialog[open] footer button, dialog[open] footer label')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })) + JSON.stringify((() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })())`;
@@ -192,13 +198,16 @@ describe("closed unexpectedly", () => {
       });
       return text;
     };
-    expect(await copied()).toMatch(/^ {2}OS: .+ \(.+\)$/m);
+    const full = await copied();
+    expect(full).toMatch(/^ {2}OS: .+ \(.+\)$/m);
+    expect(full).toMatch(/^ {2}Graphics: .+$/m);
     await second.ui(`${sysBox}.click()`);
     expect(await second.ui(`${sysBox}.checked`)).toBe(false);
     expect(await second.ui(shape)).toBe(footerBefore);
     const without = await copied();
     expect(without).toContain("This computer: not included");
     expect(without).not.toMatch(/^ {2}OS: /m);
+    expect(without).not.toContain("Graphics");
     await second.ui(`${sysBox}.click()`);
     expect(await second.ui(`${sysBox}.checked`)).toBe(true);
     expect(await second.ui(shape)).toBe(footerBefore);

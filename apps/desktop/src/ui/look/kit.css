@@ -1133,6 +1133,7 @@ button.k-status-item:hover {
 .k-report-option {
   display: inline-flex;
   align-items: center;
+  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
   gap: var(--k-space-2);
   color: var(--k-dim);
   font-size: var(--k-text-sm);
