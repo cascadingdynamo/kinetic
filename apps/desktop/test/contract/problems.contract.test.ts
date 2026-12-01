@@ -138,6 +138,41 @@ describe("api.registerProblemSource", () => {
     expect(send).toHaveBeenCalledTimes(2);
   });
 
+  it("a source whose get() returns junk is skipped and the other sources still show", () => {
+    const send = vi.fn();
+    vi.stubGlobal("window", { kinetic: { diagnostics: { send } } });
+    const api = createKineticApi("ext");
+    const junk: unknown[] = [
+      "not a list",
+      null,
+      [null],
+      [7],
+      [{ severity: "fatal", message: "x" }],
+      [{ severity: "error" }],
+      [{ severity: "warning", message: 3 }],
+      [{ severity: "error", message: "fine" }, "junk"],
+    ];
+    junk.forEach((value, i) => {
+      offs.push(
+        api.registerProblemSource({
+          id: `ext.junk${i}`,
+          get: () => value as readonly ApiProblem[],
+          subscribe: () => () => {},
+        }),
+      );
+    });
+    const ok = source("ext.ok", [warn("still here")]);
+    offs.push(api.registerProblemSource(ok.src));
+    expect(listProblems().map((p) => [p.sourceId, p.message])).toEqual([["ext.ok", "still here"]]);
+    expect(problemCounts()).toEqual({ errors: 0, warnings: 1 });
+    // Each junk source is logged once for this version, not on every read.
+    listProblems();
+    expect(send).toHaveBeenCalledTimes(junk.length);
+    expect(send.mock.calls.map((c) => c[0].payload.data.source)).toEqual(
+      junk.map((_, i) => `ext.junk${i}`),
+    );
+  });
+
   it("refuses an id outside the owner prefix", () => {
     const api = createKineticApi("ext");
     expect(() => api.registerProblemSource(source("other.src", [err("x")]).src)).toThrow(

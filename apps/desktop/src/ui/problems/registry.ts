@@ -34,22 +34,36 @@ export function registerProblemSource(s: ApiProblemSource): () => void {
   };
 }
 
+const isProblem = (p: unknown): p is ApiProblem => {
+  const o = p as { severity?: unknown; message?: unknown } | null;
+  return (
+    typeof o === "object" &&
+    o !== null &&
+    (o.severity === "error" || o.severity === "warning") &&
+    typeof o.message === "string"
+  );
+};
+
+/** A source's problems; one that throws or returns junk counts as none (logged once per version,
+    since the list is cached per version). */
 function read(s: ApiProblemSource): readonly ApiProblem[] {
   try {
-    return s.get();
+    const list: unknown = s.get();
+    if (Array.isArray(list) && list.every(isProblem)) return list;
   } catch {
-    sendDiag({
-      type: "log",
-      payload: {
-        t: new Date().toISOString(),
-        level: "warn",
-        proc: "ui",
-        msg: "problem source failed",
-        data: { source: s.id },
-      },
-    });
-    return [];
+    // reported below, like junk
   }
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg: "problem source failed",
+      data: { source: s.id },
+    },
+  });
+  return [];
 }
 
 let cache: { version: number; list: readonly ProblemEntry[]; counts: ApiProblemCounts } | undefined;

@@ -164,8 +164,9 @@ export interface ActivationResult {
 }
 
 /**
- * Activates each module in order, as owner `<module id>`. One that throws while activating has
- * what it registered so far undone and gets a warning toast; the others still start.
+ * Activates each module in order, as owner `<module id>`. One that throws while activating (or
+ * whose `activate` returns a promise that rejects, later) has what it registered undone, leaves
+ * `active` for `failed` and gets a warning toast; the others still start.
  */
 export function activateExtensions(
   list: readonly ExtensionModule[],
@@ -173,25 +174,40 @@ export function activateExtensions(
 ): ActivationResult {
   const active: string[] = [];
   const failed: { id: string; reason: string }[] = [];
-  const undos: (() => void)[] = [];
+  const running: { id: string; undo(): void }[] = [];
+  const fail = (ext: ExtensionModule, undo: () => void, e: unknown) => {
+    undo();
+    const reason = e instanceof Error ? e.message : String(e);
+    failed.push({ id: ext.id, reason });
+    useStore.getState().toast(`“${ext.title}” didn't start: ${reason}`, "warn");
+  };
   for (const ext of list) {
     const { api, undo } = buildApi(ext.id, deps);
+    let returned: unknown;
     try {
-      ext.activate(api);
-      active.push(ext.id);
-      undos.push(undo);
+      returned = ext.activate(api);
     } catch (e) {
-      undo();
-      const reason = e instanceof Error ? e.message : String(e);
-      failed.push({ id: ext.id, reason });
-      useStore.getState().toast(`“${ext.title}” didn't start: ${reason}`, "warn");
+      fail(ext, undo, e);
+      continue;
+    }
+    const entry = { id: ext.id, undo };
+    active.push(ext.id);
+    running.push(entry);
+    if (returned instanceof Promise) {
+      returned.catch((e: unknown) => {
+        const i = running.indexOf(entry);
+        if (i < 0) return; // already deactivated
+        running.splice(i, 1);
+        active.splice(active.indexOf(ext.id), 1);
+        fail(ext, undo, e);
+      });
     }
   }
   return {
     active,
     failed,
     deactivate() {
-      for (const undo of undos.splice(0).reverse()) undo();
+      for (const r of running.splice(0).reverse()) r.undo();
     },
   };
 }
