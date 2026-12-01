@@ -49,7 +49,7 @@ describe("loadProjectFolder", () => {
   });
 
   it("reports a missing project.json", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "va-empty-"));
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-empty-"));
     try {
       const r = await loadProjectFolder(dir);
       expect(r.json).toBeNull();
@@ -61,7 +61,7 @@ describe("loadProjectFolder", () => {
   });
 
   it("reports invalid JSON", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "va-bad-"));
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-bad-"));
     try {
       writeFileSync(join(dir, "project.json"), "{ nope");
       const r = await loadProjectFolder(dir);

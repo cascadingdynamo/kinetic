@@ -57,7 +57,7 @@ function pixel(png: PNG, x: number, y: number): string {
   return `#${hex(png.data[i])}${hex(png.data[i + 1])}${hex(png.data[i + 2])}`;
 }
 
-const tmpRoot = mkdtempSync(join(tmpdir(), "va-rh-"));
+const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-rh-"));
 let n = 0;
 /** Writes a project folder: 200x200, 30 fps, 30 frames, black background, by default. */
 function makeProject(o: {

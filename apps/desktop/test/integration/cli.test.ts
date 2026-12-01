@@ -24,7 +24,7 @@ const desktopDir = join(here, "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
 const example = join(repoRoot, "examples", "hello-short");
 const fixtures = join(here, "..", "fixtures");
-const tmpRoot = mkdtempSync(join(tmpdir(), "va-cli-"));
+const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-cli-"));
 const diagDir = join(tmpRoot, "diagnostics");
 
 interface Run {
