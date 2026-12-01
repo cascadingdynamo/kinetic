@@ -72,7 +72,7 @@ export function validateProject(
       add(
         "warning",
         "odd-size",
-        `Export needs an even width and height. Change ${v} to ${v - 1} or ${v + 1}.`,
+        `Export needs an even width and height. Change ${v} to ${v > 1 ? `${v - 1} or ${v + 1}` : v + 1}.`,
         ["settings", key],
       );
     }

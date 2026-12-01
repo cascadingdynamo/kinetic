@@ -33,6 +33,14 @@ describe("validateProject", () => {
     expect(validateProject(k, registry).problems[0]?.path).toEqual(["settings", "height"]);
   });
 
+  it("never suggests a size below 2", () => {
+    const j = minimal();
+    (j.settings as Json).width = 1;
+    expect(validateProject(j, registry).problems[0]?.message).toBe(
+      "Export needs an even width and height. Change 1 to 2.",
+    );
+  });
+
   it("flags overlapping clips on the later clip", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30), clip("b", 20, 30)]);

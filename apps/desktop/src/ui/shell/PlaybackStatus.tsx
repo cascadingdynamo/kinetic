@@ -1,7 +1,9 @@
 /** The status bar's playback facts: frame and time, the shuttle speed while playing, dropping frames. */
+import { describeSize } from "@kinetic/project";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { formatTime } from "../panels/preview/clock.js";
 import { useStore } from "../store.js";
+import { videoSizeOf } from "../video-size.js";
 
 export function PlaybackStatus() {
   const project = useStore((s) => s.project);
@@ -28,5 +30,18 @@ export function PlaybackStatus() {
         </span>
       )}
     </>
+  );
+}
+
+/** The video's size and aspect ratio, next to the project name. */
+export function VideoSizeStatus() {
+  const project = useStore((s) => s.project);
+  if (!project) return null;
+  const { width, height } = videoSizeOf(project.load.project);
+  const text = describeSize(width, height);
+  return (
+    <span data-status="size" role="img" aria-label={`Video size: ${text}`}>
+      <StatusItem tooltip="Video size and aspect ratio">{text}</StatusItem>
+    </span>
   );
 }

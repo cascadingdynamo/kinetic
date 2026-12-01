@@ -36,6 +36,19 @@ describe("aspectLabel", () => {
   it("reduces an unknown ratio", () => {
     expect(aspectLabel(1000, 600)).toBe("5:3");
   });
+  it("matches a known aspect within 1%", () => {
+    expect(aspectLabel(2520, 1080)).toBe("21:9");
+    expect(aspectLabel(1921, 1080)).toBe("16:9");
+  });
+  it("shows a decimal when the ratio does not reduce to small numbers", () => {
+    expect(aspectLabel(1501, 1007)).toBe("1.49:1");
+    expect(aspectLabel(1081, 1920)).toBe("9:16");
+  });
+  it("gives no label for sizes that are not positive whole numbers", () => {
+    expect(aspectLabel(0, 0)).toBe("");
+    expect(aspectLabel(1.5, 2)).toBe("");
+    expect(describeSize(0, 10)).toBe("0 × 10");
+  });
 });
 
 describe("describeSize", () => {

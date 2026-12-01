@@ -21,7 +21,7 @@ import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
-import { PlaybackStatus } from "./PlaybackStatus.js";
+import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
 import { ProblemsStatus, StatusBar } from "./StatusBar.js";
@@ -95,6 +95,7 @@ export function App({ menuBar, children }: AppProps) {
           ) : (
             <>
               <StatusItem>{project ? project.name : "No project"}</StatusItem>
+              <VideoSizeStatus />
               <PlaybackStatus />
             </>
           )

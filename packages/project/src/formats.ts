@@ -39,20 +39,32 @@ export function findFormat(width: number, height: number): VideoFormat | undefin
   return VIDEO_FORMATS.find((x) => x.width === width && x.height === height);
 }
 
-/** The aspect of a known format, or of any size with the same ratio; else the reduced ratio. */
+/**
+ * The aspect of a known format, or of any size with the same ratio or within 1% of one; else the
+ * reduced ratio ("5:3"), or a decimal ("1.78:1") when the reduced terms are not small.
+ */
 export function aspectLabel(width: number, height: number): string {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width <= 0 || height <= 0) return "";
   const exact = findFormat(width, height);
   if (exact) return exact.aspect;
   const same = VIDEO_FORMATS.find((x) => x.width * height === x.height * width);
   if (same) return same.aspect;
-  const g = gcd(width, height) || 1;
-  return `${width / g}:${height / g}`;
+  const ratio = width / height;
+  const nominal = (aspect: string): number => {
+    const [w = 1, h = 1] = aspect.split(":").map(Number);
+    return w / h;
+  };
+  const near = VIDEO_FORMATS.find((x) => Math.abs(ratio / nominal(x.aspect) - 1) <= 0.01);
+  if (near) return near.aspect;
+  const g = gcd(width, height);
+  const [w, h] = [width / g, height / g];
+  if (w <= 50 && h <= 50) return `${w}:${h}`;
+  return `${(Math.round(ratio * 100) / 100).toString()}:1`;
 }
 
 /** Short text such as "1080 × 1920 · 9:16 vertical". */
 export function describeSize(width: number, height: number): string {
   const aspect = aspectLabel(width, height);
-  const known = VIDEO_FORMATS.some((x) => x.aspect === aspect);
-  const suffix = known && aspect === "9:16" ? " vertical" : "";
-  return `${width} × ${height} · ${aspect}${suffix}`;
+  if (aspect === "") return `${width} × ${height}`;
+  return `${width} × ${height} · ${aspect}${aspect === "9:16" ? " vertical" : ""}`;
 }

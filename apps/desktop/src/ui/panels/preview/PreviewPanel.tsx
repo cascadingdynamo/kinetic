@@ -51,12 +51,7 @@ function PreviewBody({ full }: { full: boolean }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeArea = useStore((s) => s.view.safeArea);
   const { error } = usePreviewUi();
-  // A safe area picked for a vertical video is dropped when the video is not 9:16.
   const applies = safeAreasApply(width, height);
-  useEffect(() => {
-    if (!applies && useStore.getState().view.safeArea !== "none")
-      useStore.getState().setSafeArea("none");
-  }, [applies]);
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0, pad: 0 });

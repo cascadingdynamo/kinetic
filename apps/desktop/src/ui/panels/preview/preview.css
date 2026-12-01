@@ -173,11 +173,6 @@
 .k-timecode-total {
   color: var(--k-faint);
 }
-.k-transport-size {
-  color: var(--k-faint);
-  font-size: var(--k-text-sm);
-  font-variant-numeric: tabular-nums;
-}
 .k-transport-speed {
   color: var(--k-accent);
   font-size: var(--k-text-sm);
@@ -224,11 +219,6 @@
 /* Narrow panel: the time drops its frame count, the tools keep their place. */
 @container (max-width: 460px) {
   .k-timecode-frame {
-    display: none;
-  }
-}
-@container (max-width: 340px) {
-  .k-transport-size {
     display: none;
   }
 }
