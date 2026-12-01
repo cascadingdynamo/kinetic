@@ -18,7 +18,7 @@ Every id an extension registers must start with `<owner>.`, or the call throws. 
 
 **Names.** The UI says "Live Checks" (owner decision). The code and the API say "checks". `packages/project` and the CLI still say "problem"; that is the same idea under an older name.
 
-**Versioning.** `KINETIC_API_VERSION` follows semver. While it is 0.x, any minor may break. 1.0 comes once two features have lived behind the API through one milestone unchanged. Any edit to `index.ts` bumps the version.
+**Versioning.** `KINETIC_API_VERSION` follows semver. While it is 0.x, any minor may break. 1.0 comes once two features have lived behind the API through one milestone unchanged. The surface is the normalized text of `index.ts` (comments and formatting excluded), committed as `apps/desktop/test/contract/api-surface.snap.txt`. The contract suite compares it with the file at the last `v*` tag, and a change needs a higher version.
 
 **Contract tests.** Every public member has a `describe("api.<member>")` in `apps/desktop/test/contract/`. `surface.contract.test.ts` enforces that. A change that breaks one bumps the version or is not allowed.
 
@@ -69,3 +69,8 @@ Items 2 and 3 are their own PRs, both before M3.
 - The API grows only when a real feature needs a door, so some doors (`applyOperations`, `api.log`) stay shut for now.
 - Resilience is not done yet: idea #16 (wrap every extension callback, a circuit breaker, a safe mode) is not built yet. Hardware and storage robustness is idea #17. M3 autosave must be atomic (write a temp file, then rename). A minimal hardware probe arrives with the M4 export dialog.
 - Until the plugin conditions hold, "extension" means in-tree code behind the API, not something a user installs.
+
+## Update 2026-12-01 (ui-drift-guard): versioning is enforced
+- The contract suite now fails when `index.ts` changes without a version bump: the snapshot must match (`npm run api:snapshot` rewrites it), and a surface change since the last `v*` tag needs a higher `KINETIC_API_VERSION`.
+- 0.1.0 shipped in v0.4.0, so the open "bump to 0.2.0 for this PR's renames" question is closed. Any change from now on bumps.
+- Gap: the kit and icons are importable by extensions but are not part of the versioned surface yet.

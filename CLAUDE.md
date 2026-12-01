@@ -87,4 +87,5 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run check` the above plus integration tests (before finishing work)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
