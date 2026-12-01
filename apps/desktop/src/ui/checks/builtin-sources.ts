@@ -1,6 +1,6 @@
 /**
- * The app's own problem sources, registered through the extension API exactly as an outside
- * extension would: project problems (project.json, component builds, missing files, the preview
+ * The app's own check sources, registered through the extension API exactly as an outside
+ * extension would: project checks (project.json, component builds, missing files, the preview
  * worker's findings) and clips that failed to draw, grouped under their clip id.
  */
 import type { ClipError } from "@kinetic/engine";
@@ -8,7 +8,7 @@ import type { Problem } from "@kinetic/project";
 import { NO_EDITOR } from "../../shared/messages.js";
 import { ipcMessage } from "../../shared/project-error.js";
 import { openSettings } from "../commands/overlays.js";
-import type { ApiProblem, KineticApi, Unregister } from "../extension-api/index.js";
+import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
 import { allProblems, useStore } from "../store.js";
 
 export { ipcMessage };
@@ -46,7 +46,7 @@ function place(p: Problem): string {
   return `${p.file}${at}`;
 }
 
-function fromProject(p: Problem): ApiProblem {
+function fromProject(p: Problem): ApiCheck {
   const target = p.file ?? (p.path.length > 0 ? "project.json" : undefined);
   return {
     severity: p.severity,
@@ -57,7 +57,7 @@ function fromProject(p: Problem): ApiProblem {
   };
 }
 
-function fromClip(c: ClipError): ApiProblem {
+function fromClip(c: ClipError): ApiCheck {
   return {
     severity: "error",
     message: c.message,
@@ -68,10 +68,10 @@ function fromClip(c: ClipError): ApiProblem {
   };
 }
 
-/** Registers the built-in sources through `api` (owner "problems"); returns one function that removes both. */
-export function registerBuiltInProblemSources(api: KineticApi): Unregister {
-  const offProject = api.registerProblemSource({
-    id: "problems.project",
+/** Registers the built-in sources through `api` (owner "checks"); returns one function that removes both. */
+export function registerBuiltInCheckSources(api: KineticApi): Unregister {
+  const offProject = api.registerCheckSource({
+    id: "checks.project",
     get: () => allProblems(useStore.getState()).map(fromProject),
     subscribe: (onChange) => {
       let last = allProblems(useStore.getState());
@@ -84,8 +84,8 @@ export function registerBuiltInProblemSources(api: KineticApi): Unregister {
     },
   });
   try {
-    const offClips = api.registerProblemSource({
-      id: "problems.clips",
+    const offClips = api.registerCheckSource({
+      id: "checks.clips",
       get: () => useStore.getState().clipErrors.map(fromClip),
       subscribe: (onChange) => {
         let last = useStore.getState().clipErrors;

@@ -1,7 +1,7 @@
 /**
  * The panel registry: every dockable panel is one module registered here with its id, title,
  * component and default place. Registering it makes it appear in the Window menu, Ctrl+K
- * ("Show Problems"), the presets and layout validation. A panel reads and writes only the store.
+ * ("Show Live Checks"), the presets and layout validation. A panel reads and writes only the store.
  */
 import type { FC } from "react";
 

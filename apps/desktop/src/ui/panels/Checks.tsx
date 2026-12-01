@@ -1,19 +1,14 @@
 /**
- * The Problems panel: everything that is wrong with the open project, as a list. Project problems
+ * The Live Checks panel: everything that is wrong with the open project right now, as a list. Project checks
  * (project.json, component builds, missing files) come first, then clips that failed to draw,
  * grouped under their clip id. A row with a place in a file is a button: it opens that file at
  * that line in the editor. Severity is a word and an icon shape as well as a colour.
  */
-import "./problems.css";
+import "./checks.css";
 import { useSyncExternalStore } from "react";
+import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import {
-  listProblems,
-  type ProblemEntry,
-  problemCounts,
-  subscribeProblems,
-} from "../problems/registry.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
 
@@ -30,29 +25,29 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const label = SEVERITY[severity];
   const body = (
     <>
-      <span className={`k-problem-sev k-problem-sev--${severity}`}>
+      <span className={`k-check-sev k-check-sev--${severity}`}>
         {severity === "error" ? <CloseIcon /> : <AlertIcon />}
         {label}
       </span>
-      <span className="k-problem-text">
-        <span className="k-problem-message">{message}</span>
-        {where && <span className="k-problem-where">{where}</span>}
+      <span className="k-check-text">
+        <span className="k-check-message">{message}</span>
+        {where && <span className="k-check-where">{where}</span>}
       </span>
     </>
   );
   return (
-    <li className="k-problem" data-severity={severity} {...attrs}>
+    <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
         <button
           type="button"
-          className="k-problem-row"
+          className="k-check-row"
           onClick={onOpen}
           aria-label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
         >
           {body}
         </button>
       ) : (
-        <div className="k-problem-row">{body}</div>
+        <div className="k-check-row">{body}</div>
       )}
     </li>
   );
@@ -66,11 +61,11 @@ function summary(errors: number, warnings: number): string {
 }
 
 /** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
-function arrange(list: readonly ProblemEntry[]) {
+function arrange(list: readonly CheckEntry[]) {
   const ungrouped = list
     .filter((p) => p.group === undefined)
     .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
-  const groups = new Map<string, { title: string; rows: ProblemEntry[] }>();
+  const groups = new Map<string, { title: string; rows: CheckEntry[] }>();
   for (const p of list) {
     if (p.group === undefined) continue;
     const g = groups.get(p.group.id) ?? { title: p.group.title, rows: [] };
@@ -80,7 +75,7 @@ function arrange(list: readonly ProblemEntry[]) {
   return { ungrouped, groups: [...groups] };
 }
 
-function rowFor(p: ProblemEntry, key: string) {
+function rowFor(p: CheckEntry, key: string) {
   return (
     <Row
       key={key}
@@ -88,20 +83,20 @@ function rowFor(p: ProblemEntry, key: string) {
       message={p.message}
       where={p.where ?? ""}
       onOpen={p.open}
-      attrs={p.code !== undefined ? { "data-problem": p.code } : {}}
+      attrs={p.code !== undefined ? { "data-check": p.code } : {}}
     />
   );
 }
 
-export function ProblemsPanel() {
-  const list = useSyncExternalStore(subscribeProblems, listProblems);
-  const { errors, warnings } = problemCounts();
+export function ChecksPanel() {
+  const list = useSyncExternalStore(subscribeChecks, listChecks);
+  const { errors, warnings } = checkCounts();
   if (list.length === 0) {
     return (
-      <div className="k-panel" data-panel-body="problems">
+      <div className="k-panel" data-panel-body="checks">
         <EmptyState
           icon={<AlertIcon />}
-          title="No problems"
+          title="All checks pass"
           body="Errors in project.json and in your components show up here."
         />
       </div>
@@ -109,20 +104,20 @@ export function ProblemsPanel() {
   }
   const { ungrouped, groups } = arrange(list);
   return (
-    <div className="k-panel k-problems" data-panel-body="problems">
-      <p className="k-problems-summary" role="status">
+    <div className="k-panel k-checks" data-panel-body="checks">
+      <p className="k-checks-summary" role="status">
         {summary(errors, warnings)}
       </p>
-      <div className="k-problems-scroll">
+      <div className="k-checks-scroll">
         {ungrouped.length > 0 && (
-          <ul className="k-problems-list" aria-label="Project problems">
+          <ul className="k-checks-list" aria-label="Project checks">
             {ungrouped.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
           </ul>
         )}
         {groups.map(([id, g]) => (
-          <section key={id} className="k-problems-clip" data-problem-group={id}>
-            <h3 className="k-problems-clip-title">{g.title}</h3>
-            <ul className="k-problems-list" aria-label={`Problems in ${g.title}`}>
+          <section key={id} className="k-checks-clip" data-check-group={id}>
+            <h3 className="k-checks-clip-title">{g.title}</h3>
+            <ul className="k-checks-list" aria-label={`Checks in ${g.title}`}>
               {g.rows.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
             </ul>
           </section>

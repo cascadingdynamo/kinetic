@@ -3,10 +3,11 @@
  * registries and the store, and activates a list of extension modules. Features get the object it
  * builds; code under src/ui/extensions/ never imports this file.
  */
+
+import { checkCounts, registerCheckSource, subscribeChecks } from "../checks/registry.js";
 import { type CommandCategory, registerCommand, runCommand } from "../commands/registry.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { type Placement, registerPanel } from "../panels/registry.js";
-import { problemCounts, registerProblemSource, subscribeProblems } from "../problems/registry.js";
 import { registerStatusItem } from "../shell/status-items.js";
 import { type StoreState, useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
@@ -128,15 +129,15 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       get: currentSnapshot,
       subscribe: (onChange) => track(subscribeProject(onChange)),
     },
-    problems: {
-      counts: problemCounts,
-      subscribe: (onChange) => track(subscribeProblems(onChange)),
+    checks: {
+      counts: checkCounts,
+      subscribe: (onChange) => track(subscribeChecks(onChange)),
     },
     toast: (text, tone) => useStore.getState().toast(text, tone),
     copyText: (text) => deps.copyText(text),
-    registerProblemSource(source) {
-      own("Problem source", source.id);
-      return track(registerProblemSource(source));
+    registerCheckSource(source) {
+      own("Check source", source.id);
+      return track(registerCheckSource(source));
     },
     registerStatusItem(item) {
       own("Status item", item.id);

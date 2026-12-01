@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { registerCheckSource } from "../../src/ui/checks/registry.js";
 import type { KineticApi } from "../../src/ui/extension-api/index.js";
-import { watchProblemsForOutput } from "../../src/ui/output/events.js";
+import { watchChecksForOutput } from "../../src/ui/output/events.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
-import { registerProblemSource } from "../../src/ui/problems/registry.js";
 
-type P = Parameters<KineticApi["registerProblemSource"]>[0];
+type P = Parameters<KineticApi["registerCheckSource"]>[0];
 type Prob = ReturnType<P["get"]>[number];
 
 function source(id: string) {
   let list: Prob[] = [];
   const subs = new Set<() => void>();
-  const off = registerProblemSource({
+  const off = registerCheckSource({
     id,
     get: () => list,
     subscribe: (cb) => {
@@ -37,10 +37,10 @@ const clip = (message: string, frame = 1): Prob => ({
 
 beforeEach(() => clearOutput());
 
-describe("Output events from problems", () => {
+describe("Output events from checks", () => {
   it("a new clip error adds one Output line; the same error staying does not add another", () => {
-    const src = source("problems.clips");
-    const stop = watchProblemsForOutput();
+    const src = source("checks.clips");
+    const stop = watchChecksForOutput();
     src.set([clip("boom", 1)]);
     src.set([clip("boom", 2)]); // same error, a later frame
     src.set([clip("boom", 3), { severity: "warning", message: "meh" }]);
@@ -54,8 +54,8 @@ describe("Output events from problems", () => {
   });
 
   it("a project error is one line from source Project", () => {
-    const src = source("problems.project");
-    const stop = watchProblemsForOutput();
+    const src = source("checks.project");
+    const stop = watchChecksForOutput();
     src.set([{ severity: "error", message: "project.json is not valid JSON", code: "json" }]);
     src.set([{ severity: "error", message: "project.json is not valid JSON", code: "json" }]);
     expect(listOutput().map((e) => [e.source, e.text])).toEqual([

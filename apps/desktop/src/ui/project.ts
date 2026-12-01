@@ -108,7 +108,7 @@ export async function closeProject(): Promise<void> {
 }
 
 export const titleFor = (name: string | null, hasErrors = false): string =>
-  name ? `${name} · Kinetic${hasErrors ? " — problems" : ""}` : "Kinetic";
+  name ? `${name} · Kinetic${hasErrors ? " — errors" : ""}` : "Kinetic";
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 

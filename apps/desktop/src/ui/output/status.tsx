@@ -32,7 +32,7 @@ function OutputStatus({ api }: { api: KineticApi }) {
   );
 }
 
-/** Registers the item through `api` (owner "output"), left of the problem count. */
+/** Registers the item through `api` (owner "output"), left of the check count. */
 export function registerOutputStatus(api: KineticApi): Unregister {
   return api.registerStatusItem({
     id: "output.status",

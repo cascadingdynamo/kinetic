@@ -98,7 +98,7 @@ describe("commands", () => {
     await until(a, `${STATUS}.textContent === ''`);
   });
 
-  it("an unexpected error in a command shows the internal-problem toast and nothing in Output", async () => {
+  it("an unexpected error in a command shows the internal-error toast and nothing in Output", async () => {
     const a = await openOk();
     await a.ui(
       "window.__kineticTest.api.registerCommand({ id: 'test.bug', title: 'Bug', category: 'View', run: () => { throw new TypeError('x is undefined') } }), 0",
@@ -106,7 +106,7 @@ describe("commands", () => {
     await runFromPalette(a, "bug");
     await until(
       a,
-      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Kinetic hit an internal problem')",
+      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Kinetic hit an internal error')",
     );
     expect(await a.ui(`${STATUS}.textContent`)).toBe("");
   });
@@ -138,7 +138,7 @@ describe("commands", () => {
     await registerFail(a);
     // Everything beside the Output slot: the version label, the problem count and the slot itself.
     const LABEL =
-      "[[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop(), document.querySelector('[data-status=output]'), document.querySelector('[data-status=problems]')].filter(Boolean).map(e => Math.round(e.getBoundingClientRect().left * 10) / 10)";
+      "[[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop(), document.querySelector('[data-status=output]'), document.querySelector('[data-status=checks]')].filter(Boolean).map(e => Math.round(e.getBoundingClientRect().left * 10) / 10)";
     const before = await a.ui(LABEL);
     await runFromPalette(a, "fail on");
     await until(a, `${STATUS}?.textContent === '1 new error'`);

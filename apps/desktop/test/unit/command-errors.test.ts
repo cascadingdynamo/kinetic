@@ -56,7 +56,7 @@ describe("installCommandErrorReporter", () => {
     clearOutput();
   });
 
-  it("an unexpected error in a command goes to diagnostics and the internal-problem toast, not to Output", async () => {
+  it("an unexpected error in a command goes to diagnostics and the internal-error toast, not to Output", async () => {
     clearOutput();
     useStore.setState({ toasts: [] });
     const sent: unknown[] = [];
@@ -72,7 +72,7 @@ describe("installCommandErrorReporter", () => {
     expect(listOutput()).toHaveLength(0);
     const toasts = useStore.getState().toasts;
     expect(toasts).toHaveLength(1);
-    expect(toasts[0]?.text).toBe("Kinetic hit an internal problem");
+    expect(toasts[0]?.text).toBe("Kinetic hit an internal error");
     expect(toasts[0]?.actions?.map((a) => a.label)).toContain("Open diagnostics folder");
     expect(sent).toHaveLength(2);
     expect(sent[0]).toMatchObject({

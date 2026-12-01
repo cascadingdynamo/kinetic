@@ -1,9 +1,9 @@
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
+import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
-import { registerBuiltInProblemSources } from "../../src/ui/problems/builtin-sources.js";
-import { listProblems, problemCounts } from "../../src/ui/problems/registry.js";
 import { useStore } from "../../src/ui/store.js";
 
 const initial = useStore.getState();
@@ -33,48 +33,48 @@ beforeEach(() => {
     { ...initial, problems: [schema], workerProblems: [font], clipErrors: [clip] },
     true,
   );
-  off = registerBuiltInProblemSources(createKineticApi("problems"));
+  off = registerBuiltInCheckSources(createKineticApi("checks"));
 });
 afterEach(() => {
   off?.();
   useStore.setState(initial, true);
 });
 
-describe("built-in problem sources", () => {
-  it("project problems become ungrouped entries from source problems.project", () => {
+describe("built-in check sources", () => {
+  it("project checks become ungrouped entries from source checks.project", () => {
     expect(
-      listProblems()
-        .filter((p) => p.sourceId === "problems.project")
+      listChecks()
+        .filter((p) => p.sourceId === "checks.project")
         .map((p) => [p.sourceId, p.severity, p.code]),
     ).toEqual([
-      ["problems.project", "error", "schema"],
-      ["problems.project", "warning", "missing-asset-file"],
+      ["checks.project", "error", "schema"],
+      ["checks.project", "warning", "missing-asset-file"],
     ]);
   });
-  it("a project problem with a path but no file can open project.json; one with neither cannot", () => {
-    const [a, b] = listProblems();
+  it("a project check with a path but no file can open project.json; one with neither cannot", () => {
+    const [a, b] = listChecks();
     expect(a?.open).toBeTypeOf("function");
     expect(a?.where).toBe("settings.fps");
     expect(b?.open).toBeUndefined();
   });
   it("clip errors become entries grouped under their clip id", () =>
-    expect(listProblems().find((p) => p.sourceId === "problems.clips")).toMatchObject({
+    expect(listChecks().find((p) => p.sourceId === "checks.clips")).toMatchObject({
       code: "draw-threw",
       where: "Boom, frame 3",
       group: { id: "c1", title: "Clip c1" },
     }));
-  it("counts match the old status count: errors = error problems + clip errors", () =>
-    expect(problemCounts()).toEqual({ errors: 2, warnings: 1 }));
+  it("counts match the old status count: errors = error checks + clip errors", () =>
+    expect(checkCounts()).toEqual({ errors: 2, warnings: 1 }));
   it("follows the store", () => {
     useStore.setState({ clipErrors: [] });
-    expect(problemCounts()).toEqual({ errors: 1, warnings: 1 });
+    expect(checkCounts()).toEqual({ errors: 1, warnings: 1 });
   });
   it("registers through the API, so an id without the owner prefix would throw", () => {
-    expect(() => registerBuiltInProblemSources(createKineticApi("other"))).toThrow();
+    expect(() => registerBuiltInCheckSources(createKineticApi("other"))).toThrow();
   });
   it("stops everything when unregistered", () => {
     off?.();
     off = undefined;
-    expect(listProblems()).toEqual([]);
+    expect(listChecks()).toEqual([]);
   });
 });

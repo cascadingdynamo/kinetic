@@ -32,12 +32,12 @@ describe("a failed open takes the right route", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("an unexpected failure goes to diagnostics and the internal-problem toast, not Output", async () => {
+  it("an unexpected failure goes to diagnostics and the internal-error toast, not Output", async () => {
     bridge(async () => ({ ok: false, message: "x is undefined" }));
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Kinetic hit an internal problem",
+      "Kinetic hit an internal error",
     ]);
     expect(sent).toHaveLength(1);
   });

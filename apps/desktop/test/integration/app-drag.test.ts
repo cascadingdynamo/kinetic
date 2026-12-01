@@ -221,7 +221,7 @@ describe.each([
 
   it("⇤ on the left column: a full-height column, lands where shown", async () => {
     const dock = await ui<Rect>(DOCK);
-    const r = await compassDrop("inspector", "problems", "left-span");
+    const r = await compassDrop("inspector", "checks", "left-span");
     expect(landed(r), show(r)).toBe(true);
     if (r.missing) return;
     expect(r.after.x).toBeLessThanOrEqual(dock.x + 3);
@@ -236,7 +236,7 @@ describe.each([
     await sleep(400);
     const dock = await ui<Rect>(DOCK);
     expect((await ui<Rect>(groupRect("timeline"))).w).toBeLessThan(dock.w - 20);
-    const r = await compassDrop("timeline", "problems", "bottom-span");
+    const r = await compassDrop("timeline", "checks", "bottom-span");
     expect(landed(r), show(r)).toBe(true);
     if (r.missing) return;
     expect(r.after.w).toBeGreaterThan(dock.w - 20);
@@ -318,7 +318,7 @@ describe.each([
   it("text selection shows no overlay and changes nothing", async () => {
     const before = await ui<string>(SIG);
     const p =
-      await ui<Pt>(`(() => { const r = document.querySelector('[data-panel-body=problems] p, [data-panel-body=problems] h2, [data-panel-body=problems]').getBoundingClientRect();
+      await ui<Pt>(`(() => { const r = document.querySelector('[data-panel-body=checks] p, [data-panel-body=checks] h2, [data-panel-body=checks]').getBoundingClientRect();
       return [Math.round(r.left + 5), Math.round(r.top + 8)]; })()`);
     const to: Pt = [p[0] + 300, p[1] + 200];
     down(p);

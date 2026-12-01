@@ -14,7 +14,7 @@ describe("panel registry", () => {
     registerBuiltInPanels(); // safe to call twice
     expect(getPanels().map((p) => [p.id, p.title, p.defaultPlacement])).toEqual([
       ["preview", "Preview", "centre"],
-      ["problems", "Problems", "left"],
+      ["checks", "Live Checks", "left"],
       ["inspector", "Inspector", "right"],
       ["timeline", "Timeline", "bottom"],
       ["output", "Output", "bottom"],

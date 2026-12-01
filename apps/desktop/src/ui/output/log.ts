@@ -2,7 +2,7 @@ import type { OutputEntry } from "../../shared/output-entry.js";
 
 /**
  * The Output log: events over time (a command that failed, later a render that finished), as
- * plain structured entries. Problems describes the project's state; Output records what
+ * plain structured entries. Live Checks describes the project's state; Output records what
  * happened. The panel, the status item and (later) agents all read this one list.
  */
 export type { OutputEntry, OutputLevel } from "../../shared/output-entry.js";

@@ -4,6 +4,7 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { setOverlay, useOverlay } from "../commands/overlays.js";
@@ -15,12 +16,11 @@ import { createKineticApi } from "../extension-api/host.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { watchProblemsForOutput } from "../output/events.js";
+import { watchChecksForOutput } from "../output/events.js";
 import { registerOutputStatus } from "../output/status.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { startPlayback } from "../panels/preview/playback.js";
-import { registerBuiltInProblemSources } from "../problems/builtin-sources.js";
 import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
@@ -51,11 +51,11 @@ export function App({ menuBar, children }: AppProps) {
     const offPlaybackCommands = registerPlaybackCommands();
     const offPlayback = startPlayback();
     const offErrors = installCommandErrorReporter();
-    const offOutputEvents = watchProblemsForOutput();
+    const offOutputEvents = watchChecksForOutput();
     const offOutputStatus = registerOutputStatus(createKineticApi("output"));
     const offKeys = installKeyHandler(window);
     const offConnect = connectProject();
-    const offProblems = registerBuiltInProblemSources(createKineticApi("problems"));
+    const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
     // A settings file that could not be read was reset at start: say so once.
     void window.kinetic.settings
       .notice()
@@ -64,7 +64,7 @@ export function App({ menuBar, children }: AppProps) {
     const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
     return () => {
       offNotice();
-      offProblems();
+      offChecks();
       offConnect();
       offKeys();
       offErrors();
@@ -134,8 +134,8 @@ function KitStatus() {
       <StatusItem>00:04.03</StatusItem>
       <StatusItem>2×</StatusItem>
       <StatusItem tone="warn">Dropping frames</StatusItem>
-      <StatusItem tone="bad" onClick={() => {}} tooltip="Show problems">
-        2 problems
+      <StatusItem tone="bad" onClick={() => {}} tooltip="Open Live Checks">
+        2 errors
       </StatusItem>
     </>
   );

@@ -1,6 +1,6 @@
 /**
  * The Output panel: a log of events over time, oldest first, newest at the bottom. It shows the
- * user's own code and project errors (Problems shows what is wrong right now; this keeps what
+ * user's own code and project errors (Live Checks shows what is wrong right now; this keeps what
  * happened). A line is: time, level (icon and word), source, text. A line with detail opens to
  * show it. The view follows new lines only while it is already at the bottom, so reading older
  * lines is never interrupted.

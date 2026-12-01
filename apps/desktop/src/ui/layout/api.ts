@@ -20,7 +20,7 @@ import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
 import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
-import { validateLayout } from "./validate.js";
+import { migrateLayout, validateLayout } from "./validate.js";
 
 export type { SerializedLayout } from "./tree.js";
 export { BUILT_IN_PRESETS, validateLayout };
@@ -89,7 +89,9 @@ function load(j: SerializedLayout): void {
 function presetJson(name: string): SerializedLayout | null {
   if (isBuiltInPreset(name)) return presetLayout(name, need().size(), known(), titleOf);
   const p = userPresets.find((u) => u.name === name);
-  return p && validateLayout(p.layout, known()) ? p.layout : null;
+  if (!p) return null;
+  const layoutJson = migrateLayout(p.layout);
+  return validateLayout(layoutJson, known()) ? layoutJson : null;
 }
 
 function renderPanel(panelId: string, el: HTMLElement): () => void {
@@ -552,11 +554,12 @@ export const layout = {
 
   /** Restores a saved layout, or the Edit preset when there is none. Anything invalid also gets
       the Edit preset, plus a one-line notice to show. */
-  restoreOrDefault(saved: unknown): { notice?: string } {
-    if (saved === undefined || saved === null) {
+  restoreOrDefault(savedRaw: unknown): { notice?: string } {
+    if (savedRaw === undefined || savedRaw === null) {
       layout.reset();
       return {};
     }
+    const saved = migrateLayout(savedRaw); // a layout saved under an old panel id still loads
     if (validateLayout(saved, known())) {
       try {
         load(saved);

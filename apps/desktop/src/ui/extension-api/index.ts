@@ -47,29 +47,29 @@ export interface ApiCommand {
   run: () => void | Promise<void>;
 }
 
-export interface ApiProblem {
+export interface ApiCheck {
   readonly severity: ApiSeverity;
   readonly message: string;
-  /** A short stable id for the kind of problem, e.g. "schema". */
+  /** A short stable id for the kind of check, e.g. "schema". */
   readonly code?: string;
   /** Where it is, in words ("project.json, tracks 1", "Title, frame 12"). */
   readonly where?: string;
-  /** Problems with the same group id are shown together under its title. */
+  /** Checks with the same group id are shown together under its title. */
   readonly group?: { readonly id: string; readonly title: string };
   /** Takes the user to it. */
   readonly open?: () => void;
 }
 
-export interface ApiProblemSource {
+export interface ApiCheckSource {
   /** Must start with "<owner>." */
   id: string;
-  /** The current problems. Called lazily, after `subscribe` reports a change. */
-  get(): readonly ApiProblem[];
+  /** The current checks. Called lazily, after `subscribe` reports a change. */
+  get(): readonly ApiCheck[];
   /** Calls `onChange` whenever `get()` would return something new. */
   subscribe(onChange: () => void): Unregister;
 }
 
-export interface ApiProblemCounts {
+export interface ApiCheckCounts {
   readonly errors: number;
   readonly warnings: number;
 }
@@ -121,15 +121,15 @@ export interface KineticApi {
     /** Calls `onChange` when `get()` would return something new (never for playback alone). */
     subscribe(onChange: () => void): Unregister;
   };
-  problems: {
-    /** Errors and warnings across every problem source. The same object until they change. */
-    counts(): ApiProblemCounts;
+  checks: {
+    /** Errors and warnings across every check source. The same object until they change. */
+    counts(): ApiCheckCounts;
     subscribe(onChange: () => void): Unregister;
   };
   toast(text: string, tone?: ApiTone): void;
   /** Puts plain text on the clipboard; rejects if the app refuses it (e.g. over 1 MB). */
   copyText(text: string): Promise<void>;
-  registerProblemSource(source: ApiProblemSource): Unregister;
+  registerCheckSource(source: ApiCheckSource): Unregister;
   registerStatusItem(item: ApiStatusItem): Unregister;
 }
 

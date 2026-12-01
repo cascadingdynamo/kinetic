@@ -1,0 +1,8 @@
+/* The status bar's check count: a slot as wide as its longest usual text ("12 errors, 12
+   warnings"), right-aligned, so the text changing never moves the items beside it. */
+.k-statusbar [data-status].k-check-count {
+  display: inline-flex;
+  align-items: stretch;
+  justify-content: flex-end;
+  min-width: calc(22ch + var(--k-icon-sm) + var(--k-space-1) + var(--k-space-2) + var(--k-space-2));
+}

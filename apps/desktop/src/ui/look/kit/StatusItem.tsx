@@ -1,6 +1,6 @@
 /**
- * StatusItem: one fact in the status bar (frame, speed, problem count). With `onClick` it is a
- * button (e.g. the problem count opens Problems) and `tooltip` says what clicking does.
+ * StatusItem: one fact in the status bar (frame, speed, check count). With `onClick` it is a
+ * button (e.g. the check count opens Live Checks) and `tooltip` says what clicking does.
  */
 import type { ReactNode } from "react";
 import { Tooltip } from "./Tooltip.js";

@@ -122,7 +122,7 @@ function sync(s: StoreState, prev: StoreState): void {
       worker ??= new PreviewWorker();
       const w = worker;
       w.load(load).then(
-        // Schema, props and asset-decoding problems are found only here: into Problems.
+        // Schema, props and asset-decoding problems are found only here: into Live Checks.
         (r) => {
           if (w === worker && loaded === load) store().setWorkerProblems(load, r.problems);
         },

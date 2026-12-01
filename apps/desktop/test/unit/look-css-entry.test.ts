@@ -11,7 +11,7 @@ describe("panel stylesheets travel with their panels", () => {
     expect(read("look/index.css")).not.toMatch(/panels\//);
   });
   it("each panel stylesheet is imported by its panel module", () => {
-    expect(read("panels/Problems.tsx")).toMatch(/import "\.\/problems\.css"/);
+    expect(read("panels/Checks.tsx")).toMatch(/import "\.\/checks\.css"/);
     expect(read("panels/preview/PreviewPanel.tsx")).toMatch(/import "\.\/preview\.css"/);
   });
 });

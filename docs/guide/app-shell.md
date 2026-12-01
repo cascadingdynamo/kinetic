@@ -18,7 +18,7 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 | Look | `apps/desktop/src/ui/look/` | colour tokens and the small component kit |
 
 ## Panels
-A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Problems, and placeholders for Inspector and Timeline.
+A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Live Checks, and placeholders for Inspector and Timeline.
 
 ## Commands
 Every action (menu item, shortcut, palette entry, drag twin) is a command with an id, title, category and optional `shortcut`, `when`, `repeat`. Shortcuts are written only in the command definition, never in components. A few keys are reserved for editing (Ctrl+Z, Ctrl+Shift+Z, S, Delete) and cannot be bound. Ctrl+K opens the palette; the Help menu lists every shortcut.
@@ -31,7 +31,7 @@ Every action (menu item, shortcut, palette entry, drag twin) is a command with a
 - Why: [decision 0004](../decisions/0004-docking-drag-model.md).
 
 ## The store seam
-Project data enters the page only through `applyPayload` in `apps/desktop/src/ui/store.ts`. The main process (`apps/desktop/src/main/project-session.ts`) opens the folder, watches it, builds a payload (project JSON, component code, problems) and sends it; the page calls `applyPayload`. Panels never read files. A broken edit keeps the last good project and shows the problems. Main finds JSON syntax, bundling and missing-file problems; the preview worker finds the rest (schema, unknown components, invalid props, fonts or images that don't decode) and the page keeps them as `workerProblems`, replaced on every payload. Problems, the status bar count and the window title show both lists together (`allProblems`).
+Project data enters the page only through `applyPayload` in `apps/desktop/src/ui/store.ts`. The main process (`apps/desktop/src/main/project-session.ts`) opens the folder, watches it, builds a payload (project JSON, component code, problems) and sends it; the page calls `applyPayload`. Panels never read files. A broken edit keeps the last good project and shows what is wrong in Live Checks (the UI calls the project's problems "checks"). Main finds JSON syntax, bundling and missing-file problems; the preview worker finds the rest (schema, unknown components, invalid props, fonts or images that don't decode) and the page keeps them as `workerProblems`, replaced on every payload. Live Checks, the status bar count and the window title show both lists together (`allProblems`).
 
 ## Preview path
 The Preview panel runs the same export worker as the CLI inside the UI window (`apps/desktop/src/ui/preview/worker-client.ts`), so a preview frame is pixel-identical to an exported one. A watchdog restarts a stalled worker. Playback state and the clock are in `apps/desktop/src/ui/panels/preview/`. Why: [decision 0006](../decisions/0006-preview-in-ui-worker-and-app-test-harness.md).

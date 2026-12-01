@@ -15,7 +15,7 @@ import { useStore } from "./store.js";
 const MAX = 200;
 
 /** The toast for an application issue. */
-export const INTERNAL_PROBLEM = "Kinetic hit an internal problem";
+export const INTERNAL_ERROR = "Kinetic hit an internal error";
 
 const firstLine = (e: unknown): string => ipcMessage(e).split(/\r?\n/, 1)[0]?.trim() ?? "";
 
@@ -36,11 +36,11 @@ function detailOf(error: unknown): string {
   return frames ? `${message}\n${frames}` : message;
 }
 
-function internalProblemToast(): void {
+function internalErrorToast(): void {
   const { toasts, dismissToast, toast } = useStore.getState();
   // One toast, however many failures: the same words replace the old one (actions stop that by default).
-  for (const t of toasts) if (t.text === INTERNAL_PROBLEM) dismissToast(t.id);
-  toast(INTERNAL_PROBLEM, "warn", [
+  for (const t of toasts) if (t.text === INTERNAL_ERROR) dismissToast(t.id);
+  toast(INTERNAL_ERROR, "warn", [
     {
       label: "Open diagnostics folder",
       run: () => {
@@ -54,7 +54,7 @@ function internalProblemToast(): void {
 
 /**
  * Reports a failed action: always to diagnostics; a project error to Output, anything else to
- * the internal-problem toast.
+ * the internal-error toast.
  */
 export function reportFailure(command: Pick<Command, "id" | "title">, error: unknown): void {
   sendDiag({
@@ -75,7 +75,7 @@ export function reportFailure(command: Pick<Command, "id" | "title">, error: unk
       detail: detailOf(error),
     });
   } else {
-    internalProblemToast();
+    internalErrorToast();
   }
 }
 

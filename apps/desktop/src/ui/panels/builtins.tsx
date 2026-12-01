@@ -1,9 +1,9 @@
 /**
- * The milestone 2 panels. Preview is the real viewer, Problems lists what is wrong; Timeline and Inspector are placeholders for milestone 3.
+ * The milestone 2 panels. Preview is the real viewer, Live Checks lists what is wrong; Timeline and Inspector are placeholders for milestone 3.
  */
 import { OutputPanel } from "../output/OutputPanel.js";
+import { ChecksPanel } from "./Checks.js";
 import { Placeholder } from "./Placeholder.js";
-import { ProblemsPanel } from "./Problems.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
 
@@ -25,9 +25,9 @@ export function registerBuiltInPanels(): void {
     defaultPlacement: "centre",
   });
   registerPanel({
-    id: "problems",
-    title: "Problems",
-    component: ProblemsPanel,
+    id: "checks",
+    title: "Live Checks",
+    component: ChecksPanel,
     defaultPlacement: "left",
   });
   registerPanel({

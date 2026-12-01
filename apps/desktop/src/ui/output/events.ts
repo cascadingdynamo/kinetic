@@ -1,19 +1,19 @@
 /**
- * Output keeps the history of the user's own code and project errors. Problems shows what is
+ * Output keeps the history of the user's own code and project errors. Live Checks shows what is
  * wrong right now; this writes one Output line when an error first appears and none while it
  * stays, so a clip that fails on every frame is one line, not hundreds. Fixed and back again
  * counts as new.
  */
-import { listProblems, subscribeProblems } from "../problems/registry.js";
+import { listChecks, subscribeChecks } from "../checks/registry.js";
 import { appendOutput } from "./log.js";
 
-const SOURCES = new Set(["problems.project", "problems.clips"]);
+const SOURCES = new Set(["checks.project", "checks.clips"]);
 
-export function watchProblemsForOutput(): () => void {
+export function watchChecksForOutput(): () => void {
   let seen = new Set<string>();
   const check = () => {
     const now = new Set<string>();
-    for (const p of listProblems()) {
+    for (const p of listChecks()) {
       if (p.severity !== "error" || !SOURCES.has(p.sourceId)) continue;
       const key = `${p.sourceId}|${p.group?.id ?? ""}|${p.code ?? ""}|${p.message}`;
       now.add(key);
@@ -28,5 +28,5 @@ export function watchProblemsForOutput(): () => void {
     seen = now;
   };
   check();
-  return subscribeProblems(check);
+  return subscribeChecks(check);
 }
