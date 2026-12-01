@@ -30,3 +30,28 @@ Machine: Steam Deck, SteamOS, Wayland session (`DISPLAY=:0` set). Electron 45.5.
 ## Implication
 
 The encoder interface in the plan cannot rely on WebCodecs AAC in Electron here. Options for the owner: bundled FFmpeg for audio (or whole encode) behind the encoder interface, or a non-Chromium AAC encoder (WASM). Not attempted in this spike.
+
+## Round 2 (2026-11-30): AAC extension and hardware encode
+
+### AAC via `@mediabunny/aac-encoder` 1.66.5: PASS (verdict 2 flips to workable)
+
+- Native `canEncodeAudio('aac')` is false; after `registerAacEncoder()` it is true.
+- Output `out-aac.mp4` (gitignored): `ffprobe` shows h264 High 1080x1920, 60 frames, 2.000 s, plus aac LC 48 kHz stereo, 95 packets, 2.005 s (AAC priming/padding adds about 5 ms). `ffmpeg -f null` decodes with no errors. Mediabunny reads it back: avc + aac, 48000 Hz, 2 ch, duration 2.005 s. `volumedetect` peak -10.4 dB, matching 0.3 amplitude, so the 440 Hz tone is present.
+- Time: `audio.add()` of 2 s stereo took 84 ms (including encode worker start). Whole video+audio+finalize about 0.6-0.9 s.
+- Works inside the Web Worker. The extension spawns its own nested worker with embedded WASM (no separate .wasm file to copy). Setup needed:
+  1. Both mediabunny and the extension must be the same module instance. The extension bundle imports the bare specifier `mediabunny`, which a worker cannot resolve without a bundler or import map. The spike's protocol handler rewrites that one import to the mediabunny bundle URL. A real build (esbuild/vite) resolves this natively.
+  2. Optional: set `globalThis[Symbol.for('@mediabunny/aac-encoder:workerUrl')]` to a hosted copy of `dist/bundles/mediabunny-aac-encoder.worker.js` to avoid a `blob:` worker (needed under a strict CSP). The spike used the hosted copy under the custom `spike://` scheme. With a CSP, also allow `'wasm-unsafe-eval'` in `script-src`.
+  3. No asset copying beyond the worker file.
+  The `AudioEncoder.isConfigSupported` check on the browser still says false, which is expected; use mediabunny's `canEncodeAudio`.
+
+### Hardware H.264 probe: NOT USABLE (informational)
+
+Default Electron: `VideoEncoder.isConfigSupported` for avc 1080x1920 `prefer-hardware` = false; `no-preference` and `prefer-software` = true. HEVC is false for all (including prefer-hardware).
+
+With `--enable-features=AcceleratedVideoEncoder,VaapiVideoEncoder --ignore-gpu-blocklist` (Wayland, no ozone override) `prefer-hardware` config probe turns true (HEVC still false). But the real encode fails: Chromium logs `video_encode_accelerator_adapter.cc:317 Unable to create a mappable shared image` and the encoder errors ("Encoding error"). Same with `VaapiIgnoreDriverChecks`, `use-gl=angle --use-angle=gl`, and `disable-gpu-sandbox --disable-features=Vulkan`. Under `--ozone-platform=x11` (with angle=gl, egl, or angle=vulkan) the probe itself returns false and a forced prefer-hardware config is rejected. No combination produced a working hardware encode. Note: `vainfo` is not installed, so VA-API driver state was not inspected directly. No time was spent beyond the probe budget.
+
+Software baseline (OpenH264, hardwareAcceleration no-preference): 60 frames 1080x1920 in 0.60-0.72 s, about 85-100 fps including canvas drawing. That is fast enough; the output format stays H.264 software.
+
+### Round 2 verdict
+
+AAC: use the extension (works in a worker). Hardware encode: does not work here; plan on software OpenH264. Sandbox and font findings from round 1 are unchanged.

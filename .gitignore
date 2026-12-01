@@ -10,4 +10,4 @@ coverage/
 *.swp
 *~
 spikes/*/node_modules/
-spikes/*/out.mp4
+spikes/*/out*.mp4

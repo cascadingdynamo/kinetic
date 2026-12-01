@@ -12,5 +12,5 @@
     if (m.done) await post('/done', JSON.stringify(m.done));
   };
   w.onerror = (e) => post('/done', JSON.stringify({ ok: false, error: 'worker error: ' + e.message }));
-  w.postMessage('start');
+  w.postMessage({ hw: new URL(location.href).searchParams.get('hw') ?? 'no-preference' });
 </script>
