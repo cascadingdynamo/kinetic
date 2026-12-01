@@ -1,7 +1,9 @@
 /** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
+import "./look/index.css";
 import { createRoot } from "react-dom/client";
 import { setOverlay } from "./commands/overlays.js";
 import { installUiDiagnostics } from "./diagnostics.js";
+import { registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -20,6 +22,9 @@ Object.assign(window, {
     goTo: () => setOverlay("goto"),
   },
 });
+
+// Temporary test handle (extended in a later task, then gated behind test hooks).
+Object.assign(window, { __kineticTest: { registerPanel } });
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);

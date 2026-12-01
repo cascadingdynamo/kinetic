@@ -1,7 +1,5 @@
-/* The UI's stylesheet entry, bundled to dist/ui.css: tokens first, then the kit and the dock. */
+/* The UI's stylesheet entry, bundled to dist/ui.css: tokens first, then the kit and the dock; panels bring their own. */
 @import "dockview-core/styles.css";
 @import "./tokens.css";
 @import "./kit.css";
 @import "../layout/layout.css";
-@import "../panels/preview/preview.css";
-@import "../panels/problems.css";

@@ -5,7 +5,7 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { getPanel, getPanels } from "../panels/registry.js";
+import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import {
   createDragMachine,
@@ -57,6 +57,7 @@ const ov = (): Overlay => {
 };
 let drag: DragMachine | null = null;
 let menuHost: { el: HTMLElement; root: Root } | null = null;
+let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
 const changeListeners = new Set<() => void>();
@@ -94,7 +95,7 @@ function renderPanel(panelId: string, el: HTMLElement): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
   const root = createRoot(el);
-  root.render(createElement(def.component));
+  root.render(createElement(def.component, def.props ?? {}));
   return () => queueMicrotask(() => root.unmount());
 }
 
@@ -381,6 +382,12 @@ export const layout = {
     });
     drag = createDragMachine(dragDeps());
     hoverListeners.add(previewHovered);
+    // a panel unregistered at run time closes if it is open
+    const d = dock;
+    offPanels = subscribePanels(() => {
+      const ids = new Set(known());
+      for (const p of [...d.api.panels]) if (!ids.has(p.id)) p.api.close();
+    });
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
@@ -394,6 +401,8 @@ export const layout = {
   unmount(): void {
     drag?.cancel("blur");
     drag = null;
+    offPanels?.();
+    offPanels = null;
     hoverListeners.delete(previewHovered);
     overlay?.dispose();
     overlay = null;

@@ -295,6 +295,38 @@ describe.each([
     expect(await menuLabels(a)).toContain("Stack with Problems");
   });
 
+  it("a panel registered at run time appears in the Window menu, opens, and closes when unregistered", async () => {
+    const a = await start();
+    await a.ui(
+      "void (window.__off = window.__kineticTest.registerPanel({id:'t.late', title:'Late', component: () => null, defaultPlacement:'right'}))",
+    );
+    await openMenuBar(a, "Window");
+    expect(await menuLabels(a)).toContain("Show Late");
+    press(a, "Escape");
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "show late");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    const TAB = `!!document.querySelector('.k-tab[data-panel="t.late"]')`;
+    await until(a, TAB);
+    expect(await a.ui(TAB)).toBe(true);
+    await a.ui("window.__off()");
+    await until(a, `!(${TAB})`);
+    expect(await a.ui(TAB)).toBe(false);
+  });
+
+  it("panel stylesheets still apply (Problems layout from problems.css)", async () => {
+    const a = await start();
+    // the empty Problems panel has no .k-problems element, so probe the rule with one
+    expect(
+      await a.ui(
+        `(() => { const e = document.createElement("div"); e.className = "k-problems";
+           document.body.append(e); const d = getComputedStyle(e).display; e.remove(); return d; })()`,
+      ),
+    ).toBe("flex");
+  });
+
   it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
     const a = await start(tmpUserData());
     const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;

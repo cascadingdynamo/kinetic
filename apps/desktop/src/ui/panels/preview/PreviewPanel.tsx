@@ -8,6 +8,7 @@
  * panel, drag it (or scroll with Shift/the scrollbars) to look around. F shows the panel alone,
  * full screen; Esc puts it back.
  */
+import "./preview.css";
 import {
   type PointerEvent as ReactPointerEvent,
   useEffect,

@@ -4,6 +4,7 @@
  * grouped under their clip id. A row with a place in a file is a button: it opens that file at
  * that line in the editor. Severity is a word and an icon shape as well as a colour.
  */
+import "./problems.css";
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { NO_EDITOR } from "../../shared/messages.js";
