@@ -49,7 +49,7 @@ app.whenReady().then(async () => {
   check('tab switch to Safe zones: page height and scroll unchanged', h0 === h1 && y0 === y1, `height ${h0}->${h1}, scroll ${y0}->${y1}`);
 
   // safe tab
-  const S = ['.side .seg', '#sz-src', '.controls', '#sz-dev', '#crop', '#numswrap', '#sz-adjust', '.framebox'];
+  const S = ['.side .seg', '#sz-src', '.controls', '#sz-view', '#sz-dev', '#crop', '#numswrap', '#sz-adjust', '.framebox'];
   const s0 = await snap(S);
   for (const p of ['tiktok', 'shorts', 'reels']) {
     await click(`[data-plat=${p}]`, 250);
@@ -61,6 +61,13 @@ app.whenReady().then(async () => {
     }
     await js(`(()=>{const s=document.getElementById('sz-dev');s.selectedIndex=0;s.dispatchEvent(new Event('change'));})()`);
   }
+  // Reels' second viewer (opened from a message), every phone
+  await click('[data-plat=reels]', 250);
+  await js(`(()=>{const s=document.getElementById('sz-view');s.value='reelsMsg';s.dispatchEvent(new Event('change'));})()`); await wait(200);
+  same('Reels viewer: opened from a message: nothing moves', s0, await snap(S));
+  { const n = await js('document.getElementById("sz-dev").options.length');
+    for (let i = 0; i < n; i++) { await js(`(()=>{const s=document.getElementById('sz-dev');s.selectedIndex=${i};s.dispatchEvent(new Event('change'));})()`); await wait(120); same('Reels from a message, phone ' + i + ': nothing moves', s0, await snap(S)); } }
+  await js(`(()=>{const s=document.getElementById('sz-view');s.value='reels';s.dispatchEvent(new Event('change'));})()`); await wait(200);
   await click('#crop', 150); same('crop marks off: nothing moves', s0, await snap(S)); await click('#crop', 150);
   await click('[data-plat=shorts]', 250);
   await click('#optional', 150); same('Shorts, optional areas off: nothing moves', s0, await snap(S));
