@@ -59,10 +59,6 @@ button.k-check-row:hover {
   font-size: var(--k-text-sm);
   font-weight: var(--k-weight-strong);
 }
-.k-check-sev .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
 .k-check-sev--error {
   color: var(--k-bad);
 }

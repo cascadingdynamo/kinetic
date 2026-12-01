@@ -21,7 +21,7 @@ import {
 function FailureText({ failure }: { failure: StartFailure }) {
   return (
     <>
-      <CloseIcon />
+      <CloseIcon size="sm" />
       <span className="k-start-error-text">{failure.message}</span>
     </>
   );
@@ -49,7 +49,7 @@ export function StartScreen() {
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
         <div className="k-start-icon" aria-hidden="true">
-          <FolderIcon />
+          <FolderIcon size="lg" />
         </div>
         <h1 className="k-start-title">Open a project</h1>
         <p className="k-start-body">

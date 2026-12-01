@@ -49,7 +49,7 @@ export interface TabHooks {
 }
 
 const CLOSE_SVG =
-  '<svg class="k-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
+  '<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
   'stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
 
 /** Our tab. The inert version (twins) draws the same box with no behaviour. */

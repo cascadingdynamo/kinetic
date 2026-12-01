@@ -188,15 +188,6 @@
   align-items: center;
   gap: var(--k-space-1);
 }
-.k-transport-controls [data-transport="toggle"] {
-  width: var(--k-play-btn);
-  height: var(--k-play-btn);
-  color: var(--k-text);
-}
-.k-transport-controls [data-transport="toggle"] .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
-}
 .k-transport-tools {
   display: flex;
   align-items: center;

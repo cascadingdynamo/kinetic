@@ -1,5 +1,6 @@
 /** Select: pick one of a few named options. A native <select>, so keyboard and type-ahead work. */
 import { useId } from "react";
+import { ChevronDownIcon } from "../icons.js";
 
 export interface SelectOption<T extends string> {
   value: T;
@@ -44,6 +45,9 @@ export function Select<T extends string>({
             </option>
           ))}
         </select>
+        <span className="k-select-chevron" aria-hidden="true">
+          <ChevronDownIcon />
+        </span>
       </div>
       {hint && (
         <span id={`${id}-hint`} className="k-field-hint">

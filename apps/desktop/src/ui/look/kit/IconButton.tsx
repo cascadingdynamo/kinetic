@@ -1,6 +1,7 @@
 /**
  * IconButton: an action shown as an icon only. `label` is required: it is the accessible name and
  * the tooltip ("Play (Space)" with a shortcut). `pressed` makes it a toggle (aria-pressed).
+ * `size`: "lg" is the play button, pair it with a "lg" icon; "sm" is the compact one.
  */
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Tooltip } from "./Tooltip.js";
@@ -11,7 +12,7 @@ export interface IconButtonProps
   label: string;
   shortcut?: string;
   pressed?: boolean;
-  size?: "md" | "sm";
+  size?: "sm" | "md" | "lg";
 }
 
 export function IconButton({
@@ -23,7 +24,9 @@ export function IconButton({
   className,
   ...rest
 }: IconButtonProps) {
-  const cls = ["k-iconbtn", size === "sm" && "k-iconbtn--sm", className].filter(Boolean).join(" ");
+  const cls = ["k-iconbtn", size !== "md" && `k-iconbtn--${size}`, className]
+    .filter(Boolean)
+    .join(" ");
   return (
     <Tooltip title={label} shortcut={shortcut}>
       <button

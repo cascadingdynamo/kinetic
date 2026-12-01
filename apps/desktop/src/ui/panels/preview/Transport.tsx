@@ -36,11 +36,13 @@ function CommandButton({
   icon,
   label,
   pressed,
+  size,
 }: {
   id: string;
   icon: ReactNode;
   label?: string;
   pressed?: boolean;
+  size?: "sm" | "md" | "lg";
 }) {
   const c = getCommands().find((x) => x.id === id);
   return (
@@ -49,6 +51,7 @@ function CommandButton({
       label={label ?? c?.title ?? id}
       {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
       {...(pressed === undefined ? {} : { pressed })}
+      {...(size === undefined ? {} : { size })}
       data-transport={id.split(".").pop()}
       onMouseDown={keepFocus}
       onClick={() => void runCommand(id)}
@@ -209,8 +212,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <CommandButton id="playback.stepBack" icon={<StepBackIcon />} />
           <CommandButton
             id="playback.toggle"
-            icon={playing ? <PauseIcon /> : <PlayIcon />}
+            icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
             label={playing ? "Pause" : "Play"}
+            size="lg"
           />
           <CommandButton id="playback.stepForward" icon={<StepForwardIcon />} />
           <CommandButton id="playback.end" icon={<ToEndIcon />} />

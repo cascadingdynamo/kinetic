@@ -6,9 +6,11 @@
  */
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { DockSideIcon, DockStackIcon } from "../look/icons.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { OverlayView } from "./drag.js";
 import type { ChoiceKey } from "./regions.js";
+import type { Side } from "./tree.js";
 
 /** Extra wait after the snap-back transition before the ghost is removed. */
 const SNAP_GRACE_MS = 10;
@@ -19,39 +21,11 @@ interface OverlayState {
   returning: boolean;
 }
 
-function CompassIcon({ k }: { k: ChoiceKey }) {
-  const side = k.replace("-span", "");
+/** The compass shape for one choice: `stack`, a side, or a side that spans the whole edge. */
+function CompassIcon({ k, size }: { k: ChoiceKey; size: "md" | "lg" }) {
+  if (k === "stack") return <DockStackIcon size={size} />;
   const span = k.endsWith("-span");
-  // drawn pointing left; turned toward its side
-  const turn = { left: 0, top: 90, right: 180, bottom: 270 }[side] ?? 0;
-  return (
-    <svg
-      className="k-icon"
-      viewBox="0 0 16 16"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      focusable="false"
-    >
-      {k === "stack" ? (
-        <>
-          <rect x="2.75" y="4.75" width="8.5" height="8.5" rx="1.5" />
-          <path d="M5.25 2.75h6.5a1.5 1.5 0 0 1 1.5 1.5v6.5" />
-        </>
-      ) : (
-        <g transform={`rotate(${turn} 8 8)`}>
-          {span ? (
-            <path d="M2.75 3v10M14 8H6M9.5 4.5 6 8l3.5 3.5" />
-          ) : (
-            <path d="M13 8H3.5M7 4.5 3.5 8 7 11.5" />
-          )}
-        </g>
-      )}
-    </svg>
-  );
+  return <DockSideIcon side={k.replace("-span", "") as Side} span={span} size={size} />;
 }
 
 function DragOverlay({ get, subscribe }: { get: () => OverlayState; subscribe: Sub }) {
@@ -94,7 +68,7 @@ function DragOverlay({ get, subscribe }: { get: () => OverlayState; subscribe: S
               data-k={b.k}
               style={{ left: b.x, top: b.y }}
             >
-              <CompassIcon k={b.k} />
+              <CompassIcon k={b.k} size={b.outer ? "md" : "lg"} />
             </div>
           ))}
         </div>
@@ -147,14 +121,14 @@ export function createOverlay(): Overlay {
       clearTimeout(timer);
       const ghost = state.view?.ghost;
       if (!ghost || !to || reducedMotion()) return set({ view: null, returning: false });
+      // Read the duration first: a missing token throws here, before the ghost is marked as
+      // returning, so it can never be left stuck on screen.
+      const wait = motionMs("--k-dur-snap") + SNAP_GRACE_MS;
       set({
         view: { scrim: null, boxes: [], compass: null, ghost: { ...ghost, ...to, hint: "" } },
         returning: true,
       });
-      timer = setTimeout(
-        () => set({ view: null, returning: false }),
-        motionMs("--k-dur-snap") + SNAP_GRACE_MS,
-      );
+      timer = setTimeout(() => set({ view: null, returning: false }), wait);
     },
     dispose() {
       clearTimeout(timer);

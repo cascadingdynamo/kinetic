@@ -26,7 +26,7 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const body = (
     <>
       <span className={`k-check-sev k-check-sev--${severity}`}>
-        {severity === "error" ? <CloseIcon /> : <AlertIcon />}
+        {severity === "error" ? <CloseIcon size="sm" /> : <AlertIcon size="sm" />}
         {label}
       </span>
       <span className="k-check-text">

@@ -76,10 +76,6 @@
   background: var(--k-hover);
   color: var(--k-text);
 }
-.k-output-chevron .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
 .k-output-time {
   flex: none;
   color: var(--k-dim);
@@ -92,10 +88,6 @@
   align-items: center;
   align-self: center;
   gap: var(--k-space-1);
-}
-.k-output-level .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
 }
 /* The word is for screen readers: the icon shape and colour carry it for the eye. */
 .k-output-level-word {

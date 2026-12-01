@@ -14,7 +14,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AlertIcon, CloseIcon, CollapseIcon, ExpandIcon, InfoIcon } from "../look/icons.js";
+import {
+  AlertIcon,
+  CloseIcon,
+  CollapseIcon,
+  ExpandIcon,
+  type IconProps,
+  InfoIcon,
+} from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { usePanelVisibility } from "../panels/visibility.js";
@@ -30,11 +37,12 @@ import {
   subscribeOutput,
 } from "./log.js";
 
-const LEVEL: Record<OutputLevel, { word: string; icon: () => React.JSX.Element }> = {
-  info: { word: "Info", icon: InfoIcon },
-  warn: { word: "Warning", icon: AlertIcon },
-  error: { word: "Error", icon: CloseIcon },
-};
+const LEVEL: Record<OutputLevel, { word: string; icon: (props: IconProps) => React.JSX.Element }> =
+  {
+    info: { word: "Info", icon: InfoIcon },
+    warn: { word: "Warning", icon: AlertIcon },
+    error: { word: "Error", icon: CloseIcon },
+  };
 
 /** Within this many pixels of the end counts as "at the bottom". */
 const AT_BOTTOM = 8;
@@ -49,7 +57,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
         {formatTime(e.time)}
       </time>
       <span className={`k-output-level k-output-level--${e.level}`}>
-        <Icon />
+        <Icon size="sm" />
         <span className="k-output-level-word">{word}</span>
       </span>
       <span className="k-output-source">{e.source}</span>
@@ -69,7 +77,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
             aria-controls={open ? detailId : undefined}
             onClick={toggle}
           >
-            {open ? <CollapseIcon /> : <ExpandIcon />}
+            {open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
           </button>
         ) : (
           <span className="k-output-chevron" aria-hidden="true" />
