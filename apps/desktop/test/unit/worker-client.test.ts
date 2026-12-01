@@ -1,6 +1,6 @@
 import type { ClipError } from "@kinetic/engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { isSuperseded, PreviewWorker } from "../../src/ui/preview/worker-client.js";
+import { isSuperseded, PreviewWorker, stallMessage } from "../../src/ui/preview/worker-client.js";
 import {
   disabledMessage,
   type FromWorker,
@@ -49,6 +49,13 @@ const payload = (code = "code-1"): LoadPayload => ({
   componentCode: code,
   assets: [],
 });
+
+/** The error a promise rejects with (an "unexpected" error when it resolves). */
+const failure = (p: Promise<unknown>): Promise<Error> =>
+  p.then(
+    () => new Error("unexpectedly resolved"),
+    (e: unknown) => e as Error,
+  );
 
 /** Lets pending promise callbacks run (setTimeout is faked). */
 const flush = async () => {
@@ -218,6 +225,84 @@ describe("PreviewWorker", () => {
     await expect(f).rejects.toThrow("The project has errors");
     expect(w.requests().map((m) => m.frame)).toEqual([1, 2]);
     w.bitmap(2);
+    expect((await g).bitmap).toEqual({ frame: 2 });
+  });
+
+  it("a load that's never answered times out, and a newer load recovers", async () => {
+    const pw = new PreviewWorker({ stallTimeoutMs: 1000 });
+    // component code with a loop at module top level: the worker never answers
+    const stuck = failure(pw.load(payload("frozen")));
+    const w1 = FakeWorker.all[0] as FakeWorker;
+    const f = failure(pw.frame(1));
+    vi.advanceTimersByTime(999);
+    expect(w1.terminated).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(w1.terminated).toBe(true);
+    expect((await stuck).message).toBe(stallMessage(1000, "loading the project"));
+    expect((await f).message).toBe(stallMessage(1000, "loading the project"));
+    // the user fixes the code
+    const fixed = pw.load(payload("fixed"));
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent[0]).toEqual({ type: "load", ...payload("fixed") });
+    w2.loaded();
+    await fixed;
+    const g = pw.frame(2);
+    w2.bitmap(2);
+    expect((await g).bitmap).toEqual({ frame: 2 });
+  });
+
+  it("a frame answered with no progress times out", async () => {
+    const pw = new PreviewWorker({ stallTimeoutMs: 1000 });
+    const w = await loadedWorker(pw);
+    const f = failure(pw.frame(1));
+    w.reply({ type: "drawing", clipId: "a", component: "Text", frame: 1 });
+    w.reply({ type: "drew", frame: 1 });
+    vi.advanceTimersByTime(1000);
+    expect(w.terminated).toBe(true);
+    expect((await f).message).toBe(stallMessage(1000, "drawing the frame"));
+  });
+
+  it("a load with new code replaces a worker that still has unanswered work", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw, payload("code-1"));
+    const f = pw.frame(4);
+    // w1 never answers; new code arrives before any timer fires
+    const changed = pw.load(payload("code-2"));
+    expect(w1.terminated).toBe(true);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent).toEqual([
+      { type: "load", ...payload("code-2") },
+      { type: "bitmap", frame: 4, skip: [], frameTimeoutMs: 3000 },
+    ]);
+    w2.loaded();
+    await changed;
+    w2.bitmap(4);
+    expect((await f).bitmap).toEqual({ frame: 4 });
+  });
+
+  it("a load with the same code reuses the busy worker", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw, payload("code-1"));
+    void pw.frame(4);
+    void pw.load(payload("code-1"));
+    expect(w1.terminated).toBe(false);
+    expect(FakeWorker.all).toHaveLength(1);
+  });
+
+  it("a frame after the worker failed reloads the project first", async () => {
+    const pw = new PreviewWorker({});
+    const w1 = await loadedWorker(pw);
+    const f = failure(pw.frame(1));
+    w1.onerror?.({ message: "boom", preventDefault() {} } as ErrorEvent);
+    expect((await f).message).toContain("boom");
+    const g = pw.frame(2);
+    const w2 = FakeWorker.all[1] as FakeWorker;
+    expect(w2.sent).toEqual([
+      { type: "load", ...payload() },
+      { type: "bitmap", frame: 2, skip: [], frameTimeoutMs: 3000 },
+    ]);
+    w2.loaded();
+    w2.bitmap(2);
     expect((await g).bitmap).toEqual({ frame: 2 });
   });
 

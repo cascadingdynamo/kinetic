@@ -7,7 +7,11 @@
  * Watchdog, as the render host's `Run` (host/host.ts): when a clip's draw() does not finish within
  * `frameTimeoutMs`, the worker is terminated, the clip is skipped (drawn as a placeholder), a new
  * worker reloads the project and the request is sent again. Skips last until the component code
- * changes. Only one frame request is in flight; a newer request supersedes a queued one.
+ * changes. Any other phase (loading the project, which runs the components' module code, or
+ * handing a frame over) that makes no progress for `stallTimeoutMs` terminates the worker and
+ * fails what is waiting. A load with new component code replaces a worker that still has
+ * unanswered work, so fixing frozen code recovers the preview. Only one frame request is in
+ * flight; a newer request supersedes a queued one.
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
@@ -19,8 +23,11 @@ import {
 } from "../../worker/protocol.js";
 
 export const DEFAULT_FRAME_TIMEOUT_MS = 3000;
+/** Same limit as the render host's stall guard. */
+export const DEFAULT_STALL_TIMEOUT_MS = 30000;
 
 export interface PreviewFrame {
+  /** The caller owns it: `close()` it once it has been shown, or its memory stays held. */
   bitmap: ImageBitmap;
   clipErrors: ClipError[];
 }
@@ -47,6 +54,11 @@ export class PreviewRenderError extends Error {
   }
 }
 
+/** Message for a phase that made no progress (same wording as the render host's). */
+export function stallMessage(ms: number, phase: string): string {
+  return `rendering made no progress for ${ms} ms while ${phase}`;
+}
+
 interface Waiter<T> {
   resolve(v: T): void;
   reject(e: unknown): void;
@@ -68,31 +80,47 @@ type Expect =
 
 export class PreviewWorker {
   private readonly frameTimeoutMs: number;
+  private readonly stallTimeoutMs: number;
   private worker: Worker | undefined;
   private payload: LoadPayload | undefined;
   private readonly skip = new Set<string>();
   private expecting: Expect[] = [];
   private inFlight: FrameRequest | undefined;
   private queued: { frame: number; waiter: Waiter<PreviewFrame> } | undefined;
+  /** One timer, as in the host's Run: the per-clip watchdog or the stall guard. */
   private timer: ReturnType<typeof setTimeout> | undefined;
+  private drawing = false;
   private disposed = false;
 
-  constructor(o: { frameTimeoutMs?: number } = {}) {
+  constructor(o: { frameTimeoutMs?: number; stallTimeoutMs?: number } = {}) {
     this.frameTimeoutMs = o.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS;
+    this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
 
   /** Loads (or reloads) the project; resolves with the worker's problems. */
   load(p: LoadPayload): Promise<{ problems: Problem[] }> {
     if (this.disposed) return Promise.reject(new Error("the preview worker is disposed"));
-    if (this.payload && this.payload.componentCode !== p.componentCode) this.skip.clear();
+    const codeChanged =
+      this.payload !== undefined && this.payload.componentCode !== p.componentCode;
+    if (codeChanged) this.skip.clear();
     this.payload = p;
     return new Promise((resolve, reject) => {
+      const waiter = { resolve, reject };
+      if (codeChanged && this.worker && this.expecting.length > 0) {
+        // The old code may be frozen (e.g. a loop at module top level): start over with the new.
+        this.respawn([waiter]);
+        return;
+      }
       this.post({ type: "load", ...p });
-      this.expecting.push({ kind: "load", waiters: [{ resolve, reject }] });
+      this.expecting.push({ kind: "load", waiters: [waiter] });
+      this.guard();
     });
   }
 
-  /** Draws frame `n`. Rejects with a SupersededError when a newer request replaces it. */
+  /**
+   * Draws frame `n`. The caller owns the returned bitmap and must `close()` it after showing it.
+   * Rejects with a SupersededError when a newer request replaces it while it waits.
+   */
   frame(n: number): Promise<PreviewFrame> {
     if (this.disposed) return Promise.reject(new Error("the preview worker is disposed"));
     if (!this.payload) return Promise.reject(new Error("no project is loaded in the preview"));
@@ -110,18 +138,7 @@ export class PreviewWorker {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
-    this.disarm();
-    this.worker?.terminate();
-    this.worker = undefined;
-    const err = new Error("the preview worker is disposed");
-    for (const e of this.expecting) {
-      if (e.kind === "load") for (const w of e.waiters) w.reject(err);
-      else e.req.reject(err);
-    }
-    this.expecting = [];
-    this.inFlight = undefined;
-    this.queued?.waiter.reject(err);
-    this.queued = undefined;
+    this.failAll(new Error("the preview worker is disposed"));
   }
 
   // ---- internals ----
@@ -137,7 +154,7 @@ export class PreviewWorker {
     worker.onerror = (e) => {
       if (this.worker !== worker) return;
       e.preventDefault();
-      this.failAll(`render worker failed: ${e.message || "unknown error"}`);
+      this.failAll(new PreviewRenderError(`render worker failed: ${e.message || "unknown error"}`));
     };
     return worker;
   }
@@ -147,6 +164,11 @@ export class PreviewWorker {
   }
 
   private send(frame: number, waiter: Waiter<PreviewFrame>): void {
+    if (!this.worker && this.payload) {
+      // The last worker was stopped (a stall or a crash): load the project into a new one first.
+      this.post({ type: "load", ...this.payload });
+      this.expecting.push({ kind: "load", waiters: [] });
+    }
     const req: FrameRequest = {
       frame,
       ...waiter,
@@ -156,6 +178,7 @@ export class PreviewWorker {
     };
     this.inFlight = req;
     this.postFrame(req);
+    this.guard();
   }
 
   private postFrame(req: FrameRequest): void {
@@ -179,30 +202,50 @@ export class PreviewWorker {
   private disarm(): void {
     clearTimeout(this.timer);
     this.timer = undefined;
+    this.drawing = false;
+  }
+
+  /** Arms the stall guard for what the worker owes next (left alone while a clip is drawing). */
+  private guard(): void {
+    if (this.drawing) return;
+    const head = this.expecting[0];
+    clearTimeout(this.timer);
+    this.timer = undefined;
+    if (!head) return;
+    const phase = head.kind === "load" ? "loading the project" : "drawing the frame";
+    const ms = this.stallTimeoutMs;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.failAll(new PreviewRenderError(stallMessage(ms, phase)));
+    }, ms);
   }
 
   private handle(m: FromWorker): void {
     switch (m.type) {
       case "drawing":
         clearTimeout(this.timer);
+        this.drawing = true;
         this.timer = setTimeout(
           () => this.restart(m.clipId, m.component, m.frame),
           this.frameTimeoutMs,
         );
         return;
       case "drew":
-        this.disarm();
+        this.drawing = false;
+        this.guard();
         return;
       case "loaded": {
         const e = this.expecting.shift();
         if (e?.kind === "load") for (const w of e.waiters) w.resolve({ problems: m.problems });
+        this.guard();
         return;
       }
       case "bitmap": {
-        this.disarm();
+        this.drawing = false;
         const e = this.expecting.shift();
         if (e?.kind !== "frame") {
           m.bitmap.close();
+          this.guard();
           return;
         }
         const req = e.req;
@@ -214,10 +257,11 @@ export class PreviewWorker {
           ],
         });
         this.next();
+        this.guard();
         return;
       }
       case "fatal": {
-        this.disarm();
+        this.drawing = false;
         const e = this.expecting.shift();
         const err = new PreviewRenderError(m.message, m.blocked === true);
         if (e?.kind === "load") for (const w of e.waiters) w.reject(err);
@@ -225,6 +269,7 @@ export class PreviewWorker {
           e.req.reject(err);
           this.next();
         }
+        this.guard();
         return;
       }
       case "diag":
@@ -237,9 +282,6 @@ export class PreviewWorker {
 
   /** Watchdog fired: stop the frozen worker, skip the clip, reload and send the request again. */
   private restart(clipId: string, component: string, frame: number): void {
-    this.timer = undefined;
-    this.worker?.terminate();
-    this.worker = undefined;
     const ms = this.frameTimeoutMs;
     const req = this.inFlight;
     // A skip belongs to the code that froze; newer code gets its own chance.
@@ -254,23 +296,38 @@ export class PreviewWorker {
         message: watchdogMessage(ms),
       });
     }
-    // Loads not yet answered are answered by the reload of the newest project.
-    const waiters = this.expecting.flatMap((e) => (e.kind === "load" ? e.waiters : []));
+    this.respawn([]);
+  }
+
+  /**
+   * Replaces the worker: loads the newest project into a fresh one (answering every load still
+   * waiting, plus `extra`) and sends the in-flight request again.
+   */
+  private respawn(extra: Waiter<{ problems: Problem[] }>[]): void {
+    this.disarm();
+    this.worker?.terminate();
+    this.worker = undefined;
+    const waiters = [
+      ...this.expecting.flatMap((e) => (e.kind === "load" ? e.waiters : [])),
+      ...extra,
+    ];
     this.expecting = [];
     if (!this.payload) return;
     this.post({ type: "load", ...this.payload });
     this.expecting.push({ kind: "load", waiters });
+    const req = this.inFlight;
     if (req) {
       req.code = this.payload.componentCode;
       this.postFrame(req);
     }
+    this.guard();
   }
 
-  private failAll(message: string): void {
+  /** Stops the worker and fails everything waiting; the next frame() or load() starts afresh. */
+  private failAll(err: Error): void {
     this.disarm();
     this.worker?.terminate();
     this.worker = undefined;
-    const err = new PreviewRenderError(message);
     for (const e of this.expecting) {
       if (e.kind === "load") for (const w of e.waiters) w.reject(err);
       else e.req.reject(err);
