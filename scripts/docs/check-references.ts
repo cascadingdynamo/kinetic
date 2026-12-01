@@ -122,13 +122,13 @@ export function checkReferences(root: string): Finding[] {
       }
       const add = (problem: string) => found.push({ file, line: l.n, problem });
 
-      for (const m of l.text.matchAll(/npm run ([\w:.-]+)/g)) {
+      for (const m of l.text.matchAll(/npm run (?:-[\w-]+ )*([\w:.-]+)/g)) {
         const name = m[1] ?? "";
         if (!scripts.has(name)) add(`unknown npm script \`${name}\``);
       }
 
       if (cli) {
-        const re = /(?:^|[\s`])(?:kinetic|npm run cli --) ([A-Za-z][\w:-]*)/g;
+        const re = /(?:^|[\s`])(?:kinetic|npm run (?:-[\w-]+ )*cli --) ([A-Za-z][\w:-]*)/g;
         const cmdLine = l.fenced || l.text.includes("`");
         if (cmdLine) {
           for (const m of l.text.matchAll(re)) {

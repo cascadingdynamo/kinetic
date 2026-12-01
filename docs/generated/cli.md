@@ -4,7 +4,7 @@
 
 The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.
 
-Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw), plus the command's own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`.
+Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw), plus the command's own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.
 
 Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpected crash (a crash report is written, see [diagnostics](../guide/diagnostics.md)).
 

@@ -88,6 +88,32 @@ describe("checkReferences", () => {
   });
 });
 
+describe("npm flags before the script name", () => {
+  it("skips flags like --silent and still checks the script and CLI command", () => {
+    const cli = { "docs/generated/cli.md": "# CLI\n\n## validate\n" };
+    const ok = {
+      "README.md": "`npm run --silent build` and `npm run --silent cli -- validate x`.\n",
+    };
+    expect(
+      findings({
+        ...ok,
+        ...cli,
+        "package.json": JSON.stringify({ scripts: { build: "x", cli: "x" } }),
+      }),
+    ).toEqual([]);
+    const bad = { "README.md": "`npm run -s nope` and `npm run --silent cli -- frob x`.\n" };
+    const f = findings({
+      ...bad,
+      ...cli,
+      "package.json": JSON.stringify({ scripts: { cli: "x" } }),
+    });
+    expect(f.map((x) => x.problem)).toEqual([
+      "unknown npm script `nope`",
+      "unknown CLI command `frob` (not in docs/generated/cli.md)",
+    ]);
+  });
+});
+
 describe("checkDocMap", () => {
   it("fails when a glob matches nothing", () => {
     const root = tempRepo({

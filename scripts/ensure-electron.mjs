@@ -1,6 +1,7 @@
 // Makes sure Electron's binary is present. npm may skip Electron's own postinstall (install-script
 // policies, --ignore-scripts), leaving node_modules/electron without its dist folder.
-// Runs before the integration tests: `npm run ensure:electron`.
+// Runs before the integration tests and the CLI: `npm run ensure:electron`. It prints to stderr
+// only, so `npm run --silent cli -- ... --json` keeps stdout pure JSON.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -18,12 +19,12 @@ function binary() {
 
 if (!binary()) {
   const installer = require.resolve("electron/install.js");
-  console.log("ensure:electron: Electron binary missing, downloading it");
-  execFileSync(process.execPath, [installer], { stdio: "inherit" });
+  console.error("ensure:electron: Electron binary missing, downloading it");
+  execFileSync(process.execPath, [installer], { stdio: ["ignore", 2, 2] });
   delete require.cache[require.resolve("electron")];
   if (!binary()) {
     console.error("ensure:electron: Electron is still missing after running its installer");
     process.exit(1);
   }
 }
-console.log(`ensure:electron: ${binary()}`);
+console.error(`ensure:electron: ${binary()}`);

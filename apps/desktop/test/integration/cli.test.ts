@@ -279,6 +279,50 @@ function descendants(pid: number): number[] {
   return out;
 }
 
+describe("the documented commands", () => {
+  /** Runs a command from the repository root and returns its exit code and output. */
+  function sh(cmd: string, args: string[]): Promise<Run> {
+    const started = Date.now();
+    const child = spawn(cmd, args, {
+      cwd: repoRoot,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d: Buffer) => {
+      stdout += d.toString();
+    });
+    child.stderr.on("data", (d: Buffer) => {
+      stderr += d.toString();
+    });
+    return new Promise((resolve) => {
+      child.on("close", (code) => resolve({ code, stdout, stderr, ms: Date.now() - started }));
+    });
+  }
+
+  it("`npm run --silent cli -- ... --json` prints nothing but the JSON on stdout", async () => {
+    const r = await sh("npm", [
+      "run",
+      "--silent",
+      "cli",
+      "--",
+      "validate",
+      "examples/hello-short",
+      "--json",
+    ]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ ok: true, problems: [] });
+  });
+
+  it("the kinetic bin prints nothing but the JSON on stdout", async () => {
+    const bin = join(desktopDir, "bin", "kinetic.mjs");
+    const r = await sh(process.execPath, [bin, "inspect", example, "--json"]);
+    expect(r.code, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toMatchObject({ ok: true });
+  });
+});
+
 describe("crash capture in the CLI", () => {
   it.runIf(process.platform === "linux")(
     "writes a renderer-gone crash report when the render host dies during a command",

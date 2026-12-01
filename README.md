@@ -5,7 +5,8 @@ A code-first, Remotion-like desktop video app: videos are described as data and 
 ## Run it
 - `npm ci` installs everything and activates the git hooks.
 - `npm run check:fast` runs typecheck, lint, architecture rules, unit tests, versioning tests and doc checks.
-- `npm run cli -- export examples/hello-short --out hello.mp4` renders the example video, a 15-second vertical short (`examples/hello-short`: project.json plus two components, a good template). The other commands (`validate`, `inspect`, `render-frame`, `diagnostics`) are in the [CLI reference](docs/generated/cli.md).
+- `npm run cli -- export examples/hello-short --out hello.mp4` renders the example video, a 15-second vertical short (`examples/hello-short`: project.json plus two components, a good template). It fetches Electron's binary and builds the app first when needed. The other commands (`validate`, `inspect`, `render-frame`, `diagnostics`) are in the [CLI reference](docs/generated/cli.md).
+- For machine-readable output add `--json` and run npm with `--silent` so stdout is only JSON: `npm run --silent cli -- validate examples/hello-short --json`. `npm link` installs the same CLI as the `kinetic` command.
 - `npm run check` adds the integration tests (they launch Electron; `npm run ensure:electron` fetches its binary if npm skipped Electron's install script, and runs automatically first). Run it before finishing any piece of work.
 
 ## Where things are
