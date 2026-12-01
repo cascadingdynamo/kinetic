@@ -13,6 +13,8 @@ export interface Driver {
   /** stderr of the Electron process so far (for debugging failures). */
   stderr(): string;
   call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
+  /** Sends a signal to Electron and waits for it to exit. */
+  signal(sig: NodeJS.Signals): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
@@ -87,6 +89,14 @@ export async function startDriver(
         waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
         child.send({ ...cmd, id });
       });
+    },
+    async signal(sig) {
+      if (child.exitCode !== null || child.signalCode !== null) return;
+      const exited = new Promise((r) => child.once("exit", r));
+      child.kill(sig);
+      const t = setTimeout(() => child.kill("SIGKILL"), 8000);
+      await exited;
+      clearTimeout(t);
     },
     async kill() {
       if (child.exitCode !== null || child.signalCode !== null) return;

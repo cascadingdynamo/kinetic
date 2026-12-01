@@ -82,6 +82,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     : previous;
   markRunning(userData);
   app.on("will-quit", () => markCleanExit(userData));
+  // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash.
+  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
   handlers = registerBridgeHandlers({
     settings,
     diagnostics,

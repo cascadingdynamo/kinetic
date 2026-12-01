@@ -22,6 +22,7 @@ type Cmd =
       files: string[];
     }
   | { id: number; cmd: "resize"; width: number; height: number }
+  | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -86,6 +87,11 @@ startWindowApp({
         });
         return { ok: true };
       }
+      case "crashRenderer":
+        // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer
+        // hangs here without ever reporting the process gone.
+        process.kill(wc.getOSProcessId(), "SIGKILL");
+        return { ok: true };
       case "quit":
         setTimeout(() => void app.quit(), 50);
         return { ok: true };

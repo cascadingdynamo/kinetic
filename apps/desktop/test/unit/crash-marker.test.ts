@@ -54,10 +54,16 @@ describe("crash marker", () => {
     expect(lastSession(dir, r)).toEqual({ crashed: false });
   });
 
+  it("a ui report from a session that then quit cleanly → not crashed", () => {
+    markRunning(dir, T0);
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
+    expect(lastSession(dir, [report("u", "ui", later(3))])).toEqual({ crashed: false });
+  });
+
   it("a newer 'ui' report → crashed with its id", () => {
     markRunning(dir, T0);
-    markCleanExit(dir);
-    expect(lastSession(dir, [report("u", "ui", later(3))])).toEqual({
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
+    expect(lastSession(dir, [report("u", "ui", later(12))])).toEqual({
       crashed: true,
       reportId: "u",
     });
@@ -65,7 +71,7 @@ describe("crash marker", () => {
 
   it("a report from before that session started does not count", () => {
     markRunning(dir, T0);
-    markCleanExit(dir);
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
     expect(lastSession(dir, [report("old", "ui", later(-3))])).toEqual({ crashed: false });
   });
 

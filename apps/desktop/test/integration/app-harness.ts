@@ -46,6 +46,10 @@ export interface AppHarness {
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
     files: string[],
   ): Promise<void>;
+  /** Makes the UI window's renderer process crash. */
+  crashRenderer(): Promise<void>;
+  /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
+  signal(sig: NodeJS.Signals): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   quit(): Promise<void>;
@@ -137,6 +141,12 @@ export async function launchApp(o: {
     },
     async capture() {
       return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");
+    },
+    async crashRenderer() {
+      await driver.call({ cmd: "crashRenderer" });
+    },
+    async signal(sig) {
+      await driver.signal(sig);
     },
     async kill() {
       await driver.kill();

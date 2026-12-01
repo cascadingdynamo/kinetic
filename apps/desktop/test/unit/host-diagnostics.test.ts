@@ -192,6 +192,18 @@ describe("HostDiagnosticsRelay: untagged events and bounded memory", () => {
       expect(f.reports.map((r) => r.proc)).toEqual(["ui", "worker"]);
     });
 
+    it("an identical error from worker does not swallow the ui one", () => {
+      const f = fake();
+      const relay = ui(f);
+      const same = (proc: string) => ({
+        type: "crash",
+        payload: { kind: "exception", proc, message: "same", stack: "Error\n    at f (x:1:1)" },
+      });
+      relay.accept(same("worker"), () => false);
+      relay.accept(same("ui"), () => false);
+      expect(f.reports.map((r) => r.proc)).toEqual(["worker", "ui"]);
+    });
+
     it("the host relay still refuses proc ui", () => {
       const f = fake();
       new HostDiagnosticsRelay(f.diag).accept(event("ui"), () => false);

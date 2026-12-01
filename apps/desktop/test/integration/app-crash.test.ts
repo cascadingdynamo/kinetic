@@ -9,6 +9,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -43,6 +44,19 @@ async function launch(o: { userDataDir: string; diagnosticsDir: string; folder?:
   const app = await launchApp({ size: [1280, 800], ...o });
   apps.push(app);
   return app;
+}
+
+/** The `proc` of each crash report written so far (the native-dump folder is not a report). */
+function reportProcs(diagnosticsDir: string): string[] {
+  const crashes = join(diagnosticsDir, "crashes");
+  if (!existsSync(crashes)) return [];
+  return readdirSync(crashes)
+    .filter((id) => existsSync(join(crashes, id, "report.json")))
+    .map(
+      (id) =>
+        (JSON.parse(readFileSync(join(crashes, id, "report.json"), "utf8")) as { proc: string })
+          .proc,
+    );
 }
 
 const DIALOG = "document.querySelector('[data-crash-dialog]')?.closest('dialog[open]')";
@@ -110,16 +124,13 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
   }, 90000);
 
-  it("a window error → next launch shows the dialog and the report viewer", async () => {
+  it("a window error, then the app killed → dialog with the report and the viewer", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
     await first.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
-    await vi.waitFor(() => {
-      const crashes = join(diagnosticsDir, "crashes");
-      expect(existsSync(crashes) && readdirSync(crashes).length).toBe(1);
-    });
-    await first.quit(); // a clean quit: the window's error report alone makes it count
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]));
+    await first.kill();
 
     const second = await launch({ userDataDir, diagnosticsDir });
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
@@ -159,6 +170,45 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true));
     expect(await clickButton(second, "Dismiss")).toBe(true);
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+  }, 90000);
+
+  it("a window error in a session that then quit cleanly → no dialog", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]));
+    await first.quit();
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(second)).toBe(false);
+  }, 90000);
+
+  it("the UI renderer crashing → next launch shows the dialog with a ui report", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.crashRenderer();
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {
+      timeout: 15000,
+    });
+    await first.kill(); // nothing said goodbye after the renderer died
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    expect(await buttons(second)).toContain("View report");
+  }, 90000);
+
+  it("SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.signal("SIGTERM");
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(second)).toBe(false);
+    await second.kill();
+    const third = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
   }, 90000);
 
   it("a CLI render with a throwing component between sessions → no dialog", async () => {

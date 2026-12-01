@@ -120,7 +120,7 @@ export class HostDiagnosticsRelay {
           ?.split("\n")
           .find((l) => /^\s+at /.test(l))
           ?.trim() ?? "";
-      const key = `${pl.kind}\u0000${message}\u0000${firstFrame}`;
+      const key = `${proc}\u0000${pl.kind}\u0000${message}\u0000${firstFrame}`;
       const b = this.bucket(id);
       const seen = b.crashes.get(key);
       if (seen) {
