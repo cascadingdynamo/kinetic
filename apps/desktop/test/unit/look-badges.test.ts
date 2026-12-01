@@ -19,55 +19,27 @@ import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
   cssDeclarations,
+  decodeCss,
+  decodeJs,
   finding,
   inKit,
+  joinStrings,
   type OptOut,
   rel,
+  selectors,
   stripComments,
   uiFiles,
 } from "./look-scan.js";
 
 /**
- * Opt-outs: `"<path>: <source line>": "<reason>"`. Each is a status colour that is not a kit
- * badge yet. A stale entry fails like a violation, so each goes when its code does.
+ * Opt-outs: `"<path>: <source line>": "<reason>"`. None today: every status colour is a kit badge
+ * or a kit notice. A stale entry fails like a violation, so each goes when its code does.
  */
-const OPT_OUTS: Record<string, OptOut> = {
-  "panels/checks.css: color: var(--k-bad);":
-    "Live Checks row severity word; moves to a kit Badge in the kit-only task",
-  "panels/checks.css: color: var(--k-warn);":
-    "Live Checks row severity word; moves to a kit Badge in the kit-only task",
-  "panels/panel-error.css: color: var(--k-bad);":
-    "panel crash icon; moves to a kit EmptyState tone in the kit-only task",
-  "panels/preview/preview.css: color: var(--k-bad);":
-    "preview frame error text; moves to a kit Notice in the kit-only task",
-  "panels/preview/preview.css: color: var(--k-warn);":
-    "dropping-frames text; moves to a kit Notice in the kit-only task",
-  "output/output.css: color: var(--k-warn);":
-    "Output warning level; moves to a kit Badge in the kit-only task",
-  "output/output.css: color: var(--k-bad);":
-    "Output error level; moves to a kit Badge in the kit-only task",
-};
+const OPT_OUTS: Record<string, OptOut> = {};
 
 const TONE = /--k-(?:ok|warn|bad)\b/i;
 /** What only the kit may name: a badge, a status item, the visually hidden class. */
 const KIT_NAME = /badge|k-status-item|visually-hidden/i;
-
-/** Every rule prelude (selector list), comments stripped; at-rules excluded. */
-function selectors(css: string): string[] {
-  const out: string[] = [];
-  for (const m of stripComments(css, "css").matchAll(/([^{};]+)\{/g)) {
-    const s = (m[1] as string).trim();
-    if (!s.startsWith("@")) out.push(s.replace(/\s+/g, " "));
-  }
-  return out;
-}
-
-/** CSS escapes read as the characters they stand for (`\62 ad` is `bad`, `\-` is `-`). */
-export function decodeCss(css: string): string {
-  return css.replace(/\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi, (_m, hex?: string, ch?: string) =>
-    hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : (ch ?? ""),
-  );
-}
 
 /** CSS findings in `css` (a file outside the kit). */
 export function cssFindings(file: string, rawCss: string): string[] {
@@ -80,57 +52,6 @@ export function cssFindings(file: string, rawCss: string): string[] {
   }
   for (const s of selectors(css)) if (KIT_NAME.test(s)) found.push(finding(file, s));
   return found;
-}
-
-/**
- * Join `"a" + "b"` and `` `a${"b"}` `` into one literal, so a name split over pieces is read whole.
- * (Only literal pieces: a name built from a variable is out of reach of a text scan.)
- */
-function joinStrings(text: string): string {
-  const lit = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\$]|\\.)*`/.source;
-  const joined = new RegExp(
-    `\\[\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\]\\s*\\.join\\(\\s*(?:(["'\`])(.*?)\\2)?\\s*\\)`,
-    "g",
-  );
-  const concat = new RegExp(
-    `(${lit})\\s*\\.concat\\(\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\)`,
-    "g",
-  );
-  let out = text;
-  // "a".concat("b", "c").concat("d"): all-literal calls fold into one literal, chains too
-  // (before the rules below, which would split a call's arguments)
-  for (let prev = ""; prev !== out; ) {
-    prev = out;
-    out = out.replace(concat, (_m, head: string, args: string) => {
-      const tail = [...args.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
-      return JSON.stringify(head.slice(1, -1) + tail.join(""));
-    });
-  }
-  for (;;) {
-    const next = out
-      // ["k-", "ba", "dge"].join("") and .join("-"): one literal
-      .replace(joined, (_m, items: string, _q: string, sep?: string) => {
-        const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
-        return JSON.stringify(parts.join(sep ?? ","));
-      })
-      // "a".concat("b", t): the literals side by side join
-      .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
-      .replace(/(["'`])\s*\+\s*\1/g, "")
-      .replace(/(["'`])\s*\+\s*(["'`])/g, "")
-      .replace(/\$\{\s*(["'])([^"'`$]*)\1\s*\}/g, "$2")
-      .replace(/(["'`]),\s*(["'`])\s*\]\s*\.join\(\s*(["'`])\s*\3\s*\)/g, "$1$2]");
-    if (next === out) return out;
-    out = next;
-  }
-}
-
-/** JS escapes read as the characters they stand for: `\x62`, `\u0062`, `\u{62}`. */
-export function decodeJs(src: string): string {
-  return src.replace(
-    /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|u\{([0-9a-f]{1,6})\})/gi,
-    (_m, a?: string, b?: string, c?: string) =>
-      String.fromCodePoint(Number.parseInt((a ?? b ?? c) as string, 16)),
-  );
 }
 
 /** The lines of TS/TSX source that build a badge by hand or use a tone token. */

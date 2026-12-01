@@ -7,6 +7,7 @@ import type { CrashReport } from "../../diagnostics/index.js";
 import { graphicsSummary } from "../../shared/graphics-summary.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Notice } from "../look/kit/Notice.js";
 import { useStore } from "../store.js";
 
 const KIND: Record<CrashReport["kind"], string> = {
@@ -103,9 +104,9 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
     >
       <div data-report-viewer className="k-stack">
         {current && "error" in current ? (
-          <p className="k-crash-text" role="alert">
+          <Notice tone="bad" urgent>
             {current.error}
-          </p>
+          </Notice>
         ) : report ? (
           <ReportBody r={report} />
         ) : (

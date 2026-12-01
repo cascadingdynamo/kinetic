@@ -4,6 +4,7 @@
  * A toast may offer a choice (`actions`, e.g. "Use Compact" / "Don't ask again"): picking one
  * runs it and dismisses the toast. Such a toast stays until answered or dismissed.
  */
+import type { ReactNode } from "react";
 import { CloseIcon } from "../icons.js";
 import { Button } from "./Button.js";
 import { IconButton } from "./IconButton.js";
@@ -43,5 +44,28 @@ export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
       ))}
       <IconButton icon={<CloseIcon />} label="Dismiss" size="sm" onClick={onDismiss} />
     </div>
+  );
+}
+
+/** The polite live region that holds the toasts, bottom right above the status bar. */
+export function ToastStack({
+  children,
+  onPointerEnter,
+  onPointerLeave,
+}: {
+  children: ReactNode;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
+}) {
+  return (
+    <section
+      className="k-toasts"
+      aria-label="Notifications"
+      aria-live="polite"
+      onPointerEnter={onPointerEnter}
+      onPointerLeave={onPointerLeave}
+    >
+      {children}
+    </section>
   );
 }

@@ -50,21 +50,6 @@ button.k-check-row {
 button.k-check-row:hover {
   background: var(--k-hover);
 }
-.k-check-sev {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: var(--k-space-1);
-  min-width: calc(var(--k-space-5) * 3);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-check-sev--error {
-  color: var(--k-bad);
-}
-.k-check-sev--warning {
-  color: var(--k-warn);
-}
 .k-check-text {
   display: flex;
   flex-direction: column;

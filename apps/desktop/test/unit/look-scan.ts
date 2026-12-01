@@ -224,3 +224,71 @@ export function hasRawLength(text: string): boolean {
     (m) => Number(m[1]) !== 0,
   );
 }
+
+/** CSS escapes read as the characters they stand for (`\62 ad` is `bad`, `\-` is `-`). */
+export function decodeCss(css: string): string {
+  return css.replace(/\\(?:([0-9a-f]{1,6})\s?|([^\n]))/gi, (_m, hex?: string, ch?: string) =>
+    hex ? String.fromCodePoint(Math.min(Number.parseInt(hex, 16), 0x10ffff) || 0xfffd) : (ch ?? ""),
+  );
+}
+
+/**
+ * Join `"a" + "b"` and `` `a${"b"}` `` into one literal, so a name split over pieces is read whole.
+ * (Only literal pieces: a name built from a variable is out of reach of a text scan.)
+ */
+export function joinStrings(text: string): string {
+  const lit = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\$]|\\.)*`/.source;
+  const joined = new RegExp(
+    `\\[\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\]\\s*\\.join\\(\\s*(?:(["'\`])(.*?)\\2)?\\s*\\)`,
+    "g",
+  );
+  const concat = new RegExp(
+    `(${lit})\\s*\\.concat\\(\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\)`,
+    "g",
+  );
+  let out = text;
+  // "a".concat("b", "c").concat("d"): all-literal calls fold into one literal, chains too
+  // (before the rules below, which would split a call's arguments)
+  for (let prev = ""; prev !== out; ) {
+    prev = out;
+    out = out.replace(concat, (_m, head: string, args: string) => {
+      const tail = [...args.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
+      return JSON.stringify(head.slice(1, -1) + tail.join(""));
+    });
+  }
+  for (;;) {
+    const next = out
+      // ["k-", "ba", "dge"].join("") and .join("-"): one literal
+      .replace(joined, (_m, items: string, _q: string, sep?: string) => {
+        const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
+        return JSON.stringify(parts.join(sep ?? ","));
+      })
+      // "a".concat("b", t): the literals side by side join
+      .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
+      .replace(/(["'`])\s*\+\s*\1/g, "")
+      .replace(/(["'`])\s*\+\s*(["'`])/g, "")
+      .replace(/\$\{\s*(["'])([^"'`$]*)\1\s*\}/g, "$2")
+      .replace(/(["'`]),\s*(["'`])\s*\]\s*\.join\(\s*(["'`])\s*\3\s*\)/g, "$1$2]");
+    if (next === out) return out;
+    out = next;
+  }
+}
+
+/** JS escapes read as the characters they stand for: `\x62`, `\u0062`, `\u{62}`. */
+export function decodeJs(src: string): string {
+  return src.replace(
+    /\\(?:x([0-9a-f]{2})|u([0-9a-f]{4})|u\{([0-9a-f]{1,6})\})/gi,
+    (_m, a?: string, b?: string, c?: string) =>
+      String.fromCodePoint(Number.parseInt((a ?? b ?? c) as string, 16)),
+  );
+}
+
+/** Every rule prelude (selector list), comments stripped; at-rules excluded. */
+export function selectors(css: string): string[] {
+  const out: string[] = [];
+  for (const m of stripComments(css, "css").matchAll(/([^{};]+)\{/g)) {
+    const s = (m[1] as string).trim();
+    if (!s.startsWith("@")) out.push(s.replace(/\s+/g, " "));
+  }
+  return out;
+}

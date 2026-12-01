@@ -21,6 +21,7 @@ import { runCommand } from "../../commands/registry.js";
 import { AlertIcon, FolderIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
+import { Notice } from "../../look/kit/Notice.js";
 import { useStore } from "../../store.js";
 import { safeAreasApply, useVideoSize } from "./format.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
@@ -211,9 +212,10 @@ function PreviewBody({ full }: { full: boolean }) {
           </div>
         </div>
         {error && (
-          <div className="k-preview-error" role="status">
-            <AlertIcon />
-            <span>Couldn't draw this frame: {error}</span>
+          <div className="k-preview-error">
+            <Notice tone="bad" icon={<AlertIcon />}>
+              Couldn't draw this frame: {error}
+            </Notice>
           </div>
         )}
       </div>

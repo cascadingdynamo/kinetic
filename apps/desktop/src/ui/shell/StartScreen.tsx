@@ -9,6 +9,8 @@ import { useRef } from "react";
 import { runCommand } from "../commands/registry.js";
 import { CloseIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
+import { Notice } from "../look/kit/Notice.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   folderName,
   openProjectFolder,
@@ -17,15 +19,6 @@ import {
   useRecent,
   useStartFailure,
 } from "../project.js";
-
-function FailureText({ failure }: { failure: StartFailure }) {
-  return (
-    <>
-      <CloseIcon size="sm" />
-      <span className="k-start-error-text">{failure.message}</span>
-    </>
-  );
-}
 
 /** The recent list, with a row that just failed kept in its place even once it leaves the list. */
 function useRows(recent: string[], failure: StartFailure | null): string[] {
@@ -67,9 +60,17 @@ export function StartScreen() {
           </Button>
           <Button onClick={() => void runCommand("file.openExample")}>Open example</Button>
           {failure?.slot === "actions" && (
-            <p className="k-start-error" data-start-error role="alert" title={failure.message}>
-              <FailureText failure={failure} />
-            </p>
+            <Notice
+              tone="bad"
+              urgent
+              truncate
+              icon={<CloseIcon />}
+              title={failure.message}
+              className="k-start-notice"
+              data-start-error
+            >
+              {failure.message}
+            </Notice>
           )}
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
@@ -92,9 +93,17 @@ export function StartScreen() {
                     >
                       <span className="k-start-recent-name">{folderName(dir)}</span>
                       {failed ? (
-                        <span className="k-start-error" data-start-error role="alert">
-                          <FailureText failure={failed} />
-                        </span>
+                        <Notice
+                          tone="bad"
+                          as="span"
+                          live={false}
+                          truncate
+                          icon={<CloseIcon />}
+                          className="k-start-notice"
+                          data-start-error
+                        >
+                          {failed.message}
+                        </Notice>
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>
                       )}
@@ -104,6 +113,8 @@ export function StartScreen() {
               })}
             </ul>
           )}
+          {/* The one voice for a failed recent row: the row itself is inside a button. */}
+          <Announce urgent>{rowFailure?.message ?? ""}</Announce>
         </section>
       </div>
     </div>

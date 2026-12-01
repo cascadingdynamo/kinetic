@@ -563,6 +563,9 @@ textarea {
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
+.k-empty--bad .k-empty-icon {
+  color: var(--k-bad);
+}
 .k-empty-title {
   margin: 0;
   color: var(--k-text);
@@ -577,6 +580,39 @@ textarea {
   display: flex;
   gap: var(--k-space-2);
   margin-top: var(--k-space-3);
+}
+
+/* ---------- Notice (look/kit/Notice.tsx) ---------- */
+
+.k-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--k-text-sm);
+  overflow-wrap: anywhere;
+}
+.k-notice--info {
+  color: var(--k-dim);
+}
+.k-notice--warn {
+  color: var(--k-warn);
+}
+.k-notice--bad {
+  color: var(--k-bad);
+}
+.k-notice-icon {
+  display: inline-flex;
+  flex: none;
+}
+.k-notice-text {
+  min-width: 0;
+}
+.k-notice--truncate .k-notice-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- StatusItem ---------- */
@@ -962,22 +998,7 @@ button.k-status-item:hover {
 }
 /* A failed open, said where the user acted. Under the actions it floats in the gap above Recent
    (one line, the whole message in the tooltip); in a recent row it takes the path's place. */
-.k-start-error {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  min-width: 0;
-  margin: 0;
-  color: var(--k-bad);
-  font-size: var(--k-text-sm);
-}
-.k-start-error-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-start-actions > .k-start-error {
+.k-start-actions > .k-start-notice {
   position: absolute;
   top: calc(100% + var(--k-space-1));
   left: 50%;
@@ -985,7 +1006,7 @@ button.k-status-item:hover {
   max-width: var(--k-dialog-w);
   translate: -50% 0;
 }
-.k-start-recent-item .k-start-error {
+.k-start-recent-item .k-start-notice {
   align-self: center;
 }
 .k-start-recent {

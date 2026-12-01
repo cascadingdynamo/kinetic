@@ -52,15 +52,11 @@
   left: var(--k-space-3);
   bottom: var(--k-space-3);
   display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
   max-width: calc(100% - var(--k-space-5));
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
-  color: var(--k-bad);
-  font-size: var(--k-text-sm);
 }
 
 /* ---- safe areas ---- */
@@ -178,10 +174,6 @@
   color: var(--k-accent);
   font-size: var(--k-text-sm);
   font-weight: var(--k-weight-strong);
-}
-.k-transport-drop {
-  color: var(--k-warn);
-  font-size: var(--k-text-sm);
 }
 .k-transport-controls {
   display: flex;

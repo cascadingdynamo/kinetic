@@ -258,7 +258,7 @@ describe("checks", () => {
     }
     expect(
       await a.ui(
-        "[...document.querySelectorAll('[data-panel-body=checks] [data-badge]')].map(b => b.textContent)",
+        "[...document.querySelectorAll('[data-panel-body=checks] .k-checks-summary [data-badge]')].map(b => b.textContent)",
       ),
     ).toEqual(["99+"]);
     expect(seen[1]).toEqual(seen[0]);

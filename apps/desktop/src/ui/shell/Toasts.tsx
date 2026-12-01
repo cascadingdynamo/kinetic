@@ -1,10 +1,10 @@
 /**
  * The toast stack, bottom right above the status bar. Each toast leaves by itself after a few
  * seconds (the timer pauses while the pointer is over the stack) or with its dismiss button.
- * Announced politely to screen readers.
+ * Announced politely to screen readers (`ToastStack`).
  */
 import { useEffect, useState } from "react";
-import { Toast, type ToastAction, type ToastTone } from "../look/kit/Toast.js";
+import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
 
 export interface ToastEntry {
   id: number;
@@ -24,17 +24,11 @@ export interface ToastsProps {
 export function Toasts({ toasts, onDismiss }: ToastsProps) {
   const [paused, setPaused] = useState(false);
   return (
-    <section
-      className="k-toasts"
-      aria-label="Notifications"
-      aria-live="polite"
-      onPointerEnter={() => setPaused(true)}
-      onPointerLeave={() => setPaused(false)}
-    >
+    <ToastStack onPointerEnter={() => setPaused(true)} onPointerLeave={() => setPaused(false)}>
       {toasts.map((t) => (
         <TimedToast key={t.id} entry={t} paused={paused} onDismiss={onDismiss} />
       ))}
-    </section>
+    </ToastStack>
   );
 }
 

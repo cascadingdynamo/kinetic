@@ -10,9 +10,6 @@
   height: auto;
   box-sizing: border-box;
 }
-.k-panel-error .k-empty-icon {
-  color: var(--k-bad);
-}
 .k-panel-error .k-empty-body {
   overflow-wrap: anywhere;
 }

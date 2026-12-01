@@ -2,15 +2,16 @@
  * The Live Checks panel: everything that is wrong with the open project right now, as a list. Project checks
  * (project.json, component builds, missing files) come first, then clips that failed to draw,
  * grouped under their clip id. A row with a place in a file is a button: it opens that file at
- * that line in the editor. Severity is a word and an icon shape as well as a colour.
+ * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  */
 import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
-import { Badge } from "../look/kit/Badge.js";
+import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
 
@@ -27,10 +28,14 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const label = SEVERITY[severity];
   const body = (
     <>
-      <span className={`k-check-sev k-check-sev--${severity}`}>
-        {severity === "error" ? <CloseIcon size="sm" /> : <AlertIcon size="sm" />}
-        {label}
-      </span>
+      <BadgeSlot>
+        <Badge
+          name={severity}
+          tone={severity === "error" ? "bad" : "warn"}
+          icon={severity === "error" ? <CloseIcon /> : <AlertIcon />}
+        />
+      </BadgeSlot>
+      <VisuallyHidden>{label}</VisuallyHidden>
       <span className="k-check-text">
         <span className="k-check-message">{message}</span>
         {where && <span className="k-check-where">{where}</span>}

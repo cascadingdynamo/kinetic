@@ -22,8 +22,11 @@ import {
   type IconProps,
   InfoIcon,
 } from "../look/icons.js";
+import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { Notice } from "../look/kit/Notice.js";
+import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { usePanelVisibility } from "../panels/visibility.js";
 import { useStore } from "../store.js";
 import {
@@ -37,12 +40,14 @@ import {
   subscribeOutput,
 } from "./log.js";
 
-const LEVEL: Record<OutputLevel, { word: string; icon: (props: IconProps) => React.JSX.Element }> =
-  {
-    info: { word: "Info", icon: InfoIcon },
-    warn: { word: "Warning", icon: AlertIcon },
-    error: { word: "Error", icon: CloseIcon },
-  };
+const LEVEL: Record<
+  OutputLevel,
+  { word: string; icon: (props: IconProps) => React.JSX.Element; tone: BadgeTone }
+> = {
+  info: { word: "Info", icon: InfoIcon, tone: "dim" },
+  warn: { word: "Warning", icon: AlertIcon, tone: "warn" },
+  error: { word: "Error", icon: CloseIcon, tone: "bad" },
+};
 
 /** Within this many pixels of the end counts as "at the bottom". */
 const AT_BOTTOM = 8;
@@ -50,15 +55,15 @@ const AT_BOTTOM = 8;
 const NOTE_MS = 2000;
 
 function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () => void }) {
-  const { word, icon: Icon } = LEVEL[e.level];
+  const { word, icon: Icon, tone } = LEVEL[e.level];
   const body = (
     <>
       <time className="k-output-time" dateTime={new Date(e.time).toISOString()}>
         {formatTime(e.time)}
       </time>
-      <span className={`k-output-level k-output-level--${e.level}`}>
-        <Icon size="sm" />
-        <span className="k-output-level-word">{word}</span>
+      <span className="k-output-level">
+        <Badge name={e.level} tone={tone} icon={<Icon />} />
+        <VisuallyHidden>{word}</VisuallyHidden>
       </span>
       <span className="k-output-source">{e.source}</span>
       <span className="k-output-text">{e.text}</span>
@@ -177,9 +182,9 @@ export function OutputPanel() {
         >
           Clear
         </Button>
-        <span className="k-output-note" role="status">
+        <Notice tone="info" as="span" className="k-output-note">
           {note}
-        </span>
+        </Notice>
       </div>
       {list.length === 0 ? (
         <EmptyState

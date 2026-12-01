@@ -22,6 +22,7 @@ import {
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
+import { Notice } from "../../look/kit/Notice.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
@@ -202,9 +203,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
           {dropping && (
-            <span className="k-transport-drop" role="status">
+            <Notice tone="warn" as="span">
               Dropping frames
-            </span>
+            </Notice>
           )}
         </div>
         <div className="k-transport-controls">

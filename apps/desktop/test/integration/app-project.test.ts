@@ -152,6 +152,33 @@ describe("a project that won't open, with the start screen up", () => {
     expect(await app.ui(TOASTS)).toBe("");
   });
 
+  it("a failed open from a recent row announces once, outside the row button", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+    const dir = join(temp(), "moved-away-2");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    await app.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
+    await until(app, `!${START}`);
+    await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
+    renameSync(dir, `${dir}-renamed`);
+    const RECTS = `JSON.stringify(['.k-start-recent-item', '.k-start-recent-list'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
+    const before = await app.ui(RECTS);
+    await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
+    await until(app, `!!${ERROR}`);
+    const ALERTS = "[...document.querySelectorAll('[data-start-screen] [role=alert]')]";
+    await until(app, `${ALERTS}.some(a => a.textContent.includes("This folder doesn't exist"))`);
+    expect(await app.ui("document.querySelector('.k-start-recent-item [role=alert]')")).toBeNull();
+    expect(
+      await app.ui(
+        `${ALERTS}.filter(a => a.textContent.includes("This folder doesn't exist")).length`,
+      ),
+    ).toBe(1);
+    expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(RECTS)).toBe(before);
+  });
+
   it("the last project, gone since last time: the start screen says so", async () => {
     const userDataDir = temp();
     const dir = join(temp(), "last");

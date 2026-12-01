@@ -15,6 +15,7 @@ import { sendDiag } from "../diagnostics.js";
 import { AlertIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { Notice } from "../look/kit/Notice.js";
 
 const MAX = 200;
 
@@ -101,7 +102,12 @@ export class PanelErrorBoundary extends Component<Props, State> {
         <EmptyState
           icon={<AlertIcon />}
           title={view.title}
-          body={<span role="alert">{view.body}</span>}
+          tone="bad"
+          body={
+            <Notice tone="bad" urgent as="span">
+              {view.body}
+            </Notice>
+          }
           actions={
             <Button variant="primary" onClick={this.retry}>
               Try again
