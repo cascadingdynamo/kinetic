@@ -54,10 +54,10 @@ export interface BridgeServices {
 export interface BridgeHandlers {
   /**
    * Opens a project the app was asked to open (command line, second launch, last project).
-   * Until the page listens, the newest request waits; a failure is sent to the page, or, for
-   * `quiet` requests (the last project), dropped.
+   * Until the page listens, the newest request waits. A failure is sent to the page, which
+   * routes it like any failed open; a `restore` (the last project) is also dropped from recent.
    */
-  openFolder(dir: string, opts?: { quiet?: boolean }): void;
+  openFolder(dir: string, opts?: { restore?: boolean }): void;
   /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
   queueNotice(text: string): void;
   /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
@@ -237,7 +237,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let session: ProjectSession | undefined;
   let lastPayload: ProjectPayload | undefined;
   let listening = false;
-  let pending: { dir: string; quiet: boolean } | undefined;
+  let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
   let latest = 0;
 
@@ -305,20 +305,22 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
 
-  async function runRequest(dir: string, quiet: boolean): Promise<void> {
+  async function runRequest(dir: string, restore: boolean): Promise<void> {
     const wc = uiContents();
     if (!wc) return;
     const r = await openProject(dir, wc);
-    if (!r.ok && !quiet && !wc.isDestroyed()) wc.send("project:error", r.message);
-    if (!r.ok && quiet) await forgetRecent(dir);
+    if (r.ok) return;
+    // The page routes it like any other failed open (Output, the start screen or the toast).
+    if (!wc.isDestroyed()) wc.send("project:error", r);
+    if (restore) await forgetRecent(dir);
   }
 
   ipcMain.on("project:listening", (e) => {
     listening = true;
     if (pending) {
-      const { dir, quiet } = pending;
+      const { dir, restore } = pending;
       pending = undefined;
-      void runRequest(dir, quiet);
+      void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
       // The page was reloaded: it starts empty, so it gets the open project again.
       e.sender.send("project:payload", lastPayload);
@@ -407,9 +409,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       else notice = text;
     },
     openFolder(dir, opts = {}) {
-      const quiet = opts.quiet ?? false;
-      if (!listening) pending = { dir, quiet };
-      else void runRequest(dir, quiet);
+      const restore = opts.restore ?? false;
+      if (!listening) pending = { dir, restore };
+      else void runRequest(dir, restore);
     },
     dispose() {
       for (const c of CHANNELS) ipcMain.removeHandler(c);

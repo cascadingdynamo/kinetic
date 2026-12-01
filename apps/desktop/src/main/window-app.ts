@@ -150,7 +150,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
     // brought the app down, opening it again at once would only repeat it.
     const last = prior.crashed ? undefined : settings.get().lastProject;
-    if (last) handlers.openFolder(last, { quiet: true });
+    if (last) handlers.openFolder(last, { restore: true });
   }
   app.on("window-all-closed", () => app.quit());
   await new Promise<void>((resolve) => {

@@ -25,7 +25,9 @@ export interface ProjectPayload {
  * `project` is true when the cause is the user's own project (a missing folder, bad files): it
  * goes to Output. Without it the failure is an application issue.
  */
-export type OpenResult = { ok: true } | { ok: false; message: string; project?: true };
+export type OpenResult = { ok: true } | OpenFailure;
+/** A failed open: `project` marks the user's own problem (see shared/project-error.ts). */
+export type OpenFailure = { ok: false; message: string; project?: true };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
 export interface LastSession {
@@ -99,9 +101,9 @@ export interface KineticBridge {
     close(): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
-    /** Calls `cb` with the message when a project opened by the app itself (launch folder,
+    /** Calls `cb` with the failure when a project opened by the app itself (launch folder,
         second launch, last project) could not open. */
-    onError(cb: (message: string) => void): () => void;
+    onError(cb: (failure: OpenFailure) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
     /**

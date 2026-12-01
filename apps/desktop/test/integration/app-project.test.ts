@@ -3,7 +3,7 @@
  * folder, and a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -108,6 +108,62 @@ describe("opening a project", () => {
     await app.quit();
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
+  });
+});
+
+describe("a project that won't open, with the start screen up", () => {
+  const ERROR = "document.querySelector('[data-start-error]')";
+  /** Toasts about the failed open (the Compact layout suggestion may be there; it is not one). */
+  const TOASTS =
+    "[...document.querySelectorAll('.k-toasts .k-toast')].map(t => t.textContent).filter(t => /exist|internal error|project/i.test(t)).join('|')";
+  /** Where everything on the start screen is: equal before and after means nothing moved. */
+  const PLACES = `JSON.stringify([...document.querySelectorAll('[data-start-screen] h1, [data-start-screen] p, [data-start-screen] button, [data-start-screen] h2, .k-start-recent-name')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
+
+  it("from the command line: the error shows on the start screen, in Output, and in no toast", async () => {
+    app = await launchApp({ size: [1280, 800], folder: join(temp(), "gone") });
+    await until(app, START);
+    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    expect(await app.ui(`${ERROR}.getAttribute('role')`)).toBe("alert");
+    expect(await app.ui(TOASTS)).toBe("");
+    // Not seen yet: Output is behind the start screen.
+    expect(await app.ui("document.querySelector('[data-status=output]')?.dataset.count")).toBe("1");
+  });
+
+  it("from a recent project that is gone: the error takes that row's place and nothing moves", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await until(app, START);
+    const dir = join(temp(), "moved-away");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    await app.ui(`window.kinetic.project.open(${JSON.stringify(dir)}).then(() => 0)`);
+    await until(app, `!${START}`);
+    await app.ui("window.__kineticTest.api.runCommand('file.close').then(() => 0)");
+    await until(app, `${START} && !!document.querySelector('.k-start-recent-item')`);
+    renameSync(dir, `${dir}-renamed`);
+    const before = await app.ui(PLACES);
+    await app.ui("document.querySelector('.k-start-recent-item').focus(), 0");
+    await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
+    await until(app, `!!${ERROR}`);
+    expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(PLACES)).toBe(before);
+    expect(await app.ui("document.activeElement?.classList.contains('k-start-recent-item')")).toBe(
+      true,
+    );
+    expect(await app.ui(TOASTS)).toBe("");
+  });
+
+  it("the last project, gone since last time: the start screen says so", async () => {
+    const userDataDir = temp();
+    const dir = join(temp(), "last");
+    cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
+    app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
+    await until(app, `!${START}`);
+    await app.quit();
+    rmSync(dir, { recursive: true, force: true });
+    app = await launchApp({ size: [1280, 800], userDataDir });
+    await until(app, START);
+    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    expect(await app.ui(TOASTS)).toBe("");
   });
 });
 

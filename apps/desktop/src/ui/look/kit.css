@@ -882,9 +882,43 @@ button.k-status-item:hover {
   max-width: 44ch;
 }
 .k-start-actions {
+  position: relative;
   display: flex;
   gap: var(--k-space-2);
   margin-top: var(--k-space-3);
+}
+/* A failed open, said where the user acted. Under the actions it floats in the gap above Recent
+   (one line, the whole message in the tooltip); in a recent row it takes the path's place. */
+.k-start-error {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  margin: 0;
+  color: var(--k-bad);
+  font-size: var(--k-text-sm);
+}
+.k-start-error .k-icon {
+  flex: none;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-start-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-start-actions > .k-start-error {
+  position: absolute;
+  top: calc(100% + var(--k-space-1));
+  left: 50%;
+  width: max-content;
+  max-width: var(--k-dialog-w);
+  translate: -50% 0;
+}
+.k-start-recent-item .k-start-error {
+  align-self: center;
 }
 .k-start-recent {
   align-self: stretch;

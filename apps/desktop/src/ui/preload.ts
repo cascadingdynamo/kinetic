@@ -1,6 +1,6 @@
 /** Sandboxed preload of the UI window: the only door from the page to the app (`window.kinetic`). */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { KineticBridge, ProjectPayload } from "../shared/bridge.js";
+import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
@@ -59,7 +59,7 @@ const bridge: KineticBridge = {
       };
     },
     onError(cb) {
-      const on = (_e: unknown, message: string) => cb(message);
+      const on = (_e: unknown, failure: OpenFailure) => cb(failure);
       ipcRenderer.on("project:error", on);
       return () => {
         ipcRenderer.off("project:error", on);
