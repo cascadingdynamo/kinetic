@@ -310,6 +310,8 @@ describe("checks", () => {
       return worst;
     })()`);
     expect(slowest).toBeLessThan(200);
+    // the hang was still live while it was timed
+    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
     await vi.waitFor(

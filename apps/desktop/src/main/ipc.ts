@@ -284,7 +284,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         recent: addRecent(services.settings.get().recent, next.dir),
         lastProject: next.dir,
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        services.diagnostics?.log("warn", "Could not save the last project", {
+          error: String(err),
+        });
+      });
     return { ok: true };
   }
 

@@ -32,7 +32,7 @@
     "test": "vitest run --project unit --project contract",
     "test:contract": "vitest run --project contract",
     "pretest:integration": "npm run ensure:electron",
-    "test:integration": "vitest run --project integration",
+    "test:integration": "node scripts/test-integration.mjs",
     "ensure:electron": "node scripts/ensure-electron.mjs",
     "check:fast": "npm run typecheck && npm run lint && npm run arch && npm test && npm run test:versioning && npm run docs:check",
     "check": "npm run check:fast && npm run test:integration",
