@@ -27,7 +27,9 @@ const PART: Record<CrashReport["proc"], string> = {
 
 export function ReportViewer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const toast = useStore((s) => s.toast);
+  // Both choices are remembered while the app runs, not saved.
   const [includeOutput, setIncludeOutput] = useState(true);
+  const [includeSystem, setIncludeSystem] = useState(true);
   const [state, setState] = useState<
     { id: string; report: CrashReport } | { id: string; error: string } | null
   >(null);
@@ -51,10 +53,12 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
   const hasOutput = report?.outputTail !== undefined;
   const copy = () => {
     if (id === null) return;
-    window.kinetic.diagnostics.copyReport(id, { includeOutput: includeOutput && hasOutput }).then(
-      () => toast("Report copied"),
-      () => toast("Couldn't copy the report", "bad"),
-    );
+    window.kinetic.diagnostics
+      .copyReport(id, { includeOutput: includeOutput && hasOutput, includeSystem })
+      .then(
+        () => toast("Report copied"),
+        () => toast("Couldn't copy the report", "bad"),
+      );
   };
 
   return (
@@ -65,15 +69,25 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
       onClose={onClose}
       footer={
         <>
-          <label className="k-report-option">
-            <input
-              type="checkbox"
-              checked={includeOutput && hasOutput}
-              disabled={!hasOutput}
-              onChange={(e) => setIncludeOutput(e.currentTarget.checked)}
-            />
-            Include output log
-          </label>
+          <div className="k-report-options">
+            <label className="k-report-option">
+              <input
+                type="checkbox"
+                checked={includeOutput && hasOutput}
+                disabled={!hasOutput}
+                onChange={(e) => setIncludeOutput(e.currentTarget.checked)}
+              />
+              Include output log
+            </label>
+            <label className="k-report-option">
+              <input
+                type="checkbox"
+                checked={includeSystem}
+                onChange={(e) => setIncludeSystem(e.currentTarget.checked)}
+              />
+              Include system info (OS, app versions, graphics)
+            </label>
+          </div>
           <Button onClick={copy} disabled={!report}>
             Copy as text
           </Button>
@@ -156,7 +170,7 @@ function ReportBody({ r }: { r: CrashReport }) {
         <Facts
           rows={[
             ["Kinetic", r.appVersion],
-            ["System", `${r.env.os} (${r.env.arch})`],
+            ["System", `${r.env.osName ?? r.env.os} (${r.env.arch})`],
             ["Electron", r.env.electron],
             ["Chromium", r.env.chrome],
             ["Node", r.env.node],

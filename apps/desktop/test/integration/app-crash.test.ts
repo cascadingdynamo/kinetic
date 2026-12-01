@@ -161,25 +161,37 @@ describe("closed unexpectedly", () => {
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
       "Crash report",
     );
-    // "Include output log" sits in the footer, ticked by default.
-    const box = "document.querySelector('dialog[open] footer input[type=checkbox]')";
-    expect(await second.ui(`${box}?.checked`)).toBe(true);
-    expect(await second.ui(`${box}?.closest('label')?.textContent?.trim()`)).toBe(
-      "Include output log",
+    // Both options sit in the footer, ticked by default.
+    const boxes = "[...document.querySelectorAll('dialog[open] footer input[type=checkbox]')]";
+    expect(await second.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, true]);
+    expect(await second.ui(`${boxes}.map((b) => b.closest('label')?.textContent?.trim())`)).toEqual(
+      ["Include output log", "Include system info (OS, app versions, graphics)"],
     );
-    const footerBefore = await second.ui(
-      "JSON.stringify([...document.querySelectorAll('dialog[open] footer button')].map((b) => b.getBoundingClientRect().left))",
-    );
+    const box = `${boxes}[0]`;
+    const sysBox = `${boxes}[1]`;
+    const shape = `JSON.stringify([...document.querySelectorAll('dialog[open] footer button, dialog[open] footer label')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })) + JSON.stringify((() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })())`;
+    await new Promise((r) => setTimeout(r, 600)); // let the dialog finish opening
+    const footerBefore = await second.ui(shape);
     await second.ui(`${box}.click()`);
     expect(await second.ui(`${box}.checked`)).toBe(false);
     await second.ui(`${box}.click()`);
     expect(await second.ui(`${box}.checked`)).toBe(true);
-    // Ticking the box moved nothing.
-    expect(
-      await second.ui(
-        "JSON.stringify([...document.querySelectorAll('dialog[open] footer button')].map((b) => b.getBoundingClientRect().left))",
-      ),
-    ).toBe(footerBefore);
+    // Unticking system info changes the copied text, and moves nothing.
+    const copied = async () => {
+      expect(await clickButton(second, "Copy as text")).toBe(true);
+      await new Promise((r) => setTimeout(r, 300));
+      return await second.clipboardText();
+    };
+    expect(await copied()).toMatch(/^ {2}OS: .+ \(.+\)$/m);
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(false);
+    expect(await second.ui(shape)).toBe(footerBefore);
+    const without = await copied();
+    expect(without).toContain("This computer: not included");
+    expect(without).not.toMatch(/^ {2}OS: /m);
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(true);
+    expect(await second.ui(shape)).toBe(footerBefore);
     if (SHOTS) {
       await new Promise((r) => setTimeout(r, 400));
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());

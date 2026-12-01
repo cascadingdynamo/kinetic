@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
-import { arch, release, type } from "node:os";
+import { arch, release, type, version } from "node:os";
 import { join } from "node:path";
 import type { OutputEntry } from "../shared/output-entry.js";
 import type { LogEvent, ProcName } from "./logger.js";
@@ -28,6 +28,8 @@ export interface CrashInput {
 
 export interface CrashEnv {
   os: string;
+  /** A name a person recognises ("SteamOS", "Windows 11 Pro"). Absent in older reports. */
+  osName?: string;
   arch: string;
   node: string;
   electron?: string;
@@ -84,9 +86,44 @@ export function resolveAppVersion(): string {
   }
 }
 
+/** `/etc/os-release` as text, or undefined when there is none. Never throws. */
+function readOsReleaseFile(): string | undefined {
+  try {
+    return readFileSync("/etc/os-release", "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The OS in words a person recognises: the distro's PRETTY_NAME on Linux ("SteamOS"), the product
+ * name on Windows ("Windows 11 Pro"), else the platform and kernel/release number.
+ */
+export function osName(
+  platform: NodeJS.Platform,
+  rel: string,
+  readOsRelease: () => string | undefined = readOsReleaseFile,
+  winVersion?: string,
+): string {
+  if (platform === "linux") {
+    try {
+      const m = /^PRETTY_NAME=(?:"([^"\n]*)"|'([^'\n]*)'|(\S*))\s*$/m.exec(readOsRelease() ?? "");
+      const pretty = (m?.[1] ?? m?.[2] ?? m?.[3] ?? "").trim();
+      if (pretty) return pretty;
+    } catch {
+      // fall through to the kernel release
+    }
+    return `Linux ${rel}`;
+  }
+  if (platform === "win32") return winVersion?.trim() ? winVersion.trim() : `Windows ${rel}`;
+  if (platform === "darwin") return `macOS ${rel}`;
+  return `${platform} ${rel}`;
+}
+
 export function collectEnv(gpu?: unknown): CrashEnv {
   return {
     os: `${type()} ${release()}`,
+    osName: osName(process.platform, release(), undefined, version()),
     arch: arch(),
     node: process.versions.node,
     ...(process.versions.electron ? { electron: process.versions.electron } : {}),

@@ -13,7 +13,10 @@ const json = (v: unknown) => JSON.stringify(v);
  * A crash report as plain text for pasting into a message or an issue. The user's home folder is
  * replaced with `~` (same rule as any sink that leaves the machine).
  */
-export function formatReportText(r: CrashReport, opts: { includeOutput?: boolean } = {}): string {
+export function formatReportText(
+  r: CrashReport,
+  opts: { includeOutput?: boolean; includeSystem?: boolean } = {},
+): string {
   const lines: string[] = [
     `Kinetic ${r.appVersion} crash report ${r.id}`,
     "",
@@ -25,14 +28,18 @@ export function formatReportText(r: CrashReport, opts: { includeOutput?: boolean
   ];
   if (r.stack) lines.push("", "Stack", ...r.stack.split("\n").map((l) => `  ${l}`));
   if (r.details) lines.push("", "Details", `  ${json(r.details)}`);
-  lines.push(
-    "",
-    "This computer",
-    `  OS: ${r.env.os} (${r.env.arch})`,
-    `  Node: ${r.env.node}`,
-    ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
-    ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
-  );
+  if (opts.includeSystem === false) {
+    lines.push("", "This computer: not included");
+  } else {
+    lines.push(
+      "",
+      "This computer",
+      `  OS: ${r.env.osName ?? r.env.os} (${r.env.arch})`,
+      `  Node: ${r.env.node}`,
+      ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
+      ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
+    );
+  }
   lines.push(
     "",
     "Recent edits",
@@ -66,11 +73,14 @@ export function formatReportText(r: CrashReport, opts: { includeOutput?: boolean
 
 /** What "Copy as text" puts on the clipboard; `opts` comes from the page, so it is checked. */
 export function formatReportForCopy(r: CrashReport, opts: unknown): string {
-  const includeOutput =
-    typeof opts === "object" && opts !== null && "includeOutput" in opts
-      ? opts.includeOutput !== false
+  const flag = (k: string) =>
+    typeof opts === "object" && opts !== null && k in opts
+      ? (opts as Record<string, unknown>)[k] !== false
       : true;
-  return formatReportText(r, { includeOutput });
+  return formatReportText(r, {
+    includeOutput: flag("includeOutput"),
+    includeSystem: flag("includeSystem"),
+  });
 }
 
 /** The same report with the home folder replaced by `~` in every string (what the viewer shows). */

@@ -39,6 +39,8 @@ export interface AppHarness {
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
+  /** What is on the system clipboard as text. */
+  clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
@@ -134,6 +136,9 @@ export async function launchApp(o: {
     },
     async folders() {
       return await driver.call<string[]>({ cmd: "folders" });
+    },
+    async clipboardText() {
+      return await driver.call<string>({ cmd: "clipboard" });
     },
     async title() {
       return await driver.call<string>({ cmd: "title" });

@@ -59,7 +59,10 @@ export interface KineticBridge {
     readReport(id: string): Promise<CrashReport>;
     /** Copies a report to the clipboard as plain text (home folder hidden). `includeOutput`
         (default true) adds the Output log of the run. */
-    copyReport(id: string, opts?: { includeOutput?: boolean }): Promise<void>;
+    copyReport(
+      id: string,
+      opts?: { includeOutput?: boolean; includeSystem?: boolean },
+    ): Promise<void>;
     /** Opens the diagnostics folder (never a file in it) in the file manager. */
     openFolder(): Promise<void>;
     /** Sends a log line or an error to main, which writes it. Fire and forget. */

@@ -105,3 +105,27 @@ describe("Copy as text options", () => {
     }
   });
 });
+
+describe("system info", () => {
+  const sys: CrashReport = {
+    ...report,
+    env: { ...report.env, osName: "SteamOS", chrome: "130.0" },
+  };
+  it("includes the system section by default, with the readable OS name", () => {
+    expect(formatReportText(sys)).toContain("OS: SteamOS (x64)");
+  });
+  it("leaves out every system detail when includeSystem is false", () => {
+    const t = formatReportText(sys, { includeSystem: false });
+    expect(t).toContain("This computer: not included");
+    expect(t).not.toMatch(/Electron|Chromium|x64|SteamOS|Node:/);
+  });
+  it("an old report without osName still prints its os string", () => {
+    expect(formatReportText(report)).toContain("OS: Linux 6 (x64)");
+  });
+  it("Copy as text passes the option on, and ignores what it does not understand", () => {
+    expect(formatReportForCopy(sys, { includeSystem: false })).toContain("not included");
+    for (const o of [undefined, {}, { includeSystem: true }, "junk", null]) {
+      expect(formatReportForCopy(sys, o)).toContain("OS: SteamOS");
+    }
+  });
+});

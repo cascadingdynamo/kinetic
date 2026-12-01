@@ -1044,11 +1044,17 @@ button.k-status-item:hover {
   outline-offset: var(--k-focus-offset);
 }
 /* In the dialog footer, pushed to the left edge; the box and its label never change size. */
+.k-report-options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-2);
+  margin-right: auto;
+}
 .k-report-option {
   display: inline-flex;
   align-items: center;
   gap: var(--k-space-2);
-  margin-right: auto;
   color: var(--k-dim);
   font-size: var(--k-text-sm);
   cursor: pointer;
