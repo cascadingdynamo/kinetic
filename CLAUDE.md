@@ -2,7 +2,7 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-v0.2.0.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-extension-api.md`.
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
@@ -43,12 +43,15 @@ Adding to one of these must not need edits elsewhere.
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |
+| Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/` and may import only that file |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 
 ### How to add one
-- **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Guide: `docs/guide/app-shell.md`.
+- **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
 - **Command:** call `registerCommand({ id, title, category, shortcut?, run })` (built-ins in `apps/desktop/src/ui/commands/defaults.ts`). Never bind keys in components; avoid the reserved keys. Test that it runs. Guide: `docs/guide/app-shell.md`.
+- **Check source** (feeds Live Checks): in an extension, call `api.registerCheckSource({ id, get, subscribe })` with an id starting `<owner>.`. Add a contract test. Guide: `docs/guide/app-shell.md`.
+- **Status item:** in an extension, call `api.registerStatusItem({ id, side, order, component })`. The model is `apps/desktop/src/ui/extensions/check-count/`. Guide: `docs/guide/app-shell.md`.
 - **Component or effect:** add a file defining its props schema and render function. Register it in the component registry. Add a golden-frame test. Do not touch the renderer.
 - **Edit operation:** define `{ schema, validate, apply, invert }` in one file and register it in the operation registry. Test apply, reject, and undo (undo gives back the original).
 - **Encoder:** implement the Encoder interface in its own file (feed frames and audio in, get a file out). Register it by format name. Test with a short fixture and check duration, size, fps.
@@ -71,7 +74,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 
 ## Commands
-- `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry runs the last build; rebuild after code changes)
+- `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step

@@ -14,8 +14,11 @@ Set `KINETIC_DIAGNOSTICS_DIR` to use a different folder (tests do this). `npm ru
 
 Inside it: the logs folder has one file per run (JSON lines, newest 20 kept) and the crashes folder has one folder per crash.
 
+## The Output log
+Separate from crash logs, the app keeps one Output log per run (one app launch): the user's own code and project errors and events. It is JSON lines in `run-*.jsonl` in the `output` folder inside the diagnostics folder, and `latest.jsonl` there always holds the current run, so an agent knows where to look. The last 10 runs are kept, each capped at 2 MB. The home folder is hidden as `~`.
+
 ## What is in a crash report
-`crashes/<id>/report.json` records what happened (kind, message, stack), the app version, OS, architecture and Node/Electron/Chromium versions, the last 50 edit operations (names and ids only), and the last 200 log lines of that run. A native crash dump, if any, is saved in a native subfolder of the crashes folder and named in the report.
+`crashes/<id>/report.json` records what happened (kind, message, stack), the app version, OS, architecture and Node/Electron/Chromium versions, the last 50 edit operations (names and ids only), and the last 200 log lines of that run. When the report is copied or viewed, "Include output log" adds the last 50 Output entries and "Include system info" keeps or drops the OS and versions; the OS is named in words (for example "Windows 11 Pro"). A native crash dump, if any, is saved in a native subfolder of the crashes folder and named in the report.
 
 Reports never contain project content such as prop values or file text.
 
