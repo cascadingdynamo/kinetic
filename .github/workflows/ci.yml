@@ -49,4 +49,4 @@ jobs:
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: npm ci
       - name: Integration tests
-        run: xvfb-run -a npm run test:integration -- --silent=false
+        run: xvfb-run -a -s "-screen 0 2560x1600x24" npm run test:integration -- --silent=false
