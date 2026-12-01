@@ -1,0 +1,88 @@
+// Bundles the desktop app into dist/: main.cjs (Electron main), preload.cjs, host.js + host.html
+// (hidden render host page), render-worker.js (module worker).
+// Usage: node build.mjs [--driver <file.ts>]  (--driver adds a test-only main entry, dist/test-driver.cjs)
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+
+const root = dirname(fileURLToPath(import.meta.url));
+const dist = join(root, "dist");
+
+function appVersion() {
+  try {
+    const tag = execFileSync("git", ["describe", "--tags", "--abbrev=0"], {
+      cwd: root,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return tag.replace(/^v/, "") || "0.0.0-dev";
+  } catch {
+    return "0.0.0-dev";
+  }
+}
+
+const define = { __APP_VERSION__: JSON.stringify(appVersion()) };
+
+// CJS bundles have no import.meta; modules that use import.meta.url (createRequire) get the file URL.
+const nodeCjs = {
+  bundle: true,
+  platform: "node",
+  format: "cjs",
+  target: "node22",
+  external: ["electron", "esbuild"],
+  sourcemap: "inline",
+  logLevel: "warning",
+  define: { ...define, "import.meta.url": "__va_import_meta_url" },
+  banner: { js: 'var __va_import_meta_url = require("node:url").pathToFileURL(__filename).href;' },
+};
+
+const browser = {
+  bundle: true,
+  platform: "browser",
+  target: "chrome140",
+  sourcemap: "inline",
+  logLevel: "warning",
+  define,
+};
+
+const driverIndex = process.argv.indexOf("--driver");
+const driver = driverIndex > 0 ? process.argv[driverIndex + 1] : undefined;
+
+mkdirSync(dist, { recursive: true });
+await Promise.all([
+  build({
+    ...nodeCjs,
+    entryPoints: [join(root, "src/main/index.ts")],
+    outfile: join(dist, "main.cjs"),
+  }),
+  // Sandboxed preload: may require only "electron", so no import.meta banner.
+  build({
+    ...nodeCjs,
+    define,
+    banner: {},
+    entryPoints: [join(root, "src/host/preload.ts")],
+    outfile: join(dist, "preload.cjs"),
+  }),
+  build({
+    ...browser,
+    format: "iife",
+    entryPoints: [join(root, "src/host/host.ts")],
+    outfile: join(dist, "host.js"),
+  }),
+  build({
+    ...browser,
+    format: "esm",
+    entryPoints: [join(root, "src/worker/render-worker.ts")],
+    outfile: join(dist, "render-worker.js"),
+  }),
+  driver
+    ? build({
+        ...nodeCjs,
+        entryPoints: [resolve(process.cwd(), driver)],
+        outfile: join(dist, "test-driver.cjs"),
+      })
+    : Promise.resolve(),
+]);
+copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));

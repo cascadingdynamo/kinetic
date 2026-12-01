@@ -20,6 +20,9 @@ export default defineConfig({
           name: "integration",
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,
+          // these tests launch Electron and render/encode real frames
+          testTimeout: 60000,
+          hookTimeout: 60000,
         },
       },
     ],
