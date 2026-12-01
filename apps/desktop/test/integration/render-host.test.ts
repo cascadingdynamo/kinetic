@@ -157,7 +157,7 @@ describe("RenderHost.renderFrame", () => {
         clipId: "frozen",
         component: "Freeze",
         frame: 3,
-        kind: "draw-threw",
+        kind: "timed-out",
         message: "draw() took longer than 3000 ms and was stopped",
       },
     ]);
@@ -186,7 +186,7 @@ describe("RenderHost.renderFrame", () => {
         clipId: "stuck",
         component: "Freeze",
         frame: 1,
-        kind: "draw-threw",
+        kind: "timed-out",
         message:
           "draw() was disabled after taking longer than 3000 ms; it runs again when its code changes",
       },

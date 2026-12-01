@@ -223,7 +223,7 @@ class Run {
       clipId,
       component,
       frame,
-      kind: "draw-threw",
+      kind: "timed-out",
       message: watchdogMessage(ms),
     });
     this.start();

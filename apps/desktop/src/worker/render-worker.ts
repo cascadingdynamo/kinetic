@@ -282,7 +282,7 @@ function drawFrame(l: Loaded, frame: number, s: Skip): ClipError[] {
         clipId: item.clipId,
         component: item.component,
         frame,
-        kind: "draw-threw",
+        kind: "timed-out",
         message: disabledMessage(s.frameTimeoutMs),
       });
     } else {

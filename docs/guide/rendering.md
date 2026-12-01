@@ -27,7 +27,7 @@ Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop
 - A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
 
 ## The watchdog
-Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `draw-threw` clip error: `draw() took longer than 3000 ms and was stopped`. The session log records a warning (not a crash report).
+Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).
 
 The clip then stays disabled, across renders and exports, until the component code changes (the main process remembers it per project folder with a hash of the built components). Each frame with a disabled clip reports `draw() was disabled after taking longer than 3000 ms; it runs again when its code changes`, without waiting.
 

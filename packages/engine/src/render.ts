@@ -24,7 +24,8 @@ export interface ClipError {
   component: string;
   frame: number;
   message: string;
-  kind: "unknown-component" | "draw-threw" | "missing-asset" | "impure-call";
+  /** `timed-out`: the render host's watchdog stopped draw(), or it stays disabled after that. */
+  kind: "unknown-component" | "draw-threw" | "missing-asset" | "impure-call" | "timed-out";
 }
 
 class UnknownComponentError extends Error {
