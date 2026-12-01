@@ -137,3 +137,23 @@ describe("resolveFrame", () => {
     expect(() => resolveFrame(pr, registry, 1.5)).toThrow(/0.*299/);
   });
 });
+
+describe("resolveFrame keyframes", () => {
+  it("keyframes are absolute project frames, not clip-relative", () => {
+    const pr = proj([
+      vt([
+        c("a", 60, 100, {
+          props: {
+            size: {
+              keyframes: [
+                { frame: 60, value: 0 },
+                { frame: 90, value: 100 },
+              ],
+            },
+          },
+        }),
+      ]),
+    ]);
+    expect(resolveFrame(pr, registry, 75).items[0]?.props.size).toBe(50);
+  });
+});

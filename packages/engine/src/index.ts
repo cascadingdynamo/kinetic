@@ -1,3 +1,4 @@
+export { BUILTIN_COMPONENTS } from "./builtins/index.js";
 export { formatColor, lerpColor, parseColor, type Rgba } from "./color.js";
 export {
   type ComponentDef,
@@ -25,13 +26,21 @@ export {
 } from "./props.js";
 export { seededRandom } from "./random.js";
 export {
+  type ClipError,
+  ERROR_PLACEHOLDER_COLOR,
+  type RenderAssets,
+  renderFrame,
+} from "./render.js";
+export {
   type DrawItem,
   type DrawList,
   type ResolvableClip,
   type ResolvableProject,
   resolveFrame,
 } from "./resolve.js";
+export { ImpureCallError, withSandbox } from "./sandbox.js";
 export {
+  applyTransform,
   defaultTransform,
   TRANSFORM_KEYS,
   type Transform,
