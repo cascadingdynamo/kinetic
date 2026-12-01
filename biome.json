@@ -9,7 +9,8 @@
       "!.superpowers",
       "!**/*.md",
       "!.video-app",
-      "!scripts/arch-fixtures"
+      "!scripts/arch-fixtures",
+      "!spikes"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

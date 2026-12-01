@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>export spike</title>
+<script type="module">
+  const post = (p, b) => fetch(`spike://app${p}`, { method: 'POST', body: b });
+  const log = (m) => post('/log', String(m));
+  const w = new Worker('spike://app/worker.mjs', { type: 'module' });
+  w.onmessage = async (e) => {
+    const m = e.data;
+    if (m.log) await log(m.log);
+    if (m.mp4) await post('/out.mp4', m.mp4);
+    if (m.done) await post('/done', JSON.stringify(m.done));
+  };
+  w.onerror = (e) => post('/done', JSON.stringify({ ok: false, error: 'worker error: ' + e.message }));
+  w.postMessage('start');
+</script>

@@ -9,3 +9,5 @@ coverage/
 *.kate-swp
 *.swp
 *~
+spikes/*/node_modules/
+spikes/*/out.mp4
