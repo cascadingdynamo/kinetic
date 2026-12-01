@@ -1,7 +1,8 @@
 /**
  * The settings store: `<userData>/settings.json`, read once at start and written atomically
- * (temp file, then rename) so a crash never leaves a half-written file. An unreadable or
- * future-version file is kept as `settings.json.bad` and replaced by defaults.
+ * (temp file, then rename) so a crash never leaves a half-written file. A corrupt or
+ * future-version file is kept as `settings.json.bad` and replaced by defaults. A file that
+ * can't be read at all gives defaults for the session only. Loading never stops the app.
  */
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
@@ -17,6 +18,15 @@ export { DEFAULT_SETTINGS };
 const RESET_NOTICE = "Settings were unreadable and were reset";
 const MAX_RECENT = 10;
 
+/** A short, plain reason for a failed read ("permission denied"), for the notice. */
+function reasonOf(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EACCES" || code === "EPERM") return "permission denied";
+  if (code === "EISDIR") return "it is a folder";
+  if (code === "ENOTDIR") return "its folder can't be used";
+  return code ? `error ${code}` : "unknown error";
+}
+
 /** File operations the store uses; tests replace `rename` to simulate a crash mid-write. */
 export interface SettingsIo {
   rename(from: string, to: string): Promise<void>;
@@ -25,29 +35,44 @@ export interface SettingsIo {
 export class SettingsStore {
   private current: Settings;
   private queue: Promise<unknown> = Promise.resolve();
+  private saveFailed = false;
+  /** Called the first time a save fails (once per session), so the user can be told once. */
+  onSaveFailed: ((e: unknown) => void) | undefined;
 
   private constructor(
     private readonly dir: string,
     initial: Settings,
     private readonly io: SettingsIo,
+    /** True when the file couldn't be read: changes are kept in memory, never written. */
+    private readonly memoryOnly = false,
   ) {
     this.current = initial;
   }
 
+  /**
+   * Never throws: whatever goes wrong, the app starts. A file that can't be read, or a broken
+   * file that can't be set aside, gives in-memory defaults for this session and a notice; the
+   * file on disk is then never written, so nothing the user had is overwritten.
+   */
   static async load(
     dir: string,
     io: SettingsIo = fsp,
   ): Promise<{ store: SettingsStore; notice?: string }> {
-    await fsp.mkdir(dir, { recursive: true });
     const file = join(dir, "settings.json");
+    const defaults = () => structuredClone(DEFAULT_SETTINGS);
+    const memoryOnly = (e: unknown) => ({
+      store: new SettingsStore(dir, defaults(), io, true),
+      notice: `Settings couldn't be read (${reasonOf(e)}). Using defaults for this session.`,
+    });
     let text: string;
     try {
+      await fsp.mkdir(dir, { recursive: true });
       text = await fsp.readFile(file, "utf8");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        return { store: new SettingsStore(dir, structuredClone(DEFAULT_SETTINGS), io) };
+        return { store: new SettingsStore(dir, defaults(), io) };
       }
-      throw e;
+      return memoryOnly(e);
     }
     let parsed: Settings | undefined;
     try {
@@ -57,12 +82,14 @@ export class SettingsStore {
       // corrupt JSON: handled below
     }
     if (parsed) return { store: new SettingsStore(dir, parsed, io) };
-    await fsp.writeFile(`${file}.bad`, text);
-    await fsp.rm(file, { force: true });
-    return {
-      store: new SettingsStore(dir, structuredClone(DEFAULT_SETTINGS), io),
-      notice: RESET_NOTICE,
-    };
+    try {
+      await fsp.writeFile(`${file}.bad`, text);
+      await fsp.rm(file, { force: true });
+    } catch {
+      // Couldn't set the broken file aside: keep it as it is and save nothing this session.
+      return { store: new SettingsStore(dir, defaults(), io, true), notice: RESET_NOTICE };
+    }
+    return { store: new SettingsStore(dir, defaults(), io), notice: RESET_NOTICE };
   }
 
   get(): Settings {
@@ -73,7 +100,21 @@ export class SettingsStore {
   update(patch: Partial<Settings>): Promise<void> {
     const run = this.queue.then(async () => {
       const next = SettingsSchema.parse({ ...this.current, ...patch });
-      await this.write(next);
+      if (!this.memoryOnly) {
+        try {
+          await this.write(next);
+        } catch (e) {
+          if (!this.saveFailed) {
+            this.saveFailed = true;
+            try {
+              this.onSaveFailed?.(e);
+            } catch {
+              // telling the user must not change the result
+            }
+          }
+          throw e;
+        }
+      }
       this.current = next;
     });
     this.queue = run.catch(() => {});

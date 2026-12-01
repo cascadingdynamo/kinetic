@@ -13,8 +13,12 @@ export const WindowStateSchema = z.object({
 export const SettingsSchema = z.object({
   version: z.literal(1).default(1),
   window: WindowStateSchema.default({ width: 1280, height: 800, maximized: false }),
-  /** Recently opened project folders, newest first (at most 10). */
-  recent: z.array(z.string()).max(10).default([]),
+  /** Recently opened project folders, newest first (at most 10; a longer list is cut, not
+      treated as a broken file). */
+  recent: z
+    .array(z.string())
+    .transform((a) => a.slice(0, 10))
+    .default([]),
   lastProject: z.string().optional(),
   uiScale: z.number().min(0.8).max(2).default(1),
   editorCommand: z.string().optional(),

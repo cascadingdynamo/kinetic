@@ -3,7 +3,7 @@
  * the tab menu, the Compact suggestion and the dividers. Set KINETIC_LOOK_SHOTS=<folder> to save
  * screenshots of the Edit preset and of the open tab menu.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -172,6 +172,23 @@ describe.each([
     const NOTICE = `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes("Settings were unreadable"))`;
     await until(a, `${NOTICE}.length === 1`);
     expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
+  });
+
+  it("a settings file the app may not read → the app starts with defaults and says so", async () => {
+    const dir = tmpUserData();
+    const file = join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
+    chmodSync(file, 0o000);
+    try {
+      const a = await start(dir);
+      await until(
+        a,
+        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read (permission denied)"))`,
+      );
+      expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
+    } finally {
+      chmodSync(file, 0o644);
+    }
   });
 
   it("Window menu reopens a closed panel", async () => {

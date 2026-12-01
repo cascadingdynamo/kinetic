@@ -1,4 +1,12 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -50,6 +58,66 @@ describe("SettingsStore.load", () => {
     expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
   });
 
+  it("a settings file that can't be read (permission denied) → defaults + notice, never a throw", async () => {
+    const file = join(dir, "settings.json");
+    writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
+    chmodSync(file, 0o000);
+    try {
+      const r = await SettingsStore.load(dir);
+      expect(r.notice).toBe(
+        "Settings couldn't be read (permission denied). Using defaults for this session.",
+      );
+      expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+      // Changes work for this session but never overwrite the file it couldn't read.
+      await r.store.update({ uiScale: 1.25 });
+      expect(r.store.get().uiScale).toBe(1.25);
+    } finally {
+      chmodSync(file, 0o644);
+    }
+    expect(JSON.parse(readFileSync(file, "utf8")).uiScale).toBe(1.5);
+  });
+
+  it("a folder named settings.json → defaults + notice, never a throw", async () => {
+    mkdirSync(join(dir, "settings.json"));
+    const r = await SettingsStore.load(dir);
+    expect(r.notice).toMatch(/^Settings couldn't be read/);
+    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+    await expect(r.store.update({ uiScale: 1.25 })).resolves.toBeUndefined();
+  });
+
+  it("a corrupt file that can't be set aside → defaults + notice, never a throw", async () => {
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    mkdirSync(join(dir, "settings.json.bad")); // writing the .bad copy fails
+    const r = await SettingsStore.load(dir);
+    expect(r.notice).toMatch(/^Settings were unreadable/);
+    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+    await r.store.update({ uiScale: 1.25 });
+    // the original is left alone: it was never backed up
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe("{ not json");
+  });
+
+  it("a settings folder that can't be created → defaults + notice, never a throw", async () => {
+    const blocker = join(dir, "file");
+    writeFileSync(blocker, "x");
+    const r = await SettingsStore.load(join(blocker, "sub"));
+    expect(r.notice).toMatch(/^Settings couldn't be read/);
+    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+    await expect(r.store.update({ uiScale: 1.25 })).resolves.toBeUndefined();
+  });
+
+  it("more than 10 recent projects → the list is cut to 10, other settings kept", async () => {
+    const recent = Array.from({ length: 11 }, (_, i) => `/p${i}`);
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 1, uiScale: 1.5, editorCommand: "kate {file}", recent }),
+    );
+    const r = await SettingsStore.load(dir);
+    expect(r.notice).toBeUndefined();
+    expect(r.store.get().recent).toEqual(recent.slice(0, 10));
+    expect(r.store.get().uiScale).toBe(1.5);
+    expect(r.store.get().editorCommand).toBe("kate {file}");
+  });
+
   it("fills missing fields with defaults", async () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, uiScale: 1.25 }));
     const r = await SettingsStore.load(dir);
@@ -88,6 +156,16 @@ describe("SettingsStore.update", () => {
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
     expect(store.get().uiScale).toBe(1.5);
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a failed save is reported once (for a notice), however many saves fail", async () => {
+    const rename = vi.fn().mockRejectedValue(new Error("disk full"));
+    const { store } = await SettingsStore.load(dir, { rename });
+    const failed = vi.fn();
+    store.onSaveFailed = failed;
+    await expect(store.update({ uiScale: 1.5 })).rejects.toThrow("disk full");
+    await expect(store.update({ uiScale: 1.6 })).rejects.toThrow("disk full");
+    expect(failed).toHaveBeenCalledTimes(1);
   });
 
   it("serializes concurrent updates", async () => {
