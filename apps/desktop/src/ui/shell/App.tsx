@@ -22,7 +22,7 @@ import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus } from "./PlaybackStatus.js";
 import { StartScreen } from "./StartScreen.js";
-import { StatusBar } from "./StatusBar.js";
+import { ProblemsStatus, StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
 
 export interface AppProps {
@@ -95,7 +95,12 @@ export function App({ menuBar, children }: AppProps) {
             </>
           )
         }
-        right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
+        right={
+          <>
+            {!kit && <ProblemsStatus />}
+            <StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>
+          </>
+        }
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />

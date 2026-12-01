@@ -1,0 +1,85 @@
+/* The Problems panel: a summary line, then rows (severity, message, place). */
+.k-problems {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.k-problems-summary {
+  margin: 0;
+  padding: var(--k-space-2) var(--k-space-3);
+  border-bottom: 1px solid var(--k-line);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-problems-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.k-problems-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-problems-clip-title {
+  margin: 0;
+  padding: var(--k-space-2) var(--k-space-3) var(--k-space-1);
+  color: var(--k-faint);
+  font-size: var(--k-text-xs);
+  font-weight: var(--k-weight-strong);
+}
+.k-problem {
+  border-bottom: 1px solid var(--k-line);
+}
+.k-problem-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--k-space-2);
+  width: 100%;
+  padding: var(--k-space-2) var(--k-space-3);
+  border: 0;
+  background: transparent;
+  text-align: left;
+  user-select: text;
+}
+button.k-problem-row {
+  cursor: pointer;
+  user-select: none;
+}
+button.k-problem-row:hover {
+  background: var(--k-hover);
+}
+.k-problem-sev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 76px;
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+.k-problem-sev .k-icon {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-problem-sev--error {
+  color: var(--k-bad);
+}
+.k-problem-sev--warning {
+  color: var(--k-warn);
+}
+.k-problem-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  gap: 2px;
+}
+.k-problem-message {
+  overflow-wrap: anywhere;
+}
+.k-problem-where {
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

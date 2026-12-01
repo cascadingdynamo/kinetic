@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "settings": { "width": 540, "height": 960, "fps": 30, "durationFrames": 450, "background": "#101018" },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        { "id": "spin", "component": "Spin", "from": 20, "duration": 430, "props": {} }
+      ]
+    }
+  ]
+}

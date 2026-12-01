@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "settings": { "width": 540, "height": 960, "fps": 30, "durationFrames": 90, "background": "#101018" },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        { "id": "c1", "component": "Boom", "from": 0, "duration": 90, "props": {} }
+      ]
+    }
+  ]
+}

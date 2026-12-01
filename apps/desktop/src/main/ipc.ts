@@ -4,9 +4,17 @@
  */
 import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
-import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from "electron";
+import {
+  BrowserWindow,
+  dialog,
+  type IpcMainInvokeEvent,
+  ipcMain,
+  shell,
+  type WebContents,
+} from "electron";
 import type { OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import { findClipSource, openInEditor } from "./editor.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
 
@@ -43,14 +51,28 @@ const CHANNELS = [
   "project:openExample",
   "project:close",
   "project:revealFolder",
+  "project:openInEditor",
+  "project:locateClip",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
 
 /** Registers the handlers. */
 export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
+  /** True only for a call from the main frame of the app's own UI window. */
+  const fromUi = (e: IpcMainInvokeEvent): boolean => {
+    const win = services.getWindow?.();
+    if (!win || win.isDestroyed()) return false;
+    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+  };
+  const requireUi = (e: IpcMainInvokeEvent, call: string) => {
+    if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
+  };
+
   ipcMain.handle("settings:get", () => services.settings.get());
-  ipcMain.handle("settings:update", (_e, patch: unknown) => {
+  ipcMain.handle("settings:update", (e, patch: unknown) => {
+    // The patch may set `editorCommand`, which main later starts: only our own window may.
+    requireUi(e, "settings:update");
     if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
       throw new Error("settings:update expects an object");
     }
@@ -212,6 +234,39 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
+  });
+
+  // Opens a project file (project.json or a component) in the editor, at a line.
+  ipcMain.handle("project:openInEditor", async (e, file: unknown, line: unknown) => {
+    requireUi(e, "project:openInEditor");
+    if (!session) throw new Error("Open a project first");
+    if (typeof file !== "string") throw new Error("project:openInEditor expects a file name");
+    if (line !== undefined && line !== null && typeof line !== "number") {
+      throw new Error("The line must be a positive whole number");
+    }
+    await openInEditor(
+      {
+        dir: session.dir,
+        editorCommand: services.settings.get().editorCommand,
+        openPath: (f) => shell.openPath(f),
+      },
+      file,
+      line ?? undefined,
+    );
+  });
+  // Where a failing clip's code is, so its row can open the file.
+  ipcMain.handle("project:locateClip", async (e, clip: unknown) => {
+    requireUi(e, "project:locateClip");
+    const c = clip as { clipId?: unknown; component?: unknown; kind?: unknown } | null;
+    if (
+      !session ||
+      typeof c?.clipId !== "string" ||
+      typeof c.component !== "string" ||
+      typeof c.kind !== "string"
+    ) {
+      return null;
+    }
+    return findClipSource(session.dir, { clipId: c.clipId, component: c.component, kind: c.kind });
   });
 
   return {

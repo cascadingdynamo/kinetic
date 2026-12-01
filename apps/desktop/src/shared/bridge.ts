@@ -53,6 +53,18 @@ export interface KineticBridge {
     onError(cb: (message: string) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
+    /**
+     * Opens a file of the open project (a path relative to its folder) in the editor command from
+     * settings, or with the system when none is set. `line` starts at 1. Rejects, with a message
+     * fit to show, for a file outside the project or an editor that won't start.
+     */
+    openInEditor(file: string, line?: number): Promise<void>;
+    /** The file and line to open for a clip that failed to draw, or null if it can't be found. */
+    locateClip(clip: {
+      clipId: string;
+      component: string;
+      kind: string;
+    }): Promise<{ file: string; line: number } | null>;
     /** The path of a file or folder the user dropped on the window ("" if it has none). */
     pathForFile(file: File): string;
   };
