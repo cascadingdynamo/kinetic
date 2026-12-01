@@ -460,9 +460,49 @@ Owner requirement: docs stay organized, slim and current **by machine checks, no
 - [ ] **Step 4:** Run `npm run docs:check` and `npm run check:fast`. Expected: PASS.
 - [ ] **Step 5: Commit** `ci(docs): enforce doc references, generated docs and doc-touch rule` (it touches CLAUDE.md, so docs-touched is satisfied).
 
+---
+
+### Task 13: Diagnostics foundation — logs and crash reports (runs after Task 8, before Task 9)
+
+Owner requirement: a proper crash-reporting system that lives in **one module and writes to one place**, so it's easy to iterate on later (spec §7.8).
+
+**Files:**
+- Create: `apps/desktop/src/diagnostics/{index.ts,paths.ts,logger.ts,crash-report.ts,capture.ts,sinks.ts,prune.ts}`, `apps/desktop/test/unit/diagnostics/*.test.ts`
+- Modify: `apps/desktop/src/main/cli.ts` if it already exists, else leave the CLI wiring to Task 10 (see Interfaces), `docs/doc-map.json` + one short doc `docs/guide/diagnostics.md` (linked from a hub, mapped to the `desktop` area)
+
+**Interfaces:**
+- Produces (exported only from `apps/desktop/src/diagnostics/index.ts`):
+  - `diagnosticsDir(): string`: `<base>/diagnostics`, where `<base>` is Electron's `app.getPath("userData")` in Electron, else `$XDG_STATE_HOME/video-app` (fallback `~/.local/state/video-app`) on Linux, `%LOCALAPPDATA%\video-app` on Windows, `~/Library/Application Support/video-app` on macOS. Overridable with env `VIDEO_APP_DIAGNOSTICS_DIR` (tests use this).
+  - `type LogLevel = "debug"|"info"|"warn"|"error"`, `interface LogEvent { t: string /* ISO */; level: LogLevel; proc: "main"|"cli"|"host"|"worker"|"ui"; msg: string; data?: Record<string, unknown> }`
+  - `initDiagnostics(o: { proc: "main"|"cli"; appVersion: string; keepSessions?: number /* default 20 */ }): Diagnostics`, called once per process. It creates `logs/` and `crashes/`, opens `logs/<ISO-timestamp>-<pid>.jsonl`, prunes old sessions, and installs capture (below).
+  - `interface Diagnostics { log(level: LogLevel, msg: string, data?: Record<string, unknown>): void; ingest(e: LogEvent): void /* events forwarded from other processes */; recordOperation(op: { op: string; [k: string]: unknown }): void /* ring buffer of last 50, for crash context; M3 wires edit ops */; reportCrash(c: CrashInput): Promise<string /* report dir */>; addSink(s: DiagnosticsSink): void; listReports(): Promise<CrashSummary[]>; readReport(id: string): Promise<CrashReport>; flush(): Promise<void> }`
+  - `interface CrashInput { kind: "exception"|"rejection"|"renderer-gone"|"worker-error"|"child-process-gone"|"native"; proc: LogEvent["proc"]; message: string; stack?: string; details?: Record<string, unknown> }`
+  - `interface CrashReport { formatVersion: 1; id: string /* <ISO>-<6 hex> */; time: string; appVersion: string; kind; proc; message; stack?; details?; env: { os: string; arch: string; node: string; electron?: string; chrome?: string; gpu?: unknown }; recentOperations: unknown[]; logTail: LogEvent[] /* last 200 events of this session */; nativeDump?: string /* relative path */ }`, written as `crashes/<id>/report.json` (pretty, stable key order).
+  - `interface DiagnosticsSink { name: string; onCrash(r: CrashReport, dir: string): Promise<void> }`. The local folder is the built-in behaviour. Sinks are extra destinations. A sink that throws is logged as `warn` and never breaks crash reporting.
+  - `redactPaths(text: string): string`: replaces the user's home dir with `~`. Sinks that send data off-machine must use it. (None ship in this task.)
+- **Capture (installed by `initDiagnostics`):** `process.on("uncaughtException")` and `("unhandledRejection")` → `reportCrash` then exit code 70 for uncaught exceptions (after flush). In Electron main also: `crashReporter.start({ uploadToServer: false, compress: true })` with `app.setPath("crashDumps", <diagnostics>/crashes/native)` set **before** start; `app.on("render-process-gone")` and `("child-process-gone")` → `reportCrash` (with any new `.dmp` in crashes/native attached as `nativeDump`).
+- **For Task 9 (render host), recorded here so the interface exists:** an IPC channel name constant `DIAGNOSTICS_CHANNEL = "diagnostics:event"`. The host page and worker forward `LogEvent`s and `CrashInput`s (`{type:"log"|"crash", payload}`) to main, which calls `ingest`/`reportCrash`. Task 9 wires the senders.
+- **For Task 10 (CLI):** the CLI calls `initDiagnostics({ proc: "cli", … })` and adds the command `diagnostics list | show <id> | path [--json]`. Task 10 implements the command on top of `listReports`/`readReport`/`diagnosticsDir`, and its docs generator documents it.
+- `appVersion` comes from `git describe --tags --abbrev=0` at build time (injected by `build.mjs` as a define). Fallback `0.0.0-dev`.
+
+- [ ] **Step 1: Write failing tests** (Node-only unit tests; Electron-specific capture is a thin wrapper, tested in Task 9's integration tests). Use `VIDEO_APP_DIAGNOSTICS_DIR` pointing at a temp dir:
+  - `initDiagnostics` creates `logs/` + `crashes/` and one session log. `log("info","hi",{a:1})` → after `flush()` the file has one JSON line with `level:"info"`, `proc:"cli"`, `msg:"hi"`, `data.a===1` and an ISO `t`.
+  - `ingest` of a worker event keeps `proc:"worker"`.
+  - With 25 existing session files and `keepSessions: 20`, init leaves the newest 20 (by name order) plus the new one.
+  - `reportCrash({kind:"exception",proc:"cli",message:"boom",stack:"Error: boom\n at x"})` writes `crashes/<id>/report.json` with `formatVersion:1`, the message, `env.os`, `logTail` containing earlier log lines, and `recentOperations` from `recordOperation` (capped at 50: record 60, expect the last 50).
+  - `listReports()` returns summaries newest-first. `readReport(id)` round-trips. `readReport("nope")` rejects with `/not found/`.
+  - A sink that throws → the report is still written and a `warn` line names the sink. A sink that succeeds receives the same report object.
+  - `redactPaths("/home/deck/x and /home/deck/y")` with HOME=/home/deck → `"~/x and ~/y"`.
+  - Capture: spawn a child Node process (via `tsx`) that calls `initDiagnostics` then throws. It exits with code 70, and a crash report with `kind:"exception"` exists. Same for an unhandled rejection (`kind:"rejection"`).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement. Writes are append-only and synchronous for crash paths (so they land before exit), async-buffered for normal logs, and `flush()` drains them.
+- [ ] **Step 4:** Run the tests and `npm run check:fast`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(desktop): diagnostics module for logs and crash reports`.
+
 ## Done means
 
 - `npm run check` is green.
 - An agent can run `npm run cli -- export examples/hello-short --out hello.mp4` and get a correct 15 s vertical MP4.
+- Any crash in the CLI or render host leaves a report in the diagnostics folder, viewable with `npm run cli -- diagnostics list`.
 - A broken component, endless loop, missing font or bad project file each produce a clear problem without taking anything else down.
 - The owner has watched the exported example video.

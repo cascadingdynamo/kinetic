@@ -239,6 +239,17 @@ All changes, from timeline, inspector, CLI or AI, go through **edit operations**
 - Keyboard shortcuts: space play/pause, ←/→ frame step, S split, Ctrl+Z/Ctrl+Shift+Z, Delete. Gamepad/Steam Deck controls are a later nicety.
 - Look: dark, calm, video-editor feel, consistent spacing and type scale. The owner is UI-picky, so visual polish is reviewed with them at each milestone, not at the end.
 
+## 7.8 Diagnostics: logs and crash reports (owner request)
+
+Expected problems (bad project data, broken components, frozen draws) are handled by Problems and clip errors (§7.3–7.5). **Diagnostics** covers everything else: unexpected exceptions and hard crashes.
+
+- **One module, one place.** All logging and crash handling goes through a single `diagnostics` module in `apps/desktop`. Everything is written to one folder (`<app data>/diagnostics/`, with `logs/` and `crashes/`). Other processes (render window, worker, later the UI) only *send* events to the main process over IPC and never write files themselves. The CLI uses the same module. The engine and project packages stay pure: they report errors through return values and thrown errors, never by logging.
+- **Logs:** structured JSON lines, one file per session, old sessions pruned automatically (keep the newest N sessions).
+- **Crash capture:** uncaught exceptions and unhandled rejections in every process, renderer/worker/child-process deaths, and native crashes via Electron's crash reporter with **uploading off** (dumps saved into `crashes/`).
+- **Crash report bundle:** one folder per crash holding `report.json` (versioned format: what happened, stack, app version, OS, Electron/Chromium/GPU info, recent edit operations, never project content) and the last log lines, plus the native dump if any.
+- **Local-first:** nothing leaves the machine by default. **Destinations** are pluggable sinks on the diagnostics module (local folder first; later "hand to Claude" via MCP, a GitHub issue on the owner's repo, or a crash service). Anything sent off-machine redacts home-directory paths.
+- **Surfaces:** the CLI `diagnostics` command (list/show/path) now. The "closed unexpectedly last time" dialog and report viewer come with the app shell (M2). MCP `get_crash_reports` comes with M7.
+
 ## 7.7 Built for change (extension points)
 
 The owner expects requirements to shift as the project grows. Each likely change has one place where it plugs in, and adding to that place must not require edits elsewhere:
@@ -251,6 +262,7 @@ The owner expects requirements to shift as the project grows. Each likely change
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |
+| Where crash reports/logs go (crash service, GitHub issue, Claude) | **Diagnostics sinks** (`diagnostics` module, §7.8) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 
