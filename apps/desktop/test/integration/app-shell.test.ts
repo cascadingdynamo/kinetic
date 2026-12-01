@@ -60,7 +60,10 @@ describe.each([
     await a.drag([100, 100], [300, 200], { steps: 5 });
     const ev = (await a.ui("window.__ev")) as string[];
     expect(ev[0]).toBe("pointerdown:100,100");
-    expect(ev.filter((e) => e.startsWith("pointermove")).length).toBeGreaterThanOrEqual(3);
+    // moves are frame-aligned and coalesce under load: at least one arrives, the last at the end
+    const moves = ev.filter((e) => e.startsWith("pointermove"));
+    expect(moves.length).toBeGreaterThanOrEqual(1);
+    expect(moves.at(-1)).toBe("pointermove:300,200");
     expect(ev.at(-1)).toBe("pointerup:300,200");
   });
 

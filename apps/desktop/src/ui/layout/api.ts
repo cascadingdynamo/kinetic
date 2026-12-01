@@ -7,6 +7,14 @@ import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { getPanel, getPanels } from "../panels/registry.js";
 import { type Box, Dock } from "./dockview-adapter.js";
+import {
+  createDragMachine,
+  type DragDeps,
+  type DragMachine,
+  type PlannedChoice,
+  planView,
+} from "./drag.js";
+import { createOverlay, type Overlay } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
@@ -41,6 +49,13 @@ export interface UserPreset {
 export const RESTORE_NOTICE = "Your saved layout couldn't be read, so the Edit layout is back.";
 
 let dock: Dock | null = null;
+let overlay: Overlay | null = null;
+/** The overlay's React root is made on first use, so it costs nothing at startup. */
+const ov = (): Overlay => {
+  overlay ??= createOverlay();
+  return overlay;
+};
+let drag: DragMachine | null = null;
 let menuHost: { el: HTMLElement; root: Root } | null = null;
 let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
@@ -110,16 +125,11 @@ const SPAN_LABEL: Record<Side, [full: string, partial: string]> = {
   bottom: ["Full-width row below", "Wide row below"],
 };
 
-/** The choices the compass would offer for moving `panelId` over `targetId`'s panel: the same
-    candidates, minus spans that duplicate the plain choice, minus no-ops and equal results. */
-export function choicesOver(
-  panelId: string,
-  targetId: string,
-): { label: string; choice: LayoutChoice }[] {
+/** The choices the compass offers for dropping `panelId` on group `group` (stacking with
+    `targetTitle`): the candidates minus spans that duplicate the plain choice, minus no-ops and
+    equal results, each with its measured plan and its words. */
+function plannedChoices(panelId: string, group: string, targetTitle: string): PlannedChoice[] {
   const d = need();
-  const target = d.api.getPanel(targetId);
-  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
-  const group = target.group.id;
   const snap = d.api.toJSON();
   const plans = new Map<ChoiceKey, Plan>();
   const candidates = COMPASS_CHOICES.filter(
@@ -129,18 +139,125 @@ export function choicesOver(
     if (plan) plans.set(c.k, plan);
     return { choice: c, signature: plan?.signature ?? null };
   });
-  const { width, height } = d.size();
-  return dedupeChoices(candidates).map((c) => {
-    const choice = aim(c, group);
-    if (c.k === "stack" || !c.side) {
-      return { label: `Stack with ${target.title ?? targetId}`, choice };
-    }
-    if (c.scope !== "span") return { label: CREATE_LABEL[c.side], choice };
-    const m = plans.get(c.k)?.moved;
-    const horizontal = c.side === "left" || c.side === "right";
-    const full = !!m && (horizontal ? m.h >= height - 2 : m.w >= width - 2);
-    return { label: SPAN_LABEL[c.side][full ? 0 : 1], choice };
+  return dedupeChoices(candidates).flatMap((c) => {
+    const plan = plans.get(c.k);
+    return plan ? [{ choice: c, plan, label: choiceLabel(c, plan, targetTitle) }] : [];
   });
+}
+
+/** Words for a choice (interim: the visual labels are a check-in 2 item). */
+function choiceLabel(c: Pick<Choice, "k" | "side" | "scope">, plan: Plan, target: string): string {
+  if (c.k === "stack" || !c.side) return `Stack with ${target}`;
+  if (c.scope !== "span") return CREATE_LABEL[c.side];
+  const { width, height } = need().size();
+  const m = plan.moved;
+  const horizontal = c.side === "left" || c.side === "right";
+  const full = horizontal ? m.h >= height - 2 : m.w >= width - 2;
+  return SPAN_LABEL[c.side][full ? 0 : 1];
+}
+
+/** The title of the panel a group shows. */
+function groupTitle(group: string): string {
+  const g = need().api.groups.find((x) => x.id === group);
+  const p = g?.activePanel ?? g?.panels[0];
+  return p ? titleOf(p.id) : "";
+}
+
+/** The choices the compass would offer for moving `panelId` over `targetId`'s panel. */
+export function choicesOver(
+  panelId: string,
+  targetId: string,
+): { label: string; choice: LayoutChoice }[] {
+  const d = need();
+  const target = d.api.getPanel(targetId);
+  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
+  const group = target.group.id;
+  return plannedChoices(panelId, group, target.title ?? targetId).map((p) => ({
+    label: p.label,
+    choice: aim(p.choice, group),
+  }));
+}
+
+function dockRect() {
+  const r = need().el.getBoundingClientRect();
+  return { x: r.left, y: r.top, w: r.width, h: r.height };
+}
+
+/** The drag's window: geometry and effects for drag.ts's state machine. */
+function dragDeps(): DragDeps {
+  let lifted: HTMLElement | null = null;
+  return {
+    begin(panelId, tabEl) {
+      const d = need();
+      menuHost?.root.render(null);
+      document.body.classList.add("k-dragging");
+      tabEl.classList.add("is-lifted");
+      lifted = tabEl;
+      const current = d.currentBoxes();
+      const own = current.find((b) => b.panels.includes(panelId));
+      const lone = !!own && own.panels.length === 1;
+      return {
+        dock: dockRect(),
+        current,
+        lifted: lone ? d.lift(panelId) : current,
+        home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
+      };
+    },
+    title: titleOf,
+    choices: (panelId, group) => plannedChoices(panelId, group, groupTitle(group)),
+    render: (v) => ov().render(v),
+    end(e) {
+      document.body.classList.remove("k-dragging");
+      lifted?.classList.remove("is-lifted");
+      lifted = null;
+      if (e.kind === "apply") {
+        ov().render(null);
+        layout.applyChoice(e.panelId, e.choice);
+        return;
+      }
+      const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
+      const r = tab?.getBoundingClientRect();
+      ov().snapBack(r ? { x: r.left, y: r.top } : null);
+    },
+    listen(h) {
+      const key = (e: KeyboardEvent) => {
+        if (e.key === "Escape") e.preventDefault();
+        h.key(e);
+      };
+      addEventListener("pointermove", h.move);
+      addEventListener("pointerup", h.up);
+      addEventListener("pointercancel", h.cancel);
+      addEventListener("keydown", key, true);
+      addEventListener("blur", h.blur);
+      return () => {
+        removeEventListener("pointermove", h.move);
+        removeEventListener("pointerup", h.up);
+        removeEventListener("pointercancel", h.cancel);
+        removeEventListener("keydown", key, true);
+        removeEventListener("blur", h.blur);
+      };
+    },
+  };
+}
+
+/** A menu choice is hovered: show its result in the drag overlay (null: hide it). */
+function previewHovered(panelId: string, choice: LayoutChoice | null): void {
+  if (drag && drag.state().kind !== "idle") return;
+  const plan = choice ? layout.previewChoice(panelId, choice) : null;
+  if (!choice || !plan) {
+    overlay?.render(null);
+    return;
+  }
+  const group = choice.group ?? need().api.getPanel(panelId)?.group.id ?? "";
+  ov().render(
+    planView(
+      { title: titleOf },
+      panelId,
+      plan,
+      choiceLabel(choice, plan, groupTitle(group)),
+      dockRect(),
+    ),
+  );
 }
 
 /** Step one: one entry per other open panel; choosing it opens step two at the same place. */
@@ -250,8 +367,13 @@ export const layout = {
     if (dock) return;
     dock = new Dock(el, {
       render: renderPanel,
-      tabs: { menu: openTabMenu },
+      tabs: {
+        menu: openTabMenu,
+        press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
+      },
     });
+    drag = createDragMachine(dragDeps());
+    hoverListeners.add(previewHovered);
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
@@ -263,6 +385,11 @@ export const layout = {
 
   /** Tears the dock down (tests, hot reload). */
   unmount(): void {
+    drag?.cancel("blur");
+    drag = null;
+    hoverListeners.delete(previewHovered);
+    overlay?.dispose();
+    overlay = null;
     menuHost?.root.unmount();
     menuHost?.el.remove();
     menuHost = null;

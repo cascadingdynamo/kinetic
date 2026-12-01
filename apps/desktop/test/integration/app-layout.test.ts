@@ -118,6 +118,8 @@ describe.each([
 
   it("Edit preset at large size shows Problems, Preview, Inspector, Timeline", async () => {
     const a = await start();
+    // panel contents render a moment after their tabs
+    await until(a, "!!document.querySelector('[data-placeholder=timeline]')");
     expect(await a.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
     const [pr, pv, ins, tl] = (await Promise.all(
       ["problems", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),

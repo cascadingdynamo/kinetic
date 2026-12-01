@@ -56,6 +56,10 @@
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
   --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
+  --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* panels dimmed mid-drag */
+  /* outlines of the layout drawn over the scrim while a panel is dragged */
+  --k-outline: color-mix(in oklab, var(--k-text) 35%, transparent);
+  --k-outline-strong: color-mix(in oklab, var(--k-text) 70%, transparent);
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
@@ -106,6 +110,8 @@
   --k-toggle-h: 16px;
   --k-toggle-inset: 2px;
   --k-empty-icon: 40px;
+  --k-compass-btn: 44px; /* drag compass: a region's icon */
+  --k-compass-btn-outer: 36px; /* drag compass: a spanning region's icon */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
   --k-focus: 2px solid var(--k-accent);
@@ -114,6 +120,7 @@
   /* Motion: short and quiet; answers the user's action, never decorates */
   --k-dur-fast: 120ms;
   --k-dur: 220ms;
+  --k-dur-snap: 180ms; /* outlines settling, a dragged panel snapping back */
   --k-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 
@@ -121,5 +128,6 @@
   :root {
     --k-dur-fast: 0ms;
     --k-dur: 0ms;
+    --k-dur-snap: 0ms;
   }
 }

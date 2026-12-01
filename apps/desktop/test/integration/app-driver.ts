@@ -13,6 +13,7 @@ type Cmd =
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "capture" }
   | { id: number; cmd: "folders" }
+  | { id: number; cmd: "errors" }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "quit" };
 
@@ -39,6 +40,11 @@ startWindowApp({
   ...(folder ? { folder } : {}),
 }).then((app) => {
   const wc = app.window.webContents;
+  // Console errors of the UI window, for the "no console errors" checks.
+  const errors: string[] = [];
+  wc.on("console-message", (e) => {
+    if (e.level === "error") errors.push(e.message);
+  });
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
@@ -56,6 +62,8 @@ startWindowApp({
         return { ok: true };
       case "folders":
         return folders;
+      case "errors":
+        return errors;
       case "quit":
         setTimeout(() => void app.quit(), 50);
         return { ok: true };

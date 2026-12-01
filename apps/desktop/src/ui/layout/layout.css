@@ -157,3 +157,160 @@
   position: absolute;
   inset: 0;
 }
+
+/* ===== Panel drag (drag.ts, Overlay.tsx) ===== */
+/* While a panel is dragged: the grabbing cursor everywhere and no text selection. */
+body.k-dragging,
+body.k-dragging * {
+  /* biome-ignore lint/complexity/noImportantStyles: the drag outranks every element's own cursor */
+  cursor: grabbing !important;
+  /* biome-ignore lint/complexity/noImportantStyles: and every element's own text selection */
+  user-select: none !important;
+}
+.k-tab.is-lifted {
+  opacity: 0.4;
+}
+
+/* Above the dock, below menus (900) so a menu's hover preview shows under the menu. */
+.k-drag-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 700;
+  pointer-events: none;
+}
+.k-drag-scrim {
+  position: fixed;
+  background: var(--k-scrim-strong);
+}
+
+/* One outline per group, at the group's exact box; the outline is inset from it. */
+.k-drag-box {
+  position: fixed;
+  box-sizing: border-box;
+  padding: calc(var(--k-space-1) - 1px);
+  transition:
+    left var(--k-dur-snap) var(--k-ease),
+    top var(--k-dur-snap) var(--k-ease),
+    width var(--k-dur-snap) var(--k-ease),
+    height var(--k-dur-snap) var(--k-ease);
+}
+.k-drag-outline {
+  display: flex;
+  align-items: flex-start;
+  height: 100%;
+  overflow: hidden;
+  border: 1.5px solid var(--k-outline);
+  border-radius: var(--k-radius);
+}
+.k-drag-label {
+  margin: var(--k-space-2);
+  overflow: hidden;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-drag-box[data-kind="hover"] .k-drag-outline {
+  border-color: var(--k-outline-strong);
+}
+.k-drag-box[data-kind="home"] .k-drag-outline {
+  border: 2px dashed var(--k-outline-strong);
+  background: var(--k-hover);
+}
+.k-drag-box[data-kind="home"] .k-drag-label {
+  color: var(--k-text);
+}
+.k-drag-box[data-kind="moved"] .k-drag-outline {
+  border: 2px solid var(--k-accent);
+  background: var(--k-accent-fill);
+}
+.k-drag-box[data-kind="moved"] .k-drag-label {
+  padding: calc(var(--k-space-1) / 2) var(--k-space-2);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+}
+
+/* The compass: only on the hovered panel; the active icon lit, the others at 40 %. */
+.k-compass {
+  position: fixed;
+  inset: 0;
+  animation: k-compass-in var(--k-dur-fast) var(--k-ease);
+}
+@keyframes k-compass-in {
+  from {
+    opacity: 0;
+  }
+}
+.k-compass-btn {
+  position: fixed;
+  display: grid;
+  place-items: center;
+  width: var(--k-compass-btn);
+  height: var(--k-compass-btn);
+  margin: calc(var(--k-compass-btn) / -2) 0 0 calc(var(--k-compass-btn) / -2);
+  border: 1px solid var(--k-outline);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-raised);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow);
+  transition:
+    background var(--k-dur-fast) var(--k-ease),
+    border-color var(--k-dur-fast) var(--k-ease),
+    opacity var(--k-dur-fast) var(--k-ease),
+    transform var(--k-dur-fast) var(--k-ease);
+}
+.k-compass-btn .k-icon {
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
+}
+.k-compass-btn.is-outer {
+  width: var(--k-compass-btn-outer);
+  height: var(--k-compass-btn-outer);
+  margin: calc(var(--k-compass-btn-outer) / -2) 0 0 calc(var(--k-compass-btn-outer) / -2);
+  border-style: dashed;
+  background: var(--k-panel-2);
+}
+.k-compass-btn.is-outer .k-icon {
+  width: var(--k-icon);
+  height: var(--k-icon);
+}
+.k-compass-btn.is-hot {
+  border-color: var(--k-accent);
+  background: var(--k-accent);
+  color: var(--k-on-accent);
+  transform: scale(1.08);
+}
+.k-compass.has-hot .k-compass-btn:not(.is-hot) {
+  opacity: 0.4;
+}
+
+/* The ghost follows the pointer; on cancel it flies back to its tab. */
+.k-drag-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  padding: var(--k-space-1) var(--k-space-3);
+  border: 1px solid var(--k-accent);
+  border-radius: var(--k-radius);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  box-shadow: var(--k-shadow);
+  white-space: nowrap;
+}
+.k-drag-ghost-title {
+  display: block;
+  font-weight: var(--k-weight-strong);
+}
+.k-drag-ghost-hint {
+  display: block;
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+}
+.k-drag-ghost.is-returning {
+  opacity: 0.2;
+  transition:
+    transform var(--k-dur-snap) ease-in,
+    opacity var(--k-dur-snap) ease-in;
+}

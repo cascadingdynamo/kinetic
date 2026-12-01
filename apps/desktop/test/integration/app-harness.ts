@@ -23,6 +23,8 @@ export interface AppHarness {
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
   capture(): Promise<Buffer>;
+  /** Console errors the UI window has logged so far. */
+  errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
   quit(): Promise<void>;
@@ -84,6 +86,9 @@ export async function launchApp(o: {
       }
       input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
       await sleep(50);
+    },
+    async errors() {
+      return await driver.call<string[]>({ cmd: "errors" });
     },
     async folders() {
       return await driver.call<string[]>({ cmd: "folders" });
