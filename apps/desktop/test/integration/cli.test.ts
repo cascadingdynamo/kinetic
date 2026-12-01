@@ -264,6 +264,9 @@ describe("export", () => {
     expect(progress[progress.length - 1]).toEqual({ type: "progress", done: 450, total: 450 });
     const input = new Input({ source: new BufferSource(readFileSync(out)), formats: ALL_FORMATS });
     expect(Math.abs((await input.computeDuration()) - 15)).toBeLessThanOrEqual(0.05);
+    const stats = await (await input.getPrimaryVideoTrack())?.computePacketStats();
+    expect(stats?.packetCount).toBe(450);
+    expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
     console.info(`export took ${r.ms} ms`);
   }, 300_000);
 });

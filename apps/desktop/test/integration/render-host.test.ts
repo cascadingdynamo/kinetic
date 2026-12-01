@@ -402,6 +402,9 @@ describe("RenderHost.exportMp4", () => {
     expect(Math.abs((await input.computeDuration()) - 1)).toBeLessThanOrEqual(0.05);
     expect(track?.codec).toBe("avc");
     expect([track?.displayWidth, track?.displayHeight]).toEqual([1080, 1920]);
+    const stats = await track?.computePacketStats();
+    expect(stats?.packetCount).toBe(30);
+    expect(stats?.averagePacketRate).toBeCloseTo(30, 1);
   });
 
   it("writes one crash report for a rejection repeated on every frame", async () => {
