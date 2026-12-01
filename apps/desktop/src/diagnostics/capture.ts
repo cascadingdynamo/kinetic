@@ -57,17 +57,21 @@ export function installCapture(target: CaptureTarget, proc: ProcName, crashesDir
     process.off("unhandledRejection", onRejection);
   };
 
-  if (proc === "main") installElectronCapture(target, crashesDir);
+  // Inside Electron (the CLI and the app alike) native dumps and dead child processes are captured
+  // too, whatever `proc` this process reports as. Plain Node has no Electron: nothing to install.
+  installElectronCapture(target, proc, crashesDir);
 }
 
-/** Only active inside Electron. Tested by Task 9's integration tests. */
+/** Only active inside Electron. Covered by the CLI integration tests (cli.test.ts). */
 let electronInstalled = false;
 let electronTarget: CaptureTarget | undefined;
+let electronProc: ProcName = "main";
 
-function installElectronCapture(target: CaptureTarget, crashesDir: string): void {
+function installElectronCapture(target: CaptureTarget, proc: ProcName, crashesDir: string): void {
   const electron = loadElectron();
   if (!electron) return;
   electronTarget = target; // a repeated init swaps the target; listeners are registered once
+  electronProc = proc;
   if (electronInstalled) return;
   electronInstalled = true;
   const nativeDir = join(crashesDir, "native");
@@ -96,7 +100,7 @@ function installElectronCapture(target: CaptureTarget, crashesDir: string): void
     (_e, details: { type?: string; reason?: string; exitCode?: number; name?: string }) =>
       report({
         kind: "child-process-gone",
-        proc: "main",
+        proc: electronProc,
         message: `Child process gone: ${details?.type ?? "unknown"} (${details?.reason ?? "unknown"})`,
         details: {
           type: details?.type,

@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -252,6 +253,93 @@ describe("export", () => {
     expect(Math.abs((await input.computeDuration()) - 15)).toBeLessThanOrEqual(0.05);
     console.info(`export took ${r.ms} ms`);
   }, 300_000);
+});
+
+/** PIDs of every process below `pid` (Linux /proc). */
+function descendants(pid: number): number[] {
+  const children = new Map<number, number[]>();
+  for (const name of readdirSync("/proc")) {
+    if (!/^\d+$/.test(name)) continue;
+    try {
+      const stat = readFileSync(`/proc/${name}/stat`, "utf8");
+      const ppid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+      children.set(ppid, [...(children.get(ppid) ?? []), Number(name)]);
+    } catch {
+      // exited meanwhile
+    }
+  }
+  const out: number[] = [];
+  const walk = (p: number) => {
+    for (const c of children.get(p) ?? []) {
+      out.push(c);
+      walk(c);
+    }
+  };
+  walk(pid);
+  return out;
+}
+
+describe("crash capture in the CLI", () => {
+  it.runIf(process.platform === "linux")(
+    "writes a renderer-gone crash report when the render host dies during a command",
+    async () => {
+      buildOnce();
+      const ownDiag = join(tmpRoot, "diag-renderer-gone");
+      const electron = createRequire(import.meta.url)("electron") as unknown as string;
+      const child = spawn(
+        electron,
+        [
+          join(desktopDir, "dist", "main.cjs"),
+          "export",
+          example,
+          "--out",
+          join(tmpRoot, "k.mp4"),
+          "--json",
+        ],
+        {
+          cwd: tmpRoot,
+          stdio: ["ignore", "pipe", "pipe"],
+          env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: ownDiag },
+        },
+      );
+      let stderr = "";
+      child.stderr.on("data", (d: Buffer) => {
+        stderr += d.toString();
+      });
+      const exited = new Promise<number | null>((r) => child.on("close", r));
+      // Once frames are being rendered, kill the render host's renderer process.
+      await new Promise<void>((resolve) => {
+        child.stdout.on("data", (d: Buffer) => {
+          if (d.toString().includes('"progress"')) resolve();
+        });
+      });
+      const renderers = descendants(child.pid ?? 0).filter((pid) => {
+        try {
+          return readFileSync(`/proc/${pid}/cmdline`, "utf8").includes("--type=renderer");
+        } catch {
+          return false;
+        }
+      });
+      expect(renderers.length, stderr).toBeGreaterThan(0);
+      for (const pid of renderers) process.kill(pid, "SIGKILL");
+      const code = await exited;
+      expect(code, stderr).not.toBe(0);
+      const crashes = join(ownDiag, "crashes");
+      const kinds = readdirSync(crashes)
+        .filter((n) => n !== "native")
+        .map(
+          (n) =>
+            (
+              JSON.parse(readFileSync(join(crashes, n, "report.json"), "utf8")) as {
+                kind: string;
+                proc: string;
+              }
+            ).kind,
+        );
+      expect(kinds).toContain("renderer-gone");
+    },
+    120_000,
+  );
 });
 
 describe("usage and diagnostics", () => {

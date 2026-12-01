@@ -3,10 +3,9 @@
  * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
  */
 import { app, BrowserWindow } from "electron";
-import { initDiagnostics } from "../../src/diagnostics/index.js";
-import { setAppIdentity } from "../../src/main/app-identity.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
+import { startApp } from "../../src/main/start.js";
 
 type Cmd =
   | { id: number; cmd: "render"; dir: string; frame: number }
@@ -24,13 +23,13 @@ function errInfo(e: unknown) {
     : { name: "unknown", message: String(e) };
 }
 
-setAppIdentity();
+// The CLI's own start-up path (identity, diagnostics, crash capture), so tests cover what ships.
+const diagnostics = startApp({ appVersion: "0.0.0-test" });
 
 // RenderHost owns its hidden window; closing it must not quit the driver.
 app.on("window-all-closed", () => {});
 
 app.whenReady().then(async () => {
-  const diagnostics = initDiagnostics({ proc: "main", appVersion: "0.0.0-test" });
   const host = await RenderHost.start({ diagnostics });
 
   const handle = async (c: Cmd): Promise<unknown> => {
