@@ -120,6 +120,24 @@ describe("createBeside", () => {
     expect(kids(out.grid.root).every((c) => c.type === "leaf")).toBe(true);
   });
 
+  it("createBeside span to the window edge works when removing the panel promotes the root", () => {
+    // Timeline is the whole bottom row: taking it out promotes the top row to root
+    const j = fixture();
+    expect(spanTarget(j, "1", "top").depth).toBe(0);
+    expect(isDuplicateSpan(j, "1", "top")).toBe(false);
+    const out = createBeside(j, "timeline", "1", "top", "span") as SerializedLayout;
+    expect(out).not.toBeNull();
+    expect(out.grid.orientation).toBe("VERTICAL");
+    const rows = kids(out.grid.root);
+    expect(viewsOf(rows[0] as Node)).toEqual([["timeline"]]);
+    expect(viewsOf(rows[1] as Node)).toEqual([
+      ["problems", "assets"],
+      ["preview"],
+      ["inspector", "code"],
+    ]);
+    expect(out.grid.root.size).toBe(1400);
+  });
+
   it("createBeside returns null when moving the only panel", () => {
     let j = fixture();
     for (const p of ["problems", "assets", "inspector", "code", "preview"]) j = removePanel(j, p);
@@ -207,7 +225,12 @@ describe("property", () => {
           const p = pick(present);
           const g = pick(groupIds(j.grid.root));
           const out = createBeside(j, p, g, pick(SIDES), r() < 0.5 ? "span" : "panel");
-          if (out) j = out;
+          if (out) {
+            // the moved panel sits alone, in exactly one leaf
+            const holders = viewsOf(out.grid.root).filter((vs) => vs.includes(p));
+            expect(holders).toEqual([[p]]);
+            j = out;
+          }
         }
         checkValid(j, present);
       }

@@ -214,9 +214,12 @@ export function createBeside(
   const axis = AXIS[side];
   const path0 = pathTo(rootOf(out), groupId);
   if (!path0) return null;
-  const targetRef = path0[scope === "span" ? widest(out, path0, side) : path0.length - 1] as Node;
+  let targetRef = path0[scope === "span" ? widest(out, path0, side) : path0.length - 1] as Node;
   const id = freshGroupId(out);
+  const oldRoot = rootOf(out);
   if (!removeInPlace(out, panelId)) return null;
+  // removal may promote a new root; a target of "the whole window" then means that new root
+  if (targetRef === oldRoot) targetRef = rootOf(out);
   const path = pathToNode(rootOf(out), targetRef);
   // the target only held the moved panel, or the moved panel was the only one
   if (!path || rootOf(out).data.length === 0) return null;
