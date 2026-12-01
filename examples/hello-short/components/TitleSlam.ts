@@ -1,15 +1,9 @@
 // TitleSlam: a big title that slams in, a highlighted subtitle wiped in behind it, a small kicker
 // line above, and an exit that lifts everything away at the end of the clip.
 // All timing is in clip frames (time.clipFrame), so the clip can be moved without edits.
+// Every phase timing and easing is a prop: change the motion in project.json, not here.
 import { defineComponent, p } from "kinetic";
-
-// Phases, in clip frames.
-const SLAM = 8; // the title shrinks from SLAM_SCALE to 1 and lands at this frame
-const SLAM_SCALE = 1.8;
-const SHAKE = 12; // frames of camera shake after the impact
-const WIPE_START = 12; // the subtitle's highlight box wipes in
-const WIPE = 14;
-const KICKER_START = 20;
+import { curve, EASINGS } from "./lib/easing";
 
 export default defineComponent<{
   kicker: string;
@@ -19,7 +13,18 @@ export default defineComponent<{
   color: string;
   accent: string;
   ink: string;
+  slamFrames: number;
+  slamScale: number;
+  slamEasing: string;
+  shakeFrames: number;
+  wipeStartFrame: number;
+  wipeFrames: number;
+  wipeEasing: string;
+  kickerStartFrame: number;
+  kickerFrames: number;
+  kickerEasing: string;
   exitFrames: number;
+  exitEasing: string;
 }>({
   name: "TitleSlam",
   props: {
@@ -32,8 +37,24 @@ export default defineComponent<{
     accent: p.color({ default: "#ff5a36" }),
     // Subtitle text color (drawn on the accent box).
     ink: p.color({ default: "#140e2b" }),
-    // Length of the exit at the end of the clip.
+    // The title shrinks from slamScale to 1 and lands at clip frame slamFrames.
+    slamFrames: p.int({ min: 1, default: 8, animatable: false }),
+    slamScale: p.number({ min: 1, default: 1.8, animatable: false }),
+    // easeInQuad accelerates into the "impact".
+    slamEasing: p.select({ options: EASINGS, default: "easeInQuad" }),
+    // Frames of camera shake after the impact.
+    shakeFrames: p.int({ min: 1, default: 12, animatable: false }),
+    // The subtitle's highlight box wipes in from wipeStartFrame over wipeFrames.
+    wipeStartFrame: p.int({ min: 0, default: 12, animatable: false }),
+    wipeFrames: p.int({ min: 1, default: 14, animatable: false }),
+    wipeEasing: p.select({ options: EASINGS, default: "smoothOut" }),
+    // The kicker fades and rises in from kickerStartFrame over kickerFrames.
+    kickerStartFrame: p.int({ min: 0, default: 20, animatable: false }),
+    kickerFrames: p.int({ min: 1, default: 12, animatable: false }),
+    kickerEasing: p.select({ options: EASINGS, default: "easeOutCubic" }),
+    // Length and easing of the exit at the end of the clip.
     exitFrames: p.int({ min: 1, default: 14, animatable: false }),
+    exitEasing: p.select({ options: EASINGS, default: "easeInCubic" }),
   },
   draw(ctx, props, time, h) {
     const f = time.clipFrame;
@@ -43,22 +64,22 @@ export default defineComponent<{
 
     // Exit: lift and fade during the last exitFrames frames.
     const exitT = h.ease(
-      "easeInCubic",
+      curve(props.exitEasing),
       (f - (time.clipDuration - props.exitFrames)) / props.exitFrames,
     );
     ctx.globalAlpha *= 1 - exitT;
     ctx.translate(0, -140 * exitT);
 
     // Camera shake after the impact, decaying; time.random keeps it the same on every render.
-    const since = f - SLAM;
-    if (since >= 0 && since < SHAKE) {
-      const amp = 18 * (1 - since / SHAKE) ** 2;
+    const since = f - props.slamFrames;
+    if (since >= 0 && since < props.shakeFrames) {
+      const amp = 18 * (1 - since / props.shakeFrames) ** 2;
       ctx.translate((time.random(since) * 2 - 1) * amp, (time.random(since + 100) * 2 - 1) * amp);
     }
 
     // Glow behind the title: flares at the impact, then settles.
     const flare = since < 0 ? 0 : Math.exp(-since / 6);
-    const glowAlpha = 0.22 * h.ease("easeOutCubic", f / SLAM) + 0.45 * flare;
+    const glowAlpha = 0.22 * h.ease("easeOutCubic", f / props.slamFrames) + 0.45 * flare;
     const glow = ctx.createRadialGradient(cx, cy, 0, cx, cy, 620);
     glow.addColorStop(0, props.accent);
     glow.addColorStop(1, "rgba(0,0,0,0)");
@@ -71,10 +92,11 @@ export default defineComponent<{
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
 
-    // Title: shrinks into place (easeInQuad accelerates into the "impact"), then a small squash.
-    const tIn = Math.min(1, f / SLAM);
+    // Title: shrinks into place (slamEasing), then a small squash.
+    const tIn = Math.min(1, f / props.slamFrames);
     const squash = since >= 0 ? 1 - 0.05 * Math.sin(Math.min(1, since / 6) * Math.PI) : 1;
-    const scale = (SLAM_SCALE - (SLAM_SCALE - 1) * h.ease("easeInQuad", tIn)) * squash;
+    const scale =
+      (props.slamScale - (props.slamScale - 1) * h.ease(curve(props.slamEasing), tIn)) * squash;
     ctx.save();
     ctx.globalAlpha *= 0.35 + 0.65 * h.ease("easeOutQuad", f / 4);
     ctx.translate(cx, cy);
@@ -95,7 +117,7 @@ export default defineComponent<{
       const boxH = 136;
       const boxX = cx - boxW / 2;
       const boxY = cy + 60;
-      const wipe = h.ease({ cubicBezier: [0.16, 1, 0.3, 1] }, (f - WIPE_START) / WIPE);
+      const wipe = h.ease(curve(props.wipeEasing), (f - props.wipeStartFrame) / props.wipeFrames);
       ctx.beginPath();
       ctx.rect(boxX, boxY, boxW * wipe, boxH);
       ctx.clip();
@@ -110,7 +132,10 @@ export default defineComponent<{
 
     // Kicker: small, spaced-out line above the title, fading and rising in.
     if (props.kicker !== "") {
-      const k = h.ease("easeOutCubic", (f - KICKER_START) / 12);
+      const k = h.ease(
+        curve(props.kickerEasing),
+        (f - props.kickerStartFrame) / props.kickerFrames,
+      );
       ctx.save();
       ctx.globalAlpha *= k;
       ctx.font = `40px "${family}"`;

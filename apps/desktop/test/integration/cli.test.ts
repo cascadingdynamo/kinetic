@@ -187,6 +187,19 @@ describe("inspect", () => {
     expect(chart).toMatchObject({ from: 90, to: 360, toSeconds: 12 });
     expect(out.components.BarChart?.source).toBe("project");
     expect(out.components.BarChart?.props.barGrowFrames?.kind).toBe("int");
+    // The example teaches "timing is data": phase timings and easings are props, not constants.
+    const slam = out.components.TitleSlam?.props ?? {};
+    for (const k of [
+      "slamFrames",
+      "shakeFrames",
+      "wipeStartFrame",
+      "wipeFrames",
+      "kickerStartFrame",
+    ])
+      expect(slam[k]?.kind, k).toBe("int");
+    for (const k of ["slamEasing", "wipeEasing", "exitEasing"])
+      expect(slam[k]?.kind, k).toBe("select");
+    expect(out.components.BarChart?.props.growEasing?.kind).toBe("select");
     expect(out.components.Text?.source).toBe("builtin");
   });
 });

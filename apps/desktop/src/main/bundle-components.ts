@@ -16,7 +16,8 @@ function isBlocked(spec: string): boolean {
 
 const KINETIC = "kinetic";
 const VIRTUAL_NS = "kinetic-virtual";
-const VIRTUAL_SOURCE = "export const { defineComponent, p, ease } = globalThis.__KINETIC__;";
+const VIRTUAL_SOURCE =
+  "export const { defineComponent, p, ease, EASING_NAMES } = globalThis.__KINETIC__;";
 
 function inside(root: string, file: string): boolean {
   const rel = relative(root, file);

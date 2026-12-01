@@ -57,12 +57,19 @@
           "props": {
             "accent": "#ff5a36",
             "color": "#f5f2eb",
+            "exitEasing": "easeInCubic",
             "exitFrames": 14,
             "font": "inter",
             "ink": "#140e2b",
             "kicker": "MY STEAM DECK",
+            "kickerStartFrame": 20,
+            "shakeFrames": 12,
+            "slamFrames": 8,
             "subtitle": "DECK GAMES",
-            "title": "TOP 5"
+            "title": "TOP 5",
+            "wipeEasing": "smoothOut",
+            "wipeFrames": 14,
+            "wipeStartFrame": 12
           }
         },
         {
@@ -74,6 +81,7 @@
             "barGrowFrames": 30,
             "delayFrames": 15,
             "font": "inter",
+            "growEasing": "smoothOut",
             "highlightColor": "#ff5a36",
             "items": [
               {

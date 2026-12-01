@@ -9,6 +9,7 @@ import {
   type ComponentDef,
   type ComponentRegistry,
   defineComponent,
+  EASING_NAMES,
   ease,
   p,
   propDefProblem,
@@ -92,7 +93,7 @@ function defineComponentInBundle(def: Parameters<typeof defineComponent>[0]): un
 
 /** The `kinetic` module that component bundles import. */
 Object.defineProperty(globalThis, "__KINETIC__", {
-  value: Object.freeze({ defineComponent: defineComponentInBundle, p, ease }),
+  value: Object.freeze({ defineComponent: defineComponentInBundle, p, ease, EASING_NAMES }),
   writable: false,
   configurable: false,
 });

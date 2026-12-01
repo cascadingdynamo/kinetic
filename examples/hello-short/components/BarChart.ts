@@ -4,6 +4,7 @@
 // Layout is fixed for a 1080-wide vertical video; position the whole chart with the clip's
 // transform. All timing is in clip frames.
 import { defineComponent, p } from "kinetic";
+import { curve, EASINGS } from "./lib/easing";
 
 const LEFT = 96; // left edge of the rank numbers
 const BAR_X = 196; // left edge of labels and bars
@@ -32,6 +33,9 @@ export default defineComponent<{
   delayFrames: number;
   staggerFrames: number;
   barGrowFrames: number;
+  growEasing: string;
+  revealFrames: number;
+  revealEasing: string;
   revealOrder: "bottom-up" | "top-down";
 }>({
   name: "BarChart",
@@ -58,6 +62,11 @@ export default defineComponent<{
     staggerFrames: p.int({ min: 0, default: 36, animatable: false }),
     // Frames a bar takes to grow to its full length.
     barGrowFrames: p.int({ min: 1, default: 30, animatable: false }),
+    // How a bar grows; smoothOut is a long ease-out (fast start, gentle landing).
+    growEasing: p.select({ options: EASINGS, default: "smoothOut" }),
+    // How a row's rank and label fade in when the row starts.
+    revealFrames: p.int({ min: 1, default: 10, animatable: false }),
+    revealEasing: p.select({ options: EASINGS, default: "easeOutCubic" }),
     revealOrder: p.select({ options: ["bottom-up", "top-down"], default: "bottom-up" }),
   },
   draw(ctx, props, time, h) {
@@ -67,8 +76,7 @@ export default defineComponent<{
     const max = Math.max(1, ...items.map((it) => it.value));
     const best = items.findIndex((it) => it.value === max);
     const maxBar = RIGHT - BAR_X - VALUE_W;
-    // A long ease-out (fast start, gentle landing) for bar growth.
-    const grow = { cubicBezier: [0.16, 1, 0.3, 1] as [number, number, number, number] };
+    const grow = curve(props.growEasing);
 
     ctx.textBaseline = "alphabetic";
 
@@ -100,7 +108,7 @@ export default defineComponent<{
       ctx.fill();
 
       // Rank number: dim until its row is revealed.
-      const reveal = h.ease("easeOutCubic", (f - start) / 10);
+      const reveal = h.ease(curve(props.revealEasing), (f - start) / props.revealFrames);
       ctx.font = `64px "${family}"`;
       ctx.letterSpacing = "0px";
       ctx.textAlign = "left";
