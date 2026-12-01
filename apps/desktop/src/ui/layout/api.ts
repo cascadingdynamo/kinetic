@@ -363,6 +363,12 @@ function addAtDefault(id: string): void {
     d.api.addPanel(base);
     return;
   }
+  // Output opens as a tab beside the Timeline, not as a new row.
+  const timeline = def.defaultPlacement === "bottom" ? d.api.getPanel("timeline") : undefined;
+  if (timeline) {
+    d.api.addPanel({ ...base, position: { referencePanel: timeline } });
+    return;
+  }
   const direction = { left: "left", right: "right", bottom: "below" } as const;
   const p = d.api.addPanel({ ...base, position: { direction: direction[def.defaultPlacement] } });
   if (def.defaultPlacement === "bottom") p.group.api.setSize({ height: Math.round(height * 0.3) });

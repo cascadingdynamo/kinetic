@@ -6,15 +6,12 @@
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { NO_EDITOR } from "../../shared/messages.js";
+import { ipcMessage } from "../../shared/project-error.js";
 import { openSettings } from "../commands/overlays.js";
 import type { ApiProblem, KineticApi, Unregister } from "../extension-api/index.js";
 import { allProblems, useStore } from "../store.js";
 
-/** What the page shows for a failed call: main's own words, without Electron's wrapper. */
-export function ipcMessage(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e);
-  return raw.replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
-}
+export { ipcMessage };
 
 /** Opens a project file at a line; a failure becomes a toast saying why. */
 export async function openSource(file: string, line?: number): Promise<void> {

@@ -1,6 +1,7 @@
 /**
  * The milestone 2 panels. Preview is the real viewer, Problems lists what is wrong; Timeline and Inspector are placeholders for milestone 3.
  */
+import { OutputPanel } from "../output/OutputPanel.js";
 import { Placeholder } from "./Placeholder.js";
 import { ProblemsPanel } from "./Problems.js";
 import { PreviewPanel } from "./preview/PreviewPanel.js";
@@ -39,6 +40,12 @@ export function registerBuiltInPanels(): void {
     id: "timeline",
     title: "Timeline",
     component: TimelinePlaceholder,
+    defaultPlacement: "bottom",
+  });
+  registerPanel({
+    id: "output",
+    title: "Output",
+    component: OutputPanel,
     defaultPlacement: "bottom",
   });
 }

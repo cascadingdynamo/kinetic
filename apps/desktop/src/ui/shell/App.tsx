@@ -4,6 +4,7 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { installCommandErrorReporter } from "../command-errors.js";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { setOverlay, useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
@@ -14,6 +15,8 @@ import { createKineticApi } from "../extension-api/host.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { watchProblemsForOutput } from "../output/events.js";
+import { registerOutputStatus } from "../output/status.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { startPlayback } from "../panels/preview/playback.js";
@@ -47,6 +50,9 @@ export function App({ menuBar, children }: AppProps) {
     const offProject = registerProjectCommands();
     const offPlaybackCommands = registerPlaybackCommands();
     const offPlayback = startPlayback();
+    const offErrors = installCommandErrorReporter();
+    const offOutputEvents = watchProblemsForOutput();
+    const offOutputStatus = registerOutputStatus(createKineticApi("output"));
     const offKeys = installKeyHandler(window);
     const offConnect = connectProject();
     const offProblems = registerBuiltInProblemSources(createKineticApi("problems"));
@@ -61,6 +67,9 @@ export function App({ menuBar, children }: AppProps) {
       offProblems();
       offConnect();
       offKeys();
+      offErrors();
+      offOutputEvents();
+      offOutputStatus();
       offPlayback();
       offPlaybackCommands();
       offProject();

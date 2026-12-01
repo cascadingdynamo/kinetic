@@ -63,7 +63,7 @@ export function MenuBar() {
         ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
         disabled: c.when?.() === false,
         onSelect: () => {
-          void runCommand(c.id).catch((err) => console.error(`Command "${c.id}" failed`, err));
+          void runCommand(c.id);
         },
       }));
   };

@@ -3,7 +3,8 @@
  * to save screenshots of the open palette and the shortcut list.
  */
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AppHarness, launchApp } from "./app-harness.js";
 
@@ -14,7 +15,7 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
+function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift" | "alt")[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
@@ -54,6 +55,96 @@ describe("commands", () => {
     await shot(app, "task-4-shortcuts.png");
     press(app, "Escape");
     await until(app, `!${SHORTCUTS}`);
+  });
+
+  const OK_PROJECT = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "ok");
+  const OUTPUT_TEXT =
+    "[...document.querySelectorAll('[data-output-line]')].map(l => l.textContent).join('|')";
+  const STATUS = "document.querySelector('[data-status=output]')";
+  async function openOk(): Promise<AppHarness> {
+    const a = await launchApp({ size: [1280, 800], folder: OK_PROJECT });
+    app = a;
+    await until(a, "!!window.__kineticPreview?.store.getState().project");
+    return a;
+  }
+  /** Registers a command that throws a project error, the way main's errors arrive. */
+  async function registerFail(a: AppHarness, id = "test.fail", title = "Fail on purpose") {
+    await a.ui(
+      `window.__kineticTest.api.registerCommand({ id: '${id}', title: '${title}', category: 'View', run: () => { throw new Error('[project] on purpose') } }), 0`,
+    );
+  }
+  async function runFromPalette(a: AppHarness, query: string) {
+    press(a, "K", ["control"]);
+    await until(a, PALETTE);
+    type(a, query);
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length === 1");
+    press(a, "Enter");
+  }
+
+  it("a failing command writes an error line to Output, shows '1 new error' in the status bar, and no toast", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    await runFromPalette(a, "fail on");
+    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    expect(await a.ui("document.querySelector('.k-toasts')?.textContent ?? ''")).not.toContain(
+      "Fail on purpose",
+    );
+    await a.ui(`${STATUS}.querySelector('button').click()`);
+    await until(a, "!!document.querySelector('[data-panel-body=output]')");
+    await until(a, `${OUTPUT_TEXT}.includes("on purpose")`);
+    expect(await a.ui(OUTPUT_TEXT)).toContain(
+      "\u201cFail on purpose\u201d didn't work: on purpose",
+    );
+    await until(a, `${STATUS}.textContent === ''`);
+  });
+
+  it("an unexpected error in a command shows the internal-problem toast and nothing in Output", async () => {
+    const a = await openOk();
+    await a.ui(
+      "window.__kineticTest.api.registerCommand({ id: 'test.bug', title: 'Bug', category: 'View', run: () => { throw new TypeError('x is undefined') } }), 0",
+    );
+    await runFromPalette(a, "bug");
+    await until(
+      a,
+      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Kinetic hit an internal problem')",
+    );
+    expect(await a.ui(`${STATUS}.textContent`)).toBe("");
+  });
+
+  it("new Output lines do not scroll the view while the user is reading older lines", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    await a.ui("window.__kineticTest.api.runCommand('window.show.output'), 0");
+    await until(a, "!!document.querySelector('[data-panel-body=output]')");
+    const run = (n: number) =>
+      a.ui(
+        `(async () => { for (let i = 0; i < ${n}; i++) await window.__kineticTest.api.runCommand('test.fail'); return 0 })()`,
+      );
+    await run(80);
+    const SCROLL = "document.querySelector('.k-output-scroll')";
+    await until(a, `${SCROLL}.scrollHeight > ${SCROLL}.clientHeight`);
+    // At the bottom, the view follows new lines.
+    await until(a, `${SCROLL}.scrollHeight - ${SCROLL}.scrollTop - ${SCROLL}.clientHeight < 9`);
+    // The reader scrolls up: more lines arrive and the view stays where it is.
+    await a.ui(`${SCROLL}.scrollTop = 0; ${SCROLL}.dispatchEvent(new Event('scroll')); 0`);
+    await sleep(100);
+    await run(5);
+    await sleep(200);
+    expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(0);
+  });
+
+  it("the status bar's version label does not move when the Output status appears or clears", async () => {
+    const a = await openOk();
+    await registerFail(a);
+    const LABEL =
+      "[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop().getBoundingClientRect().left";
+    const before = (await a.ui(LABEL)) as number;
+    await runFromPalette(a, "fail on");
+    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    expect(await a.ui(LABEL)).toBe(before);
+    await a.ui(`${STATUS}.querySelector('button').click()`);
+    await until(a, `${STATUS}.textContent === ''`);
+    expect(await a.ui(LABEL)).toBe(before);
   });
 
   it("Ctrl+K again closes the palette", async () => {

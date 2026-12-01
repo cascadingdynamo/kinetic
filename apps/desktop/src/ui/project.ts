@@ -5,7 +5,9 @@
  */
 import { useSyncExternalStore } from "react";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { commandErrorText } from "./command-errors.js";
 import type { ToastTone } from "./look/kit/Toast.js";
+import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -51,11 +53,21 @@ export function parentPath(dir: string): string {
 
 const fail = (message: string) => useStore.getState().toast(message, "bad");
 
+/** A project that would not open is also a line in Output: it keeps the reason after the toast goes. */
+function failOpen(title: string, message: string): void {
+  fail(message);
+  appendOutput({
+    level: "error",
+    source: title,
+    text: commandErrorText(title, new Error(message)),
+  });
+}
+
 /** Opens a project folder; a failure becomes a toast. Resolves true when it opened. */
 export async function openProjectFolder(dir: string): Promise<boolean> {
   try {
     const r = await window.kinetic.project.open(dir);
-    if (!r.ok) fail(r.message);
+    if (!r.ok) failOpen("Open project", r.message);
     return r.ok;
   } catch {
     fail("Couldn't open this project");
@@ -68,7 +80,7 @@ export async function openProjectFolder(dir: string): Promise<boolean> {
 export async function openExampleProject(): Promise<boolean> {
   try {
     const r = await window.kinetic.project.openExample();
-    if (!r.ok) fail(r.message);
+    if (!r.ok) failOpen("Open example project", r.message);
     return r.ok;
   } catch {
     fail("Couldn't open the example project");

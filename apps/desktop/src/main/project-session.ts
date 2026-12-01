@@ -11,6 +11,7 @@ import { stat } from "node:fs/promises";
 import { basename, join, resolve, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { ProjectError } from "../shared/project-error.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
 
@@ -206,9 +207,9 @@ export class ProjectSession {
   /** Opens `dir`. Rejects with a message fit to show the user when it cannot be opened. */
   static async open(dir: string, send: (p: ProjectPayload) => void): Promise<ProjectSession> {
     const abs = resolve(dir);
-    if (!(await exists(abs, "dir"))) throw new Error("This folder doesn't exist");
+    if (!(await exists(abs, "dir"))) throw new ProjectError("This folder doesn't exist");
     if (!(await exists(join(abs, "project.json"), "file"))) {
-      throw new Error("No project.json in this folder");
+      throw new ProjectError("No project.json in this folder");
     }
     const loaded = await loadProjectFolder(abs);
     const load = await buildLoadPayload(loaded);

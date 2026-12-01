@@ -80,11 +80,36 @@ export function availableCommands(): Command[] {
   return getCommands().filter((c) => c.when?.() !== false);
 }
 
+let reportError: (command: Command, error: unknown) => void = (c, e) => {
+  console.error(`Command "${c.id}" failed`, e);
+};
+
+/** Sets who hears about failing commands; the returned function restores the previous one. */
+export function setCommandErrorReporter(r: (command: Command, error: unknown) => void): () => void {
+  const prev = reportError;
+  reportError = r;
+  return () => {
+    reportError = prev;
+  };
+}
+
+/**
+ * Runs a command. An unknown id rejects (the caller asked for something that does not exist);
+ * a command that throws or rejects is reported and this still resolves.
+ */
 export async function runCommand(id: string): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
   if (c.when?.() === false) return;
-  await c.run();
+  try {
+    await c.run();
+  } catch (e) {
+    try {
+      reportError(c, e);
+    } catch {
+      // a broken reporter must not turn a reported failure into an unhandled one
+    }
+  }
 }
 
 /** Subscribes to registrations (for React's useSyncExternalStore); `getVersion` is the snapshot. */
@@ -157,9 +182,7 @@ export function installKeyHandler(target: Window): () => void {
     if (!c) return;
     e.preventDefault();
     if (e.repeat && !c.repeat) return;
-    void Promise.resolve(runCommand(c.id)).catch((err) => {
-      console.error(`Command "${c.id}" failed`, err);
-    });
+    void runCommand(c.id).catch(() => {});
   };
   target.addEventListener("keydown", onKey);
   return () => target.removeEventListener("keydown", onKey);

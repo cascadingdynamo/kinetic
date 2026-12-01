@@ -51,7 +51,7 @@ function CommandButton({
       {...(pressed === undefined ? {} : { pressed })}
       data-transport={id.split(".").pop()}
       onMouseDown={keepFocus}
-      onClick={() => void runCommand(id).catch((e) => console.error(e))}
+      onClick={() => void runCommand(id)}
     />
   );
 }

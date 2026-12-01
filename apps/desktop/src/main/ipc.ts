@@ -23,6 +23,7 @@ import {
   redactReport,
 } from "../diagnostics/index.js";
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { ipcMessage } from "../shared/project-error.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -234,7 +235,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       });
       opened = true;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = ipcMessage(e);
       if (message === MISSING) await forgetRecent(dir);
       return { ok: false, message };
     }
