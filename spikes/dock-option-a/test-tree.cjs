@@ -3,8 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 const core = html.split('// <tree-core>')[1].replace(/^[^\n]*/, '').split('// </tree-core>')[0];
-const T = new Function(core + '; return { newSel, nextSel, leaf, split, shape, removePanel, addTab, wrapLeaves, leafRects, seamLines, planSplit, planTab, bestSpan, leavesOf };')();
-const { newSel, nextSel, leaf, split, shape, planSplit, planTab, seamLines, bestSpan, leafRects, removePanel } = T;
+const T = new Function(core + '; return { newSel, nextSel, leaf, split, shape, removePanel, addTab, wrapLeaves, leafRects, seamLines, planSplit, planTab, bestSpan, leavesOf, reach };')();
+const { newSel, nextSel, leaf, split, shape, planSplit, planTab, seamLines, bestSpan, leafRects, removePanel, reach } = T;
 
 const edit = () => split('col', [split('row', [leaf('g2', ['problems']), leaf('g1', ['preview']), leaf('g3', ['inspector'])], [0.2, 0.56, 0.24]), leaf('g4', ['timeline'])], [0.7, 0.3]);
 const compact = () => split('col', [split('row', [leaf('g2', ['problems', 'inspector']), leaf('g1', ['preview'])], [0.3, 0.7]), leaf('g4', ['timeline'])], [0.68, 0.32]);
@@ -88,6 +88,14 @@ check('slide down: full height', full, 'row(col(row([preview]|[inspector])|[time
   console.log('   rects', JSON.stringify(Object.fromEntries(Object.entries(rr).map(([k, v]) => [k, [v.x, v.y, v.w, v.h].map(Math.round)]))));
 }
 
+console.log('--- full-height column from either side edge, Edit and Compact');
+for (const [pn, pf] of [['Edit', edit], ['Compact', compact]]) for (const pos of [0, 1000]) for (const pid of ['problems', 'inspector', 'timeline']) {
+  const t = pf(), L = seamLines(t, R).find((l) => l.o === 'v' && l.pos === pos);
+  const c = L.cands.find((cc) => cc.s === 0 && cc.e === L.ticks.length - 2);
+  const r = planSplit(t, pid, c, 'nX', R), side = pos ? 'right' : 'left';
+  const ok = r.plan && r.plan.t === 'split' && r.plan.dir === 'row' && (side === 'left' ? r.plan.kids[0] : r.plan.kids[r.plan.kids.length - 1]).tabs?.[0] === pid;
+  check(pn + ': ' + pid + ' full height on the ' + side, String(!!ok), 'true');
+}
 console.log('--- (d) Compact: Timeline into the Problems/Inspector strip at slot 1');
 check('tab drop', shape(planTab(compact(), 'timeline', 'g2', 1)), 'row([problems,timeline,inspector]|[preview])');
 console.log('   sizes', sizes(planTab(compact(), 'timeline', 'g2', 1)));
@@ -139,6 +147,47 @@ console.log('--- invariant over random layouts: every offered slot opens right a
     }
   }
   check('slots off their seam: 0 of ' + tot, String(bad), '0');
+  if (ex) console.log('   e.g. ' + ex);
+}
+console.log('--- track = exactly the segments a slide from the entry point can select');
+{
+  const L = seamLines(edit(), R).find((l) => l.o === 'h' && Math.abs(l.pos - 420) < 1);
+  const ev = (c) => planSplit(edit(), 'timeline', c, 'nX', R);
+  check('Edit, Timeline, enter under Preview: track runs the whole line (full width shows as "stays")', JSON.stringify(reach(L, 1, ev)), '[true,true,true]');
+  const Lr = seamLines(edit(), R).find((l) => l.o === 'v' && l.pos === 1000);
+  check('Edit, Problems, right edge from the top row: track runs to the bottom', JSON.stringify(reach(Lr, 0, (c) => planSplit(edit(), 'problems', c, 'nX', R))), '[true,true]');
+  // random layouts: inside the track every segment is selectable; the first segment past each cap is not
+  let seed = 5, bad = 0, tot = 0, ex = '';
+  const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const jig = (n) => { if (n.t !== 'split') return; const v = n.kids.map(() => 0.3 + rand()), t = v.reduce((a, b) => a + b); n.sizes = v.map((x) => x / t); n.kids.forEach(jig); };
+  for (const G of [0, 4]) {
+    const A = { x: G / 2, y: G / 2, w: 822 - G, h: 467 - G };
+    for (let it = 0; it < 40; it++) {
+      let tree = (it % 2 ? compact : edit)(), uid = 0;
+      for (let step = 0; step < 4; step++) {
+        if (rand() < 0.5) jig(tree);
+        const plans = [];
+        for (const pid of ['problems', 'preview', 'inspector', 'timeline']) {
+          const cache = new Map(), ev = (c) => { if (!cache.has(c)) cache.set(c, planSplit(tree, pid, c, 'n' + (++uid), A)); return cache.get(c); };
+          for (const L of seamLines(tree, A)) {
+            const covers = (a, k) => { const lo = Math.min(a, k), hi = Math.max(a, k);
+              if (L.cands.some((c) => c.s === lo && c.e === hi && ev(c).noop)) return true;
+              const b = bestSpan(L, a, lo, hi, ev); return !!b && b.c.s <= k && k <= b.c.e; };
+            for (let a = 0; a < L.ticks.length - 1; a++) {
+              const r = reach(L, a, ev); tot++;
+              const n = L.ticks.length - 1, want = [...Array(n)].map((_, k) => covers(a, k));
+              const ok = r ? JSON.stringify(r) === JSON.stringify(want) : !want.some(Boolean);
+              if (!ok) { bad++; ex = ex || pid + ' line ' + L.o + L.pos + ' anchor ' + a + ' reach ' + JSON.stringify(r); }
+            }
+            for (const c of L.cands) { const r = ev(c); if (r.plan) plans.push(r.plan); }
+          }
+        }
+        if (!plans.length) break;
+        tree = plans[Math.floor(rand() * plans.length)];
+      }
+    }
+  }
+  check('track mismatches over random layouts: 0 of ' + tot, String(bad), '0');
   if (ex) console.log('   e.g. ' + ex);
 }
 console.log('--- removal collapse keeps orientation');

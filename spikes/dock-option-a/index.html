@@ -142,16 +142,21 @@ button { font: inherit; color: inherit; }
 /* drag overlay: shape only, no words */
 .ov { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
 .ov div { position: absolute; }
-.ov > .bands, .ov > .lits, .ov > .afters, .ov > .ticks { inset: 0; }
+.ov > .bands, .ov > .afters { inset: 0; }
 .scrim { background: color-mix(in oklab, var(--bg) 36%, transparent); }
 /* seam bands: drawn only while dragging; the drawn band is the whole hit area */
-/* a lane, not a cover: a light fill with a crisp line on the seam itself */
+/* band = the hit lane (a light fill); track = line + ticks + square caps over what a slide can reach */
+.ov > .tracks, .ov > .reach { inset: 0; }
 .band { background: color-mix(in oklab, var(--text) 4.5%, transparent); transition: background-color .1s; }
 .band.on { background: color-mix(in oklab, var(--text) 8%, transparent); }
-.seamline { background: color-mix(in oklab, var(--text) 30%, transparent); }
-.band.on .seamline { background: color-mix(in oklab, var(--text) 50%, transparent); }
-.lit { background: color-mix(in oklab, var(--accent) 22%, transparent); }
-.tick { background: color-mix(in oklab, var(--text) 50%, transparent); }
+.trk-line { background: color-mix(in oklab, var(--text) 34%, transparent); }
+.trk-tick { background: color-mix(in oklab, var(--text) 40%, transparent); }
+.trk-cap { background: color-mix(in oklab, var(--text) 45%, transparent); border-radius: 1px; }
+.reach .trk-line { background: color-mix(in oklab, var(--text) 55%, transparent); }
+.reach .trk-tick { background: color-mix(in oklab, var(--text) 70%, transparent); }
+.reach .trk-cap { background: color-mix(in oklab, var(--text) 80%, transparent); }
+.keep { background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--text) 85%, transparent) 0 5px, transparent 5px 9px); }
+.keep[data-o="v"] { background: repeating-linear-gradient(180deg, color-mix(in oklab, var(--text) 85%, transparent) 0 5px, transparent 5px 9px); }
 .home { border: 1.5px dashed color-mix(in oklab, var(--text) 38%, transparent); border-radius: 4px; transition: border-color .12s, background-color .12s; }
 .home.on { border-color: color-mix(in oklab, var(--text) 85%, transparent); background: color-mix(in oklab, var(--bg) 25%, transparent); }
 .wash { background: color-mix(in oklab, var(--accent) 9%, transparent); }
@@ -165,7 +170,7 @@ button { font: inherit; color: inherit; }
 .bar.bump { animation: bump .18s ease-out; }
 @keyframes bump { 45% { translate: var(--bx, 0) var(--by, 0); } }
 .win.dragging .c-timeline .ph, .win.dragging .c-preview .ctrl::after { background: color-mix(in oklab, var(--text) 22%, transparent); }
-.after { position: absolute; border: 0 dashed color-mix(in oklab, var(--text) 60%, transparent); }
+.after { position: absolute; border: 0 solid color-mix(in oklab, var(--text) 30%, transparent); }
 
 /* sashes: drag a gap or hairline to resize */
 .sash { position: absolute; z-index: 3; touch-action: none; }
@@ -792,6 +797,20 @@ function bestSpan(L, anchor, lo, hi, evalCand, side) {
   }
   return best;
 }
+/** Which segments of a line a slide from `anchor` can stop on: segment k is on when the bar would cover
+    it with the pointer there (today's layout counts: it shows as "stays"). Where the panel boundaries on
+    the two sides of a seam don't line up, some segments can only be crossed, not stopped on: they are
+    off, and the track shows a gap there. null when no segment is on. */
+function reach(L, anchor, evalCand) {
+  const covers = (k) => {
+    const lo = Math.min(anchor, k), hi = Math.max(anchor, k);
+    if (L.cands.some((c) => c.s === lo && c.e === hi && evalCand(c).noop)) return true;
+    const b = bestSpan(L, anchor, lo, hi, evalCand);
+    return !!b && b.c.s <= k && k <= b.c.e;
+  };
+  const on = L.ticks.slice(1).map((_, k) => covers(k));
+  return on.some(Boolean) ? on : null;
+}
 /** Sliding along a seam, in segments, like selecting text: the span always runs from the segment
     where the pointer entered the seam (anchor) to the segment under it now. Nothing is remembered. */
 const newSel = (anchor, side) => ({ anchor, lo: anchor, hi: anchor, side });
@@ -1016,7 +1035,7 @@ function startDrag() {
   // a strip row is cut out across the gutters beside it too, so sliding along tabs never lights a sliver
   const cutters = Object.values(strips).map((r) => ({ x: r.x - G - 1.5, y: r.y, w: r.w + 2 * G + 3, h: r.h }));
   drag.lines = lines;
-  const bandLayer = mk('bands');
+  const bandLayer = mk('bands'), trackLayer = mk('tracks');
   for (const L of lines) {
     const h = L.o === 'h', lim = h ? DH : DW, along = h ? DW : DH;
     L.ok = L.ticks.slice(1).map((_, k) => L.cands.some((c) => c.s <= k && k <= c.e && evalCand(c).plan));
@@ -1033,25 +1052,21 @@ function startDrag() {
       for (const k of cutters) rs = rs.flatMap((r) => cut(r, k));
       for (const r of rs) {
         const el = mk('band', bandLayer); put(el, r);
-        const at = Math.min(Math.max(L.pos, (h ? r.y : r.x) + 0.5), (h ? r.y + r.h : r.x + r.w) - 0.5) - (h ? r.y : r.x);
-        if (L.pos >= (h ? r.y : r.x) - 1 && L.pos <= (h ? r.y + r.h : r.x + r.w) + 1) {
-          const sl = mk('seamline', el);
-          if (h) setBox(sl, 0, at - 0.5, r.w, 1); else setBox(sl, at - 0.5, 0, 1, r.h);
-        }
         el.dataset.o = L.o; el.dataset.pos = L.pos;
         drag.pieces.push({ L, r, el });
       }
+      drawTrack(trackLayer, L, k, j);
       k = j + 1;
     }
   }
-  drag.litLayer = mk('lits');
+  drag.reachLayer = mk('reach');
   const hb = boxes[g.id];
   drag.homeEl = mk('home'); setBox(drag.homeEl, hb.x + 2, hb.y + 2, hb.w - 4, hb.h - 4);
   drag.wash = mk('wash'); drag.wash.hidden = true;
   drag.slot = mk('slot'); drag.slot.hidden = true;
   drag.after = mk('afters');
+  drag.keepEl = mk('keep'); drag.keepEl.hidden = true;
   drag.bar = mk('bar'); drag.bar.hidden = true;
-  drag.tickLayer = mk('ticks');
   ghost.textContent = NAMES[pid];
   clearTimeout(flyT); ghost.className = 'ghost'; ghost.hidden = false; ghost.style.transform = '';
 }
@@ -1090,7 +1105,9 @@ function hit(x, y) {
   let best = null, bd = Infinity;
   for (const P of D.pieces) {
     if (!(x >= P.r.x && x < P.r.x + P.r.w && y >= P.r.y && y < P.r.y + P.r.h)) continue;
-    const dd = cur.k === 'seam' && cur.L === P.L ? -1 : Math.abs((P.L.o === 'h' ? y : x) - P.L.pos);
+    // stay on the seam being slid along, also while crossing a tab strip's notch (the remembered one)
+    const keep = (cur.k === 'seam' && cur.L === P.L) || (D.memo && D.memo.L === P.L);
+    const dd = keep ? -1 : Math.abs((P.L.o === 'h' ? y : x) - P.L.pos);
     if (dd < bd) { bd = dd; best = P.L; }
   }
   if (best) {
@@ -1123,26 +1140,23 @@ function move(cx, cy) {
   ghost.style.transform = 'translate(' + gx + 'px,' + gy + 'px)';
 }
 
-/** Faint marks at every panel boundary along the hovered seam: the steps a slide can take. */
-function drawTicks(L) {
-  const D = drag;
-  D.tickLayer.textContent = '';
-  if (!L) return;
-  const h = L.o === 'h';
-  for (let k = 1; k < L.ticks.length - 1; k++) {
-    if (!L.ok[k - 1] && !L.ok[k]) continue;
-    const q = L.ticks[k];
-    let p0 = Infinity, p1 = -Infinity;
-    for (const P of D.pieces) {
-      if (P.L !== L) continue;
-      const a = h ? P.r.x : P.r.y, b = a + (h ? P.r.w : P.r.h);
-      if (q < a - 1 || q > b + 1) continue;
-      p0 = Math.min(p0, h ? P.r.y : P.r.x); p1 = Math.max(p1, h ? P.r.y + P.r.h : P.r.x + P.r.w);
-    }
-    if (p0 > p1) continue;
-    const m = mk('tick', D.tickLayer);
-    if (h) setBox(m, q - 0.5, p0 + 2, 1, p1 - p0 - 4); else setBox(m, p0 + 2, q - 0.5, p1 - p0 - 4, 1);
-  }
+/* The span grammar, the same on every seam and edge in every look:
+   track  = a thin line along the segments a slide can reach, a tick at each segment boundary;
+            on the hovered seam, a small square cap at each end (the limit, visible before you reach it);
+   solid  = the accent bar over the track: the segments selected, entry point to pointer;
+   dashed = the selected span is today's layout: dropping there keeps things as they are
+            (dashed means only this, and the home outline: "stays"). The slot shows the side it opens to. */
+const lineAt = (L) => { const lim = L.o === 'h' ? DH : DW; return Math.min(Math.max(L.pos, 0), lim); };
+const barTh = () => Math.max(drag.touch ? 5 : 4, G);
+/** perpendicular box of size n centred on the line, kept inside the dock */
+function across(L, n) { const lim = L.o === 'h' ? DH : DW, p = Math.min(Math.max(lineAt(L) - n / 2, 0), lim - n); return p; }
+function along(L, s, e) { return [L.ticks[s] + G / 2, L.ticks[e + 1] - G / 2]; }
+function drawTrack(layer, L, s, e, caps) {
+  const h = L.o === 'h', [a, b] = along(L, s, e);
+  const box = (cls, q0, q1, n) => { const m = mk(cls, layer), p = across(L, n); if (h) setBox(m, q0, p, q1 - q0, n); else setBox(m, p, q0, n, q1 - q0); return m; };
+  box('trk-line', a, b, 1);
+  for (let k = s + 1; k <= e; k++) box('trk-tick', L.ticks[k] - 0.5, L.ticks[k] + 0.5, 7);
+  if (caps) { box('trk-cap', a, a + 5, 5); box('trk-cap', b - 5, b, 5); }
 }
 
 function paint(t, prev) {
@@ -1159,11 +1173,28 @@ function paint(t, prev) {
     D.bar.style.setProperty('--by', h ? '0px' : t.over * 2 + 'px');
     D.bar.classList.remove('bump'); void D.bar.offsetWidth; D.bar.classList.add('bump');
   }
+  // the hovered seam: its band (exactly its hit area) brightens; its track shows what the slide can reach
+  const onL = t.k === 'seam' ? t.L : null;
+  if (onL !== D.onL) { D.pieces.forEach((P) => P.el.classList.toggle('on', P.L === onL)); D.onL = onL; }
+  const rk = onL ? D.lines.indexOf(onL) + ':' + t.sel.anchor : '';
+  if (rk !== D.rk) {
+    D.rk = rk; D.reachLayer.textContent = '';
+    if (onL) {
+      if (!D.reachCache) D.reachCache = new Map();
+      if (!D.reachCache.has(rk)) D.reachCache.set(rk, reach(onL, t.sel.anchor, evalCand));
+      const r = D.reachCache.get(rk);
+      D.reach = r;
+      if (r) for (let k = 0; k < r.length;) { if (!r[k]) { k++; continue; } let j = k; while (j + 1 < r.length && r[j + 1]) j++; drawTrack(D.reachLayer, onL, k, j, true); k = j + 1; }
+    } else D.reach = null;
+  }
   if (key === D.key) return;
   D.key = key;
-  // the hovered seam: its band brightens and shows its steps
-  const onL = t.k === 'seam' ? t.L : null;
-  if (onL !== D.onL) { D.pieces.forEach((P) => P.el.classList.toggle('on', P.L === onL)); drawTicks(onL); D.onL = onL; }
+  // dashed: the selection is today's layout
+  if (t.k === 'seam' && t.home) {
+    const th = 2, [a, b] = along(t.L, t.lo, t.hi), p = across(t.L, th);
+    D.keepEl.hidden = false; D.keepEl.dataset.o = t.L.o;
+    if (t.L.o === 'h') setBox(D.keepEl, a, p, b - a, th); else setBox(D.keepEl, p, a, th, b - a);
+  } else D.keepEl.hidden = true;
   // tab target: a chip slides into the real strip, faint wash over the body
   if (t.k === 'tab') {
     const el = els.get(t.gid), b = D.boxes[t.gid], s = D.strips[t.gid], strip = el.firstChild;
@@ -1172,24 +1203,15 @@ function paint(t, prev) {
     strip.insertBefore(preChip, real[t.index] || null);
     D.wash.hidden = false; setBox(D.wash, b.x, s.y + s.h, b.w, b.y + b.h - s.y - s.h);
   } else { preChip.remove(); D.wash.hidden = true; }
-  // split target: the lit span of the band, the bar, and the slot growing out of the bar
-  D.after.textContent = ''; D.litLayer.textContent = '';
+  // split target: the solid bar on the track, and the slot growing out of the bar
+  D.after.textContent = '';
   if (!split) { D.bar.hidden = true; D.slot.hidden = true; D.barL = null; return; }
-  const c = t.c, L = t.L, h = L.o === 'h', th = D.touch ? 5 : 4;
+  const c = t.c, L = t.L, h = L.o === 'h', th = barTh();
   const P = leafRects(t.plan, area()), s = boxOf(P[t.newId]);
   // the slot's edge on the seam: the one nearer the line
   const e0 = h ? s.y : s.x, e1 = e0 + (h ? s.h : s.w), nearLo = Math.abs(e0 - L.pos) <= Math.abs(e1 - L.pos), e = nearLo ? e0 : e1;
-  const lim = h ? DH : DW, bp = Math.min(Math.max(e - th / 2, 0), lim - th);
-  const a = c.a + G / 2, b = c.b - G / 2;
-  for (const Pc of D.pieces) {
-    if (Pc.L !== L) continue;
-    // the lit part is exactly the hit part of the chosen span: at the ends of the line it runs to the band's end
-    const r = Pc.r, ra = h ? r.x : r.y, rb = ra + (h ? r.w : r.h);
-    const lo = c.s === 0 ? ra : Math.max(ra, c.a), hi = c.e === L.ticks.length - 2 ? rb : Math.min(rb, c.b);
-    if (hi <= lo) continue;
-    const m = mk('lit', D.litLayer);
-    if (h) setBox(m, lo, r.y, hi - lo, r.h); else setBox(m, r.x, lo, r.w, hi - lo);
-  }
+  // the bar sits on the track (the seam line); it is as thick as the gutter, so the slot's edge touches it
+  const bp = across(L, th), [a, b] = along(L, c.s, c.e);
   const fresh = D.bar.hidden || D.barL !== L;
   D.barL = L;
   D.slot.dataset.edge = h ? (nearLo ? 'top' : 'bottom') : (nearLo ? 'left' : 'right');

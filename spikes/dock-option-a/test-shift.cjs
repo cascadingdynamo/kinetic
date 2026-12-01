@@ -33,6 +33,13 @@ app.whenReady().then(async () => {
   await js(`document.getElementById('readout').textContent='Problems is now a full-height column on the right'`); await wait(50);
   same('longest readout sentence: nothing moves', d0, await snap(D));
   await js(`document.getElementById('readout').textContent=''`);
+  // a drag (overlay, ghost, bands, tracks) moves nothing
+  await js(`(()=>{const c=document.querySelector('.chip[data-pid="timeline"]'),b=c.getBoundingClientRect();
+    const ev=(t,x,y)=>c.dispatchEvent(new PointerEvent(t,{bubbles:true,pointerId:9,pointerType:'mouse',clientX:x,clientY:y,button:0}));
+    ev('pointerdown',b.left+8,b.top+8);ev('pointermove',b.left+30,b.top-40);window.__ev=ev;})()`); await wait(200);
+  same('during a drag: nothing moves', d0, await snap(D));
+  await js(`window.__ev('pointerup',0,0)`); await wait(400);
+  await js(`document.getElementById('reset').click()`); await wait(400);
 
   // tab switches keep the page height and the scroll position
   await js('scrollTo(0, 200)'); await wait(100);
