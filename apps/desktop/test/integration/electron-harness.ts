@@ -1,0 +1,91 @@
+/** Builds the desktop bundles plus the test driver, launches Electron and sends it commands. */
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+export interface Driver {
+  diagDir: string;
+  /** stderr of the Electron process so far (for debugging failures). */
+  stderr(): string;
+  call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
+  /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
+  quit(): Promise<void>;
+}
+
+let built = false;
+export function buildOnce(): void {
+  if (built) return;
+  execFileSync(process.execPath, ["build.mjs", "--driver", "test/integration/driver.ts"], {
+    cwd: desktopDir,
+    stdio: "inherit",
+  });
+  built = true;
+}
+
+export async function startDriver(): Promise<Driver> {
+  buildOnce();
+  const electron = createRequire(import.meta.url)("electron") as unknown as string;
+  const diagDir = mkdtempSync(join(tmpdir(), "va-diag-"));
+  const child: ChildProcess = spawn(electron, [join(desktopDir, "dist", "test-driver.cjs")], {
+    stdio: ["ignore", "pipe", "pipe", "ipc"],
+    env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: diagDir },
+  });
+  let err = "";
+  child.stderr?.on("data", (d: Buffer) => {
+    err += d.toString();
+  });
+  child.stdout?.on("data", () => {});
+  const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  let nextId = 1;
+  await new Promise<void>((resolve, reject) => {
+    const t = setTimeout(() => reject(new Error(`driver did not start:\n${err}`)), 30000);
+    child.on(
+      "message",
+      (m: { ready?: boolean; id?: number; result?: unknown; error?: unknown }) => {
+        if (m.ready) {
+          clearTimeout(t);
+          resolve();
+          return;
+        }
+        const w = m.id !== undefined ? waiting.get(m.id) : undefined;
+        if (!w || m.id === undefined) return;
+        waiting.delete(m.id);
+        if (m.error) w.reject(new Error(`driver error: ${JSON.stringify(m.error)}`));
+        else w.resolve(m.result);
+      },
+    );
+    child.on("exit", (code) => {
+      clearTimeout(t);
+      const e = new Error(`electron exited (${code}):\n${err}`);
+      reject(e);
+      for (const w of waiting.values()) w.reject(e);
+      waiting.clear();
+    });
+  });
+  const driver: Driver = {
+    diagDir,
+    stderr: () => err,
+    call<T>(cmd: Record<string, unknown>): Promise<T> {
+      const id = nextId++;
+      return new Promise<T>((resolve, reject) => {
+        waiting.set(id, { resolve: resolve as (v: unknown) => void, reject });
+        child.send({ ...cmd, id });
+      });
+    },
+    async quit() {
+      if (child.exitCode !== null) return;
+      const exited = new Promise((r) => child.once("exit", r));
+      await driver.call({ cmd: "quit" }).catch(() => {});
+      const t = setTimeout(() => child.kill("SIGKILL"), 5000);
+      await exited;
+      clearTimeout(t);
+      if (!process.env.KEEP_TEST_DIAGNOSTICS) rmSync(diagDir, { recursive: true, force: true });
+    },
+  };
+  return driver;
+}

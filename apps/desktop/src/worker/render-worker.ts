@@ -1,0 +1,276 @@
+/**
+ * Render worker: the only place AI-written component code runs. It has no Node, and the host page's
+ * CSP + session filter give it no network. One worker serves one job; the host page terminates it
+ * when the job ends, when the watchdog fires, or when the job is cancelled.
+ */
+import {
+  BUILTIN_COMPONENTS,
+  type ClipError,
+  type ComponentDef,
+  type ComponentRegistry,
+  defineComponent,
+  ease,
+  p,
+  type RenderAssets,
+  renderFrame,
+  resolveFrame,
+  withSandbox,
+} from "@video-app/engine";
+import { type Problem, type Project, validateProject } from "@video-app/project";
+import { WebCodecsMp4Encoder } from "./encoder.js";
+import type { DiagMessage, FromWorker, LoadAsset, ToWorker } from "./protocol.js";
+
+interface WorkerScope {
+  postMessage(m: FromWorker, transfer?: Transferable[]): void;
+  addEventListener(type: string, fn: (e: Event) => void): void;
+  fonts: FontFaceSet;
+}
+const scope = self as unknown as WorkerScope;
+const post = (m: FromWorker, transfer: Transferable[] = []) => scope.postMessage(m, transfer);
+const diag = (msg: DiagMessage) => post({ type: "diag", msg });
+
+scope.addEventListener("error", (e) => {
+  const ev = e as ErrorEvent;
+  ev.preventDefault();
+  const err = ev.error as unknown;
+  diag({
+    type: "crash",
+    payload: {
+      kind: "worker-error",
+      proc: "worker",
+      message: String(ev.message || err),
+      ...(err instanceof Error && err.stack ? { stack: err.stack } : {}),
+    },
+  });
+});
+scope.addEventListener("unhandledrejection", (e) => {
+  const ev = e as PromiseRejectionEvent;
+  ev.preventDefault();
+  const r = ev.reason as unknown;
+  diag({
+    type: "crash",
+    payload: {
+      kind: "rejection",
+      proc: "worker",
+      message: r instanceof Error ? r.message : String(r),
+      ...(r instanceof Error && r.stack ? { stack: r.stack } : {}),
+    },
+  });
+});
+
+/** The `video-app` module that component bundles import. */
+Object.defineProperty(globalThis, "__VIDEO_APP__", {
+  value: Object.freeze({ defineComponent, p, ease }),
+  writable: false,
+  configurable: false,
+});
+
+/** Deterministic CSS family for a font asset; what `h.font(id)` returns. */
+function fontFamily(assetId: string): string {
+  if (/^[A-Za-z0-9_-]+$/.test(assetId)) return `va-font-${assetId}`;
+  const hex = Array.from(new TextEncoder().encode(assetId), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
+  return `va-font-x${hex}`;
+}
+
+interface Loaded {
+  project: Project;
+  components: ComponentRegistry;
+  assets: RenderAssets;
+  canvas: OffscreenCanvas;
+  ctx: OffscreenCanvasRenderingContext2D;
+}
+let loaded: Loaded | undefined;
+
+function messageOf(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+function isComponentDef(v: unknown): v is ComponentDef<unknown> {
+  const o = v as { name?: unknown; draw?: unknown; props?: unknown } | null;
+  return (
+    typeof o?.name === "string" &&
+    typeof o.draw === "function" &&
+    typeof o.props === "object" &&
+    o.props !== null
+  );
+}
+
+async function loadComponents(code: string, problems: Problem[]): Promise<ComponentRegistry> {
+  // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
+  const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
+  const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
+  let mod: { default?: unknown };
+  try {
+    // Only the synchronous start of evaluation is inside the sandbox; module code that runs after
+    // an await (top-level await, imports) is contained by the CSP and the session filter instead.
+    mod = await withSandbox(() => import(/* @vite-ignore */ url) as Promise<{ default?: unknown }>);
+  } catch (e) {
+    problems.push({
+      severity: "error",
+      code: "component-build",
+      message: `Component code failed to load: ${messageOf(e)}`,
+      path: [],
+    });
+    return registry;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+  const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
+  for (const def of defs) {
+    if (!isComponentDef(def)) {
+      problems.push({
+        severity: "error",
+        code: "component-build",
+        message: "A component file's default export is not a defineComponent(...) result",
+        path: [],
+      });
+      continue;
+    }
+    if (BUILTIN_COMPONENTS.has(def.name)) {
+      problems.push({
+        severity: "warning",
+        code: "component-build",
+        message: `Project component "${def.name}" replaces the built-in component of the same name`,
+        path: [],
+      });
+    }
+    registry.set(def.name, def);
+  }
+  return registry;
+}
+
+async function loadAssets(
+  assets: LoadAsset[],
+  json: unknown,
+  problems: Problem[],
+): Promise<RenderAssets> {
+  const images = new Map<string, ImageBitmap>();
+  const fonts = new Map<string, string>();
+  const declared = (json as { assets?: { id?: unknown }[] } | null)?.assets ?? [];
+  const indexOf = (id: string) => declared.findIndex((a) => a?.id === id);
+  const fail = (a: LoadAsset, what: string, e: unknown) =>
+    problems.push({
+      severity: "error",
+      code: "missing-asset-file",
+      message: `Asset "${a.id}" could not be loaded as ${what}: ${messageOf(e)}`,
+      path: ["assets", indexOf(a.id), "path"],
+    });
+  for (const a of assets) {
+    if (a.kind === "font") {
+      // Register AND await before any draw uses the family; a family drawn before it is loaded
+      // stays on the fallback font (spike finding). A failed font is never registered.
+      const face = new FontFace(fontFamily(a.id), a.bytes.slice().buffer);
+      try {
+        scope.fonts.add(face);
+        await face.load();
+        fonts.set(a.id, face.family);
+      } catch (e) {
+        scope.fonts.delete(face);
+        fail(a, "a font", e);
+      }
+    } else if (a.kind === "image") {
+      try {
+        images.set(a.id, await createImageBitmap(new Blob([a.bytes.slice()])));
+      } catch (e) {
+        fail(a, "an image", e);
+      }
+    }
+  }
+  return { images, fonts };
+}
+
+async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
+  const problems: Problem[] = [];
+  const components = await loadComponents(m.componentCode, problems);
+  const v = validateProject(m.project, components);
+  problems.push(...v.problems);
+  if (v.project) {
+    const { width, height } = v.project.settings;
+    const canvas = new OffscreenCanvas(width, height);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+    const assets = await loadAssets(m.assets, m.project, problems);
+    loaded = { project: v.project, components, assets, canvas, ctx };
+  }
+  post({ type: "loaded", problems });
+}
+
+/** Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze. */
+function drawFrame(l: Loaded, frame: number, skip: ReadonlySet<string>): ClipError[] {
+  const list = resolveFrame(l.project, l.components, frame);
+  l.ctx.reset();
+  const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, skip).errors;
+  const clear = { ...list, background: "rgba(0,0,0,0)" };
+  for (const item of list.items) {
+    if (!skip.has(item.clipId)) {
+      post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
+    }
+    const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, skip);
+    errors.push(...r.errors);
+  }
+  return errors;
+}
+
+class BlockedError extends Error {}
+
+function requireLoaded(): Loaded {
+  if (!loaded) throw new BlockedError("The project has errors and cannot be rendered");
+  return loaded;
+}
+
+async function render(frame: number, skip: string[]): Promise<void> {
+  const l = requireLoaded();
+  const clipErrors = drawFrame(l, frame, new Set(skip));
+  const blob = await l.canvas.convertToBlob({ type: "image/png" });
+  const png = new Uint8Array(await blob.arrayBuffer());
+  post({ type: "frame", png, clipErrors }, [png.buffer]);
+}
+
+async function exportMp4(skip: string[]): Promise<void> {
+  const l = requireLoaded();
+  const { width, height, fps, durationFrames } = l.project.settings;
+  const skipSet = new Set(skip);
+  const encoder = new WebCodecsMp4Encoder();
+  const seen = new Set<string>();
+  const clipErrors: ClipError[] = [];
+  try {
+    await encoder.start({ width, height, fps });
+    for (let f = 0; f < durationFrames; f++) {
+      for (const e of drawFrame(l, f, skipSet)) {
+        // one entry per clip and problem, at the first frame it happened
+        const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          clipErrors.push(e);
+        }
+      }
+      await encoder.addFrame(l.canvas, f);
+      post({ type: "progress", done: f + 1, total: durationFrames });
+    }
+    const mp4 = await encoder.finish();
+    post({ type: "done", mp4, clipErrors }, [mp4.buffer as ArrayBuffer]);
+  } catch (e) {
+    await encoder.cancel().catch(() => {});
+    throw e;
+  }
+}
+
+let queue: Promise<void> = Promise.resolve();
+scope.addEventListener("message", (e) => {
+  const m = (e as MessageEvent<ToWorker>).data;
+  queue = queue.then(async () => {
+    try {
+      if (m.type === "load") await load(m);
+      else if (m.type === "render") await render(m.frame, m.skip);
+      else if (m.type === "export") await exportMp4(m.skip);
+    } catch (err) {
+      post({
+        type: "fatal",
+        message: messageOf(err),
+        ...(err instanceof BlockedError ? { blocked: true } : {}),
+      });
+    }
+  });
+});

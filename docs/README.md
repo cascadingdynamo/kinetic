@@ -11,6 +11,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [components](guide/components.md): rules for writing draw() and the sandbox limits.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
+  - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.
 
 ## Other folders
 - `decisions/`: numbered decision records (why, not how). Newest is [0003](decisions/0003-documentation-hygiene.md).

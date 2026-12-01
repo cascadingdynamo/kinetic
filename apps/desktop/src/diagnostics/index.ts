@@ -30,15 +30,14 @@ import { pruneSessions } from "./prune.js";
 import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
+// Its own file so the sandboxed preload can import it without pulling in Node modules.
+export { DIAGNOSTICS_CHANNEL } from "./channel.js";
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
 export { resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
 export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
-
-/** IPC channel the host page and worker use to forward `{type:"log"|"crash", payload}` to main. */
-export const DIAGNOSTICS_CHANNEL = "diagnostics:event";
 
 export interface Diagnostics {
   log(level: LogLevel, msg: string, data?: Record<string, unknown>): void;

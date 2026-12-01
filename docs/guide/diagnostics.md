@@ -19,6 +19,9 @@ Reports never contain project content such as prop values or file text.
 ## Privacy
 Everything stays local. Other destinations (for example handing a report to Claude or opening a GitHub issue) plug in later as sinks; any sink that sends data off the machine must hide your home folder path (`redactPaths` replaces it with `~`).
 
+## The render host
+The hidden render window and its worker send their log lines and crashes to the main process, which writes them here. An uncaught error or unhandled rejection in the worker is a crash report with `proc: "worker"`, in the host page `proc: "host"`. A worker stopped by the watchdog is only a warning in the log. If the render window's process dies, the report has kind `renderer-gone`. Inside the desktop app, Electron's native crash reporter is on with uploads off; its dumps go to the native subfolder. Details: [rendering](rendering.md).
+
 ## Exit code
 A crash in the CLI exits with code 70 after the report is written.
 
