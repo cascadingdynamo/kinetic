@@ -3,6 +3,7 @@
  * button (e.g. the check count opens Live Checks) and `tooltip` says what clicking does.
  */
 import type { ReactNode } from "react";
+import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 
 export interface StatusItemProps {
@@ -25,13 +26,17 @@ export function StatusItem({
   const cls = tone === "default" ? "k-status-item" : `k-status-item k-status-item--${tone}`;
   const item = onClick ? (
     <button type="button" className={cls} onClick={onClick}>
-      {icon}
-      {children}
+      <IconSizeProvider size="sm">
+        {icon}
+        {children}
+      </IconSizeProvider>
     </button>
   ) : (
     <span className={cls}>
-      {icon}
-      {children}
+      <IconSizeProvider size="sm">
+        {icon}
+        {children}
+      </IconSizeProvider>
     </span>
   );
   return tooltip ? (

@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
   classSelectors,
+  cssDeclarations,
   finding,
   inKit,
   type OptOut,
@@ -28,7 +29,7 @@ const OPT_OUTS: Record<string, OptOut> = {
 
 const ICONS = join(UI_DIR, "look", "icons.tsx");
 const read = (f: string): string => readFileSync(f, "utf8");
-const srcFiles = (): string[] => uiFiles(/\.tsx?$/).filter((f) => !/\.d\.ts$/.test(f));
+const srcFiles = (): string[] => uiFiles(/\.[cm]?[jt]sx?$/).filter((f) => !/\.d\.[cm]?ts$/.test(f));
 
 /** The source line holding `index`, as a finding. */
 function lineOf(file: string, code: string, index: number): [number, string] {
@@ -67,6 +68,7 @@ function tsFindings(file: string, text: string): string[] {
     /\.svg\b/i, // an .svg file or import
     /dangerouslySetInnerHTML|insertAdjacentHTML|DOMParser|createContextualFragment/,
     /\bk-icon\b/, // the icon class, written by hand
+    /["'`]--k-icon[\w-]*["'`]\s*[:,]/, // redefining an icon size token from TS
   ];
   for (const re of direct)
     for (const m of code.matchAll(new RegExp(re.source, `${re.flags}g`))) add(m.index ?? 0);
@@ -99,8 +101,10 @@ function cssDrawFindings(file: string, css: string): string[] {
 }
 
 const ICON_CLASS = /^k-icon(--[\w-]+)?$/;
+const ICON_CLASS_RULE = /^\.k-icon(--[\w-]+)?$/;
 /** Rule preludes that style an icon: `.k-icon`, `.k-icon--*`, an svg element, a class attribute match. */
 function restyleFindings(file: string, css: string): string[] {
+  const kit = inKit(rel(file));
   const code = stripComments(css, "css");
   const out: string[] = [];
   for (const m of code.matchAll(/([^{};]+)\{/g)) {
@@ -111,6 +115,8 @@ function restyleFindings(file: string, css: string): string[] {
     const el = /(^|[\s>+~,(])(svg)(?![\w-])/i.test(
       prelude.replace(/\[[^\]]*\]|"[^"]*"|'[^']*'/g, ""),
     );
+    // the kit defines the size classes themselves (`.k-icon`, `.k-icon--sm`), nothing else
+    if (kit && ICON_CLASS_RULE.test(prelude)) continue;
     if (cls || attr || el) {
       const at = (m.index ?? 0) + (m[0].length - m[0].trimStart().length);
       const n = code.slice(0, at).split("\n").length - 1;
@@ -120,21 +126,44 @@ function restyleFindings(file: string, css: string): string[] {
   return out;
 }
 
-/** Exported icon functions that do not take and pass on a `size`. */
+/** A local redefinition of `--k-icon*` (outside `look/`, which owns the tokens). */
+function tokenFindings(file: string, css: string): string[] {
+  if (inKit(rel(file))) return [];
+  return cssDeclarations(css)
+    .filter((d) => d.prop.startsWith("--k-icon"))
+    .map((d) => finding(file, d.line));
+}
+
+/** Exported things in icons.tsx that are not icons. */
+const NOT_ICONS = new Set(["IconSizeProvider"]);
+
+/**
+ * Exported components of icons.tsx (a function or an arrow function in a const, named like an
+ * icon or not) that do not take a `size` and hand it to `<Svg size={size}>`.
+ */
 function sizeFindings(source: string): string[] {
   const code = stripComments(source, "ts");
   const parts = code
-    .split(/(?=^export function )/m)
-    .filter((p) => p.startsWith("export function "));
+    .split(/(?=^export (?:function|const) )/m)
+    .filter((p) => p.startsWith("export function ") || p.startsWith("export const "));
   const bad: string[] = [];
   for (const p of parts) {
-    const m = /^export function (\w+)\(([^)]*)\)/.exec(p);
-    if (!m || !/(Icon|KineticMark)$/.test(m[1] as string)) continue;
-    const takes = /\bsize\b/.test(m[2] as string);
-    const passes = /\bsize=\{size\}/.test(p);
-    if (!takes || !passes) bad.push(m[1] as string);
+    const f = /^export function ([A-Z]\w*)\(([^)]*)\)/.exec(p);
+    const c = /^export const ([A-Z]\w*)\s*(?::[^=]+)?=\s*(?:\(([^)]*)\)|(\w+))\s*=>/.exec(p);
+    const m = f ?? c;
+    if (!m || NOT_ICONS.has(m[1] as string)) continue;
+    const params = (m[2] ?? m[3] ?? "") as string;
+    if (!/\bsize\b/.test(params) || !/<Svg\s+size=\{size\}/.test(p)) bad.push(m[1] as string);
   }
   return bad;
+}
+
+/** `<svg` outside the shared wrapper, or not exactly once, in icons.tsx. */
+function drawnOnceFindings(source: string): string[] {
+  const code = stripComments(source, "ts");
+  const n = [...code.matchAll(/<svg\b/g)].length;
+  const wrapper = /function Svg\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
+  return n === 1 && /<svg\b/.test(wrapper) ? [] : [`${n} <svg in icons.tsx`];
 }
 
 const none = { unlisted: [], stale: [], noReason: [] };
@@ -185,6 +214,8 @@ describe("icon guard", () => {
       "an encoded data URI": "const u = '%3Csvg xmlns=';",
       "an svg file": "import mark from './mark.svg';",
       "the icon class by hand": 'const c = "k-icon k-icon--sm";',
+      "an icon size token": 'el.style.setProperty("--k-icon", "30px");',
+      "an icon size token in a style object": 'const s = { "--k-icon-sm": "30px" };',
     };
     for (const [name, src] of Object.entries(bad))
       expect(tsFindings("/x/ui/a.tsx", src).length, name).toBeGreaterThan(0);
@@ -223,9 +254,10 @@ describe("icon guard", () => {
 
 describe("icon sizes", () => {
   it("are props, not restyles", () => {
-    const found = uiFiles(/\.css$/)
-      .filter((f) => !inKit(rel(f)))
-      .flatMap((f) => restyleFindings(f, read(f)));
+    const found = uiFiles(/\.css$/).flatMap((f) => [
+      ...restyleFindings(f, read(f)),
+      ...tokenFindings(f, read(f)),
+    ]);
     expect(found).toEqual([]);
   });
 
@@ -241,6 +273,7 @@ describe("icon sizes", () => {
       ":is(.a, .k-icon) { width: 1px; }",
       ":where(.k-icon) { width: 1px; }",
       '[class*="k-icon"] { width: 1px; }',
+      ".a .k-icon--lg { width: 1px; }",
       "[class~='k-icon'] { width: 1px; }",
       ".a .k-icon:not(.b) { width: 1px; }",
       "@media (x) {\n  .a .k-icon { width: 1px; }\n}",
@@ -266,6 +299,28 @@ describe("icon sizes", () => {
     expect(sizeFindings(source)).toEqual([]);
   });
 
+  it("icons.tsx draws svg once, in the shared Svg wrapper", () => {
+    expect(drawnOnceFindings(read(ICONS))).toEqual([]);
+    const wrap = "function Svg() {\n  return <svg />;\n}\n";
+    expect(drawnOnceFindings(wrap)).toEqual([]);
+    expect(drawnOnceFindings(`${wrap}export function X() { return <svg />; }`)).not.toEqual([]);
+    expect(drawnOnceFindings("export function X() { return <svg />; }")).not.toEqual([]);
+    expect(drawnOnceFindings(wrap.replace("<svg />", "<g />"))).not.toEqual([]);
+  });
+
+  it("an arrow-function or oddly named icon is held to the size rule too", () => {
+    expect(sizeFindings("export const AIcon = () => <Svg />;")).toEqual(["AIcon"]);
+    expect(sizeFindings("export const Glyph = ({ size }: P) => <Svg />;")).toEqual(["Glyph"]);
+    expect(sizeFindings("export function Glyph() { return <Svg />; }")).toEqual(["Glyph"]);
+    expect(
+      sizeFindings('export function Glyph({ size }: P) { return <Svg size="lg" />; }'),
+    ).toEqual(["Glyph"]);
+    expect(sizeFindings("export const Glyph = ({ size }: P) => <Svg size={size} />;")).toEqual([]);
+    expect(sizeFindings("export const Glyph: F = (p) => <Svg size={p.size} />;")).toEqual([
+      "Glyph",
+    ]);
+  });
+
   it("the size check fails an icon that ignores size", () => {
     expect(sizeFindings("export function AIcon() { return <Svg />; }")).toEqual(["AIcon"]);
     expect(sizeFindings("export function BIcon({ size }: P) { return <Svg />; }")).toEqual([
@@ -274,5 +329,57 @@ describe("icon sizes", () => {
     expect(
       sizeFindings("export function CIcon({ size }: P) { return <Svg size={size} />; }"),
     ).toEqual([]);
+  });
+});
+
+describe("icon drift traps", () => {
+  const kit = join(UI_DIR, "look", "kit.css");
+
+  it("the kit may define the size classes but not restyle an icon inside a component", () => {
+    for (const css of [
+      ".k-badge .k-icon { width: 1px; }",
+      ".k-status-item .k-icon { width: 1px; }",
+      ".k-empty-icon .k-icon { width: 1px; }",
+      ".k-icon:hover { width: 1px; }",
+    ])
+      expect(restyleFindings(kit, css), css).toHaveLength(1);
+    for (const css of [
+      ".k-icon { width: 1px; }",
+      ".k-icon--sm { width: 1px; }",
+      ".k-icon--accent { color: red; }",
+    ])
+      expect(restyleFindings(kit, css), css).toEqual([]);
+  });
+
+  it("an icon size token is not redefined outside look/", () => {
+    for (const css of [
+      ".a { --k-icon: 30px; }",
+      ".a { --k-icon-sm: 1px; }",
+      ".a { --k-icon-lg: 1px; }",
+    ])
+      expect(tokenFindings("/x/ui/a.css", css), css).toHaveLength(1);
+    expect(tokenFindings("/x/ui/a.css", ".a { width: var(--k-icon); }")).toEqual([]);
+    expect(tokenFindings(kit, ":root { --k-icon: 16px; }")).toEqual([]);
+    const found = uiFiles(/\.css$/).flatMap((f) => tokenFindings(f, read(f)));
+    expect(found).toEqual([]);
+  });
+
+  it("the scan covers .js and .mts files too", () => {
+    const re = /\.[cm]?[jt]sx?$/;
+    for (const n of ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mts", "a.cts", "a.mjs"])
+      expect(re.test(n), n).toBe(true);
+    expect(re.test("a.css")).toBe(false);
+  });
+
+  it("the dock tab's CLOSE_SVG draws the same as CloseIcon", () => {
+    const adapter = read(join(UI_DIR, "layout", "dockview-adapter.ts"));
+    const svg = /const CLOSE_SVG =([\s\S]*?);/.exec(adapter)?.[1] ?? "";
+    const html = [...svg.matchAll(/'([^']*)'/g)].map((m) => m[1]).join("");
+    const icon = /export function CloseIcon[\s\S]*?\n}\n/.exec(read(ICONS))?.[0] ?? "";
+    const d = (t: string): string | undefined => /\bd="([^"]+)"/.exec(t)?.[1];
+    expect(d(html)).toBeDefined();
+    expect(d(html)).toBe(d(icon));
+    const stroke = (t: string): string | undefined => /stroke-?[wW]idth[="]+([\d.]+)/.exec(t)?.[1];
+    expect(stroke(html)).toBe(/strokeWidth="([\d.]+)"/.exec(read(ICONS))?.[1]);
   });
 });

@@ -1,5 +1,6 @@
 /** EmptyState: what an empty area is for and the action that fills it. */
 import type { ReactNode } from "react";
+import { IconSizeProvider } from "../icons.js";
 
 export interface EmptyStateProps {
   icon?: ReactNode;
@@ -14,7 +15,7 @@ export function EmptyState({ icon, title, body, actions }: EmptyStateProps) {
     <div className="k-empty">
       {icon && (
         <div className="k-empty-icon" aria-hidden="true">
-          {icon}
+          <IconSizeProvider size="lg">{icon}</IconSizeProvider>
         </div>
       )}
       <h2 className="k-empty-title">{title}</h2>

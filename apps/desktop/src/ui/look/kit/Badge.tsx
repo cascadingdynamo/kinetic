@@ -5,6 +5,7 @@
  * goes never moves anything beside it.
  */
 import type { ReactNode } from "react";
+import { IconSizeProvider } from "../icons.js";
 
 export type BadgeTone = "bad" | "warn" | "ok" | "dim";
 
@@ -26,7 +27,7 @@ export function Badge({
 }) {
   return (
     <span className={`k-badge k-badge--${tone}`} data-badge={name} aria-hidden="true">
-      {icon}
+      <IconSizeProvider size="sm">{icon}</IconSizeProvider>
       {count !== undefined && <span className="k-badge-count">{badgeCount(count)}</span>}
     </span>
   );

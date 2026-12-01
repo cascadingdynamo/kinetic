@@ -5,7 +5,7 @@
  * "lg" 20px; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
  * draws SVG (test/unit/look-icons.test.ts). To add one, see docs/guide/look.md ("Icons").
  */
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
 export type IconSize = "sm" | "md" | "lg";
 
@@ -13,8 +13,25 @@ export interface IconProps {
   size?: IconSize | undefined;
 }
 
+/**
+ * The size an icon takes when it is not given one: a kit component that fixes the size of the
+ * icon inside it (a Badge, a StatusItem, an EmptyState, a "lg" IconButton) provides it, so an
+ * explicit `size` prop always wins and no CSS has to restyle the icon.
+ */
+const IconSizeContext = createContext<IconSize | undefined>(undefined);
+
+export function IconSizeProvider({
+  size,
+  children,
+}: {
+  size: IconSize | undefined;
+  children: ReactNode;
+}) {
+  return <IconSizeContext.Provider value={size}>{children}</IconSizeContext.Provider>;
+}
+
 function Svg({
-  size = "md",
+  size: ownSize,
   accent,
   children,
 }: {
@@ -22,6 +39,8 @@ function Svg({
   accent?: boolean;
   children: ReactNode;
 }) {
+  const inherited = useContext(IconSizeContext);
+  const size = ownSize ?? inherited ?? "md";
   const cls = ["k-icon", size !== "md" && `k-icon--${size}`, accent && "k-icon--accent"]
     .filter(Boolean)
     .join(" ");

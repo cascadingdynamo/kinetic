@@ -563,10 +563,6 @@ textarea {
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
-.k-empty-icon .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
-}
 .k-empty-title {
   margin: 0;
   color: var(--k-text);
@@ -598,10 +594,6 @@ textarea {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.k-status-item .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
 button.k-status-item {
   cursor: pointer;
   border-radius: var(--k-radius-sm);
@@ -630,11 +622,6 @@ button.k-status-item:hover {
   font-size: var(--k-text-xs);
   font-variant-numeric: tabular-nums;
   line-height: 1;
-}
-.k-badge .k-icon {
-  flex: none;
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
 }
 .k-badge--bad {
   color: var(--k-bad);
