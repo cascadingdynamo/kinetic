@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { NO_EDITOR } from "../shared/messages.js";
 
 /** Splits a command like a shell would for quotes and backslashes, and does nothing else. */
 export function splitCommand(template: string): string[] {
@@ -113,7 +114,7 @@ const OPENABLE = new Set([
   ".md",
 ]);
 export const NOT_OPENABLE = "Kinetic only opens code and text files from a project.";
-export const NO_EDITOR = "Choose an editor in Settings to open files.";
+export { NO_EDITOR };
 
 /** Editors tried, in order, when no editor command is set. */
 const KNOWN_EDITORS = [

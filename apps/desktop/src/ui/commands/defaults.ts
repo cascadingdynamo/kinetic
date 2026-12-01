@@ -1,14 +1,9 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
-import { setOverlay, toggleOverlay } from "./overlays.js";
+import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
-export interface DefaultDeps {
-  /** Shows a short message (a toast). */
-  notify: (text: string) => void;
-}
-
-export function registerDefaultCommands({ notify }: DefaultDeps): () => void {
+export function registerDefaultCommands(): () => void {
   const defs: Command[] = [
     {
       id: "app.palette",
@@ -39,7 +34,7 @@ export function registerDefaultCommands({ notify }: DefaultDeps): () => void {
       title: "Open settings",
       category: "File",
       shortcut: "Ctrl+,",
-      run: () => notify("Settings aren't available in this build yet."),
+      run: () => openSettings(),
     },
   ];
   const offs = defs.map(registerCommand);

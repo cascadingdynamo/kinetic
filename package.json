@@ -43,6 +43,8 @@
     "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts",
     "docs:size": "tsx scripts/docs/size-report.ts",
     "precli": "npm run ensure:electron",
-    "cli": "node apps/desktop/bin/kinetic.mjs"
+    "cli": "node apps/desktop/bin/kinetic.mjs",
+    "desktop:dev": "npm run ensure:electron && npm run build -w @kinetic/desktop && node apps/desktop/bin/kinetic.mjs",
+    "desktop:install-launcher": "npm run ensure:electron && npm run build -w @kinetic/desktop && node scripts/install-dev-launcher.mjs"
   }
 }

@@ -6,6 +6,8 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
+import { NO_EDITOR } from "../../shared/messages.js";
+import { openSettings } from "../commands/overlays.js";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { useStore } from "../store.js";
@@ -21,7 +23,13 @@ export async function openSource(file: string, line?: number): Promise<void> {
   try {
     await window.kinetic.project.openInEditor(file, line);
   } catch (e) {
-    useStore.getState().toast(ipcMessage(e), "bad");
+    const message = ipcMessage(e);
+    // No editor yet: the way forward is one click away, in Settings.
+    if (message === NO_EDITOR) {
+      useStore
+        .getState()
+        .toast(message, "warn", [{ label: "Open settings", run: () => openSettings("editor") }]);
+    } else useStore.getState().toast(message, "bad");
   }
 }
 

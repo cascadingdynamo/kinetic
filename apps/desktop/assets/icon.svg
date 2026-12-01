@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>Kinetic</title>
+  <rect width="128" height="128" rx="28" fill="#14161c"/>
+  <path d="M40 30 L88 64 L40 98 Z" fill="#ff6a4d"/>
+  <path d="M96 34 V94" stroke="#ff8a70" stroke-width="10" stroke-linecap="round"/>
+</svg>

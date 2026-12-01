@@ -22,6 +22,7 @@ import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus } from "./PlaybackStatus.js";
+import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
 import { ProblemsStatus, StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
@@ -40,7 +41,7 @@ export function App({ menuBar, children }: AppProps) {
   const project = useStore((s) => s.project);
 
   useEffect(() => {
-    const offCommands = registerDefaultCommands({ notify: (text) => toast(text) });
+    const offCommands = registerDefaultCommands();
     const offProject = registerProjectCommands();
     const offPlaybackCommands = registerPlaybackCommands();
     const offPlayback = startPlayback();
@@ -105,6 +106,7 @@ export function App({ menuBar, children }: AppProps) {
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
+      <SettingsDialog open={overlay === "settings"} />
       <GoToFrame open={overlay === "goto"} onClose={() => setOverlay(null)} />
       <CrashDialog />
       <FileDropOverlay />

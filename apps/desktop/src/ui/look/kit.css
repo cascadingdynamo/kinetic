@@ -1050,3 +1050,51 @@ button.k-status-item:hover {
 .k-report-fact {
   display: contents;
 }
+
+/* ---------- Settings dialog ---------- */
+
+.k-settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-5);
+}
+.k-settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-space-2);
+}
+.k-settings-head {
+  margin: 0;
+  font-size: var(--k-text-md);
+  font-weight: var(--k-weight-strong);
+}
+.k-settings-size {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 7em) auto;
+  align-items: end;
+  gap: var(--k-space-3);
+}
+.k-settings-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.k-settings-presets > legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--k-space-2);
+}
+.k-range {
+  width: 100%;
+  height: var(--k-control-h);
+  margin: 0;
+  accent-color: var(--k-accent);
+  background: transparent;
+}
+.k-settings-section > p {
+  margin: 0;
+}

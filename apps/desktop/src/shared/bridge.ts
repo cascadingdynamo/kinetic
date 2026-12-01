@@ -79,7 +79,7 @@ export interface KineticBridge {
     revealFolder(): Promise<void>;
     /**
      * Opens a file of the open project (a path relative to its folder) in the editor command from
-     * settings, or with the system when none is set. `line` starts at 1. Rejects, with a message
+     * settings, or in the first known editor found (Kate, then VS Code). `line` starts at 1. Rejects, with a message
      * fit to show, for a file outside the project or an editor that won't start.
      */
     openInEditor(file: string, line?: number): Promise<void>;
