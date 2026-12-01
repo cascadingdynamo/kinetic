@@ -4,6 +4,7 @@
  */
 import { app, BrowserWindow } from "electron";
 import { initDiagnostics } from "../../src/diagnostics/index.js";
+import { setAppIdentity } from "../../src/main/app-identity.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 
@@ -22,6 +23,8 @@ function errInfo(e: unknown) {
     ? { name: e.name, message: e.message }
     : { name: "unknown", message: String(e) };
 }
+
+setAppIdentity();
 
 // RenderHost owns its hidden window; closing it must not quit the driver.
 app.on("window-all-closed", () => {});

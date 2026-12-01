@@ -3,11 +3,14 @@
 When something unexpected goes wrong (a crash, not a normal Problem in your project), the app writes a log and a crash report to one folder on your computer. Nothing is sent anywhere.
 
 ## Where the folder is
-- Linux: `$XDG_STATE_HOME/video-app/diagnostics` (usually `~/.local/state/video-app/diagnostics`).
-- macOS: `~/Library/Application Support/video-app/diagnostics`.
-- Windows: `%LOCALAPPDATA%\video-app\diagnostics`.
-- Inside the desktop app it sits in the app's user-data folder instead.
-- Set `VIDEO_APP_DIAGNOSTICS_DIR` to use a different folder (tests do this).
+The CLI and the desktop app run inside Electron and use the Kinetic user-data folder:
+- Linux: `$XDG_CONFIG_HOME/Kinetic/diagnostics` (usually `~/.config/Kinetic/diagnostics`).
+- macOS: `~/Library/Application Support/Kinetic/diagnostics`.
+- Windows: `%APPDATA%\Kinetic\diagnostics`.
+
+Code that runs in plain Node (no Electron, e.g. tools and unit tests) uses `$XDG_STATE_HOME/kinetic/diagnostics` (usually `~/.local/state/kinetic/diagnostics`) on Linux, `~/Library/Application Support/kinetic/diagnostics` on macOS and `%LOCALAPPDATA%\kinetic\diagnostics` on Windows.
+
+Set `KINETIC_DIAGNOSTICS_DIR` to use a different folder (tests do this). `npm run cli -- diagnostics path` prints the folder in use.
 
 Inside it: the logs folder has one file per run (JSON lines, newest 20 kept) and the crashes folder has one folder per crash.
 

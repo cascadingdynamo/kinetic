@@ -1,5 +1,5 @@
 /**
- * The CLI (`npm run cli -- <command>`): runs inside Electron's main process, see index.ts.
+ * The CLI (`kinetic <command>`, or `npm run cli -- <command>` in the repository): runs inside Electron's main process, see index.ts.
  * Commands, options, usage text and exit codes come from the table in cli-commands.ts.
  *
  * Expected failures (usage errors, project problems, an unwritable output file) are reported and
@@ -7,8 +7,8 @@
  */
 import { writeFile } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
-import { BUILTIN_COMPONENTS, type ClipError } from "@video-app/engine";
-import { hasErrors, type Problem, type Project, validateProject } from "@video-app/project";
+import { BUILTIN_COMPONENTS, type ClipError } from "@kinetic/engine";
+import { hasErrors, type Problem, type Project, validateProject } from "@kinetic/project";
 import { type Diagnostics, diagnosticsDir } from "../diagnostics/index.js";
 import {
   commandHelp,

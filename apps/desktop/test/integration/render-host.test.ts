@@ -99,7 +99,7 @@ const clip = (id: string, component: string, extra: Record<string, unknown> = {}
   ...extra,
 });
 const component = (name: string, body: string, top = "") =>
-  `import { defineComponent } from "video-app";\n${top}\nexport default defineComponent({ name: ${JSON.stringify(name)}, props: {}, ${body} });\n`;
+  `import { defineComponent } from "kinetic";\n${top}\nexport default defineComponent({ name: ${JSON.stringify(name)}, props: {}, ${body} });\n`;
 
 /** Local server that counts every request: proof that component code never reaches the network. */
 let server: Server;

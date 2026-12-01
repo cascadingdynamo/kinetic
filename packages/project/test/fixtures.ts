@@ -1,4 +1,4 @@
-import { type ComponentRegistry, defineComponent, p } from "@video-app/engine";
+import { type ComponentRegistry, defineComponent, p } from "@kinetic/engine";
 
 const Box = defineComponent<unknown>({
   name: "Box",

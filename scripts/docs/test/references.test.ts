@@ -56,7 +56,7 @@ describe("checkReferences", () => {
     const f = findings({
       "docs/generated/cli.md": "## export\n",
       ".gitignore": "x",
-      "README.md": "`.nope-config.cjs` `.gitignore` `video-app --help`\n",
+      "README.md": "`.nope-config.cjs` `.gitignore` `kinetic --help`\n",
     });
     expect(f.map((x) => x.problem)).toEqual([expect.stringContaining(".nope-config.cjs")]);
   });
@@ -80,7 +80,7 @@ describe("checkReferences", () => {
   });
 
   it("checks CLI commands only once docs/generated/cli.md exists", () => {
-    const doc = { "README.md": "Run `video-app export x` and `video-app frobnicate`.\n" };
+    const doc = { "README.md": "Run `kinetic export x` and `kinetic frobnicate`.\n" };
     expect(findings(doc)).toEqual([]);
     const f = findings({ ...doc, "docs/generated/cli.md": "# CLI\n\n## export\n\n## validate\n" });
     expect(f).toHaveLength(1);

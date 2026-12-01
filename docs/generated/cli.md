@@ -2,7 +2,7 @@
 
 # CLI reference
 
-Run from the repository root: `npm run cli -- <command> ...` (it builds the desktop app first). Paths are relative to the folder you ran npm from.
+The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.
 
 Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw), plus the command's own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`.
 
@@ -11,7 +11,7 @@ Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpect
 ## validate
 
 ```
-npm run cli -- validate <dir> [--json]
+kinetic validate <dir> [--json]
 ```
 
 Check a project: project.json, component code, props and assets.
@@ -33,7 +33,7 @@ Builds the components and validates every clip's props against their schemas, th
 ## inspect
 
 ```
-npm run cli -- inspect <dir> [--json]
+kinetic inspect <dir> [--json]
 ```
 
 Summarize a project: settings, tracks, clips and every component's props.
@@ -55,7 +55,7 @@ Clips are listed with `from` and `to` in frames (`to` is exclusive) and in secon
 ## render-frame
 
 ```
-npm run cli -- render-frame <dir> --frame <n> --out <file.png> [--json]
+kinetic render-frame <dir> --frame <n> --out <file.png> [--json]
 ```
 
 Render one frame to a PNG file.
@@ -79,7 +79,7 @@ The PNG is written even when the project has problems or a clip fails to draw (f
 ## export
 
 ```
-npm run cli -- export <dir> --out <file.mp4> [--json]
+kinetic export <dir> --out <file.mp4> [--json]
 ```
 
 Export the whole project as an MP4 (H.264).
@@ -104,7 +104,7 @@ The file is written as `<out>.partial` and renamed when complete. As with render
 ## diagnostics
 
 ```
-npm run cli -- diagnostics list | show <id> | path [--json]
+kinetic diagnostics list | show <id> | path [--json]
 ```
 
 Read the local crash reports.
@@ -126,7 +126,7 @@ Read the local crash reports.
 ## help
 
 ```
-npm run cli -- help [<command>]
+kinetic help [<command>]
 ```
 
 Print the usage text, or one command's details.

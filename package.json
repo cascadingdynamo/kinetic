@@ -1,6 +1,9 @@
 {
-  "name": "video-app",
+  "name": "kinetic",
   "private": true,
+  "bin": {
+    "kinetic": "apps/desktop/bin/kinetic.mjs"
+  },
   "type": "module",
   "workspaces": [
     "packages/*",
@@ -37,8 +40,8 @@
     "version:next": "bash scripts/next-version.sh",
     "changelog": "git-cliff --config cliff.toml",
     "docs:gen": "tsx scripts/docs/generate.ts",
-    "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts",
+    "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts",
     "docs:size": "tsx scripts/docs/size-report.ts",
-    "cli": "npm run build -w @video-app/desktop && electron apps/desktop/dist/main.cjs"
+    "cli": "node apps/desktop/bin/kinetic.mjs"
   }
 }

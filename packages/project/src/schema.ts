@@ -1,4 +1,4 @@
-import { type Animatable, p, type TransformKey } from "@video-app/engine";
+import { type Animatable, p, type TransformKey } from "@kinetic/engine";
 import { z } from "zod";
 
 export const CURRENT_SCHEMA_VERSION = 1;

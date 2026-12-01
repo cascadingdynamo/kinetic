@@ -8,7 +8,7 @@
       "!**/out",
       "!.superpowers",
       "!**/*.md",
-      "!.video-app",
+      "!.kinetic",
       "!scripts/arch-fixtures",
       "!spikes",
       "!apps/desktop/test/fixtures"

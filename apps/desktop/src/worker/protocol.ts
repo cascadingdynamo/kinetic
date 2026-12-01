@@ -2,8 +2,8 @@
  * Messages between the render host page and the render worker (postMessage), and between the
  * main process and the host page (IPC through the preload). Plain data only (structured clone).
  */
-import type { ClipError } from "@video-app/engine";
-import type { Problem } from "@video-app/project";
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
 import type { ComponentInfo } from "./describe-components.js";
 
 export type AssetKind = "image" | "font" | "audio";

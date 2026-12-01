@@ -1,7 +1,7 @@
 // TitleSlam: a big title that slams in, a highlighted subtitle wiped in behind it, a small kicker
 // line above, and an exit that lifts everything away at the end of the clip.
 // All timing is in clip frames (time.clipFrame), so the clip can be moved without edits.
-import { defineComponent, p } from "video-app";
+import { defineComponent, p } from "kinetic";
 
 // Phases, in clip frames.
 const SLAM = 8; // the title shrinks from SLAM_SCALE to 1 and lands at this frame

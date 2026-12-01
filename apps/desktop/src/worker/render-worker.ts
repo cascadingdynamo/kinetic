@@ -15,8 +15,8 @@ import {
   renderFrame,
   resolveFrame,
   withSandbox,
-} from "@video-app/engine";
-import { type Problem, type Project, validateProject } from "@video-app/project";
+} from "@kinetic/engine";
+import { type Problem, type Project, validateProject } from "@kinetic/project";
 import { type ComponentInfo, describeComponents } from "./describe-components.js";
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
@@ -66,8 +66,8 @@ scope.addEventListener("unhandledrejection", (e) => {
   });
 });
 
-/** The `video-app` module that component bundles import. */
-Object.defineProperty(globalThis, "__VIDEO_APP__", {
+/** The `kinetic` module that component bundles import. */
+Object.defineProperty(globalThis, "__KINETIC__", {
   value: Object.freeze({ defineComponent, p, ease }),
   writable: false,
   configurable: false,

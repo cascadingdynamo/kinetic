@@ -19,7 +19,7 @@ export interface Driver {
 
 let built = false;
 export function buildOnce(): void {
-  if (built || process.env.VIDEO_APP_TEST_BUILT) return;
+  if (built || process.env.KINETIC_TEST_BUILT) return;
   execFileSync(process.execPath, ["build.mjs", "--driver", "test/integration/driver.ts"], {
     cwd: desktopDir,
     stdio: "inherit",
@@ -33,7 +33,7 @@ export async function startDriver(): Promise<Driver> {
   const diagDir = mkdtempSync(join(tmpdir(), "va-diag-"));
   const child: ChildProcess = spawn(electron, [join(desktopDir, "dist", "test-driver.cjs")], {
     stdio: ["ignore", "pipe", "pipe", "ipc"],
-    env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: diagDir },
+    env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
   });
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {

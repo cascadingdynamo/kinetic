@@ -10,7 +10,7 @@ module.exports = {
     },
     {
       name: "project-depends-only-on-engine",
-      comment: "project may import only itself, @video-app/engine and zod.",
+      comment: "project may import only itself, @kinetic/engine and zod.",
       severity: "error",
       from: { path: "^packages/project/src" },
       to: {
@@ -40,7 +40,7 @@ module.exports = {
     },
     {
       name: "no-deep-imports",
-      comment: "Import other packages by name (@video-app/x), never by relative path into src.",
+      comment: "Import other packages by name (@kinetic/x), never by relative path into src.",
       severity: "error",
       from: { path: "^(packages|apps)/([^/]+)/" },
       to: {
@@ -52,7 +52,7 @@ module.exports = {
     {
       name: "no-unresolvable",
       comment:
-        "Unresolvable imports include deep imports like @video-app/engine/src/x (blocked by package exports).",
+        "Unresolvable imports include deep imports like @kinetic/engine/src/x (blocked by package exports).",
       severity: "error",
       from: {},
       to: { couldNotResolve: true },

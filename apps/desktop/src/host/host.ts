@@ -5,8 +5,8 @@
  * (main remembers it across jobs until the component code changes). Any other phase that makes no
  * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
-import type { ClipError } from "@video-app/engine";
-import type { Problem } from "@video-app/project";
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
 import {
   type DiagMessage,
   type FromWorker,

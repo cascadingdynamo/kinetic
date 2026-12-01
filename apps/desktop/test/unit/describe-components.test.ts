@@ -1,4 +1,4 @@
-import { BUILTIN_COMPONENTS, defineComponent, p } from "@video-app/engine";
+import { BUILTIN_COMPONENTS, defineComponent, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { describeComponents } from "../../src/worker/describe-components.js";
 

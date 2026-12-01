@@ -9,7 +9,7 @@ describe("bundleComponents", () => {
     const r = await bundleComponents(fx("ok"));
     expect(r.problems).toEqual([]);
     expect(r.code).not.toBeNull();
-    expect(r.code).toContain("__VIDEO_APP__");
+    expect(r.code).toContain("__KINETIC__");
     expect(r.code).toContain("circlePath");
     expect(r.code).not.toContain("packages/engine");
     expect(r.code).toMatch(/export\s*\{[^}]*as default/);
@@ -17,16 +17,16 @@ describe("bundleComponents", () => {
 
   it("default export is the array of component defs (lib excluded)", async () => {
     const r = await bundleComponents(fx("ok"));
-    const g = globalThis as unknown as { __VIDEO_APP__?: unknown };
-    const engine = await import("@video-app/engine");
-    g.__VIDEO_APP__ = { defineComponent: engine.defineComponent, p: engine.p, ease: engine.ease };
+    const g = globalThis as unknown as { __KINETIC__?: unknown };
+    const engine = await import("@kinetic/engine");
+    g.__KINETIC__ = { defineComponent: engine.defineComponent, p: engine.p, ease: engine.ease };
     try {
       const mod = (await import(
         `data:text/javascript;base64,${Buffer.from(r.code ?? "").toString("base64")}`
       )) as { default: { name: string }[] };
       expect(mod.default.map((c) => c.name)).toEqual(["Badge"]);
     } finally {
-      delete g.__VIDEO_APP__;
+      delete g.__KINETIC__;
     }
   });
 

@@ -34,8 +34,10 @@ const nodeCjs = {
   external: ["electron", "esbuild"],
   sourcemap: "inline",
   logLevel: "warning",
-  define: { ...define, "import.meta.url": "__va_import_meta_url" },
-  banner: { js: 'var __va_import_meta_url = require("node:url").pathToFileURL(__filename).href;' },
+  define: { ...define, "import.meta.url": "__kinetic_import_meta_url" },
+  banner: {
+    js: 'var __kinetic_import_meta_url = require("node:url").pathToFileURL(__filename).href;',
+  },
 };
 
 const browser = {

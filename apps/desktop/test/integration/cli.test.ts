@@ -1,4 +1,4 @@
-/** Runs the real CLI: `electron dist/main.cjs <command> ...`, as `npm run cli -- ...` does. */
+/** Runs the real CLI: `electron dist/main.cjs <command> ...`, as the `kinetic` command does. */
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -26,13 +26,20 @@ interface Run {
 }
 
 function cli(...args: string[]): Promise<Run> {
+  return cliWith({ KINETIC_DIAGNOSTICS_DIR: diagDir }, ...args);
+}
+
+/** Runs the CLI with extra environment variables (`undefined` removes one). */
+function cliWith(env: Record<string, string | undefined>, ...args: string[]): Promise<Run> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   const started = Date.now();
   const child = spawn(electron, [join(desktopDir, "dist", "main.cjs"), ...args], {
     cwd: tmpRoot,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: diagDir },
+    env: Object.fromEntries(
+      Object.entries({ ...process.env, ...env }).filter(([, v]) => v !== undefined),
+    ),
   });
   let stdout = "";
   let stderr = "";
@@ -188,9 +195,24 @@ describe("usage and diagnostics", () => {
     const r = await cli("frobnicate");
     expect(r.code).toBe(2);
     expect(r.stderr).toContain("unknown command: frobnicate");
-    expect(r.stderr).toContain("Usage: npm run cli -- <command>");
+    expect(r.stderr).toContain("Usage: kinetic <command>");
     expect(r.stderr).toContain("render-frame <dir> --frame <n> --out <file.png> [--json]");
   });
+
+  it.runIf(process.platform === "linux")(
+    "keeps diagnostics in the Kinetic user-data folder, not Electron's",
+    async () => {
+      const config = join(tmpRoot, "xdg-config");
+      const r = await cliWith(
+        { KINETIC_DIAGNOSTICS_DIR: undefined, XDG_CONFIG_HOME: config },
+        "diagnostics",
+        "path",
+        "--json",
+      );
+      expect(r.code, r.stderr).toBe(0);
+      expect(json(r)).toMatchObject({ path: join(config, "Kinetic", "diagnostics") });
+    },
+  );
 
   it("lists, shows and locates crash reports", async () => {
     const id = "2026-11-30T10-00-00.000Z-abcdef";

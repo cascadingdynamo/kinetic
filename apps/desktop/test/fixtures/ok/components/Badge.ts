@@ -1,4 +1,4 @@
-import { defineComponent, p } from "video-app";
+import { defineComponent, p } from "kinetic";
 import { circlePath } from "./lib/util";
 
 export default defineComponent<{ size: number; color: string }>({

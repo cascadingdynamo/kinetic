@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BUILTIN_COMPONENTS, type PropDef } from "@video-app/engine";
+import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import { expand, type Finding, formatFinding, isMain, readText } from "./lib.ts";
 

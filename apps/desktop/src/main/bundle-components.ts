@@ -1,7 +1,7 @@
 import { readdir, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { join, relative, sep } from "node:path";
-import type { Problem } from "@video-app/project";
+import type { Problem } from "@kinetic/project";
 import { build, type Message, type Plugin } from "esbuild";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
@@ -14,9 +14,9 @@ function isBlocked(spec: string): boolean {
   return BLOCKED.has(root) && !root.startsWith("@");
 }
 
-const VIDEO_APP = "video-app";
-const VIRTUAL_NS = "video-app-virtual";
-const VIRTUAL_SOURCE = "export const { defineComponent, p, ease } = globalThis.__VIDEO_APP__;";
+const KINETIC = "kinetic";
+const VIRTUAL_NS = "kinetic-virtual";
+const VIRTUAL_SOURCE = "export const { defineComponent, p, ease } = globalThis.__KINETIC__;";
 
 function inside(root: string, file: string): boolean {
   const rel = relative(root, file);
@@ -25,13 +25,13 @@ function inside(root: string, file: string): boolean {
 
 function componentsPlugin(projectDir: string): Plugin {
   return {
-    name: "video-app-components",
+    name: "kinetic-components",
     setup(b) {
       b.onResolve({ filter: /.*/ }, async (args) => {
         if (args.pluginData === "inner") return undefined;
         if (args.kind === "entry-point") return undefined;
         const spec = args.path;
-        if (spec === VIDEO_APP) return { path: VIDEO_APP, namespace: VIRTUAL_NS };
+        if (spec === KINETIC) return { path: KINETIC, namespace: VIRTUAL_NS };
         if (isBlocked(spec))
           return { errors: [{ text: `'${spec}' is not available to components` }] };
         const bare =

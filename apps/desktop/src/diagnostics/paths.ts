@@ -33,17 +33,17 @@ function baseDir(): string {
   if (electron) return electron.app.getPath("userData");
   const home = homedir();
   if (process.platform === "win32") {
-    return join(process.env.LOCALAPPDATA || join(home, "AppData", "Local"), "video-app");
+    return join(process.env.LOCALAPPDATA || join(home, "AppData", "Local"), "kinetic");
   }
   if (process.platform === "darwin") {
-    return join(home, "Library", "Application Support", "video-app");
+    return join(home, "Library", "Application Support", "kinetic");
   }
-  return join(process.env.XDG_STATE_HOME || join(home, ".local", "state"), "video-app");
+  return join(process.env.XDG_STATE_HOME || join(home, ".local", "state"), "kinetic");
 }
 
-/** The one folder every log and crash report goes to. `VIDEO_APP_DIAGNOSTICS_DIR` overrides it. */
+/** The one folder every log and crash report goes to. `KINETIC_DIAGNOSTICS_DIR` overrides it. */
 export function diagnosticsDir(): string {
-  const override = process.env.VIDEO_APP_DIAGNOSTICS_DIR;
+  const override = process.env.KINETIC_DIAGNOSTICS_DIR;
   if (override) return override;
   return join(baseDir(), "diagnostics");
 }

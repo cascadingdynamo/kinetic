@@ -213,7 +213,7 @@ describe("validateProject", () => {
   });
 });
 
-import { defineComponent, p } from "@video-app/engine";
+import { defineComponent, p } from "@kinetic/engine";
 
 function cardRegistry() {
   const Card = defineComponent<unknown>({

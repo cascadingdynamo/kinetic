@@ -1,4 +1,4 @@
-import type { ResolvableProject } from "@video-app/engine";
+import type { ResolvableProject } from "@kinetic/engine";
 import { describe, expectTypeOf, it } from "vitest";
 import type { Project } from "../src/index.js";
 

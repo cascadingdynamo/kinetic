@@ -1,4 +1,4 @@
-import type { Problem } from "@video-app/project";
+import type { Problem } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import {
   CLI_COMMANDS,

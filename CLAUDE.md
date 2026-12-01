@@ -1,6 +1,6 @@
-# video-app: rules for every Claude session
+# Kinetic: rules for every Claude session
 
-A code-first, Remotion-like desktop video app. Read this before writing code.
+Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
@@ -19,7 +19,7 @@ packages/engine   (pure rendering logic) may use zod only
 ```
 Dependencies point **down only**. Never sideways, never up.
 - `engine` and `project` must not use Node modules (`node:*`) or `electron`; they must run anywhere.
-- Import another package by its name (`@video-app/engine`), never by path into its source folder.
+- Import another package by its name (`@kinetic/engine`), never by path into its source folder.
 - `npm run arch` enforces this. A failure means the design is wrong, not that the rule should be bent.
 
 ## Hard rules
@@ -70,5 +70,5 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
-- `npm run docs:check` doc references, doc map, orphans, generated docs; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
 - `npm run version:next | changelog` preview the next version and the changelog

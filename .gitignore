@@ -1,7 +1,7 @@
 node_modules/
 dist/
 out/
-.video-app/
+.kinetic/
 .superpowers/
 *.partial
 examples/**/*.mp4

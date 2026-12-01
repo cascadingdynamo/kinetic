@@ -1,1 +1,1 @@
-{ "name": "@video-app/engine", "version": "0.0.0", "type": "module", "exports": { ".": "./src/index.ts" } }
+{ "name": "@kinetic/engine", "version": "0.0.0", "type": "module", "exports": { ".": "./src/index.ts" } }

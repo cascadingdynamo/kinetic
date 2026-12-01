@@ -2,7 +2,7 @@
  * Plain-data description of each component's props (for `inspect`). Runs in the render worker,
  * where project components exist; the result crosses threads, so it holds only cloneable data.
  */
-import { BUILTIN_COMPONENTS, type ComponentRegistry, type PropDef } from "@video-app/engine";
+import { BUILTIN_COMPONENTS, type ComponentRegistry, type PropDef } from "@kinetic/engine";
 
 export interface PropInfo {
   kind: string;

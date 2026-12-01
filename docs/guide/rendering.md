@@ -8,7 +8,7 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 - **Render worker** (`apps/desktop/src/worker/render-worker.ts`): loads the component code, validates the project, loads fonts and images, draws frames on an OffscreenCanvas and encodes the video.
 - **Encoder** (`apps/desktop/src/worker/encoder.ts`): the `VideoEncoderBackend` interface, the swap point for other encoders. Today: `WebCodecsMp4Encoder`, H.264 in MP4 (software OpenH264 in Electron on Linux), high quality, a key frame every second. Video only; audio comes later.
 
-Build the bundles with `npm run build -w @video-app/desktop` (writes `apps/desktop/dist/`).
+Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop/dist/`).
 
 ## What a render returns
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
@@ -23,7 +23,7 @@ Build the bundles with `npm run build -w @video-app/desktop` (writes `apps/deskt
 - Aborting (the `AbortSignal`) rejects with an `AbortError`.
 
 ## Fonts and images
-- Each font asset is registered under the family `va-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
+- Each font asset is registered under the family `kinetic-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
 - A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
 
 ## The watchdog

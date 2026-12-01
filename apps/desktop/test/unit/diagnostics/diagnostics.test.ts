@@ -14,16 +14,16 @@ import {
 } from "../../../src/diagnostics/index.js";
 
 let dir: string;
-const saved = process.env.VIDEO_APP_DIAGNOSTICS_DIR;
+const saved = process.env.KINETIC_DIAGNOSTICS_DIR;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "diag-"));
-  process.env.VIDEO_APP_DIAGNOSTICS_DIR = dir;
+  process.env.KINETIC_DIAGNOSTICS_DIR = dir;
 });
 afterEach(() => {
   if (saved === undefined) {
-    delete process.env.VIDEO_APP_DIAGNOSTICS_DIR;
-  } else process.env.VIDEO_APP_DIAGNOSTICS_DIR = saved;
+    delete process.env.KINETIC_DIAGNOSTICS_DIR;
+  } else process.env.KINETIC_DIAGNOSTICS_DIR = saved;
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -320,7 +320,7 @@ describe("process capture", () => {
       `import { initDiagnostics } from ${JSON.stringify(mod)};\nconst d = initDiagnostics({ proc: "cli", appVersion: "t" });\n${body}\n`,
     );
     const r = spawnSync("npx", ["tsx", script], {
-      env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: dir },
+      env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: dir },
       cwd: resolve(import.meta.dirname, "../../../../.."),
       encoding: "utf8",
     });

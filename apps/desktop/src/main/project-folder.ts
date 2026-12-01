@@ -1,6 +1,6 @@
 import { readFile, realpath, stat } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
-import { type Problem, parseProjectText } from "@video-app/project";
+import { type Problem, parseProjectText } from "@kinetic/project";
 import { bundleComponents } from "./bundle-components.js";
 
 export interface LoadedProject {

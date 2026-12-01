@@ -36,8 +36,8 @@ describe("architecture guardrails (real rules)", () => {
     mkdirSync(join(nm, "electron"), { recursive: true });
     writeFileSync(join(nm, "electron/package.json"), '{"name":"electron","main":"index.js"}');
     writeFileSync(join(nm, "electron/index.js"), "exports.app = {};");
-    mkdirSync(join(nm, "@video-app"), { recursive: true });
-    symlinkSync(join(tmp, "packages/engine"), join(nm, "@video-app/engine"), "dir");
+    mkdirSync(join(nm, "@kinetic"), { recursive: true });
+    symlinkSync(join(tmp, "packages/engine"), join(nm, "@kinetic/engine"), "dir");
     fixture = cruise(tmp);
   });
 

@@ -6,5 +6,5 @@ export function fontFamily(assetId: string): string {
   const hex = Array.from(new TextEncoder().encode(assetId), (b) =>
     b.toString(16).padStart(2, "0"),
   ).join("");
-  return `va-font-${hex}`;
+  return `kinetic-font-${hex}`;
 }

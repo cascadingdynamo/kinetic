@@ -4,7 +4,7 @@
  * docs generator and unit tests can import it. Adding a command: add it here, handle it in cli.ts,
  * run `npm run docs:gen`.
  */
-import type { Problem } from "@video-app/project";
+import type { Problem } from "@kinetic/project";
 
 export const EXIT = { ok: 0, problems: 1, usage: 2, crash: 70 } as const;
 
@@ -235,18 +235,18 @@ export function parseArgs(argv: string[]): ParseResult {
 export function usageText(): string {
   const width = Math.max(...CLI_COMMANDS.map((c) => c.usage.length));
   return [
-    "Usage: npm run cli -- <command> [options]",
+    "Usage: kinetic <command> [options]",
     "",
     "Commands:",
     ...CLI_COMMANDS.map((c) => `  ${c.usage.padEnd(width)}  ${c.summary}`),
     "",
     "Exit codes: 0 ok, 1 project or render errors, 2 usage error, 70 unexpected crash.",
-    "Run `npm run cli -- help <command>` for details.",
+    "Run `kinetic help <command>` for details.",
   ].join("\n");
 }
 
 export function commandHelp(cmd: CliCommand): string {
-  const lines = [`Usage: npm run cli -- ${cmd.usage}`, "", cmd.summary];
+  const lines = [`Usage: kinetic ${cmd.usage}`, "", cmd.summary];
   if (cmd.notes.length > 0) lines.push("", ...cmd.notes);
   const args = [
     ...cmd.positionals.map((p) => [`<${p.name}>`, p.description] as const),
@@ -266,12 +266,12 @@ export function commandHelp(cmd: CliCommand): string {
 export function cliMarkdown(): string {
   const parts = [
     "# CLI reference\n",
-    "Run from the repository root: `npm run cli -- <command> ...` (it builds the desktop app first). Paths are relative to the folder you ran npm from.\n",
+    "The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.\n",
     'Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw), plus the command\'s own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`.\n',
     "Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpected crash (a crash report is written, see [diagnostics](../guide/diagnostics.md)).\n",
   ];
   for (const c of CLI_COMMANDS) {
-    parts.push(`## ${c.name}\n`, "```", `npm run cli -- ${c.usage}`, "```\n", `${c.summary}\n`);
+    parts.push(`## ${c.name}\n`, "```", `kinetic ${c.usage}`, "```\n", `${c.summary}\n`);
     for (const n of c.notes) parts.push(`${n}\n`);
     const rows = [
       ...c.positionals.map(

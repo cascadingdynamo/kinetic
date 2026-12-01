@@ -3,7 +3,7 @@
 // value counts up. The item with the highest value is drawn in the highlight color.
 // Layout is fixed for a 1080-wide vertical video; position the whole chart with the clip's
 // transform. All timing is in clip frames.
-import { defineComponent, p } from "video-app";
+import { defineComponent, p } from "kinetic";
 
 const LEFT = 96; // left edge of the rank numbers
 const BAR_X = 196; // left edge of labels and bars

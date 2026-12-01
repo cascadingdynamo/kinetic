@@ -1,6 +1,6 @@
 # project.json format
 
-project.json holds a video's timing, settings and keyframes. Components (the drawing code) live elsewhere; the timeline, inspector and AI all edit this file. `@video-app/project` is its gatekeeper: parse, validate, serialize.
+project.json holds a video's timing, settings and keyframes. Components (the drawing code) live elsewhere; the timeline, inspector and AI all edit this file. `@kinetic/project` is its gatekeeper: parse, validate, serialize.
 
 ## Shape (schemaVersion 1)
 - `schemaVersion`: `1`. A newer number is rejected with `unsupported-version`.

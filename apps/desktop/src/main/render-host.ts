@@ -22,8 +22,8 @@ import { constants } from "node:fs";
 import { access, open, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { ClipError } from "@video-app/engine";
-import type { Problem } from "@video-app/project";
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
 import { app, BrowserWindow, powerMonitor, protocol, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
@@ -36,7 +36,7 @@ import type { LoadedProject } from "./project-folder.js";
 
 declare const __APP_VERSION__: string | undefined;
 
-export const RENDER_HOST_SCHEME = "video-app-host";
+export const RENDER_HOST_SCHEME = "kinetic-host";
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
 const ALLOWED_SCHEMES = new Set(["file:", "blob:", "data:", `${RENDER_HOST_SCHEME}:`]);
 /** The only files the custom scheme serves (from the folder holding the bundles). */

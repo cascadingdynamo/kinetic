@@ -128,7 +128,7 @@ export function checkReferences(root: string): Finding[] {
       }
 
       if (cli) {
-        const re = /(?:^|[\s`])(?:video-app|npm run cli --) ([A-Za-z][\w:-]*)/g;
+        const re = /(?:^|[\s`])(?:kinetic|npm run cli --) ([A-Za-z][\w:-]*)/g;
         const cmdLine = l.fenced || l.text.includes("`");
         if (cmdLine) {
           for (const m of l.text.matchAll(re)) {

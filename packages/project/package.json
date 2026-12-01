@@ -1,5 +1,5 @@
 {
-  "name": "@video-app/project",
+  "name": "@kinetic/project",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,7 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@video-app/engine": "*",
+    "@kinetic/engine": "*",
     "zod": "^4.6.7"
   }
 }
