@@ -65,7 +65,9 @@ module.exports = {
     },
   ],
   options: {
+    // swc parser is a workaround: dependency-cruiser does not support TS 7.0. Revisit at TS 7.1.
     parser: "swc",
+    tsPreCompilationDeps: true,
     tsConfig: { fileName: "tsconfig.base.json" },
     doNotFollow: { path: "node_modules" },
     enhancedResolveOptions: {

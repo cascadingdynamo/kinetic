@@ -4,6 +4,5 @@ out/
 .video-app/
 .superpowers/
 *.partial
-*.partial
 examples/**/*.mp4
 coverage/

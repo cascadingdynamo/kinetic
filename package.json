@@ -19,12 +19,13 @@
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json",
     "lint": "biome check .",
     "arch": "depcruise packages apps --config .dependency-cruiser.cjs",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
     "check:fast": "npm run typecheck && npm run lint && npm run arch && npm test",
-    "check": "npm run check:fast && npm run test:integration"
+    "check": "npm run check:fast && npm run test:integration",
+    "prepare": "git config core.hooksPath .githooks"
   }
 }

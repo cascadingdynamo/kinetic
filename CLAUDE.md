@@ -22,7 +22,7 @@ Dependencies point **down only**. Never sideways, never up.
 1. Time is measured in **integer frames**, never fractional seconds.
 2. All edits go through **operations** (from milestone 3 on). No ad-hoc changes.
 3. Never change project data silently. Every change is an operation that can be undone.
-4. `npm run check` (check:fast + integration tests) must pass before any commit.
+4. The pre-commit hook runs `npm run check:fast`; run the full `npm run check` (adds integration tests) before finishing any piece of work.
 5. Write the failing test first, then the code.
 
 ## Extension points (where each kind of change plugs in)
