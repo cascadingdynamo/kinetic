@@ -1,0 +1,135 @@
+import { readdir, realpath } from "node:fs/promises";
+import { builtinModules } from "node:module";
+import { join, relative, sep } from "node:path";
+import type { Problem } from "@video-app/project";
+import { build, type Message, type Plugin } from "esbuild";
+
+const BLOCKED = new Set<string>([...builtinModules, "electron"]);
+
+/** `node:*`, every Node built-in (and its subpaths, like `fs/promises`) and `electron`. */
+function isBlocked(spec: string): boolean {
+  if (spec.startsWith("node:")) return true;
+  if (BLOCKED.has(spec)) return true;
+  const root = spec.split("/")[0] ?? spec;
+  return BLOCKED.has(root) && !root.startsWith("@");
+}
+
+const VIDEO_APP = "video-app";
+const VIRTUAL_NS = "video-app-virtual";
+const VIRTUAL_SOURCE = "export const { defineComponent, p, ease } = globalThis.__VIDEO_APP__;";
+
+function inside(root: string, file: string): boolean {
+  const rel = relative(root, file);
+  return rel !== "" && !rel.startsWith("..") && !rel.startsWith(sep) && !/^[A-Za-z]:/.test(rel);
+}
+
+function componentsPlugin(projectDir: string): Plugin {
+  return {
+    name: "video-app-components",
+    setup(b) {
+      b.onResolve({ filter: /.*/ }, async (args) => {
+        if (args.pluginData === "inner") return undefined;
+        if (args.kind === "entry-point") return undefined;
+        const spec = args.path;
+        if (spec === VIDEO_APP) return { path: VIDEO_APP, namespace: VIRTUAL_NS };
+        if (isBlocked(spec))
+          return { errors: [{ text: `'${spec}' is not available to components` }] };
+        const bare =
+          !spec.startsWith(".") && !spec.startsWith("/") && !/^[A-Za-z]:[\\/]/.test(spec);
+        const r = await b.resolve(spec, {
+          kind: args.kind,
+          importer: args.importer,
+          resolveDir: args.resolveDir,
+          pluginData: "inner",
+        });
+        if (r.errors.length > 0) return { errors: r.errors, warnings: r.warnings };
+        const real = await realpath(r.path).catch(() => r.path);
+        if (bare) {
+          // Bare imports resolve only from the project's own node_modules, never the app's.
+          if (!inside(join(projectDir, "node_modules"), real)) {
+            return { errors: [{ text: `Could not resolve "${spec}" from the project folder` }] };
+          }
+        } else if (!inside(projectDir, real)) {
+          return { errors: [{ text: `'${spec}' is outside the project folder` }] };
+        }
+        return { path: r.path };
+      });
+      b.onLoad({ filter: /.*/, namespace: VIRTUAL_NS }, () => ({
+        contents: VIRTUAL_SOURCE,
+        loader: "js",
+      }));
+    },
+  };
+}
+
+function toProblem(m: Message, fallbackFile: string | undefined): Problem {
+  const loc = m.location;
+  const problem: Problem = {
+    severity: "error",
+    code: "component-build",
+    message: m.text,
+    path: [],
+  };
+  const file = loc && loc.file !== "<stdin>" ? loc.file : fallbackFile;
+  if (file !== undefined) problem.file = file.split(sep).join("/");
+  if (loc && loc.file !== "<stdin>") {
+    problem.line = loc.line;
+    problem.column = loc.column + 1;
+  }
+  return problem;
+}
+
+export async function bundleComponents(
+  projectDir: string,
+): Promise<{ code: string | null; problems: Problem[] }> {
+  const dir = await realpath(projectDir);
+  let files: string[];
+  try {
+    const entries = await readdir(join(dir, "components"), { withFileTypes: true });
+    files = entries
+      .filter((e) => e.isFile() && e.name.endsWith(".ts") && !e.name.endsWith(".d.ts"))
+      .map((e) => e.name)
+      .sort();
+  } catch {
+    files = [];
+  }
+  const imports = files
+    .map((f, i) => `import d${i} from ${JSON.stringify(join(dir, "components", f))};`)
+    .join("\n");
+  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\n`;
+
+  try {
+    const result = await build({
+      stdin: { contents, resolveDir: dir, sourcefile: "<stdin>", loader: "js" },
+      absWorkingDir: dir,
+      platform: "browser",
+      format: "esm",
+      bundle: true,
+      sourcemap: "inline",
+      write: false,
+      logLevel: "silent",
+      plugins: [componentsPlugin(dir)],
+    });
+    const out = result.outputFiles?.[0]?.text;
+    return { code: out ?? null, problems: [] };
+  } catch (e) {
+    const errors = (e as { errors?: Message[] }).errors;
+    if (!errors) throw e;
+    const problems = errors.map((m) => {
+      // A missing default export is reported at the generated entry; name the file instead.
+      const missing = /No matching export in "([^"]+)" for import "default"/.exec(m.text);
+      if (missing?.[1]) {
+        const file = missing[1];
+        return {
+          severity: "error",
+          code: "component-build",
+          message: `${file} has no default export (expected export default defineComponent(...))`,
+          path: [],
+          file: file.split(sep).join("/"),
+        } satisfies Problem;
+      }
+      return toProblem(m, undefined);
+    });
+    return { code: null, problems };
+  }
+}

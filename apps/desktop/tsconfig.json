@@ -8,5 +8,6 @@
     "lib": ["ES2024", "DOM", "WebWorker"]
   },
   "include": ["src", "test"],
+  "exclude": ["test/fixtures"],
   "references": [{ "path": "../../packages/engine" }, { "path": "../../packages/project" }]
 }

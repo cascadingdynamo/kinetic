@@ -78,6 +78,6 @@ module.exports = {
       conditionNames: ["import", "require", "node", "default"],
       extensions: [".ts", ".tsx", ".js", ".mjs", ".cjs", ".json"],
     },
-    exclude: { path: "(^|/)dist/" },
+    exclude: { path: "(^|/)dist/|^apps/desktop/test/fixtures/" },
   },
 };

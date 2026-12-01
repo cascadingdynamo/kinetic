@@ -10,3 +10,10 @@ A component is a props schema plus a `draw(ctx, props, time, h)` function. Built
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
 
 The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary.
+
+## Imports in component files
+- Import the authoring API from `"video-app"` (`defineComponent`, `p`, `ease`); it is provided by the renderer, not installed.
+- Each `components/*.ts` file must `export default` its component. Helpers go in the `lib` subfolder of the components folder (not loaded as components) and are imported with relative paths.
+- Bare npm imports resolve only from the project's own `node_modules`, never from the app's.
+- Blocked: `node:*`, every Node built-in (`fs`, `path`, ...) and `electron`. A blocked or unresolvable import is a `component-build` problem with file, line and column.
+- Asset paths in the project file are relative to the project folder and must stay inside it.
