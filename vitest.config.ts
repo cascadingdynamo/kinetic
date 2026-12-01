@@ -7,7 +7,11 @@ export default defineConfig({
       {
         test: {
           name: "unit",
-          include: ["packages/*/test/**/*.test.ts", "apps/desktop/test/unit/**/*.test.ts"],
+          include: [
+            "packages/*/test/**/*.test.ts",
+            "apps/desktop/test/unit/**/*.test.ts",
+            "scripts/**/test/**/*.test.ts",
+          ],
           passWithNoTests: true,
         },
       },

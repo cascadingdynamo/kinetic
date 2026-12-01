@@ -1,0 +1,35 @@
+{
+  "areas": [
+    {
+      "name": "engine",
+      "code": ["packages/engine/src/**"],
+      "docs": ["CLAUDE.md", "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"]
+    },
+    {
+      "name": "project-format",
+      "code": ["packages/project/src/**"],
+      "docs": ["CLAUDE.md", "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"]
+    },
+    {
+      "name": "desktop",
+      "code": ["apps/desktop/src/**"],
+      "docs": [
+        "CLAUDE.md",
+        "README.md",
+        "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"
+      ]
+    },
+    {
+      "name": "tooling",
+      "code": [
+        "package.json",
+        ".github/**",
+        ".githooks/**",
+        "scripts/**",
+        "cliff.toml",
+        "commitlint.config.js"
+      ],
+      "docs": ["CLAUDE.md", "README.md", "docs/README.md", "docs/VERSIONING.md"]
+    }
+  ]
+}

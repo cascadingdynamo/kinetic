@@ -17,4 +17,11 @@ jobs:
       - run: npm run check:fast
       - name: Lint commit messages
         if: github.event_name == 'pull_request'
-        run: npx --no -- commitlint --from origin/${{ github.base_ref }} --to HEAD
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: npx --no -- commitlint --from "origin/$BASE_REF" --to HEAD
+      - name: Check docs were touched
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: npx --no -- tsx scripts/docs/check-docs-touched.ts --base "origin/$BASE_REF"

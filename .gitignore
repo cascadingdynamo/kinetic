@@ -6,3 +6,6 @@ out/
 *.partial
 examples/**/*.mp4
 coverage/
+*.kate-swp
+*.swp
+*~

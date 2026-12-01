@@ -19,7 +19,7 @@ packages/engine   (pure rendering logic) may use zod only
 ```
 Dependencies point **down only**. Never sideways, never up.
 - `engine` and `project` must not use Node modules (`node:*`) or `electron`; they must run anywhere.
-- Import another package by its name (`@video-app/engine`), never by path into its `src/`.
+- Import another package by its name (`@video-app/engine`), never by path into its source folder.
 - `npm run arch` enforces this. A failure means the design is wrong, not that the rule should be bent.
 
 ## Hard rules
@@ -35,7 +35,7 @@ Adding to one of these must not need edits elsewhere.
 | Likely change | Extension point |
 |---|---|
 | New panel (node graph, templates, AI tools...) | **Panel registry**: register id, title, component; it reads/writes only the store |
-| New visual element or effect | **Component registry** (built-ins + project `components/`) |
+| New visual element or effect | **Component registry** (built-ins + the project's own components folder) |
 | New kind of edit | **Operation registry**: operation = schema + validate + apply + invert |
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
@@ -54,9 +54,21 @@ Adding to one of these must not need edits elsewhere.
 - **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file.
 
 ## When a request doesn't fit an extension point
-Stop and propose where it should plug in (or a new extension point) before writing code. Record the decision in `docs/decisions/` (copy `0001-...md` as a template).
+Stop and propose where it should plug in (or a new extension point) before writing code. Record the decision in `docs/decisions/` (copy `docs/decisions/0001-three-layers-and-data-first-timing.md` as a template).
+
+## Docs
+Docs stay organized and current by machine checks (`npm run docs:check`, part of `check:fast`). Why: `docs/decisions/0003-documentation-hygiene.md`.
+- **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, tooling) with its code globs and the docs that describe it. Every glob must match a file.
+- **Hub rule:** README.md, this file and `docs/README.md` are hubs: short, they link to topic files. When a doc grows, split it into `docs/guide/<topic>.md`, link it from a hub and add it to the doc map. An unlinked or unmapped doc fails the check. Prefer merging or deleting over adding.
+- **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
+- **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
+- **Doc-touch rule:** on a PR, if code in an area changed, one of that area's docs must change too. If none is affected, add the commit trailer `Docs: unaffected — <reason>` (a reason is required). Docs-only and test-only changes need nothing.
+- **Archive rule:** when a plan's release is tagged, move its spec and plan to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` See `docs/archive/README.md`.
+- `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 
 ## Commands
-- `npm run check:fast` typecheck + lint + arch + unit tests (pre-commit)
+- `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work)
-- `npm run typecheck | lint | arch | test` run one step
+- `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
+- `npm run docs:check` doc references, doc map, orphans, generated docs; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run version:next | changelog` preview the next version and the changelog

@@ -41,6 +41,10 @@ jobs:
               printf '%s\n' "$CHANGELOG"
             fi
           } > comment.md
+          {
+            echo
+            npx --no -- tsx scripts/docs/size-report.ts --base origin/main
+          } >> comment.md
       - uses: marocchino/sticky-pull-request-comment@v3
         with:
           path: comment.md

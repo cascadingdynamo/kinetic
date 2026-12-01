@@ -1,0 +1,14 @@
+# video-app
+
+A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder. Working name; early development (foundation milestone).
+
+## Run it
+- `npm ci` installs everything and activates the git hooks.
+- `npm run check:fast` runs typecheck, lint, architecture rules, unit tests, versioning tests and doc checks.
+- `npm run check` adds the integration tests. Run it before finishing any piece of work.
+
+## Where things are
+- `packages/engine`: pure rendering logic. `packages/project`: project files, schema, edits. `apps/desktop`: the Electron app. Dependencies point down only.
+- Rules for contributors and AI sessions: [CLAUDE.md](CLAUDE.md).
+- All other docs are indexed in [docs/README.md](docs/README.md).
+- Versions and releases: [docs/VERSIONING.md](docs/VERSIONING.md).

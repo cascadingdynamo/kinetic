@@ -18,20 +18,24 @@
     "dependency-cruiser": "^18.9.0",
     "esbuild": "^0.28.2",
     "git-cliff": "^2.14.2",
+    "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json",
+    "typecheck": "tsc -b && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json && tsc -p scripts/tsconfig.json",
     "lint": "biome check .",
     "arch": "depcruise packages apps --config .dependency-cruiser.cjs",
     "test": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
-    "check:fast": "npm run typecheck && npm run lint && npm run arch && npm test && npm run test:versioning",
+    "check:fast": "npm run typecheck && npm run lint && npm run arch && npm test && npm run test:versioning && npm run docs:check",
     "check": "npm run check:fast && npm run test:integration",
     "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "test:versioning": "bash scripts/test-versioning.sh",
     "version:next": "bash scripts/next-version.sh",
-    "changelog": "git-cliff --config cliff.toml"
+    "changelog": "git-cliff --config cliff.toml",
+    "docs:gen": "tsx scripts/docs/generate.ts",
+    "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts",
+    "docs:size": "tsx scripts/docs/size-report.ts"
   }
 }
