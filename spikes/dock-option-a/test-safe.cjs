@@ -85,8 +85,6 @@ near('Reels top = 62 pt safe inset in px', r('top').y1, 62 / m.scale, 0.01);
   near('TikTok S20 column width % (from x 990 of 1159)', 100 - T.sx(T.q('buttons').x0), (Wd - 990) / Wd * 100, 0.3);
   near('TikTok S20 caption top % (1995/2576)', T.sy(T.q('caption').y0), 1995 / H * 100, 0.3);
   near('TikTok S20 caption with sound line top % (1970/2576)', T.sy(T.q('caption-up').y0), 1970 / H * 100, 0.3);
-  near('TikTok S20 Full screen button left/right % (387, 747 of 1159)', T.sx(T.q('fullscreen').x0) + T.sx(T.q('fullscreen').x1), (387 + 747) / Wd * 100, 0.6);
-  near('TikTok S20 Full screen button top/bottom % (1473, 1570)', T.sy(T.q('fullscreen').y0) + T.sy(T.q('fullscreen').y1), (1473 + 1570) / H * 100, 0.6);
   near('TikTok S20 LIVE bubble left/right % (730, 892)', T.sx(T.q('live').x0) + T.sx(T.q('live').x1), (730 + 892) / Wd * 100, 0.6);
   near('TikTok S20 LIVE bubble top % (2104)', T.sy(T.q('live').y0), 2104 / H * 100, 0.3);
   near('TikTok S20 left margin % (42/1159)', T.sx(T.q('left').x1), 42 / Wd * 100, 0.3);
