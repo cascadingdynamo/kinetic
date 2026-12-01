@@ -16,4 +16,8 @@ describe("color", () => {
     expect(lerpColor("#000000", "#ffffff", 0.5)).toBe("#808080");
     expect(lerpColor("#ff000000", "#ff0000ff", 0.5)).toBe("#ff000080");
   });
+  it("throws naming the bad value", () => {
+    expect(() => lerpColor("#000000", "nope", 0.5)).toThrow(/"nope"/);
+    expect(() => lerpColor("bad", "#000000", 0.5)).toThrow(/"bad"/);
+  });
 });

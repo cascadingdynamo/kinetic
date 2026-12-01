@@ -23,11 +23,12 @@ export function formatColor(c: Rgba): string {
   return c[3] < 255 ? base + hex2(c[3]) : base;
 }
 
-/** Per-channel linear interpolation, rounding half up. Unparseable inputs yield `a`. */
+/** Per-channel linear interpolation, rounding half up. Throws on an unparseable input. */
 export function lerpColor(a: string, b: string, t: number): string {
   const ca = parseColor(a);
   const cb = parseColor(b);
-  if (!ca || !cb) return a;
+  if (!ca) throw new Error(`lerpColor: invalid color ${JSON.stringify(a)}`);
+  if (!cb) throw new Error(`lerpColor: invalid color ${JSON.stringify(b)}`);
   const ch = (i: 0 | 1 | 2 | 3) => Math.floor(ca[i] + (cb[i] - ca[i]) * t + 0.5);
   return formatColor([ch(0), ch(1), ch(2), ch(3)]);
 }

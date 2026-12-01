@@ -26,4 +26,19 @@ describe("ease", () => {
     expect(ease("easeInBack", 0.2)).toBeLessThan(0);
     expect(ease("easeOutBack", 0.8)).toBeGreaterThan(1);
   });
+  it.each([
+    [0, 1, 1, 0],
+    [1, 0, 0, 1],
+  ] as const)("extreme bezier [%d,%d,%d,%d] is monotonic with fixed endpoints", (a, b, c, d) => {
+    const e = { cubicBezier: [a, b, c, d] as [number, number, number, number] };
+    expect(ease(e, 0)).toBe(0);
+    expect(ease(e, 1)).toBe(1);
+    expect(ease(e, 0.5)).toBeCloseTo(0.5, 4);
+    let prev = 0;
+    for (let i = 1; i <= 100; i++) {
+      const v = ease(e, i / 100);
+      expect(v).toBeGreaterThanOrEqual(prev - 1e-9);
+      prev = v;
+    }
+  });
 });

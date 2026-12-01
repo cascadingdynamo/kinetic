@@ -68,4 +68,9 @@ describe("resolveAnimatable", () => {
     expect(resolveAnimatable(h, 9, "number")).toBe(0);
     expect(resolveAnimatable(h, 10, "number")).toBe(9);
   });
+  it("throws on empty keyframes", () => {
+    expect(() =>
+      resolveAnimatable({ keyframes: [] as { frame: number; value: number }[] }, 0, "number"),
+    ).toThrow();
+  });
 });
