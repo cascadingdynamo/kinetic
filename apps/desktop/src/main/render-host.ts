@@ -6,7 +6,7 @@
  *   a preload that exposes only `hostApi` (onJob, reply, diagnostics);
  * - its own in-memory session serves the page from a custom scheme with a strict CSP
  *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
- *   scheme is not file:, blob:, data: or that custom scheme;
+ *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
  * - the page's watchdog terminates a worker whose draw() freezes (see host/host.ts); clips it
  *   stopped stay disabled here until the component code changes.
  *
@@ -33,12 +33,13 @@ import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, RestartPolicy } from "./liveness.js";
 import type { LoadedProject } from "./project-folder.js";
+import { RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 
 declare const __APP_VERSION__: string | undefined;
 
-export const RENDER_HOST_SCHEME = "kinetic-host";
+export { RENDER_HOST_SCHEME };
+
 const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
-const ALLOWED_SCHEMES = new Set(["file:", "blob:", "data:", `${RENDER_HOST_SCHEME}:`]);
 /** The only files the custom scheme serves (from the folder holding the bundles). */
 const SERVED: Record<string, string> = {
   "/host.html": "text/html; charset=utf-8",
@@ -146,13 +147,7 @@ export class RenderHost {
       });
     });
     this.ses.webRequest.onBeforeRequest((details, cb) => {
-      let scheme = "invalid:";
-      try {
-        scheme = new URL(details.url).protocol;
-      } catch {
-        // unparsable URL: blocked
-      }
-      const allowed = ALLOWED_SCHEMES.has(scheme);
+      const { scheme, allowed } = requestScheme(details.url);
       if (!allowed) this.diag.log("warn", "render host blocked a request", { scheme });
       cb({ cancel: !allowed });
     });

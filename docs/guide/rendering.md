@@ -40,7 +40,7 @@ The clip then stays disabled, across renders and exports, until the component co
 ## Containment of component code
 Component code is written by people and AI alike, so the render host is the runtime boundary:
 - The hidden window is sandboxed, with context isolation and no Node in the page or the worker. Its preload exposes only `hostApi` (receive a job, send a reply, forward a diagnostics event).
-- It has its own in-memory session. Pages and the worker are served from the app's own scheme with a strict Content Security Policy (no network at all: `connect-src 'none'`; scripts only from the app or `blob:`). Any request whose scheme is not `file:`, `blob:`, `data:` or the app's scheme is cancelled.
+- It has its own in-memory session. Pages and the worker are served from the app's own scheme with a strict Content Security Policy (no network at all: `connect-src 'none'`; scripts only from the app or `blob:`). Any request whose scheme is not `blob:`, `data:` or the app's scheme is cancelled, `file:` included (nothing in the page loads from disk).
 - Inside `draw()`, impure calls (`fetch`, `Date.now`, ...) are also refused by the engine's sandbox ([components guide](components.md)).
 - A `fetch` or remote `import()` at module top level fails; a failed component module is a `component-build` problem and its clips get `unknown-component` clip errors.
 
