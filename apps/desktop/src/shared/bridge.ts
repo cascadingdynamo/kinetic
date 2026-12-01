@@ -36,7 +36,7 @@ export interface LastSession {
 }
 
 export interface KineticBridge {
-  app: { version: string };
+  app: { version: string; testHooks: boolean };
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;

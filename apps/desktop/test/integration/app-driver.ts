@@ -52,6 +52,7 @@ startWindowApp({
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
   size,
+  testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder ? { folder } : {}),
 }).then((app) => {

@@ -10,23 +10,20 @@ import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { useStore } from "./store.js";
+import { exposeForTests } from "./test-hooks.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
 
 // A handle for the integration tests (and devtools): the preview worker, the loaded project and
 // the store.
-Object.assign(window, {
-  __kineticPreview: {
-    PreviewWorker,
-    load: () => useStore.getState().project?.load,
-    store: useStore,
-    goTo: () => setOverlay("goto"),
-  },
+exposeForTests("__kineticPreview", {
+  PreviewWorker,
+  load: () => useStore.getState().project?.load,
+  store: useStore,
+  goTo: () => setOverlay("goto"),
 });
-
-// Temporary test handle (extended in a later task, then gated behind test hooks).
-Object.assign(window, { __kineticTest: { registerPanel, api: createKineticApi("test") } });
+exposeForTests("__kineticTest", { registerPanel, api: createKineticApi("test") });
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);

@@ -73,6 +73,8 @@ export async function launchApp(o: {
    * shown normal window, whose canvases draw like the render host's (for comparing with export).
    */
   mode?: "offscreen" | "hidden";
+  /** Exposes the window.__kinetic* handles (default true); false is a normal launch. */
+  testHooks?: boolean;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
@@ -83,6 +85,7 @@ export async function launchApp(o: {
       ...(o.diagnosticsDir ? { KINETIC_DIAGNOSTICS_DIR: o.diagnosticsDir } : {}),
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
+      ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
     },
   });

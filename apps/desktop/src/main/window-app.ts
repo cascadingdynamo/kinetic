@@ -27,6 +27,8 @@ export interface WindowAppOptions {
   /** Never show the window (tests); unlike `offscreen` it keeps the normal GPU drawing path. */
   hidden?: boolean;
   size?: { width: number; height: number };
+  /** Exposes the window.__kinetic* test handles to the page. */
+  testHooks?: boolean;
   /** Called with the folder of a later launch (the first instance keeps running). */
   onFolder?: (folder: string) => void;
 }
@@ -119,6 +121,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const window = createUiWindow({
     ...(o.offscreen ? { offscreen: true } : {}),
     ...(o.hidden ? { hidden: true } : {}),
+    ...(o.testHooks ? { testHooks: true } : {}),
     ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
     zoom: settings.get().uiScale,
     diagnostics,

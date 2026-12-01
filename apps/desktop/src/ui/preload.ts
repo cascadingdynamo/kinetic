@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KineticBridge, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
 const version =
@@ -10,7 +11,7 @@ const version =
     ?.slice("--kinetic-version=".length) ?? "0.0.0-dev";
 
 const bridge: KineticBridge = {
-  app: { version },
+  app: { version, testHooks: testHooksFromArgv(process.argv) },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),
