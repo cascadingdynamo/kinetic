@@ -2,7 +2,8 @@ import "./check-count.css";
 import { useSyncExternalStore } from "react";
 import type { KineticApi } from "../../extension-api/index.js";
 import { AlertIcon, CheckIcon, CloseIcon } from "../../look/icons.js";
-import { StatusItem } from "../../look/kit/StatusItem.js";
+import { Badge, BadgeSlot } from "../../look/kit/Badge.js";
+import { Tooltip } from "../../look/kit/Tooltip.js";
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -14,24 +15,42 @@ function describe(errors: number, warnings: number): string {
   return `${count(errors, "error")}, ${count(warnings, "warning")}`;
 }
 
-/** Errors plus warnings across every check source. Hidden with no project and no checks. */
+/**
+ * The check count as badges: errors, then warnings, each in its own fixed slot; a quiet tick when
+ * all pass. The words are the tooltip, the button's label and a polite announcement. With no
+ * project and no checks the slot stays, empty, so nothing beside it moves.
+ */
 export function CheckCount({ api }: { api: KineticApi }) {
   const { errors, warnings } = useSyncExternalStore(api.checks.subscribe, api.checks.counts);
   const project = useSyncExternalStore(api.project.subscribe, api.project.get);
   const total = errors + warnings;
-  if (project === null && total === 0) return null;
-  const tone = total === 0 ? "ok" : errors > 0 ? "bad" : "warn";
-  const icon = total === 0 ? <CheckIcon /> : errors > 0 ? <CloseIcon /> : <AlertIcon />;
+  const shown = project !== null || total > 0;
+  const words = shown ? describe(errors, warnings) : "";
   return (
-    <span className="k-check-count" data-status="checks" data-count={total}>
-      <StatusItem
-        tone={tone}
-        icon={icon}
-        tooltip="Open Live Checks"
-        onClick={() => void api.runCommand("window.show.checks")}
-      >
-        {describe(errors, warnings)}
-      </StatusItem>
+    <span className="k-check-count" data-status="checks" data-count={shown ? total : undefined}>
+      {shown && (
+        <Tooltip title={words}>
+          <button
+            type="button"
+            className="k-status-item k-check-count-button"
+            aria-label={words}
+            onClick={() => void api.runCommand("window.show.checks")}
+          >
+            <BadgeSlot>
+              {errors > 0 && <Badge name="error" tone="bad" icon={<CloseIcon />} count={errors} />}
+            </BadgeSlot>
+            <BadgeSlot>
+              {warnings > 0 && (
+                <Badge name="warning" tone="warn" icon={<AlertIcon />} count={warnings} />
+              )}
+              {total === 0 && <Badge name="pass" tone="dim" icon={<CheckIcon />} />}
+            </BadgeSlot>
+          </button>
+        </Tooltip>
+      )}
+      <span className="k-visually-hidden" role="status">
+        {words}
+      </span>
     </span>
   );
 }

@@ -65,6 +65,8 @@ describe("commands", () => {
   const OUTPUT_TEXT =
     "[...document.querySelectorAll('[data-output-line]')].map(l => l.textContent).join('|')";
   const STATUS = "document.querySelector('[data-status=output]')";
+  /** The badge's words (its accessible label and tooltip); the face shows only an icon and "1". */
+  const STATUS_WORDS = `(${STATUS}?.querySelector('button')?.getAttribute('aria-label') ?? '')`;
   async function openOk(): Promise<AppHarness> {
     const a = await launchApp({ size: [1280, 800], folder: OK_PROJECT });
     app = a;
@@ -89,17 +91,24 @@ describe("commands", () => {
     const a = await openOk();
     await registerFail(a);
     await runFromPalette(a, "fail on");
-    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    await until(
+      a,
+      `${STATUS_WORDS} === '1 new error' && ${STATUS}.querySelector('[data-badge]')?.textContent === '1'`,
+    );
     expect(await a.ui("document.querySelector('.k-toasts')?.textContent ?? ''")).not.toContain(
       "Fail on purpose",
     );
-    await a.ui(`${STATUS}.querySelector('button').click()`);
+    await a.ui(
+      `${STATUS}.querySelector('button').focus(); ${STATUS}.querySelector('button').click(); 0`,
+    );
     await until(a, "!!document.querySelector('[data-panel-body=output]')");
     await until(a, `${OUTPUT_TEXT}.includes("on purpose")`);
+    // The clicked badge is gone; the keyboard is in Output's log, not lost on the page.
+    await until(a, "document.activeElement?.classList.contains('k-output-scroll')");
     expect(await a.ui(OUTPUT_TEXT)).toContain(
       "\u201cFail on purpose\u201d didn't work: on purpose",
     );
-    await until(a, `${STATUS}.textContent === ''`);
+    await until(a, `${STATUS}.dataset.count === '0' && !${STATUS}.querySelector('button')`);
   });
 
   it("an unexpected error in a command shows the internal-error toast and nothing in Output", async () => {
@@ -112,7 +121,7 @@ describe("commands", () => {
       a,
       "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Kinetic hit an internal error')",
     );
-    expect(await a.ui(`${STATUS}.textContent`)).toBe("");
+    expect(await a.ui(`${STATUS}.dataset.count`)).toBe("0");
   });
 
   it("new Output lines do not scroll the view while the user is reading older lines", async () => {
@@ -147,10 +156,13 @@ describe("commands", () => {
       "[[...document.querySelectorAll('.k-statusbar-right .k-status-item')].pop(), document.querySelector('[data-status=output]'), document.querySelector('[data-status=checks]')].filter(Boolean).map(e => Math.round(e.getBoundingClientRect().left * 10) / 10)";
     const before = await a.ui(LABEL);
     await runFromPalette(a, "fail on");
-    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    await until(
+      a,
+      `${STATUS_WORDS} === '1 new error' && ${STATUS}.querySelector('[data-badge]')?.textContent === '1'`,
+    );
     expect(await a.ui(LABEL)).toEqual(before);
     await a.ui(`${STATUS}.querySelector('button').click()`);
-    await until(a, `${STATUS}.textContent === ''`);
+    await until(a, `${STATUS}.dataset.count === '0' && !${STATUS}.querySelector('button')`);
     expect(await a.ui(LABEL)).toEqual(before);
   });
 
@@ -163,9 +175,12 @@ describe("commands", () => {
     await run("window.show.timeline"); // Output is now a hidden tab
     await until(a, "!document.querySelector('[data-panel-body=output]')?.getClientRects().length");
     await runFromPalette(a, "fail on");
-    await until(a, `${STATUS}?.textContent === '1 new error'`);
+    await until(
+      a,
+      `${STATUS_WORDS} === '1 new error' && ${STATUS}.querySelector('[data-badge]')?.textContent === '1'`,
+    );
     await run("window.show.output");
-    await until(a, `${STATUS}.textContent === ''`);
+    await until(a, `${STATUS}.dataset.count === '0' && !${STATUS}.querySelector('button')`);
   });
 
   it("a hidden Output tab keeps the reader's place when it comes back and a line arrives", async () => {

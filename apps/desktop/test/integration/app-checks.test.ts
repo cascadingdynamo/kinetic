@@ -108,7 +108,10 @@ describe("checks", () => {
     const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
     const button = "document.querySelector('[data-status=checks] button')";
-    expect(await a.ui(`${button}.textContent`)).toBe("All checks pass");
+    expect(await a.ui(`${button}.getAttribute('aria-label')`)).toBe("All checks pass");
+    // The face is a badge: an icon, no words.
+    expect(await a.ui(`${button}.querySelector('[data-badge=pass]') !== null`)).toBe(true);
+    expect(await a.ui(`${button}.innerText.trim()`)).toBe("");
     await a.ui(`${button}.click()`);
     await vi.waitFor(async () =>
       expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
@@ -125,8 +128,17 @@ describe("checks", () => {
       "(window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [{ severity: 'error', message: 'a' }, { severity: 'error', message: 'b' }, { severity: 'warning', message: 'c' }], subscribe: () => () => {} }), 0)",
     );
     await vi.waitFor(async () =>
-      expect(await a.ui(`${button}.textContent`)).toBe("2 errors, 1 warning"),
+      expect(await a.ui(`${button}.getAttribute('aria-label')`)).toBe("2 errors, 1 warning"),
     );
+    expect(
+      await a.ui(
+        `[...${button}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`,
+      ),
+    ).toEqual(["error2", "warning1"]);
+    // Changes are announced politely, in words.
+    expect(
+      await a.ui("document.querySelector('[data-status=checks] [role=status]')?.textContent"),
+    ).toBe("2 errors, 1 warning");
   });
 
   it("the status bar count opens the Live Checks panel", async () => {
@@ -134,9 +146,11 @@ describe("checks", () => {
     await vi.waitFor(async () =>
       expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1"),
     );
-    expect(await a.ui("document.querySelector('[data-status=checks] button').textContent")).toBe(
-      "1 error",
-    );
+    expect(
+      await a.ui(
+        "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
+      ),
+    ).toBe("1 error");
     await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () =>
       expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
@@ -224,9 +238,11 @@ describe("checks", () => {
     expect(await codes()).toContain("missing-asset-file");
     await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () => expect(await rows()).toBe(3));
-    expect(await a.ui("document.querySelector('[data-status=checks]').textContent")).toBe(
-      "3 errors",
-    );
+    expect(
+      await a.ui(
+        "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
+      ),
+    ).toBe("3 errors");
     await shoot("task-13-problems-build.png");
 
     // A project.json that breaks the schema.
@@ -299,7 +315,8 @@ describe("checks", () => {
     })()`;
     const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
 
-    // No project and no checks: the count is hidden.
+    const SLOT = `(() => { const r = document.querySelector('[data-status=checks]')?.getBoundingClientRect(); return r ? [r.left, r.width] : null; })()`;
+    // No project and no checks: the count's slot is there, empty.
     const bare = await launchApp({ size: [1280, 800] });
     app = bare;
     await vi.waitFor(
@@ -308,7 +325,10 @@ describe("checks", () => {
       { timeout: 15000 },
     );
     expect(await bare.ui(COUNT)).toBeUndefined();
+    expect(await bare.ui("document.querySelector('[data-status=checks] button')")).toBeNull();
     const hidden = await bare.ui(VERSION);
+    const emptySlot = await bare.ui(SLOT);
+    expect(emptySlot).not.toBeNull();
     await bare.quit();
     app = undefined;
 
@@ -321,5 +341,33 @@ describe("checks", () => {
     );
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("1"));
     expect(await a.ui(VERSION)).toEqual(hidden);
+    expect(await a.ui(SLOT)).toEqual(emptySlot);
+    // 0, 1, 12 and 99+ of each: nothing beside the badges moves, and each badge keeps its place.
+    const OUTPUT = `document.querySelector('[data-status=output]').getBoundingClientRect().left`;
+    const BADGES = `[...document.querySelectorAll('[data-status=checks] [data-badge-slot]')].map(s => s.getBoundingClientRect().left)`;
+    const outputAt = await a.ui(OUTPUT);
+    let badgesAt: unknown;
+    for (const [e, w] of [
+      [1, 0],
+      [12, 1],
+      [150, 150],
+      [0, 12],
+      [0, 0],
+    ] as const) {
+      await a.ui(
+        `(() => { window.__off?.(); window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [...Array.from({ length: ${e} }, () => ({ severity: 'error', message: 'e' })), ...Array.from({ length: ${w} }, () => ({ severity: 'warning', message: 'w' }))], subscribe: () => () => {} }); return 0; })()`,
+      );
+      await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe(String(e + w)));
+      expect(await a.ui(VERSION)).toEqual(hidden);
+      expect(await a.ui(SLOT)).toEqual(emptySlot);
+      expect(await a.ui(OUTPUT)).toBe(outputAt);
+      badgesAt ??= await a.ui(BADGES);
+      expect(await a.ui(BADGES)).toEqual(badgesAt);
+    }
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('[data-status=checks] [data-badge]')].map(b => b.textContent)",
+      ),
+    ).toEqual([""]);
   });
 });

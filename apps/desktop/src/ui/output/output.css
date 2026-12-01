@@ -140,10 +140,13 @@
 }
 
 /* The status bar's slot: always as wide as its longest text, so nothing beside it moves. */
+/* The status bar's Output badge: one badge slot plus the button's padding, filled or not. */
 .k-output-status {
   display: inline-flex;
-  align-items: center;
+  align-items: stretch;
+  flex: none;
   justify-content: flex-end;
-  min-width: 16ch;
+  width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch + var(--k-space-2) * 2);
   height: 100%;
+  font-size: var(--k-text-xs);
 }
