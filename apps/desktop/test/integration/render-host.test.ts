@@ -19,16 +19,7 @@ import { type Driver, startDriver } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const okFixture = join(here, "..", "fixtures", "ok");
-const interFont = join(
-  here,
-  "..",
-  "..",
-  "..",
-  "..",
-  "spikes",
-  "export-webcodecs",
-  "Inter-Bold.ttf",
-);
+const interFont = join(here, "..", "fixtures", "fonts", "Inter-Bold.ttf");
 
 interface ClipErr {
   clipId: string;
@@ -173,10 +164,67 @@ describe("RenderHost.renderFrame", () => {
     expect(pixel(png, 100, 100)).toBe("#ff2d55");
     expect(pixel(png, 100, 20)).toBe("#00ff00");
     // the watchdog kill is a warning in the session log, not a crash report
-    const logs = readdirSync(join(d.diagDir, "logs"))
-      .map((f) => readFileSync(join(d.diagDir, "logs", f), "utf8"))
-      .join("");
-    expect(logs).toMatch(/"level":"warn"[^\n]*watchdog/);
+    expect(await waitForLog(d.diagDir, /watchdog/)).toMatch(/"level":"warn"[^\n]*watchdog/);
+  });
+
+  it("keeps a frozen clip disabled until its code changes", async () => {
+    const dir = makeProject({
+      components: { Freeze: component("Freeze", "draw() { while (true) {} }") },
+      clips: [[clip("stuck", "Freeze", { transform: { scale: 0.25 } })]],
+    });
+    const first = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
+    expect(first.ms).toBeGreaterThanOrEqual(3000);
+    expect(first.clipErrors.map((e) => e.message)).toEqual([
+      "draw() took longer than 3000 ms and was stopped",
+    ]);
+
+    const second = await d.call<RenderResult>({ cmd: "render", dir, frame: 1 });
+    expect(second.ms).toBeLessThan(2000);
+    expect(second.clipErrors).toEqual([
+      {
+        clipId: "stuck",
+        component: "Freeze",
+        frame: 1,
+        kind: "draw-threw",
+        message:
+          "draw() was disabled after taking longer than 3000 ms; it runs again when its code changes",
+      },
+    ]);
+    expect(pixel(decode(second.png), 100, 100)).toBe("#ff2d55");
+
+    // a code change gives the clip another chance (here: it draws green now)
+    writeFileSync(
+      join(dir, "components", "Freeze.ts"),
+      component(
+        "Freeze",
+        `draw(ctx, _p, t) { ctx.fillStyle = "#00ff00"; ctx.fillRect(0, 0, t.width, t.height); }`,
+      ),
+    );
+    const third = await d.call<RenderResult>({ cmd: "render", dir, frame: 2 });
+    expect(third.clipErrors).toEqual([]);
+    expect(pixel(decode(third.png), 100, 100)).toBe("#00ff00");
+  });
+
+  it("fails a job whose non-draw phase stalls (stallTimeoutMs)", async () => {
+    const dir = makeProject({
+      components: {
+        Stall: component(
+          "Stall",
+          "draw() {}",
+          "OffscreenCanvas.prototype.convertToBlob = () => new Promise(() => {});",
+        ),
+      },
+      clips: [[clip("st", "Stall")]],
+    });
+    const r = await d.call<{ ok: boolean; ms: number; error?: { message: string } }>({
+      cmd: "render-with-own-host",
+      dir,
+      frame: 0,
+      stallTimeoutMs: 1500,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error?.message).toBe("rendering made no progress for 1500 ms while encoding the PNG");
+    expect(r.ms).toBeLessThan(5000);
   });
 
   it("refuses to render a project whose project file fails validation", async () => {
@@ -287,6 +335,20 @@ interface Report {
   kind: string;
   proc: string;
   message: string;
+  details?: Record<string, unknown>;
+}
+function sessionLog(diagDir: string): string {
+  return readdirSync(join(diagDir, "logs"))
+    .map((f) => readFileSync(join(diagDir, "logs", f), "utf8"))
+    .join("");
+}
+async function waitForLog(diagDir: string, re: RegExp): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    const text = sessionLog(diagDir);
+    if (re.test(text)) return text;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  return sessionLog(diagDir);
 }
 async function waitForReports(diagDir: string, pred: (r: Report) => boolean): Promise<Report[]> {
   const crashes = join(diagDir, "crashes");
@@ -314,6 +376,23 @@ describe("RenderHost.exportMp4", () => {
     expect(Math.abs((await input.computeDuration()) - 1)).toBeLessThanOrEqual(0.05);
     expect(track?.codec).toBe("avc");
     expect([track?.displayWidth, track?.displayHeight]).toEqual([1080, 1920]);
+  });
+
+  it("writes one crash report for a rejection repeated on every frame", async () => {
+    const dir = makeProject({
+      components: {
+        Leaky: component("Leaky", `draw() { Promise.reject(new Error("per-frame rejection")); }`),
+      },
+      clips: [[clip("lk", "Leaky")]],
+    });
+    const out = join(mkdtempSync(join(tmpRoot, "out-")), "out.mp4");
+    const r = await d.call<ExportResult>({ cmd: "export", dir, out });
+    expect(r.error).toBeUndefined();
+    const log = await waitForLog(d.diagDir, /crash event repeated/);
+    expect(log).toMatch(/"msg":"render host crash event repeated"[^\n]*"occurrences":30/);
+    const reports = await waitForReports(d.diagDir, (x) => x.message.includes("per-frame"));
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ kind: "rejection", proc: "worker" });
   });
 
   it("rejects with AbortError when aborted at frame 10 and leaves no files", async () => {
@@ -353,9 +432,28 @@ describe("render host crashes", () => {
     expect(r.ok).toBe(false);
     expect(r.error?.message).toMatch(/render host (process )?(crashed|gone)/i);
     const reports = await waitForReports(d.diagDir, (x) => x.kind === "renderer-gone");
-    expect(reports).toHaveLength(1);
+    expect(reports.map((x) => x.details?.reason)).toEqual(["killed"]);
     // Electron capture seam: crashReporter dumps go inside the diagnostics folder
     expect(existsSync(join(d.diagDir, "crashes", "native"))).toBe(true);
+
+    const again = await d.call<RenderResult>({ cmd: "render", dir: okFixture, frame: 0 });
+    expect(pixel(decode(again.png), 0, 0)).toBe("#101018");
+  });
+
+  it("detects a frozen host page by its missing heartbeat, fails the job and recovers", async () => {
+    const r = await d.call<{ ok: boolean; ms: number; error?: { message: string } }>({
+      cmd: "hang-host-then-render",
+      dir: okFixture,
+      frame: 0,
+    });
+    expect(r.ok).toBe(false);
+    expect(r.error?.message).toMatch(/render host stopped responding/);
+    expect(r.ms).toBeLessThan(7500);
+    const reports = await waitForReports(
+      d.diagDir,
+      (x) => x.kind === "renderer-gone" && x.details?.reason === "unresponsive",
+    );
+    expect(reports).toHaveLength(1);
 
     const again = await d.call<RenderResult>({ cmd: "render", dir: okFixture, frame: 0 });
     expect(pixel(decode(again.png), 0, 0)).toBe("#101018");

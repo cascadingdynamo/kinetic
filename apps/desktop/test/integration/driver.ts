@@ -11,6 +11,8 @@ type Cmd =
   | { id: number; cmd: "render"; dir: string; frame: number }
   | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number; delayMs: number }
+  | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
+  | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -71,6 +73,31 @@ app.whenReady().then(async () => {
           process.kill(w.webContents.getOSProcessId(), "SIGKILL");
         }
         return await settled;
+      }
+      case "hang-host-then-render": {
+        // Freeze the host page's own main thread: its heartbeat stops, the worker is irrelevant.
+        for (const w of BrowserWindow.getAllWindows()) {
+          w.webContents.executeJavaScript("for (;;) {}").catch(() => {});
+        }
+        const started = Date.now();
+        try {
+          await host.renderFrame(await loadProjectFolder(c.dir), c.frame);
+          return { ok: true, ms: Date.now() - started };
+        } catch (e) {
+          return { ok: false, ms: Date.now() - started, error: errInfo(e) };
+        }
+      }
+      case "render-with-own-host": {
+        const own = await RenderHost.start({ diagnostics, stallTimeoutMs: c.stallTimeoutMs });
+        const started = Date.now();
+        try {
+          await own.renderFrame(await loadProjectFolder(c.dir), c.frame);
+          return { ok: true, ms: Date.now() - started };
+        } catch (e) {
+          return { ok: false, ms: Date.now() - started, error: errInfo(e) };
+        } finally {
+          await own.close();
+        }
       }
       case "quit":
         await host.close();

@@ -18,7 +18,14 @@ import {
 } from "@video-app/engine";
 import { type Problem, type Project, validateProject } from "@video-app/project";
 import { WebCodecsMp4Encoder } from "./encoder.js";
-import type { DiagMessage, FromWorker, LoadAsset, ToWorker } from "./protocol.js";
+import { fontFamily } from "./font-family.js";
+import {
+  type DiagMessage,
+  disabledMessage,
+  type FromWorker,
+  type LoadAsset,
+  type ToWorker,
+} from "./protocol.js";
 
 interface WorkerScope {
   postMessage(m: FromWorker, transfer?: Transferable[]): void;
@@ -64,15 +71,6 @@ Object.defineProperty(globalThis, "__VIDEO_APP__", {
   writable: false,
   configurable: false,
 });
-
-/** Deterministic CSS family for a font asset; what `h.font(id)` returns. */
-function fontFamily(assetId: string): string {
-  if (/^[A-Za-z0-9_-]+$/.test(assetId)) return `va-font-${assetId}`;
-  const hex = Array.from(new TextEncoder().encode(assetId), (b) =>
-    b.toString(16).padStart(2, "0"),
-  ).join("");
-  return `va-font-x${hex}`;
-}
 
 interface Loaded {
   project: Project;
@@ -197,19 +195,37 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   post({ type: "loaded", problems });
 }
 
-/** Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze. */
-function drawFrame(l: Loaded, frame: number, skip: ReadonlySet<string>): ClipError[] {
+interface Skip {
+  ids: ReadonlySet<string>;
+  frameTimeoutMs: number;
+}
+
+/**
+ * Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze, and
+ * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error.
+ */
+function drawFrame(l: Loaded, frame: number, s: Skip): ClipError[] {
+  const skip = s.ids;
   const list = resolveFrame(l.project, l.components, frame);
   l.ctx.reset();
   const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, skip).errors;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
   for (const item of list.items) {
-    if (!skip.has(item.clipId)) {
+    if (skip.has(item.clipId)) {
+      errors.push({
+        clipId: item.clipId,
+        component: item.component,
+        frame,
+        kind: "draw-threw",
+        message: disabledMessage(s.frameTimeoutMs),
+      });
+    } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
     }
     const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, skip);
     errors.push(...r.errors);
   }
+  post({ type: "drew", frame });
   return errors;
 }
 
@@ -220,25 +236,24 @@ function requireLoaded(): Loaded {
   return loaded;
 }
 
-async function render(frame: number, skip: string[]): Promise<void> {
+async function render(frame: number, skip: Skip): Promise<void> {
   const l = requireLoaded();
-  const clipErrors = drawFrame(l, frame, new Set(skip));
+  const clipErrors = drawFrame(l, frame, skip);
   const blob = await l.canvas.convertToBlob({ type: "image/png" });
   const png = new Uint8Array(await blob.arrayBuffer());
   post({ type: "frame", png, clipErrors }, [png.buffer]);
 }
 
-async function exportMp4(skip: string[]): Promise<void> {
+async function exportMp4(skip: Skip): Promise<void> {
   const l = requireLoaded();
   const { width, height, fps, durationFrames } = l.project.settings;
-  const skipSet = new Set(skip);
   const encoder = new WebCodecsMp4Encoder();
   const seen = new Set<string>();
   const clipErrors: ClipError[] = [];
   try {
     await encoder.start({ width, height, fps });
     for (let f = 0; f < durationFrames; f++) {
-      for (const e of drawFrame(l, f, skipSet)) {
+      for (const e of drawFrame(l, f, skip)) {
         // one entry per clip and problem, at the first frame it happened
         const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
         if (!seen.has(key)) {
@@ -263,8 +278,10 @@ scope.addEventListener("message", (e) => {
   queue = queue.then(async () => {
     try {
       if (m.type === "load") await load(m);
-      else if (m.type === "render") await render(m.frame, m.skip);
-      else if (m.type === "export") await exportMp4(m.skip);
+      else if (m.type === "render")
+        await render(m.frame, { ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
+      else if (m.type === "export")
+        await exportMp4({ ids: new Set(m.skip), frameTimeoutMs: m.frameTimeoutMs });
     } catch (err) {
       post({
         type: "fatal",

@@ -1,13 +1,16 @@
 /**
  * Render host page (hidden window). Owns one render worker per job, relays messages to main and
  * runs the watchdog: a clip whose draw() does not finish in time gets its worker terminated, a
- * fresh worker reloads the project, and the clip is skipped (drawn as a placeholder) from then on.
+ * fresh worker reloads the project, and the clip is skipped (drawn as a placeholder) from then on
+ * (main remembers it across jobs until the component code changes). Any other phase that makes no
+ * progress for `stallTimeoutMs` fails the job. A heartbeat tells main this page itself is alive.
  */
 import type { ClipError } from "@video-app/engine";
 import type { Problem } from "@video-app/project";
 import {
   type DiagMessage,
   type FromWorker,
+  HEARTBEAT_INTERVAL_MS,
   type HostJob,
   type HostReply,
   watchdogMessage,
@@ -15,9 +18,6 @@ import {
 import type { HostApi } from "./host-api.js";
 
 const api = (window as unknown as { hostApi: HostApi }).hostApi;
-
-/** Loading (component module evaluation, fonts, images) gets a generous fixed budget. */
-const LOAD_TIMEOUT_MS = 30000;
 
 const describe = (e: unknown) =>
   e instanceof Error
@@ -53,7 +53,9 @@ type Job = Exclude<HostJob, { type: "cancel" }>;
 class Run {
   private worker: Worker | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
-  private readonly skip = new Set<string>();
+  private readonly skip: Set<string>;
+  /** Clips the watchdog stopped during this job (they already have a "stopped" clip error). */
+  private readonly newSkips = new Set<string>();
   private readonly watchdogErrors: ClipError[] = [];
   private problems: Problem[] | undefined;
   private reported = 0;
@@ -62,7 +64,9 @@ class Run {
   constructor(
     private readonly job: Job,
     private readonly onEnd: () => void,
-  ) {}
+  ) {
+    this.skip = new Set(job.skip);
+  }
 
   start(): void {
     const worker = new Worker("render-worker.js", { type: "module" });
@@ -75,9 +79,7 @@ class Run {
       e.preventDefault();
       this.fatal(`render worker failed to start: ${e.message || "unknown error"}`);
     };
-    this.arm(LOAD_TIMEOUT_MS, () =>
-      this.fatal(`component code did not finish loading within ${LOAD_TIMEOUT_MS} ms`),
-    );
+    this.stallGuard("loading the project");
     worker.postMessage({ type: "load", ...this.job.load });
   }
 
@@ -92,6 +94,12 @@ class Run {
   private arm(ms: number, fn: () => void): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(fn, ms);
+  }
+
+  /** Fails the job if the current phase makes no progress within stallTimeoutMs. */
+  private stallGuard(phase: string): void {
+    const ms = this.job.stallTimeoutMs;
+    this.arm(ms, () => this.fatal(`rendering made no progress for ${ms} ms while ${phase}`));
   }
 
   private disarm(): void {
@@ -116,25 +124,33 @@ class Run {
     const { jobId } = this.job;
     switch (m.type) {
       case "diag":
-        api.diagnostics(m.msg);
+        api.diagnostics({ ...m.msg, jobId });
         return;
       case "loaded":
-        this.disarm();
+        this.stallGuard(this.job.type === "render" ? "starting the frame" : "starting the encoder");
         if (this.problems === undefined) {
           this.problems = m.problems;
           this.reply({ type: "loaded", jobId, problems: m.problems });
         }
         this.worker?.postMessage(
           this.job.type === "render"
-            ? { type: "render", frame: this.job.frame, skip: [...this.skip] }
-            : { type: "export", skip: [...this.skip] },
+            ? {
+                type: "render",
+                frame: this.job.frame,
+                skip: [...this.skip],
+                frameTimeoutMs: this.job.frameTimeoutMs,
+              }
+            : { type: "export", skip: [...this.skip], frameTimeoutMs: this.job.frameTimeoutMs },
         );
         return;
       case "drawing":
         this.arm(this.job.frameTimeoutMs, () => this.restart(m.clipId, m.component, m.frame));
         return;
+      case "drew":
+        this.stallGuard(this.job.type === "render" ? "encoding the PNG" : "encoding a frame");
+        return;
       case "progress":
-        this.disarm();
+        this.stallGuard("rendering the next frame or finishing the file");
         // after a watchdog restart the export starts over; report only new progress
         if (m.done > this.reported) {
           this.reported = m.done;
@@ -146,7 +162,7 @@ class Run {
           type: "frame",
           jobId,
           png: m.png,
-          clipErrors: [...this.watchdogErrors, ...m.clipErrors],
+          clipErrors: this.clipErrors(m.clipErrors),
         });
         this.end();
         return;
@@ -155,7 +171,7 @@ class Run {
           type: "done",
           jobId,
           mp4: m.mp4,
-          clipErrors: [...this.watchdogErrors, ...m.clipErrors],
+          clipErrors: this.clipErrors(m.clipErrors),
         });
         this.end();
         return;
@@ -165,12 +181,18 @@ class Run {
     }
   }
 
+  private clipErrors(fromWorker: ClipError[]): ClipError[] {
+    return [...this.watchdogErrors, ...fromWorker.filter((e) => !this.newSkips.has(e.clipId))];
+  }
+
   private restart(clipId: string, component: string, frame: number): void {
     const ms = this.job.frameTimeoutMs;
     this.worker?.terminate();
     this.worker = undefined;
     log("warn", "watchdog stopped a frozen draw()", { clipId, frame, timeoutMs: ms });
     this.skip.add(clipId);
+    this.newSkips.add(clipId);
+    this.reply({ type: "skipped", jobId: this.job.jobId, clipId });
     this.watchdogErrors.push({
       clipId,
       component,
@@ -194,3 +216,4 @@ api.onJob((job) => {
   run.start();
 });
 api.reply({ type: "ready" });
+setInterval(() => api.reply({ type: "heartbeat" }), HEARTBEAT_INTERVAL_MS);

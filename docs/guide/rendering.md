@@ -13,7 +13,8 @@ Build the bundles with `npm run build -w @video-app/desktop` (writes `apps/deskt
 ## What a render returns
 - `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
 - `exportMp4(project, out, onProgress, signal)` writes `out` and returns problems and clip errors (one entry per clip and error, at the first frame it happened).
-- Problems never stop a render. Only a missing or unparsable project file, or component files that do not build, do: then the call fails with `RenderBlockedError`, which carries the problems.
+- Problems never stop a render, with three exceptions, where the call fails with `RenderBlockedError` (it carries the problems): the project file is missing or unparsable, it fails schema validation (wrong shape, bad settings), or the component files do not build.
+- A component module that builds but fails when it is loaded (for example a top-level `import()` that is refused) does not block: it is a `component-build` problem and its clips draw placeholders with `unknown-component` clip errors.
 
 ## Export rules
 - The file is written as `<out>.partial` and renamed when complete. On an error or abort the partial file is deleted.
@@ -21,11 +22,17 @@ Build the bundles with `npm run build -w @video-app/desktop` (writes `apps/deskt
 - Aborting (the `AbortSignal`) rejects with an `AbortError`.
 
 ## Fonts and images
-- Each font asset is registered under the family `va-font-<asset id>` and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
+- Each font asset is registered under the family `va-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
 - A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
 
 ## The watchdog
-Before each clip the worker tells the host page which clip it is drawing. If that clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `draw-threw` clip error: `draw() took longer than 3000 ms and was stopped`. The session log records a warning (not a crash report).
+Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `draw-threw` clip error: `draw() took longer than 3000 ms and was stopped`. The session log records a warning (not a crash report).
+
+The clip then stays disabled, across renders and exports, until the component code changes (the main process remembers it per project folder with a hash of the built components). Each frame with a disabled clip reports `draw() was disabled after taking longer than 3000 ms; it runs again when its code changes`, without waiting.
+
+## Stalls and a frozen host page
+- Every other phase (loading the project, encoding a PNG or video frame, finishing the file) fails the job if it makes no progress for 30 seconds: `rendering made no progress for 30000 ms while <phase>`.
+- The host page sends a heartbeat every second from its own main thread. If main hears nothing for 5 seconds, it fails the pending jobs (`render host stopped responding ...`), kills the page's process, writes one `renderer-gone` crash report with `details.reason: "unresponsive"`, and opens a fresh window. It does not wait for Electron to notice the process is gone.
 
 ## Containment of component code
 Component code is written by people and AI alike, so the render host is the runtime boundary:
@@ -35,9 +42,9 @@ Component code is written by people and AI alike, so the render host is the runt
 - A `fetch` or remote `import()` at module top level fails; a failed component module is a `component-build` problem and its clips get `unknown-component` clip errors.
 
 ## Crashes
-- Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)).
-- If the hidden window's process dies, pending jobs fail with `render host process gone (...)`, a `renderer-gone` crash report is written, and the window is reloaded for the next job.
-- On SteamOS, a renderer that crashes (rather than being killed) is held by the system core-dump hook for over a minute before Electron reports it gone; jobs wait that long.
+- Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)). These events come from untrusted code, so main checks their shape, ignores malformed ones, and per job writes one report per distinct error (at most 5); repeats are counted in one warning when the job ends.
+- If the hidden window's process dies, pending jobs fail with `render host process gone (...)`, a `renderer-gone` crash report is written, and a fresh window is opened for the next job.
+- On SteamOS, a renderer that crashes (rather than being killed) is held by the system core-dump hook for over a minute before Electron reports it gone. The heartbeat check above catches a page that is frozen that way after 5 seconds; a crash that leaves the page responsive but the worker dead is caught by the worker's error event or the stall limit.
 
 ## Tests
-The integration tests in `apps/desktop/test/integration/` build the bundles, launch Electron (sandbox on, no extra flags needed on the Wayland session) and drive a real `RenderHost`.
+The integration tests in `apps/desktop/test/integration/` build the bundles, launch Electron (sandbox on, no extra flags needed on the Wayland session) and drive a real `RenderHost`. `npm run test:integration` first runs `npm run ensure:electron`, which downloads Electron's binary if npm skipped its install script.
