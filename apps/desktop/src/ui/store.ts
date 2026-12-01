@@ -8,6 +8,7 @@ import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
+import { safeAreasApply, videoSizeOf } from "./video-size.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 export type SafeArea = "none" | "tiktok" | "shorts" | "reels";
@@ -147,7 +148,10 @@ export const useStore = create<StoreState>()((set, get) => ({
     const settings = load ? readSettings(load) : null;
     if (load && settings) {
       const { fps, durationFrames } = settings;
+      const { width, height } = videoSizeOf(load.project);
       set((s) => ({
+        // A safe area picked for a vertical video does not carry over to another shape.
+        view: safeAreasApply(width, height) ? s.view : { ...s.view, safeArea: "none" },
         project: { dir: p.dir, name: p.name, load, fps, durationFrames },
         problems: p.problems,
         workerProblems: [],

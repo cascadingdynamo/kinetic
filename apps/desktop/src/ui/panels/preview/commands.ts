@@ -5,6 +5,7 @@
 import { setOverlay } from "../../commands/overlays.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import { type SafeArea, useStore } from "../../store.js";
+import { safeAreasApply, videoSizeOf } from "./format.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { SAFE_AREAS } from "./SafeArea.js";
 
@@ -164,6 +165,10 @@ export function registerPlaybackCommands(): () => void {
         id: `view.safeArea.${a.id}`,
         title: `${a.name} safe area`,
         category: "View",
+        when: () => {
+          const { width, height } = videoSizeOf(s().project?.load.project);
+          return safeAreasApply(width, height);
+        },
         run: () => toggleSafeArea(a.id),
       }),
     ),

@@ -21,6 +21,7 @@ import { AlertIcon, FolderIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { useStore } from "../../store.js";
+import { safeAreasApply, useVideoSize } from "./format.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
 import { SafeAreaOverlay } from "./SafeArea.js";
 import { Transport } from "./Transport.js";
@@ -28,16 +29,6 @@ import { Transport } from "./Transport.js";
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
 const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
-
-/** Width and height of the project's video, from its settings. */
-function useVideoSize(): { width: number; height: number } {
-  const project = useStore((s) => s.project);
-  const settings = (project?.load.project as { settings?: { width?: unknown; height?: unknown } })
-    ?.settings;
-  const width = typeof settings?.width === "number" ? settings.width : 1080;
-  const height = typeof settings?.height === "number" ? settings.height : 1920;
-  return { width, height };
-}
 
 export function PreviewPanel() {
   const project = useStore((s) => s.project);
@@ -60,6 +51,7 @@ function PreviewBody({ full }: { full: boolean }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeArea = useStore((s) => s.view.safeArea);
   const { error } = usePreviewUi();
+  const applies = safeAreasApply(width, height);
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0, pad: 0 });
@@ -214,7 +206,7 @@ function PreviewBody({ full }: { full: boolean }) {
               height={height}
               aria-label="Video preview"
             />
-            <SafeAreaOverlay area={safeArea} width={width} height={height} />
+            <SafeAreaOverlay area={applies ? safeArea : "none"} width={width} height={height} />
           </div>
         </div>
         {error && (

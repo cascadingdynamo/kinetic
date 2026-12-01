@@ -4,6 +4,7 @@
  * same commands as the keys, and their tooltips show those keys. Buttons do not take focus on a
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
+
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand } from "../../commands/registry.js";
@@ -24,8 +25,8 @@ import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
+import { safeAreaMenu, useVideoSize } from "./format.js";
 import { usePreviewUi } from "./playback.js";
-import { SAFE_AREAS } from "./SafeArea.js";
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
@@ -163,6 +164,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeArea = useStore((s) => s.view.safeArea);
   const { full } = usePreviewUi();
+  const { width, height } = useVideoSize();
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
 
@@ -179,16 +181,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
       onSelect: set(() => useStore.getState().setZoom(z)),
     })),
   ];
-  const safeItems: MenuEntry[] = [
-    {
-      label: safeArea === "none" ? "✓ None" : "None",
-      onSelect: set(() => useStore.getState().setSafeArea("none")),
-    },
-    ...SAFE_AREAS.map((a) => ({
-      label: `${safeArea === a.id ? "✓ " : ""}${a.name}`,
-      onSelect: set(() => useStore.getState().setSafeArea(a.id)),
-    })),
-  ];
+  const safeItems = safeAreaMenu(safeArea, { width, height }, (a) =>
+    useStore.getState().setSafeArea(a),
+  );
 
   return (
     <div className="k-transport" data-transport-bar>
