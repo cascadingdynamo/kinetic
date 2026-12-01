@@ -1,0 +1,153 @@
+// BarChart: a ranked horizontal bar chart revealed as a countdown. Rows appear one after another
+// (by default from the last row up to the first), each bar growing over barGrowFrames while its
+// value counts up. The item with the highest value is drawn in the highlight color.
+// Layout is fixed for a 1080-wide vertical video; position the whole chart with the clip's
+// transform. All timing is in clip frames.
+import { defineComponent, p } from "video-app";
+
+const LEFT = 96; // left edge of the rank numbers
+const BAR_X = 196; // left edge of labels and bars
+const RIGHT = 984; // right edge of the bar tracks
+const VALUE_W = 150; // room kept right of the longest bar for its value
+const TOP = 440; // chart heading baseline
+const ROWS_TOP = 540;
+const ROW_H = 172;
+const BAR_H = 56;
+
+interface Item {
+  label: string;
+  value: number;
+}
+
+export default defineComponent<{
+  title: string;
+  items: Item[];
+  unit: string;
+  font: string;
+  textColor: string;
+  mutedColor: string;
+  barColor: string;
+  highlightColor: string;
+  trackColor: string;
+  delayFrames: number;
+  staggerFrames: number;
+  barGrowFrames: number;
+  revealOrder: "bottom-up" | "top-down";
+}>({
+  name: "BarChart",
+  props: {
+    title: p.text({ default: "" }),
+    items: p.list(p.object({ label: p.text(), value: p.number({ min: 0 }) }), {
+      default: [
+        { label: "First", value: 3 },
+        { label: "Second", value: 2 },
+        { label: "Third", value: 1 },
+      ],
+    }),
+    // Appended to each value, e.g. "h" for 212h.
+    unit: p.text({ default: "" }),
+    font: p.asset({ kind: "font" }),
+    textColor: p.color({ default: "#f5f2eb" }),
+    mutedColor: p.color({ default: "#a9a3c9" }),
+    barColor: p.color({ default: "#6d5bd0" }),
+    highlightColor: p.color({ default: "#ff5a36" }),
+    trackColor: p.color({ default: "#ffffff10" }),
+    // Clip frames before the first row appears.
+    delayFrames: p.int({ min: 0, default: 15, animatable: false }),
+    // Frames between one row's start and the next.
+    staggerFrames: p.int({ min: 0, default: 36, animatable: false }),
+    // Frames a bar takes to grow to its full length.
+    barGrowFrames: p.int({ min: 1, default: 30, animatable: false }),
+    revealOrder: p.select({ options: ["bottom-up", "top-down"], default: "bottom-up" }),
+  },
+  draw(ctx, props, time, h) {
+    const f = time.clipFrame;
+    const family = h.font(props.font);
+    const items = props.items;
+    const max = Math.max(1, ...items.map((it) => it.value));
+    const best = items.findIndex((it) => it.value === max);
+    const maxBar = RIGHT - BAR_X - VALUE_W;
+    // A long ease-out (fast start, gentle landing) for bar growth.
+    const grow = { cubicBezier: [0.16, 1, 0.3, 1] as [number, number, number, number] };
+
+    ctx.textBaseline = "alphabetic";
+
+    if (props.title !== "") {
+      const t = h.ease("easeOutCubic", f / 12);
+      ctx.save();
+      ctx.globalAlpha *= t;
+      ctx.font = `36px "${family}"`;
+      ctx.letterSpacing = "10px";
+      ctx.fillStyle = props.mutedColor;
+      ctx.textAlign = "left";
+      ctx.fillText(props.title, LEFT, TOP);
+      ctx.fillStyle = props.trackColor;
+      ctx.fillRect(LEFT, TOP + 28, (RIGHT - LEFT) * t, 2);
+      ctx.restore();
+    }
+
+    items.forEach((item, i) => {
+      const order = props.revealOrder === "bottom-up" ? items.length - 1 - i : i;
+      const start = props.delayFrames + order * props.staggerFrames;
+      const top = ROWS_TOP + i * ROW_H;
+      const barY = top + 70;
+      const highlight = i === best;
+
+      // Empty track, visible from the start so the viewer sees how many rows are coming.
+      ctx.fillStyle = props.trackColor;
+      ctx.beginPath();
+      ctx.roundRect(BAR_X, barY, RIGHT - BAR_X, BAR_H, BAR_H / 2);
+      ctx.fill();
+
+      // Rank number: dim until its row is revealed.
+      const reveal = h.ease("easeOutCubic", (f - start) / 10);
+      ctx.font = `64px "${family}"`;
+      ctx.letterSpacing = "0px";
+      ctx.textAlign = "left";
+      ctx.fillStyle = highlight && reveal > 0 ? props.highlightColor : props.mutedColor;
+      ctx.save();
+      ctx.globalAlpha *= 0.25 + 0.75 * reveal;
+      ctx.fillText(String(i + 1), LEFT, barY + BAR_H / 2 + 23);
+      ctx.restore();
+      if (reveal <= 0) return;
+
+      // Label rises in above the bar.
+      ctx.save();
+      ctx.globalAlpha *= reveal;
+      ctx.font = `48px "${family}"`;
+      ctx.letterSpacing = "-0.5px";
+      ctx.fillStyle = props.textColor;
+      ctx.fillText(item.label, BAR_X, top + 46 + 14 * (1 - reveal));
+      ctx.restore();
+
+      // Bar grows (starting a few frames after the label) and its value counts up.
+      const g = h.ease(grow, (f - start - 4) / props.barGrowFrames);
+      if (g <= 0) return;
+      const w = Math.max(BAR_H, (item.value / max) * maxBar * g);
+      ctx.save();
+      if (highlight) {
+        // A soft, slowly breathing glow on the winning bar once it is fully grown.
+        const settled = h.ease("easeOutCubic", (f - start - 4 - props.barGrowFrames) / 20);
+        ctx.shadowColor = props.highlightColor;
+        ctx.shadowBlur = settled * (28 + 10 * Math.sin(f / 9));
+      }
+      ctx.globalAlpha *= Math.min(1, g * 4);
+      ctx.fillStyle = highlight ? props.highlightColor : props.barColor;
+      ctx.beginPath();
+      ctx.roundRect(BAR_X, barY, w, BAR_H, BAR_H / 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.globalAlpha *= Math.min(1, g * 3);
+      ctx.font = `44px "${family}"`;
+      ctx.fillStyle = highlight ? props.textColor : props.mutedColor;
+      ctx.fillText(
+        `${Math.round(item.value * g)}${props.unit}`,
+        BAR_X + w + 22,
+        barY + BAR_H / 2 + 16,
+      );
+      ctx.restore();
+    });
+  },
+});
