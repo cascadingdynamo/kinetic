@@ -6,7 +6,12 @@ export interface Call {
 }
 
 /** Recording stand-in for OffscreenCanvasRenderingContext2D. Property writes are recorded as `set:<name>`. */
-export function fakeCtx(): { ctx: OffscreenCanvasRenderingContext2D; calls: Call[] } {
+export function fakeCtx(): {
+  ctx: OffscreenCanvasRenderingContext2D;
+  calls: Call[];
+  depth(): number;
+  state: Record<string, unknown>;
+} {
   const calls: Call[] = [];
   const state: Record<string, unknown> = {
     fillStyle: "#000000",
@@ -14,6 +19,8 @@ export function fakeCtx(): { ctx: OffscreenCanvasRenderingContext2D; calls: Call
     font: "",
     textAlign: "start",
     textBaseline: "alphabetic",
+    globalCompositeOperation: "source-over",
+    filter: "none",
   };
   const stack: Record<string, unknown>[] = [];
   const rec = (op: string, args: unknown[]): void => {
@@ -57,5 +64,10 @@ export function fakeCtx(): { ctx: OffscreenCanvasRenderingContext2D; calls: Call
       return true;
     },
   });
-  return { ctx: ctx as unknown as OffscreenCanvasRenderingContext2D, calls };
+  return {
+    ctx: ctx as unknown as OffscreenCanvasRenderingContext2D,
+    calls,
+    depth: () => stack.length,
+    state,
+  };
 }

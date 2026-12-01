@@ -79,6 +79,7 @@ describe("renderFrame", () => {
     renderFrame(list(item("a", "Mark", { n: 1 }, tf)), ctx, registry(Mark), assets);
     const t = ops(calls, "translate", "rotate", "scale", "set:globalAlpha");
     expect(t.map((c) => [c.op, ...c.args])).toEqual([
+      ["set:globalAlpha", 1],
       ["set:globalAlpha", 0.5],
       ["translate", 15, 26],
       ["rotate", Math.PI / 2],
@@ -170,7 +171,6 @@ describe("renderFrame", () => {
       draw: (_c, _p, t, h) => {
         seen.push(t.random(1));
         h.drawComponent("Inner", {});
-        expect(() => Math.random()).toThrow();
       },
     });
     const { ctx } = fakeCtx();
@@ -178,5 +178,206 @@ describe("renderFrame", () => {
     expect(errors).toEqual([]);
     expect(seen).toHaveLength(2);
     expect(seen[0]).toBe(seen[1]);
+  });
+
+  describe("ctx state isolation", () => {
+    const Leaky = defineComponent<unknown>({
+      name: "Leaky",
+      props: {},
+      draw: (ctx) => {
+        ctx.save();
+        ctx.save();
+        ctx.globalAlpha = 0.1;
+        ctx.save();
+        throw new Error("leaky");
+      },
+    });
+    const LeakyOk = defineComponent<unknown>({
+      name: "LeakyOk",
+      props: {},
+      draw: (ctx) => {
+        ctx.save();
+        ctx.globalAlpha = 0.2;
+      },
+    });
+    const Over = defineComponent<unknown>({
+      name: "Over",
+      props: {},
+      draw: (ctx) => {
+        ctx.restore();
+        ctx.restore();
+      },
+    });
+    const Probe = defineComponent<unknown>({
+      name: "Probe",
+      props: {},
+      draw: (ctx) => {
+        ctx.fillStyle = `alpha=${ctx.globalAlpha}`;
+        ctx.fillRect(0, 0, 1, 1);
+      },
+    });
+
+    it("unwinds unbalanced saves when draw throws", () => {
+      const f = fakeCtx();
+      renderFrame(
+        list(item("a", "Leaky"), item("b", "Probe")),
+        f.ctx,
+        registry(Leaky, Probe),
+        assets,
+      );
+      expect(f.depth()).toBe(0);
+      expect(f.state.globalAlpha).toBe(1);
+      const rects = ops(f.calls, "fillRect");
+      expect(rects[1]?.fillStyle).toBe("#ff2d55");
+      expect(rects[2]?.fillStyle).toBe("alpha=1");
+    });
+
+    it("unwinds a non-throwing unbalanced save", () => {
+      const f = fakeCtx();
+      renderFrame(
+        list(item("a", "LeakyOk"), item("b", "Probe")),
+        f.ctx,
+        registry(LeakyOk, Probe),
+        assets,
+      );
+      expect(f.depth()).toBe(0);
+      expect(ops(f.calls, "fillRect")[1]?.fillStyle).toBe("alpha=1");
+    });
+
+    it("draw cannot restore below its own scope", () => {
+      const f = fakeCtx();
+      renderFrame(
+        list(item("a", "Over"), item("b", "Probe")),
+        f.ctx,
+        registry(Over, Probe),
+        assets,
+      );
+      expect(f.depth()).toBe(0);
+      expect(ops(f.calls, "restore")).toHaveLength(2);
+    });
+
+    it("resets state at frame start", () => {
+      const f = fakeCtx();
+      f.ctx.globalAlpha = 0.3;
+      f.ctx.globalCompositeOperation = "multiply";
+      renderFrame(list(item("a", "Probe")), f.ctx, registry(Probe), assets);
+      expect(ops(f.calls, "setTransform")[0]?.args).toEqual([1, 0, 0, 1, 0, 0]);
+      expect(f.state.globalCompositeOperation).toBe("source-over");
+      expect(ops(f.calls, "fillRect")[1]?.fillStyle).toBe("alpha=1");
+    });
+
+    it("nested drawComponent is scoped and unwound", () => {
+      const Child = defineComponent<unknown>({
+        name: "Child",
+        props: {},
+        draw: (ctx) => {
+          ctx.save();
+          ctx.globalAlpha = 0.5;
+        },
+      });
+      const Parent = defineComponent<unknown>({
+        name: "Parent",
+        props: {},
+        draw: (ctx, _p, _t, h) => {
+          h.drawComponent("Child", {});
+          ctx.fillStyle = `alpha=${ctx.globalAlpha}`;
+          ctx.fillRect(0, 0, 1, 1);
+        },
+      });
+      const f = fakeCtx();
+      const { errors } = renderFrame(
+        list(item("a", "Parent")),
+        f.ctx,
+        registry(Child, Parent),
+        assets,
+      );
+      expect(errors).toEqual([]);
+      expect(f.depth()).toBe(0);
+      expect(ops(f.calls, "fillRect")[1]?.fillStyle).toBe("alpha=1");
+    });
+  });
+
+  describe("hostile and async draws", () => {
+    const throwing = (name: string, fn: () => never) =>
+      defineComponent<unknown>({ name, props: {}, draw: fn });
+    it.each([
+      [
+        "null-prototype throw",
+        () => {
+          throw Object.create(null);
+        },
+      ],
+      [
+        "proxy with throwing getPrototypeOf",
+        () => {
+          throw new Proxy(
+            {},
+            {
+              getPrototypeOf() {
+                throw new Error("trap");
+              },
+            },
+          );
+        },
+      ],
+      [
+        "error with throwing message getter",
+        () => {
+          const e = new Error("x");
+          Object.defineProperty(e, "message", {
+            get() {
+              throw new Error("getter");
+            },
+          });
+          throw e;
+        },
+      ],
+    ])("survives %s", (_n, fn) => {
+      const f = fakeCtx();
+      const { errors } = renderFrame(
+        list(item("a", "H"), item("b", "Mark", { n: 9 })),
+        f.ctx,
+        registry(throwing("H", fn as () => never), Mark),
+        assets,
+      );
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({
+        kind: "draw-threw",
+        message: "draw() threw a non-printable value",
+      });
+      expect(ops(f.calls, "fillRect")[2]?.args[0]).toBe(9);
+    });
+
+    it("async draw is a draw-threw error, rejection handled", async () => {
+      const A = defineComponent<unknown>({
+        name: "A",
+        props: {},
+        draw: (async () => {
+          throw new Error("late");
+        }) as never,
+      });
+      const f = fakeCtx();
+      const { errors } = renderFrame(list(item("a", "A")), f.ctx, registry(A), assets);
+      expect(errors[0]).toMatchObject({
+        kind: "draw-threw",
+        message: "draw() must be synchronous (it returned a Promise)",
+      });
+      expect(ops(f.calls, "fillRect")[1]?.fillStyle).toBe("#ff2d55");
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    it("an impure call swallowed by draw is still reported", () => {
+      const S = defineComponent<unknown>({
+        name: "S",
+        props: {},
+        draw: () => {
+          try {
+            Math.random();
+          } catch {}
+        },
+      });
+      const { errors } = renderFrame(list(item("a", "S")), fakeCtx().ctx, registry(S), assets);
+      expect(errors[0]?.kind).toBe("impure-call");
+    });
   });
 });

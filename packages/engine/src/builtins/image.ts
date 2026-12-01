@@ -16,6 +16,7 @@ export const Image = defineComponent<{
   },
   draw(ctx, props, time, h) {
     const img = h.image(props.asset);
+    if (img.width <= 0 || img.height <= 0 || props.w <= 0 || props.h <= 0) return;
     const cx = time.width / 2;
     const cy = time.height / 2;
     const { w, h: ph } = props;

@@ -60,4 +60,24 @@ describe("withSandbox", () => {
     });
     expect(Math.random).toBe(random);
   });
+
+  it("blocks Date() without new, and the real Date via the prototype chain", () => {
+    withSandbox(() => {
+      expect(() => (Date as unknown as () => string)()).toThrow(ImpureCallError);
+      expect((Object.getPrototypeOf(Date) as { now?: unknown }).now).toBeUndefined();
+      expect(() => (new Date(0).constructor as DateConstructor).now()).toThrow(ImpureCallError);
+      expect(Date.UTC(1970, 0, 1)).toBe(0);
+      expect(new Date(5) instanceof Date).toBe(true);
+    });
+    expect(new Date(5).constructor).toBe(Date);
+  });
+
+  it("blocks crypto random sources", () => {
+    const c = globalThis.crypto;
+    withSandbox(() => {
+      expect(() => c.getRandomValues(new Uint8Array(2))).toThrow(ImpureCallError);
+      expect(() => c.randomUUID()).toThrow(ImpureCallError);
+    });
+    expect(c.randomUUID()).toMatch(/-/);
+  });
 });

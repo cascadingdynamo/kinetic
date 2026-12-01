@@ -1,0 +1,12 @@
+# Writing components
+
+A component is a props schema plus a `draw(ctx, props, time, h)` function. Built-in props are listed in [generated/components.md](../generated/components.md).
+
+## Rules for draw()
+- Be pure and synchronous: the same props and `time` must give the same pixels. Do not return a Promise.
+- Use `time.frame` and `time.random(seed)`; never `Math.random`, `Date`, `performance.now`, timers, `fetch`, `crypto.getRandomValues` or `crypto.randomUUID`. Calling one throws, is reported as an `impure-call` clip error even if you catch it, and the clip draws a red placeholder.
+- `props` is a frozen copy; mutating it throws.
+- Load assets only through `h.image(id)` and `h.font(id)`; a missing asset draws a placeholder (no fallback font).
+- Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
+
+The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary.

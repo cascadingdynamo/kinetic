@@ -1,7 +1,26 @@
+/*
+ * The sandbox guards against ACCIDENTAL impurity in AI-written draw() code; the worker is the real
+ * isolation boundary. Known limits: references stashed at module top level before the sandbox starts
+ * (e.g. `const now = Date.now`), Intl/toLocale* date formatting of the current time, and any host API
+ * not on the banned list.
+ */
+let hits = 0;
+let lastHit: ImpureCallError | undefined;
+
+/** Number of impure stand-ins invoked so far (lets the renderer see calls the draw swallowed). */
+export function impureHits(): number {
+  return hits;
+}
+export function lastImpureError(): ImpureCallError | undefined {
+  return lastHit;
+}
+
 export class ImpureCallError extends Error {
   constructor(readonly callName: string) {
     super(`${callName} is not allowed in draw(); use time.random(seed) / time.frame`);
     this.name = "ImpureCallError";
+    hits++;
+    lastHit = this;
   }
 }
 
@@ -15,15 +34,25 @@ const blocked = (name: string) =>
   };
 
 const OriginalDate = globalThis.Date;
-class SandboxDate extends OriginalDate {
-  constructor(...args: unknown[]) {
-    if (args.length === 0) throw new ImpureCallError("new Date()");
-    super(...(args as [number]));
-  }
-  static override now(): never {
-    throw new ImpureCallError("Date.now");
-  }
-}
+// Own prototype object so `new Date(0).constructor` is the stand-in, not the real Date.
+const sandboxProto = Object.create(OriginalDate.prototype, {});
+const SandboxDate = function SandboxDate(this: unknown, ...args: unknown[]): unknown {
+  if (!new.target) throw new ImpureCallError("Date()");
+  if (args.length === 0) throw new ImpureCallError("new Date()");
+  return Reflect.construct(OriginalDate, args, new.target);
+} as unknown as DateConstructor;
+Object.defineProperty(sandboxProto, "constructor", {
+  value: SandboxDate,
+  writable: true,
+  configurable: true,
+});
+Object.defineProperty(SandboxDate, "prototype", { value: sandboxProto });
+Object.defineProperty(SandboxDate, "UTC", { value: OriginalDate.UTC.bind(OriginalDate) });
+Object.defineProperty(SandboxDate, "parse", { value: OriginalDate.parse.bind(OriginalDate) });
+Object.defineProperty(SandboxDate, "now", { value: blocked("Date.now") });
+Object.defineProperty(SandboxDate, Symbol.hasInstance, {
+  value: (v: unknown) => v instanceof OriginalDate,
+});
 
 interface Patch {
   target: Bag;
@@ -44,6 +73,8 @@ const specs: Array<[Bag | undefined, string, string, unknown?]> = [
   [G, "XMLHttpRequest", "XMLHttpRequest"],
   [G, "WebSocket", "WebSocket"],
   [G, "importScripts", "importScripts"],
+  [G.crypto as Bag | undefined, "getRandomValues", "crypto.getRandomValues"],
+  [G.crypto as Bag | undefined, "randomUUID", "crypto.randomUUID"],
 ];
 const patches: Patch[] = [];
 for (const [target, key, name, replacement] of specs) {

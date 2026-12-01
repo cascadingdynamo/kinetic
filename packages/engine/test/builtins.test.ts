@@ -87,6 +87,44 @@ describe("built-ins", () => {
     ]);
   });
 
+  it("Image with a zero-size bitmap draws nothing (no NaN)", () => {
+    const zero = { width: 0, height: 0 } as unknown as ImageBitmap;
+    const a: RenderAssets = { images: new Map([["z", zero]]), fonts: new Map() };
+    const def = BUILTIN_COMPONENTS.get("Image");
+    const { ctx, calls } = fakeCtx();
+    const { errors } = renderFrame(
+      {
+        frame: 0,
+        width: W,
+        height: H,
+        background: "#000000",
+        items: [
+          {
+            clipId: "c",
+            component: "Image",
+            props: { ...defaultProps(def as never), asset: "z" },
+            transform: defaultTransform(W, H),
+            time: {
+              frame: 0,
+              clipFrame: 0,
+              clipDuration: 1,
+              progress: 0,
+              fps: 30,
+              width: W,
+              height: H,
+            },
+            propIssues: [],
+          },
+        ],
+      },
+      ctx,
+      BUILTIN_COMPONENTS,
+      a,
+    );
+    expect(errors).toEqual([]);
+    expect(calls.some((c) => c.op === "drawImage")).toBe(false);
+  });
+
   it("Gradient fills the full frame", () => {
     const { calls, errors } = run("Gradient", { from: "#000000", to: "#ffffff", angle: 180 });
     expect(errors).toEqual([]);

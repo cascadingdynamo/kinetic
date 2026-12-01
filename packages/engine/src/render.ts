@@ -8,7 +8,7 @@ import { ease } from "./easing.js";
 import { defaultProps } from "./props.js";
 import { seededRandom } from "./random.js";
 import type { DrawItem, DrawList } from "./resolve.js";
-import { ImpureCallError, withSandbox } from "./sandbox.js";
+import { ImpureCallError, impureHits, lastImpureError, withSandbox } from "./sandbox.js";
 import { applyTransform } from "./transform.js";
 
 export const ERROR_PLACEHOLDER_COLOR = "#ff2d55";
@@ -42,35 +42,112 @@ function deepFreeze<T>(v: T): T {
 }
 
 function classify(e: unknown): ClipError["kind"] {
-  if (e instanceof ImpureCallError) return "impure-call";
-  if (e instanceof MissingAssetError) return "missing-asset";
-  if (e instanceof UnknownComponentError) return "unknown-component";
+  try {
+    if (e instanceof ImpureCallError) return "impure-call";
+    if (e instanceof MissingAssetError) return "missing-asset";
+    if (e instanceof UnknownComponentError) return "unknown-component";
+  } catch {
+    // hostile thrown value (e.g. throwing getPrototypeOf trap)
+  }
   return "draw-threw";
 }
 
-function placeholder(ctx: OffscreenCanvasRenderingContext2D, item: DrawItem, list: DrawList): void {
-  ctx.save();
-  applyTransform(ctx, item.transform);
-  ctx.fillStyle = ERROR_PLACEHOLDER_COLOR;
-  ctx.fillRect(0, 0, list.width, list.height);
-  ctx.restore();
+function messageOf(e: unknown): string {
+  try {
+    const m = e instanceof Error ? e.message : String(e);
+    return typeof m === "string" ? m : String(m);
+  } catch {
+    return "draw() threw a non-printable value";
+  }
+}
+
+class AsyncDrawError extends Error {
+  constructor() {
+    super("draw() must be synchronous (it returned a Promise)");
+  }
+}
+
+interface Env {
+  real: OffscreenCanvasRenderingContext2D;
+  guarded: OffscreenCanvasRenderingContext2D;
+  /** depth: saves made through this renderer and not yet restored; floor: lowest depth draw may restore to */
+  counter: { depth: number; floor: number };
+  list: DrawList;
+  components: ComponentRegistry;
+  assets: RenderAssets;
+}
+
+/** Runs fn inside one save()/restore() and unwinds any save() the fn left unbalanced. */
+function scoped<T>(env: Env, fn: () => T): T {
+  const { counter, real } = env;
+  const base = counter.depth;
+  const prevFloor = counter.floor;
+  real.save();
+  counter.depth++;
+  counter.floor = counter.depth;
+  try {
+    return fn();
+  } finally {
+    while (counter.depth > base) {
+      real.restore();
+      counter.depth--;
+    }
+    counter.floor = prevFloor;
+  }
+}
+
+/** The ctx a draw sees: counts its save()/restore() and refuses restores below its own scope. */
+function guardCtx(
+  real: OffscreenCanvasRenderingContext2D,
+  counter: Env["counter"],
+): OffscreenCanvasRenderingContext2D {
+  return new Proxy(real, {
+    get(_t, k) {
+      if (k === "save")
+        return () => {
+          real.save();
+          counter.depth++;
+        };
+      if (k === "restore")
+        return () => {
+          if (counter.depth > counter.floor) {
+            real.restore();
+            counter.depth--;
+          }
+        };
+      const v: unknown = Reflect.get(real, k);
+      return typeof v === "function" ? v.bind(real) : v;
+    },
+    set(_t, k, v) {
+      Reflect.set(real, k, v);
+      return true;
+    },
+  });
+}
+
+function placeholder(env: Env, item: DrawItem): void {
+  const { real, list } = env;
+  real.save();
+  applyTransform(real, item.transform);
+  real.fillStyle = ERROR_PLACEHOLDER_COLOR;
+  real.fillRect(0, 0, list.width, list.height);
+  real.restore();
 }
 
 function drawNamed(
   name: string,
   rawProps: Record<string, unknown>,
   item: DrawItem,
-  ctx: OffscreenCanvasRenderingContext2D,
-  components: ComponentRegistry,
-  assets: RenderAssets,
+  env: Env,
 ): void {
-  const def = components.get(name);
+  const def = env.components.get(name);
   if (!def) throw new UnknownComponentError(name);
   const props = deepFreeze(structuredClone({ ...defaultProps(def), ...rawProps }));
   const time: DrawTime = Object.freeze({
     ...item.time,
     random: (seed: number) => seededRandom(item.clipId, seed),
   });
+  const { assets } = env;
   const h: DrawHelpers = {
     image(id) {
       const img = assets.images.get(id);
@@ -82,11 +159,21 @@ function drawNamed(
       if (family === undefined) throw new MissingAssetError(id);
       return family;
     },
-    drawComponent: (n, pr) => drawNamed(n, pr, item, ctx, components, assets),
+    drawComponent: (n, pr) => scoped(env, () => drawNamed(n, pr, item, env)),
     ease,
     lerp: (a, b, t) => a + (b - a) * t,
   };
-  withSandbox(() => def.draw(ctx, props, time, h));
+  const ret: unknown = withSandbox(() => def.draw(env.guarded, props, time, h));
+  if (ret !== null && ret !== undefined) {
+    let thenable = false;
+    try {
+      thenable = typeof (ret as { then?: unknown }).then === "function";
+      if (thenable) Promise.resolve(ret).catch(() => {});
+    } catch {
+      // ignore hostile return values
+    }
+    if (thenable) throw new AsyncDrawError();
+  }
 }
 
 /** Draws a resolved frame. A failing clip draws a placeholder and is reported; the frame survives. */
@@ -98,28 +185,44 @@ export function renderFrame(
   skip: ReadonlySet<string> = new Set(),
 ): { errors: ClipError[] } {
   const errors: ClipError[] = [];
+  const counter = { depth: 0, floor: 0 };
+  const env: Env = {
+    real: ctx,
+    guarded: guardCtx(ctx, counter),
+    counter,
+    list,
+    components,
+    assets,
+  };
+  // Clean slate: a previous frame (or caller) may have left state behind.
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = "source-over";
+  ctx.filter = "none";
   ctx.fillStyle = list.background;
   ctx.fillRect(0, 0, list.width, list.height);
   for (const item of list.items) {
     if (skip.has(item.clipId)) {
-      placeholder(ctx, item, list);
+      placeholder(env, item);
       continue;
     }
-    ctx.save();
     try {
-      applyTransform(ctx, item.transform);
-      drawNamed(item.component, item.props, item, ctx, components, assets);
-      ctx.restore();
+      scoped(env, () => {
+        applyTransform(ctx, item.transform);
+        const before = impureHits();
+        drawNamed(item.component, item.props, item, env);
+        const swallowed = lastImpureError();
+        if (impureHits() !== before && swallowed) throw swallowed;
+      });
     } catch (e) {
-      ctx.restore();
       errors.push({
         clipId: item.clipId,
         component: item.component,
         frame: list.frame,
-        message: e instanceof Error ? e.message : String(e),
+        message: messageOf(e),
         kind: classify(e),
       });
-      placeholder(ctx, item, list);
+      placeholder(env, item);
     }
   }
   return { errors };
