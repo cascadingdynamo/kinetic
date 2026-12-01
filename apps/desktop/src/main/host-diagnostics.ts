@@ -4,9 +4,11 @@
  * The sender is untrusted: component code runs in the worker and can post anything. So events are
  * shape-checked (malformed ones are ignored), strings are truncated, and per job:
  * - a crash event is reported once per (kind, message, first stack line); repeats are counted and
- *   summarized as one warning when the job ends; at most `maxReportsPerJob` reports are written;
+ *   summarized as one warning when the job ends; at most `maxReportsPerJob` reports are written,
+ *   and once that cap is reached new errors are only counted (memory stays bounded);
  * - at most `maxLogsPerJob` log events are kept; the rest are counted and summarized.
- * Events not tagged with a running job share bucket 0, summarized when `endAll()` runs.
+ * Events not tagged with a running job share bucket 0, which applies the same caps per rolling
+ * minute (`UNTAGGED_WINDOW_MS`): it is summarized and started afresh once a minute has passed.
  */
 import type { CrashInput, Diagnostics, LogEvent, LogLevel } from "../diagnostics/index.js";
 
@@ -15,12 +17,16 @@ const KINDS = new Set(["exception", "rejection", "worker-error"]);
 const PROCS = new Set(["host", "worker"]);
 const MAX_MESSAGE = 2000;
 const MAX_STACK = 8000;
+export const UNTAGGED_WINDOW_MS = 60000;
 
 interface Bucket {
   crashes: Map<string, { kind: string; message: string; count: number }>;
   reports: number;
+  /** Crash events after the report cap that were not seen before (counted, not remembered). */
+  unreported: number;
   logs: number;
   droppedLogs: number;
+  started: number;
 }
 
 export interface RelayLimits {
@@ -38,15 +44,32 @@ export class HostDiagnosticsRelay {
   constructor(
     private readonly diag: Pick<Diagnostics, "log" | "ingest" | "reportCrash">,
     private readonly limits: RelayLimits = { maxReportsPerJob: 5, maxLogsPerJob: 200 },
+    private readonly now: () => number = () => performance.now(),
   ) {}
 
   private bucket(id: number): Bucket {
     let b = this.buckets.get(id);
+    if (b && id === 0 && this.now() - b.started >= UNTAGGED_WINDOW_MS) {
+      this.endJob(0);
+      b = undefined;
+    }
     if (!b) {
-      b = { crashes: new Map(), reports: 0, logs: 0, droppedLogs: 0 };
+      b = {
+        crashes: new Map(),
+        reports: 0,
+        unreported: 0,
+        logs: 0,
+        droppedLogs: 0,
+        started: this.now(),
+      };
       this.buckets.set(id, b);
     }
     return b;
+  }
+
+  /** Distinct crash errors remembered for a bucket (for tests: stays <= maxReportsPerJob). */
+  rememberedErrors(jobId: number): number {
+    return this.buckets.get(jobId)?.crashes.size ?? 0;
   }
 
   /** `isRunning(jobId)` says whether a tag names a job that is still running. */
@@ -96,8 +119,11 @@ export class HostDiagnosticsRelay {
         seen.count++;
         return;
       }
+      if (b.reports >= this.limits.maxReportsPerJob) {
+        b.unreported++;
+        return;
+      }
       b.crashes.set(key, { kind: pl.kind, message, count: 1 });
-      if (b.reports >= this.limits.maxReportsPerJob) return;
       b.reports++;
       const c: CrashInput = {
         kind: pl.kind as CrashInput["kind"],
@@ -115,7 +141,6 @@ export class HostDiagnosticsRelay {
     const b = this.buckets.get(jobId);
     if (!b) return;
     this.buckets.delete(jobId);
-    const unreported = [...b.crashes.values()].slice(this.limits.maxReportsPerJob);
     for (const c of b.crashes.values()) {
       if (c.count > 1) {
         this.diag.log("warn", "render host crash event repeated", {
@@ -125,10 +150,10 @@ export class HostDiagnosticsRelay {
         });
       }
     }
-    if (unreported.length > 0) {
+    if (b.unreported > 0) {
       this.diag.log("warn", "render host crash reports capped", {
         jobId,
-        unreportedDistinct: unreported.length,
+        unreported: b.unreported,
       });
     }
     if (b.droppedLogs > 0) {

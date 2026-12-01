@@ -24,20 +24,37 @@ const describe = (e: unknown) =>
     ? { message: e.message, ...(e.stack ? { stack: e.stack } : {}) }
     : { message: String(e) };
 
+/** Running jobs by id (insertion order: the last one is the newest). */
+const runs = new Map<number, Run>();
+
+/** Host-page events are tagged with the newest running job, so main applies per-job limits. */
+function tag(): { jobId?: number } {
+  const ids = [...runs.keys()];
+  const last = ids[ids.length - 1];
+  return last === undefined ? {} : { jobId: last };
+}
+
 window.addEventListener("error", (e) => {
   api.diagnostics({
     type: "crash",
     payload: { kind: "exception", proc: "host", ...describe(e.error ?? e.message) },
+    ...tag(),
   });
 });
 window.addEventListener("unhandledrejection", (e) => {
   api.diagnostics({
     type: "crash",
     payload: { kind: "rejection", proc: "host", ...describe(e.reason) },
+    ...tag(),
   });
 });
 
-function log(level: "info" | "warn", msg: string, data?: Record<string, unknown>): void {
+function log(
+  jobId: number,
+  level: "info" | "warn",
+  msg: string,
+  data?: Record<string, unknown>,
+): void {
   const payload: Extract<DiagMessage, { type: "log" }>["payload"] = {
     t: new Date().toISOString(),
     level,
@@ -45,7 +62,7 @@ function log(level: "info" | "warn", msg: string, data?: Record<string, unknown>
     msg,
   };
   if (data) payload.data = data;
-  api.diagnostics({ type: "log", payload });
+  api.diagnostics({ type: "log", payload, jobId });
 }
 
 type Job = Exclude<HostJob, { type: "cancel" }>;
@@ -189,7 +206,11 @@ class Run {
     const ms = this.job.frameTimeoutMs;
     this.worker?.terminate();
     this.worker = undefined;
-    log("warn", "watchdog stopped a frozen draw()", { clipId, frame, timeoutMs: ms });
+    log(this.job.jobId, "warn", "watchdog stopped a frozen draw()", {
+      clipId,
+      frame,
+      timeoutMs: ms,
+    });
     this.skip.add(clipId);
     this.newSkips.add(clipId);
     this.reply({ type: "skipped", jobId: this.job.jobId, clipId });
@@ -203,8 +224,6 @@ class Run {
     this.start();
   }
 }
-
-const runs = new Map<number, Run>();
 
 api.onJob((job) => {
   if (job.type === "cancel") {

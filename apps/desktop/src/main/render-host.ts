@@ -13,7 +13,9 @@
  * Liveness: the host page sends a heartbeat every second from its own main thread. If none
  * arrives for `heartbeatTimeoutMs`, pending jobs fail, the renderer is killed and a fresh window
  * is loaded, without waiting for Electron's render-process-gone (which can take over a minute
- * on SteamOS while the system collects a core dump).
+ * on SteamOS while the system collects a core dump). Silence is measured on a monotonic clock and
+ * ignored across a suspend (see liveness.ts). A window that never becomes ready is retried with
+ * backoff, then the host is marked broken and jobs fail with "render host failed to start".
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -22,12 +24,13 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClipError } from "@video-app/engine";
 import type { Problem } from "@video-app/project";
-import { app, BrowserWindow, protocol, type Session, session } from "electron";
+import { app, BrowserWindow, powerMonitor, protocol, type Session, session } from "electron";
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { HostJob, HostReply, JobLimits, LoadAsset, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { HeartbeatMonitor, RestartPolicy } from "./liveness.js";
 import type { LoadedProject } from "./project-folder.js";
 
 declare const __APP_VERSION__: string | undefined;
@@ -105,8 +108,16 @@ export class RenderHost {
   private win!: BrowserWindow;
   private ready: Promise<void> = Promise.resolve();
   private markReady: () => void = () => {};
-  private lastBeat = Date.now();
+  private readonly heartbeat: HeartbeatMonitor;
+  private readonly restarts = new RestartPolicy();
   private readonly liveness: ReturnType<typeof setInterval>;
+  private readonly onResume = () => this.heartbeat.reset();
+  /** The current window has said "ready". */
+  private windowReady = false;
+  /** A delayed reopen (backoff) is scheduled. */
+  private reopening: ReturnType<typeof setTimeout> | undefined;
+  /** Set when the host gave up restarting its page; every job fails with it. */
+  private broken: Error | undefined;
   private readonly pending = new Map<number, Pending>();
   private readonly relay: HostDiagnosticsRelay;
   /** `${project dir}\0${clipId}` -> hash of the component code the watchdog stopped it with */
@@ -116,10 +127,12 @@ export class RenderHost {
 
   private constructor(
     private readonly limits: { frameTimeoutMs: number; stallTimeoutMs: number },
-    private readonly heartbeatTimeoutMs: number,
+    heartbeatTimeoutMs: number,
     private readonly diag: Diagnostics,
   ) {
     this.relay = new HostDiagnosticsRelay(diag);
+    this.heartbeat = new HeartbeatMonitor({ timeoutMs: heartbeatTimeoutMs, tickMs: 500 });
+    powerMonitor.on("resume", this.onResume);
     this.partition = `render-host-${++instances}`;
     this.ses = session.fromPartition(this.partition, { cache: false });
     this.ses.protocol.handle(RENDER_HOST_SCHEME, async (req) => {
@@ -207,7 +220,8 @@ export class RenderHost {
       );
     });
 
-    this.lastBeat = Date.now();
+    this.windowReady = false;
+    this.heartbeat.reset();
     const releaseOld = this.markReady;
     this.ready = new Promise<void>((res, rej) => {
       this.markReady = res;
@@ -218,23 +232,52 @@ export class RenderHost {
     releaseOld();
   }
 
-  /** Fails every pending job with `err` and swaps in a fresh window. */
-  private replaceWindow(err: Error): void {
+  private failPending(err: Error): void {
     for (const [id, p] of [...this.pending]) {
       this.finish(id);
       p.reject(err);
     }
     this.relay.endAll();
+  }
+
+  /** Fails every pending job with `err` and swaps in a fresh window (after `delayMs`). */
+  private replaceWindow(err: Error, delayMs = 0): void {
+    this.failPending(err);
     const old = this.win;
     if (this.closed) return;
-    this.openWindow();
+    if (delayMs <= 0) {
+      this.openWindow();
+    } else {
+      // Jobs arriving meanwhile wait for the window opened after the delay (see run()).
+      const releaseOld = this.markReady;
+      this.ready = new Promise<void>((res) => {
+        this.markReady = res;
+      });
+      releaseOld();
+      this.reopening = setTimeout(() => {
+        this.reopening = undefined;
+        if (!this.closed && !this.broken) this.openWindow();
+      }, delayMs);
+    }
     if (!old.isDestroyed()) old.destroy();
   }
 
+  private markBroken(attempts: string): void {
+    this.broken = new Error(`render host failed to start: its page ${attempts}`);
+    this.diag.log("error", "render host gave up restarting its page", {});
+    this.failPending(this.broken);
+    if (!this.win.isDestroyed()) this.win.destroy();
+    const releaseOld = this.markReady;
+    this.ready = Promise.resolve();
+    releaseOld();
+  }
+
   private checkHeartbeat(): void {
-    if (this.closed) return;
-    const silentMs = Date.now() - this.lastBeat;
-    if (silentMs < this.heartbeatTimeoutMs) return;
+    if (this.closed || this.broken || this.reopening) return;
+    const silence = this.heartbeat.tick();
+    if (silence === undefined) return;
+    const silentMs = Math.round(silence);
+    const wasReady = this.windowReady;
     const wc = this.win.webContents;
     const pid = wc.isDestroyed() ? 0 : wc.getOSProcessId();
     this.diag.log("error", "render host stopped responding", { silentMs });
@@ -253,10 +296,16 @@ export class RenderHost {
         // already gone
       }
     }
+    const decision = this.restarts.killed(wasReady);
+    if (decision.action === "give-up") {
+      this.markBroken("never became ready after repeated restarts");
+      return;
+    }
     this.replaceWindow(
       new Error(
         `render host stopped responding (no heartbeat for ${silentMs} ms); the job was not completed`,
       ),
+      decision.delayMs,
     );
   }
 
@@ -269,11 +318,13 @@ export class RenderHost {
 
   private onReply(msg: HostReply): void {
     if (msg.type === "heartbeat") {
-      this.lastBeat = Date.now();
+      this.heartbeat.beat();
       return;
     }
     if (msg.type === "ready") {
-      this.lastBeat = Date.now();
+      this.heartbeat.beat();
+      this.windowReady = true;
+      this.restarts.ready();
       this.markReady();
       return;
     }
@@ -346,6 +397,7 @@ export class RenderHost {
       await ready;
     } while (ready !== this.ready);
     if (this.closed) throw new Error("render host is closed");
+    if (this.broken) throw this.broken;
     const project = resolve(p.dir);
     const codeHash = createHash("sha256").update(load.componentCode).digest("hex");
     const jobId = this.nextJob++;
@@ -455,6 +507,8 @@ export class RenderHost {
     if (this.closed) return;
     this.closed = true;
     clearInterval(this.liveness);
+    clearTimeout(this.reopening);
+    powerMonitor.off("resume", this.onResume);
     this.markReady();
     const err = new Error("render host is closed");
     for (const [id, p] of [...this.pending]) {

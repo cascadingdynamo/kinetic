@@ -33,6 +33,8 @@ The clip then stays disabled, across renders and exports, until the component co
 ## Stalls and a frozen host page
 - Every other phase (loading the project, encoding a PNG or video frame, finishing the file) fails the job if it makes no progress for 30 seconds: `rendering made no progress for 30000 ms while <phase>`.
 - The host page sends a heartbeat every second from its own main thread. If main hears nothing for 5 seconds, it fails the pending jobs (`render host stopped responding ...`), kills the page's process, writes one `renderer-gone` crash report with `details.reason: "unresponsive"`, and opens a fresh window. It does not wait for Electron to notice the process is gone.
+- Silence is measured on a monotonic clock. When the main process itself was not running (the device slept, the process was stalled), or the system reports a resume, the count starts afresh instead of blaming the page.
+- A fresh window that never becomes ready is retried after 1, 2 and 4 seconds. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...`.
 
 ## Containment of component code
 Component code is written by people and AI alike, so the render host is the runtime boundary:
@@ -42,7 +44,7 @@ Component code is written by people and AI alike, so the render host is the runt
 - A `fetch` or remote `import()` at module top level fails; a failed component module is a `component-build` problem and its clips get `unknown-component` clip errors.
 
 ## Crashes
-- Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)). These events come from untrusted code, so main checks their shape, ignores malformed ones, and per job writes one report per distinct error (at most 5); repeats are counted in one warning when the job ends.
+- Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)). These events come from untrusted code, so main checks their shape, ignores malformed ones, and per job writes one report per distinct error (at most 5); repeats are counted in one warning when the job ends. Events from the host page itself are tagged with the running job; events with no running job get the same limits per rolling minute.
 - If the hidden window's process dies, pending jobs fail with `render host process gone (...)`, a `renderer-gone` crash report is written, and a fresh window is opened for the next job.
 - On SteamOS, a renderer that crashes (rather than being killed) is held by the system core-dump hook for over a minute before Electron reports it gone. The heartbeat check above catches a page that is frozen that way after 5 seconds; a crash that leaves the page responsive but the worker dead is caught by the worker's error event or the stall limit.
 

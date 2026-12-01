@@ -56,7 +56,7 @@ describe("HostDiagnosticsRelay", () => {
     expect(f.reports).toHaveLength(5);
     relay.endJob(7);
     expect(f.logs.map((l) => l.msg)).toEqual(["render host crash reports capped"]);
-    expect(f.logs[0]?.data).toMatchObject({ unreportedDistinct: 15 });
+    expect(f.logs[0]?.data).toMatchObject({ unreported: 15 });
   });
 
   it("buckets per job: the same crash in another job is reported again", () => {
@@ -114,5 +114,64 @@ describe("HostDiagnosticsRelay", () => {
     relay.accept(crash("late", 4), () => false);
     expect(f.reports).toHaveLength(1);
     expect(f.reports[0]?.details).toBeUndefined();
+  });
+});
+
+describe("HostDiagnosticsRelay: untagged events and bounded memory", () => {
+  const warn = (i: number) => ({
+    type: "log",
+    payload: { level: "warn", proc: "host", msg: `w${i}`, t: "t" },
+  });
+
+  it("caps untagged log events per rolling minute, not per lifetime", () => {
+    const f = fake();
+    let t = 0;
+    const relay = new HostDiagnosticsRelay(f.diag, undefined, () => t);
+    for (let i = 0; i < 250; i++) {
+      relay.accept(warn(i), running);
+      t += 500; // 250 events over ~2 minutes: at most 120 per minute
+    }
+    expect(f.ingested).toHaveLength(250);
+  });
+
+  it("drops untagged events beyond the cap within one minute and says how many", () => {
+    const f = fake();
+    let t = 0;
+    const relay = new HostDiagnosticsRelay(f.diag, undefined, () => t);
+    for (let i = 0; i < 250; i++) relay.accept(warn(i), running);
+    expect(f.ingested).toHaveLength(200);
+    t += 61000;
+    relay.accept(warn(999), running); // a new minute: summarize the old one, accept again
+    expect(f.ingested.at(-1)?.msg).toBe("w999");
+    expect(f.logs).toContainEqual({
+      level: "warn",
+      msg: "render host log events dropped",
+      data: { jobId: 0, dropped: 50 },
+    });
+  });
+
+  it("untagged crash reports are capped per rolling minute too", () => {
+    const f = fake();
+    let t = 0;
+    const relay = new HostDiagnosticsRelay(f.diag, undefined, () => t);
+    for (let i = 0; i < 10; i++) relay.accept(crash(`e${i}`, 0), () => false);
+    expect(f.reports).toHaveLength(5);
+    t += 61000;
+    relay.accept(crash("later", 0), () => false);
+    expect(f.reports).toHaveLength(6);
+  });
+
+  it("stops remembering new distinct errors once the report cap is reached", () => {
+    const f = fake();
+    const relay = new HostDiagnosticsRelay(f.diag);
+    for (let i = 0; i < 10000; i++) relay.accept(crash(`varying message ${i}`), running);
+    expect(f.reports).toHaveLength(5);
+    expect(relay.rememberedErrors(7)).toBe(5);
+    relay.endJob(7);
+    expect(f.logs).toContainEqual({
+      level: "warn",
+      msg: "render host crash reports capped",
+      data: { jobId: 7, unreported: 9995 },
+    });
   });
 });
