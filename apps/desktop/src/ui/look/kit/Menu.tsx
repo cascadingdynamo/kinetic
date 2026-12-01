@@ -1,7 +1,8 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
  * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs, Escape or
- * Tab closes; the first enabled item takes focus on open. A click outside closes it.
+ * Tab closes; the first enabled item takes focus on open and focus returns to the opener on close.
+ * A click outside closes it.
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
@@ -39,8 +40,22 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
       left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
       top: Math.max(EDGE, Math.min(at.y, window.innerHeight - r.height - EDGE)),
     });
-    enabledItems(el)[0]?.focus();
   }, [at.x, at.y, inline]);
+
+  // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
+  // focus hidden elements. On close, focus goes back to whatever opened the menu.
+  const placed = pos !== null;
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!placed || inline || !el) return;
+    const opener = document.activeElement as HTMLElement | null;
+    enabledItems(el)[0]?.focus();
+    return () => {
+      if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
+        opener.focus();
+      }
+    };
+  }, [placed, inline]);
 
   useEffect(() => {
     if (inline) return;

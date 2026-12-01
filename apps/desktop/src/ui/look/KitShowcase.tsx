@@ -2,7 +2,7 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
-import { useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { AlertIcon, FolderIcon, LoopIcon, PauseIcon, PlayIcon, SettingsIcon } from "./icons.js";
 import { Button } from "./kit/Button.js";
 import { Dialog } from "./kit/Dialog.js";
@@ -25,6 +25,16 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [dialog, setDialog] = useState(false);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
+  const menuButton = useRef<HTMLSpanElement>(null);
+  const closeMenu = useCallback(() => setMenuAt(null), []);
+  const viewItems = [
+    { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
+    { label: "Actual size", shortcut: "Ctrl+1", onSelect: () => {} },
+    { separator: true as const },
+    { label: "Full screen", shortcut: "F11", onSelect: () => {} },
+    { label: "Reset layout", disabled: true, onSelect: () => {} },
+  ];
 
   return (
     <div className="k-kit">
@@ -96,20 +106,25 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
 
       <section className="k-kit-panel" aria-label="Menu and toasts">
         <h3 className="k-kit-head">Menu</h3>
+        <span ref={menuButton} className="k-kit-menu">
+          <Button
+            size="sm"
+            aria-haspopup="menu"
+            aria-expanded={menuAt !== null}
+            onClick={() => {
+              const r = menuButton.current?.getBoundingClientRect();
+              const gap = Number.parseFloat(
+                getComputedStyle(document.documentElement).getPropertyValue("--k-space-1"),
+              );
+              if (r) setMenuAt({ x: r.left, y: r.bottom + gap });
+            }}
+          >
+            View menu
+          </Button>
+        </span>
+        {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
         <div className="k-kit-menu">
-          <Menu
-            inline
-            at={{ x: 0, y: 0 }}
-            label="View"
-            onClose={() => {}}
-            items={[
-              { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
-              { label: "Actual size", shortcut: "Ctrl+1", onSelect: () => {} },
-              { separator: true },
-              { label: "Full screen", shortcut: "F11", onSelect: () => {} },
-              { label: "Reset layout", disabled: true, onSelect: () => {} },
-            ]}
-          />
+          <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
         </div>
         <h3 className="k-kit-head">Toasts</h3>
         <div className="k-kit-col">

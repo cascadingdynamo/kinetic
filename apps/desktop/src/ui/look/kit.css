@@ -49,13 +49,13 @@ textarea {
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: var(--k-scrollbar);
+  height: var(--k-scrollbar);
 }
 ::-webkit-scrollbar-thumb {
   background: var(--k-line);
   border: 2px solid transparent;
-  border-radius: 999px;
+  border-radius: var(--k-radius-full);
   background-clip: padding-box;
 }
 ::-webkit-scrollbar-thumb:hover {
@@ -67,8 +67,8 @@ textarea {
 }
 
 .k-icon {
-  width: 16px;
-  height: 16px;
+  width: var(--k-icon);
+  height: var(--k-icon);
   flex: none;
   display: block;
 }
@@ -207,14 +207,14 @@ textarea {
 .k-tip {
   position: fixed;
   z-index: 1000;
-  max-width: 320px;
+  max-width: var(--k-tip-max-w);
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
   color: var(--k-text);
   font-size: var(--k-text-sm);
-  line-height: 1.35;
+  line-height: var(--k-leading-tight);
   white-space: nowrap;
   pointer-events: none;
   animation: k-fade var(--k-dur-fast) var(--k-ease);
@@ -231,7 +231,7 @@ textarea {
 @keyframes k-rise {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(var(--k-space-2));
   }
 }
 
@@ -240,7 +240,7 @@ textarea {
 .k-menu {
   position: fixed;
   z-index: 900;
-  min-width: 220px;
+  min-width: var(--k-menu-min-w);
   padding: var(--k-space-1);
   border-radius: var(--k-radius);
   background: var(--k-raised);
@@ -261,11 +261,17 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
-.k-menu-item:focus-visible,
 .k-menu-item:hover,
 .k-menu-item:focus {
-  outline: none;
-  background: var(--k-accent-fill);
+  background: var(--k-press);
+}
+.k-menu-item:hover .k-kbd,
+.k-menu-item:focus .k-kbd {
+  color: var(--k-text);
+}
+.k-menu-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(-1 * var(--k-focus-offset));
 }
 .k-menu-item > span:first-child {
   flex: 1;
@@ -285,7 +291,7 @@ textarea {
 /* ---------- Dialog ---------- */
 
 .k-dialog {
-  width: min(480px, calc(100vw - 2 * var(--k-space-5)));
+  width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));
   padding: 0;
   border: 0;
@@ -401,15 +407,29 @@ textarea {
   font-size: var(--k-text-sm);
   pointer-events: none;
 }
+.k-select-wrap {
+  position: relative;
+  display: flex;
+}
 .k-select {
   appearance: none;
   padding-right: var(--k-space-6);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5' fill='none' stroke='%239a9fab' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right var(--k-space-2) center;
-  background-size: 16px 16px;
   background-color: var(--k-panel-2);
   cursor: pointer;
+}
+.k-select-wrap::after {
+  content: "";
+  position: absolute;
+  right: var(--k-space-2);
+  top: calc(50% - var(--k-icon) / 2);
+  width: var(--k-icon);
+  height: var(--k-icon);
+  background: var(--k-dim);
+  pointer-events: none;
+  /* The SVG is only a shape (alpha mask); its colour comes from the background token above. */
+  mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
+    center / contain no-repeat;
 }
 .k-select option {
   background: var(--k-raised);
@@ -431,19 +451,19 @@ textarea {
 }
 .k-toggle-track {
   position: relative;
-  width: 28px;
-  height: 16px;
+  width: var(--k-toggle-w);
+  height: var(--k-toggle-h);
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--k-radius-full);
   background: var(--k-line);
   transition: background-color var(--k-dur-fast) var(--k-ease);
 }
 .k-toggle-thumb {
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
+  top: var(--k-toggle-inset);
+  left: var(--k-toggle-inset);
+  width: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
+  height: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
   border-radius: 50%;
   background: var(--k-dim);
   transition:
@@ -454,7 +474,7 @@ textarea {
   background: var(--k-accent);
 }
 .k-toggle[aria-checked="true"] .k-toggle-thumb {
-  transform: translateX(12px);
+  transform: translateX(calc(var(--k-toggle-w) - var(--k-toggle-h)));
   background: var(--k-on-accent);
 }
 .k-toggle:hover .k-toggle-track {
@@ -474,8 +494,8 @@ textarea {
   display: flex;
   align-items: center;
   gap: var(--k-space-2);
-  min-width: 240px;
-  max-width: 420px;
+  min-width: var(--k-toast-min-w);
+  max-width: var(--k-toast-max-w);
   padding: var(--k-space-2) var(--k-space-1) var(--k-space-2) var(--k-space-3);
   border-radius: var(--k-radius);
   background: var(--k-raised);
@@ -485,10 +505,10 @@ textarea {
   animation: k-rise var(--k-dur) var(--k-ease);
 }
 .k-toast-mark {
-  width: 3px;
+  width: var(--k-space-1);
   align-self: stretch;
   flex: none;
-  border-radius: 999px;
+  border-radius: var(--k-radius-full);
   background: var(--k-dim);
 }
 .k-toast--ok .k-toast-mark {
@@ -521,16 +541,16 @@ textarea {
 .k-empty-icon {
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
+  width: var(--k-empty-icon);
+  height: var(--k-empty-icon);
   margin-bottom: var(--k-space-1);
   border: 1px solid var(--k-line);
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
 .k-empty-icon .k-icon {
-  width: 20px;
-  height: 20px;
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
 }
 .k-empty-title {
   margin: 0;
@@ -564,8 +584,8 @@ textarea {
   white-space: nowrap;
 }
 .k-status-item .k-icon {
-  width: 14px;
-  height: 14px;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
 }
 button.k-status-item {
   cursor: pointer;
@@ -615,7 +635,7 @@ button.k-status-item:hover {
 .k-menubar-slot {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: var(--k-space-1);
   min-width: 0;
   flex: 1;
 }

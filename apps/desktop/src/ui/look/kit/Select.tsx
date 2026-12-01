@@ -29,20 +29,22 @@ export function Select<T extends string>({
       <label className="k-field-label" htmlFor={id}>
         {label}
       </label>
-      <select
-        id={id}
-        className="k-input k-select"
-        value={value}
-        disabled={disabled}
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        onChange={(e) => onChange(e.target.value as T)}
-      >
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      <div className="k-select-wrap">
+        <select
+          id={id}
+          className="k-input k-select"
+          value={value}
+          disabled={disabled}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          onChange={(e) => onChange(e.target.value as T)}
+        >
+          {options.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
       {hint && (
         <span id={`${id}-hint`} className="k-field-hint">
           {hint}
