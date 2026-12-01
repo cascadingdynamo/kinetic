@@ -4,6 +4,8 @@
  * same commands as the keys, and their tooltips show those keys. Buttons do not take focus on a
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
+
+import { describeSize } from "@kinetic/project";
 import { type ReactNode, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand } from "../../commands/registry.js";
@@ -24,6 +26,7 @@ import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
+import { SAFE_AREA_REASON, safeAreasApply, useVideoSize } from "./format.js";
 import { usePreviewUi } from "./playback.js";
 import { SAFE_AREAS } from "./SafeArea.js";
 
@@ -163,6 +166,8 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeArea = useStore((s) => s.view.safeArea);
   const { full } = usePreviewUi();
+  const { width, height } = useVideoSize();
+  const verticalOnly = !safeAreasApply(width, height);
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
 
@@ -185,7 +190,10 @@ export function Transport({ fitScale }: { fitScale: number }) {
       onSelect: set(() => useStore.getState().setSafeArea("none")),
     },
     ...SAFE_AREAS.map((a) => ({
-      label: `${safeArea === a.id ? "✓ " : ""}${a.name}`,
+      label: verticalOnly
+        ? `${a.name} (${SAFE_AREA_REASON})`
+        : `${safeArea === a.id ? "✓ " : ""}${a.name}`,
+      disabled: verticalOnly,
       onSelect: set(() => useStore.getState().setSafeArea(a.id)),
     })),
   ];
@@ -201,6 +209,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <span className="k-timecode-frame">
             {frame}
             <span className="k-timecode-total"> / {last}</span>
+          </span>
+          <span className="k-transport-size" data-video-size title="Video size and aspect ratio">
+            {describeSize(width, height)}
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
           {dropping && (
