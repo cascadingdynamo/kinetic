@@ -1,0 +1,179 @@
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const launcher = resolve(import.meta.dirname, "../../apps/desktop/bin/launch-dev.mjs");
+const TEXT_START = "Kinetic couldn't start. Details are in ";
+const TEXT_BUILD = "Kinetic couldn't build. Details are in ";
+
+let tmp: string;
+beforeEach(() => {
+  tmp = mkdtempSync(join(tmpdir(), "kinetic-launch-dev-"));
+});
+afterEach(() => rmSync(tmp, { recursive: true, force: true }));
+
+/** An executable node script (shebang = the node running the test, so no PATH is needed). */
+function script(path: string, body: string) {
+  writeFileSync(path, `#!${process.execPath}\n${body}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** A fake checkout, a fake Electron, fake dialog tools that record their arguments. */
+function fixture(opts: { electronBody?: string; tools?: string[]; build?: string } = {}) {
+  const repo = join(tmp, "repo");
+  const desktop = join(repo, "apps/desktop");
+  mkdirSync(join(desktop, "src"), { recursive: true });
+  mkdirSync(join(desktop, "dist"), { recursive: true });
+  writeFileSync(join(desktop, "dist/main.cjs"), "");
+  writeFileSync(join(desktop, "src/a.ts"), "");
+  // Make dist newer than the source: not stale by default.
+  const old = new Date(Date.now() - 60_000);
+  utimesSync(join(desktop, "src/a.ts"), old, old);
+  utimesSync(join(desktop, "src"), old, old);
+  const bin = join(tmp, "bin");
+  mkdirSync(bin);
+  const marker = join(tmp, "build-ran");
+  const buildScript = script(
+    join(tmp, "build.cjs"),
+    opts.build ?? `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "x");`,
+  );
+  const electron = script(
+    join(tmp, "electron"),
+    opts.electronBody ??
+      `require("node:fs").writeFileSync(${JSON.stringify(join(tmp, "electron-env"))}, JSON.stringify({ pid: process.pid, r: process.env.ELECTRON_RUN_AS_NODE ?? null, args: process.argv.slice(2) })); setTimeout(() => {}, 30000);`,
+  );
+  const dialogLog = join(tmp, "dialogs");
+  for (const tool of opts.tools ?? []) {
+    script(
+      join(bin, tool),
+      `require("node:fs").appendFileSync(${JSON.stringify(dialogLog)}, ${JSON.stringify(tool)} + " " + JSON.stringify(process.argv.slice(2)) + "\\n");`,
+    );
+  }
+  const log = join(tmp, "state/launcher.log");
+  return { desktop, electron, buildScript, marker, bin, dialogLog, log };
+}
+
+function run(f: ReturnType<typeof fixture>, extra: string[] = []) {
+  return spawnSync(
+    process.execPath,
+    [
+      launcher,
+      "--desktop",
+      f.desktop,
+      "--electron",
+      f.electron,
+      "--log",
+      f.log,
+      "--build",
+      f.buildScript,
+      "--startup-ms",
+      "1500",
+      ...extra,
+    ],
+    {
+      encoding: "utf8",
+      timeout: 20_000,
+      env: { PATH: f.bin, ELECTRON_RUN_AS_NODE: "1", GIT_DIR: "/nonexistent" },
+    },
+  );
+}
+
+const dialogs = (f: ReturnType<typeof fixture>) =>
+  existsSync(f.dialogLog) ? readFileSync(f.dialogLog, "utf8") : "";
+
+describe("dev menu launcher (launch-dev.mjs)", () => {
+  it("rebuilds when a source is newer than dist/main.cjs", () => {
+    const f = fixture();
+    const fresh = new Date(Date.now() + 5_000);
+    utimesSync(join(f.desktop, "src/a.ts"), fresh, fresh);
+    run(f);
+    expect(existsSync(f.marker)).toBe(true);
+  });
+
+  it("does not rebuild when dist is current", () => {
+    const f = fixture();
+    run(f);
+    expect(existsSync(f.marker)).toBe(false);
+  });
+
+  it("appends a timestamped header to the log and keeps only the last 256 KB", () => {
+    const f = fixture();
+    mkdirSync(join(tmp, "state"));
+    writeFileSync(f.log, `${"x".repeat(400 * 1024)}\nOLD-TAIL\n`);
+    run(f);
+    const text = readFileSync(f.log, "utf8");
+    expect(text.length).toBeLessThan(260 * 1024);
+    expect(text).toContain("OLD-TAIL");
+    expect(text).toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/);
+  });
+
+  it("a build that fails shows a kdialog error naming the log, and exits 1", () => {
+    const f = fixture({
+      tools: ["kdialog"],
+      build: `console.log("boom-output"); process.exit(3);`,
+    });
+    const fresh = new Date(Date.now() + 5_000);
+    utimesSync(join(f.desktop, "src/a.ts"), fresh, fresh);
+    const r = run(f);
+    expect(r.status).toBe(1);
+    expect(dialogs(f)).toContain(`kdialog ["--error","${TEXT_BUILD}${f.log}."]`);
+    expect(readFileSync(f.log, "utf8")).toContain("boom-output");
+    expect(existsSync(join(tmp, "electron-env"))).toBe(false);
+  });
+
+  it("an app that exits non-zero at startup shows an error naming the log", () => {
+    const f = fixture({
+      tools: ["kdialog"],
+      electronBody: `console.error("bad-startup"); process.exit(2);`,
+    });
+    const r = run(f);
+    expect(r.status).toBe(1);
+    expect(dialogs(f)).toContain(`kdialog ["--error","${TEXT_START}${f.log}."]`);
+    expect(readFileSync(f.log, "utf8")).toContain("bad-startup");
+  });
+
+  it("falls back to zenity, then notify-send, when kdialog is missing", () => {
+    const failing = { electronBody: "process.exit(2);" };
+    const z = fixture({ ...failing, tools: ["zenity", "notify-send"] });
+    run(z);
+    expect(dialogs(z)).toContain(`zenity ["--error","--text","${TEXT_START}${z.log}."]`);
+    expect(dialogs(z)).not.toContain("notify-send");
+    rmSync(tmp, { recursive: true, force: true });
+    mkdirSync(tmp);
+    const n = fixture({ ...failing, tools: ["notify-send"] });
+    run(n);
+    expect(dialogs(n)).toContain("notify-send");
+    expect(dialogs(n)).toContain(`${TEXT_START}${n.log}.`);
+  });
+
+  it("with no dialog tool the failure is still in the log and the exit code is non-zero", () => {
+    const f = fixture({ electronBody: "process.exit(2);" });
+    const r = run(f);
+    expect(r.status).toBe(1);
+    expect(readFileSync(f.log, "utf8")).toContain("couldn't start");
+  });
+
+  it("a clean start shows no dialog and leaves the app running without ELECTRON_RUN_AS_NODE", () => {
+    const f = fixture({ tools: ["kdialog"] });
+    const r = run(f);
+    expect(r.status).toBe(0);
+    expect(dialogs(f)).toBe("");
+    const seen = JSON.parse(readFileSync(join(tmp, "electron-env"), "utf8"));
+    expect(seen.r).toBeNull();
+    expect(seen.args[0]).toBe(join(f.desktop, "dist/main.cjs"));
+    // the fake app sleeps 30 s: kill it so the test leaves nothing behind
+    process.kill(seen.pid);
+  });
+});

@@ -31,7 +31,7 @@ function run(f: ReturnType<typeof fixture>, dataHome: string) {
 }
 
 describe("dev launcher", () => {
-  it("launcher file has Terminal=false and an absolute Exec", () => {
+  it("launcher Exec runs launch-dev.mjs through Electron as Node, with Terminal=false", () => {
     const f = fixture();
     const data = join(tmp, "data");
     const r = run(f, data);
@@ -40,7 +40,9 @@ describe("dev launcher", () => {
     expect(text).toContain("[Desktop Entry]");
     expect(text).toContain("Name=Kinetic (dev)");
     expect(text).toContain("Terminal=false");
-    expect(text).toContain(`Exec="${f.electron}" "${f.main}"`);
+    expect(text).toContain(
+      `Exec=env ELECTRON_RUN_AS_NODE=1 "${f.electron}" "${join(f.root, "apps/desktop/bin/launch-dev.mjs")}"`,
+    );
     expect(f.electron.startsWith("/")).toBe(true);
   });
 

@@ -1,6 +1,6 @@
 // Writes ~/.local/share/applications/kinetic-dev.desktop so "Kinetic (dev)" appears in the
-// desktop's app menu and starts the built app without a terminal (or Node, or nvm: the launcher
-// runs the Electron binary directly). Safe to run again: it rewrites the same file.
+// desktop's app menu and starts the app without a terminal (or Node, or nvm: Electron runs
+// bin/launch-dev.mjs as Node, which rebuilds a stale build and shows a dialog if startup fails). Safe to run again: it rewrites the same file.
 // Usage: node scripts/install-dev-launcher.mjs [--root <repo>] [--electron <path>] [--main <path>]
 // Run it through `npm run desktop:install-launcher`, which builds the app first.
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
@@ -20,6 +20,7 @@ const fail = (msg) => {
 
 const root = resolve(flag("root") ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
 const main = resolve(flag("main") ?? join(root, "apps/desktop/dist/main.cjs"));
+const launchDev = join(root, "apps/desktop/bin/launch-dev.mjs");
 const icon = join(root, "apps/desktop/assets/icon.svg");
 
 let electron = flag("electron");
@@ -56,7 +57,7 @@ const lines = [
   "Type=Application",
   "Name=Kinetic (dev)",
   "Comment=Code-first video editor (development build)",
-  `Exec=${quote(electron)} ${quote(main)}`,
+  `Exec=env ELECTRON_RUN_AS_NODE=1 ${quote(electron)} ${quote(launchDev)}`,
   "Terminal=false",
   "Categories=AudioVideo;Video;",
 ];

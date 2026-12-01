@@ -3,37 +3,16 @@
 // Builds the desktop bundles first when they are missing or older than the sources; the build's
 // output goes to stderr, so with --json stdout carries nothing but the command's JSON.
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, readdirSync, statSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isStale } from "./stale.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
-const repo = join(desktop, "..", "..");
 const main = join(desktop, "dist", "main.cjs");
-const sources = [
-  join(desktop, "src"),
-  join(desktop, "build.mjs"),
-  join(repo, "packages", "engine", "src"),
-  join(repo, "packages", "project", "src"),
-];
 
-function newest(path) {
-  if (!existsSync(path)) return 0;
-  const s = statSync(path);
-  if (!s.isDirectory()) return s.mtimeMs;
-  let max = 0;
-  for (const name of readdirSync(path)) max = Math.max(max, newest(join(path, name)));
-  return max;
-}
-
-function stale() {
-  if (!existsSync(main)) return true;
-  const built = statSync(main).mtimeMs;
-  return sources.some((s) => newest(s) > built);
-}
-
-if (stale()) {
+if (isStale(desktop)) {
   // stdout of the build goes to stderr: stdout belongs to the command.
   execFileSync(process.execPath, [join(desktop, "build.mjs")], {
     cwd: desktop,
