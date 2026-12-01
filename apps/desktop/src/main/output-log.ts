@@ -24,6 +24,8 @@ export interface OutputRun {
 }
 
 const KEEP_RUNS = 10;
+/** A run file stops growing here, so reading its tail at crash time stays quick. */
+const MAX_RUN_BYTES = 2 * 1024 * 1024;
 
 function scrub(e: OutputEntry): OutputEntry {
   return {
@@ -35,7 +37,12 @@ function scrub(e: OutputEntry): OutputEntry {
 }
 
 /** `dir` is the diagnostics folder; files go in its `output/` folder. */
-export function startOutputRun(dir: string, now = new Date(), pid = process.pid): OutputRun {
+export function startOutputRun(
+  dir: string,
+  now = new Date(),
+  pid = process.pid,
+  maxBytes = MAX_RUN_BYTES,
+): OutputRun {
   const out = join(dir, "output");
   mkdirSync(out, { recursive: true });
   const path = join(out, `run-${fileStamp(now)}-${pid}.jsonl`);
@@ -53,10 +60,18 @@ export function startOutputRun(dir: string, now = new Date(), pid = process.pid)
       // still open elsewhere; the next launch tries again
     }
   }
+  let size = 0;
+  let full = false;
   return {
     path,
     append(e) {
-      const line = `${JSON.stringify(scrub(e))}\n`;
+      if (full) return;
+      let line = `${JSON.stringify(scrub(e))}\n`;
+      if (size + Buffer.byteLength(line) > maxBytes) {
+        full = true;
+        line = `${JSON.stringify({ id: 0, time: Date.now(), level: "warn", source: "Output", text: "Output log truncated: this run's file is full" })}\n`;
+      }
+      size += Buffer.byteLength(line);
       appendFileSync(path, line);
       appendFileSync(latest, line);
     },

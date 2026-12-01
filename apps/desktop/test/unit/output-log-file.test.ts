@@ -1,4 +1,12 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -85,6 +93,22 @@ describe("the output run file", () => {
   });
 });
 
+describe("the size of a run file", () => {
+  it("stops at the cap with one final 'truncated' line", () => {
+    const dir = temp();
+    const run = startOutputRun(dir, new Date(), 1, 600);
+    for (let i = 1; i <= 20; i++) run.append(entry(i, "x".repeat(40)));
+    const saved = readFileSync(run.path, "utf8").trimEnd().split("\n");
+    expect(saved.length).toBeLessThan(20);
+    expect(JSON.parse(saved.at(-1) as string).text).toContain("truncated");
+    expect(saved.filter((l) => l.includes("truncated"))).toHaveLength(1);
+    expect(readFileSync(run.path, "utf8")).toBe(
+      readFileSync(join(dir, "output", "latest.jsonl"), "utf8"),
+    );
+    expect(statSync(run.path).size).toBeLessThan(900);
+  });
+});
+
 describe("output:append validation", () => {
   it("rejects a malformed entry and caps long text", () => {
     expect(parseOutputEntry(null)).toBeNull();
@@ -94,6 +118,11 @@ describe("output:append validation", () => {
     expect(parseOutputEntry({ ...entry(1), id: "1" })).toBeNull();
     expect(parseOutputEntry({ ...entry(1), time: Number.NaN })).toBeNull();
     expect(parseOutputEntry({ ...entry(1), detail: 7 })).toBeNull();
+    expect(parseOutputEntry({ ...entry(1), time: 1e20 })).toBeNull();
+    expect(parseOutputEntry({ ...entry(1), time: 1.5 })).toBeNull();
+    expect(parseOutputEntry({ ...entry(1), id: 2 ** 60 })).toBeNull();
+    expect(parseOutputEntry({ ...entry(1), id: 0.5 })).toBeNull();
+    expect(parseOutputEntry({ ...entry(1), time: 8.64e15 })).not.toBeNull();
     const long = parseOutputEntry({
       ...entry(1, "t".repeat(OUTPUT_TEXT_MAX + 50)),
       detail: "d".repeat(OUTPUT_DETAIL_MAX + 50),

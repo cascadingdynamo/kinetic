@@ -1,6 +1,12 @@
 import type { CrashReport } from "./crash-report.js";
 import { redactPaths } from "./sinks.js";
 
+/** An ISO time, or the raw value when it isn't a date (report files are not re-validated). */
+function isoTime(t: unknown): string {
+  const d = new Date(t as number);
+  return Number.isNaN(d.getTime()) ? String(t) : d.toISOString();
+}
+
 const json = (v: unknown) => JSON.stringify(v);
 
 /**
@@ -50,7 +56,7 @@ export function formatReportText(r: CrashReport, opts: { includeOutput?: boolean
       ...(r.outputTail.length === 0
         ? ["  Nothing in Output"]
         : r.outputTail.flatMap((e) => [
-            `  ${new Date(e.time).toISOString()} ${e.level} ${e.source} ${e.text}`,
+            `  ${isoTime(e.time)} ${e.level} ${e.source} ${e.text}`,
             ...(e.detail ? e.detail.split("\n").map((l) => `    ${l}`) : []),
           ])),
     );

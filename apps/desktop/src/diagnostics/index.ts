@@ -6,7 +6,9 @@
  * - Local-first: nothing leaves the machine. Extra destinations are `DiagnosticsSink`s, and any
  *   sink that sends data off-machine must pass text through `redactPaths`.
  * - PRIVACY: never log or store project CONTENT (prop values, file contents, text). Log ids,
- *   frame numbers and operation names only. Reports are meant to be safe to share.
+ *   frame numbers and operation names only. Reports are meant to be safe to share. The one
+ *   exception is the Output log (`output/`, and `outputTail` in reports): it holds the user's
+ *   own error messages, with only the home folder hidden. "Copy as text" includes it unless unticked.
  * - To change where reports go or what they hold, edit this folder only.
  */
 import { mkdirSync } from "node:fs";

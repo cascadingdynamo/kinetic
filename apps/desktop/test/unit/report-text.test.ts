@@ -78,6 +78,14 @@ describe("report text: the Output section", () => {
     expect(formatReportText(report)).not.toContain("Output (this run)");
   });
 
+  it("prints a bad time as it is instead of throwing", () => {
+    const bad = {
+      ...report,
+      outputTail: [{ id: 1, time: 1e20, level: "info" as const, source: "x", text: "hi" }],
+    };
+    expect(formatReportText(bad)).toContain("100000000000000000000 info x hi");
+  });
+
   it("says so when the run had no output", () => {
     expect(formatReportText({ ...report, outputTail: [] })).toContain("Nothing in Output");
   });

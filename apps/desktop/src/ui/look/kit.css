@@ -1063,8 +1063,12 @@ button.k-status-item:hover {
 }
 .k-report-option:has(input:focus-visible) {
   outline: var(--k-focus);
-  outline-offset: 2px;
+  outline-offset: var(--k-focus-offset);
   border-radius: var(--k-radius);
+}
+/* One ring, on the label: the global ring on the box itself would nest inside it. */
+.k-report-option input:focus-visible {
+  outline: none;
 }
 .k-report-empty {
   margin: 0;
