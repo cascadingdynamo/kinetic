@@ -386,6 +386,44 @@ Answers three questions on this Steam Deck before anything depends on them: (a) 
 
 ---
 
+---
+
+### Task 11: Automated versioning (runs right after Task 1)
+
+Owner requirement: version numbers are **computed, never declared**. `main` holds releases only. Every merge into `main` that contains a `feat` or `fix` becomes a tagged release automatically.
+
+**Files:**
+- Create: `commitlint.config.js`, `.githooks/commit-msg`, `cliff.toml`, `.github/workflows/ci.yml`, `.github/workflows/release-preview.yml`, `.github/workflows/release.yml`, `docs/VERSIONING.md`, `docs/decisions/0002-automated-versioning.md`, `scripts/next-version.sh`
+- Modify: `.githooks/pre-commit` (refuse commits on `main`), root `package.json` (devDeps `@commitlint/cli@^21.3.0 @commitlint/config-conventional@^21 git-cliff@^2.14.2`; scripts `version:next`, `changelog`), all `package.json` `"version"` fields → `"0.0.0"`, `CLAUDE.md` (short "Commits and versions" section pointing at docs/VERSIONING.md)
+- Modify: `packages/engine/src/index.ts` + `packages/engine/test/smoke.test.ts`: remove `ENGINE_VERSION` and the smoke test (a hand-typed version number is exactly the drift this task removes). Make sure the `unit` project still passes with no tests until Task 3 adds some.
+
+**Interfaces:**
+- Produces: `npm run version:next` prints the version the current branch would release as (e.g. `0.1.0`), or `none` if nothing releasable. `npm run changelog` prints the full changelog from tags. **The only source of the app version is git tags (`vX.Y.Z`).** Later build steps read it with `git describe --tags --abbrev=0` (fallback `0.0.0-dev`).
+
+**Rules (exact):**
+- Commit format: Conventional Commits, enforced locally (commit-msg hook) and in CI. Allowed types: `feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert, spike`. Breaking = `!` after the type/scope **or** a `BREAKING CHANGE:` footer. Header ≤ 100 chars. The `Co-Authored-By` trailer must pass.
+- Bump (git-cliff `[bump]`, pre-1.0): `features_always_bump_minor = true`, `breaking_always_bump_major = false`, `initial_tag = "v0.1.0"`. Result: breaking or feat → minor, otherwise fix/perf → patch. `docs/test/build/ci/chore/style/refactor/spike` only → **no release**. Commit parsers skip merge commits (`^Merge`). `cliff.toml` has a commented block, "**1.0 switch**: set both to false", and docs/VERSIONING.md explains that flipping it is the owner's decision only.
+- Changelog groups: **Breaking**, **Added** (feat), **Fixed** (fix), **Performance** (perf). Other types are hidden.
+- `pre-commit` additionally fails with `Commits on main are not allowed. main is for releases. Use a feature branch.` when the current branch is `main`.
+- PRs into `main` are merged with a **merge commit** (not squash), so the individual commit labels survive. Note this in VERSIONING.md.
+- Workflows (pin actions: `actions/checkout@v7`, `actions/setup-node@v7` with `node-version: 26`, `marocchino/sticky-pull-request-comment@v3`; `fetch-depth: 0` wherever git-cliff runs; use the repo's own `npx git-cliff` so CI and local use the same version):
+  - `ci.yml`: on `push` (all branches) and `pull_request`: `npm ci`, `npm run check:fast`, and on PRs `npx commitlint --from origin/${{ github.base_ref }} --to HEAD`. (Electron integration tests join CI later under `xvfb-run`; out of scope here.)
+  - `release-preview.yml`: on `pull_request` to `main`: compute the bumped version and the unreleased changelog and post a sticky comment: `Merging this releases **vX.Y.Z**` + counts per group + the changelog, or `Merging this creates no release (only docs/chores/tests).`
+  - `release.yml`: on `push` to `main`, `permissions: contents: write`: compute the bumped version. If it's releasable and the tag doesn't exist, create the annotated tag `vX.Y.Z` and a GitHub Release (`gh release create`) whose notes are that version's changelog. **No commits back to main.**
+- `scripts/next-version.sh`: the shared logic used by `version:next` and both release workflows, so the number is computed one way everywhere.
+
+- [ ] **Step 1: Write failing checks** as a small script test `scripts/test-versioning.sh` that builds a throwaway repo in a temp dir (copying `cliff.toml`, `commitlint.config.js` and `scripts/next-version.sh`) and asserts:
+  - no tags + commits `chore: a`, `fix: b` → `0.1.0` (initial).
+  - tag `v0.1.0` + `fix: c` → `0.1.1`. + `feat: d` → `0.2.0`. + `feat!: e` → `0.2.0` (pre-1.0 breaking = minor). + only `docs: f` → `none`.
+  - a `Merge branch 'x'` commit is ignored.
+  - commitlint rejects `added stuff` and `Feat: x`, and accepts `feat(engine): add easing` and `fix!: drop field`.
+  Wire it as `npm run test:versioning` (part of `check:fast`).
+- [ ] **Step 2:** Run it. Expected: FAIL (configs missing).
+- [ ] **Step 3:** Implement the configs, hooks, script, workflows and docs. `docs/VERSIONING.md`, in plain English: how commit labels map to versions (with the table), how to preview (`npm run version:next`, PR comment), what happens on merge, the 1.0 switch, and "never hand-edit a version number."
+- [ ] **Step 4:** Run `npm run test:versioning` and `npm run check:fast`. Expected: PASS. Verify the hook: `git commit --allow-empty -m "bad message"` is rejected, and run the `main` guard against a temp repo, **not** this one.
+- [ ] **Step 5:** Validate the workflow YAML syntax locally (e.g. `npx --yes @action-validator/cli` or parse with a YAML parser). They can't run until pushed.
+- [ ] **Step 6: Commit** `ci: automate versioning from conventional commits`.
+
 ## Done means
 
 - `npm run check` is green.
