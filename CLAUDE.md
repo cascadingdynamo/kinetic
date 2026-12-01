@@ -9,6 +9,14 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
 
+## UI rules (from the owner)
+- "If you need text to explain it, it's usually bad UI or bad UX." Fix the picture before adding labels or hints.
+- No content shifts, horizontal or vertical: reserve space, overlay instead of insert, keep scrollbar gutters stable.
+- No "default AI" styling: no accent side stripes, glows, gradient fills, tracked-caps eyebrows, or everything-a-pill.
+- In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports). The words still go in the tooltip and the accessible label.
+- Look: "tight but approachable". Design tokens only.
+- Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
+
 ## Commits and versions
 - Commit messages are Conventional Commits (`feat(engine): add easing`, `fix!: drop field`); a commit-msg hook enforces it. The label decides the version.
 - Versions are computed from the labels and tags, never hand-edited. Merge PRs with a merge commit, not squash. Details: `docs/VERSIONING.md`.
