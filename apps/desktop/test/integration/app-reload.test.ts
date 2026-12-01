@@ -1,0 +1,131 @@
+/**
+ * Hot reload in the real window: edit the project on disk and the app keeps its frame, keeps the
+ * last good preview when a change is broken, and survives its folder being renamed.
+ */
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+
+let app: AppHarness | undefined;
+const temps: string[] = [];
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+function copyExample(): string {
+  const root = mkdtempSync(join(tmpdir(), "kinetic-reload-"));
+  temps.push(root);
+  const dir = join(root, "hello-short");
+  cpSync(EXAMPLE_PROJECT, dir, { recursive: true });
+  return dir;
+}
+
+const STORE = "window.__kineticPreview.store.getState()";
+const FRAME = 45;
+
+/** Draws FRAME of the project in the store and returns an FNV hash of its pixels. */
+const HASH = `(async () => {
+  const { PreviewWorker, load } = window.__kineticPreview;
+  const pw = new PreviewWorker({});
+  await pw.load(load());
+  const { bitmap } = await pw.frame(${FRAME});
+  pw.dispose();
+  const c = document.createElement("canvas");
+  c.width = bitmap.width; c.height = bitmap.height;
+  const ctx = c.getContext("2d");
+  ctx.drawImage(bitmap, 0, 0);
+  const d = new Uint32Array(ctx.getImageData(0, 0, c.width, c.height).data.buffer);
+  let h = 2166136261;
+  for (let i = 0; i < d.length; i++) { h ^= d[i]; h = Math.imul(h, 16777619) >>> 0; }
+  return h;
+})()`;
+
+async function openCopy(): Promise<string> {
+  const dir = copyExample();
+  app = await launchApp({ size: [1280, 800], folder: dir, mode: "hidden" });
+  await vi.waitFor(
+    async () => expect(await app?.ui(`${STORE}.project?.name`)).toBe("hello-short"),
+    {
+      timeout: 15000,
+    },
+  );
+  return dir;
+}
+
+describe("hot reload", () => {
+  it("editing a clip's prop on disk updates the preview on the same frame", async () => {
+    const dir = await openCopy();
+    await app?.ui(`${STORE}.setFrame(${FRAME})`);
+    const before = await app?.ui(HASH);
+    const file = join(dir, "project.json");
+    const text = readFileSync(file, "utf8");
+    expect(text).toContain('"#f5f2eb"');
+    writeFileSync(file, text.replaceAll('"#f5f2eb"', '"#22dd55"'));
+    await vi.waitFor(
+      async () =>
+        expect(await app?.ui(`${STORE}.toasts.map(t => t.text)`)).toContain(
+          "project.json reloaded",
+        ),
+      { timeout: 10000 },
+    );
+    expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
+    const after = await app?.ui(HASH);
+    expect(after).not.toBe(before);
+  });
+
+  it("invalid JSON on disk → Problems shows json-syntax, preview frame still drawn, title shows problems", async () => {
+    const dir = await openCopy();
+    await app?.ui(`${STORE}.setFrame(${FRAME})`);
+    const before = await app?.ui(HASH);
+    const original = readFileSync(join(dir, "project.json"), "utf8");
+    writeFileSync(join(dir, "project.json"), '{"schemaVersion": 1,');
+    await vi.waitFor(
+      async () =>
+        expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain("json-syntax"),
+      { timeout: 10000 },
+    );
+    await vi.waitFor(async () =>
+      expect(await app?.title()).toBe("hello-short · Kinetic — problems"),
+    );
+    expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
+    expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
+    expect(await app?.ui(HASH)).toBe(before);
+    // Fixing the file clears the problem and the title.
+    writeFileSync(join(dir, "project.json"), original);
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+      timeout: 10000,
+    });
+  });
+
+  it("renaming the project folder → problem 'project folder is gone', preview stays, File → Open works", async () => {
+    const dir = await openCopy();
+    await app?.ui(`${STORE}.setFrame(${FRAME})`);
+    const before = await app?.ui(HASH);
+    renameSync(dir, `${dir}-renamed`);
+    await vi.waitFor(
+      async () =>
+        expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain(
+          "project-folder-gone",
+        ),
+      { timeout: 10000 },
+    );
+    expect(await app?.ui(`${STORE}.problems.map(p => p.message)`)).toContain(
+      "project folder is gone",
+    );
+    expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
+    expect(await app?.ui(HASH)).toBe(before);
+    expect(await app?.ui("!document.querySelector('[data-start-screen]')")).toBe(true);
+    // Opening a project still works.
+    const r = await app?.ui(`window.kinetic.project.open(${JSON.stringify(EXAMPLE_PROJECT)})`);
+    expect(r).toEqual({ ok: true });
+    await vi.waitFor(async () =>
+      expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).not.toContain(
+        "project-folder-gone",
+      ),
+    );
+  });
+});

@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { ProjectSession } from "../../src/main/project-session.js";
@@ -67,3 +67,123 @@ describe("buildLoadPayload", () => {
     expect(load?.assets).toEqual([]);
   });
 });
+
+describe("ProjectSession watching", () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const real = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
+  const sessions: ProjectSession[] = [];
+
+  async function openCopy(): Promise<{ dir: string; got: ProjectPayload[]; s: ProjectSession }> {
+    const dir = join(temp(), "proj");
+    cpSync(fx("ok"), dir, { recursive: true });
+    const got: ProjectPayload[] = [];
+    const s = await ProjectSession.open(dir, (p) => got.push(p));
+    sessions.push(s);
+    return { dir, got, s };
+  }
+  /** Lets real file events arrive, then runs the (fake) debounce and the reload. */
+  async function settle(): Promise<void> {
+    await real(80);
+    await vi.advanceTimersByTimeAsync(400);
+    for (let i = 0; i < 20; i++) await real(25); // the reload itself reads real files
+    await vi.advanceTimersByTimeAsync(400);
+  }
+  const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
+
+  afterEach(() => {
+    for (const s of sessions.splice(0)) s.close();
+    vi.useRealTimers();
+  });
+
+  it("10 writes within 100 ms → exactly one reload", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got } = await openCopy();
+    const file = join(dir, "project.json");
+    for (let i = 0; i < 10; i++) {
+      writeFileSync(file, readJson(dir, i));
+      await real(5);
+    }
+    await settle();
+    expect(reloads(got)).toHaveLength(1);
+    expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
+    expect(reloads(got)[0]?.load).not.toBeNull();
+  });
+
+  it("half-written project.json then the complete one → final payload valid", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got } = await openCopy();
+    const file = join(dir, "project.json");
+    const full = readJson(dir, 7);
+    writeFileSync(file, full.slice(0, 40));
+    await settle();
+    expect(got.at(-1)?.load).toBeNull();
+    expect(got.at(-1)?.problems.some((p) => p.code === "json-syntax")).toBe(true);
+    writeFileSync(file, full);
+    await settle();
+    const last = got.at(-1);
+    expect(last?.reason).toBe("reload");
+    expect(last?.load).not.toBeNull();
+    expect(last?.problems.filter((p) => p.severity === "error")).toEqual([]);
+  });
+
+  it("an editor's write-temp-then-rename save is one reload", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got } = await openCopy();
+    writeFileSync(join(dir, "project.json.tmp"), readJson(dir, 9));
+    renameSync(join(dir, "project.json.tmp"), join(dir, "project.json"));
+    await settle();
+    expect(reloads(got)).toHaveLength(1);
+    expect(reloads(got)[0]?.changed).toContain("project.json");
+  });
+
+  it("a new component file is picked up", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got } = await openCopy();
+    writeFileSync(
+      join(dir, "components", "Extra.ts"),
+      'import { defineComponent } from "kinetic";\nexport default defineComponent({ props: {}, render() {} });\n',
+    );
+    await settle();
+    const r = reloads(got);
+    expect(r.length).toBeGreaterThanOrEqual(1);
+    expect(r.at(-1)?.changed).toContain("components/Extra.ts");
+    expect(r.at(-1)?.load?.componentCode).toContain("Extra");
+  });
+
+  it("folder deleted → one 'gone' payload, watcher closed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got, s } = await openCopy();
+    rmSync(dir, { recursive: true, force: true });
+    await settle();
+    await settle();
+    const gone = got.filter((p) => p.reason === "gone");
+    expect(gone).toHaveLength(1);
+    expect(gone[0]?.load).toBeNull();
+    expect(got.at(-1)?.reason).toBe("gone");
+    expect(s.isWatching).toBe(false);
+  });
+
+  it("folder renamed → 'gone' too", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got } = await openCopy();
+    renameSync(dir, `${dir}-moved`);
+    temps.push(`${dir}-moved`);
+    await settle();
+    expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
+  });
+
+  it("close stops the watching: no payload after close", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got, s } = await openCopy();
+    s.close();
+    writeFileSync(join(dir, "project.json"), readJson(dir, 3));
+    await settle();
+    expect(got).toHaveLength(1);
+  });
+});
+
+/** The project.json of the fixture with the first clip's size set to `n` (valid JSON). */
+function readJson(dir: string, n: number): string {
+  const text = readFileSync(join(dir, "project.json"), "utf8");
+  return text.replace(/"size": \d+/, `"size": ${100 + n}`);
+}

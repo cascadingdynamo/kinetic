@@ -206,8 +206,9 @@ export const useStore = create<StoreState>()((set, get) => ({
 
   toast(text, tone, actions) {
     set((s) => ({
+      // The same words again replace the old toast (a burst of saves shows one, not a stack).
       toasts: [
-        ...s.toasts,
+        ...s.toasts.filter((t) => t.text !== text || t.actions),
         { id: nextToastId++, text, ...(tone ? { tone } : {}), ...(actions ? { actions } : {}) },
       ],
     }));

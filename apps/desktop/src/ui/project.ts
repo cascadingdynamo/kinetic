@@ -4,6 +4,8 @@
  * Main does the opening (see main/ipc.ts); nothing here touches files.
  */
 import { useSyncExternalStore } from "react";
+import type { ProjectPayload } from "../shared/bridge.js";
+import type { ToastTone } from "./look/kit/Toast.js";
 import { useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -94,7 +96,31 @@ export async function closeProject(): Promise<void> {
   void refreshRecent();
 }
 
-export const titleFor = (name: string | null): string => (name ? `${name} · Kinetic` : "Kinetic");
+export const titleFor = (name: string | null, hasErrors = false): string =>
+  name ? `${name} · Kinetic${hasErrors ? " — problems" : ""}` : "Kinetic";
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The one toast for a reload or a vanished folder: says what changed, or that the broken change
+ * is not being shown. Returns null when there is nothing to say.
+ */
+export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone } | null {
+  if (p.reason === "open") return null;
+  if (p.reason === "gone") {
+    return { text: "Project folder is gone · showing the last good version", tone: "bad" };
+  }
+  if (p.load === null || p.problems.some((x) => x.severity === "error")) {
+    return { text: "Project has errors · showing the last good version", tone: "bad" };
+  }
+  const parts: string[] = [];
+  if (p.changed.includes("project.json")) parts.push("project.json reloaded");
+  const comps = p.changed.filter((c) => c.startsWith("components/")).length;
+  if (comps > 0) parts.push(`${plural(comps, "component", "components")} rebuilt`);
+  const assets = p.changed.filter((c) => c !== "project.json" && !c.startsWith("components/"));
+  if (assets.length > 0) parts.push(`${plural(assets.length, "asset", "assets")} reloaded`);
+  return parts.length > 0 ? { text: parts.join(" · ") } : { text: "Project reloaded" };
+}
 
 /** Connects the page to main: payloads into the store, errors into toasts, the title in step. */
 export function connectProject(): () => void {
@@ -102,18 +128,22 @@ export function connectProject(): () => void {
   const offError = bridge.onError(fail);
   const offPayload = bridge.onPayload((p) => {
     useStore.getState().applyPayload(p);
+    const t = reloadToast(p);
+    if (t) useStore.getState().toast(t.text, t.tone);
     void refreshRecent();
   });
-  const setTitle = (name: string | null) => {
-    void win.setTitle(titleFor(name)).catch(() => {});
-  };
-  setTitle(useStore.getState().project?.name ?? null);
-  let shown = useStore.getState().project?.name ?? null;
+  const titleOf = (s: ReturnType<typeof useStore.getState>): string =>
+    titleFor(
+      s.project?.name ?? null,
+      s.problems.some((p) => p.severity === "error"),
+    );
+  let shown = titleOf(useStore.getState());
+  void win.setTitle(shown).catch(() => {});
   const offStore = useStore.subscribe((s) => {
-    const name = s.project?.name ?? null;
-    if (name === shown) return;
-    shown = name;
-    setTitle(name);
+    const title = titleOf(s);
+    if (title === shown) return;
+    shown = title;
+    void win.setTitle(title).catch(() => {});
   });
   void refreshRecent();
   return () => {

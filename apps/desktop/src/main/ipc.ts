@@ -103,10 +103,20 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const mine = ++latest;
     let payload: ProjectPayload | undefined;
     let next: ProjectSession;
+    let opened = false;
     try {
       next = await ProjectSession.open(dir, (p) => {
-        payload = p;
+        if (!opened) {
+          payload = p; // the opening payload: held until this open is known to be the newest
+          return;
+        }
+        // Later payloads are the watcher's (reload, gone): straight to the page.
+        if (session !== next || wc.isDestroyed()) return;
+        // A page reload gets the last good project again, as an open.
+        if (p.load) lastPayload = { ...p, changed: [], reason: "open" };
+        wc.send("project:payload", p);
       });
+      opened = true;
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (message === MISSING) await forgetRecent(dir);

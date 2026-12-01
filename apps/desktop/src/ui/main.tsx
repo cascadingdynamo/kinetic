@@ -5,9 +5,14 @@ import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { useStore } from "./store.js";
 
-// A handle for the integration tests (and devtools): the preview worker and the loaded project.
+// A handle for the integration tests (and devtools): the preview worker, the loaded project and
+// the store.
 Object.assign(window, {
-  __kineticPreview: { PreviewWorker, load: () => useStore.getState().project?.load },
+  __kineticPreview: {
+    PreviewWorker,
+    load: () => useStore.getState().project?.load,
+    store: useStore,
+  },
 });
 
 const root = document.getElementById("root");
