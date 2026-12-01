@@ -1,12 +1,14 @@
 /**
  * Keeps one crashing panel inside its own panel. A render error in a panel shows "<Title> stopped
  * working", the reason on one line and a Try again button that mounts the panel afresh; the dock
- * and every other panel keep working. The crash goes to the diagnostics log only (it is Kinetic's
+ * and every other panel keep working. After Try again the keyboard goes into the panel (the button
+ * is gone); if the panel fails again at once the title says "still isn't working" and the keyboard
+ * stays on the new Try again. The crash goes to the diagnostics log only (it is Kinetic's
  * or an extension's problem, not the user's project, so never Output) and it is a log entry, not a
  * crash report: the app did not crash.
  */
 import "./panel-error.css";
-import { Component, type ErrorInfo, Fragment, type ReactNode } from "react";
+import { Component, createRef, type ErrorInfo, Fragment, type ReactNode } from "react";
 import { oneLine } from "../../shared/one-line.js";
 import { ipcMessage } from "../../shared/project-error.js";
 import { sendDiag } from "../diagnostics.js";
@@ -16,9 +18,16 @@ import { EmptyState } from "../look/kit/EmptyState.js";
 
 const MAX = 200;
 
-/** The words for a crashed panel. */
-export function panelErrorView(title: string, error: unknown): { title: string; body: string } {
-  return { title: `${title} stopped working`, body: oneLine(ipcMessage(error), MAX) };
+/** The words for a crashed panel; `again` after a Try again that failed too. */
+export function panelErrorView(
+  title: string,
+  error: unknown,
+  again = false,
+): { title: string; body: string } {
+  return {
+    title: again ? `${title} still isn't working` : `${title} stopped working`,
+    body: oneLine(ipcMessage(error), MAX) || "No details",
+  };
 }
 
 interface Props {
@@ -29,10 +38,14 @@ interface Props {
 interface State {
   error: Error | null;
   attempt: number;
+  /** True from a Try again until the panel has rendered (or failed) once more. */
+  retrying: boolean;
 }
 
 export class PanelErrorBoundary extends Component<Props, State> {
-  override state: State = { error: null, attempt: 0 };
+  override state: State = { error: null, attempt: 0, retrying: false };
+  private readonly box = createRef<HTMLDivElement>();
+  private readonly mark = createRef<HTMLSpanElement>();
 
   static getDerivedStateFromError(error: unknown): Partial<State> {
     return { error: error instanceof Error ? error : new Error(String(error)) };
@@ -52,19 +65,43 @@ export class PanelErrorBoundary extends Component<Props, State> {
   }
 
   private retry = (): void => {
-    this.setState((s) => ({ error: null, attempt: s.attempt + 1 }));
+    this.setState((s) => ({ error: null, attempt: s.attempt + 1, retrying: true }));
   };
+
+  override componentDidUpdate(): void {
+    if (!this.state.retrying) return;
+    if (this.state.error) {
+      // Failed again: the keyboard stays on (the new) Try again.
+      this.box.current?.querySelector("button")?.focus();
+    } else {
+      // Back: the panel's host takes the keyboard (the button that had it is gone).
+      const host = this.mark.current?.parentElement;
+      if (host) {
+        host.tabIndex = -1;
+        host.focus({ preventScroll: true });
+      }
+    }
+    this.setState({ retrying: false });
+  }
 
   override render(): ReactNode {
     const { error, attempt } = this.state;
-    if (!error) return <Fragment key={attempt}>{this.props.children}</Fragment>;
-    const view = panelErrorView(this.props.title, error);
+    if (!error) {
+      return (
+        <>
+          {/* Finds the panel's host after a retry; takes no room. */}
+          <span ref={this.mark} hidden />
+          <Fragment key={attempt}>{this.props.children}</Fragment>
+        </>
+      );
+    }
+    const view = panelErrorView(this.props.title, error, attempt > 0);
     return (
-      <div className="k-panel-error" data-panel-error={this.props.panelId} role="alert">
+      <div className="k-panel-error" data-panel-error={this.props.panelId} ref={this.box}>
         <EmptyState
           icon={<AlertIcon />}
           title={view.title}
-          body={view.body}
+          body={<span role="alert">{view.body}</span>}
           actions={
             <Button variant="primary" onClick={this.retry}>
               Try again

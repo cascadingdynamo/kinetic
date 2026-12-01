@@ -555,6 +555,7 @@ describe.each([
     press(a, "Enter");
   }
 
+  const groupOfCrashy = `document.querySelector('.k-tab[data-panel="test.crash"]')?.closest('.dv-groupview')`;
   it("a panel that throws shows a contained error with Try again; the dock and other panels keep working", async () => {
     const a = await start();
     await showCrashy(a, true);
@@ -562,7 +563,10 @@ describe.each([
     expect(await a.ui(`${CRASH}.textContent`)).toContain("Crashy stopped working");
     expect(await a.ui(`${CRASH}.textContent`)).toContain("boom");
     expect(await a.ui(`${CRASH}.textContent`)).not.toContain("somewhere");
-    expect(await a.ui(`${CRASH}.getAttribute('role')`)).toBe("alert");
+    // The alert is the message only, never the button.
+    expect(await a.ui(`${CRASH}.getAttribute('role')`)).toBeNull();
+    expect(await a.ui(`${CRASH}.querySelector('[role=alert]')?.textContent`)).toContain("boom");
+    expect(await a.ui(`!!${CRASH}.querySelector('[role=alert] button')`)).toBe(false);
     expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true);
     // the error fits inside its own group
     const fits = await a.ui(`(() => { const e = ${CRASH}.getBoundingClientRect();
@@ -570,9 +574,14 @@ describe.each([
       return e.left >= g.left - 1 && e.right <= g.right + 1 && e.bottom <= g.bottom + 1; })()`);
     expect(fits).toBe(true);
     await a.ui("window.__crash = false");
-    await a.ui(`${TRY_AGAIN}.click()`);
+    await a.ui(`${TRY_AGAIN}.focus(); ${TRY_AGAIN}.click(); 0`);
     await until(a, `!${CRASH}`);
     expect(await a.ui(`!!${CRASH}`)).toBe(false);
+    // The focused button is gone: the keyboard lands in the panel, not on the page.
+    await until(
+      a,
+      `document.activeElement !== document.body && !!${groupOfCrashy}?.contains(document.activeElement)`,
+    );
   });
 
   it("a panel that still throws after Try again shows the error state again; the other panels stay", async () => {
@@ -580,9 +589,10 @@ describe.each([
     await showCrashy(a, true);
     await until(a, `!!${CRASH}`);
     const before = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("checks"))];
-    await a.ui(`${TRY_AGAIN}.click()`);
-    await sleep(300);
-    expect(await a.ui(`!!${CRASH}`)).toBe(true);
+    await a.ui(`${TRY_AGAIN}.focus(); ${TRY_AGAIN}.click(); 0`);
+    // A retry that fails again says so, and the keyboard is on the new Try again.
+    await until(a, `${CRASH}?.textContent.includes("Crashy still isn't working")`);
+    await until(a, `document.activeElement === ${TRY_AGAIN}`);
     expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true);
     // no content shift: retrying moves nothing
     const after = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("checks"))];
