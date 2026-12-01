@@ -316,6 +316,21 @@ describe("PreviewWorker", () => {
     await expect(f).rejects.toThrow();
   });
   describe("diagnostics", () => {
+    it("by default sends worker events on the worker channel (main labels them proc worker)", async () => {
+      const send = vi.fn();
+      const sendWorker = vi.fn();
+      vi.stubGlobal("window", { kinetic: { diagnostics: { send, sendWorker } } });
+      const pw = new PreviewWorker();
+      const w = await loadedWorker(pw);
+      const forged: DiagMessage = {
+        type: "crash",
+        payload: { kind: "exception", proc: "ui", message: "forged" },
+      };
+      w.reply({ type: "diag", msg: forged });
+      expect(sendWorker).toHaveBeenCalledWith(forged);
+      expect(send).not.toHaveBeenCalled();
+    });
+
     it("sends the worker's crash events to diagnostics, as proc worker", async () => {
       const sent: DiagMessage[] = [];
       const pw = new PreviewWorker({ onDiag: (m) => sent.push(m) });

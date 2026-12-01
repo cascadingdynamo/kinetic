@@ -3,7 +3,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { CrashSummary } from "../../src/diagnostics/index.js";
-import { lastSession, markCleanExit, markRunning } from "../../src/main/crash-marker.js";
+import {
+  clearFatalCrash,
+  lastSession,
+  markCleanExit,
+  markFatalCrash,
+  markRunning,
+} from "../../src/main/crash-marker.js";
 
 let dir: string;
 beforeEach(() => {
@@ -85,5 +91,41 @@ describe("crash marker", () => {
     markRunning(dir, T0);
     markCleanExit(dir);
     expect(readdirSync(dir)).toEqual(["session.marker"]);
+  });
+
+  it("a fatal window crash, then a clean quit → crashed, with that session's ui report", () => {
+    markRunning(dir, T0);
+    markFatalCrash(dir, new Date(T0.getTime() + 5_000));
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
+    const r = [report("gone", "ui", later(5)), report("before", "ui", later(-30))];
+    expect(lastSession(dir, r)).toEqual({ crashed: true, reportId: "gone" });
+  });
+
+  it("the fatal crash keeps showing at each launch until it is cleared (dismissed)", () => {
+    markRunning(dir, T0);
+    markFatalCrash(dir, new Date(T0.getTime() + 5_000));
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
+    // next launch: shown, but the user quits without dismissing
+    expect(lastSession(dir, []).crashed).toBe(true);
+    markRunning(dir, new Date(T0.getTime() + 60_000));
+    markCleanExit(dir, new Date(T0.getTime() + 70_000));
+    expect(lastSession(dir, []).crashed).toBe(true);
+    clearFatalCrash(dir);
+    expect(lastSession(dir, [])).toEqual({ crashed: false });
+  });
+
+  it("clearing when nothing is recorded is harmless", () => {
+    expect(() => clearFatalCrash(dir)).not.toThrow();
+  });
+
+  it("a second fatal crash keeps the first one's window", () => {
+    markRunning(dir, T0);
+    markFatalCrash(dir, new Date(T0.getTime() + 5_000));
+    markFatalCrash(dir, new Date(T0.getTime() + 8_000));
+    markCleanExit(dir, new Date(T0.getTime() + 10_000));
+    expect(lastSession(dir, [report("first", "ui", later(5))])).toEqual({
+      crashed: true,
+      reportId: "first",
+    });
   });
 });

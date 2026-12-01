@@ -31,7 +31,7 @@ import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
 // Its own file so the sandboxed preload can import it without pulling in Node modules.
-export { DIAGNOSTICS_CHANNEL } from "./channel.js";
+export { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "./channel.js";
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
 export { resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel, ProcName } from "./logger.js";

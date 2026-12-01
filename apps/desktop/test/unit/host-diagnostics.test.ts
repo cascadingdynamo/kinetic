@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CrashInput, LogEvent } from "../../src/diagnostics/index.js";
-import { HostDiagnosticsRelay } from "../../src/main/host-diagnostics.js";
+import { asWorker, HostDiagnosticsRelay } from "../../src/main/host-diagnostics.js";
 
 function fake() {
   const reports: CrashInput[] = [];
@@ -30,6 +30,30 @@ const crash = (
   type: "crash",
   jobId,
   payload: { kind: "rejection", proc: "worker", message, stack },
+});
+
+describe("asWorker", () => {
+  it("a worker event claiming to be the UI page is recorded as the worker", () => {
+    const f = fake();
+    const relay = new HostDiagnosticsRelay(f.diag, undefined, undefined, ["ui", "worker"]);
+    const forged = {
+      type: "crash",
+      payload: { kind: "exception", proc: "ui", message: "forged" },
+    };
+    relay.accept(asWorker(forged), () => false);
+    relay.accept(
+      asWorker({ type: "log", payload: { level: "warn", proc: "ui", msg: "x" } }),
+      () => false,
+    );
+    expect(f.reports).toEqual([expect.objectContaining({ proc: "worker", message: "forged" })]);
+    expect(f.ingested).toEqual([expect.objectContaining({ proc: "worker", msg: "x" })]);
+    expect(forged.payload.proc).toBe("ui"); // the input is not changed
+  });
+
+  it("leaves anything that isn't an event as it is (the relay drops it)", () => {
+    expect(asWorker(null)).toBeNull();
+    expect(asWorker({ type: "crash" })).toEqual({ type: "crash" });
+  });
 });
 
 describe("HostDiagnosticsRelay", () => {

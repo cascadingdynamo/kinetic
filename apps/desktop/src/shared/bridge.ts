@@ -36,13 +36,18 @@ export interface KineticBridge {
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
-    /** The one-line notice from loading settings (e.g. a corrupt file was reset), given once:
-        later calls return null. */
+    /** A one-line notice for the user, given once (later calls return null): a settings file
+        that was reset or couldn't be read, or the window having been restarted after a crash. */
     notice(): Promise<string | null>;
+    /** Calls `cb` with each notice main has for the user while the page runs (e.g. settings
+        couldn't be saved); returns the unsubscribe function. */
+    onNotice(cb: (text: string) => void): () => void;
   };
   diagnostics: {
     /** Whether the last window session ended badly; answers once per launch, then crashed:false. */
     lastSession(): Promise<LastSession>;
+    /** The user dismissed the "closed unexpectedly" dialog: a recorded crash stops showing. */
+    dismissLastSession(): Promise<void>;
     /** Crash reports, newest first. */
     listReports(): Promise<CrashSummary[]>;
     /** One report, with the home folder hidden as `~`. Rejects for an unknown id. */
@@ -53,6 +58,9 @@ export interface KineticBridge {
     openFolder(): Promise<void>;
     /** Sends a log line or an error to main, which writes it. Fire and forget. */
     send(msg: DiagMessage): void;
+    /** Passes on an event from the preview worker; main records it as proc "worker" whatever it
+        claims (component code runs there). Fire and forget. */
+    sendWorker(msg: DiagMessage): void;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */

@@ -14,6 +14,15 @@ export function sendDiag(msg: DiagMessage): void {
   }
 }
 
+/** Passes on one event from the preview worker; main labels it proc "worker" whatever it says. */
+export function sendWorkerDiag(msg: DiagMessage): void {
+  try {
+    window.kinetic?.diagnostics?.sendWorker(msg);
+  } catch {
+    // diagnostics must never break the page
+  }
+}
+
 const reasonText = (reason: unknown): { message: string; stack?: string } =>
   reason instanceof Error
     ? { message: reason.message, ...(reason.stack ? { stack: reason.stack } : {}) }

@@ -22,7 +22,7 @@ import {
   type ToWorker,
   watchdogMessage,
 } from "../../worker/protocol.js";
-import { sendDiag } from "../diagnostics.js";
+import { sendWorkerDiag } from "../diagnostics.js";
 
 export const DEFAULT_FRAME_TIMEOUT_MS = 3000;
 /** Same limit as the render host's stall guard. */
@@ -96,7 +96,8 @@ export class PreviewWorker {
 
   private readonly onDiag: (m: DiagMessage) => void;
 
-  /** `onDiag` receives the worker's crash events and the watchdog's stops (default: to main). */
+  /** `onDiag` receives the worker's crash events and the watchdog's stops (default: to main, on
+      the worker channel, where main labels them proc "worker" whatever they claim). */
   constructor(
     o: {
       frameTimeoutMs?: number;
@@ -104,7 +105,7 @@ export class PreviewWorker {
       onDiag?: (m: DiagMessage) => void;
     } = {},
   ) {
-    this.onDiag = o.onDiag ?? sendDiag;
+    this.onDiag = o.onDiag ?? sendWorkerDiag;
     this.frameTimeoutMs = o.frameTimeoutMs ?? DEFAULT_FRAME_TIMEOUT_MS;
     this.stallTimeoutMs = o.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   }
@@ -293,7 +294,7 @@ export class PreviewWorker {
         return;
       }
       case "diag":
-        // Written by main as proc "worker": a worker crash is not the window app closing.
+        // Main records it as proc "worker" (see asWorker): component code must not pass for the UI.
         this.onDiag(m.msg);
         return;
       default:

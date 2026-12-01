@@ -29,6 +29,8 @@ export function CrashDialog() {
   const dismiss = () => {
     setViewing(false);
     setSession(null);
+    // Seen: a crash recorded for the next launch (window restarted, then a normal quit) stops here.
+    void window.kinetic?.diagnostics?.dismissLastSession?.().catch(() => {});
   };
   const openFolder = () =>
     window.kinetic.diagnostics.openFolder().catch(() => toast("Couldn't open the folder", "bad"));

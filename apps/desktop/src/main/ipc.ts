@@ -8,6 +8,7 @@ import {
   BrowserWindow,
   clipboard,
   dialog,
+  type IpcMainEvent,
   type IpcMainInvokeEvent,
   ipcMain,
   shell,
@@ -15,6 +16,7 @@ import {
 } from "electron";
 import {
   DIAGNOSTICS_CHANNEL,
+  DIAGNOSTICS_WORKER_CHANNEL,
   type Diagnostics,
   diagnosticsDir,
   formatReportText,
@@ -23,13 +25,14 @@ import {
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
-import { HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
 
 export interface BridgeServices {
   settings: SettingsStore;
-  /** The notice from loading settings; handed to the UI once (it shows it as a toast). */
+  /** The notice from loading settings; handed to the UI once (it shows it as a toast). Later
+      notices (`queueNotice`) use the same one-shot slot. */
   settingsNotice?: string | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
@@ -39,6 +42,8 @@ export interface BridgeServices {
   diagnostics?: Diagnostics | undefined;
   /** How the last window session ended; handed to the UI once (it shows the dialog). */
   lastSession?: LastSession | undefined;
+  /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
+  onCrashSeen?: (() => void) | undefined;
 }
 
 export interface BridgeHandlers {
@@ -48,6 +53,10 @@ export interface BridgeHandlers {
    * `quiet` requests (the last project), dropped.
    */
   openFolder(dir: string, opts?: { quiet?: boolean }): void;
+  /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
+  queueNotice(text: string): void;
+  /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
+  notify(text: string): void;
   dispose(): void;
 }
 
@@ -67,6 +76,7 @@ const CHANNELS = [
   "project:openInEditor",
   "project:locateClip",
   "diagnostics:lastSession",
+  "diagnostics:dismissLastSession",
   "diagnostics:listReports",
   "diagnostics:readReport",
   "diagnostics:copyReport",
@@ -132,11 +142,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     undefined,
     ["ui", "worker"],
   );
-  ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
+  const fromUiFrame = (e: IpcMainEvent): boolean => {
     const win = services.getWindow?.();
-    if (!win || win.isDestroyed()) return;
-    if (e.sender !== win.webContents || e.senderFrame !== win.webContents.mainFrame) return;
-    relay.accept(msg, () => false);
+    if (!win || win.isDestroyed()) return false;
+    return e.sender === win.webContents && e.senderFrame === win.webContents.mainFrame;
+  };
+  ipcMain.on(DIAGNOSTICS_CHANNEL, (e, msg: unknown) => {
+    if (fromUiFrame(e)) relay.accept(msg, () => false);
+  });
+  // The preview worker's events, passed on by the page: always proc "worker", whatever they say.
+  ipcMain.on(DIAGNOSTICS_WORKER_CHANNEL, (e, msg: unknown) => {
+    if (fromUiFrame(e)) relay.accept(asWorker(msg), () => false);
   });
   let launchSession: LastSession | undefined = services.lastSession;
   ipcMain.handle("diagnostics:lastSession", (e): LastSession => {
@@ -144,6 +160,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const s = launchSession ?? { crashed: false };
     launchSession = undefined; // once: a page reload must not bring the dialog back
     return s;
+  });
+  ipcMain.handle("diagnostics:dismissLastSession", (e) => {
+    requireUi(e, "diagnostics:dismissLastSession");
+    services.onCrashSeen?.();
   });
   const diag = (call: string): Diagnostics => {
     if (!services.diagnostics) throw new Error(`${call} is not available`);
@@ -334,6 +354,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   return {
+    queueNotice(text) {
+      notice = text;
+    },
+    notify(text) {
+      const wc = uiContents();
+      if (wc && listening) wc.send("app:notice", text);
+      else notice = text;
+    },
     openFolder(dir, opts = {}) {
       const quiet = opts.quiet ?? false;
       if (!listening) pending = { dir, quiet };
@@ -343,6 +371,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
+      ipcMain.removeAllListeners(DIAGNOSTICS_WORKER_CHANNEL);
       relay.endAll();
     },
   };

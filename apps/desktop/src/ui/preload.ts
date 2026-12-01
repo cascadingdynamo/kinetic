@@ -1,7 +1,7 @@
 /** Sandboxed preload of the UI window: the only door from the page to the app (`window.kinetic`). */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KineticBridge, ProjectPayload } from "../shared/bridge.js";
-import { DIAGNOSTICS_CHANNEL } from "../shared/diagnostics-channel.js";
+import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
 const version =
@@ -15,14 +15,21 @@ const bridge: KineticBridge = {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),
     notice: () => ipcRenderer.invoke("settings:notice"),
+    onNotice(cb) {
+      const on = (_e: unknown, text: string) => cb(text);
+      ipcRenderer.on("app:notice", on);
+      return () => ipcRenderer.off("app:notice", on);
+    },
   },
   diagnostics: {
     lastSession: () => ipcRenderer.invoke("diagnostics:lastSession"),
+    dismissLastSession: () => ipcRenderer.invoke("diagnostics:dismissLastSession"),
     listReports: () => ipcRenderer.invoke("diagnostics:listReports"),
     readReport: (id) => ipcRenderer.invoke("diagnostics:readReport", id),
     copyReport: (id) => ipcRenderer.invoke("diagnostics:copyReport", id),
     openFolder: () => ipcRenderer.invoke("diagnostics:openFolder"),
     send: (msg) => ipcRenderer.send(DIAGNOSTICS_CHANNEL, msg),
+    sendWorker: (msg) => ipcRenderer.send(DIAGNOSTICS_WORKER_CHANNEL, msg),
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),

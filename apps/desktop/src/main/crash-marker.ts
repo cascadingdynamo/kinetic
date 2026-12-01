@@ -4,14 +4,19 @@
  * One small file in the user-data folder: `running` from the moment a window session starts,
  * `clean` once it quits normally. A file still saying `running` at the next launch means the
  * app was killed or died without saying goodbye. A report from the `app` or `ui` process written
- * after the last clean quit also counts. Reports from the CLI, the render host and the worker never do: a CLI render that fails between sessions is not the
- * window app closing.
+ * after the last clean quit also counts. Reports from the CLI, the render host and the worker
+ * never do: a CLI render that fails between sessions is not the window app closing.
+ *
+ * A fatal window crash (the UI renderer died; the app reloaded the page and kept going) is kept
+ * in a second file, `unseen-crash.json`, until the user dismisses the dialog about it. So the
+ * next launch tells them even if they then quit normally, and keeps telling them until seen.
  */
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CrashSummary } from "../diagnostics/index.js";
 
 const FILE = "session.marker";
+const UNSEEN = "unseen-crash.json";
 /** Only these processes are the window app itself. */
 const COUNTED = new Set<string>(["app", "ui"]);
 
@@ -22,8 +27,14 @@ interface Marker {
   cleanAt?: string;
 }
 
-function write(dir: string, m: Marker): void {
-  const file = join(dir, FILE);
+interface Unseen {
+  /** When the session that crashed started: its reports count from here. */
+  since: string;
+  at: string;
+}
+
+function write(dir: string, m: Marker | Unseen, name = FILE): void {
+  const file = join(dir, name);
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, JSON.stringify(m));
   renameSync(tmp, file); // atomic: a kill never leaves half a marker
@@ -49,6 +60,43 @@ function read(dir: string): Marker | "unreadable" | undefined {
     // falls through
   }
   return "unreadable";
+}
+
+function readUnseen(dir: string): Unseen | undefined {
+  try {
+    const u = JSON.parse(readFileSync(join(dir, UNSEEN), "utf8")) as Partial<Unseen>;
+    if (typeof u.since === "string" && typeof u.at === "string")
+      return { since: u.since, at: u.at };
+    return { since: new Date(0).toISOString(), at: new Date(0).toISOString() };
+  } catch (e) {
+    // missing: nothing recorded; unreadable: still a crash the user hasn't seen
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    return { since: new Date(0).toISOString(), at: new Date(0).toISOString() };
+  }
+}
+
+/**
+ * The window crashed this session (fatal, though the app carried on). Kept until
+ * `clearFatalCrash`; a second crash before then keeps the first record. Never throws.
+ */
+export function markFatalCrash(dir: string, now: Date = new Date()): void {
+  try {
+    if (readUnseen(dir)) return;
+    const m = read(dir);
+    const since = m && m !== "unreadable" ? m.startedAt : now.toISOString();
+    write(dir, { since, at: now.toISOString() }, UNSEEN);
+  } catch {
+    // the crash report itself is already written; losing this note must not hurt more
+  }
+}
+
+/** The user dismissed the dialog: a recorded fatal crash is no longer news. Never throws. */
+export function clearFatalCrash(dir: string): void {
+  try {
+    rmSync(join(dir, UNSEEN), { force: true });
+  } catch {
+    // nothing more to do
+  }
 }
 
 /** A window session starts. Synchronous, so it is on disk before anything can go wrong. */
@@ -81,14 +129,18 @@ export function lastSession(
   reports: readonly CrashSummary[],
 ): { crashed: boolean; reportId?: string } {
   const m = read(dir);
-  if (m === undefined) return { crashed: false };
-  const newest =
-    m === "unreadable"
-      ? undefined
-      : reports
-          .filter((r) => COUNTED.has(r.proc) && counts(m, r.time))
-          .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
-  const crashed = m === "unreadable" || m.state === "running" || newest !== undefined;
+  const unseen = readUnseen(dir);
+  if (m === undefined && !unseen) return { crashed: false };
+  const newest = reports
+    .filter(
+      (r) =>
+        COUNTED.has(r.proc) &&
+        ((m !== undefined && m !== "unreadable" && counts(m, r.time)) ||
+          (unseen !== undefined && Date.parse(r.time) >= Date.parse(unseen.since))),
+    )
+    .sort((a, b) => Date.parse(b.time) - Date.parse(a.time))[0];
+  const crashed =
+    unseen !== undefined || m === "unreadable" || m?.state === "running" || newest !== undefined;
   if (!crashed) return { crashed: false };
   return newest ? { crashed: true, reportId: newest.id } : { crashed: true };
 }

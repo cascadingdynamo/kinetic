@@ -6,7 +6,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, screen } from "electron";
 import type { LastSession } from "../shared/bridge.js";
-import { lastSession, markCleanExit, markRunning } from "./crash-marker.js";
+import {
+  clearFatalCrash,
+  lastSession,
+  markCleanExit,
+  markFatalCrash,
+  markRunning,
+} from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
@@ -91,7 +97,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsNotice: notice,
     getWindow: () => currentWindow,
     exampleDir: EXAMPLE_DIR,
+    onCrashSeen: () => clearFatalCrash(userData),
   });
+  const bridge = handlers;
+  settings.onSaveFailed = (e) => {
+    diagnostics.log("warn", "Could not save settings", { error: String(e) });
+    bridge.notify(SAVE_FAILED);
+  };
   const saved = settings.get().window;
   const hasSaved = saved.x !== undefined || saved.maximized;
   const bounds = hasSaved
@@ -109,6 +121,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();
+  recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;
   if (o.folder) {
@@ -135,6 +148,35 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       app.exit(0);
     },
   };
+}
+
+const SAVE_FAILED = "Kinetic couldn't save your settings, so recent changes weren't kept.";
+const RESTARTED = "Kinetic's window stopped responding and was restarted.";
+/** Reloads per session: a page that dies every time it loads is not reloaded forever. */
+const MAX_RELOADS = 3;
+
+/**
+ * The UI page's renderer died (killed, out of memory, a GPU fault). Its crash report is written by
+ * diagnostics; here the session is marked so the next launch tells the user even after a normal
+ * quit, and the page is reloaded so the window isn't left blank. The reloaded page gets the open
+ * project again (`project:listening`) and a toast saying what happened.
+ */
+function recoverFromRendererCrash(
+  win: BrowserWindow,
+  userData: string,
+  diagnostics: { log(level: "error", msg: string, data?: Record<string, unknown>): void },
+  handlers: BridgeHandlers,
+): void {
+  let reloads = 0;
+  win.webContents.on("render-process-gone", (_e, details) => {
+    if (details.reason === "clean-exit") return;
+    markFatalCrash(userData);
+    diagnostics.log("error", "UI window renderer gone", { reason: details.reason });
+    if (win.isDestroyed() || reloads >= MAX_RELOADS) return;
+    reloads++;
+    handlers.queueNotice(RESTARTED);
+    win.webContents.reload();
+  });
 }
 
 const SAVE_DEBOUNCE_MS = 300;

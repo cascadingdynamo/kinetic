@@ -52,7 +52,9 @@ export function App({ menuBar, children }: AppProps) {
       .notice()
       .then((n) => n && toast(n, "warn"))
       .catch(() => {});
+    const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
     return () => {
+      offNotice();
       offConnect();
       offKeys();
       offPlayback();

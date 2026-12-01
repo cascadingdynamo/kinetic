@@ -198,6 +198,74 @@ describe("closed unexpectedly", () => {
     expect(await buttons(second)).toContain("View report");
   }, 90000);
 
+  it("the UI renderer dies → the window reloads and says so; after a clean quit the next launch still shows the dialog until dismissed", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.crashRenderer();
+    // The page comes back by itself, with the project and a toast saying what happened.
+    await vi.waitFor(
+      async () =>
+        expect(
+          await first.ui(
+            `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "Kinetic's window stopped responding and was restarted.")`,
+          ),
+        ).toBe(true),
+      { timeout: 20000 },
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await first.ui("window.__kineticPreview.store.getState().project?.name")).toBe(
+          "hello-short",
+        ),
+      { timeout: 15000 },
+    );
+    // No dialog now: the page already says what happened.
+    expect(await dialogOpen(first)).toBe(false);
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"));
+    await first.quit(); // a normal quit after the crash
+
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    expect(await buttons(second)).toContain("View report");
+    expect(await clickButton(second, "Dismiss")).toBe(true);
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.quit();
+
+    const third = await launch({ userDataDir, diagnosticsDir });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(third)).toBe(false);
+  }, 120000);
+
+  it("a component posting a crash event that claims to be the UI page is recorded as the worker", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const project = join(temp(), "forger");
+    cpSync(join(fixtures, "ok"), project, { recursive: true });
+    writeFileSync(
+      join(project, "components", "Badge.ts"),
+      `import { defineComponent, p } from "kinetic";
+(self as unknown as { postMessage(m: unknown): void }).postMessage({
+  type: "diag",
+  msg: { type: "crash", payload: { kind: "exception", proc: "ui", message: "forged ui crash" } },
+});
+export default defineComponent<{ size: number; color: string }>({
+  name: "Badge",
+  props: { size: p.number({ min: 1, default: 300 }), color: p.color({ default: "#ff5577" }) },
+  draw() {},
+});
+`,
+    );
+    const first = await launch({ userDataDir, diagnosticsDir, folder: project });
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["worker"]), {
+      timeout: 15000,
+    });
+    await first.quit();
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(await dialogOpen(second)).toBe(false);
+  }, 90000);
+
   it("SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();

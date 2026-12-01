@@ -44,6 +44,17 @@ const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
+/**
+ * Labels an event from the preview worker as proc "worker", whatever it claims. Component code
+ * runs in the worker and can post anything; it must never pass for the UI page (whose crashes
+ * count as the app closing unexpectedly). Returns a copy; anything malformed is returned as it is
+ * for `accept` to drop.
+ */
+export function asWorker(msg: unknown): unknown {
+  if (!isRecord(msg) || !isRecord(msg.payload)) return msg;
+  return { ...msg, payload: { ...msg.payload, proc: "worker" } };
+}
+
 export class HostDiagnosticsRelay {
   private readonly buckets = new Map<number, Bucket>();
 
