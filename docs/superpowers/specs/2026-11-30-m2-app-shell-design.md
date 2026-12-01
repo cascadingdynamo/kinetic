@@ -154,25 +154,37 @@ hidden render host window (unchanged: CLI render-frame/export, later the export 
 ### 8.3 Layout module (approach C, from the spike)
 
 - **Ownership.** `layout/` is the only code that imports Dockview. It exposes our own functions: create, add or close panel, move (to a group side, a window edge or a tab slot), maximise, presets, serialise, restore and reset. Dockview 8.11.0 is **pinned to an exact version**.
-- **Drag.** Our tab component (`createTabComponent`) is the **only** drag source. It uses pointer events, so mouse, trackpad and touch share one path.
+- **Drag source.** Our tab component (`createTabComponent`) is the **only** drag source. It uses pointer events, so mouse, trackpad and touch share one path.
   - A move threshold of 5 px separates a click from a drag.
   - Our ghost follows the pointer, and the cursor shows "grabbing".
   - Text selection is suppressed during the drag.
-- **Targets**, in this order:
-  1. **Tab strips:** insert at the slot under the pointer, shown as a slot highlight.
-  2. **Window edges** (28 px band, except where a tab strip sits): left, right or bottom of the whole window at 25% size. "Whole top" is reachable through the menu.
-  3. **Panel content:** left, right, top or bottom half when within 30% of an edge, and "add as tab" in the middle.
-- **Invalid targets show nothing:** a lone panel onto its own group, or a tab onto its current slot.
-- **Exact preview through a shadow layout.** At drag start the layout is snapshotted. For each new target, a hidden same-size Dockview twin `fromJSON`s the snapshot, replays the move and is measured. Results are cached per target. The preview is that measured rectangle, labelled "<Panel> → <where>".
-- **Drop** calls the same `perform` function the "Move to…" menu uses: public API only (`panel.api.moveTo`, `api.addGroup`, `group.api.setSize`). Afterwards the new area flashes briefly.
-- **No target, Esc, window blur or pointercancel** all cancel: the ghost snaps back (about 180 ms) and nothing changes.
+  - Dockview's own drag-and-drop and its Shift-drag-to-float are both off (`disableDnd`, `disableFloatingGroups`).
+- **Drag model** (owner-approved after four spike rounds; spike note §"Rounds 2–5"). There are no modifier keys and no hidden pixel zones.
+  1. **Pick-up shows an overlay.** The real panels dim, and outlines of the layout appear. **Nothing real moves until drop.**
+  2. **The home spot is neutral.** A panel that is alone in its area keeps its spot outlined in dashes ("stays here · release to keep"). Releasing there changes nothing. Once the pointer leaves the home spot, the outlines close the gap the panel leaves, and that "lifted" layout is what the pointer aims at.
+  3. **The whole hovered panel is the target, in big regions:**
+     - **centre:** stack as a tab
+     - **halfway out:** a new column or row beside this panel
+     - **near an edge:** the spanning version (a new column or row across the whole row or column that edge belongs to, up to the full window)
+  4. **A contextual compass marks the regions.** It appears only on the hovered panel, after a 110 ms pause. Its icons sit inside the regions they stand for, and the active icon lights up while the others dim.
+     - An option that would change nothing is hidden.
+     - An option that would duplicate another is hidden (for example, "span" on a panel that already spans).
+  5. **Hovering shows the whole result:** outlines of every panel's future place, with the moving panel highlighted.
+  6. **Drop applies exactly that result,** then panels slide from old to new places (FLIP, about 220 ms, off with reduced motion).
+- **How results are computed.**
+  - Stacking uses public API (`panel.api.moveTo`).
+  - Creating a column or row edits the serialized layout (Dockview's public `toJSON`/`fromJSON` format). The edit removes the panel, normalises the tree without flipping orientation, and inserts a new leaf beside the target node or into a matching-orientation branch.
+  - Every preview is measured on a hidden same-size Dockview twin, so it matches the result exactly.
+  - These tree edits are the riskiest code in the layout module. They get thorough unit tests on pure JSON, covering every insert, collapse and orientation case.
+- **Cancel.** Esc, window blur, pointercancel and release with no active choice all cancel: the ghost snaps back (about 180 ms) and nothing changes.
+- **Non-drag twins.** The tab's right-click menu offers the same choices as the compass ("Stack with…", "New column left/right", "New row above/below", "Span full width/height"). Each previews in the same overlay on hover. They are commands, so they also appear in Ctrl+K.
+- **Tunable later.** The drag model lives in its own part of `layout/`: the target rules, the tree edits, the overlay and the drag state machine. It can be iterated without touching panels or the rest of the shell.
+- **Known UI issue for check-in 2:** the preview's sentence labels are hard to read ("tab 3 of 3, with Preview, Assets", "New row above Preview, Timeline"). Show them visually instead: stacked outlines get a mini tab row, and creates get a short label plus the outlines.
 - **Persistence.**
   - The current layout autosaves (debounced) to the settings file on every change.
   - On launch it is validated against our own schema before `fromJSON`: known panel ids, plus Dockview's structure. Dockview's own check is shallow, and it clears the layout on failure.
   - Anything invalid falls back to the Edit preset, with a one-line notice.
   - Named presets: **Edit** (default at large sizes), **Focus** (Preview alone, side panels hidden) and **Compact** (for 1280×800). Users can save their own.
-- **Build order for the open question below:** build the exact preview (shadow layout) first. It's proven in the spike. Lift is a small follow-up only if the owner picks it.
-- **Open UX question for the owner check-in (§10):** the exact preview can cover the dragged panel's own current spot, because that spot is about to vanish. The alternative is "lift": the layout closes the gap when a lone panel is picked up, and a cancel restores the snapshot. The default is the shadow-layout preview, and the owner decides after trying the spike.
 
 ### 8.4 Panel registry
 
@@ -277,7 +289,7 @@ hidden render host window (unchanged: CLI render-frame/export, later the export 
 
 ### 8.12 Decisions to record
 
-- `docs/decisions/`: approach C plus the shadow-layout preview.
+- `docs/decisions/`: approach C plus the drag model (overlay, home spot, regions with a contextual compass, measured previews, slide on drop).
 - Commands as a new extension point (add it to the CLAUDE.md table with a "how to add one").
 - Preview rendering in a UI-window worker (§8.1).
 - The existing harness instead of Playwright.
@@ -290,7 +302,7 @@ hidden render host window (unchanged: CLI render-frame/export, later the export 
 
 ## 10. Owner check-ins
 
-1. **Docking spike** (exists now). The owner tries the drag feel at the 4K desk and decides the "exact preview vs lift" question (§8.3).
+1. **Docking spike: done (2026-11-30).** Four rounds with the owner led to the drag model in §8.3. The owner said it "feels solid".
 2. **Bare shell.** The real window, layout, presets, menus, Ctrl+K and the look, with Preview playing the example. The owner reviews the feel and visual polish before Problems, watching and crash surfaces are finished.
 3. **Milestone 2 complete.** All of §5, then the PR, then release after approval.
 

@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kinetic docking spike (approach C, throwaway)</title>
+<!--
+  THROWAWAY SPIKE. Approach C: Dockview does layout (splits, tabs, resizing, save/restore);
+  Dockview's own drag & drop is switched off (disableDnd) and every panel drag is ours.
+  Drops call only Dockview's public API (panel.api.moveTo, api.addGroup, group.api.setSize).
+  Open this file in a browser (or Electron). No build step.
+-->
+<style>
+:root{--bg:#0e0f12;--panel:#16181d;--panel2:#1d2026;--line:#2a2e36;--text:#e8e9ec;--dim:#9a9fab;--faint:#646a77;--accent:#ff6a4d;--accent-fill:#ff6a4d2e;--ok:#3ecf8e;--bad:#ff5a5a;--ui:1}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font:calc(13px*var(--ui))/1.45 "Inter","Segoe UI",system-ui,sans-serif;overflow:hidden}
+.app{height:100%;display:flex;flex-direction:column}
+.top{height:44px;flex:none;display:flex;align-items:center;gap:10px;padding:0 12px;border-bottom:1px solid var(--line);background:var(--panel)}
+.top b{font-weight:700;letter-spacing:-.01em}
+.top .sp{flex:1}
+.top button,.top select{background:var(--panel2);border:1px solid var(--line);color:var(--text);padding:6px 11px;border-radius:7px;font:inherit;cursor:pointer}
+.top button:hover{border-color:#3b404b}
+.top label{color:var(--dim);display:flex;gap:6px;align-items:center;cursor:pointer}
+#status{color:var(--dim);font-size:12px;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:46vw}
+#status.ok{color:var(--ok)}#status.bad{color:var(--bad)}
+#dock{flex:1;min-height:0;position:relative}
+
+/* dockview theme */
+.dockview-theme-dark{--dv-background-color:var(--bg);--dv-group-view-background-color:var(--panel);--dv-tabs-and-actions-container-background-color:var(--panel);--dv-activegroup-visiblepanel-tab-background-color:var(--panel2);--dv-activegroup-hiddenpanel-tab-background-color:var(--panel);--dv-inactivegroup-visiblepanel-tab-background-color:var(--panel2);--dv-inactivegroup-hiddenpanel-tab-background-color:var(--panel);--dv-activegroup-visiblepanel-tab-color:var(--text);--dv-inactivegroup-visiblepanel-tab-color:var(--dim);--dv-activegroup-hiddenpanel-tab-color:var(--faint);--dv-inactivegroup-hiddenpanel-tab-color:var(--faint);--dv-separator-border:var(--line);--dv-sash-color:transparent;--dv-active-sash-color:var(--accent);--dv-tabs-and-actions-container-height:calc(34px*var(--ui));--dv-tab-divider-color:transparent}
+/* wider grab area on dividers (trackpad-friendly) */
+.dv-sash{min-width:8px;min-height:8px}
+
+/* our tab */
+.ktab{display:flex;align-items:center;gap:8px;height:100%;padding:0 6px 0 12px;cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}
+.ktab .t{white-space:nowrap}
+.ktab .x{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--faint);opacity:0;cursor:pointer}
+.dv-tab:hover .ktab .x,.dv-active-tab .ktab .x{opacity:1}
+.ktab .x:hover{background:#ffffff14;color:var(--text)}
+.ktab.lifted{opacity:.35}
+
+/* panel content: scoped interactions only */
+.pane{height:100%;overflow:auto;padding:14px}
+.pane h3{margin:0 0 6px;font-size:1em;font-weight:600}
+.pane p{color:var(--dim);margin:0 0 10px;max-width:60ch}
+.pv{height:100%;display:flex;align-items:center;justify-content:center;padding:14px}
+.pv .frame{height:100%;max-height:100%;aspect-ratio:9/16;max-width:100%;border-radius:8px;background:linear-gradient(160deg,#2a1d4a,#0f3b46);box-shadow:0 0 0 1px var(--line);display:grid;place-items:center;font-weight:800;font-size:1.6em;letter-spacing:-.02em}
+.lane{position:relative;height:34px;background:var(--bg);border-radius:6px;margin:6px 0}
+.clip{position:absolute;top:4px;bottom:4px;width:120px;border-radius:5px;background:#3c50c8;color:#fff;font-size:12px;padding:5px 8px;cursor:ew-resize;user-select:none;touch-action:none}
+.assets{display:flex;gap:10px;flex-wrap:wrap}
+.assets img{width:90px;height:90px;border-radius:6px;border:1px solid var(--line)}
+.prob{padding:7px 0;border-top:1px solid var(--line)}
+
+/* drag feedback (all ours) */
+#ghost{position:fixed;left:0;top:0;z-index:10000;pointer-events:none;padding:6px 12px;border-radius:7px;background:var(--panel2);border:1px solid var(--accent);color:var(--text);font-weight:600;box-shadow:0 10px 28px #000a;white-space:nowrap;display:none}
+#ghost[data-mode=live]{border-color:var(--ok)}
+#ghost.back{transition:transform .18s ease-in,opacity .18s ease-in}
+#zone{position:fixed;z-index:9999;pointer-events:none;border:2px solid var(--accent);background:var(--accent-fill);border-radius:6px;display:none;align-items:center;justify-content:center}
+#zone span{background:var(--accent);color:#16090a;font-weight:700;padding:5px 10px;border-radius:6px;font-size:12.5px;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+#slot{position:fixed;z-index:9999;pointer-events:none;display:none;border:2px dashed var(--accent);background:var(--accent-fill);border-radius:6px 6px 0 0}
+.guide{position:fixed;z-index:10000;pointer-events:none;transform:translate(-50%,-50%);padding:6px 12px;border-radius:999px;background:var(--panel2);border:1px solid #ff6a4d88;color:var(--text);font-size:12.5px;font-weight:600;white-space:nowrap;box-shadow:0 4px 14px #0008}
+.guide.on{background:var(--accent);color:#16090a;border-color:var(--accent)}
+#scrim{position:fixed;z-index:9990;pointer-events:none;background:#0e0f12e0;display:none}
+#wire{position:fixed;z-index:9991;pointer-events:none;display:none}
+#wire .box{position:absolute;border:1.5px solid #ffffff59;border-radius:6px;display:flex;align-items:flex-start;justify-content:flex-start;transition:left .18s cubic-bezier(.2,.8,.2,1),top .18s cubic-bezier(.2,.8,.2,1),width .18s cubic-bezier(.2,.8,.2,1),height .18s cubic-bezier(.2,.8,.2,1)}
+#wire .box b{margin:8px;font-weight:600;font-size:12.5px;color:#e8e9ecd0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:calc(100% - 16px)}
+#wire .box.new{border:2px solid var(--accent);background:var(--accent-fill)}
+#wire .box.home{border:2px dashed #ffffffb0;background:#ffffff0d}
+#wire .box.home b{color:var(--text)}
+#wire .box.new b{color:#16090a;background:var(--accent);padding:3px 8px;border-radius:5px}
+#compass{position:fixed;z-index:9995;pointer-events:none;opacity:0;transition:opacity .12s ease-out}
+#compass.on{opacity:1}
+#compass .cb{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:10px;background:#1d2026ee;border:1px solid #ffffff38;color:#e8e9ec;display:grid;place-items:center;font-size:18px;line-height:1;box-shadow:0 6px 18px #0009;transition:background .08s,border-color .08s,transform .08s}
+#compass .cb.outer{width:36px;height:36px;margin:-18px 0 0 -18px;font-size:15px;border-style:dashed;background:#16181dee}
+#compass .cb.hot{background:var(--accent);border-color:var(--accent);color:#16090a;transform:scale(1.08)}
+#compass.has-hot .cb:not(.hot){opacity:.4}
+#compass .cap{display:none!important;position:absolute;transform:translate(-50%,0);white-space:nowrap;background:#16181df2;border:1px solid #ffffff2a;color:var(--text);font-size:12.5px;font-weight:600;padding:5px 10px;border-radius:7px}
+#wire .box.hover{border-color:#ffffffb0}
+#flash{position:fixed;z-index:9998;pointer-events:none;border:2px solid var(--ok);border-radius:6px;display:none;opacity:0;transition:opacity .5s}
+body.dragging,body.dragging *{cursor:grabbing!important;user-select:none!important}
+
+/* our menu */
+#menu{position:fixed;z-index:10001;background:var(--panel2);border:1px solid var(--line);border-radius:9px;padding:5px;min-width:220px;box-shadow:0 14px 34px #000b;display:none}
+#menu button{display:flex;width:100%;justify-content:space-between;gap:16px;background:none;border:0;color:var(--text);font:inherit;padding:7px 10px;border-radius:6px;cursor:pointer;text-align:left}
+#menu button:hover,#menu button:focus{background:#2a2e38;outline:none}
+#menu .h{color:var(--faint);font-size:11.5px;padding:6px 10px 2px}
+#menu hr{border:0;border-top:1px solid var(--line);margin:4px 0}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="top">
+    <b>Kinetic</b><span style="color:var(--faint)">docking spike · approach C</span>
+    <span class="sp"></span>
+    <span id="status">Drag a tab over a panel: centre stacks, toward an edge makes a new column or row.</span>
+    <label title="Interface size"><select id="ui"><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select></label>
+    <button id="reopen">Panels ▾</button>
+    <button id="reset">Reset layout</button>
+  </div>
+  <div id="dock" class="dockview-theme-dark"></div>
+</div>
+<div id="shadow" class="dockview-theme-dark" aria-hidden="true" style="position:fixed;visibility:hidden;pointer-events:none;z-index:-1"></div><div id="base" class="dockview-theme-dark" aria-hidden="true" style="position:fixed;visibility:hidden;pointer-events:none;z-index:-1"></div><div id="ghost"></div><div id="zone"><span></span></div><div id="slot"></div><div id="flash"></div><div id="guides"></div><div id="scrim"></div><div id="wire"></div><div id="compass"></div><div id="menu" role="menu"></div>
+
+<!-- Dockview 8.11.0 (dockview-core UMD) was inlined here so Chrome's Flatpak sandbox could open the file. Put dockview-core.js next to this file to run it. -->
+<script src="dockview-core.js"></script>
+<script>
+{
+const DV = window["dockview-core"];
+const $ = s => document.querySelector(s);
+const PANELS = {
+  preview:{title:"Preview",html:`<div class="pv"><div class="frame">9:16</div></div>`},
+  problems:{title:"Problems",html:`<div class="pane"><h3>Problems</h3><p>Select this text with the mouse: it must never start a panel drag or light up a drop zone.</p><div class="prob">components/Title.ts:12 — 'size' must be a number</div><div class="prob">project.json:40 — clip overlaps clip 'intro'</div></div>`},
+  timeline:{title:"Timeline",html:`<div class="pane"><h3>Timeline (mock)</h3><p>Drag the blue clip sideways: a scoped drag that stays inside its lane.</p><div class="lane"><div class="clip" style="left:20px">intro</div></div><div class="lane"></div></div>`},
+  assets:{title:"Assets",html:`<div class="pane"><h3>Assets</h3><p>These images are natively draggable. Dragging one must not show any docking highlight.</p><div class="assets"><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Crect width='9' height='9' fill='%23ff6a4d'/%3E%3C/svg%3E"><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'%3E%3Crect width='9' height='9' fill='%233c50c8'/%3E%3C/svg%3E"></div></div>`},
+  inspector:{title:"Inspector",html:`<div class="pane"><h3>Inspector</h3><p>Arrives in milestone 3.</p><input value="type here" style="font:inherit;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 8px"></div>`},
+  code:{title:"Code",html:`<div class="pane"><h3>Code</h3><p>Arrives later.</p></div>`},
+};
+let api;
+
+/* ---------- panel contents (with scoped interactions) ---------- */
+function mount(name){
+  const el=document.createElement("div"); el.style.height="100%";
+  el.innerHTML=PANELS[name].html;
+  el.querySelectorAll(".clip").forEach(clip=>{
+    clip.addEventListener("pointerdown",e=>{
+      e.stopPropagation(); clip.setPointerCapture(e.pointerId);
+      const x0=e.clientX,l0=clip.offsetLeft,lane=clip.parentElement;
+      const mv=ev=>{clip.style.left=Math.max(0,Math.min(lane.clientWidth-clip.offsetWidth,l0+ev.clientX-x0))+"px"};
+      const up=()=>{clip.removeEventListener("pointermove",mv);clip.removeEventListener("pointerup",up)};
+      clip.addEventListener("pointermove",mv);clip.addEventListener("pointerup",up);
+    });
+  });
+  return el;
+}
+
+/* ---------- our tab: the only place a panel drag can start ---------- */
+class KTab{
+  constructor(inert){this.inert=inert;this.element=document.createElement("div");this.element.className="ktab";this.element.innerHTML=`<span class="t"></span><span class="x" title="Close" role="button">✕</span>`}
+  init(p){
+    this.api=p.api; this.element.dataset.panel=p.api.id; const t=this.element.querySelector(".t"); t.textContent=p.title;
+    if(this.inert) return;
+    this.d=p.api.onDidTitleChange(e=>t.textContent=e.title);
+    const x=this.element.querySelector(".x");
+    x.addEventListener("pointerdown",e=>e.stopPropagation());
+    x.addEventListener("click",e=>{e.stopPropagation();p.api.close()});
+    this.element.addEventListener("pointerdown",e=>{ if(e.button===0) Drag.press(e,p.api.id,this.element) });
+    this.element.addEventListener("contextmenu",e=>{e.preventDefault();e.stopPropagation();Menu.forPanel(p.api.id,e.clientX,e.clientY)});
+    this.element.addEventListener("dblclick",()=>{const g=api.getPanel(p.api.id).group; g.api.isMaximized()?api.exitMaximizedGroup():g.api.maximize()});
+  }
+  dispose(){this.d&&this.d.dispose()}
+}
+
+/* ---------- geometry ---------- */
+const R = el => el.getBoundingClientRect();
+const rect=(x,y,w,h)=>({x,y,w,h});
+const inside=(r,px,py)=>px>=r.left&&px<r.right&&py>=r.top&&py<r.bottom;
+const ROOT_EDGE=28, ROOT_FRACTION=.25, SPAN_BAND=36;
+function headerOf(g){return g.element.querySelector(".dv-tabs-and-actions-container")}
+function tabsOf(g){return [...g.element.querySelectorAll(".dv-tabs-container .dv-tab")]}
+
+/* Drop guides: fixed "+ Column / + Row" markers shown for the whole drag, so places that
+   don't exist yet are visible. They never move; hovering one previews the result. */
+function buildGuides(panelId){
+  const title=api.getPanel(panelId).title, d=R($("#dock")), out=[];
+  out.push({x:d.left+70,y:d.top+d.height/2,text:"+ Column",t:{kind:"root",side:"left",label:`${title} → new column on the left`}});
+  out.push({x:d.right-70,y:d.top+d.height/2,text:"+ Column",t:{kind:"root",side:"right",label:`${title} → new column on the right`}});
+  out.push({x:d.left+d.width/2,y:d.bottom-26,text:"+ Row",t:{kind:"root",side:"bottom",label:`${title} → new row at the bottom`}});
+  const gs=api.groups.map(g=>({g,r:R(g.element)}));
+  for(const a of gs) for(const b of gs){
+    if(a===b) continue;
+    if(Math.abs(a.r.right-b.r.left)<=3){ const t0=Math.max(a.r.top,b.r.top),t1=Math.min(a.r.bottom,b.r.bottom);
+      if(t1-t0>60) out.push({x:(a.r.right+b.r.left)/2,y:(t0+t1)/2,text:"+ Column",t:{kind:"split",group:a.g,side:"right",label:`${title} → new column here`}}); }
+    if(Math.abs(a.r.bottom-b.r.top)<=3){ const l0=Math.max(a.r.left,b.r.left),l1=Math.min(a.r.right,b.r.right);
+      if(l1-l0>60) out.push({x:(l0+l1)/2,y:(a.r.bottom+b.r.top)/2,text:"+ Row",t:{kind:"split",group:a.g,side:"bottom",label:`${title} → new row here`}}); }
+  }
+  // drop markers whose result would leave the panel exactly where it is (shadow-layout prediction)
+  const src=api.getPanel(panelId).group, c=R(src.element);
+  const useful=out.filter(gd=>{ if(src.panels.length>1) return true; const p=predict(gd.t,panelId); return !(Math.abs(c.left-p.x)<3&&Math.abs(c.top-p.y)<3&&Math.abs(c.width-p.w)<3&&Math.abs(c.height-p.h)<3); });
+  out.length=0; out.push(...useful);
+  const box=$("#guides"); box.innerHTML="";
+  for(const gd of out){ const el=document.createElement("div"); el.className="guide"; el.textContent=gd.text; el.style.left=gd.x+"px"; el.style.top=gd.y+"px"; box.append(el); gd.el=el; }
+  return out;
+}
+function guideAt(guides,px,py){
+  for(const gd of guides){ const r=gd.el.getBoundingClientRect(); if(px>=r.left-10&&px<r.right+10&&py>=r.top-10&&py<r.bottom+10) return gd; }
+  return null;
+}
+
+/* Work out the target under the pointer. Returns null if nothing valid.
+   mode "stack" (plain drag): only join another panel as a tab.
+   mode "split" (Shift held): only create a new column or row, beside a panel or at a window edge. */
+function target(px,py,panelId,A=api,mode="stack"){
+  const panel=api.getPanel(panelId), src=panel.group, alone=src.panels.length===1;
+  const d=R($("#dock"));
+  if(!inside(d,px,py)) return null;
+  if(mode==="split"){
+    const g=A.groups.find(g=>inside(R(g.element),px,py)); if(!g) return null;
+    const gr=R(g.element), fx=(px-gr.left)/gr.width, fy=(py-gr.top)/gr.height;
+    const dist={left:px-gr.left,right:gr.right-px,top:py-gr.top,bottom:gr.bottom-py};
+    const side=Object.entries({left:fx,right:1-fx,top:fy,bottom:1-fy}).sort((a,b)=>a[1]-b[1])[0][0];
+    const scope=dist[side]<SPAN_BAND?"span":"panel";
+    const what=side==="left"||side==="right"?"column":"row";
+    return {kind:"create",group:g,side,scope,what,title:panel.title};
+  }
+  const g=A.groups.find(g=>inside(R(g.element),px,py));
+  if(!g) return null;
+  const gr=R(g.element), hr=R(headerOf(g));
+  if(inside(hr,px,py)){
+    const tabs=tabsOf(g); let index=tabs.length;
+    for(let i=0;i<tabs.length;i++){const tr=R(tabs[i]); if(px<tr.left+tr.width/2){index=i;break}}
+    if(g===src){ const cur=src.panels.indexOf(panel); if(index===cur||index===cur+1) return null; }
+    const ref = tabs[index] ? R(tabs[index]).left : (tabs.length?R(tabs[tabs.length-1]).right:hr.left);
+    return {kind:"tab",group:g,index,slot:rect(ref-2,hr.top,4,hr.height),label:`${panel.title} → tab here`,r:null};
+  }
+  if(g===src) return null; // already stacked here
+  const tabs=tabsOf(g), last=tabs[tabs.length-1];
+  const x=last?R(last).right:hr.left;
+  return {kind:"tab",group:g,index:tabs.length,slot:rect(x,hr.top,Math.max(90,Math.min(160,hr.right-x)),hr.height),label:`${panel.title} → stack with ${g.activePanel?g.activePanel.title:"this panel"}`,soft:true};
+}
+/* ---------- Creating space: edits on the serialized layout (public toJSON/fromJSON format) ----------
+   Root orientation applies to root's children and alternates with depth.
+   Two scopes, both shown in the preview:
+     "panel": the new column/row takes space from the hovered panel only;
+     "span":  it spans the widest container whose edge the panel sits on (whole row/column, or window). */
+const AX={left:"HORIZONTAL",right:"HORIZONTAL",top:"VERTICAL",bottom:"VERTICAL"};
+const flipO=o=>o==="VERTICAL"?"HORIZONTAL":"VERTICAL";
+const BEFORE=s=>s==="left"||s==="top";
+let newGroupSeq=0;
+function pathTo(node,gid,path=[]){ if(node.type==="leaf") return node.data.id===gid?[...path,node]:null; for(const c of node.data){const p=pathTo(c,gid,[...path,node]); if(p) return p;} return null; }
+function leafOf(node,panelId){ if(node.type==="leaf") return node.data.views.includes(panelId)?node:null; for(const c of node.data){const r=leafOf(c,panelId); if(r) return r;} return null; }
+/* normalise: drop empty leaves, collapse single-child branches without flipping orientation */
+function norm(node){
+  if(node.type==="leaf") return node.data.views.length?[node]:[];
+  const kids=node.data.flatMap(norm);
+  if(kids.length>=2){ node.data=kids; return [node]; }
+  if(kids.length===0) return [];
+  const c=kids[0];
+  if(c.type==="leaf"){ c.size=node.size; return [c]; }
+  const tot=c.data.reduce((a,x)=>a+x.size,0)||1; c.data.forEach(x=>x.size=x.size*node.size/tot); return c.data;
+}
+function removePanelJ(j,panelId){
+  const leaf=leafOf(j.grid.root,panelId); leaf.data.views=leaf.data.views.filter(v=>v!==panelId);
+  if(leaf.data.activeView===panelId) leaf.data.activeView=leaf.data.views[0];
+  const root=j.grid.root, kids=root.data.flatMap(norm);   // root's children, each normalised
+  if(kids.length===1&&kids[0].type==="branch"){ j.grid.orientation=flipO(j.grid.orientation); j.grid.root=kids[0]; j.grid.root.size=j.grid.orientation==="VERTICAL"?j.grid.width:j.grid.height; return; }
+  root.data=kids;
+}
+function orientAt(j,depth){ return depth%2===0?j.grid.orientation:flipO(j.grid.orientation); }
+/* widest ancestor index whose `side` edge the leaf at path[last] lies on */
+function widest(j,path,side){
+  const S=AX[side]; let best=path.length-1;
+  for(let i=path.length-2;i>=0;i--){
+    const parent=path[i], child=path[i+1], idx=parent.data.indexOf(child);
+    if(orientAt(j,i)===S){ const atEdge=BEFORE(side)?idx===0:idx===parent.data.length-1; if(!atEdge) break; }
+    best=i;
+  }
+  return best;
+}
+function panelsUnder(node,skip){ return node.type==="leaf"?[node.data.views.find(v=>v!==skip&&v===node.data.activeView)||node.data.views.find(v=>v!==skip)].filter(Boolean):node.data.flatMap(c=>panelsUnder(c,skip)); }
+/* Layout JSON for "new column/row holding panelId at `side` of group gid, scope panel|span". */
+function createJ(snapJ,panelId,gid,side,scope){
+  const j=JSON.parse(JSON.stringify(snapJ));
+  const S=AX[side];
+  let path=pathTo(j.grid.root,gid); if(!path) return null;
+  const k = scope==="span" ? widest(j,path,side) : path.length-1;
+  const targetRef=path[k];
+  removePanelJ(j,panelId);
+  const find=(n,p=[])=>{ if(n===targetRef) return [...p,n]; if(n.type==="branch") for(const c of n.data){const r=find(c,[...p,n]); if(r) return r;} return null; };
+  path=find(j.grid.root);
+  if(!path) return null; // the target only held the moved panel
+  const t=path[path.length-1], depth=path.length-1;
+  const leaf={type:"leaf",data:{views:[panelId],activeView:panelId,id:"n"+(++newGroupSeq)},size:0};
+  const share=(t.type==="leaf"&&scope==="panel")?.5:1/3;
+  const intoBranch=b=>{ const tot=b.data.reduce((a,x)=>a+x.size,0); b.data.forEach(x=>x.size*=1-share); leaf.size=tot*share; BEFORE(side)?b.data.unshift(leaf):b.data.push(leaf); };
+  if(depth===0){
+    if(j.grid.orientation===S && t.type==="branch") intoBranch(t);
+    else { const ext=S==="HORIZONTAL"?j.grid.width:j.grid.height; t.size=ext*(1-share); leaf.size=ext*share;
+      j.grid.root={type:"branch",data:BEFORE(side)?[leaf,t]:[t,leaf],size:S==="HORIZONTAL"?j.grid.height:j.grid.width}; j.grid.orientation=S; }
+    return j;
+  }
+  const P=path[depth-1];
+  if(orientAt(j,depth-1)===S){ leaf.size=t.size*share; t.size*=1-share; const i=P.data.indexOf(t); P.data.splice(BEFORE(side)?i:i+1,0,leaf); return j; }
+  if(t.type==="branch"){ intoBranch(t); return j; }
+  const wrap={type:"branch",data:[],size:t.size}; t.size=1000; leaf.size=1000;
+  wrap.data=BEFORE(side)?[leaf,t]:[t,leaf]; P.data[P.data.indexOf(t)]=wrap; return j;
+}
+
+/* Shadow layout: an invisible twin of the dock, same size. To preview a drop we replay
+   the move there and measure, so the preview is the real result, reflow included. */
+let shadow=null, snap=null, cache=new Map();
+let base=null, baseBoxes=null;
+function boxesOf(A,host,panelId){ const d=R(host), dd=R($("#dock")); return A.groups.map(g=>{const r=R(g.element);return {id:g.id,x:r.left-d.left+dd.left,y:r.top-d.top+dd.top,w:r.width,h:r.height,title:g.panels.map(p=>p.title).join(" · "),isNew:panelId?g.panels.some(p=>p.id===panelId):false}}); }
+function baseStart(panelId){
+  const d=R($("#dock")), el=$("#base");
+  Object.assign(el.style,{left:d.left+"px",top:d.top+"px",width:d.width+"px",height:d.height+"px"});
+  if(!base) base=DV.createDockview(el,{disableDnd:true,disableFloatingGroups:true,createComponent:()=>({element:document.createElement("div"),init(){}}),createTabComponent:()=>new KTab(true),defaultTabComponent:"k"});
+  base.layout(d.width,d.height,true);
+  const j=JSON.parse(JSON.stringify(snap)); removePanelJ(j,panelId); base.fromJSON(j);
+  baseBoxes=boxesOf(base,el);
+}
+function shadowStart(){
+  const d=R($("#dock")), el=$("#shadow");
+  Object.assign(el.style,{left:d.left+"px",top:d.top+"px",width:d.width+"px",height:d.height+"px"});
+  if(!shadow) shadow=DV.createDockview(el,{disableDnd:true,disableFloatingGroups:true,createComponent:()=>({element:document.createElement("div"),init(){}}),createTabComponent:()=>new KTab(true),defaultTabComponent:"k"});
+  shadow.layout(d.width,d.height,true);
+  snap=api.toJSON(); cache.clear(); wireCache.clear();
+}
+/* Shift: build the new layout in the shadow and outline EVERY panel's future place over a dimmed,
+   unmoving layout. null = nothing would change. */
+const wireCache=new Map();
+function layoutSigOf(A,off){ const d=off?R($("#shadow")):null, dd=R($("#dock")); return A.groups.map(g=>{const r=R(g.element); const x=off?r.left-d.left+dd.left:r.left, y=off?r.top-d.top+dd.top:r.top; return [x,y,r.width,r.height].map(Math.round).join()+":"+g.panels.map(p=>p.id).join()}).sort().join("|"); }
+function planCreate(t,panelId){
+  const key=[t.group.id,t.side,t.scope].join("|");
+  if(wireCache.has(key)) return wireCache.get(key);
+  const j=createJ(snap,panelId,t.group.id,t.side,t.scope);
+  let plan=null;
+  if(j){
+    shadow.fromJSON(j);
+    const d=R($("#shadow")), dd=R($("#dock"));
+    const boxes=boxesOf(shadow,$("#shadow"),panelId);
+    if(layoutSigOf(api,false)!==layoutSigOf(shadow,true)){
+      const path=pathTo(snap.grid.root,t.group.id), k=t.scope==="span"?widest(snap,path,t.side):path.length-1;
+      const spanned=panelsUnder(path[k],panelId).map(id=>api.getPanel(id).title);
+      const where=t.side==="left"?"left of":t.side==="right"?"right of":t.side==="top"?"above":"below";
+      const label=spanned.length>1?`New ${t.what} ${where} ${spanned.join(", ")}`:`New ${t.what} ${where} ${spanned[0]||t.group.activePanel?.title||"this"}`;
+      plan={json:j,boxes,label,key};
+    }
+  }
+  wireCache.set(key,plan); return plan;
+}
+function planStack(t,panelId){
+  const key=["tab",t.group.id,t.index].join("|");
+  if(wireCache.has(key)) return wireCache.get(key);
+  shadow.fromJSON(snap); perform(t,panelId,shadow);
+  let plan=null;
+  if(layoutSigOf(api,false)!==layoutSigOf(shadow,true)){
+    const d=R($("#shadow")), dd=R($("#dock"));
+    const boxes=boxesOf(shadow,$("#shadow"),panelId);
+    const ng=shadow.getPanel(panelId).group, others=ng.panels.filter(p=>p.id!==panelId).map(p=>p.title);
+    const pos=ng.panels.findIndex(p=>p.id===panelId);
+    const label=`${api.getPanel(panelId).title} → tab ${pos+1} of ${ng.panels.length}, with ${others.join(", ")}`;
+    plan={boxes,label,key};
+  }
+  wireCache.set(key,plan); return plan;
+}
+function showWire(plan){
+  const w=$("#wire"), sc=$("#scrim"), d=R($("#dock"));
+  if(!plan){ w.style.display="none"; sc.style.display="none"; return; }
+  Object.assign(sc.style,{display:"block",left:d.left+"px",top:d.top+"px",width:d.width+"px",height:d.height+"px"});
+  w.style.display="block"; w.style.left="0px"; w.style.top="0px";
+  const keep=new Set();
+  plan.boxes.forEach(b=>{ const k=b.isNew?"new":(b.id||b.title); keep.add(k); let el=[...w.children].find(e=>e.dataset.k===k);
+    if(!el){ el=document.createElement("div"); el.dataset.k=k; el.innerHTML="<b></b>"; w.append(el); }
+    el.className="box"+(b.isNew?" new":"")+(b.home?" home":"")+(b.hover?" hover":""); Object.assign(el.style,{left:b.x+3+"px",top:b.y+3+"px",width:b.w-6+"px",height:b.h-6+"px"}); el.firstChild.textContent=b.isNew?plan.label:b.home?b.homeLabel:b.title; });
+  [...w.children].forEach(e=>{ if(!keep.has(e.dataset.k)) e.remove(); });
+}
+/* Compass: big buttons on the hovered panel only. Each button is one complete choice (where + span).
+   Buttons whose result changes nothing, or duplicates another button, are hidden. */
+const CB=[
+  {k:"stack",dx:0,dy:0,icon:"⧉"},
+  {k:"left",dx:-1,dy:0,icon:"←",side:"left",scope:"panel"},{k:"right",dx:1,dy:0,icon:"→",side:"right",scope:"panel"},
+  {k:"top",dx:0,dy:-1,icon:"↑",side:"top",scope:"panel"},{k:"bottom",dx:0,dy:1,icon:"↓",side:"bottom",scope:"panel"},
+  {k:"left-span",dx:-2,dy:0,icon:"⇤",side:"left",scope:"span",outer:1},{k:"right-span",dx:2,dy:0,icon:"⇥",side:"right",scope:"span",outer:1},
+  {k:"top-span",dx:0,dy:-2,icon:"⤒",side:"top",scope:"span",outer:1},{k:"bottom-span",dx:0,dy:2,icon:"⤓",side:"bottom",scope:"span",outer:1},
+];
+function planSig(p){ return p.boxes.map(b=>[b.x,b.y,b.w,b.h].map(Math.round).join()+(b.isNew?"*":"")).sort().join("|"); }
+function buildCompass(g,panelId,home){
+  let box=baseBoxes.find(b=>b.id===g.id); if(!box) return null;
+  if(home){ const hx0=home.left,hy0=home.top,hx1=home.right,hy1=home.bottom, bx1=box.x+box.w, by1=box.y+box.h;
+    if(hx0<bx1&&hx1>box.x&&hy0<by1&&hy1>box.y){
+      const parts=[{x:box.x,y:box.y,w:box.w,h:hy0-box.y},{x:box.x,y:hy1,w:box.w,h:by1-hy1},{x:box.x,y:box.y,w:hx0-box.x,h:box.h},{x:hx1,y:box.y,w:bx1-hx1,h:box.h}].filter(r=>r.w>0&&r.h>0);
+      if(parts.length) box={...box,...parts.sort((a,b)=>b.w*b.h-a.w*a.h)[0]}; } }
+  const title=api.getPanel(panelId).title, seen=new Set(), btns=[];
+  for(const c of CB){
+    const t=c.k==="stack"?{kind:"tab",group:g,index:g.panels.length}:{kind:"create",group:g,side:c.side,scope:c.scope,what:c.side==="left"||c.side==="right"?"column":"row",title};
+    if(c.scope==="span"){ const path=pathTo(snap.grid.root,g.id); if(!path) continue; const k=widest(snap,path,c.side), L=path.length-1;
+      if(k===L||(k===L-1&&orientAt(snap,k)===AX[c.side])) continue; }
+    const plan=c.k==="stack"?planStack(t,panelId):planCreate(t,panelId);
+    if(!plan) continue;
+    const sig=planSig(plan); if(seen.has(sig)) continue; seen.add(sig);
+    btns.push({...c,t,plan});
+  }
+  // icons sit inside the region they stand for: centre, halfway out, near the edge
+  const cx=box.x+box.w/2, cy=box.y+box.h/2, f=d=>Math.sign(d)*(Math.abs(d)===1?.5:.84);
+  btns.forEach(b=>{ b.x=cx+f(b.dx)*box.w/2; b.y=cy+f(b.dy)*box.h/2; });
+  const step=0;
+  return {g,btns,cx,cy,step,box};
+}
+function renderCompass(c,hot){
+  const el=$("#compass");
+  if(!c){ el.classList.remove("on"); el.innerHTML=""; return; }
+  if(el.dataset.g!==c.g.id||!el.children.length){
+    el.dataset.g=c.g.id; el.innerHTML=c.btns.map(b=>`<div class="cb${b.outer?" outer":""}" data-k="${b.k}" style="left:${b.x}px;top:${b.y}px">${b.icon}</div>`).join("")+`<div class="cap"></div>`;
+    el.style.left="0px"; el.style.top="0px"; requestAnimationFrame(()=>el.classList.add("on"));
+  }
+  [...el.querySelectorAll(".cb")].forEach(x=>x.classList.toggle("hot",!!hot&&x.dataset.k===hot.k)); el.classList.toggle("has-hot",!!hot);
+  const cap=el.querySelector(".cap"); cap.textContent=hot?hot.plan.label:"";
+  const a=hot||c.btns[0]; cap.style.left=Math.min(Math.max(a.x,c.box.x+140),c.box.x+c.box.w-140)+"px"; cap.style.top=(a.y+(a.y>c.box.y+c.box.h-70?-62:30))+"px"; cap.style.display=hot?"block":"none";
+}
+/* The whole panel is the target, in big regions; the icons mark them and the active one lights up.
+   Square rings around the compass centre: inner = stack, middle = new column/row beside this
+   panel, outer (toward the edge) = the spanning version. Hovering a button picks it exactly. */
+function compassHit(c,px,py){
+  if(!c) return null;
+  const by=k=>c.btns.find(b=>b.k===k);
+  const nx=(px-c.cx)/(c.box.w/2), ny=(py-c.cy)/(c.box.h/2), r=Math.max(Math.abs(nx),Math.abs(ny));
+  const dir=Math.abs(nx)>=Math.abs(ny)?(nx<0?"left":"right"):(ny<0?"top":"bottom");
+  if(r<0.28) return by("stack")||by(dir)||by(dir+"-span")||null;
+  if(r>0.72) return by(dir+"-span")||by(dir)||null;
+  return by(dir)||by(dir+"-span")||null;
+}
+function homePlan(panelId){
+  const src=api.getPanel(panelId).group;
+  return {label:"",boxes:api.groups.map(g=>{const r=R(g.element);return {id:g.id,x:r.left,y:r.top,w:r.width,h:r.height,title:g.panels.map(p=>p.title).join(" · "),home:g===src,homeLabel:`${api.getPanel(panelId).title} stays here · release to keep`}})};
+}
+/* Pick-up: the overlay appears on the current layout, then its outlines close the gap the
+   lifted panel leaves. Only outlines move; the real panels stay still under the dim. */
+function liftOverlay(panelId){
+  const now=api.groups.map(g=>{const r=R(g.element);return {id:g.id,x:r.left,y:r.top,w:r.width,h:r.height,title:g.panels.filter(p=>p.id!==panelId).map(p=>p.title).join(" · "),isNew:false}}).filter(b=>b.title);
+  showWire({boxes:now,label:""});
+  requestAnimationFrame(()=>requestAnimationFrame(()=>{ if(Drag.st&&!Drag.st.plan) showWire({boxes:baseBoxes,label:""}); }));
+}
+/* FLIP: after a change, slide every panel from where it was to where it is now (~220 ms). */
+function rectsByPanel(){ const m=new Map(); api.groups.forEach(g=>{const r=R(g.element); g.panels.forEach(p=>m.set(p.id,r))}); return m; }
+function slideFrom(before,movedId){
+  if(matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  api.groups.forEach(g=>{
+    const ids=g.panels.map(p=>p.id), key=ids.find(id=>id!==movedId)||ids[0], o=before.get(key); if(!o) return;
+    const n=R(g.element); if(!n.width||!n.height) return;
+    const el=g.element; el.style.transition="none"; el.style.transformOrigin="0 0";
+    el.style.transform=`translate(${o.left-n.left}px,${o.top-n.top}px) scale(${o.width/n.width},${o.height/n.height})`;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{ el.style.transition="transform 220ms cubic-bezier(.2,.8,.2,1)"; el.style.transform=""; setTimeout(()=>{el.style.transition="";el.style.transformOrigin=""},260); }));
+  });
+}
+function predict(t,panelId){
+  const key=[t.kind,t.side,t.group&&t.group.id,t.index].join("|");
+  if(cache.has(key)) return cache.get(key);
+  shadow.fromJSON(snap); perform(t,panelId,shadow);
+  const g=shadow.getPanel(panelId).group, gr=R(g.element), d=R($("#shadow")), dd=R($("#dock"));
+  const r=rect(gr.left-d.left+dd.left,gr.top-d.top+dd.top,gr.width,gr.height);
+  cache.set(key,r); return r;
+}
+
+/* Do exactly what the preview showed. Public Dockview API only. */
+function perform(t,panelId,A=api){
+  const panel=A.getPanel(panelId), G=g=>A.groups.find(x=>x.id===g.id);
+  if(t.kind==="tab"){ panel.api.moveTo({group:G(t.group),position:"center",index:t.index}); }
+  else if(t.kind==="split"){ panel.api.moveTo({group:G(t.group),position:t.side}); }
+  else if(t.kind==="root"){
+    const ng=A.addGroup({direction:{left:"left",right:"right",top:"above",bottom:"below"}[t.side]});
+    panel.api.moveTo({group:ng,position:"center"});
+    const d=R($("#dock"));
+    (t.side==="left"||t.side==="right") ? ng.api.setSize({width:d.width*ROOT_FRACTION}) : ng.api.setSize({height:d.height*ROOT_FRACTION});
+  }
+  panel.api.setActive();
+}
+
+/* ---------- the drag itself (pointer events, one path for mouse/trackpad/touch) ---------- */
+const Drag={
+  st:null,
+  press(e,panelId,tabEl){
+    Menu.close();
+    this.st={id:e.pointerId,panelId,tabEl,x0:e.clientX,y0:e.clientY,live:false,t:null};
+    const mv=ev=>this.move(ev), up=ev=>this.release(ev), cancel=()=>this.cancel("cancelled");
+    this.off=()=>{removeEventListener("pointermove",mv);removeEventListener("pointerup",up);removeEventListener("pointercancel",cancel)};
+    addEventListener("pointermove",mv);addEventListener("pointerup",up);addEventListener("pointercancel",cancel);
+  },
+  move(e){
+    const s=this.st; if(!s||e.pointerId!==s.id) return;
+    if(!s.live){
+      if(Math.hypot(e.clientX-s.x0,e.clientY-s.y0)<5) return; // a click, not a drag
+      s.live=true; shadowStart(); baseStart(s.panelId); s.guides=[]; { const g=api.getPanel(s.panelId).group; s.home=R(g.element); s.lone=g.panels.length===1; } document.body.classList.add("dragging"); s.tabEl.classList.add("lifted");
+      const g=$("#ghost"); g.innerHTML=`<span></span><small style="display:block;font-weight:500;color:var(--dim);font-size:11.5px"></small>`; g.firstChild.textContent=api.getPanel(s.panelId).title; g.className=""; g.style.display="block"; g.style.opacity=1;
+    }
+    $("#ghost").style.transform=`translate(${e.clientX+14}px,${e.clientY+12}px)`;
+    s.px=e.clientX; s.py=e.clientY; s.shift=e.shiftKey;
+    this.update();
+  },
+  /* Normal: nothing moves, a still highlight shows the result.
+     Shift held: "make room" mode, the real layout rearranges live (restored from the snapshot
+     whenever the target changes, and on cancel). Hit-testing uses the untouched shadow so the
+     targets don't move under the pointer. */
+  update(){
+    const s=this.st; if(!s||!s.live) return;
+    const gh=$("#ghost");
+    show(null);
+    // Home: over the panel's own spot nothing is implied. Release = leave it where it is.
+    if(inside(s.home,s.px,s.py)&&s.lone){ s.hoverG=null; s.compass=null; renderCompass(null);
+      gh.lastChild.textContent="Release here to leave it where it is";
+      if(s.wantKey!=="home"){ clearTimeout(s.dwell); s.wantKey="home"; s.plan=null; s.planT=null; s.t=null; showWire(homePlan(s.panelId)); }
+      return;
+    }
+    const g=base.groups.find(g=>inside(R(g.element),s.px,s.py))||null;
+    if(g!==s.hoverG){
+      s.hoverG=g; s.compass=null; renderCompass(null); clearTimeout(s.dwell);
+      if(g) s.dwell=setTimeout(()=>{ if(this.st!==s||s.hoverG!==g) return; s.compass=buildCompass(g,s.panelId,s.lone?s.home:null); this.update(); },110);
+    }
+    const hot=compassHit(s.compass,s.px,s.py);
+    s.plan=hot?hot.plan:null; s.planT=hot?hot.t:null; s.wantKey=hot?hot.k:"none";
+    gh.lastChild.textContent=s.compass?(hot?"Release to apply · move toward an edge for wider options":"Move over the panel"):"Move over a panel";
+    if(s.compass) renderCompass(s.compass,hot);
+    showWire(hot?hot.plan:{boxes:baseBoxes.map(b=>({...b,hover:g&&b.id===g.id})),label:""});
+  },
+  release(e){
+    const s=this.st; if(!s||e.pointerId!==s.id) return;
+    if(!s.live){ this.end(); return; } // plain click: Dockview activates the tab itself
+    const plan=s.plan, t=s.planT; clearTimeout(s.dwell); this.end(false);
+    if(!plan){ snapBack(s); say("Released where nothing would change: nothing changed.",""); return; }
+    const before=rectsByPanel();
+    if(t.kind==="create") api.fromJSON(plan.json); else perform(t,s.panelId);
+    api.getPanel(s.panelId).api.setActive(); slideFrom(before,s.panelId);
+    $("#ghost").style.display="none";
+    setTimeout(()=>{ const g=api.getPanel(s.panelId).group, gr=R(g.element), b=plan.boxes.find(x=>x.isNew); const off=Math.max(Math.abs(gr.left-b.x),Math.abs(gr.top-b.y),Math.abs(gr.width-b.w),Math.abs(gr.height-b.h)); say(off<=6?`${plan.label} ✓ (landed where shown)`:`Landed ${Math.round(off)}px off ✗`,off<=6?"ok":"bad"); },320);
+  },
+  cancel(why){ const s=this.st; if(!s) return; const live=s.live; clearTimeout(s.dwell); this.end(false); if(live){snapBack(s); say(`Drag ${why}: nothing changed.`,"")} },
+  end(hideGhost=true){ $("#guides").innerHTML=""; showWire(null); renderCompass(null); this.off&&this.off(); if(this.st) this.st.tabEl.classList.remove("lifted"); this.st=null; document.body.classList.remove("dragging"); show(null); if(hideGhost) $("#ghost").style.display="none"; }
+};
+addEventListener("keydown",e=>{ if(e.key==="Escape"){ if(Drag.st) Drag.cancel("cancelled with Esc"); Menu.close(); }});
+addEventListener("blur",()=>Drag.st&&Drag.cancel("cancelled (window lost focus)"));
+
+function show(t){
+  const z=$("#zone"), sl=$("#slot");
+  z.style.display="none"; sl.style.display="none";
+  if(!t) return;
+  z.style.background=t.outline?"none":"";
+  if(t.r){ Object.assign(z.style,{display:"flex",left:t.r.x+"px",top:t.r.y+"px",width:t.r.w+"px",height:t.r.h+"px",opacity:t.soft?.55:1}); z.firstElementChild.textContent=t.label; }
+  if(t.slot){ Object.assign(sl.style,{display:"block",left:t.slot.x+"px",top:t.slot.y+"px",width:t.slot.w+"px",height:t.slot.h+"px"}); if(!t.r){ Object.assign(z.style,{display:"flex",left:t.slot.x+"px",top:(t.slot.y+t.slot.h+4)+"px",width:"auto",height:"auto",opacity:1,border:"0",background:"none"}); z.firstElementChild.textContent=t.label; } else { z.style.border=""; z.style.background=""; } }
+  else { z.style.border=""; z.style.background=""; }
+  if(t.outline) z.style.background="none";
+}
+function flashPanel(id){
+  const gr=R(api.getPanel(id).group.element), f=$("#flash");
+  Object.assign(f.style,{display:"block",left:gr.left+"px",top:gr.top+"px",width:gr.width+"px",height:gr.height+"px",opacity:1});
+  setTimeout(()=>f.style.opacity=0,350);
+}
+function snapBack(s){
+  const el=document.querySelector(`#dock .ktab[data-panel="${s.panelId}"]`)||s.tabEl;
+  const g=$("#ghost"), r=R(el);
+  g.classList.add("back"); g.style.transform=`translate(${r.left}px,${r.top}px)`; g.style.opacity=.2;
+  setTimeout(()=>{g.style.display="none";g.classList.remove("back")},190);
+}
+/* Check the result against the preview: this is the spike's main question. */
+function verify(t,panelId){
+  const g=api.getPanel(panelId).group, gr=R(g.element);
+  let msg="";
+  const P=t.kind==="tab"?t.pred:t.r;
+  { const off=Math.max(Math.abs(gr.left-P.x),Math.abs(gr.top-P.y),Math.abs(gr.width-P.w),Math.abs(gr.height-P.h)); const ok=off<=6;
+    say(ok?`Landed exactly where shown ✓ (within ${Math.round(off)}px)`:`Landed ${Math.round(off)}px away from the preview ✗`,ok?"ok":"bad"); }
+  const f=$("#flash"); Object.assign(f.style,{display:"block",left:gr.left+"px",top:gr.top+"px",width:gr.width+"px",height:gr.height+"px",opacity:1});
+  setTimeout(()=>f.style.opacity=0,350);
+  window.__lastVerify={kind:t.kind,ok:/✓/.test($("#status").textContent)};
+}
+function say(m,c){const s=$("#status");s.textContent=m;s.className=c}
+
+/* ---------- the non-drag way: right-click a tab ---------- */
+const Menu={
+  forPanel(id,x,y){
+    const p=api.getPanel(id), others=api.groups.filter(g=>g!==p.group);
+    const items=[["h","Move to"],...["left","right","top","bottom"].map(s=>[`Whole ${s} side of the window`,()=>perform({kind:"root",side:s},id)])];
+    if(others.length){ items.push(["hr"],["h","Add as tab next to"]); others.forEach(g=>items.push([g.panels.map(q=>q.title).join(", "),()=>perform({kind:"tab",group:g,index:g.panels.length},id)])); }
+    items.push(["hr"],[p.group.api.isMaximized()?"Restore size":"Maximise",()=>p.group.api.isMaximized()?api.exitMaximizedGroup():p.group.api.maximize(),"double-click"],["Close",()=>p.api.close()]);
+    this.open(items,x,y);
+  },
+  open(items,x,y){
+    const m=$("#menu"); m.innerHTML="";
+    items.forEach(([a,fn,hint])=>{
+      if(a==="hr") m.append(document.createElement("hr"));
+      else if(a==="h"){const d=document.createElement("div");d.className="h";d.textContent=fn;m.append(d)}
+      else{const b=document.createElement("button");b.setAttribute("role","menuitem");b.innerHTML=`<span></span><span style="color:var(--faint)"></span>`;b.firstChild.textContent=a;b.lastChild.textContent=hint||"";b.onclick=()=>{this.close();fn();say(`Done: ${a}`,"ok")};m.append(b)}
+    });
+    m.style.display="block"; const r=R(m);
+    m.style.left=Math.min(x,innerWidth-r.width-8)+"px"; m.style.top=Math.min(y,innerHeight-r.height-8)+"px";
+    m.querySelector("button")?.focus();
+  },
+  close(){$("#menu").style.display="none"}
+};
+addEventListener("pointerdown",e=>{ if(!e.target.closest("#menu")) Menu.close() },true);
+$("#menu").addEventListener("keydown",e=>{const bs=[...$("#menu").querySelectorAll("button")],i=bs.indexOf(document.activeElement);if(e.key==="ArrowDown"){e.preventDefault();bs[(i+1)%bs.length].focus()}if(e.key==="ArrowUp"){e.preventDefault();bs[(i-1+bs.length)%bs.length].focus()}});
+
+/* ---------- layout: default, save, validate-then-restore ---------- */
+const KEY="kinetic-dock-spike-layout";
+function defaultLayout(){
+  api.clear();
+  const pv=api.addPanel({id:"preview",component:"preview",title:"Preview"});
+  const pr=api.addPanel({id:"problems",component:"problems",title:"Problems",position:{referencePanel:"preview",direction:"left"}});
+  api.addPanel({id:"assets",component:"assets",title:"Assets",position:{referencePanel:"problems",direction:"within"}});
+  api.addPanel({id:"inspector",component:"inspector",title:"Inspector",position:{referencePanel:"preview",direction:"right"}});
+  api.addPanel({id:"code",component:"code",title:"Code",position:{referencePanel:"inspector",direction:"within"}});
+  api.addPanel({id:"timeline",component:"timeline",title:"Timeline",position:{direction:"below"}});
+  pr.api.setActive(); pv.api.setActive();
+}
+function validLayout(j){ try{ return j&&j.grid&&j.grid.root&&j.panels&&Object.values(j.panels).every(p=>PANELS[p.contentComponent]) }catch{return false} }
+function restore(){
+  let j=null; try{ j=JSON.parse(localStorage.getItem(KEY)) }catch{}
+  if(!validLayout(j)){ defaultLayout(); return; }
+  try{ api.fromJSON(j) }catch{ defaultLayout(); say("Saved layout was broken; using the default.","bad") }
+}
+
+api=DV.createDockview($("#dock"),{
+  disableDnd:true,                       // Dockview never runs a drag; we do
+  disableFloatingGroups:true,            // Dockview's own Shift+drag-to-float must never fire
+  createComponent:({name})=>({element:mount(name),init(){}}),
+  createTabComponent:()=>new KTab(),
+  defaultTabComponent:"k",
+});
+restore();
+api.onDidLayoutChange(()=>{ try{ localStorage.setItem(KEY,JSON.stringify(api.toJSON())) }catch{} });
+
+$("#reset").onclick=()=>{defaultLayout();say("Layout reset.","ok")};
+$("#reopen").onclick=e=>{
+  const r=R(e.currentTarget), open=new Set(api.panels.map(p=>p.id));
+  Menu.open([["h","Panels"],...Object.entries(PANELS).map(([id,p])=>[p.title+(open.has(id)?"  ✓":""),()=>{ if(open.has(id)) api.getPanel(id).api.setActive(); else api.addPanel({id,component:id,title:p.title}) }])],r.left,r.bottom+4);
+};
+$("#ui").onchange=e=>{document.documentElement.style.setProperty("--ui",e.target.value)};
+window.__spike={api,target,perform,Drag,get base(){return base},get snap(){return snap},removePanelJ};
+}
+</script>
+</body>
+</html>
