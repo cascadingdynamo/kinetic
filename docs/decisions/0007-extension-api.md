@@ -52,6 +52,13 @@ Every id an extension registers must start with `<owner>.`, or the call throws. 
 
 Items 2 and 3 are their own PRs, both before M3.
 
+## Update 2026-12-01 (final review fixes, same PR)
+- **Badges.** The status bar's check count and Output's "N new errors" are now badges (an icon and a count, in fixed slots). The words moved to the tooltip, the button's label and a polite live region. The "reads 'N new errors'" line above describes the first version.
+- **Versioning wording.** Renames inside this PR kept `0.1.0`, because nothing outside the repo used the API yet. The rule now reads: once released, every change to `index.ts` bumps the version. The owner may still choose to bump to `0.2.0` for this PR.
+- **Test hooks.** `KINETIC_TEST_HOOKS=1` now works only in an unpackaged build.
+- **Panels keep their scroll.** The panel host keeps every scroller's position across tab switches, so no panel or extension has to (`layout/keep-scroll.ts`). Dockview's `renderer: "always"` was tried and rejected: it moves panel content out of the group element, which breaks the slide animation and the drag hit-testing.
+- **More next doors (before 1.0).** A public way for an extension's command to mark an error as the user's (today only Kinetic's own `ProjectError` reaches Output; diagnostics now record the command's owner). `ExtensionModule.activate` returning `void | Promise<void>` (the host already accepts a promise). Parked from the task reviews: owner-prefix nesting, character vs byte clipboard limits, and validation of optional check fields.
+
 ## Open questions (for the owner)
 - **Panel trust:** are extension panels trusted, in the page, or sandboxed in a frame?
 - **Who extensions are for:** you and your agents, or strangers?
