@@ -804,15 +804,15 @@ git commit -m "feat(desktop): name the os in crash reports and let the user leav
 
 ---
 
-### Task 12: Rename "Problems" to "Checks" in the UI and the public API (UI)
+### Task 12: Rename "Problems" to "Live Checks" in the UI ("checks" in the public API) (UI)
 
-Owner decision (2026-12-01): the Problems panel becomes **Checks**. It shows what's wrong with the project *now* (errors, warnings and, later, edit-lint checks). Output is the history. API 0.1.0 has not been released yet, so this is the cheap moment to rename its public members too.
+Owner decision (2026-12-01): the Problems panel becomes **Live Checks** (title), "checks" for short in code and the API. "Live" says it needs no run or export: it updates as the project changes, and covers video-design checks too (text on screen too briefly, outside safe zones). It shows what's wrong with the project *now* (errors, warnings and, later, edit-lint checks). Output is the history. API 0.1.0 has not been released yet, so this is the cheap moment to rename its public members too.
 
 **UI task.** Implementer and reviewer load `design-skills:ux-writing`, `design-skills:interaction-design` and `design-skills:accessibility-audit`. No content shifts.
 
 **Scope:**
 - **User-facing text:**
-  - Panel title "Checks", Window menu "Show Checks".
+  - Panel title "Live Checks", Window menu "Show Live Checks", tooltip "Open Live Checks".
   - Empty state "All checks pass".
   - Status count `No issues found` → use `All checks pass` / `1 error` / `2 errors, 1 warning`. Keep tone and icon as today.
   - Tooltip "Open Checks".
