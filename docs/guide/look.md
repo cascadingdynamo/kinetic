@@ -22,6 +22,7 @@ Unit tests under `apps/desktop/test/unit/` read the sources and fail on drift. T
 |---|---|
 | `apps/desktop/test/unit/look-tokens.test.ts` | no colour literal outside `apps/desktop/src/ui/look/tokens.css`, and only the base block holds literals |
 | `apps/desktop/test/unit/look-units.test.ts` | no raw px outside `apps/desktop/src/ui/look/tokens.css`; `z-index`, `box-shadow`, `*radius` and `font-size` are tokens |
+| `apps/desktop/test/unit/look-motion.test.ts` | motion times and easings are tokens; duration tokens are `0ms` under reduced motion; TS motion goes through `apps/desktop/src/ui/look/motion.ts`; timer constants are listed |
 
 **Finding format.** Every guard reports `` `<path relative to src/ui, with />: <trimmed source line>` ``, for example `panels/preview/preview.css: @container (max-width: 460px) {` (a declaration over several lines is keyed by its whole normalised text, `prop: value;`), the same on Windows and Linux.
 
@@ -32,3 +33,8 @@ Unit tests under `apps/desktop/test/unit/` read the sources and fail on drift. T
 - `z-index` (and any `--*-z-index`) is one `var(--k-z-*)`; `box-shadow` is `none` or one `var(--k-shadow*)`; radius is `0` or one `var(--k-radius*)` (for different corners use the per-corner properties, one token each); `font-size` is `inherit` or one `var(--k-text-*)`. Property names are case-insensitive and `!important` after a token is fine.
 - In `.ts` and `.tsx`: a px, rem or em length in a string or template (`${n}px` too), and a JSX `style={{ ... }}` that sets a length property (`left`, `width`, `zIndex`, ...) to a number or expression. Measured geometry (drag boxes, Dockview element boxes) is listed as an opt-out with its reason.
 - Opt-outs today: the preview's `@container (max-width: 460px)` (a container query condition cannot read a custom property) and the measured-geometry sites in the layout code and the preview.
+
+### Motion
+- CSS: every time in a `transition*` or `animation*` declaration outside `apps/desktop/src/ui/look/tokens.css` is `var(--k-dur)`, `var(--k-dur-fast)` or `var(--k-dur-snap)`, and every easing is `var(--k-ease)` or `var(--k-ease-in)`. A literal time (`200ms`) or an easing keyword or function (`ease`, `linear`, `cubic-bezier(...)`, `steps(...)`) fails. A new duration is a new `--k-dur*` token and must also be `0ms` in the `prefers-reduced-motion` block of `apps/desktop/src/ui/look/tokens.css` (the guard compares the two lists).
+- TS: `apps/desktop/src/ui/look/motion.ts` is the only place that asks about reduced motion or reads a duration. Use `motionMs("--k-dur-snap")` (milliseconds, 0 under reduced motion) and `reducedMotion()`. Outside `apps/desktop/src/ui/look/`, `prefers-reduced-motion`, `.animate(` and `.style.transition` / `.style.animation` writes fail.
+- Timers are not motion. A delay that waits for something (a hover, a save, a toast) is a named `*_MS` constant listed with a one-line reason in `TIMERS` at the top of `apps/desktop/test/unit/look-motion.test.ts`; a `*_MS` constant that is not listed fails, and so does `setTimeout(fn, <number>)` (use `0` or a named constant).

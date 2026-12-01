@@ -161,6 +161,7 @@
   --k-dur: 220ms;
   --k-dur-snap: 180ms; /* outlines settling, a dragged panel snapping back */
   --k-ease: cubic-bezier(0.2, 0, 0, 1);
+  --k-ease-in: cubic-bezier(0.42, 0, 1, 1); /* the ease-in curve: a ghost flying back */
 }
 
 @media (prefers-reduced-motion: reduce) {

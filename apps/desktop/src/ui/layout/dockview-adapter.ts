@@ -13,9 +13,13 @@ import {
   type ITabRenderer,
   type TabPartInitParameters,
 } from "dockview-core";
+import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
 import { keepScroll } from "./keep-scroll.js";
 import { removePanel, type SerializedLayout } from "./tree.js";
+
+/** Extra wait after the slide before it is finished by hand (a transition that never ends). */
+const SLIDE_GRACE_MS = 180;
 
 /** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var. */
 export const THEME: DockviewTheme = {
@@ -337,9 +341,9 @@ export class Dock {
     return m;
   }
 
-  /** FLIP: after a change, slide every group from where its panels were (220 ms). */
+  /** FLIP: after a change, slide every group from where its panels were (the --k-dur token). */
   slideFrom(before: Map<string, DOMRect>, movedId: string): void {
-    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (reducedMotion()) return;
     for (const g of this.api.groups) {
       const ids = g.panels.map((p) => p.id);
       const key = ids.find((id) => id !== movedId) ?? ids[0];
@@ -360,7 +364,7 @@ export class Dock {
             el.removeEventListener("transitionend", done);
           };
           el.addEventListener("transitionend", done);
-          setTimeout(done, 400);
+          setTimeout(done, motionMs("--k-dur") + SLIDE_GRACE_MS);
         }),
       );
     }

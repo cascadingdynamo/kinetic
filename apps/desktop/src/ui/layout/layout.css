@@ -316,6 +316,6 @@ body.k-dragging * {
 .k-drag-ghost.is-returning {
   opacity: 0.2;
   transition:
-    transform var(--k-dur-snap) ease-in,
-    opacity var(--k-dur-snap) ease-in;
+    transform var(--k-dur-snap) var(--k-ease-in),
+    opacity var(--k-dur-snap) var(--k-ease-in);
 }

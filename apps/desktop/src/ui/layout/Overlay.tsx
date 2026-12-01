@@ -6,11 +6,9 @@
  */
 import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { motionMs, reducedMotion } from "../look/motion.js";
 import type { OverlayView } from "./drag.js";
 import type { ChoiceKey } from "./regions.js";
-
-/** How long the ghost takes to snap back (matches --k-dur-snap). */
-const SNAP_MS = 180;
 
 interface OverlayState {
   view: OverlayView | null;
@@ -145,13 +143,15 @@ export function createOverlay(): Overlay {
     snapBack(to) {
       clearTimeout(timer);
       const ghost = state.view?.ghost;
-      const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-      if (!ghost || !to || reduced) return set({ view: null, returning: false });
+      if (!ghost || !to || reducedMotion()) return set({ view: null, returning: false });
       set({
         view: { scrim: null, boxes: [], compass: null, ghost: { ...ghost, ...to, hint: "" } },
         returning: true,
       });
-      timer = setTimeout(() => set({ view: null, returning: false }), SNAP_MS + 10);
+      timer = setTimeout(
+        () => set({ view: null, returning: false }),
+        motionMs("--k-dur-snap") + 10,
+      );
     },
     dispose() {
       clearTimeout(timer);

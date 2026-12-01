@@ -38,6 +38,8 @@ const LEVEL: Record<OutputLevel, { word: string; icon: () => React.JSX.Element }
 
 /** Within this many pixels of the end counts as "at the bottom". */
 const AT_BOTTOM = 8;
+/** How long the "Copied" note stays. */
+const NOTE_MS = 2000;
 
 function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () => void }) {
   const { word, icon: Icon } = LEVEL[e.level];
@@ -133,7 +135,7 @@ export function OutputPanel() {
 
   useEffect(() => {
     if (note === "") return;
-    const t = setTimeout(() => setNote(""), 2000);
+    const t = setTimeout(() => setNote(""), NOTE_MS);
     return () => clearTimeout(t);
   }, [note]);
 
