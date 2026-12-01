@@ -66,8 +66,11 @@ module.exports = {
   ],
   options: {
     // swc parser is a workaround: dependency-cruiser does not support TS 7.0. Revisit at TS 7.1.
+    // tsPreCompilationDeps stays false on purpose: true makes depcruise demand a tsc it cannot use
+    // with TS 7.0 (the missing-tsc-transpiler warning). The swc parser already reports type-only
+    // imports; scripts/test/arch.test.ts proves it (engine `import type` from apps must fire).
     parser: "swc",
-    tsPreCompilationDeps: true,
+    tsPreCompilationDeps: false,
     tsConfig: { fileName: "tsconfig.base.json" },
     doNotFollow: { path: "node_modules" },
     enhancedResolveOptions: {
