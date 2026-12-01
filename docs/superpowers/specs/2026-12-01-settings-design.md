@@ -300,3 +300,9 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
 4. Should an "Ask first" action wait as a badge in the AI panel (proposed), or interrupt with a prompt?
 5. Should settings export start now as a JSON file, or wait for a sync or profile idea?
 6. Should Settings stay a dialog (proposed, larger and fixed size) or become a dockable panel?
+
+## Addendum: owner decisions (2026-12-01)
+
+- **Safe zones are a library, not a project setting.** Safe-zone sets are reusable assets in the user's library, like brushes in Photoshop. The library holds the built-in sets (TikTok, Reels, Shorts, each with its viewers and devices) and user-made sets (#8) for any aspect ratio. Showing a set is optional and chosen per view. A project stores at most an optional reference to the set it last showed; it never stores the definitions. Settings hold only the library location and defaults such as "show optional areas". This answers open question 1: safe-zone targets do not travel with the project.
+- **The dock layout is per user.** Each user has their own preferred work layout, and presets and saved layouts make switching cheap. The layout stays in user state and is not in Settings.
+- **Agent permissions are deferred** to the MCP design. The owner worries that per-action permissions would be too granular. The suggested direction is to set them per category (editing, exporting, publishing, files outside the project, spending money), with per-action overrides under "advanced". Whether "Ask first" shows as a badge, a request queue or a pop-up is decided at the same time.
