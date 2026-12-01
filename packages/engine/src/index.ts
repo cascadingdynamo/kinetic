@@ -25,6 +25,13 @@ export {
 } from "./props.js";
 export { seededRandom } from "./random.js";
 export {
+  type DrawItem,
+  type DrawList,
+  type ResolvableClip,
+  type ResolvableProject,
+  resolveFrame,
+} from "./resolve.js";
+export {
   defaultTransform,
   TRANSFORM_KEYS,
   type Transform,
