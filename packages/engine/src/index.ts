@@ -1,4 +1,13 @@
 export { formatColor, lerpColor, parseColor, type Rgba } from "./color.js";
+export {
+  type ComponentDef,
+  type ComponentRegistry,
+  type DrawFn,
+  type DrawHelpers,
+  type DrawTime,
+  defineComponent,
+  MissingAssetError,
+} from "./component.js";
 export { EASING_NAMES, type Easing, type EasingName, ease } from "./easing.js";
 export {
   type Animatable,
@@ -6,3 +15,12 @@ export {
   type Keyframe,
   resolveAnimatable,
 } from "./keyframes.js";
+export {
+  defaultProps,
+  type PropDef,
+  type PropKind,
+  type PropMeta,
+  p,
+  propValueSchema,
+} from "./props.js";
+export { seededRandom } from "./random.js";
