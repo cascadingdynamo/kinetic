@@ -16,3 +16,6 @@ Validation returns problems with a code, a `path` into the JSON, and a severity.
 
 ## Saved form
 `serializeProject` writes a fixed key order, sorted `props` and `transform` keys, 2-space indent and a trailing newline, so diffs stay small and a load/save round trip is byte-identical.
+
+## Syntax errors
+A `json-syntax` problem carries a 1-based `line` and `column` found by scanning the text (not from the JSON engine's message). Columns count UTF-16 code units, so an emoji counts as 2. A leading BOM is ignored.

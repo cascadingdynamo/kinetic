@@ -149,14 +149,19 @@ export function validateProject(
     });
   }
 
-  function reportZod(err: z.ZodError, base: Path, clipId: string): void {
-    for (const issue of err.issues) {
+  function reportZod(err: z.ZodError, base: Path, clipId: string, keyframed = false): void {
+    // When the value is keyframed, explain the keyframes branch (the union's second member).
+    const emit = (issue: z.core.$ZodIssue): void => {
       const ip = [...base, ...toPath(issue.path)];
+      if (issue.code === "invalid_union" && keyframed && issue.errors[1]) {
+        for (const sub of issue.errors[1]) emit(sub);
+        return;
+      }
       if (issue.code === "unrecognized_keys") {
         for (const key of issue.keys) {
           add("warning", "unknown-prop", `Unknown key "${key}"`, [...ip, key], clipId);
         }
-        continue;
+        return;
       }
       let message = issue.message;
       if (issue.code === "invalid_union") {
@@ -164,7 +169,8 @@ export function validateProject(
         if (first) message = first.message;
       }
       add("error", "invalid-prop", message, ip, clipId);
-    }
+    };
+    for (const issue of err.issues) emit(issue);
   }
 
   function checkTransform(
@@ -180,7 +186,7 @@ export function validateProject(
         continue;
       }
       const r = numberAnimatable.safeParse(value);
-      if (!r.success) reportZod(r.error, path, clipId);
+      if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value as never));
       checkKeyframeOrder(value, path, clipId);
     }
   }
@@ -212,7 +218,7 @@ export function validateProject(
       }
       const r = propValueSchema(pd).safeParse(value);
       if (!r.success) {
-        reportZod(r.error, path, clipId);
+        reportZod(r.error, path, clipId, isKeyframed(value as never));
         continue;
       }
       if (pd.kind === "asset" && typeof value === "string" && value !== "") {

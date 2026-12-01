@@ -67,6 +67,18 @@ describe("validateProject", () => {
     }
   });
 
+  it("explains keyframed prop failures at the nested path", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { props: { size: { keyframes: [{ frame: 1.5, value: 1 }] } } })]);
+    const r = validateProject(j, registry);
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toMatchObject({
+      code: "invalid-prop",
+      path: ["tracks", 0, "clips", 0, "props", "size", "keyframes", 0, "frame"],
+    });
+    expect(r.problems[0]?.message).toMatch(/int/i);
+  });
+
   it("checks transform keyframes", () => {
     const j = minimal();
     setClips(j, [

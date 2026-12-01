@@ -5,7 +5,8 @@
     "rootDir": ".",
     "tsBuildInfoFile": "dist/.tsbuildinfo",
     "types": [],
-    "lib": ["ES2024", "DOM", "WebWorker"]
+    "lib": ["ES2024"],
+    "skipLibCheck": true
   },
   "include": ["src"],
   "references": [{ "path": "../engine" }]
