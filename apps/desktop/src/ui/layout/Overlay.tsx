@@ -10,6 +10,9 @@ import { motionMs, reducedMotion } from "../look/motion.js";
 import type { OverlayView } from "./drag.js";
 import type { ChoiceKey } from "./regions.js";
 
+/** Extra wait after the snap-back transition before the ghost is removed. */
+const SNAP_GRACE_MS = 10;
+
 interface OverlayState {
   view: OverlayView | null;
   /** the ghost is flying back to its tab */
@@ -150,7 +153,7 @@ export function createOverlay(): Overlay {
       });
       timer = setTimeout(
         () => set({ view: null, returning: false }),
-        motionMs("--k-dur-snap") + 10,
+        motionMs("--k-dur-snap") + SNAP_GRACE_MS,
       );
     },
     dispose() {
