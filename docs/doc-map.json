@@ -3,7 +3,11 @@
     {
       "name": "engine",
       "code": ["packages/engine/src/**"],
-      "docs": ["CLAUDE.md", "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"]
+      "docs": [
+        "CLAUDE.md",
+        "docs/generated/components.md",
+        "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"
+      ]
     },
     {
       "name": "project-format",

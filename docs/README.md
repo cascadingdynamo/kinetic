@@ -6,6 +6,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [CLAUDE.md](../CLAUDE.md): rules for every session (architecture, hard rules, extension points, commands, docs rules).
 - [VERSIONING.md](VERSIONING.md): commit labels, computed versions, releases.
 - [Foundation design](superpowers/specs/2026-11-30-video-app-foundation-design.md): the approved design for milestone 1.
+- [generated/components.md](generated/components.md): props of every built-in component (generated).
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
 
