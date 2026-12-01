@@ -187,6 +187,20 @@ describe("drag state machine", () => {
     expect(t.ends).toHaveLength(1);
   });
 
+  it("a layout change or resize mid-drag → cancel; before the threshold it is ignored", () => {
+    const t = setup();
+    t.press(10, 10);
+    t.h().changed(); // e.g. the pressed tab becoming active
+    expect(t.m.state().kind).toBe("pressed");
+    t.m.move(t.pt(150, 50));
+    vi.advanceTimersByTime(COMPASS_DELAY_MS);
+    t.h().changed();
+    expect(t.ends).toEqual([{ kind: "cancel", panelId: "a", reason: "layout-changed" }]);
+    expect(t.m.state().kind).toBe("idle");
+    t.m.release(t.pt(150, 50));
+    expect(t.ends).toHaveLength(1);
+  });
+
   it("other keys and other pointers are ignored", () => {
     const t = setup();
     t.press(10, 10);

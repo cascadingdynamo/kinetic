@@ -429,6 +429,28 @@ describe.each([
     expect(await ui(SIG)).toBe(before);
   });
 
+  it("a layout change mid-drag cancels it: overlay gone, the drop changes nothing more", async () => {
+    const from = await ui<Pt>(tabPoint("inspector"));
+    const o = await ui<Rect>(groupRect("preview"));
+    const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
+    down(from);
+    await moveTo(from, c);
+    await sleep(320);
+    expect(await ui(HOT)).toBe("bottom");
+    // what Ctrl+B does while the mouse is held: the layout changes underneath the drag
+    await a.ui(`${L}.toggleFocus(); true`);
+    await sleep(300);
+    const during = await ui<boolean>(OVERLAY);
+    const after = await ui<string>(SIG);
+    up(c);
+    await sleep(450);
+    expect(during).toBe(false);
+    expect(await ui(SIG)).toBe(after);
+    expect(await ui(OVERLAY)).toBe(false);
+    await a.ui(`${L}.toggleFocus(); true`); // back from Focus, for the tests after this one
+    await sleep(200);
+  });
+
   it("no console errors", async () => {
     expect(await a.errors()).toEqual([]);
   });

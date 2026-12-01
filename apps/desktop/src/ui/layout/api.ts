@@ -210,9 +210,9 @@ function dragDeps(): DragDeps {
       document.body.classList.remove("k-dragging");
       lifted?.classList.remove("is-lifted");
       lifted = null;
-      if (e.kind === "apply") {
+      // on apply, what was shown is done; if it can no longer be done, snap back instead
+      if (e.kind === "apply" && layout.applyChoice(e.panelId, e.choice)) {
         ov().render(null);
-        layout.applyChoice(e.panelId, e.choice);
         return;
       }
       const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
@@ -229,7 +229,14 @@ function dragDeps(): DragDeps {
       addEventListener("pointercancel", h.cancel);
       addEventListener("keydown", key, true);
       addEventListener("blur", h.blur);
+      // a layout change (Ctrl+B, a preset, a command) or a resize makes the measured boxes stale;
+      // the drop's own change comes after this unsubscribes
+      const offLayout = need().api.onDidLayoutChange(() => h.changed());
+      const resize = () => h.changed();
+      addEventListener("resize", resize);
       return () => {
+        offLayout.dispose();
+        removeEventListener("resize", resize);
         removeEventListener("pointermove", h.move);
         removeEventListener("pointerup", h.up);
         removeEventListener("pointercancel", h.cancel);

@@ -75,7 +75,7 @@ export interface OverlayView {
   ghost: { title: string; hint: string; x: number; y: number } | null;
 }
 
-export type CancelReason = "no-choice" | "esc" | "blur" | "pointercancel";
+export type CancelReason = "no-choice" | "esc" | "blur" | "pointercancel" | "layout-changed";
 export type DragEnd =
   | { kind: "apply"; panelId: string; choice: AimedChoice }
   | { kind: "cancel"; panelId: string; reason: CancelReason };
@@ -86,6 +86,8 @@ export interface DragHandlers {
   cancel(e: Pick<PointerEvent, "pointerId">): void;
   key(e: Pick<KeyboardEvent, "key">): void;
   blur(): void;
+  /** The layout or the window changed under the drag: what it measured is stale. */
+  changed(): void;
 }
 
 export interface DragDeps {
@@ -241,7 +243,7 @@ export function createDragMachine(deps: DragDeps) {
         ? ""
         : pick
           ? "Release to move it here · toward an edge for wider options"
-          : "Move over the panel";
+          : "No change here";
     if (pick) {
       deps.render({
         ...planView(deps, x.panelId, pick.plan, pick.label, geo.dock),
@@ -307,6 +309,10 @@ export function createDragMachine(deps: DragDeps) {
           if (ev.key === "Escape") machine.cancel("esc");
         },
         blur: () => machine.cancel("blur"),
+        changed: () => {
+          // before the threshold nothing is measured yet (and a tab press may activate it)
+          if (s === x && x.geo) machine.cancel("layout-changed");
+        },
       });
     },
 
