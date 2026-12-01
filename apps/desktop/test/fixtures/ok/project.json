@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "settings": { "width": 1080, "height": 1920, "fps": 30, "durationFrames": 30, "background": "#101018" },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "t1",
+      "name": "Main",
+      "kind": "visual",
+      "clips": [
+        { "id": "c1", "component": "Badge", "from": 0, "duration": 30, "props": { "size": 300, "color": "#ff5577" } }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+# Docs index
+
+The hub for every doc. A doc that is not linked from here (or from [README.md](../README.md) or [CLAUDE.md](../CLAUDE.md)) and mapped in `doc-map.json` fails `npm run docs:check`.
+
+## Current docs
+- [CLAUDE.md](../CLAUDE.md): rules for every session (architecture, hard rules, extension points, commands, docs rules).
+- [VERSIONING.md](VERSIONING.md): commit labels, computed versions, releases.
+- [Foundation design](superpowers/specs/2026-11-30-video-app-foundation-design.md): the approved design for milestone 1 (written under the earlier working name; the app is now Kinetic).
+- [generated/components.md](generated/components.md): props of every built-in component (generated).
+- [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
+- [guide/](guide/): topic guides, one file per topic, added as the app grows.
+  - [components](guide/components.md): rules for writing draw() and the sandbox limits.
+  - [project-format](guide/project-format.md): the project.json file format and its validation rules.
+  - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
+  - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.
+
+## Other folders
+- `decisions/`: numbered decision records (why, not how). Newest is [0003](decisions/0003-documentation-hygiene.md).
+- `generated/`: files written by `npm run docs:gen`. Never edit by hand.
+- `archive/`: docs for shipped releases, see [archive/README.md](archive/README.md).
+- `superpowers/`: working specs and plans for the current milestone.
+- `doc-map.json`: which docs describe which code (checked by `npm run docs:check`).

@@ -1,0 +1,47 @@
+import { defineComponent } from "../component.js";
+import { p } from "../props.js";
+
+export const Image = defineComponent<{
+  asset: string;
+  w: number;
+  h: number;
+  fit: "cover" | "contain" | "stretch";
+}>({
+  name: "Image",
+  props: {
+    asset: p.asset({ kind: "image" }),
+    w: p.number({ min: 0, default: 400 }),
+    h: p.number({ min: 0, default: 400 }),
+    fit: p.select({ options: ["cover", "contain", "stretch"], default: "cover" }),
+  },
+  draw(ctx, props, time, h) {
+    const img = h.image(props.asset);
+    if (img.width <= 0 || img.height <= 0 || props.w <= 0 || props.h <= 0) return;
+    const cx = time.width / 2;
+    const cy = time.height / 2;
+    const { w, h: ph } = props;
+    if (props.fit === "stretch") {
+      ctx.drawImage(img, cx - w / 2, cy - ph / 2, w, ph);
+    } else if (props.fit === "contain") {
+      const s = Math.min(w / img.width, ph / img.height);
+      const dw = img.width * s;
+      const dh = img.height * s;
+      ctx.drawImage(img, cx - dw / 2, cy - dh / 2, dw, dh);
+    } else {
+      const s = Math.max(w / img.width, ph / img.height);
+      const sw = w / s;
+      const sh = ph / s;
+      ctx.drawImage(
+        img,
+        (img.width - sw) / 2,
+        (img.height - sh) / 2,
+        sw,
+        sh,
+        cx - w / 2,
+        cy - ph / 2,
+        w,
+        ph,
+      );
+    }
+  },
+});

@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "dist",
+    "rootDir": ".",
+    "tsBuildInfoFile": "dist/.tsbuildinfo",
+    "types": [],
+    "lib": ["ES2024", "DOM", "WebWorker"]
+  },
+  "include": ["src"],
+  "exclude": []
+}

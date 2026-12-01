@@ -1,0 +1,53 @@
+# Rendering and export
+
+How the desktop app turns a project into PNG frames and MP4 files, and how it keeps component code contained.
+
+## The pieces
+- **Main process** (`RenderHost` in `apps/desktop/src/main/render-host.ts`): reads the asset files, sends jobs to a hidden window, writes the output file.
+- **Host page** (hidden window, `apps/desktop/src/host/`): starts one render worker per job and runs the watchdog.
+- **Render worker** (`apps/desktop/src/worker/render-worker.ts`): loads the component code, validates the project, loads fonts and images, draws frames on an OffscreenCanvas and encodes the video.
+- **Encoder** (`apps/desktop/src/worker/encoder.ts`): the `VideoEncoderBackend` interface, the swap point for other encoders. Today: `WebCodecsMp4Encoder`, H.264 in MP4 (software OpenH264 in Electron on Linux), high quality, a key frame every second. Video only; audio comes later.
+
+Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop/dist/`).
+
+## What a render returns
+- `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
+- `renderFrame(project, frame)` gives the PNG bytes, the project's problems and the frame's clip errors. The same frame always gives the same bytes.
+- `exportMp4(project, out, onProgress, signal)` writes `out` and returns problems and clip errors (one entry per clip and error, at the first frame it happened).
+- Problems never stop a render, with three exceptions, where the call fails with `RenderBlockedError` (it carries the problems): the project file is missing or unparsable, it fails schema validation (wrong shape, bad settings), or the component files do not build.
+- A component module that builds but fails when it is loaded (for example a top-level `import()` that is refused) does not block: it is a `component-build` problem and its clips draw placeholders with `unknown-component` clip errors.
+
+## Export rules
+- The file is written as `<out>.partial` and renamed when complete. On an error or abort the partial file is deleted.
+- If the destination folder is missing or not writable, export fails before rendering anything (`cannot write ...`).
+- Aborting (the `AbortSignal`) rejects with an `AbortError`.
+
+## Fonts and images
+- Each font asset is registered under the family `kinetic-font-<hex of the asset id>` (so two ids never share a family) and fully loaded before any frame is drawn. `h.font(id)` returns that family name.
+- A font or image that fails to load is reported as a problem, and clips that use it get a `missing-asset` clip error and a red placeholder. There is never a fallback font.
+
+## The watchdog
+Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).
+
+The clip then stays disabled, across renders and exports within one render host (one CLI command, or one app session), until the component code changes (the render host remembers it per project folder with a hash of the built components). A new render host starts with no memory of it. Each frame with a disabled clip reports `draw() was disabled after taking longer than 3000 ms; it runs again when its code changes`, without waiting.
+
+## Stalls and a frozen host page
+- Every other phase (loading the project, encoding a PNG or video frame, finishing the file) fails the job if it makes no progress for 30 seconds: `rendering made no progress for 30000 ms while <phase>`.
+- The host page sends a heartbeat every second from its own main thread. If main hears nothing for 5 seconds, it fails the pending jobs (`render host stopped responding ...`), kills the page's process, writes one `renderer-gone` crash report with `details.reason: "unresponsive"`, and opens a fresh window. It does not wait for Electron to notice the process is gone.
+- Silence is measured on a monotonic clock. When the main process itself was not running (the device slept, the process was stalled), or the system reports a resume, the count starts afresh instead of blaming the page.
+- A fresh window that never becomes ready (it freezes or its process dies before saying ready) is retried after 1, 2 and 4 seconds, one window at a time. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...` until the render host is recreated (the next CLI command, or the next app session).
+
+## Containment of component code
+Component code is written by people and AI alike, so the render host is the runtime boundary:
+- The hidden window is sandboxed, with context isolation and no Node in the page or the worker. Its preload exposes only `hostApi` (receive a job, send a reply, forward a diagnostics event).
+- It has its own in-memory session. Pages and the worker are served from the app's own scheme with a strict Content Security Policy (no network at all: `connect-src 'none'`; scripts only from the app or `blob:`). Any request whose scheme is not `blob:`, `data:` or the app's scheme is cancelled, `file:` included (nothing in the page loads from disk).
+- Inside `draw()`, impure calls (`fetch`, `Date.now`, ...) are also refused by the engine's sandbox ([components guide](components.md)).
+- A `fetch` or remote `import()` at module top level fails; a failed component module is a `component-build` problem and its clips get `unknown-component` clip errors.
+
+## Crashes
+- Errors in the host page or the worker are forwarded to main and written as crash reports (see [diagnostics](diagnostics.md)). These events come from untrusted code, so main checks their shape, ignores malformed ones, and per job writes one report per distinct error (at most 5); repeats are counted in one warning when the job ends. Events from the host page itself are tagged with the running job; events with no running job get the same limits per rolling minute.
+- If the hidden window's process dies, pending jobs fail with `render host process gone (...)`, a `renderer-gone` crash report is written, and a fresh window is opened for the next job.
+- On SteamOS, a renderer that crashes (rather than being killed) is held by the system core-dump hook for over a minute before Electron reports it gone. The heartbeat check above catches a page that is frozen that way after 5 seconds; a crash that leaves the page responsive but the worker dead is caught by the worker's error event or the stall limit.
+
+## Tests
+The integration tests in `apps/desktop/test/integration/` build the bundles, launch Electron (sandbox on, no extra flags needed on the Wayland session) and drive a real `RenderHost`. `npm run test:integration` first runs `npm run ensure:electron`, which downloads Electron's binary if npm skipped its install script. CI runs them in the `integration` job of `.github/workflows/ci.yml` (Ubuntu 24.04, a virtual X display, Electron's sandbox on). Golden frames there are compared against a `linux-ci` folder next to `apps/desktop/test/golden/linux/`; until that folder exists the comparisons are skipped and logged, because the references in `apps/desktop/test/golden/linux/` were made on the owner's machine and font rendering differs on CI runners.

@@ -1,0 +1,42 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+
+export function tempRepo(files: Record<string, string>, git = false): string {
+  const root = mkdtempSync(join(tmpdir(), "docs-test-"));
+  writeFiles(root, files);
+  if (git) {
+    sh(root, "init", "-q", "-b", "main");
+    sh(root, "config", "user.email", "t@example.invalid");
+    sh(root, "config", "user.name", "t");
+    sh(root, "config", "commit.gpgsign", "false");
+    sh(root, "add", "-A");
+    sh(root, "commit", "-q", "-m", "init");
+  }
+  return root;
+}
+
+export function writeFiles(root: string, files: Record<string, string>): void {
+  for (const [rel, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), content);
+  }
+}
+
+export function sh(root: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd: root, encoding: "utf8" });
+}
+
+export function commit(root: string, files: Record<string, string>, message: string): void {
+  writeFiles(root, files);
+  sh(root, "add", "-A");
+  sh(root, "commit", "-q", "-m", message);
+}
+
+export const DOC_MAP = JSON.stringify({
+  areas: [
+    { name: "engine", code: ["packages/engine/src/**"], docs: ["CLAUDE.md", "docs/guide/*.md"] },
+    { name: "tooling", code: ["package.json"], docs: ["README.md"] },
+  ],
+});

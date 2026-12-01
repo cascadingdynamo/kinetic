@@ -1,0 +1,115 @@
+/**
+ * Messages between the render host page and the render worker (postMessage), and between the
+ * main process and the host page (IPC through the preload). Plain data only (structured clone).
+ */
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
+import type { ComponentInfo } from "./describe-components.js";
+
+export type AssetKind = "image" | "font" | "audio";
+
+export interface LoadAsset {
+  id: string;
+  kind: AssetKind;
+  bytes: Uint8Array;
+}
+
+export interface LoadPayload {
+  /** project.json content (parsed JSON) */
+  project: unknown;
+  componentCode: string;
+  assets: LoadAsset[];
+}
+
+/** Diagnostics events forwarded to main. Mirrors the diagnostics module's LogEvent / CrashInput. */
+export type DiagMessage =
+  | {
+      type: "log";
+      payload: {
+        t: string;
+        level: "debug" | "info" | "warn" | "error";
+        proc: "host" | "worker";
+        msg: string;
+        data?: Record<string, unknown>;
+      };
+    }
+  | {
+      type: "crash";
+      payload: {
+        kind: "exception" | "rejection" | "worker-error";
+        proc: "host" | "worker";
+        message: string;
+        stack?: string;
+        details?: Record<string, unknown>;
+      };
+    };
+
+// ---- host page -> worker ----
+/** `skip`: clips drawn as a placeholder (watchdog); `frameTimeoutMs` is for their error message. */
+export type ToWorker =
+  | ({ type: "load" } & LoadPayload)
+  | { type: "render"; frame: number; skip: string[]; frameTimeoutMs: number }
+  | { type: "export"; skip: string[]; frameTimeoutMs: number };
+
+// ---- worker -> host page ----
+export type FromWorker =
+  /** `components`: every registered component's props, as plain data (for inspect jobs). */
+  | { type: "loaded"; problems: Problem[]; components: Record<string, ComponentInfo> }
+  | { type: "drawing"; clipId: string; component: string; frame: number }
+  /** All clips of the frame are drawn (disarms the per-clip watchdog). */
+  | { type: "drew"; frame: number }
+  | { type: "frame"; png: Uint8Array; clipErrors: ClipError[] }
+  | { type: "progress"; done: number; total: number }
+  | { type: "done"; mp4: Uint8Array; clipErrors: ClipError[] }
+  /** `blocked`: the project has errors that make it unrenderable (see the `loaded` problems). */
+  | { type: "fatal"; message: string; blocked?: boolean }
+  | { type: "diag"; msg: DiagMessage };
+
+// ---- main -> host page ----
+export interface JobLimits {
+  /** Per-clip draw() budget (watchdog). */
+  frameTimeoutMs: number;
+  /** Longest time any other phase (loading, encoding, finishing the file) may go without progress. */
+  stallTimeoutMs: number;
+  /** Clips disabled by the watchdog earlier, while their code is unchanged. */
+  skip: string[];
+}
+export type HostJob =
+  | ({ type: "render"; jobId: number; load: LoadPayload; frame: number } & JobLimits)
+  | ({ type: "export"; jobId: number; load: LoadPayload } & JobLimits)
+  /** Load and validate only (no frame drawn); answered with `inspected`. */
+  | ({ type: "inspect"; jobId: number; load: LoadPayload } & JobLimits)
+  | { type: "cancel"; jobId: number };
+
+// ---- host page -> main ----
+export type HostReply =
+  | { type: "ready" }
+  /** Sent about every second by the host page's own main thread (main's liveness check). */
+  | { type: "heartbeat" }
+  /** The watchdog disabled this clip; main remembers it until the component code changes. */
+  | { type: "skipped"; jobId: number; clipId: string }
+  | { type: "loaded"; jobId: number; problems: Problem[] }
+  | { type: "inspected"; jobId: number; components: Record<string, ComponentInfo> }
+  | { type: "frame"; jobId: number; png: Uint8Array; clipErrors: ClipError[] }
+  | { type: "progress"; jobId: number; done: number; total: number }
+  | { type: "done"; jobId: number; mp4: Uint8Array; clipErrors: ClipError[] }
+  | { type: "fatal"; jobId: number; message: string; blocked?: boolean };
+
+/** IPC channels between main and the host page (the diagnostics channel lives in diagnostics/). */
+export const JOB_CHANNEL = "render-host:job";
+export const REPLY_CHANNEL = "render-host:reply";
+
+/** Diagnostics event as forwarded by the host page to main: tagged with the job it belongs to. */
+export type TaggedDiag = DiagMessage & { jobId?: number };
+
+export const HEARTBEAT_INTERVAL_MS = 1000;
+
+/** Message text for a clip stopped by the watchdog. */
+export function watchdogMessage(ms: number): string {
+  return `draw() took longer than ${ms} ms and was stopped`;
+}
+
+/** Message text for a clip that stays disabled after an earlier watchdog stop. */
+export function disabledMessage(ms: number): string {
+  return `draw() was disabled after taking longer than ${ms} ms; it runs again when its code changes`;
+}

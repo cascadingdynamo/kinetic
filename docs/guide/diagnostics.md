@@ -1,0 +1,32 @@
+# Diagnostics: logs and crash reports
+
+When something unexpected goes wrong (a crash, not a normal Problem in your project), the app writes a log and a crash report to one folder on your computer. Nothing is sent anywhere.
+
+## Where the folder is
+The CLI and the desktop app run inside Electron and use the Kinetic user-data folder:
+- Linux: `$XDG_CONFIG_HOME/Kinetic/diagnostics` (usually `~/.config/Kinetic/diagnostics`).
+- macOS: `~/Library/Application Support/Kinetic/diagnostics`.
+- Windows: `%APPDATA%\Kinetic\diagnostics`.
+
+Code that runs in plain Node (no Electron, e.g. tools and unit tests) uses `$XDG_STATE_HOME/kinetic/diagnostics` (usually `~/.local/state/kinetic/diagnostics`) on Linux, `~/Library/Application Support/kinetic/diagnostics` on macOS and `%LOCALAPPDATA%\kinetic\diagnostics` on Windows.
+
+Set `KINETIC_DIAGNOSTICS_DIR` to use a different folder (tests do this). `npm run cli -- diagnostics path` prints the folder in use.
+
+Inside it: the logs folder has one file per run (JSON lines, newest 20 kept) and the crashes folder has one folder per crash.
+
+## What is in a crash report
+`crashes/<id>/report.json` records what happened (kind, message, stack), the app version, OS, architecture and Node/Electron/Chromium versions, the last 50 edit operations (names and ids only), and the last 200 log lines of that run. A native crash dump, if any, is saved in a native subfolder of the crashes folder and named in the report.
+
+Reports never contain project content such as prop values or file text.
+
+## Privacy
+Everything stays local. Other destinations (for example handing a report to Claude or opening a GitHub issue) plug in later as sinks; any sink that sends data off the machine must hide your home folder path (`redactPaths` replaces it with `~`).
+
+## The render host
+The hidden render window and its worker send their log lines and crashes to the main process, which writes them here. Because component code runs in the worker, main ignores malformed events and limits floods: per render job, one report per distinct error (at most 5) and at most 200 log lines; repeats and drops are summed up in one warning. Events outside any job get the same limits per rolling minute. An uncaught error or unhandled rejection in the worker is a crash report with `proc: "worker"`, in the host page `proc: "host"`. A worker stopped by the watchdog is only a warning in the log. If the render window's process dies, the report has kind `renderer-gone`. In every Electron process that starts diagnostics (the CLI and the desktop app), Electron's native crash reporter is on with uploads off; its dumps go to the native subfolder, and a dead render or child process is a crash report even in the middle of a CLI command. Details: [rendering](rendering.md).
+
+## Exit code
+A crash in the CLI exits with code 70 after the report is written. Expected failures are not crashes: project errors exit 1, usage errors 2.
+
+## Where the code lives
+All of it is in `apps/desktop/src/diagnostics/`. Read reports from the command line with `npm run cli -- diagnostics list`, `show <id>` or `path` ([CLI reference](../generated/cli.md#diagnostics)).

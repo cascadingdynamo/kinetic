@@ -1,0 +1,327 @@
+/**
+ * The CLI's command table: the ONE source for argument parsing, the usage text and the generated
+ * reference docs/generated/cli.md (scripts/docs/generate.ts). Pure: no Node, no Electron, so the
+ * docs generator and unit tests can import it. Adding a command: add it here, handle it in cli.ts,
+ * run `npm run docs:gen`.
+ */
+import type { Problem } from "@kinetic/project";
+
+export const EXIT = {
+  ok: 0,
+  problems: 1,
+  usage: 2,
+  crash: 70,
+  /** Stopped by SIGINT (Ctrl+C) / SIGTERM: 128 + the signal number, as shells report it. */
+  interrupted: 130,
+  terminated: 143,
+} as const;
+
+export interface CliOption {
+  name: string;
+  /** Placeholder for the value; absent for a flag. */
+  value?: string;
+  required?: boolean;
+  description: string;
+}
+
+export interface CliPositional {
+  name: string;
+  optional?: boolean;
+  /** Allowed values, if fixed. */
+  choices?: string[];
+  description: string;
+}
+
+export interface CliCommand {
+  name: string;
+  usage: string;
+  summary: string;
+  /** Longer notes for the reference (one paragraph per entry). */
+  notes: string[];
+  positionals: CliPositional[];
+  options: CliOption[];
+  exitCodes: [number, string][];
+}
+
+const JSON_OPTION: CliOption = {
+  name: "json",
+  description: "Print machine-readable JSON on stdout instead of text.",
+};
+const DIR: CliPositional = { name: "dir", description: "The project folder (holds project.json)." };
+const PROBLEM_EXITS: [number, string][] = [
+  [EXIT.ok, "no errors"],
+  [EXIT.problems, "the project has errors"],
+  [EXIT.usage, "usage error"],
+  [EXIT.crash, "unexpected crash (a crash report was written)"],
+];
+
+export const CLI_COMMANDS: CliCommand[] = [
+  {
+    name: "validate",
+    usage: "validate <dir> [--json]",
+    summary: "Check a project: project.json, component code, props and assets.",
+    notes: [
+      "Builds the components and validates every clip's props against their schemas, the same way a render does, without drawing a frame. Problems are grouped by file, with `file:line:col` where known and the JSON path of the value otherwise. Warnings do not fail the command.",
+    ],
+    positionals: [DIR],
+    options: [JSON_OPTION],
+    exitCodes: PROBLEM_EXITS,
+  },
+  {
+    name: "inspect",
+    usage: "inspect <dir> [--json]",
+    summary: "Summarize a project: settings, tracks, clips and every component's props.",
+    notes: [
+      "Clips are listed with `from` and `to` in frames (`to` is exclusive) and in seconds. Components include the built-ins and the project's own, each prop with its kind, default, limits and whether it can be keyframed. This is the summary an AI agent reads before editing a project. JSON fields: `settings`, `tracks`, `components`.",
+    ],
+    positionals: [DIR],
+    options: [JSON_OPTION],
+    exitCodes: PROBLEM_EXITS,
+  },
+  {
+    name: "render-frame",
+    usage: "render-frame <dir> --frame <n> --out <file.png> [--json]",
+    summary: "Render one frame to a PNG file.",
+    notes: [
+      "The PNG is written even when the project has problems or a clip fails to draw (failed clips are red placeholders); the command then exits 1 and lists them. A frame outside the project is a usage error: `frame must be between 0 and <last frame>`. JSON fields: `frame`, `out`.",
+    ],
+    positionals: [DIR],
+    options: [
+      { name: "frame", value: "n", required: true, description: "Frame number, from 0." },
+      { name: "out", value: "file.png", required: true, description: "Where to write the PNG." },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "written, no errors"],
+      [
+        EXIT.problems,
+        "the project has errors or a clip failed (the PNG is still written if possible)",
+      ],
+      [EXIT.usage, "usage error, including a frame out of range"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+    ],
+  },
+  {
+    name: "export",
+    usage: "export <dir> --out <file.mp4> [--json]",
+    summary: "Export the whole project as an MP4 (H.264).",
+    notes: [
+      'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
+      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT) or SIGTERM stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
+    ],
+    positionals: [DIR],
+    options: [
+      { name: "out", value: "file.mp4", required: true, description: "Where to write the MP4." },
+      JSON_OPTION,
+    ],
+    exitCodes: [
+      [EXIT.ok, "written, no errors"],
+      [EXIT.problems, "the project has errors, a clip failed, or the file cannot be written"],
+      [EXIT.usage, "usage error"],
+      [EXIT.crash, "unexpected crash (a crash report was written)"],
+      [EXIT.interrupted, "stopped by Ctrl+C (SIGINT); no file was written"],
+      [EXIT.terminated, "stopped by SIGTERM; no file was written"],
+    ],
+  },
+  {
+    name: "diagnostics",
+    usage: "diagnostics list | show <id> | path [--json]",
+    summary: "Read the local crash reports.",
+    notes: [
+      "`list` prints the crash reports, newest first (id, time, kind, message). `show <id>` prints one report. `path` prints the diagnostics folder. See [diagnostics](../guide/diagnostics.md).",
+    ],
+    positionals: [
+      {
+        name: "action",
+        choices: ["list", "show", "path"],
+        description: "What to do.",
+      },
+      { name: "id", optional: true, description: "Report id (for show)." },
+    ],
+    options: [JSON_OPTION],
+    exitCodes: [
+      [EXIT.ok, "done"],
+      [EXIT.problems, "the report was not found"],
+      [EXIT.usage, "usage error"],
+    ],
+  },
+  {
+    name: "help",
+    usage: "help [<command>]",
+    summary: "Print the usage text, or one command's details.",
+    notes: [],
+    positionals: [{ name: "command", optional: true, description: "A command name." }],
+    options: [],
+    exitCodes: [
+      [EXIT.ok, "done"],
+      [EXIT.usage, "unknown command"],
+    ],
+  },
+];
+
+export type ParseResult =
+  | {
+      ok: true;
+      command: string;
+      positionals: Record<string, string>;
+      options: Record<string, string | true>;
+    }
+  | { ok: false; message: string; command?: string; json: boolean };
+
+export function findCommand(name: string): CliCommand | undefined {
+  return CLI_COMMANDS.find((c) => c.name === name);
+}
+
+/** Parses `process.argv`-style arguments (after the script) against the command table. */
+export function parseArgs(argv: string[]): ParseResult {
+  const json = argv.includes("--json");
+  const [name, ...rest] = argv;
+  if (name === undefined || name.startsWith("-")) {
+    return { ok: false, message: "no command given", json };
+  }
+  const cmd = findCommand(name);
+  if (!cmd) return { ok: false, message: `unknown command: ${name}`, json };
+  const fail = (message: string): ParseResult => ({
+    ok: false,
+    message: `${cmd.name}: ${message}`,
+    command: cmd.name,
+    json,
+  });
+
+  const options: Record<string, string | true> = {};
+  const values: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i] as string;
+    if (!arg.startsWith("--")) {
+      values.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const key = arg.slice(2, eq < 0 ? undefined : eq);
+    const opt = cmd.options.find((o) => o.name === key);
+    if (!opt) return fail(`unknown option --${key}`);
+    if (opt.value === undefined) {
+      if (eq >= 0) return fail(`--${key} takes no value`);
+      options[key] = true;
+    } else if (eq >= 0) {
+      options[key] = arg.slice(eq + 1);
+    } else {
+      const next = rest[i + 1];
+      if (next === undefined || next.startsWith("--")) return fail(`--${key} needs a value`);
+      options[key] = next;
+      i++;
+    }
+  }
+
+  const positionals: Record<string, string> = {};
+  for (const [i, pos] of cmd.positionals.entries()) {
+    const v = values[i];
+    if (v === undefined) {
+      if (!pos.optional) return fail(`missing <${pos.name}>`);
+      continue;
+    }
+    if (pos.choices && !pos.choices.includes(v)) {
+      return fail(`<${pos.name}> must be one of ${pos.choices.join(", ")}`);
+    }
+    positionals[pos.name] = v;
+  }
+  const extra = values[cmd.positionals.length];
+  if (extra !== undefined) return fail(`unexpected argument ${extra}`);
+  for (const o of cmd.options) {
+    if (o.required && options[o.name] === undefined)
+      return fail(`missing --${o.name} <${o.value}>`);
+  }
+  if (cmd.name === "diagnostics") {
+    if (positionals.action === "show" && positionals.id === undefined) {
+      return fail("show needs a report <id>");
+    }
+    if (positionals.action !== "show" && positionals.id !== undefined) {
+      return fail(`unexpected argument ${positionals.id}`);
+    }
+  }
+  return { ok: true, command: cmd.name, positionals, options };
+}
+
+export function usageText(): string {
+  const width = Math.max(...CLI_COMMANDS.map((c) => c.usage.length));
+  return [
+    "Usage: kinetic <command> [options]",
+    "",
+    "Commands:",
+    ...CLI_COMMANDS.map((c) => `  ${c.usage.padEnd(width)}  ${c.summary}`),
+    "",
+    "Exit codes: 0 ok, 1 project or render errors, 2 usage error, 70 unexpected crash.",
+    "Run `kinetic help <command>` for details.",
+  ].join("\n");
+}
+
+export function commandHelp(cmd: CliCommand): string {
+  const lines = [`Usage: kinetic ${cmd.usage}`, "", cmd.summary];
+  if (cmd.notes.length > 0) lines.push("", ...cmd.notes);
+  const args = [
+    ...cmd.positionals.map((p) => [`<${p.name}>`, p.description] as const),
+    ...cmd.options.map(
+      (o) => [`--${o.name}${o.value ? ` <${o.value}>` : ""}`, o.description] as const,
+    ),
+  ];
+  if (args.length > 0) {
+    const w = Math.max(...args.map(([a]) => a.length));
+    lines.push("", "Arguments:", ...args.map(([a, d]) => `  ${a.padEnd(w)}  ${d}`));
+  }
+  lines.push("", "Exit codes:", ...cmd.exitCodes.map(([c, m]) => `  ${c}  ${m}`));
+  return lines.join("\n");
+}
+
+/** The body of docs/generated/cli.md (the generator adds its header). */
+export function cliMarkdown(): string {
+  const parts = [
+    "# CLI reference\n",
+    "The command is `kinetic <command> ...`. In a clone of the repository, `npm run cli -- <command> ...` runs the same thing from the repository root (paths are then relative to the folder you ran npm from), and `npm link` installs the `kinetic` command. Either way the desktop app is built first if its sources changed; the build's output goes to stderr.\n",
+    'Every command accepts `--json` (except help): stdout is then one JSON object with at least `ok` (no errors), `problems` (project problems, see the [project format](../guide/project-format.md)) and `clipErrors` (clips that failed to draw: `clipId`, `component`, `frame`, `message` and a `kind`: `unknown-component`, `draw-threw`, `missing-asset`, `impure-call` or `timed-out` for a draw() the watchdog stopped or keeps disabled), plus the command\'s own fields. A usage error with `--json` prints `{ "ok": false, "error": ... }`. Through npm, add `--silent` (`npm run --silent cli -- validate <dir> --json`), or npm prints its own banner lines on stdout before the JSON; the `kinetic` command needs nothing extra.\n',
+    "Exit codes: `0` ok, `1` project or render errors, `2` usage error, `70` unexpected crash (a crash report is written, see [diagnostics](../guide/diagnostics.md)).\n",
+  ];
+  for (const c of CLI_COMMANDS) {
+    parts.push(`## ${c.name}\n`, "```", `kinetic ${c.usage}`, "```\n", `${c.summary}\n`);
+    for (const n of c.notes) parts.push(`${n}\n`);
+    const rows = [
+      ...c.positionals.map(
+        (p) =>
+          `| \`<${p.name}>\` | ${p.optional ? "no" : "yes"} | ${p.description}${p.choices ? ` One of: ${p.choices.map((x) => `\`${x}\``).join(", ")}.` : ""} |`,
+      ),
+      ...c.options.map(
+        (o) =>
+          `| \`--${o.name}${o.value ? ` <${o.value}>` : ""}\` | ${o.required ? "yes" : "no"} | ${o.description} |`,
+      ),
+    ];
+    if (rows.length > 0) {
+      parts.push("| Argument | Required | Meaning |", "|---|---|---|", ...rows, "");
+    }
+    parts.push("| Exit code | Meaning |", "|---|---|");
+    parts.push(...c.exitCodes.map(([code, m]) => `| ${code} | ${m} |`), "");
+  }
+  return parts.join("\n");
+}
+
+function jsonPath(path: (string | number)[]): string {
+  return path.map((k, i) => (typeof k === "number" ? `[${k}]` : i === 0 ? k : `.${k}`)).join("");
+}
+
+/** Human-readable problems, grouped by file (project.json when a problem names none). */
+export function formatProblems(problems: Problem[]): string {
+  const byFile = new Map<string, Problem[]>();
+  for (const p of problems) {
+    const file = p.file ?? "project.json";
+    byFile.set(file, [...(byFile.get(file) ?? []), p]);
+  }
+  const rank = (p: Problem) => (p.severity === "error" ? 0 : 1);
+  const lines: string[] = [];
+  for (const file of [...byFile.keys()].sort()) {
+    lines.push(file);
+    for (const p of [...(byFile.get(file) ?? [])].sort((a, b) => rank(a) - rank(b))) {
+      const loc = p.line !== undefined ? `${file}:${p.line}:${p.column ?? 1}` : file;
+      const where = p.path.length > 0 ? `  ${jsonPath(p.path)}` : "";
+      lines.push(`  ${p.severity.padEnd(7)}  ${loc}${where}  ${p.message} (${p.code})`);
+    }
+  }
+  return lines.join("\n");
+}

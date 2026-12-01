@@ -1,0 +1,119 @@
+/**
+ * Test-only Electron main entry (bundled to dist/test-driver.cjs by `node build.mjs --driver`).
+ * Drives a real RenderHost and answers JSON commands from the test over Node IPC.
+ */
+import { app, BrowserWindow } from "electron";
+import { loadProjectFolder } from "../../src/main/project-folder.js";
+import { RenderHost } from "../../src/main/render-host.js";
+import { startApp } from "../../src/main/start.js";
+
+type Cmd =
+  | { id: number; cmd: "render"; dir: string; frame: number }
+  | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
+  | { id: number; cmd: "crash-during-render"; dir: string; frame: number; delayMs: number }
+  | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
+  | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
+  | { id: number; cmd: "quit" };
+
+const send = (m: unknown) => process.send?.(m);
+
+function errInfo(e: unknown) {
+  return e instanceof Error
+    ? { name: e.name, message: e.message }
+    : { name: "unknown", message: String(e) };
+}
+
+// The CLI's own start-up path (identity, diagnostics, crash capture), so tests cover what ships.
+const diagnostics = startApp({ appVersion: "0.0.0-test" });
+
+// RenderHost owns its hidden window; closing it must not quit the driver.
+app.on("window-all-closed", () => {});
+
+app.whenReady().then(async () => {
+  const host = await RenderHost.start({ diagnostics });
+
+  const handle = async (c: Cmd): Promise<unknown> => {
+    switch (c.cmd) {
+      case "render": {
+        const started = Date.now();
+        const r = await host.renderFrame(await loadProjectFolder(c.dir), c.frame);
+        return {
+          png: Buffer.from(r.png).toString("base64"),
+          problems: r.problems,
+          clipErrors: r.clipErrors,
+          ms: Date.now() - started,
+        };
+      }
+      case "export": {
+        const progress: [number, number][] = [];
+        const ac = new AbortController();
+        try {
+          const r = await host.exportMp4(
+            await loadProjectFolder(c.dir),
+            c.out,
+            (done, total) => {
+              progress.push([done, total]);
+              if (c.abortAt !== undefined && done === c.abortAt) ac.abort();
+            },
+            ac.signal,
+          );
+          return { ok: true, progress, ...r };
+        } catch (e) {
+          return { ok: false, progress, error: errInfo(e) };
+        }
+      }
+      case "crash-during-render": {
+        const pending = host.renderFrame(await loadProjectFolder(c.dir), c.frame);
+        const settled = pending.then(
+          () => ({ ok: true }),
+          (e: unknown) => ({ ok: false, error: errInfo(e) }),
+        );
+        await new Promise((r) => setTimeout(r, c.delayMs));
+        // SIGKILL, not forcefullyCrashRenderer(): on SteamOS a crashing renderer is held by the
+        // system core-dump hook for over a minute before Electron sees it gone.
+        for (const w of BrowserWindow.getAllWindows()) {
+          process.kill(w.webContents.getOSProcessId(), "SIGKILL");
+        }
+        return await settled;
+      }
+      case "hang-host-then-render": {
+        // Freeze the host page's own main thread: its heartbeat stops, the worker is irrelevant.
+        for (const w of BrowserWindow.getAllWindows()) {
+          w.webContents.executeJavaScript("for (;;) {}").catch(() => {});
+        }
+        const started = Date.now();
+        try {
+          await host.renderFrame(await loadProjectFolder(c.dir), c.frame);
+          return { ok: true, ms: Date.now() - started };
+        } catch (e) {
+          return { ok: false, ms: Date.now() - started, error: errInfo(e) };
+        }
+      }
+      case "render-with-own-host": {
+        const own = await RenderHost.start({ diagnostics, stallTimeoutMs: c.stallTimeoutMs });
+        const started = Date.now();
+        try {
+          await own.renderFrame(await loadProjectFolder(c.dir), c.frame);
+          return { ok: true, ms: Date.now() - started };
+        } catch (e) {
+          return { ok: false, ms: Date.now() - started, error: errInfo(e) };
+        } finally {
+          await own.close();
+        }
+      }
+      case "quit":
+        await host.close();
+        await diagnostics.flush();
+        setTimeout(() => app.exit(0), 50);
+        return { ok: true };
+    }
+  };
+
+  process.on("message", (m: Cmd) => {
+    handle(m).then(
+      (result) => send({ id: m.id, result }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+    );
+  });
+  send({ ready: true });
+});

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Enforces Conventional Commits (see docs/VERSIONING.md).
+[ -s "$HOME/.nvm/nvm.sh" ] && . "$HOME/.nvm/nvm.sh" >/dev/null 2>&1
+exec npx --no -- commitlint --edit "$1"

@@ -1,0 +1,31 @@
+import { defineComponent } from "../component.js";
+import { p } from "../props.js";
+
+export const Gradient = defineComponent<{ from: string; to: string; angle: number }>({
+  name: "Gradient",
+  props: {
+    from: p.color({ default: "#000000" }),
+    to: p.color({ default: "#ffffff" }),
+    // CSS convention: 0 = toward the top, 90 = toward the right, 180 = toward the bottom.
+    angle: p.number({ default: 180 }),
+  },
+  draw(ctx, props, time) {
+    const { width, height } = time;
+    const a = (props.angle * Math.PI) / 180;
+    const dx = Math.sin(a);
+    const dy = -Math.cos(a);
+    const half = (Math.abs(width * dx) + Math.abs(height * dy)) / 2;
+    const cx = width / 2;
+    const cy = height / 2;
+    const g = ctx.createLinearGradient(
+      cx - dx * half,
+      cy - dy * half,
+      cx + dx * half,
+      cy + dy * half,
+    );
+    g.addColorStop(0, props.from);
+    g.addColorStop(1, props.to);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, width, height);
+  },
+});

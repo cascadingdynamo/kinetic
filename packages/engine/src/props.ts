@@ -1,0 +1,268 @@
+import { z } from "zod";
+import { parseColor } from "./color.js";
+import { EASING_NAMES } from "./easing.js";
+
+export type PropKind =
+  | "text"
+  | "number"
+  | "int"
+  | "color"
+  | "boolean"
+  | "select"
+  | "asset"
+  | "list"
+  | "object";
+
+export interface PropMeta {
+  min?: number;
+  max?: number;
+  step?: number;
+  options?: string[];
+  multiline?: boolean;
+  assetKind?: "image" | "font" | "audio";
+}
+
+/** Plain data plus a zod schema (for a static value); enough to generate docs/inspectors. */
+export interface PropDef {
+  kind: PropKind;
+  animatable: boolean;
+  default: unknown;
+  meta: PropMeta;
+  schema: z.ZodType;
+  item?: PropDef;
+  shape?: Record<string, PropDef>;
+}
+
+const clamp = (v: number, min?: number, max?: number): number => {
+  let r = v;
+  if (min !== undefined && r < min) r = min;
+  if (max !== undefined && r > max) r = max;
+  return r;
+};
+
+interface NumOpts {
+  default?: number;
+  min?: number;
+  max?: number;
+  step?: number;
+  animatable?: boolean;
+}
+
+function numeric(kind: "number" | "int", o: NumOpts = {}): PropDef {
+  let s: z.ZodNumber = kind === "int" ? z.number().int() : z.number();
+  if (o.min !== undefined) s = s.min(o.min);
+  if (o.max !== undefined) s = s.max(o.max);
+  const meta: PropMeta = {};
+  if (o.min !== undefined) meta.min = o.min;
+  if (o.max !== undefined) meta.max = o.max;
+  if (o.step !== undefined) meta.step = o.step;
+  return {
+    kind,
+    animatable: o.animatable ?? true,
+    default: o.default ?? clamp(0, o.min, o.max),
+    meta,
+    schema: s,
+  };
+}
+
+export const p = {
+  text(o: { default?: string; multiline?: boolean } = {}): PropDef {
+    const meta: PropMeta = {};
+    if (o.multiline !== undefined) meta.multiline = o.multiline;
+    return { kind: "text", animatable: false, default: o.default ?? "", meta, schema: z.string() };
+  },
+  number: (o?: NumOpts): PropDef => numeric("number", o),
+  int: (o?: NumOpts): PropDef => numeric("int", o),
+  color(o: { default?: string; animatable?: boolean } = {}): PropDef {
+    return {
+      kind: "color",
+      animatable: o.animatable ?? true,
+      default: o.default ?? "#ffffff",
+      meta: {},
+      schema: z
+        .string()
+        .regex(/^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/, "expected #RRGGBB or #RRGGBBAA")
+        .refine((s) => parseColor(s) !== null, "invalid color"),
+    };
+  },
+  boolean(o: { default?: boolean } = {}): PropDef {
+    return {
+      kind: "boolean",
+      animatable: false,
+      default: o.default ?? false,
+      meta: {},
+      schema: z.boolean(),
+    };
+  },
+  select(o: { options: string[]; default?: string }): PropDef {
+    const [first] = o.options;
+    if (first === undefined) throw new Error("p.select: options must be non-empty");
+    return {
+      kind: "select",
+      animatable: false,
+      default: o.default ?? first,
+      meta: { options: [...o.options] },
+      schema: z.enum(o.options as [string, ...string[]]),
+    };
+  },
+  asset(o: { kind: "image" | "font" | "audio" }): PropDef {
+    return {
+      kind: "asset",
+      animatable: false,
+      default: "",
+      meta: { assetKind: o.kind },
+      schema: z.string(),
+    };
+  },
+  list(item: PropDef, o: { default?: unknown[] } = {}): PropDef {
+    return {
+      kind: "list",
+      animatable: false,
+      default: o.default ?? [],
+      meta: {},
+      schema: z.array(item.schema),
+      item,
+    };
+  },
+  object(shape: Record<string, PropDef>, o: { default?: Record<string, unknown> } = {}): PropDef {
+    const zs: Record<string, z.ZodType> = {};
+    for (const [k, d] of Object.entries(shape)) zs[k] = d.schema;
+    return {
+      kind: "object",
+      animatable: false,
+      default: o.default ?? defaultProps({ props: shape }),
+      meta: {},
+      schema: z.strictObject(zs),
+      shape,
+    };
+  },
+};
+
+const easingSchema = z.union([
+  z.enum(EASING_NAMES as unknown as [string, ...string[]]),
+  z.strictObject({
+    cubicBezier: z.tuple([
+      z.number().min(0).max(1),
+      z.number(),
+      z.number().min(0).max(1),
+      z.number(),
+    ]),
+  }),
+]);
+
+/**
+ * `def.schema` with every object (at any depth of lists and objects) ignoring keys it does not
+ * know instead of failing. Rendering uses it so leftover data never discards a value.
+ */
+function stripping(def: PropDef): z.ZodType {
+  if (def.kind === "object" && def.shape) {
+    const zs: Record<string, z.ZodType> = {};
+    for (const [k, d] of Object.entries(def.shape)) zs[k] = stripping(d);
+    return z.object(zs);
+  }
+  if (def.kind === "list" && def.item) return z.array(stripping(def.item));
+  return def.schema;
+}
+
+export interface PropValueSchemaOptions {
+  /**
+   * Unknown keys inside object values (p.object, list items): "reject" (default; validation
+   * reports them) or "strip" (rendering: drop them, keep the rest). Keys inside keyframes and
+   * next to `keyframes` are always rejected: a typo there would silently change the animation.
+   */
+  unknownKeys?: "reject" | "strip";
+}
+
+/** Accepts the static value, or (if animatable) `{ keyframes: [...] }` (ordering is checked by the project package). */
+export function propValueSchema(def: PropDef, o: PropValueSchemaOptions = {}): z.ZodType {
+  const cache = o.unknownKeys === "strip" ? stripCache : rejectCache;
+  let schema = cache.get(def);
+  if (!schema) {
+    schema = buildValueSchema(def, o);
+    cache.set(def, schema);
+  }
+  return schema;
+}
+
+// Rendering asks for the same prop's schema on every frame; build it once per PropDef.
+const stripCache = new WeakMap<PropDef, z.ZodType>();
+const rejectCache = new WeakMap<PropDef, z.ZodType>();
+
+function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
+  const value = o.unknownKeys === "strip" ? stripping(def) : def.schema;
+  if (!def.animatable) return value;
+  const keyframe = z.strictObject({
+    frame: z.number().int().min(0),
+    value,
+    easing: easingSchema.optional(),
+  });
+  return z.union([value, z.strictObject({ keyframes: z.array(keyframe).min(1) })]);
+}
+
+/** The keys a keyframes wrapper and a single keyframe may have. */
+export const KEYFRAMES_KEYS = ["keyframes"] as const;
+export const KEYFRAME_KEYS = ["frame", "value", "easing"] as const;
+
+const PROP_KINDS: readonly string[] = [
+  "text",
+  "number",
+  "int",
+  "color",
+  "boolean",
+  "select",
+  "asset",
+  "list",
+  "object",
+];
+
+/**
+ * Why `v` is not a usable PropDef (as made by `p.*()`), or undefined if it is. Checked when a
+ * component is defined, so a slip like `p.text` (not called) fails clearly instead of at render.
+ * A problem inside a list item or object field is prefixed with its path (`item.w: ...`).
+ */
+export function propDefProblem(v: unknown): string | undefined {
+  const r = checkPropDef(v, []);
+  return r && (r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why);
+}
+
+function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string } | undefined {
+  const fail = (why: string) => ({ path, why });
+  if (typeof v === "function") {
+    const name = (v as { name?: unknown }).name;
+    return fail(
+      typeof name === "string" && name !== ""
+        ? `did you write p.${name} instead of p.${name}()?`
+        : "got a function; call it, like p.text()",
+    );
+  }
+  if (typeof v !== "object" || v === null) {
+    return fail(`expected p.text(), p.number(), ...; got ${v === null ? "null" : typeof v}`);
+  }
+  const d = v as Partial<PropDef>;
+  if (
+    typeof d.kind !== "string" ||
+    !PROP_KINDS.includes(d.kind) ||
+    typeof (d.schema as { safeParse?: unknown } | undefined)?.safeParse !== "function" ||
+    typeof d.animatable !== "boolean" ||
+    typeof d.meta !== "object" ||
+    d.meta === null
+  ) {
+    return fail("expected p.text(), p.number(), ...; got an object that is not one");
+  }
+  if (d.kind === "list") return checkPropDef(d.item, [...path, "item"]);
+  if (d.kind === "object") {
+    if (typeof d.shape !== "object" || d.shape === null) return fail("p.object() without a shape");
+    for (const [k, sub] of Object.entries(d.shape)) {
+      const r = checkPropDef(sub, [...path, k]);
+      if (r) return r;
+    }
+  }
+  return undefined;
+}
+
+// Relies on structuredClone as a host global (browsers, workers and Node >= 17).
+export function defaultProps(def: { props: Record<string, PropDef> }): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, d] of Object.entries(def.props)) out[k] = structuredClone(d.default);
+  return out;
+}

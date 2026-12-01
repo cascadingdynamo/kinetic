@@ -1,0 +1,84 @@
+import { describe, expect, it } from "vitest";
+import { parseProjectText, serializeProject, validateProject } from "../src/index.js";
+import { minimal, registry } from "./fixtures.js";
+
+function load(text: string) {
+  const parsed = parseProjectText(text);
+  if (!("json" in parsed)) throw new Error("parse failed");
+  const r = validateProject(parsed.json, registry);
+  if (!r.project) throw new Error("validate failed");
+  return r.project;
+}
+
+describe("serializeProject", () => {
+  const messy = {
+    tracks: [
+      {
+        clips: [
+          {
+            transform: { y: 1, x: { keyframes: [{ easing: "linear", value: 0, frame: 0 }] } },
+            props: { size: 5, label: "hi", fill: "#ffffff" },
+            duration: 10,
+            from: 0,
+            component: "Box",
+            id: "c1",
+          },
+        ],
+        kind: "visual",
+        name: "Main",
+        id: "t1",
+      },
+    ],
+    assets: [{ path: "a.png", type: "image", id: "a" }],
+    settings: { background: "#000000", durationFrames: 100, fps: 30, height: 10, width: 10 },
+    schemaVersion: 1,
+  };
+
+  it("orders keys, indents and ends with a newline", () => {
+    const out = serializeProject(load(JSON.stringify(messy)));
+    expect(out.endsWith("}\n")).toBe(true);
+    const o = JSON.parse(out);
+    expect(Object.keys(o)).toEqual(["schemaVersion", "settings", "assets", "tracks"]);
+    expect(Object.keys(o.settings)).toEqual([
+      "width",
+      "height",
+      "fps",
+      "durationFrames",
+      "background",
+    ]);
+    expect(Object.keys(o.assets[0])).toEqual(["id", "type", "path"]);
+    expect(Object.keys(o.tracks[0])).toEqual(["id", "name", "kind", "clips"]);
+    const c = o.tracks[0].clips[0];
+    expect(Object.keys(c)).toEqual(["id", "component", "from", "duration", "props", "transform"]);
+    expect(Object.keys(c.props)).toEqual(["fill", "label", "size"]);
+    expect(Object.keys(c.transform)).toEqual(["x", "y"]);
+    expect(Object.keys(c.transform.x.keyframes[0])).toEqual(["frame", "value", "easing"]);
+    expect(out).toContain('\n  "schemaVersion": 1,\n');
+  });
+
+  it("orders audio clip keys and puts unknown keys last", () => {
+    const j = minimal();
+    j.assets = [{ id: "s", type: "audio", path: "a.mp3" }];
+    (j.tracks as unknown[]).push({
+      id: "t2",
+      name: "A",
+      kind: "audio",
+      clips: [{ zeta: 1, volume: 1, duration: 5, from: 0, asset: "s", id: "a1", alpha: 2 }],
+    });
+    const o = JSON.parse(serializeProject(load(JSON.stringify(j))));
+    expect(Object.keys(o.tracks[1].clips[0])).toEqual([
+      "id",
+      "asset",
+      "from",
+      "duration",
+      "volume",
+      "alpha",
+      "zeta",
+    ]);
+  });
+
+  it("round-trips byte-identically", () => {
+    const once = serializeProject(load(JSON.stringify(messy)));
+    expect(serializeProject(load(once))).toBe(once);
+  });
+});

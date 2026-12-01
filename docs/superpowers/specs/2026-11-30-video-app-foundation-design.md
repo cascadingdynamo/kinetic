@@ -176,7 +176,9 @@ The contract (this is what keeps it deterministic and safe):
 - **Fonts:** only fonts bundled in the project/app are used. Rendering waits until fonts and images are loaded, so a frame never draws with a fallback font or a missing image.
 - **Preview** renders frame-by-frame on demand (scrubbing = render that frame). Playback renders at project fps, skips frames if behind, and never changes *what* a frame looks like, only which frames get shown.
 - **Export** renders every frame offline (not real time) → WebCodecs `VideoEncoder` (H.264) → MP4 muxer (e.g. Mediabunny). Audio is mixed with `OfflineAudioContext` → `AudioEncoder` (AAC) → muxed. Output: MP4, H.264 + AAC, 1080×1920, project fps. Export runs off the UI thread (worker or hidden window), shows progress, and can be cancelled.
-- **Risk to verify first (spike):** H.264 encoding support via WebCodecs in Electron on Linux/SteamOS. Fallback if unsupported or unreliable: a bundled FFmpeg binary fed raw frames. The encoder sits behind an interface so the two can be swapped.
+- **Spike results (2026-11-30, Steam Deck, Electron 45):** H.264 at 1080×1920 works via WebCodecs (software OpenH264, ~90 fps). Native AAC is **not** available, so audio uses Mediabunny's official `@mediabunny/aac-encoder` extension (WASM libavcodec AAC, verified working in the render worker). This was the owner's decision. Hardware H.264 through VA-API probes as supported with Chromium flags, but real encodes fail on the Deck today. Details: `docs/superpowers/spikes/2026-11-30-export-webcodecs.md`.
+- The encoder sits behind an interface, so encoders can be added or swapped (hardware encoders, FFmpeg, other formats) without touching the rest of the app.
+- **Hardware-adaptive performance (future milestone, owner request):** a capability probe at startup and before each export ranks the available encoders (VA-API / NVENC / Quick Sync / Media Foundation / VideoToolbox hardware first, software fallback). An encoder counts as usable only after a real test encode succeeds, not just a "supported" answer, because on the Deck the probe said yes but encoding failed. The same probe tunes render parallelism and preview quality. Everything detected and chosen is shown, and can be overridden, in a Performance settings section.
 
 ### 7.4 Edit operations, history and the store
 
@@ -237,6 +239,17 @@ All changes, from timeline, inspector, CLI or AI, go through **edit operations**
 - Keyboard shortcuts: space play/pause, ←/→ frame step, S split, Ctrl+Z/Ctrl+Shift+Z, Delete. Gamepad/Steam Deck controls are a later nicety.
 - Look: dark, calm, video-editor feel, consistent spacing and type scale. The owner is UI-picky, so visual polish is reviewed with them at each milestone, not at the end.
 
+## 7.8 Diagnostics: logs and crash reports (owner request)
+
+Expected problems (bad project data, broken components, frozen draws) are handled by Problems and clip errors (§7.3–7.5). **Diagnostics** covers everything else: unexpected exceptions and hard crashes.
+
+- **One module, one place.** All logging and crash handling goes through a single `diagnostics` module in `apps/desktop`. Everything is written to one folder (`<app data>/diagnostics/`, with `logs/` and `crashes/`). Other processes (render window, worker, later the UI) only *send* events to the main process over IPC and never write files themselves. The CLI uses the same module. The engine and project packages stay pure: they report errors through return values and thrown errors, never by logging.
+- **Logs:** structured JSON lines, one file per session, old sessions pruned automatically (keep the newest N sessions).
+- **Crash capture:** uncaught exceptions and unhandled rejections in every process, renderer/worker/child-process deaths, and native crashes via Electron's crash reporter with **uploading off** (dumps saved into `crashes/`).
+- **Crash report bundle:** one folder per crash holding `report.json` (versioned format: what happened, stack, app version, OS, Electron/Chromium/GPU info, recent edit operations, never project content) and the last log lines, plus the native dump if any.
+- **Local-first:** nothing leaves the machine by default. **Destinations** are pluggable sinks on the diagnostics module (local folder first; later "hand to Claude" via MCP, a GitHub issue on the owner's repo, or a crash service). Anything sent off-machine redacts home-directory paths.
+- **Surfaces:** the CLI `diagnostics` command (list/show/path) now. The "closed unexpectedly last time" dialog and report viewer come with the app shell (M2). MCP `get_crash_reports` comes with M7.
+
 ## 7.7 Built for change (extension points)
 
 The owner expects requirements to shift as the project grows. Each likely change has one place where it plugs in, and adding to that place must not require edits elsewhere:
@@ -249,6 +262,7 @@ The owner expects requirements to shift as the project grows. Each likely change
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |
+| Where crash reports/logs go (crash service, GitHub issue, Claude) | **Diagnostics sinks** (`diagnostics` module, §7.8) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 
@@ -282,7 +296,8 @@ Each milestone ends with something the owner can see and react to.
 3. **Editing:** edit operations + history wired to Timeline and Inspector, keyframes in the UI, autosave, the `apply` CLI command.
 4. **Media + export UI:** assets panel, audio clips + mixing, export dialog with progress/cancel.
 5. **Packaging:** AppImage for Linux with a desktop entry (launch without a terminal, addable to Steam). Windows/macOS builds configured.
-6. **AI integration:** MCP server, generated `AGENTS.md`, `inspect` command, example projects, then the in-app AI panel driving local Claude Code. (The MCP server can move earlier, right after milestone 3, since it's also the best way for an agent to test the app.)
+6. **Hardware-adaptive performance:** capability probe, encoder ranking with verified test encodes, adaptive preview/render settings, Performance settings section.
+7. **AI integration:** MCP server, generated `AGENTS.md`, `inspect` command, example projects, then the in-app AI panel driving local Claude Code. (The MCP server can move earlier, right after milestone 3, since it's also the best way for an agent to test the app.)
 
 ## 10. Open items
 

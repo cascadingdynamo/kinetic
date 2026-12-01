@@ -386,9 +386,123 @@ Answers three questions on this Steam Deck before anything depends on them: (a) 
 
 ---
 
+---
+
+### Task 11: Automated versioning (runs right after Task 1)
+
+Owner requirement: version numbers are **computed, never declared**. `main` holds releases only. Every merge into `main` that contains a `feat` or `fix` becomes a tagged release automatically.
+
+**Files:**
+- Create: `commitlint.config.js`, `.githooks/commit-msg`, `cliff.toml`, `.github/workflows/ci.yml`, `.github/workflows/release-preview.yml`, `.github/workflows/release.yml`, `docs/VERSIONING.md`, `docs/decisions/0002-automated-versioning.md`, `scripts/next-version.sh`
+- Modify: `.githooks/pre-commit` (refuse commits on `main`), root `package.json` (devDeps `@commitlint/cli@^21.3.0 @commitlint/config-conventional@^21 git-cliff@^2.14.2`; scripts `version:next`, `changelog`), all `package.json` `"version"` fields → `"0.0.0"`, `CLAUDE.md` (short "Commits and versions" section pointing at docs/VERSIONING.md)
+- Modify: `packages/engine/src/index.ts` + `packages/engine/test/smoke.test.ts`: remove `ENGINE_VERSION` and the smoke test (a hand-typed version number is exactly the drift this task removes). Make sure the `unit` project still passes with no tests until Task 3 adds some.
+
+**Interfaces:**
+- Produces: `npm run version:next` prints the version the current branch would release as (e.g. `0.1.0`), or `none` if nothing releasable. `npm run changelog` prints the full changelog from tags. **The only source of the app version is git tags (`vX.Y.Z`).** Later build steps read it with `git describe --tags --abbrev=0` (fallback `0.0.0-dev`).
+
+**Rules (exact):**
+- Commit format: Conventional Commits, enforced locally (commit-msg hook) and in CI. Allowed types: `feat, fix, perf, refactor, docs, test, build, ci, chore, style, revert, spike`. Breaking = `!` after the type/scope **or** a `BREAKING CHANGE:` footer. Header ≤ 100 chars. The `Co-Authored-By` trailer must pass.
+- Bump (git-cliff `[bump]`, pre-1.0): `features_always_bump_minor = true`, `breaking_always_bump_major = false`, `initial_tag = "v0.1.0"`. Result: breaking or feat → minor, otherwise fix/perf → patch. `docs/test/build/ci/chore/style/refactor/spike` only → **no release**. Commit parsers skip merge commits (`^Merge`). `cliff.toml` has a commented block, "**1.0 switch**: set both to false", and docs/VERSIONING.md explains that flipping it is the owner's decision only.
+- Changelog groups: **Breaking**, **Added** (feat), **Fixed** (fix), **Performance** (perf). Other types are hidden.
+- `pre-commit` additionally fails with `Commits on main are not allowed. main is for releases. Use a feature branch.` when the current branch is `main`.
+- PRs into `main` are merged with a **merge commit** (not squash), so the individual commit labels survive. Note this in VERSIONING.md.
+- Workflows (pin actions: `actions/checkout@v7`, `actions/setup-node@v7` with `node-version: 26`, `marocchino/sticky-pull-request-comment@v3`; `fetch-depth: 0` wherever git-cliff runs; use the repo's own `npx git-cliff` so CI and local use the same version):
+  - `ci.yml`: on `push` (all branches) and `pull_request`: `npm ci`, `npm run check:fast`, and on PRs `npx commitlint --from origin/${{ github.base_ref }} --to HEAD`. (Electron integration tests join CI later under `xvfb-run`; out of scope here.)
+  - `release-preview.yml`: on `pull_request` to `main`: compute the bumped version and the unreleased changelog and post a sticky comment: `Merging this releases **vX.Y.Z**` + counts per group + the changelog, or `Merging this creates no release (only docs/chores/tests).`
+  - `release.yml`: on `push` to `main`, `permissions: contents: write`: compute the bumped version. If it's releasable and the tag doesn't exist, create the annotated tag `vX.Y.Z` and a GitHub Release (`gh release create`) whose notes are that version's changelog. **No commits back to main.**
+- `scripts/next-version.sh`: the shared logic used by `version:next` and both release workflows, so the number is computed one way everywhere.
+
+- [ ] **Step 1: Write failing checks** as a small script test `scripts/test-versioning.sh` that builds a throwaway repo in a temp dir (copying `cliff.toml`, `commitlint.config.js` and `scripts/next-version.sh`) and asserts:
+  - no tags + commits `chore: a`, `fix: b` → `0.1.0` (initial).
+  - tag `v0.1.0` + `fix: c` → `0.1.1`. + `feat: d` → `0.2.0`. + `feat!: e` → `0.2.0` (pre-1.0 breaking = minor). + only `docs: f` → `none`.
+  - a `Merge branch 'x'` commit is ignored.
+  - commitlint rejects `added stuff` and `Feat: x`, and accepts `feat(engine): add easing` and `fix!: drop field`.
+  Wire it as `npm run test:versioning` (part of `check:fast`).
+- [ ] **Step 2:** Run it. Expected: FAIL (configs missing).
+- [ ] **Step 3:** Implement the configs, hooks, script, workflows and docs. `docs/VERSIONING.md`, in plain English: how commit labels map to versions (with the table), how to preview (`npm run version:next`, PR comment), what happens on merge, the 1.0 switch, and "never hand-edit a version number."
+- [ ] **Step 4:** Run `npm run test:versioning` and `npm run check:fast`. Expected: PASS. Verify the hook: `git commit --allow-empty -m "bad message"` is rejected, and run the `main` guard against a temp repo, **not** this one.
+- [ ] **Step 5:** Validate the workflow YAML syntax locally (e.g. `npx --yes @action-validator/cli` or parse with a YAML parser). They can't run until pushed.
+- [ ] **Step 6: Commit** `ci: automate versioning from conventional commits`.
+
+---
+
+### Task 12: Documentation hygiene (runs right after Task 11)
+
+Owner requirement: docs stay organized, slim and current **by machine checks, not memory**. No hard size limits. Growth is handled by structure (hub + topic files), and size is reported but never blocks.
+
+**Files:**
+- Create: `scripts/docs/check-references.ts`, `scripts/docs/check-docs-touched.ts`, `scripts/docs/generate.ts`, `scripts/docs/size-report.ts`, `docs/doc-map.json`, `docs/README.md` (docs index), `docs/guide/.gitkeep`, `docs/generated/.gitkeep`, `docs/archive/README.md`, `docs/decisions/0003-documentation-hygiene.md`, `README.md` (hub: what it is, how to run, links — replace or create), tests in `scripts/docs/test/*.test.ts`
+- Modify: `CLAUDE.md` (a "Docs" section: the doc map, hub rule, generated-docs rule, `Docs: unaffected` trailer), root `package.json` (scripts `docs:gen`, `docs:check`, `docs:size`; `docs:check` joins `check:fast`), `vitest.config.ts` (`scripts/**/test` in `unit`), `.github/workflows/ci.yml` (PR job runs `check-docs-touched`), `.github/workflows/release-preview.yml` (append the size report to the sticky comment), `.dependency-cruiser.cjs` only if `scripts/` needs a rule
+
+**Interfaces:**
+- `docs/doc-map.json`: `{ "areas": [ { "name": string, "code": string[] /* globs */, "docs": string[] /* paths or globs */ } ] }`. Initial areas: `engine` (`packages/engine/src/**`), `project-format` (`packages/project/src/**`), `desktop` (`apps/desktop/src/**`), `tooling` (`package.json`, `.github/**`, `.githooks/**`, `scripts/**`, `cliff.toml`, `commitlint.config.js`), each mapped to the existing docs that describe it (CLAUDE.md, VERSIONING.md, the spec, README). Every glob must match at least one file (checked).
+- `check-references`: scans `README.md`, `CLAUDE.md`, `docs/**/*.md` **except** `docs/archive/**`, `docs/superpowers/**` and `docs/decisions/**` (history may mention things that no longer exist). It fails on any of:
+  - an inline-code or link path that looks like a repo path (contains `/` or ends in a known extension) and doesn't exist;
+  - `npm run <name>` where `<name>` isn't a root or workspace script;
+  - a relative markdown link to a missing file or a missing `#heading` anchor;
+  - a CLI invocation `video-app <cmd>` / `npm run cli -- <cmd>` whose `<cmd>` isn't in the CLI command list. That list is read from `docs/generated/cli.md` once it exists; skip the rule until then.
+  An escape hatch for intentional examples: the HTML comment `<!-- docs-check: ignore-next-line -->`. Output: `file:line: <problem>` per finding.
+- `check-docs-touched --base <ref>`: for the changed files between base and HEAD, find the matched areas. For each area, pass if any of its docs changed **or** any commit in range has a trailer `Docs: unaffected — <reason>` (the reason is required, non-empty). Otherwise fail, naming the area, its docs, and the trailer escape. Docs-only and test-only changes need nothing.
+- `generate.ts`: a registry of generators `{ out: string; generate(): Promise<string> }[]` that writes `docs/generated/*.md` with a header `<!-- GENERATED by npm run docs:gen — do not edit -->`. `docs:check` re-runs the generators in memory and fails if any committed file differs. It starts with **zero generators**. Later tasks register theirs (CLI commands in Task 10, built-in component props in Task 7) — add that obligation to CLAUDE.md's recipes.
+- **Orphan check** (part of `check-references`): every `.md` under `docs/` (except `docs/archive/**`, `docs/decisions/**`, `docs/superpowers/**`, `docs/generated/**`) must be (a) linked from `README.md`, `CLAUDE.md` or `docs/README.md` (directly or via a doc they link to), **and** (b) listed under some area's `docs` in `docs/doc-map.json`. Failing either → `docs/guide/x.md: orphan doc — link it from a hub and map it, merge it, or delete it`.
+- `size-report.ts`: prints a markdown table of every doc's line count and the delta vs the base ref, flagging growth over 25 % or the largest doc, plus a **staleness column**: for each mapped doc, the number of commits touching its area's code since the doc's last commit, listing any doc with ≥ 10. **Informational only, exit 0 always.**
+- Archive rule (in CLAUDE.md + docs/archive/README.md): once a plan's release is tagged, its spec/plan move to `docs/archive/<version>/` with a one-line banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.`
+
+- [ ] **Step 1: Write failing tests** (vitest, temp-dir fixtures):
+  - references: a doc mentioning `packages/engine/src/nope.ts` → 1 finding with file:line. `npm run doesnotexist` → finding. An existing path and an existing script → no findings. A link `[x](guide/missing.md)` → finding. An anchor to a missing heading → finding. A line after the ignore comment → no finding. Files under `docs/archive/` aren't scanned.
+  - docs-touched (git temp repo): a change to `packages/engine/src/a.ts` with no doc change → fail mentioning `engine`. The same change plus `CLAUDE.md` changed → pass. The same plus a commit trailer `Docs: unaffected — internal rename` → pass. Trailer without a reason → fail. Only `docs/**` changed → pass.
+  - generate: a generator registry with one fake generator → `docs:check` passes after gen, fails after hand-editing the output.
+  - doc-map: a glob matching nothing → fail.
+  - orphan: `docs/guide/a.md` that isn't linked from a hub → finding. Linked but not in the doc map → finding. Linked and mapped → no finding.
+  - size-report: always exits 0. The table includes the delta column. In a git temp repo with 12 commits to an area's code after its doc's last edit, the doc appears in the staleness list with `12`.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement (TypeScript run via `tsx`; add `tsx` devDep), write the docs (README hub, docs/README index, decision 0003, CLAUDE.md Docs section), and fix any real broken references the checker finds in existing docs.
+- [ ] **Step 4:** Run `npm run docs:check` and `npm run check:fast`. Expected: PASS.
+- [ ] **Step 5: Commit** `ci(docs): enforce doc references, generated docs and doc-touch rule` (it touches CLAUDE.md, so docs-touched is satisfied).
+
+---
+
+### Task 13: Diagnostics foundation — logs and crash reports (runs after Task 8, before Task 9)
+
+Owner requirement: a proper crash-reporting system that lives in **one module and writes to one place**, so it's easy to iterate on later (spec §7.8).
+
+**Files:**
+- Create: `apps/desktop/src/diagnostics/{index.ts,paths.ts,logger.ts,crash-report.ts,capture.ts,sinks.ts,prune.ts}`, `apps/desktop/test/unit/diagnostics/*.test.ts`
+- Modify: `apps/desktop/src/main/cli.ts` if it already exists, else leave the CLI wiring to Task 10 (see Interfaces), `docs/doc-map.json` + one short doc `docs/guide/diagnostics.md` (linked from a hub, mapped to the `desktop` area)
+
+**Interfaces:**
+- Produces (exported only from `apps/desktop/src/diagnostics/index.ts`):
+  - `diagnosticsDir(): string`: `<base>/diagnostics`, where `<base>` is Electron's `app.getPath("userData")` in Electron, else `$XDG_STATE_HOME/video-app` (fallback `~/.local/state/video-app`) on Linux, `%LOCALAPPDATA%\video-app` on Windows, `~/Library/Application Support/video-app` on macOS. Overridable with env `VIDEO_APP_DIAGNOSTICS_DIR` (tests use this).
+  - `type LogLevel = "debug"|"info"|"warn"|"error"`, `interface LogEvent { t: string /* ISO */; level: LogLevel; proc: "main"|"cli"|"host"|"worker"|"ui"; msg: string; data?: Record<string, unknown> }`
+  - `initDiagnostics(o: { proc: "main"|"cli"; appVersion: string; keepSessions?: number /* default 20 */ }): Diagnostics`, called once per process. It creates `logs/` and `crashes/`, opens `logs/<ISO-timestamp>-<pid>.jsonl`, prunes old sessions, and installs capture (below).
+  - `interface Diagnostics { log(level: LogLevel, msg: string, data?: Record<string, unknown>): void; ingest(e: LogEvent): void /* events forwarded from other processes */; recordOperation(op: { op: string; [k: string]: unknown }): void /* ring buffer of last 50, for crash context; M3 wires edit ops */; reportCrash(c: CrashInput): Promise<string /* report dir */>; addSink(s: DiagnosticsSink): void; listReports(): Promise<CrashSummary[]>; readReport(id: string): Promise<CrashReport>; flush(): Promise<void> }`
+  - `interface CrashInput { kind: "exception"|"rejection"|"renderer-gone"|"worker-error"|"child-process-gone"|"native"; proc: LogEvent["proc"]; message: string; stack?: string; details?: Record<string, unknown> }`
+  - `interface CrashReport { formatVersion: 1; id: string /* <ISO>-<6 hex> */; time: string; appVersion: string; kind; proc; message; stack?; details?; env: { os: string; arch: string; node: string; electron?: string; chrome?: string; gpu?: unknown }; recentOperations: unknown[]; logTail: LogEvent[] /* last 200 events of this session */; nativeDump?: string /* relative path */ }`, written as `crashes/<id>/report.json` (pretty, stable key order).
+  - `interface DiagnosticsSink { name: string; onCrash(r: CrashReport, dir: string): Promise<void> }`. The local folder is the built-in behaviour. Sinks are extra destinations. A sink that throws is logged as `warn` and never breaks crash reporting.
+  - `redactPaths(text: string): string`: replaces the user's home dir with `~`. Sinks that send data off-machine must use it. (None ship in this task.)
+- **Capture (installed by `initDiagnostics`):** `process.on("uncaughtException")` and `("unhandledRejection")` → `reportCrash` then exit code 70 for uncaught exceptions (after flush). In Electron main also: `crashReporter.start({ uploadToServer: false, compress: true })` with `app.setPath("crashDumps", <diagnostics>/crashes/native)` set **before** start; `app.on("render-process-gone")` and `("child-process-gone")` → `reportCrash` (with any new `.dmp` in crashes/native attached as `nativeDump`).
+- **For Task 9 (render host), recorded here so the interface exists:** an IPC channel name constant `DIAGNOSTICS_CHANNEL = "diagnostics:event"`. The host page and worker forward `LogEvent`s and `CrashInput`s (`{type:"log"|"crash", payload}`) to main, which calls `ingest`/`reportCrash`. Task 9 wires the senders.
+- **For Task 10 (CLI):** the CLI calls `initDiagnostics({ proc: "cli", … })` and adds the command `diagnostics list | show <id> | path [--json]`. Task 10 implements the command on top of `listReports`/`readReport`/`diagnosticsDir`, and its docs generator documents it.
+- `appVersion` comes from `git describe --tags --abbrev=0` at build time (injected by `build.mjs` as a define). Fallback `0.0.0-dev`.
+
+- [ ] **Step 1: Write failing tests** (Node-only unit tests; Electron-specific capture is a thin wrapper, tested in Task 9's integration tests). Use `VIDEO_APP_DIAGNOSTICS_DIR` pointing at a temp dir:
+  - `initDiagnostics` creates `logs/` + `crashes/` and one session log. `log("info","hi",{a:1})` → after `flush()` the file has one JSON line with `level:"info"`, `proc:"cli"`, `msg:"hi"`, `data.a===1` and an ISO `t`.
+  - `ingest` of a worker event keeps `proc:"worker"`.
+  - With 25 existing session files and `keepSessions: 20`, init leaves the newest 20 (by name order) plus the new one.
+  - `reportCrash({kind:"exception",proc:"cli",message:"boom",stack:"Error: boom\n at x"})` writes `crashes/<id>/report.json` with `formatVersion:1`, the message, `env.os`, `logTail` containing earlier log lines, and `recentOperations` from `recordOperation` (capped at 50: record 60, expect the last 50).
+  - `listReports()` returns summaries newest-first. `readReport(id)` round-trips. `readReport("nope")` rejects with `/not found/`.
+  - A sink that throws → the report is still written and a `warn` line names the sink. A sink that succeeds receives the same report object.
+  - `redactPaths("/home/deck/x and /home/deck/y")` with HOME=/home/deck → `"~/x and ~/y"`.
+  - Capture: spawn a child Node process (via `tsx`) that calls `initDiagnostics` then throws. It exits with code 70, and a crash report with `kind:"exception"` exists. Same for an unhandled rejection (`kind:"rejection"`).
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement. Writes are append-only and synchronous for crash paths (so they land before exit), async-buffered for normal logs, and `flush()` drains them.
+- [ ] **Step 4:** Run the tests and `npm run check:fast`. Expected: PASS.
+- [ ] **Step 5: Commit** `feat(desktop): diagnostics module for logs and crash reports`.
+
 ## Done means
 
 - `npm run check` is green.
 - An agent can run `npm run cli -- export examples/hello-short --out hello.mp4` and get a correct 15 s vertical MP4.
+- Any crash in the CLI or render host leaves a report in the diagnostics folder, viewable with `npm run cli -- diagnostics list`.
 - A broken component, endless loop, missing font or bad project file each produce a clear problem without taking anything else down.
 - The owner has watched the exported example video.

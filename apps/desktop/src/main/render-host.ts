@@ -1,0 +1,546 @@
+/**
+ * RenderHost: renders frames and exports MP4 in a hidden, sandboxed Electron window.
+ *
+ * Containment for AI-written component code (it runs in the host page's worker only):
+ * - the window has no Node (sandbox, contextIsolation, no nodeIntegration in page or worker) and
+ *   a preload that exposes only `hostApi` (onJob, reply, diagnostics);
+ * - its own in-memory session serves the page from a custom scheme with a strict CSP
+ *   (`connect-src 'none'`, scripts only from the app and blob:) and cancels every request whose
+ *   scheme is not blob:, data: or that custom scheme (see request-filter.ts);
+ * - the page's watchdog terminates a worker whose draw() freezes (see host/host.ts); clips it
+ *   stopped stay disabled here until the component code changes.
+ *
+ * Liveness: the host page sends a heartbeat every second from its own main thread. If none
+ * arrives for `heartbeatTimeoutMs`, pending jobs fail, the renderer is killed and a fresh window
+ * is loaded, without waiting for Electron's render-process-gone (which can take over a minute
+ * on SteamOS while the system collects a core dump). Silence is measured on a monotonic clock and
+ * ignored across a suspend (see liveness.ts). A window that never becomes ready (frozen, or its
+ * process died) is retried with backoff, then the host is marked broken and jobs fail with "render host failed to start".
+ */
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { access, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { ClipError } from "@kinetic/engine";
+import type { Problem } from "@kinetic/project";
+import { app, BrowserWindow, powerMonitor, protocol, type Session, session } from "electron";
+import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
+import { RENDER_HOST_CSP } from "../host/csp.js";
+import type { ComponentInfo } from "../worker/describe-components.js";
+import type { HostJob, HostReply, JobLimits, LoadAsset, LoadPayload } from "../worker/protocol.js";
+import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
+import type { LoadedProject } from "./project-folder.js";
+import { RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
+
+declare const __APP_VERSION__: string | undefined;
+
+export { RENDER_HOST_SCHEME };
+
+const ORIGIN = `${RENDER_HOST_SCHEME}://host`;
+/** The only files the custom scheme serves (from the folder holding the bundles). */
+const SERVED: Record<string, string> = {
+  "/host.html": "text/html; charset=utf-8",
+  "/host.js": "text/javascript; charset=utf-8",
+  "/render-worker.js": "text/javascript; charset=utf-8",
+};
+
+let schemeRegistered = false;
+/** Must run before the app is ready. Importing this module does it automatically. */
+export function registerRenderHostScheme(): void {
+  if (schemeRegistered) return;
+  schemeRegistered = true;
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: RENDER_HOST_SCHEME,
+      privileges: { standard: true, secure: true, supportFetchAPI: true },
+    },
+  ]);
+}
+if (typeof app?.isReady === "function" && !app.isReady()) registerRenderHostScheme();
+
+/**
+ * The project cannot be rendered at all: project.json is missing, unparsable or fails schema
+ * validation, or the component files do not build. (A component module that builds but fails
+ * when loaded is only a problem; its clips draw placeholders.)
+ */
+export class RenderBlockedError extends Error {
+  constructor(readonly problems: Problem[]) {
+    const first = problems.find((p) => p.severity === "error");
+    super(`The project cannot be rendered: ${first?.message ?? "unknown problem"}`);
+    this.name = "RenderBlockedError";
+  }
+}
+
+export interface RenderHostOptions {
+  /** Per-clip draw() budget before the watchdog stops it. Default 3000. */
+  frameTimeoutMs?: number;
+  /** Longest time loading, encoding or finishing a file may go without progress. Default 30000. */
+  stallTimeoutMs?: number;
+  /** Missing host page heartbeats for this long means the page is frozen. Default 5000. */
+  heartbeatTimeoutMs?: number;
+  /** Diagnostics to report to. Default: initDiagnostics({ proc: "main" }). */
+  diagnostics?: Diagnostics;
+}
+
+type Result = Extract<HostReply, { type: "frame" | "done" | "inspected" }>;
+
+interface Pending {
+  /** Task 8 load problems of the project, reported along with the worker's. */
+  loadProblems: Problem[];
+  problems: Problem[];
+  /** Key prefix and code hash for remembering watchdog skips. */
+  project: string;
+  codeHash: string;
+  resolve(r: Result): void;
+  reject(e: Error): void;
+  onProgress?: (done: number, total: number) => void;
+}
+
+const bundleDir = dirname(fileURLToPath(import.meta.url));
+let instances = 0;
+
+const abortError = () => new DOMException("The export was aborted", "AbortError");
+
+export class RenderHost {
+  private readonly ses: Session;
+  private readonly partition: string;
+  private win!: BrowserWindow;
+  private ready: Promise<void> = Promise.resolve();
+  private markReady: () => void = () => {};
+  private readonly heartbeat: HeartbeatMonitor;
+  private readonly restarts = new RestartPolicy();
+  private readonly liveness: ReturnType<typeof setInterval>;
+  private readonly onResume = () => this.heartbeat.reset();
+  /** The current window has said "ready". */
+  private windowReady = false;
+  /** The delayed reopen (backoff), if one is scheduled. */
+  private readonly reopening = new ReopenTimer();
+  /** Set when the host gave up restarting its page; every job fails with it. */
+  private broken: Error | undefined;
+  private readonly pending = new Map<number, Pending>();
+  private readonly relay: HostDiagnosticsRelay;
+  /** `${project dir}\0${clipId}` -> hash of the component code the watchdog stopped it with */
+  private readonly skips = new Map<string, string>();
+  private nextJob = 1;
+  private closed = false;
+
+  private constructor(
+    private readonly limits: { frameTimeoutMs: number; stallTimeoutMs: number },
+    heartbeatTimeoutMs: number,
+    private readonly diag: Diagnostics,
+  ) {
+    this.relay = new HostDiagnosticsRelay(diag);
+    this.heartbeat = new HeartbeatMonitor({ timeoutMs: heartbeatTimeoutMs, tickMs: 500 });
+    powerMonitor.on("resume", this.onResume);
+    this.partition = `render-host-${++instances}`;
+    this.ses = session.fromPartition(this.partition, { cache: false });
+    this.ses.protocol.handle(RENDER_HOST_SCHEME, async (req) => {
+      const path = new URL(req.url).pathname;
+      const type = SERVED[path];
+      if (!type) return new Response("not found", { status: 404 });
+      const body = await readFile(join(bundleDir, path.slice(1)));
+      return new Response(body, {
+        headers: { "content-type": type, "content-security-policy": RENDER_HOST_CSP },
+      });
+    });
+    this.ses.webRequest.onBeforeRequest((details, cb) => {
+      const { scheme, allowed } = requestScheme(details.url);
+      if (!allowed) this.diag.log("warn", "render host blocked a request", { scheme });
+      cb({ cancel: !allowed });
+    });
+    this.ses.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
+    this.liveness = setInterval(() => this.checkHeartbeat(), 500);
+  }
+
+  static async start(opts: RenderHostOptions = {}): Promise<RenderHost> {
+    await app.whenReady();
+    const diag =
+      opts.diagnostics ??
+      initDiagnostics({
+        proc: "main",
+        appVersion: typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+      });
+    const host = new RenderHost(
+      { frameTimeoutMs: opts.frameTimeoutMs ?? 3000, stallTimeoutMs: opts.stallTimeoutMs ?? 30000 },
+      opts.heartbeatTimeoutMs ?? 5000,
+      diag,
+    );
+    host.openWindow();
+    await host.ready;
+    return host;
+  }
+
+  /** Creates and loads a fresh host window; events of any older window are ignored. */
+  private openWindow(): void {
+    // Whatever opens a window now, a backoff reopen still pending must not open a second one.
+    this.reopening.cancel();
+    const win = new BrowserWindow({
+      show: false,
+      width: 320,
+      height: 240,
+      webPreferences: {
+        partition: this.partition,
+        preload: join(bundleDir, "preload.cjs"),
+        contextIsolation: true,
+        nodeIntegration: false,
+        nodeIntegrationInWorker: false,
+        sandbox: true,
+        backgroundThrottling: false,
+        spellcheck: false,
+      },
+    });
+    this.win = win;
+    const wc = win.webContents;
+    const current = () => this.win === win;
+    wc.on("preload-error", (_e, _path, err) => {
+      if (current()) this.diag.log("error", "render host preload failed", { error: err.message });
+    });
+    wc.on("did-fail-load", (_e, code, desc) => {
+      if (current()) this.diag.log("error", "render host page failed to load", { code, desc });
+    });
+    wc.setWindowOpenHandler(() => ({ action: "deny" }));
+    wc.on("will-navigate", (e) => e.preventDefault());
+    wc.ipc.on(REPLY_CHANNEL, (_e, msg: HostReply) => {
+      if (current()) this.onReply(msg);
+    });
+    wc.ipc.on(DIAGNOSTICS_CHANNEL, (_e, msg: unknown) => {
+      if (current()) this.relay.accept(msg, (id) => this.pending.has(id));
+    });
+    wc.on("render-process-gone", (_e, details) => {
+      if (!current()) return;
+      // The crash report itself comes from the diagnostics capture (app "render-process-gone").
+      this.diag.log("error", "render host process gone", { reason: details.reason });
+      // A page that dies before it is ready counts as a failed start: backoff, then give up.
+      const decision = this.restarts.lost(this.windowReady);
+      if (decision.action === "give-up") {
+        this.markBroken("crashed before becoming ready, repeatedly");
+        return;
+      }
+      this.replaceWindow(
+        new Error(`render host process gone (${details.reason}); the job was not completed`),
+        decision.delayMs,
+      );
+    });
+
+    this.windowReady = false;
+    this.heartbeat.reset();
+    const releaseOld = this.markReady;
+    this.ready = new Promise<void>((res, rej) => {
+      this.markReady = res;
+      win.loadURL(`${ORIGIN}/host.html`).catch(rej);
+    });
+    this.ready.catch(() => {});
+    // Anyone waiting on the old page now waits for this one (see run()).
+    releaseOld();
+  }
+
+  private failPending(err: Error): void {
+    for (const [id, p] of [...this.pending]) {
+      this.finish(id);
+      p.reject(err);
+    }
+    this.relay.endAll();
+  }
+
+  /** Fails every pending job with `err` and swaps in a fresh window (after `delayMs`). */
+  private replaceWindow(err: Error, delayMs = 0): void {
+    this.failPending(err);
+    const old = this.win;
+    if (this.closed) return;
+    if (delayMs <= 0) {
+      this.openWindow();
+    } else {
+      // Jobs arriving meanwhile wait for the window opened after the delay (see run()).
+      const releaseOld = this.markReady;
+      this.ready = new Promise<void>((res) => {
+        this.markReady = res;
+      });
+      releaseOld();
+      this.reopening.schedule(delayMs, () => {
+        if (!this.closed && !this.broken) this.openWindow();
+      });
+    }
+    if (!old.isDestroyed()) old.destroy();
+  }
+
+  private markBroken(attempts: string): void {
+    this.reopening.cancel();
+    this.broken = new Error(`render host failed to start: its page ${attempts}`);
+    this.diag.log("error", "render host gave up restarting its page", {});
+    this.failPending(this.broken);
+    if (!this.win.isDestroyed()) this.win.destroy();
+    const releaseOld = this.markReady;
+    this.ready = Promise.resolve();
+    releaseOld();
+  }
+
+  private checkHeartbeat(): void {
+    if (this.closed || this.broken || this.reopening.pending) return;
+    const silence = this.heartbeat.tick();
+    if (silence === undefined) return;
+    const silentMs = Math.round(silence);
+    const wasReady = this.windowReady;
+    const wc = this.win.webContents;
+    const pid = wc.isDestroyed() ? 0 : wc.getOSProcessId();
+    this.diag.log("error", "render host stopped responding", { silentMs });
+    this.diag
+      .reportCrash({
+        kind: "renderer-gone",
+        proc: "host",
+        message: `Render host stopped responding (no heartbeat for ${silentMs} ms); it was restarted`,
+        details: { reason: "unresponsive", silentMs, pendingJobs: this.pending.size },
+      })
+      .catch(() => {});
+    if (pid > 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    const decision = this.restarts.lost(wasReady);
+    if (decision.action === "give-up") {
+      this.markBroken("never became ready after repeated restarts");
+      return;
+    }
+    this.replaceWindow(
+      new Error(
+        `render host stopped responding (no heartbeat for ${silentMs} ms); the job was not completed`,
+      ),
+      decision.delayMs,
+    );
+  }
+
+  private finish(jobId: number): Pending | undefined {
+    const p = this.pending.get(jobId);
+    this.pending.delete(jobId);
+    this.relay.endJob(jobId);
+    return p;
+  }
+
+  private onReply(msg: HostReply): void {
+    if (msg.type === "heartbeat") {
+      this.heartbeat.beat();
+      return;
+    }
+    if (msg.type === "ready") {
+      this.heartbeat.beat();
+      this.windowReady = true;
+      this.restarts.ready();
+      this.markReady();
+      return;
+    }
+    const p = this.pending.get(msg.jobId);
+    if (!p) return;
+    switch (msg.type) {
+      case "loaded":
+        p.problems.push(...msg.problems);
+        return;
+      case "progress":
+        p.onProgress?.(msg.done, msg.total);
+        return;
+      case "skipped":
+        if (typeof msg.clipId === "string")
+          this.skips.set(`${p.project}\0${msg.clipId}`, p.codeHash);
+        return;
+      case "fatal":
+        this.finish(msg.jobId);
+        p.reject(
+          msg.blocked
+            ? new RenderBlockedError([...p.loadProblems, ...p.problems])
+            : new Error(msg.message),
+        );
+        return;
+      case "frame":
+      case "done":
+      case "inspected":
+        this.finish(msg.jobId);
+        p.resolve(msg);
+        return;
+    }
+  }
+
+  private async payload(p: LoadedProject): Promise<LoadPayload> {
+    if (p.json === null || p.componentCode === null) throw new RenderBlockedError(p.problems);
+    const declared = (p.json as { assets?: unknown }).assets;
+    const assets: LoadAsset[] = [];
+    for (const a of Array.isArray(declared) ? declared : []) {
+      const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
+      if (typeof id !== "string" || (type !== "image" && type !== "font")) continue;
+      const file = p.assetFiles.get(id);
+      if (!file) continue;
+      assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
+    }
+    return { project: p.json, componentCode: p.componentCode, assets };
+  }
+
+  /** Watchdog skips still valid for this code; drops the project's entries for older code. */
+  private skipsFor(project: string, codeHash: string): string[] {
+    const out: string[] = [];
+    const prefix = `${project}\0`;
+    for (const [key, hash] of [...this.skips]) {
+      if (!key.startsWith(prefix)) continue;
+      if (hash === codeHash) out.push(key.slice(prefix.length));
+      else this.skips.delete(key);
+    }
+    return out;
+  }
+
+  private async run(
+    p: LoadedProject,
+    load: LoadPayload,
+    job: (jobId: number, limits: JobLimits) => HostJob,
+    onProgress?: (done: number, total: number) => void,
+  ): Promise<{ jobId: number; result: Promise<Result>; problems: Problem[] }> {
+    if (this.closed) throw new Error("render host is closed");
+    // A crash while waiting replaces `ready` with the new window's promise: wait for the current one.
+    let ready: Promise<void>;
+    do {
+      ready = this.ready;
+      await ready;
+    } while (ready !== this.ready);
+    if (this.closed) throw new Error("render host is closed");
+    if (this.broken) throw this.broken;
+    const project = resolve(p.dir);
+    const codeHash = createHash("sha256").update(load.componentCode).digest("hex");
+    const jobId = this.nextJob++;
+    const problems: Problem[] = [];
+    const result = new Promise<Result>((res, rej) => {
+      this.pending.set(jobId, {
+        loadProblems: p.problems,
+        problems,
+        project,
+        codeHash,
+        resolve: res,
+        reject: rej,
+        ...(onProgress ? { onProgress } : {}),
+      });
+    });
+    const limits: JobLimits = { ...this.limits, skip: this.skipsFor(project, codeHash) };
+    this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
+    return { jobId, result, problems };
+  }
+
+  /**
+   * Loads the project in the worker without drawing: the full validation (props against the
+   * components' schemas, assets) and a plain-data description of every component's props.
+   */
+  async inspect(
+    p: LoadedProject,
+  ): Promise<{ problems: Problem[]; components: Record<string, ComponentInfo> }> {
+    const load = await this.payload(p);
+    const { result, problems } = await this.run(p, load, (jobId, limits) => ({
+      type: "inspect",
+      jobId,
+      load,
+      ...limits,
+    }));
+    const r = await result;
+    if (r.type !== "inspected") throw new Error("render host sent an unexpected reply");
+    return { problems: [...p.problems, ...problems], components: r.components };
+  }
+
+  async renderFrame(
+    p: LoadedProject,
+    frame: number,
+  ): Promise<{ png: Uint8Array; problems: Problem[]; clipErrors: ClipError[] }> {
+    const load = await this.payload(p);
+    const { result, problems } = await this.run(p, load, (jobId, limits) => ({
+      type: "render",
+      jobId,
+      load,
+      frame,
+      ...limits,
+    }));
+    const r = await result;
+    if (r.type !== "frame") throw new Error("render host sent an unexpected reply");
+    return {
+      png: new Uint8Array(r.png),
+      problems: [...p.problems, ...problems],
+      clipErrors: r.clipErrors,
+    };
+  }
+
+  async exportMp4(
+    p: LoadedProject,
+    outPath: string,
+    onProgress?: (done: number, total: number) => void,
+    signal?: AbortSignal,
+  ): Promise<{ problems: Problem[]; clipErrors: ClipError[] }> {
+    const out = resolve(outPath);
+    const partial = `${out}.partial`;
+    const folder = dirname(out);
+    // Fail before rendering anything if the file cannot be written.
+    try {
+      if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
+      await access(folder, constants.W_OK);
+      await (await open(partial, "w")).close();
+    } catch (e) {
+      const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+      throw new Error(
+        `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
+      );
+    }
+    const cleanup = () => rm(partial, { force: true });
+    let jobId: number | undefined;
+    let onAbort: (() => void) | undefined;
+    try {
+      if (signal?.aborted) throw abortError();
+      const load = await this.payload(p);
+      const started = await this.run(
+        p,
+        load,
+        (id, limits) => ({ type: "export", jobId: id, load, ...limits }),
+        onProgress,
+      );
+      jobId = started.jobId;
+      const aborted = new Promise<never>((_res, rej) => {
+        onAbort = () => {
+          if (jobId !== undefined && this.finish(jobId)) {
+            const wc = this.win.webContents;
+            if (!wc.isDestroyed()) wc.send(JOB_CHANNEL, { type: "cancel", jobId });
+          }
+          rej(abortError());
+        };
+        if (signal?.aborted) onAbort();
+        else signal?.addEventListener("abort", onAbort, { once: true });
+      });
+      aborted.catch(() => {});
+      const r = await Promise.race([started.result, aborted]);
+      if (r.type !== "done") throw new Error("render host sent an unexpected reply");
+      if (signal?.aborted) throw abortError();
+      const fh = await open(partial, "w");
+      try {
+        await fh.writeFile(r.mp4);
+      } finally {
+        await fh.close();
+      }
+      await rename(partial, out);
+      return { problems: [...p.problems, ...started.problems], clipErrors: r.clipErrors };
+    } catch (e) {
+      await cleanup();
+      throw e;
+    } finally {
+      if (onAbort) signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    clearInterval(this.liveness);
+    this.reopening.cancel();
+    powerMonitor.off("resume", this.onResume);
+    this.markReady();
+    const err = new Error("render host is closed");
+    for (const [id, p] of [...this.pending]) {
+      this.finish(id);
+      p.reject(err);
+    }
+    this.relay.endAll();
+    if (!this.win.isDestroyed()) this.win.destroy();
+  }
+}

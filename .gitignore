@@ -1,6 +1,14 @@
 node_modules/
 dist/
 out/
-.video-app/
+.kinetic/
 .superpowers/
 *.partial
+examples/**/*.mp4
+coverage/
+*.kate-swp
+*.swp
+*~
+spikes/*/node_modules/
+spikes/*/out*.mp4
+apps/desktop/test/golden/**/*.diff.png

@@ -1,0 +1,13 @@
+{
+  "name": "@kinetic/project",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@kinetic/engine": "*",
+    "zod": "^4.6.7"
+  }
+}
