@@ -16,6 +16,9 @@ import { join } from "node:path";
 import { fileStamp, redactPaths } from "../diagnostics/index.js";
 import type { OutputEntry } from "../shared/output-entry.js";
 
+/** How many of the run's last Output entries a crash report keeps. */
+export const REPORT_OUTPUT_LINES = 50;
+
 export interface OutputRun {
   path: string;
   append(e: OutputEntry): void;

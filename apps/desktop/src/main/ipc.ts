@@ -15,6 +15,7 @@ import {
   type WebContents,
 } from "electron";
 import {
+  checkCopyOptions,
   DIAGNOSTICS_CHANNEL,
   DIAGNOSTICS_WORKER_CHANNEL,
   type Diagnostics,
@@ -196,20 +197,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("diagnostics:copyReport", async (e, id: unknown, opts: unknown) => {
     requireUi(e, "diagnostics:copyReport");
     if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
-    // The options come from the page: a plain object whose known keys are booleans, or nothing.
-    if (opts !== undefined) {
-      const plain =
-        typeof opts === "object" &&
-        opts !== null &&
-        Object.getPrototypeOf(opts) === Object.prototype;
-      const bad = (k: string) => {
-        const v = (opts as Record<string, unknown>)[k];
-        return v !== undefined && typeof v !== "boolean";
-      };
-      if (!plain || bad("includeOutput") || bad("includeSystem")) {
-        throw new Error("diagnostics:copyReport expects options like { includeSystem: true }");
-      }
-    }
+    checkCopyOptions(opts); // from the page: nothing, or a plain object of booleans
     clipboard.writeText(
       formatReportForCopy(await diag("diagnostics:copyReport").readReport(id), opts),
     );

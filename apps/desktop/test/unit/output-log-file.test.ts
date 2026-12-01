@@ -10,7 +10,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { startOutputRun } from "../../src/main/output-log.js";
+import { REPORT_OUTPUT_LINES, startOutputRun } from "../../src/main/output-log.js";
 import {
   OUTPUT_DETAIL_MAX,
   OUTPUT_TEXT_MAX,
@@ -50,6 +50,14 @@ describe("the output run file", () => {
     );
     expect(run.tail(1).map((e) => e.id)).toEqual([2]);
     expect(run.tail(50).map((e) => e.id)).toEqual([1, 2]);
+  });
+
+  it("a crash report gets exactly the last 50 entries of a longer run", () => {
+    const run = startOutputRun(temp(), new Date("2026-12-01T10:00:00Z"), 42);
+    for (let i = 1; i <= 60; i++) run.append(entry(i));
+    const ids = run.tail(REPORT_OUTPUT_LINES).map((e) => e.id);
+    expect(REPORT_OUTPUT_LINES).toBe(50);
+    expect(ids).toEqual(Array.from({ length: 50 }, (_, i) => i + 11));
   });
 
   it("clears latest.jsonl at launch", () => {

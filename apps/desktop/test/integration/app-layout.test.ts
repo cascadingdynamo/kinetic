@@ -348,6 +348,17 @@ describe.each([
     expect(got.w).toBeGreaterThan(dockW - 4);
   });
 
+  it("a user preset saved before the rename (panel id 'problems') loads with Live Checks", async () => {
+    const a = await start();
+    await a.ui(`(() => {
+      const old = JSON.parse(JSON.stringify(${L}.serialize()).replaceAll('"checks"', '"problems"'));
+      ${L}.setUserPresets([{ name: "Old", layout: old }]);
+      return 0; })()`);
+    expect(await a.ui(`${L}.applyPreset("Old")`)).toBe(true);
+    expect(await a.ui(`${L}.openPanels()`)).toContain("checks");
+    expect(await a.ui(`${L}.openPanels()`)).not.toContain("problems");
+  });
+
   it("Ctrl+K 'Move panel' opens the chooser for the active panel", async () => {
     const a = await start();
     await a.ui(`${L}.showPanel("timeline")`);

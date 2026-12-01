@@ -40,6 +40,7 @@ export { fileStamp, resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel, ProcName } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
 export {
+  checkCopyOptions,
   formatReportForCopy,
   formatReportText,
   graphicsSummary,

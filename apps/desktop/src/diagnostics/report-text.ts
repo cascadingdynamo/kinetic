@@ -75,6 +75,23 @@ export function formatReportText(
   return redactPaths(`${lines.join("\n")}\n`);
 }
 
+/**
+ * Checks the page's options for "Copy as text": nothing, or a plain object whose known keys are
+ * booleans. Anything else throws (the page is not trusted).
+ */
+export function checkCopyOptions(opts: unknown): void {
+  if (opts === undefined) return;
+  const plain =
+    typeof opts === "object" && opts !== null && Object.getPrototypeOf(opts) === Object.prototype;
+  const bad = (k: string) => {
+    const v = (opts as Record<string, unknown>)[k];
+    return v !== undefined && typeof v !== "boolean";
+  };
+  if (!plain || bad("includeOutput") || bad("includeSystem")) {
+    throw new Error("diagnostics:copyReport expects options like { includeSystem: true }");
+  }
+}
+
 /** What "Copy as text" puts on the clipboard; `opts` comes from the page, so it is checked. */
 export function formatReportForCopy(r: CrashReport, opts: unknown): string {
   const flag = (k: string) =>

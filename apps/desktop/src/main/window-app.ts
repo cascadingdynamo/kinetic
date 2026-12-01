@@ -15,7 +15,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
-import { type OutputRun, startOutputRun } from "./output-log.js";
+import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -98,7 +98,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   try {
     outputRun = startOutputRun(diagnosticsDir());
     const run = outputRun;
-    diagnostics.setOutputTail(() => run.tail(50));
+    diagnostics.setOutputTail(() => run.tail(REPORT_OUTPUT_LINES));
   } catch (e) {
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }

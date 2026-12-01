@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
 import type { CrashReport } from "../../src/diagnostics/index.js";
 import {
+  checkCopyOptions,
   formatReportForCopy,
   formatReportText,
   graphicsSummary,
@@ -155,6 +156,27 @@ describe("system info", () => {
     expect(formatReportForCopy(sys, { includeSystem: false })).toContain("not included");
     for (const o of [undefined, {}, { includeSystem: true }, "junk", null]) {
       expect(formatReportForCopy(sys, o)).toContain("OS: SteamOS");
+    }
+  });
+});
+
+describe("checkCopyOptions: the page's options for Copy as text", () => {
+  it("accepts nothing, or a plain object of booleans", () => {
+    for (const o of [undefined, {}, { includeOutput: false }, { includeSystem: true, x: 1 }]) {
+      expect(() => checkCopyOptions(o)).not.toThrow();
+    }
+  });
+  it("rejects anything else", () => {
+    for (const o of [
+      null,
+      "junk",
+      1,
+      [],
+      new Date(),
+      { includeOutput: "no" },
+      { includeSystem: 0 },
+    ]) {
+      expect(() => checkCopyOptions(o)).toThrow("expects options");
     }
   });
 });
