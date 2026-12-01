@@ -2,7 +2,9 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
-import { app, type BrowserWindow } from "electron";
+import { app, type BrowserWindow, screen } from "electron";
+import { registerBridgeHandlers } from "./ipc.js";
+import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -45,11 +47,25 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     }
   });
   await app.whenReady();
+  const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
+  if (notice) diagnostics.log("warn", notice);
+  registerBridgeHandlers({ settings });
+  const saved = settings.get().window;
+  const hasSaved = saved.x !== undefined || saved.maximized;
+  const bounds = hasSaved
+    ? clampBounds(
+        saved,
+        screen.getAllDisplays().map((d) => ({ id: d.id, workArea: d.workArea })),
+        screen.getPrimaryDisplay().id,
+      )
+    : undefined;
   const window = createUiWindow({
     ...(o.offscreen ? { offscreen: true } : {}),
-    ...(o.size ? { size: o.size } : {}),
+    ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
     diagnostics,
   });
+  if (bounds?.maximized) window.maximize();
+  const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;
   if (o.folder) o.onFolder?.(o.folder);
   app.on("window-all-closed", () => app.quit());
@@ -60,8 +76,60 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   return {
     window,
     async quit() {
+      await saveBounds.flush();
       await diagnostics.flush();
       app.exit(0);
+    },
+  };
+}
+
+const SAVE_DEBOUNCE_MS = 300;
+
+/** Saves the window's position, size and maximized state 300 ms after the last change. */
+function trackWindowState(
+  win: BrowserWindow,
+  settings: SettingsStore,
+  diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
+): { flush(): Promise<void> } {
+  let timer: NodeJS.Timeout | undefined;
+  let pending: Promise<void> = Promise.resolve();
+  const save = () => {
+    timer = undefined;
+    if (win.isDestroyed()) return;
+    const b = win.getNormalBounds();
+    const window = {
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      maximized: win.isMaximized(),
+      displayId: screen.getDisplayMatching(b).id,
+    };
+    pending = settings.update({ window }).catch((e: unknown) => {
+      diagnostics.log("warn", "Could not save window state", { error: String(e) });
+    });
+  };
+  const schedule = () => {
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(save, SAVE_DEBOUNCE_MS);
+  };
+  win.on("move", schedule);
+  win.on("resize", schedule);
+  win.on("maximize", schedule);
+  win.on("unmaximize", schedule);
+  win.on("close", () => {
+    if (timer) {
+      clearTimeout(timer);
+      save();
+    }
+  });
+  return {
+    async flush() {
+      if (timer) {
+        clearTimeout(timer);
+        save();
+      }
+      await pending;
     },
   };
 }

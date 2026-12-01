@@ -56,7 +56,7 @@ export interface UiWindowOptions {
   /** Content size (default 1280x800). */
   size?: { width: number; height: number };
   /** Saved window position and size; wins over `size`. */
-  bounds?: { x?: number; y?: number; width: number; height: number };
+  bounds?: { x?: number | undefined; y?: number | undefined; width: number; height: number };
   diagnostics?: Diagnostics;
 }
 
@@ -68,7 +68,8 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
   const version = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev";
   const win = new BrowserWindow({
     ...size,
-    useContentSize: true,
+    // A requested size is the page area; saved bounds are the whole window.
+    ...(o.bounds ? {} : { useContentSize: true }),
     show: !o.offscreen,
     title: "Kinetic",
     backgroundColor: "#1e1e1e",

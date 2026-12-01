@@ -1,6 +1,8 @@
 /** The window app: one secure UI window opened from the custom scheme, and the CLI still works. */
 import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -66,6 +68,37 @@ describe.each([
     const a = await start();
     const png = await a.capture();
     expect(png.subarray(1, 4).toString()).toBe("PNG");
+  });
+});
+
+describe("window state", () => {
+  it("window bounds survive relaunch", async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const first = await launchApp({ size: [1280, 800], userDataDir });
+    let size: unknown;
+    try {
+      await first.resize(1000, 700);
+      await vi.waitFor(async () => expect(await first.ui("innerWidth")).not.toBe(1280), {
+        timeout: 5000,
+      });
+      size = await first.ui("[innerWidth, innerHeight]");
+    } finally {
+      await first.quit();
+    }
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir });
+      expect(await app.ui("[innerWidth, innerHeight]")).toEqual(size);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(userDataDir, { recursive: true, force: true });
+    }
+  });
+
+  it("settings round-trip through the bridge", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
+    expect(await app.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1.5);
   });
 });
 

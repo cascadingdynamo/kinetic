@@ -13,6 +13,7 @@ type Cmd =
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "capture" }
   | { id: number; cmd: "folders" }
+  | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -47,6 +48,9 @@ startWindowApp({
         return { ok: true };
       case "capture":
         return (await wc.capturePage()).toPNG().toString("base64");
+      case "resize":
+        app.window.setSize(c.width, c.height);
+        return { ok: true };
       case "folders":
         return folders;
       case "quit":

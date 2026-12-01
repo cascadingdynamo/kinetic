@@ -1,0 +1,37 @@
+/** Per-user settings (`<userData>/settings.json`). Shared by main, preload and UI: no Node, no electron. */
+import { z } from "zod";
+
+export const WindowStateSchema = z.object({
+  x: z.number().optional(),
+  y: z.number().optional(),
+  width: z.number().min(1),
+  height: z.number().min(1),
+  maximized: z.boolean(),
+  displayId: z.number().optional(),
+});
+
+export const SettingsSchema = z.object({
+  version: z.literal(1).default(1),
+  window: WindowStateSchema.default({ width: 1280, height: 800, maximized: false }),
+  /** Recently opened project folders, newest first (at most 10). */
+  recent: z.array(z.string()).max(10).default([]),
+  lastProject: z.string().optional(),
+  uiScale: z.number().min(0.8).max(2).default(1),
+  editorCommand: z.string().optional(),
+  /** Docking layout; validated by the layout module, not here. */
+  layout: z.unknown().optional(),
+  userPresets: z.array(z.object({ name: z.string(), layout: z.unknown() })).default([]),
+  dismissedCompactHint: z.boolean().default(false),
+});
+
+export type Settings = z.infer<typeof SettingsSchema>;
+export type WindowState = Settings["window"];
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({});
