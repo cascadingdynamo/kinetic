@@ -208,19 +208,21 @@ describe("checks", () => {
         subscribe: (f) => { subs.add(f); return () => subs.delete(f) } });
       window.__churn = (k) => { n = k; for (const f of subs) f(); };
       return 0; })()`);
-    for (const k of [1, 2, 3, 4, 5]) {
-      await a.ui(`window.__churn(${k}), 0`);
-      await sleep(120);
-    }
+    // Five changes inside one call (in the page, so test-runner load cannot stretch them).
+    const churn = (await a.ui(`(async () => {
+      const t0 = performance.now();
+      for (const k of [1, 2, 3, 4, 5]) { window.__churn(k); await new Promise((r) => setTimeout(r, 60)); }
+      return performance.now() - t0; })()`)) as number;
     await vi.waitFor(async () => expect(await a.ui(`${REGION}.textContent`)).toBe("5 warnings"), {
       timeout: 5000,
     });
     const said = (await a.ui("window.__said")) as [number, string][];
+    const GAP = 1000; // ANNOUNCE_GAP_MS
     expect(said.at(-1)?.[1]).toBe("5 warnings");
-    // Five changes in ~0.6 s: at most one announcement per second (the first may be at once).
-    expect(said.length).toBeLessThanOrEqual(2);
+    // However long the churn took: announcements are a gap apart, and there are few of them.
     for (let i = 1; i < said.length; i++)
-      expect((said[i]?.[0] ?? 0) - (said[i - 1]?.[0] ?? 0)).toBeGreaterThanOrEqual(900);
+      expect((said[i]?.[0] ?? 0) - (said[i - 1]?.[0] ?? 0)).toBeGreaterThanOrEqual(GAP - 50);
+    expect(said.length).toBeLessThanOrEqual(Math.ceil(churn / GAP) + 1);
   });
 
   it("the summary badges keep their width from 0 to 99+ checks", async () => {

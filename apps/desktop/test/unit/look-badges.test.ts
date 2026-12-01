@@ -92,7 +92,20 @@ function joinStrings(text: string): string {
     `\\[\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\]\\s*\\.join\\(\\s*(?:(["'\`])(.*?)\\2)?\\s*\\)`,
     "g",
   );
+  const concat = new RegExp(
+    `(${lit})\\s*\\.concat\\(\\s*((?:${lit})(?:\\s*,\\s*(?:${lit}))*)\\s*,?\\s*\\)`,
+    "g",
+  );
   let out = text;
+  // "a".concat("b", "c").concat("d"): all-literal calls fold into one literal, chains too
+  // (before the rules below, which would split a call's arguments)
+  for (let prev = ""; prev !== out; ) {
+    prev = out;
+    out = out.replace(concat, (_m, head: string, args: string) => {
+      const tail = [...args.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
+      return JSON.stringify(head.slice(1, -1) + tail.join(""));
+    });
+  }
   for (;;) {
     const next = out
       // ["k-", "ba", "dge"].join("") and .join("-"): one literal
@@ -100,7 +113,7 @@ function joinStrings(text: string): string {
         const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
         return JSON.stringify(parts.join(sep ?? ","));
       })
-      // "a".concat("b", ...): the literals side by side join
+      // "a".concat("b", t): the literals side by side join
       .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
       .replace(/(["'`])\s*\+\s*\1/g, "")
       .replace(/(["'`])\s*\+\s*(["'`])/g, "")
@@ -245,6 +258,11 @@ describe("look badges", () => {
       'const c = ["k-", "badge"].join("");',
       'const c = "k-bad".concat("ge");',
       'const c = "k-".concat("badge", " x");',
+      'const c = "k-".concat("ba", "dge");',
+      'const c = "k-".concat("ba").concat("dge");',
+      'const c = "k".concat("-", "ba").concat("d", "ge");',
+      'const c = "k-".concat("badge", x).concat(y);',
+      "const c = `k-`.concat(`ba`, `dge`);",
       'const v = "var(--k-".concat(t, ")");',
       'const c = "k-\\x62adge";',
       'const c = "k-\\u0062adge";',
