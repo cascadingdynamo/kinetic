@@ -292,6 +292,8 @@ Each milestone ends with something the owner can see and react to.
 
 **Status (2026-12-01):** milestones 0 and 1 shipped as **Kinetic v0.1.0**. As built, the CLI lives in `apps/desktop` (validation needs the render worker), not in `packages/project` as §7.5 first said.
 
+**Status (2026-12-01):** milestone 2 (app shell) is built on branch `m2-app-shell`, pending owner check-in 3 and release; not merged to main.
+
 0. **Spikes (throwaway):** WebCodecs H.264 + AAC export inside Electron on the Steam Deck; font loading determinism; a docking-library bug hunt (reproduce what the owner hit).
 1. **Engine + project format, no UI:** schema, validation, built-in components, the component contract, resolve/render, the CLI with `validate`, `render-frame` and `export`. Result: an agent can make a real MP4 from a project folder.
 2. **App shell:** Electron window, panel system + layout persistence, Preview with playback, open project, file watching + hot reload, Problems panel.

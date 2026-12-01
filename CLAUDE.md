@@ -2,7 +2,7 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-v0.1.0.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-m2-build.md`.
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
@@ -37,6 +37,7 @@ Adding to one of these must not need edits elsewhere.
 | Likely change | Extension point |
 |---|---|
 | New panel (node graph, templates, AI tools...) | **Panel registry**: register id, title, component; it reads/writes only the store |
+| New action (menu item, shortcut, anything a user or agent can trigger) | **Command registry**: every action is a named command; shortcuts live only in its definition |
 | New visual element or effect | **Component registry** (built-ins + the project's own components folder) |
 | New kind of edit | **Operation registry**: operation = schema + validate + apply + invert |
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
@@ -46,7 +47,8 @@ Adding to one of these must not need edits elsewhere.
 | Project format changes | **`schemaVersion` + migrations** |
 
 ### How to add one
-- **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry.
+- **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Guide: `docs/guide/app-shell.md`.
+- **Command:** call `registerCommand({ id, title, category, shortcut?, run })` (built-ins in `apps/desktop/src/ui/commands/defaults.ts`). Never bind keys in components; avoid the reserved keys. Test that it runs. Guide: `docs/guide/app-shell.md`.
 - **Component or effect:** add a file defining its props schema and render function. Register it in the component registry. Add a golden-frame test. Do not touch the renderer.
 - **Edit operation:** define `{ schema, validate, apply, invert }` in one file and register it in the operation registry. Test apply, reject, and undo (undo gives back the original).
 - **Encoder:** implement the Encoder interface in its own file (feed frames and audio in, get a file out). Register it by format name. Test with a short fixture and check duration, size, fps.
@@ -69,6 +71,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 
 ## Commands
+- `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry runs the last build; rebuild after code changes)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
