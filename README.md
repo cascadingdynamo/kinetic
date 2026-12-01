@@ -5,7 +5,7 @@ A code-first, Remotion-like desktop video app: videos are described as data and 
 ## Run it
 - `npm ci` installs everything and activates the git hooks.
 - `npm run check:fast` runs typecheck, lint, architecture rules, unit tests, versioning tests and doc checks.
-- `npm run check` adds the integration tests. Run it before finishing any piece of work.
+- `npm run check` adds the integration tests (they launch Electron; `npm run ensure:electron` fetches its binary if npm skipped Electron's install script, and runs automatically first). Run it before finishing any piece of work.
 
 ## Where things are
 - `packages/engine`: pure rendering logic. `packages/project`: project files, schema, edits. `apps/desktop`: the Electron app. Dependencies point down only.
