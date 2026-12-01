@@ -2,7 +2,7 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { ipcMain } from "electron";
+import { BrowserWindow, ipcMain } from "electron";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import type { SettingsStore } from "./settings.js";
 
@@ -10,7 +10,13 @@ export interface BridgeServices {
   settings: SettingsStore;
 }
 
-const CHANNELS = ["settings:get", "settings:update", "window:setZoom"] as const;
+const CHANNELS = [
+  "settings:get",
+  "settings:update",
+  "window:setZoom",
+  "window:setFullScreen",
+  "window:isFullScreen",
+] as const;
 
 /** Registers the handlers; returns a function that removes them again. */
 export function registerBridgeHandlers(services: BridgeServices): () => void {
@@ -29,6 +35,14 @@ export function registerBridgeHandlers(services: BridgeServices): () => void {
     }
     e.sender.setZoomFactor(factor);
   });
+  ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
+    if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");
+    BrowserWindow.fromWebContents(e.sender)?.setFullScreen(on);
+  });
+  ipcMain.handle(
+    "window:isFullScreen",
+    (e) => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false,
+  );
   return () => {
     for (const c of CHANNELS) ipcMain.removeHandler(c);
   };

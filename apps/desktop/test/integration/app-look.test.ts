@@ -108,6 +108,8 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
+    // The last menu bar title has focus; Tab moves on to the "Open project" button.
+    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
     await vi.waitFor(
@@ -125,7 +127,7 @@ describe("kit behaviour", () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui("location.hash = '#kit'");
     await vi.waitFor(async () =>
-      expect(await app?.ui("!!document.querySelector('[aria-haspopup=menu]')")).toBe(true),
+      expect(await app?.ui("!!document.querySelector('.k-dock [aria-haspopup=menu]')")).toBe(true),
     );
     return app;
   };
@@ -140,7 +142,7 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
-    await a.ui("document.querySelector('[aria-haspopup=menu]').focus()");
+    await a.ui("document.querySelector('.k-dock [aria-haspopup=menu]').focus()");
     key(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"));
     expect(await focused(a)).toEqual({

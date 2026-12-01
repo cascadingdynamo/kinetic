@@ -16,6 +16,8 @@ const bridge: KineticBridge = {
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
+    setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
+    isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

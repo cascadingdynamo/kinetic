@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  getCommands,
+  installKeyHandler,
+  matchShortcut,
+  RESERVED_SHORTCUTS,
+  registerCommand,
+  searchCommands,
+} from "../../src/ui/commands/registry.js";
+
+const undo: (() => void)[] = [];
+function reg(c: Parameters<typeof registerCommand>[0]) {
+  const off = registerCommand(c);
+  undo.push(off);
+  return off;
+}
+afterEach(() => {
+  for (const off of undo.splice(0)) off();
+});
+
+const cmd = (id: string, extra: object = {}) => ({
+  id,
+  title: id,
+  category: "File" as const,
+  run: () => {},
+  ...extra,
+});
+
+function key(k: string, mods: Partial<KeyboardEvent> = {}, target: unknown = {}): KeyboardEvent {
+  return {
+    key: k,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    metaKey: false,
+    target,
+    preventDefault: vi.fn(),
+    ...mods,
+  } as unknown as KeyboardEvent;
+}
+
+describe("command registry", () => {
+  it("duplicate id throws", () => {
+    reg(cmd("a.one"));
+    expect(() => registerCommand(cmd("a.one"))).toThrow(/a\.one/);
+  });
+
+  it("duplicate shortcut throws", () => {
+    reg(cmd("a.one", { shortcut: "Ctrl+K" }));
+    expect(() => registerCommand(cmd("a.two", { shortcut: "ctrl+k" }))).toThrow(
+      /already bound to "a\.one"/,
+    );
+  });
+
+  it("reserved shortcut throws", () => {
+    expect(RESERVED_SHORTCUTS).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "S", "Delete"]);
+    for (const s of RESERVED_SHORTCUTS) {
+      expect(() => registerCommand(cmd(`r.${s}`, { shortcut: s }))).toThrow(/reserved/);
+    }
+    expect(() => registerCommand(cmd("r.shift", { shortcut: "Shift+Ctrl+Z" }))).toThrow(/reserved/);
+  });
+
+  it("unregister frees the id and the shortcut", () => {
+    const off = registerCommand(cmd("a.one", { shortcut: "G" }));
+    off();
+    expect(getCommands().find((c) => c.id === "a.one")).toBeUndefined();
+    reg(cmd("a.one", { shortcut: "G" }));
+  });
+
+  it("matchShortcut maps Shift+ArrowLeft", () => {
+    const c = reg(cmd("seek.back", { shortcut: "Shift+ArrowLeft" })) && getCommands().at(-1);
+    expect(matchShortcut(key("ArrowLeft", { shiftKey: true }))).toBe(c);
+    expect(matchShortcut(key("ArrowLeft"))).toBeUndefined();
+  });
+
+  it("matchShortcut handles letters, Space and symbols", () => {
+    reg(cmd("k", { shortcut: "Ctrl+K" }));
+    reg(cmd("sp", { shortcut: "Space" }));
+    reg(cmd("q", { shortcut: "?" }));
+    reg(cmd("sl", { shortcut: "Shift+L" }));
+    reg(cmd("l", { shortcut: "L" }));
+    expect(matchShortcut(key("k", { ctrlKey: true }))?.id).toBe("k");
+    expect(matchShortcut(key(" "))?.id).toBe("sp");
+    expect(matchShortcut(key("?", { shiftKey: true }))?.id).toBe("q");
+    expect(matchShortcut(key("L", { shiftKey: true }))?.id).toBe("sl");
+    expect(matchShortcut(key("l"))?.id).toBe("l");
+  });
+
+  it("typing in an input does not trigger Space", () => {
+    const run = vi.fn();
+    reg(cmd("sp", { shortcut: "Space", run }));
+    let handler: (e: KeyboardEvent) => void = () => {};
+    const target = {
+      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+        handler = h;
+      },
+      removeEventListener: vi.fn(),
+    } as unknown as Window;
+    const off = installKeyHandler(target);
+    handler(key(" ", {}, { tagName: "INPUT" }));
+    handler(key(" ", {}, { tagName: "TEXTAREA" }));
+    handler(key(" ", {}, { tagName: "DIV", isContentEditable: true }));
+    expect(run).not.toHaveBeenCalled();
+    handler(key(" ", {}, { tagName: "DIV" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("Escape still works inside an input", () => {
+    const run = vi.fn();
+    reg(cmd("esc", { shortcut: "Escape", run }));
+    let handler: (e: KeyboardEvent) => void = () => {};
+    const off = installKeyHandler({
+      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+        handler = h;
+      },
+      removeEventListener: () => {},
+    } as unknown as Window);
+    handler(key("Escape", {}, { tagName: "INPUT" }));
+    expect(run).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("when() false hides from palette and blocks the shortcut", () => {
+    let on = false;
+    reg(cmd("w.cmd", { title: "Hidden thing", shortcut: "G", when: () => on }));
+    expect(matchShortcut(key("g"))).toBeUndefined();
+    expect(searchCommands("hidden")).toEqual([]);
+    on = true;
+    expect(matchShortcut(key("g"))?.id).toBe("w.cmd");
+    expect(searchCommands("hidden").map((c) => c.id)).toEqual(["w.cmd"]);
+  });
+
+  it("search is fuzzy and ranks closer matches first", () => {
+    reg(cmd("x.a", { title: "Show keyboard shortcuts" }));
+    reg(cmd("x.b", { title: "Open settings" }));
+    reg(cmd("x.c", { title: "Toggle full screen" }));
+    expect(searchCommands("shortcut")[0]?.id).toBe("x.a");
+    expect(searchCommands("tfs").map((c) => c.id)).toContain("x.c");
+    expect(searchCommands("zzz")).toEqual([]);
+  });
+});

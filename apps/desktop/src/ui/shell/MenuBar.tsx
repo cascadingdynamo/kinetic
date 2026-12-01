@@ -1,0 +1,114 @@
+/**
+ * The menu bar, generated from the command registry: one menu per category that has a command
+ * available. Click opens a menu; while one is open, hovering another title or pressing Left/Right
+ * switches to it. Items show the command's shortcut and run it through the registry.
+ */
+import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { formatShortcut } from "../commands/keys.js";
+import {
+  availableCommands,
+  CATEGORY_ORDER,
+  type CommandCategory,
+  getCommands,
+  getCommandsVersion,
+  runCommand,
+  subscribeCommands,
+} from "../commands/registry.js";
+import { Menu, type MenuEntry } from "../look/kit/Menu.js";
+
+interface Open {
+  category: CommandCategory;
+  at: { x: number; y: number };
+}
+
+export function MenuBar() {
+  const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
+  const [open, setOpen] = useState<Open | null>(null);
+  const closedAt = useRef<{ category: CommandCategory; t: number } | null>(null);
+  const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
+
+  const categories = useMemo(() => {
+    void version;
+    const live = new Set(availableCommands().map((c) => c.category));
+    return CATEGORY_ORDER.filter((c) => live.has(c));
+  }, [version]);
+
+  const openMenu = (category: CommandCategory) => {
+    const r = buttons.current.get(category)?.getBoundingClientRect();
+    if (r) setOpen({ category, at: { x: r.left, y: r.bottom + 2 } });
+  };
+  const close = () => {
+    setOpen((o) => {
+      if (o) closedAt.current = { category: o.category, t: performance.now() };
+      return null;
+    });
+  };
+  const step = (dir: 1 | -1) => {
+    if (!open) return;
+    const i = categories.indexOf(open.category);
+    const next = categories[(i + dir + categories.length) % categories.length];
+    if (next) openMenu(next);
+  };
+
+  const items = (category: CommandCategory): MenuEntry[] => {
+    void version;
+    return getCommands()
+      .filter((c) => c.category === category)
+      .map((c) => ({
+        label: c.title,
+        ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+        disabled: c.when?.() === false,
+        onSelect: () => {
+          void runCommand(c.id).catch((err) => console.error(`Command "${c.id}" failed`, err));
+        },
+      }));
+  };
+
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: Left/Right bubble up from the open menu
+    <div
+      className="k-menubar-items"
+      onKeyDown={(e) => {
+        if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
+          step(e.key === "ArrowRight" ? 1 : -1);
+          e.preventDefault();
+        }
+      }}
+    >
+      {categories.map((category) => (
+        <button
+          key={category}
+          type="button"
+          className="k-menubar-btn"
+          aria-haspopup="menu"
+          aria-expanded={open?.category === category}
+          ref={(el) => {
+            if (el) buttons.current.set(category, el);
+            else buttons.current.delete(category);
+          }}
+          onClick={() => {
+            const last = closedAt.current;
+            closedAt.current = null;
+            // The click that closes an open menu (pointerdown outside) must not reopen it.
+            if (last?.category === category && performance.now() - last.t < 300) return;
+            openMenu(category);
+          }}
+          onPointerEnter={() => {
+            if (open && open.category !== category) openMenu(category);
+          }}
+        >
+          {category}
+        </button>
+      ))}
+      {open && (
+        <Menu
+          key={open.category}
+          at={open.at}
+          label={open.category}
+          items={items(open.category)}
+          onClose={close}
+        />
+      )}
+    </div>
+  );
+}

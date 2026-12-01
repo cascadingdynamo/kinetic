@@ -4,6 +4,11 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { registerDefaultCommands } from "../commands/defaults.js";
+import { useOverlay } from "../commands/overlays.js";
+import { Palette } from "../commands/Palette.js";
+import { installKeyHandler, runCommand } from "../commands/registry.js";
+import { ShortcutList } from "../commands/ShortcutList.js";
 import { FolderIcon, KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { Button } from "../look/kit/Button.js";
@@ -28,6 +33,16 @@ export function App({ menuBar, children }: AppProps) {
     setToasts((ts) => ts.filter((t) => t.id !== id));
   }, []);
   const kit = useHash() === "#kit";
+  const overlay = useOverlay();
+
+  useEffect(() => {
+    const offCommands = registerDefaultCommands({ notify: (text) => toast(text) });
+    const offKeys = installKeyHandler(window);
+    return () => {
+      offKeys();
+      offCommands();
+    };
+  }, [toast]);
 
   return (
     <div className="k-app">
@@ -54,7 +69,7 @@ export function App({ menuBar, children }: AppProps) {
                   variant="primary"
                   tooltip="Open project"
                   shortcut="Ctrl+O"
-                  onClick={() => toast("Opening projects isn't available in this build yet.")}
+                  onClick={() => void runCommand("file.open")}
                 >
                   Open project…
                 </Button>
@@ -67,6 +82,8 @@ export function App({ menuBar, children }: AppProps) {
         left={kit ? <KitStatus /> : <StatusItem>No project</StatusItem>}
         right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
       />
+      <Palette open={overlay === "palette"} />
+      <ShortcutList open={overlay === "shortcuts"} />
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );

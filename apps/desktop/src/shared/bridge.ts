@@ -14,6 +14,8 @@ export interface KineticBridge {
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */
     setZoom(factor: number): Promise<void>;
+    setFullScreen(on: boolean): Promise<void>;
+    isFullScreen(): Promise<boolean>;
   };
 }
 
