@@ -30,6 +30,7 @@
 - Built-in features use the same registries as extensions. No private side doors.
 - All colours are tokens (existing guard test); no raw px where a token exists.
 - Hard rule 5: write the failing test first.
+- **No content shifts (owner's biggest pet peeve), horizontal or vertical.** Anything that appears, disappears, loads, errors or changes text must not move other content: reserve space (fixed slots, min-widths, tabular-nums for counts), overlay instead of insert (toasts float), keep scrollbar gutters stable (`scrollbar-gutter: stable`), and keep dialogs anchored while their contents change. A reviewer treats a visible shift as an Important finding.
 
 ## Review Focus
 
