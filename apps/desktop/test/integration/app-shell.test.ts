@@ -27,6 +27,11 @@ describe.each([
     return app;
   };
 
+  it("has no native menu bar, only the app's own menus", async () => {
+    const a = await start();
+    expect(await a.nativeMenu()).toBe(false);
+  });
+
   it("opens one UI window from the custom scheme", async () => {
     const a = await start();
     expect(await a.ui("location.href")).toBe("kinetic-ui://app/index.html");

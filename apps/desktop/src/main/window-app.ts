@@ -4,7 +4,7 @@
  */
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, screen } from "electron";
+import { app, type BrowserWindow, Menu, screen } from "electron";
 import type { LastSession } from "../shared/bridge.js";
 import {
   clearFatalCrash,
@@ -73,6 +73,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     }
   });
   await app.whenReady();
+  // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
+  // would show a second bar above it. Copy and paste keys still work without it on Linux.
+  Menu.setApplicationMenu(null);
   const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
   if (notice) diagnostics.log("warn", notice);
   // How the last session ended, read before this one marks itself as running. Only the window app

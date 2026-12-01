@@ -41,6 +41,8 @@ export interface AppHarness {
   folders(): Promise<string[]>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
+  nativeMenu(): Promise<boolean>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -132,6 +134,9 @@ export async function launchApp(o: {
     },
     async title() {
       return await driver.call<string>({ cmd: "title" });
+    },
+    async nativeMenu() {
+      return await driver.call<boolean>({ cmd: "nativeMenu" });
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });
