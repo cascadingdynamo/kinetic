@@ -13,6 +13,7 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { installCapture } from "./capture.js";
 import {
+  type CrashEnv,
   type CrashInput,
   type CrashReport,
   type CrashSummary,
@@ -26,6 +27,7 @@ import {
 import { type LogEvent, type LogLevel, SessionLogger } from "./logger.js";
 import { diagnosticsDir, loadElectron } from "./paths.js";
 import { pruneSessions } from "./prune.js";
+import { sanitizeRecord } from "./sanitize.js";
 import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
@@ -59,6 +61,9 @@ export interface InitOptions {
   keepSessions?: number;
   /** Install process-level crash capture (default true). Unit tests turn it off. */
   capture?: boolean;
+  /** Test seams: override how the GPU info and the whole env section are collected. */
+  gpuProvider?: () => unknown;
+  envProvider?: () => CrashEnv;
 }
 
 export function initDiagnostics(o: InitOptions): Diagnostics {
@@ -81,25 +86,60 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
     listReports: () => listReportsIn(crashesDir),
     readReport: (id) => readReportIn(crashesDir, id),
     async reportCrash(c) {
-      const id = newReportId();
-      logger.log("error", `crash: ${c.message}`, { kind: c.kind, report: id });
-      const { nativeDump, ...rest } = c;
-      const report: CrashReport = {
+      let id = newReportId();
+      // Core fields are always written. Every optional section is built defensively.
+      const attempt = <T>(fn: () => T, fallback: T): T => {
+        try {
+          return fn();
+        } catch {
+          return fallback;
+        }
+      };
+      attempt(
+        () => logger.log("error", `crash: ${c.message}`, { kind: c.kind, report: id }),
+        undefined,
+      );
+      let gpu: unknown;
+      try {
+        gpu = o.gpuProvider ? o.gpuProvider() : loadElectron()?.app.getGPUFeatureStatus?.();
+      } catch (err) {
+        gpu = `unavailable: ${err instanceof Error ? err.message : String(err)}`;
+      }
+      const env = attempt(() => (o.envProvider ? o.envProvider() : collectEnv(gpu)), {
+        os: "unavailable",
+        arch: "unavailable",
+        node: process.versions.node,
+      } as CrashEnv);
+      const details = attempt(() => sanitizeRecord(c.details), { value: "[unserializable]" });
+      const build = (): CrashReport => ({
         formatVersion: 1,
         id,
         time: new Date().toISOString(),
         appVersion: o.appVersion,
-        kind: rest.kind,
-        proc: rest.proc,
-        message: rest.message,
-        ...(rest.stack !== undefined ? { stack: rest.stack } : {}),
-        ...(rest.details !== undefined ? { details: rest.details } : {}),
-        env: collectEnv(loadElectron()?.app.getGPUFeatureStatus?.()),
-        recentOperations: logger.recentOperations(),
-        logTail: logger.logTail(),
-        ...(nativeDump !== undefined ? { nativeDump } : {}),
-      };
-      const dir = writeReportSync(crashesDir, report);
+        kind: c.kind,
+        proc: c.proc,
+        message: String(c.message),
+        ...(c.stack !== undefined ? { stack: String(c.stack) } : {}),
+        ...(details !== undefined ? { details } : {}),
+        env,
+        recentOperations: attempt(() => logger.recentOperations(), []),
+        logTail: attempt(() => logger.logTail(), []),
+        ...(c.nativeDump !== undefined ? { nativeDump: String(c.nativeDump) } : {}),
+      });
+      let report = build();
+      let dir: string;
+      try {
+        dir = writeReportSync(crashesDir, report);
+      } catch (err) {
+        // EEXIST: id collision, regenerate once and never overwrite. Anything else: retry slimmed down.
+        id = newReportId();
+        report = { ...report, id };
+        if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
+          report = { ...report, recentOperations: [], logTail: [] };
+          delete report.details;
+        }
+        dir = writeReportSync(crashesDir, report);
+      }
       logger.flushSync();
       await dispatchToSinks(sinks, report, dir, (sink, err) =>
         logger.log("warn", `diagnostics sink "${sink.name}" failed`, {

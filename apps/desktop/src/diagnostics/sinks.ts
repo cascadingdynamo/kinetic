@@ -9,26 +9,41 @@ export interface DiagnosticsSink {
 
 /** Replaces the user's home directory with `~`. Any sink that sends data off-machine must use this. */
 export function redactPaths(text: string): string {
-  const home = process.env.HOME || process.env.USERPROFILE || homedir();
-  if (!home || home === "/") return text;
-  let out = text.split(home).join("~");
-  const slashed = home.replace(/\\/g, "/");
-  if (slashed !== home) out = out.split(slashed).join("~");
+  const raw = process.env.HOME || process.env.USERPROFILE || homedir();
+  const home = raw.replace(/[\\/]+$/, "");
+  if (!home) return text;
+  const variants = new Set([home, home.replace(/\\/g, "/")]);
+  let out = text;
+  for (const v of variants) {
+    const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    // only a whole path segment: followed by a separator or the end, so /home/deck2 stays intact
+    out = out.replace(new RegExp(`${escaped}(?=[\\\\/]|$)`, "g"), "~");
+  }
   return out;
 }
 
-/** Hands a report to every sink. A failing sink is reported via `onError`, never thrown. */
+export const SINK_TIMEOUT_MS = 2500;
+
+/** Hands a report to every sink. A failing or hanging sink is reported via `onError`, never thrown. */
 export async function dispatchToSinks(
   sinks: readonly DiagnosticsSink[],
   report: CrashReport,
   dir: string,
   onError: (sink: DiagnosticsSink, err: unknown) => void,
+  timeoutMs = SINK_TIMEOUT_MS,
 ): Promise<void> {
   for (const sink of sinks) {
+    let timer: NodeJS.Timeout | undefined;
     try {
-      await sink.onCrash(report, dir);
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(`timed out after ${timeoutMs} ms`)), timeoutMs);
+        // deliberately ref'd: it keeps a crashing process alive until the sink answers or times out
+      });
+      await Promise.race([Promise.resolve().then(() => sink.onCrash(report, dir)), timeout]);
     } catch (err) {
       onError(sink, err);
+    } finally {
+      if (timer) clearTimeout(timer);
     }
   }
 }

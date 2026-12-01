@@ -5,6 +5,7 @@ import type { ProcName } from "./logger.js";
 import { loadElectron } from "./paths.js";
 
 export const EXIT_CODE_CRASH = 70;
+const WATCHDOG_MS = 5000;
 
 interface CaptureTarget {
   reportCrash(c: CrashInput): Promise<string>;
@@ -28,6 +29,8 @@ export function installCapture(target: CaptureTarget, proc: ProcName, crashesDir
   const die = async (input: CrashInput): Promise<void> => {
     if (crashing) process.exit(EXIT_CODE_CRASH);
     crashing = true;
+    // whatever happens below (a hanging sink, a stuck write), the process still exits
+    setTimeout(() => process.exit(EXIT_CODE_CRASH), WATCHDOG_MS).unref();
     try {
       await target.reportCrash(input);
       await target.flush();
@@ -40,7 +43,11 @@ export function installCapture(target: CaptureTarget, proc: ProcName, crashesDir
   const onException = (err: unknown) => void die({ kind: "exception", proc, ...describe(err) });
   const onRejection = (reason: unknown) => {
     const d = describe(reason);
-    target.log("error", "unhandled rejection", { message: d.message });
+    try {
+      target.log("error", "unhandled rejection", { message: d.message });
+    } catch {
+      // logging must never stop the crash path
+    }
     void die({ kind: "rejection", proc, ...d });
   };
   process.on("uncaughtException", onException);
@@ -54,9 +61,15 @@ export function installCapture(target: CaptureTarget, proc: ProcName, crashesDir
 }
 
 /** Only active inside Electron. Tested by Task 9's integration tests. */
+let electronInstalled = false;
+let electronTarget: CaptureTarget | undefined;
+
 function installElectronCapture(target: CaptureTarget, crashesDir: string): void {
   const electron = loadElectron();
   if (!electron) return;
+  electronTarget = target; // a repeated init swaps the target; listeners are registered once
+  if (electronInstalled) return;
+  electronInstalled = true;
   const nativeDir = join(crashesDir, "native");
   mkdirSync(nativeDir, { recursive: true });
   electron.app.setPath("crashDumps", nativeDir); // must come before start()
@@ -66,7 +79,7 @@ function installElectronCapture(target: CaptureTarget, crashesDir: string): void
   const report = (input: CrashInput) => {
     const dump = newDumps(nativeDir, known)[0];
     if (dump) known.add(dump.slice("native/".length));
-    void target.reportCrash(dump ? { ...input, nativeDump: dump } : input);
+    electronTarget?.reportCrash(dump ? { ...input, nativeDump: dump } : input).catch(() => {});
   };
   electron.app.on(
     "render-process-gone",

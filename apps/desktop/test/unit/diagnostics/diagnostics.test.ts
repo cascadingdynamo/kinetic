@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type CrashReport, writeReportSync } from "../../../src/diagnostics/crash-report.js";
 import {
   type Diagnostics,
   diagnosticsDir,
@@ -26,7 +27,13 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function init(extra: { keepSessions?: number } = {}): Diagnostics {
+function init(
+  extra: {
+    keepSessions?: number;
+    gpuProvider?: () => unknown;
+    envProvider?: () => import("../../../src/diagnostics/index.js").CrashReport["env"];
+  } = {},
+): Diagnostics {
   return initDiagnostics({ proc: "cli", appVersion: "1.2.3", capture: false, ...extra });
 }
 const sessionFiles = () => readdirSync(join(dir, "logs")).sort();
@@ -153,7 +160,100 @@ describe("crash reports", () => {
   });
 });
 
+describe("hostile data and failing providers", () => {
+  it("circular and BigInt data in log() never throw and do not poison reports", async () => {
+    const d = init();
+    const circ: Record<string, unknown> = { a: 1 };
+    circ.self = circ;
+    expect(() => d.log("info", "c", circ)).not.toThrow();
+    expect(() => d.log("info", "b", { n: 10n, f: () => 1, s: Symbol("x") })).not.toThrow();
+    d.recordOperation({ op: "weird", circ });
+    const crashDir = await d.reportCrash({
+      kind: "exception",
+      proc: "cli",
+      message: "m",
+      details: circ,
+    });
+    const r = JSON.parse(readFileSync(join(crashDir, "report.json"), "utf8"));
+    expect(r.details.self).toBe("[Circular]");
+    expect(r.logTail.find((e: LogEvent) => e.msg === "b").data.n).toBe("10");
+    expect(r.recentOperations[0].circ.self).toBe("[Circular]");
+  });
+
+  it("circular details alone still produce a parseable report", async () => {
+    const d = init();
+    const details: Record<string, unknown> = {};
+    details.me = details;
+    const crashDir = await d.reportCrash({
+      kind: "worker-error",
+      proc: "worker",
+      message: "x",
+      details,
+    });
+    expect(JSON.parse(readFileSync(join(crashDir, "report.json"), "utf8")).formatVersion).toBe(1);
+  });
+
+  it("a throwing GPU provider degrades to a note", async () => {
+    const d = init({
+      gpuProvider: () => {
+        throw new Error("not ready");
+      },
+    });
+    const dir2 = await d.reportCrash({ kind: "exception", proc: "cli", message: "g" });
+    const r = JSON.parse(readFileSync(join(dir2, "report.json"), "utf8"));
+    expect(r.env.gpu).toBe("unavailable: not ready");
+  });
+
+  it("a throwing env provider still writes the core fields", async () => {
+    const d = init({
+      envProvider: () => {
+        throw new Error("env broke");
+      },
+    });
+    const dir2 = await d.reportCrash({ kind: "exception", proc: "cli", message: "e", stack: "s" });
+    const r = JSON.parse(readFileSync(join(dir2, "report.json"), "utf8"));
+    expect(r).toMatchObject({
+      formatVersion: 1,
+      appVersion: "1.2.3",
+      kind: "exception",
+      proc: "cli",
+      message: "e",
+      stack: "s",
+    });
+    expect(r.env.os).toBe("unavailable");
+  });
+
+  it("writeReportSync refuses to overwrite an existing report folder", () => {
+    const crashes = join(dir, "crashes");
+    mkdirSync(join(crashes, "same-id"), { recursive: true });
+    expect(() => writeReportSync(crashes, { id: "same-id" } as CrashReport)).toThrow(/EEXIST/);
+  });
+
+  it("a hanging sink times out, is named in a warn, and reporting still returns", async () => {
+    const d = init();
+    d.addSink({ name: "stuck", onCrash: () => new Promise(() => {}) });
+    const t0 = Date.now();
+    await d.reportCrash({ kind: "exception", proc: "cli", message: "h" });
+    expect(Date.now() - t0).toBeLessThan(4000);
+    await d.flush();
+    const log = readFileSync(join(dir, "logs", sessionFiles()[0] as string), "utf8");
+    expect(log).toMatch(/"level":"warn".*stuck.*timed out/);
+  }, 10000);
+});
+
 describe("redactPaths", () => {
+  it("does not touch a longer sibling name, and handles a trailing slash on HOME", () => {
+    const home = process.env.HOME;
+    try {
+      process.env.HOME = "/home/deck";
+      expect(redactPaths("/home/deck2/x /home/deck")).toBe("/home/deck2/x ~");
+      process.env.HOME = "/home/deck/";
+      expect(redactPaths("/home/deck/x")).toBe("~/x");
+    } finally {
+      process.env.HOME = home;
+    }
+  });
+
   it("replaces the home dir with ~", () => {
     const home = process.env.HOME;
     process.env.HOME = "/home/deck";
@@ -171,7 +271,7 @@ describe("process capture", () => {
     const mod = resolve(import.meta.dirname, "../../../src/diagnostics/index.ts");
     writeFileSync(
       script,
-      `import { initDiagnostics } from ${JSON.stringify(mod)};\ninitDiagnostics({ proc: "cli", appVersion: "t" });\n${body}\n`,
+      `import { initDiagnostics } from ${JSON.stringify(mod)};\nconst d = initDiagnostics({ proc: "cli", appVersion: "t" });\n${body}\n`,
     );
     const r = spawnSync("npx", ["tsx", script], {
       env: { ...process.env, VIDEO_APP_DIAGNOSTICS_DIR: dir },
@@ -190,6 +290,18 @@ describe("process capture", () => {
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ kind: "exception", message: "kaboom" });
   }, 30000);
+
+  it("a never-resolving sink does not stop the process exiting 70", () => {
+    const t0 = Date.now();
+    const { status, reports } = crashChild(
+      `d.addSink({ name: "stuck", onCrash: () => new Promise(() => {}) });
+setTimeout(() => { throw new Error("with-sink"); }, 0);`,
+    );
+    expect(status).toBe(70);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]).toMatchObject({ message: "with-sink" });
+    expect(Date.now() - t0).toBeLessThan(8000);
+  }, 20000);
 
   it("unhandled rejection exits 70 and leaves a report", () => {
     const { status, reports } = crashChild(`Promise.reject(new Error("rejected"));`);

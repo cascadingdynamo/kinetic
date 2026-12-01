@@ -94,8 +94,9 @@ export function collectEnv(gpu?: unknown): CrashEnv {
 
 /** Synchronous so it lands before a crashing process exits. */
 export function writeReportSync(crashesDir: string, report: CrashReport): string {
+  mkdirSync(crashesDir, { recursive: true });
   const dir = join(crashesDir, report.id);
-  mkdirSync(dir, { recursive: true });
+  mkdirSync(dir); // exclusive: throws EEXIST rather than overwrite another report
   writeFileSync(join(dir, "report.json"), `${JSON.stringify(report, null, 2)}\n`);
   return dir;
 }

@@ -1,4 +1,5 @@
 import { appendFile, appendFileSync, writeFileSync } from "node:fs";
+import { sanitize, sanitizeRecord } from "./sanitize.js";
 
 export type LogLevel = "debug" | "info" | "warn" | "error";
 export type ProcName = "main" | "cli" | "host" | "worker" | "ui";
@@ -29,6 +30,7 @@ export class SessionLogger {
     writeFileSync(file, "");
   }
 
+  /** Never throws, whatever `data` holds. */
   log(level: LogLevel, msg: string, data?: Record<string, unknown>): void {
     this.ingest({
       t: new Date().toISOString(),
@@ -39,16 +41,38 @@ export class SessionLogger {
     });
   }
 
+  /** Never throws. The sanitized event (never the raw one) goes to the tail and the file. */
   ingest(e: LogEvent): void {
-    this.tail.push(e);
+    let safe: LogEvent;
+    let line: string;
+    try {
+      const data = sanitizeRecord(e.data);
+      safe = {
+        t: String(e.t),
+        level: e.level,
+        proc: e.proc,
+        msg: String(e.msg),
+        ...(data ? { data } : {}),
+      };
+      line = `${JSON.stringify(safe)}\n`;
+    } catch {
+      safe = {
+        t: new Date().toISOString(),
+        level: "warn",
+        proc: this.proc,
+        msg: "[unserializable event]",
+      };
+      line = `${JSON.stringify(safe)}\n`;
+    }
+    this.tail.push(safe);
     if (this.tail.length > TAIL_SIZE) this.tail.shift();
     const first = this.buffer.length === 0;
-    this.buffer.push(`${JSON.stringify(e)}\n`);
+    this.buffer.push(line);
     if (first) this.chain = this.chain.then(() => this.drain());
   }
 
   recordOperation(op: { op: string; [k: string]: unknown }): void {
-    this.ops.push(op);
+    this.ops.push(sanitize(op));
     if (this.ops.length > OPS_SIZE) this.ops.shift();
   }
 
