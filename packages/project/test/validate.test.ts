@@ -1,0 +1,216 @@
+import { describe, expect, it } from "vitest";
+import { hasErrors, validateProject } from "../src/index.js";
+import { clip, minimal, registry } from "./fixtures.js";
+
+type Json = Record<string, unknown>;
+function setClips(j: Json, clips: unknown[]): void {
+  ((j.tracks as Json[])[0] as Json).clips = clips;
+}
+const codes = (j: unknown) => validateProject(j, registry).problems.map((x) => x.code);
+
+describe("validateProject", () => {
+  it("accepts a minimal project", () => {
+    const r = validateProject(minimal(), registry);
+    expect(r.problems).toEqual([]);
+    expect(r.project).not.toBeNull();
+    expect(hasErrors(r.problems)).toBe(false);
+  });
+
+  it("flags overlapping clips on the later clip", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30), clip("b", 20, 30)]);
+    const r = validateProject(j, registry);
+    const pr = r.problems.find((x) => x.code === "clip-overlap");
+    expect(pr?.path).toEqual(["tracks", 0, "clips", 1]);
+    expect(pr?.clipId).toBe("b");
+    expect(pr?.severity).toBe("error");
+  });
+
+  it("allows touching clips", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30), clip("b", 30, 30)]);
+    expect(codes(j)).toEqual([]);
+  });
+
+  it("warns on out-of-range clips", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 440, 20)]);
+    const r = validateProject(j, registry);
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toMatchObject({ code: "clip-out-of-range", severity: "warning" });
+    expect(hasErrors(r.problems)).toBe(false);
+  });
+
+  it("flags unordered and duplicate keyframes", () => {
+    for (const frames of [
+      [10, 5],
+      [10, 10],
+    ]) {
+      const j = minimal();
+      setClips(j, [
+        clip("a", 0, 30, {
+          props: { size: { keyframes: frames.map((f) => ({ frame: f, value: 1 })) } },
+        }),
+      ]);
+      const r = validateProject(j, registry);
+      expect(r.problems.map((x) => x.code)).toEqual(["keyframes-unordered"]);
+      expect(r.problems[0]?.path).toEqual([
+        "tracks",
+        0,
+        "clips",
+        0,
+        "props",
+        "size",
+        "keyframes",
+        1,
+      ]);
+    }
+  });
+
+  it("checks transform keyframes", () => {
+    const j = minimal();
+    setClips(j, [
+      clip("a", 0, 30, {
+        transform: {
+          x: {
+            keyframes: [
+              { frame: 4, value: 1 },
+              { frame: 2, value: 2 },
+            ],
+          },
+          scale: 2,
+        },
+      }),
+    ]);
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => x.code)).toEqual(["keyframes-unordered"]);
+    expect(r.problems[0]?.path).toEqual([
+      "tracks",
+      0,
+      "clips",
+      0,
+      "transform",
+      "x",
+      "keyframes",
+      1,
+    ]);
+  });
+
+  it("flags bad transform values and keys", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { transform: { x: "left", wobble: 1 } })]);
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => [x.code, x.severity])).toEqual([
+      ["invalid-prop", "error"],
+      ["unknown-prop", "warning"],
+    ]);
+    expect(r.project).not.toBeNull();
+  });
+
+  it("flags unknown components but keeps the project", () => {
+    const j = minimal();
+    setClips(j, [{ ...clip("a", 0, 30), component: "Nope" }]);
+    const r = validateProject(j, registry);
+    expect(r.problems).toHaveLength(1);
+    expect(r.problems[0]).toMatchObject({ code: "unknown-component", clipId: "a" });
+    expect(r.project).not.toBeNull();
+  });
+
+  it("flags invalid and unknown props without changing values", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { props: { size: -5, colour: "#fff" } })]);
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.props.size"],
+      ["unknown-prop", "warning", "tracks.0.clips.0.props.colour"],
+    ]);
+    expect(r.project).toEqual(j);
+  });
+
+  it("treats leftover keys inside nested prop values as unknown-prop warnings", () => {
+    const Card = cardRegistry();
+    const j = minimal();
+    setClips(j, [
+      {
+        id: "a",
+        component: "Card",
+        from: 0,
+        duration: 10,
+        props: { box: { w: 1, extra: 2 }, items: [{ w: 1, zz: 1 }] },
+      },
+    ]);
+    const r = validateProject(j, Card);
+    expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
+      ["unknown-prop", "warning", "tracks.0.clips.0.props.box.extra"],
+      ["unknown-prop", "warning", "tracks.0.clips.0.props.items.0.zz"],
+    ]);
+    expect(r.project).toEqual(j);
+  });
+
+  it("flags duplicate ids anywhere", () => {
+    const j = minimal();
+    setClips(j, [clip("x", 0, 10), clip("x", 10, 10)]);
+    expect(codes(j)).toEqual(["duplicate-id"]);
+    const k = minimal();
+    k.assets = [{ id: "t1", type: "image", path: "a.png" }];
+    expect(codes(k)).toEqual(["duplicate-id"]);
+  });
+
+  it("rejects unsupported versions with a null project", () => {
+    const r = validateProject({ ...minimal(), schemaVersion: 2 }, registry);
+    expect(r.project).toBeNull();
+    expect(r.problems[0]?.code).toBe("unsupported-version");
+  });
+
+  it("reports structural problems as schema with a null project", () => {
+    const j = minimal();
+    (j.settings as Json).fps = "fast";
+    const r = validateProject(j, registry);
+    expect(r.project).toBeNull();
+    expect(r.problems[0]).toMatchObject({ code: "schema", path: ["settings", "fps"] });
+    expect(validateProject(null, registry).project).toBeNull();
+  });
+
+  it("validates audio clips against assets", () => {
+    const j = minimal();
+    j.assets = [
+      { id: "img", type: "image", path: "a.png" },
+      { id: "snd", type: "audio", path: "a.mp3" },
+    ];
+    (j.tracks as unknown[]).push({
+      id: "t2",
+      name: "Audio",
+      kind: "audio",
+      clips: [
+        { id: "a1", asset: "snd", from: 0, duration: 10, volume: 1.5 },
+        { id: "a2", asset: "img", from: 10, duration: 10 },
+        { id: "a3", asset: "ghost", from: 20, duration: 10 },
+      ],
+    });
+    const r = validateProject(j, registry);
+    expect(r.problems.map((x) => x.code)).toEqual(["asset-kind-mismatch", "unknown-asset"]);
+    expect(r.project).not.toBeNull();
+  });
+
+  it("does not mutate its input", () => {
+    const j = minimal();
+    setClips(j, [clip("a", 0, 30, { props: { size: -5, colour: 1 } }), clip("a", 10, 30)]);
+    const before = structuredClone(j);
+    validateProject(j, registry);
+    expect(j).toEqual(before);
+  });
+});
+
+import { defineComponent, p } from "@video-app/engine";
+
+function cardRegistry() {
+  const Card = defineComponent<unknown>({
+    name: "Card",
+    props: {
+      box: p.object({ w: p.number() }),
+      items: p.list(p.object({ w: p.number() })),
+    },
+    draw: () => {},
+  });
+  return new Map([["Card", Card]]);
+}

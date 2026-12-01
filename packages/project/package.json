@@ -5,5 +5,9 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@video-app/engine": "*",
+    "zod": "^4.6.7"
   }
 }
