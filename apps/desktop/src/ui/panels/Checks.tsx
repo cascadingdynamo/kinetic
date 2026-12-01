@@ -1,0 +1,128 @@
+/**
+ * The Live Checks panel: everything that is wrong with the open project right now, as a list. Project checks
+ * (project.json, component builds, missing files) come first, then clips that failed to draw,
+ * grouped under their clip id. A row with a place in a file is a button: it opens that file at
+ * that line in the editor. Severity is a word and an icon shape as well as a colour.
+ */
+import "./checks.css";
+import { useSyncExternalStore } from "react";
+import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
+import { AlertIcon, CloseIcon } from "../look/icons.js";
+import { EmptyState } from "../look/kit/EmptyState.js";
+
+const SEVERITY = { error: "Error", warning: "Warning" } as const;
+
+interface RowProps {
+  severity: "error" | "warning";
+  message: string;
+  where: string;
+  /** Present when the row can open a file. */
+  onOpen?: (() => void) | undefined;
+  attrs: Record<string, string>;
+}
+
+function Row({ severity, message, where, onOpen, attrs }: RowProps) {
+  const label = SEVERITY[severity];
+  const body = (
+    <>
+      <span className={`k-check-sev k-check-sev--${severity}`}>
+        {severity === "error" ? <CloseIcon /> : <AlertIcon />}
+        {label}
+      </span>
+      <span className="k-check-text">
+        <span className="k-check-message">{message}</span>
+        {where && <span className="k-check-where">{where}</span>}
+      </span>
+    </>
+  );
+  return (
+    <li className="k-check" data-severity={severity} {...attrs}>
+      {onOpen ? (
+        <button
+          type="button"
+          className="k-check-row"
+          onClick={onOpen}
+          aria-label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
+        >
+          {body}
+        </button>
+      ) : (
+        <div className="k-check-row">{body}</div>
+      )}
+    </li>
+  );
+}
+
+function summary(errors: number, warnings: number): string {
+  const e = errors === 1 ? "1 error" : `${errors} errors`;
+  const w = warnings === 1 ? "1 warning" : `${warnings} warnings`;
+  if (errors > 0 && warnings > 0) return `${e}, ${w}`;
+  return errors > 0 ? e : w;
+}
+
+/** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
+function arrange(list: readonly CheckEntry[]) {
+  const ungrouped = list
+    .filter((p) => p.group === undefined)
+    .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  const groups = new Map<string, { title: string; rows: CheckEntry[] }>();
+  for (const p of list) {
+    if (p.group === undefined) continue;
+    const g = groups.get(p.group.id) ?? { title: p.group.title, rows: [] };
+    g.rows.push(p);
+    groups.set(p.group.id, g);
+  }
+  return { ungrouped, groups: [...groups] };
+}
+
+function rowFor(p: CheckEntry, key: string) {
+  return (
+    <Row
+      key={key}
+      severity={p.severity}
+      message={p.message}
+      where={p.where ?? ""}
+      onOpen={p.open}
+      attrs={p.code !== undefined ? { "data-check": p.code } : {}}
+    />
+  );
+}
+
+export function ChecksPanel() {
+  const list = useSyncExternalStore(subscribeChecks, listChecks);
+  const { errors, warnings } = checkCounts();
+  if (list.length === 0) {
+    return (
+      <div className="k-panel" data-panel-body="checks">
+        <EmptyState
+          icon={<AlertIcon />}
+          title="All checks pass"
+          body="Errors in project.json and in your components show up here."
+        />
+      </div>
+    );
+  }
+  const { ungrouped, groups } = arrange(list);
+  return (
+    <div className="k-panel k-checks" data-panel-body="checks">
+      <p className="k-checks-summary" role="status">
+        {summary(errors, warnings)}
+      </p>
+      <div className="k-checks-scroll">
+        {ungrouped.length > 0 && (
+          <ul className="k-checks-list" aria-label="Project checks">
+            {ungrouped.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
+          </ul>
+        )}
+        {groups.map(([id, g]) => (
+          <section key={id} className="k-checks-clip" data-check-group={id}>
+            <h3 className="k-checks-clip-title">{g.title}</h3>
+            <ul className="k-checks-list" aria-label={`Checks in ${g.title}`}>
+              {g.rows.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,14 @@
+import { graphicsSummary } from "../shared/graphics-summary.js";
 import type { CrashReport } from "./crash-report.js";
 import { redactPaths } from "./sinks.js";
+
+export { graphicsSummary };
+
+/** An ISO time, or the raw value when it isn't a date (report files are not re-validated). */
+function isoTime(t: unknown): string {
+  const d = new Date(t as number);
+  return Number.isNaN(d.getTime()) ? String(t) : d.toISOString();
+}
 
 const json = (v: unknown) => JSON.stringify(v);
 
@@ -7,7 +16,10 @@ const json = (v: unknown) => JSON.stringify(v);
  * A crash report as plain text for pasting into a message or an issue. The user's home folder is
  * replaced with `~` (same rule as any sink that leaves the machine).
  */
-export function formatReportText(r: CrashReport): string {
+export function formatReportText(
+  r: CrashReport,
+  opts: { includeOutput?: boolean; includeSystem?: boolean } = {},
+): string {
   const lines: string[] = [
     `Kinetic ${r.appVersion} crash report ${r.id}`,
     "",
@@ -19,14 +31,19 @@ export function formatReportText(r: CrashReport): string {
   ];
   if (r.stack) lines.push("", "Stack", ...r.stack.split("\n").map((l) => `  ${l}`));
   if (r.details) lines.push("", "Details", `  ${json(r.details)}`);
-  lines.push(
-    "",
-    "This computer",
-    `  OS: ${r.env.os} (${r.env.arch})`,
-    `  Node: ${r.env.node}`,
-    ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
-    ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
-  );
+  if (opts.includeSystem === false) {
+    lines.push("", "This computer: not included");
+  } else {
+    lines.push(
+      "",
+      "This computer",
+      `  OS: ${r.env.osName ?? r.env.os} (${r.env.arch})`,
+      `  Node: ${r.env.node}`,
+      ...(r.env.electron ? [`  Electron: ${r.env.electron}`] : []),
+      ...(r.env.chrome ? [`  Chromium: ${r.env.chrome}`] : []),
+      ...(graphicsSummary(r.env.gpu) ? [`  Graphics: ${graphicsSummary(r.env.gpu)}`] : []),
+    );
+  }
   lines.push(
     "",
     "Recent edits",
@@ -43,7 +60,48 @@ export function formatReportText(r: CrashReport): string {
           (e) => `  ${e.t} ${e.level} ${e.proc} ${e.msg}${e.data ? ` ${json(e.data)}` : ""}`,
         )),
   );
+  if (opts.includeOutput !== false && r.outputTail) {
+    lines.push(
+      "",
+      "Output (this run)",
+      ...(r.outputTail.length === 0
+        ? ["  Nothing in Output"]
+        : r.outputTail.flatMap((e) => [
+            `  ${isoTime(e.time)} ${e.level} ${e.source} ${e.text}`,
+            ...(e.detail ? e.detail.split("\n").map((l) => `    ${l}`) : []),
+          ])),
+    );
+  }
   return redactPaths(`${lines.join("\n")}\n`);
+}
+
+/**
+ * Checks the page's options for "Copy as text": nothing, or a plain object whose known keys are
+ * booleans. Anything else throws (the page is not trusted).
+ */
+export function checkCopyOptions(opts: unknown): void {
+  if (opts === undefined) return;
+  const plain =
+    typeof opts === "object" && opts !== null && Object.getPrototypeOf(opts) === Object.prototype;
+  const bad = (k: string) => {
+    const v = (opts as Record<string, unknown>)[k];
+    return v !== undefined && typeof v !== "boolean";
+  };
+  if (!plain || bad("includeOutput") || bad("includeSystem")) {
+    throw new Error("diagnostics:copyReport expects options like { includeSystem: true }");
+  }
+}
+
+/** What "Copy as text" puts on the clipboard; `opts` comes from the page, so it is checked. */
+export function formatReportForCopy(r: CrashReport, opts: unknown): string {
+  const flag = (k: string) =>
+    typeof opts === "object" && opts !== null && k in opts
+      ? (opts as Record<string, unknown>)[k] !== false
+      : true;
+  return formatReportText(r, {
+    includeOutput: flag("includeOutput"),
+    includeSystem: flag("includeSystem"),
+  });
 }
 
 /** The same report with the home folder replaced by `~` in every string (what the viewer shows). */

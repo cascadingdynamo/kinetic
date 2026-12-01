@@ -55,3 +55,46 @@ export function validateLayout(x: unknown, knownPanels: string[]): x is Serializ
       (p.title === undefined || typeof p.title === "string"),
   );
 }
+
+/** Panel ids that were renamed, old to new. A layout saved under an old id still has to load. */
+const RENAMED: Readonly<Record<string, { id: string; oldTitle: string; title: string }>> = {
+  problems: { id: "checks", oldTitle: "Problems", title: "Live Checks" },
+};
+
+/** A copy of a saved layout with renamed panel ids (and their untouched default titles) brought
+    up to date, so a layout saved before a rename still passes `validateLayout`. Anything that is
+    not a layout comes back as it is. Run it before `validateLayout`, never after. */
+export function migrateLayout(x: unknown): unknown {
+  if (!isObj(x) || !isObj(x.grid) || !isObj(x.panels)) return x;
+  const walk = (n: unknown): unknown => {
+    if (!isObj(n)) return n;
+    if (Array.isArray(n.data)) return { ...n, data: n.data.map(walk) };
+    const d = n.data;
+    if (!isObj(d) || !Array.isArray(d.views)) return n;
+    const id = (v: unknown) => (typeof v === "string" ? (RENAMED[v]?.id ?? v) : v);
+    return {
+      ...n,
+      data: {
+        ...d,
+        views: d.views.map(id),
+        ...(d.activeView !== undefined ? { activeView: id(d.activeView) } : {}),
+      },
+    };
+  };
+  const panels: Record<string, unknown> = {};
+  for (const [key, p] of Object.entries(x.panels)) {
+    const to = RENAMED[key];
+    if (!to) {
+      panels[key] = p;
+      continue;
+    }
+    const old = isObj(p) ? p : {};
+    panels[to.id] = {
+      ...old,
+      id: to.id,
+      ...(old.contentComponent !== undefined ? { contentComponent: to.id } : {}),
+      ...(old.title === to.oldTitle ? { title: to.title } : {}),
+    };
+  }
+  return { ...x, grid: { ...x.grid, root: walk(x.grid.root) }, panels };
+}

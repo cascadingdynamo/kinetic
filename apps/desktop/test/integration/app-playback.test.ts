@@ -165,7 +165,7 @@ describe("playback", () => {
     const a = await open();
     await click(
       a,
-      "[...document.querySelectorAll('.dv-tab')].find(t => t.textContent.includes('Problems'))",
+      "[...document.querySelectorAll('.dv-tab')].find(t => t.textContent.includes('Live Checks'))",
     );
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));

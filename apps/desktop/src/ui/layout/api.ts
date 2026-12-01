@@ -5,7 +5,9 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { getPanel, getPanels } from "../panels/registry.js";
+import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
+import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
+import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import {
   createDragMachine,
@@ -19,7 +21,7 @@ import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
 import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
-import { validateLayout } from "./validate.js";
+import { migrateLayout, validateLayout } from "./validate.js";
 
 export type { SerializedLayout } from "./tree.js";
 export { BUILT_IN_PRESETS, validateLayout };
@@ -57,6 +59,7 @@ const ov = (): Overlay => {
 };
 let drag: DragMachine | null = null;
 let menuHost: { el: HTMLElement; root: Root } | null = null;
+let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
 const changeListeners = new Set<() => void>();
@@ -87,14 +90,26 @@ function load(j: SerializedLayout): void {
 function presetJson(name: string): SerializedLayout | null {
   if (isBuiltInPreset(name)) return presetLayout(name, need().size(), known(), titleOf);
   const p = userPresets.find((u) => u.name === name);
-  return p && validateLayout(p.layout, known()) ? p.layout : null;
+  if (!p) return null;
+  const layoutJson = migrateLayout(p.layout);
+  return validateLayout(layoutJson, known()) ? layoutJson : null;
 }
 
-function renderPanel(panelId: string, el: HTMLElement): () => void {
+function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
   const root = createRoot(el);
-  root.render(createElement(def.component));
+  root.render(
+    createElement(
+      PanelVisibilityContext.Provider,
+      { value: visibility },
+      createElement(
+        PanelErrorBoundary,
+        { panelId, title: def.title },
+        createElement(def.component, def.props ?? {}),
+      ),
+    ),
+  );
   return () => queueMicrotask(() => root.unmount());
 }
 
@@ -362,10 +377,28 @@ function addAtDefault(id: string): void {
     d.api.addPanel(base);
     return;
   }
+  // Output opens as a tab beside the Timeline, not as a new row.
+  const timeline = def.defaultPlacement === "bottom" ? d.api.getPanel("timeline") : undefined;
+  if (timeline) {
+    d.api.addPanel({ ...base, position: { referencePanel: timeline } });
+    return;
+  }
   const direction = { left: "left", right: "right", bottom: "below" } as const;
   const p = d.api.addPanel({ ...base, position: { direction: direction[def.defaultPlacement] } });
   if (def.defaultPlacement === "bottom") p.group.api.setSize({ height: Math.round(height * 0.3) });
   else p.group.api.setSize({ width: Math.round(width * 0.22) });
+}
+
+/** Puts keyboard focus on a panel's tab (a rebuilt dock loses it); retries on the next frame
+    when the rebuilt tab is not in the DOM yet. */
+function focusTab(el: HTMLElement, panelId: string, retry = true): void {
+  const tab = el.querySelector<HTMLElement>(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  if (!tab) {
+    if (retry) requestAnimationFrame(() => focusTab(el, panelId, false));
+    return;
+  }
+  if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;
+  tab.focus({ preventScroll: true });
 }
 
 export const layout = {
@@ -381,6 +414,12 @@ export const layout = {
     });
     drag = createDragMachine(dragDeps());
     hoverListeners.add(previewHovered);
+    // a panel unregistered at run time closes if it is open
+    const d = dock;
+    offPanels = subscribePanels(() => {
+      const ids = new Set(known());
+      for (const p of [...d.api.panels]) if (!ids.has(p.id)) p.api.close();
+    });
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
@@ -394,6 +433,8 @@ export const layout = {
   unmount(): void {
     drag?.cancel("blur");
     drag = null;
+    offPanels?.();
+    offPanels = null;
     hoverListeners.delete(previewHovered);
     overlay?.dispose();
     overlay = null;
@@ -518,11 +559,12 @@ export const layout = {
 
   /** Restores a saved layout, or the Edit preset when there is none. Anything invalid also gets
       the Edit preset, plus a one-line notice to show. */
-  restoreOrDefault(saved: unknown): { notice?: string } {
-    if (saved === undefined || saved === null) {
+  restoreOrDefault(savedRaw: unknown): { notice?: string } {
+    if (savedRaw === undefined || savedRaw === null) {
       layout.reset();
       return {};
     }
+    const saved = migrateLayout(savedRaw); // a layout saved under an old panel id still loads
     if (validateLayout(saved, known())) {
       try {
         load(saved);
@@ -579,6 +621,7 @@ export const layout = {
     else d.stack(panelId, plan.moved.group, choice.index);
     d.api.getPanel(panelId)?.api.setActive();
     d.slideFrom(before, panelId);
+    focusTab(d.el, panelId);
     return true;
   },
 };

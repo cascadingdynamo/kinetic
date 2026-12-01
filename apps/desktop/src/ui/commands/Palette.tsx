@@ -51,7 +51,7 @@ function PaletteBody({ close }: { close: () => void }) {
     const c = results[i];
     if (!c) return;
     close();
-    void runCommand(c.id).catch((err) => console.error(`Command "${c.id}" failed`, err));
+    void runCommand(c.id);
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {

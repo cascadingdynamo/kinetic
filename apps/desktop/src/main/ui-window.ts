@@ -59,6 +59,8 @@ export interface UiWindowOptions {
    * off-screen mode the worker's canvas draws text with different anti-aliasing than export.
    */
   hidden?: boolean;
+  /** Exposes the window.__kinetic* test handles (tests, KINETIC_TEST_HOOKS=1). */
+  testHooks?: boolean;
   /** Content size (default 1280x800). */
   size?: { width: number; height: number };
   /** Saved window position and size; wins over `size`. */
@@ -84,7 +86,10 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
     webPreferences: {
       partition: PARTITION,
       preload: join(bundleDir, "ui-preload.cjs"),
-      additionalArguments: [`--kinetic-version=${version}`],
+      additionalArguments: [
+        `--kinetic-version=${version}`,
+        ...(o.testHooks ? ["--kinetic-test-hooks"] : []),
+      ],
       contextIsolation: true,
       nodeIntegration: false,
       nodeIntegrationInWorker: false,

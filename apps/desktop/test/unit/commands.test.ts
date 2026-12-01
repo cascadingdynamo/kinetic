@@ -5,7 +5,9 @@ import {
   matchShortcut,
   RESERVED_SHORTCUTS,
   registerCommand,
+  runCommand,
   searchCommands,
+  setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
 
 const undo: (() => void)[] = [];
@@ -187,5 +189,65 @@ describe("command registry", () => {
     expect(searchCommands("shortcut")[0]?.id).toBe("x.a");
     expect(searchCommands("tfs").map((c) => c.id)).toContain("x.c");
     expect(searchCommands("zzz")).toEqual([]);
+  });
+});
+
+describe("command failures", () => {
+  it("a command that throws is reported and runCommand resolves", async () => {
+    const seen: string[] = [];
+    const off = setCommandErrorReporter((c) => seen.push(c.id));
+    reg({
+      id: "t.boom",
+      title: "Boom",
+      category: "View",
+      run: () => {
+        throw new Error("x");
+      },
+    });
+    await expect(runCommand("t.boom")).resolves.toBeUndefined();
+    expect(seen).toEqual(["t.boom"]);
+    off();
+  });
+
+  it("a rejecting async command is reported too", async () => {
+    const seen: unknown[] = [];
+    const off = setCommandErrorReporter((_c, e) => seen.push(e));
+    reg({
+      id: "t.reject",
+      title: "Reject",
+      category: "View",
+      run: async () => {
+        throw new Error("later");
+      },
+    });
+    await expect(runCommand("t.reject")).resolves.toBeUndefined();
+    expect(seen).toHaveLength(1);
+    expect((seen[0] as Error).message).toBe("later");
+    off();
+  });
+
+  it("an unknown id still rejects", async () => {
+    await expect(runCommand("nope")).rejects.toThrow(/No command/);
+  });
+
+  it("the returned function restores the previous reporter", async () => {
+    const a: string[] = [];
+    const b: string[] = [];
+    const offA = setCommandErrorReporter((c) => a.push(c.id));
+    const offB = setCommandErrorReporter((c) => b.push(c.id));
+    reg({
+      id: "t.boom2",
+      title: "Boom",
+      category: "View",
+      run: () => {
+        throw new Error("x");
+      },
+    });
+    await runCommand("t.boom2");
+    offB();
+    await runCommand("t.boom2");
+    offA();
+    expect(b).toEqual(["t.boom2"]);
+    expect(a).toEqual(["t.boom2"]);
   });
 });

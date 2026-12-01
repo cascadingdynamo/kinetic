@@ -1,0 +1,21 @@
+/* The status bar's check count: two badge slots (errors, warnings) inside one button, the same
+   width with or without a project, so a count changing never moves the items beside it. */
+.k-statusbar [data-status].k-check-count {
+  display: inline-flex;
+  flex: none;
+  align-items: stretch;
+  width: calc(
+    (var(--k-icon-sm) + var(--k-space-1) + 3ch) *
+    2 +
+    var(--k-space-1) +
+    var(--k-space-2) *
+    2
+  );
+  font-size: var(--k-text-xs);
+}
+.k-check-count-button {
+  flex: 1;
+}
+.k-check-count > .k-tip-anchor {
+  flex: 1;
+}

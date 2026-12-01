@@ -5,6 +5,7 @@
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, Menu, screen } from "electron";
+import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import {
   clearFatalCrash,
@@ -14,6 +15,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -27,6 +29,8 @@ export interface WindowAppOptions {
   /** Never show the window (tests); unlike `offscreen` it keeps the normal GPU drawing path. */
   hidden?: boolean;
   size?: { width: number; height: number };
+  /** Exposes the window.__kinetic* test handles to the page. */
+  testHooks?: boolean;
   /** Called with the folder of a later launch (the first instance keeps running). */
   onFolder?: (folder: string) => void;
 }
@@ -89,6 +93,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         ...(settings.get().lastProject ? { lastProject: settings.get().lastProject } : {}),
       }
     : previous;
+  // This run's Output file. Without it Output still works on screen; only the saving is lost.
+  let outputRun: OutputRun | undefined;
+  try {
+    outputRun = startOutputRun(diagnosticsDir());
+    const run = outputRun;
+    diagnostics.setOutputTail(() => run.tail(REPORT_OUTPUT_LINES));
+  } catch (e) {
+    diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
+  }
   markRunning(userData);
   app.on("will-quit", () => markCleanExit(userData));
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash.
@@ -96,6 +109,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   handlers = registerBridgeHandlers({
     settings,
     diagnostics,
+    outputRun,
     lastSession: prior,
     settingsNotice: notice,
     getWindow: () => currentWindow,
@@ -119,6 +133,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const window = createUiWindow({
     ...(o.offscreen ? { offscreen: true } : {}),
     ...(o.hidden ? { hidden: true } : {}),
+    ...(o.testHooks ? { testHooks: true } : {}),
     ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
     zoom: settings.get().uiScale,
     diagnostics,
@@ -135,7 +150,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
     // brought the app down, opening it again at once would only repeat it.
     const last = prior.crashed ? undefined : settings.get().lastProject;
-    if (last) handlers.openFolder(last, { quiet: true });
+    if (last) handlers.openFolder(last, { restore: true });
   }
   app.on("window-all-closed", () => app.quit());
   await new Promise<void>((resolve) => {

@@ -1,11 +1,14 @@
 /**
  * The UI's side of opening projects: asks main to open a folder, feeds each payload into the
- * store, keeps the recent list and the window title in step, and reports failures as toasts.
+ * store, keeps the recent list and the window title in step, and routes failures (see failOpen).
  * Main does the opening (see main/ipc.ts); nothing here touches files.
  */
 import { useSyncExternalStore } from "react";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { ProjectError } from "../shared/project-error.js";
+import { reportFailure } from "./command-errors.js";
 import type { ToastTone } from "./look/kit/Toast.js";
+import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -51,14 +54,74 @@ export function parentPath(dir: string): string {
 
 const fail = (message: string) => useStore.getState().toast(message, "bad");
 
-/** Opens a project folder; a failure becomes a toast. Resolves true when it opened. */
-export async function openProjectFolder(dir: string): Promise<boolean> {
+/** Where on the start screen the user acted: a recent row, or the actions (also used for opens
+    that did not start there: the command line, a second launch, the last project, a drop). */
+export type StartSlot = "actions" | "recent";
+
+/** A project that failed to open while the start screen was up, shown where the user acted. */
+export interface StartFailure {
+  message: string;
+  slot: StartSlot;
+  /** The recent row's folder (slot "recent"). */
+  dir?: string;
+}
+
+let startFailure: StartFailure | null = null;
+const failureListeners = new Set<() => void>();
+function setStartFailure(f: StartFailure | null): void {
+  if (f === startFailure) return;
+  startFailure = f;
+  for (const l of failureListeners) l();
+}
+export function getStartFailure(): StartFailure | null {
+  return startFailure;
+}
+export function clearStartFailure(): void {
+  setStartFailure(null);
+}
+export function useStartFailure(): StartFailure | null {
+  return useSyncExternalStore((l) => {
+    failureListeners.add(l);
+    return () => failureListeners.delete(l);
+  }, getStartFailure);
+}
+
+/**
+ * The one route for a project that would not open, however the open started. The user's own
+ * project problems go to Output (the status bar counts them as new); while the start screen is up
+ * they also show there, where the user acted. Anything else is an application issue (the
+ * internal-error toast).
+ */
+function failOpen(
+  id: string,
+  title: string,
+  r: { message: string; project?: true },
+  slot: StartSlot = "actions",
+  dir?: string,
+): void {
+  if (r.project && useStore.getState().project === null) {
+    setStartFailure({ message: r.message, slot, ...(slot === "recent" && dir ? { dir } : {}) });
+  }
+  reportFailure({ id, title }, r.project ? new ProjectError(r.message) : new Error(r.message));
+}
+
+/** A failed open that main started (command line, second launch, last project). */
+export function failOpenRequest(r: { message: string; project?: true }): void {
+  failOpen("file.open", "Open project", r);
+}
+
+/** Opens a project folder. Resolves true when it opened. `slot`: where on the start screen. */
+export async function openProjectFolder(
+  dir: string,
+  slot: StartSlot = "actions",
+): Promise<boolean> {
+  clearStartFailure();
   try {
     const r = await window.kinetic.project.open(dir);
-    if (!r.ok) fail(r.message);
+    if (!r.ok) failOpen("file.open", "Open project", r, slot, dir);
     return r.ok;
-  } catch {
-    fail("Couldn't open this project");
+  } catch (e) {
+    reportFailure({ id: "file.open", title: "Open project" }, e);
     return false;
   } finally {
     void refreshRecent();
@@ -66,12 +129,13 @@ export async function openProjectFolder(dir: string): Promise<boolean> {
 }
 
 export async function openExampleProject(): Promise<boolean> {
+  clearStartFailure();
   try {
     const r = await window.kinetic.project.openExample();
-    if (!r.ok) fail(r.message);
+    if (!r.ok) failOpen("file.openExample", "Open example project", r);
     return r.ok;
-  } catch {
-    fail("Couldn't open the example project");
+  } catch (e) {
+    reportFailure({ id: "file.openExample", title: "Open example project" }, e);
     return false;
   } finally {
     void refreshRecent();
@@ -97,7 +161,7 @@ export async function closeProject(): Promise<void> {
 }
 
 export const titleFor = (name: string | null, hasErrors = false): string =>
-  name ? `${name} · Kinetic${hasErrors ? " — problems" : ""}` : "Kinetic";
+  name ? `${name} · Kinetic${hasErrors ? " — errors" : ""}` : "Kinetic";
 
 const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
 
@@ -122,12 +186,16 @@ export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone
   return parts.length > 0 ? { text: parts.join(" · ") } : { text: "Project reloaded" };
 }
 
-/** Connects the page to main: payloads into the store, errors into toasts, the title in step. */
+/** Connects the page to main: payloads into the store, failed opens on their route, the title in step. */
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
-  const offError = bridge.onError(fail);
+  const offError = bridge.onError(failOpenRequest);
   const offPayload = bridge.onPayload((p) => {
     useStore.getState().applyPayload(p);
+    if (p.reason === "open") clearStartFailure();
+    // Marks where a project began within this run (clearing the panel doesn't touch the run file).
+    if (p.reason === "open")
+      appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });
     const t = reloadToast(p);
     if (t) useStore.getState().toast(t.text, t.tone);
     void refreshRecent();

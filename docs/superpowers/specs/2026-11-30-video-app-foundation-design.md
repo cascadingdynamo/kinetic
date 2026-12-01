@@ -294,6 +294,8 @@ Each milestone ends with something the owner can see and react to.
 
 **Status (2026-12-01):** milestone 2 (app shell) shipped as **Kinetic v0.2.0**. Next: a drag-and-dock redesign round (prototype first), then milestone 3. Adding the app to Steam is not a priority for the owner.
 
+**Status (2026-12-01):** agreed order: this extension-API + fixes PR; then packaging (M5) and the drag-and-dock redesign (Option A, Quiet look) as their own PRs, both before M3; then M3; the MCP server right after M3 (moved from M7, as already allowed); then M4. Decision: [0007](../../decisions/0007-extension-api.md).
+
 0. **Spikes (throwaway):** WebCodecs H.264 + AAC export inside Electron on the Steam Deck; font loading determinism; a docking-library bug hunt (reproduce what the owner hit).
 1. **Engine + project format, no UI:** schema, validation, built-in components, the component contract, resolve/render, the CLI with `validate`, `render-frame` and `export`. Result: an agent can make a real MP4 from a project folder.
 2. **App shell:** Electron window, panel system + layout persistence, Preview with playback, open project, file watching + hot reload, Problems panel.

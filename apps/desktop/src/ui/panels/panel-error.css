@@ -1,0 +1,18 @@
+/* A panel that crashed: the error state fills the panel's own space and never grows past it. */
+.k-panel-error {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.k-panel-error .k-empty {
+  min-height: 100%;
+  height: auto;
+  box-sizing: border-box;
+}
+.k-panel-error .k-empty-icon {
+  color: var(--k-bad);
+}
+.k-panel-error .k-empty-body {
+  overflow-wrap: anywhere;
+}

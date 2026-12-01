@@ -15,17 +15,21 @@ import {
   type WebContents,
 } from "electron";
 import {
+  checkCopyOptions,
   DIAGNOSTICS_CHANNEL,
   DIAGNOSTICS_WORKER_CHANNEL,
   type Diagnostics,
   diagnosticsDir,
-  formatReportText,
+  formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
+import { ipcMessage, isProjectError } from "../shared/project-error.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
 
@@ -40,6 +44,8 @@ export interface BridgeServices {
   exampleDir?: string | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
+  /** Where Output entries from the page are saved (this run's file). */
+  outputRun?: Pick<OutputRun, "append"> | undefined;
   /** How the last window session ended; handed to the UI once (it shows the dialog). */
   lastSession?: LastSession | undefined;
   /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
@@ -49,10 +55,10 @@ export interface BridgeServices {
 export interface BridgeHandlers {
   /**
    * Opens a project the app was asked to open (command line, second launch, last project).
-   * Until the page listens, the newest request waits; a failure is sent to the page, or, for
-   * `quiet` requests (the last project), dropped.
+   * Until the page listens, the newest request waits. A failure is sent to the page, which
+   * routes it like any failed open; a `restore` (the last project) is also dropped from recent.
    */
-  openFolder(dir: string, opts?: { quiet?: boolean }): void;
+  openFolder(dir: string, opts?: { restore?: boolean }): void;
   /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
   queueNotice(text: string): void;
   /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
@@ -68,6 +74,7 @@ const CHANNELS = [
   "window:setFullScreen",
   "window:isFullScreen",
   "window:setTitle",
+  "clipboard:writeText",
   "project:openDialog",
   "project:open",
   "project:openExample",
@@ -81,9 +88,11 @@ const CHANNELS = [
   "diagnostics:readReport",
   "diagnostics:copyReport",
   "diagnostics:openFolder",
+  "output:append",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
+const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
 export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
@@ -132,6 +141,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
   });
+  ipcMain.handle("clipboard:writeText", (e, text: unknown) => {
+    requireUi(e, "clipboard:writeText");
+    if (typeof text !== "string" || text.length > CLIPBOARD_MAX) {
+      throw new Error("clipboard:writeText expects text up to 1 MB");
+    }
+    clipboard.writeText(text);
+  });
 
   // ---- diagnostics ----
   // Events from the UI page (its own errors, the preview worker's crashes and watchdog stops) are
@@ -178,10 +194,25 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (typeof id !== "string") throw new Error("diagnostics:readReport expects a report id");
     return redactReport(await diag("diagnostics:readReport").readReport(id));
   });
-  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown) => {
+  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown, opts: unknown) => {
     requireUi(e, "diagnostics:copyReport");
     if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
-    clipboard.writeText(formatReportText(await diag("diagnostics:copyReport").readReport(id)));
+    checkCopyOptions(opts); // from the page: nothing, or a plain object of booleans
+    clipboard.writeText(
+      formatReportForCopy(await diag("diagnostics:copyReport").readReport(id), opts),
+    );
+  });
+  // The Output log of this run, saved for agents and crash reports. The page is untrusted: only
+  // a well-formed entry is written, and its long fields are cut.
+  ipcMain.handle("output:append", (e, entry: unknown) => {
+    requireUi(e, "output:append");
+    const clean: OutputEntry | null = parseOutputEntry(entry);
+    if (!clean) throw new Error("output:append expects an Output entry");
+    try {
+      services.outputRun?.append(clean);
+    } catch (err) {
+      services.diagnostics?.log("warn", "Could not save an Output entry", { error: String(err) });
+    }
   });
   // The folder only, never a file inside it: a file would be opened by whatever the system picks.
   ipcMain.handle("diagnostics:openFolder", async (e) => {
@@ -194,7 +225,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let session: ProjectSession | undefined;
   let lastPayload: ProjectPayload | undefined;
   let listening = false;
-  let pending: { dir: string; quiet: boolean } | undefined;
+  let pending: { dir: string; restore: boolean } | undefined;
   /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
   let latest = 0;
 
@@ -225,9 +256,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       });
       opened = true;
     } catch (e) {
-      const message = e instanceof Error ? e.message : String(e);
+      const message = ipcMessage(e);
       if (message === MISSING) await forgetRecent(dir);
-      return { ok: false, message };
+      return isProjectError(e) ? { ok: false, message, project: true } : { ok: false, message };
     }
     if (!payload) return { ok: false, message: "Couldn't open this project" };
     if (!payload.load) {
@@ -237,6 +268,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return {
         ok: false,
         message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
+        project: true,
       };
     }
     if (mine !== latest || wc.isDestroyed()) {
@@ -261,20 +293,22 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
 
-  async function runRequest(dir: string, quiet: boolean): Promise<void> {
+  async function runRequest(dir: string, restore: boolean): Promise<void> {
     const wc = uiContents();
     if (!wc) return;
     const r = await openProject(dir, wc);
-    if (!r.ok && !quiet && !wc.isDestroyed()) wc.send("project:error", r.message);
-    if (!r.ok && quiet) await forgetRecent(dir);
+    if (r.ok) return;
+    // The page routes it like any other failed open (Output, the start screen or the toast).
+    if (!wc.isDestroyed()) wc.send("project:error", r);
+    if (restore) await forgetRecent(dir);
   }
 
   ipcMain.on("project:listening", (e) => {
     listening = true;
     if (pending) {
-      const { dir, quiet } = pending;
+      const { dir, restore } = pending;
       pending = undefined;
-      void runRequest(dir, quiet);
+      void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
       // The page was reloaded: it starts empty, so it gets the open project again.
       e.sender.send("project:payload", lastPayload);
@@ -363,9 +397,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       else notice = text;
     },
     openFolder(dir, opts = {}) {
-      const quiet = opts.quiet ?? false;
-      if (!listening) pending = { dir, quiet };
-      else void runRequest(dir, quiet);
+      const restore = opts.restore ?? false;
+      if (!listening) pending = { dir, restore };
+      else void runRequest(dir, restore);
     },
     dispose() {
       for (const c of CHANNELS) ipcMain.removeHandler(c);

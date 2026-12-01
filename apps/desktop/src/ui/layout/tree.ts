@@ -114,7 +114,13 @@ function removeInPlace(j: SerializedLayout, panelId: string): boolean {
     if (next === undefined) delete leaf.data.activeView;
     else leaf.data.activeView = next;
   }
-  const root = rootOf(j);
+  let root = j.grid.root as unknown as Node;
+  if (root.type === "leaf") {
+    // a root that is itself a group: its only group just emptied, so the root becomes an empty branch
+    const emptied = root;
+    root = { type: "branch", data: [emptied], size: sizeOf(emptied) };
+    setRoot(j, root);
+  }
   root.data = normChildren(root.data);
   promoteLoneBranch(j);
   return true;

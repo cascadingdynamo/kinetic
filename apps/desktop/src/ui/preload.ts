@@ -1,7 +1,8 @@
 /** Sandboxed preload of the UI window: the only door from the page to the app (`window.kinetic`). */
 import { contextBridge, ipcRenderer, webUtils } from "electron";
-import type { KineticBridge, ProjectPayload } from "../shared/bridge.js";
+import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
 const version =
@@ -10,7 +11,7 @@ const version =
     ?.slice("--kinetic-version=".length) ?? "0.0.0-dev";
 
 const bridge: KineticBridge = {
-  app: { version },
+  app: { version, testHooks: testHooksFromArgv(process.argv) },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),
@@ -26,16 +27,22 @@ const bridge: KineticBridge = {
     dismissLastSession: () => ipcRenderer.invoke("diagnostics:dismissLastSession"),
     listReports: () => ipcRenderer.invoke("diagnostics:listReports"),
     readReport: (id) => ipcRenderer.invoke("diagnostics:readReport", id),
-    copyReport: (id) => ipcRenderer.invoke("diagnostics:copyReport", id),
+    copyReport: (id, opts) => ipcRenderer.invoke("diagnostics:copyReport", id, opts),
     openFolder: () => ipcRenderer.invoke("diagnostics:openFolder"),
     send: (msg) => ipcRenderer.send(DIAGNOSTICS_CHANNEL, msg),
     sendWorker: (msg) => ipcRenderer.send(DIAGNOSTICS_WORKER_CHANNEL, msg),
+  },
+  output: {
+    append: (entry) => ipcRenderer.invoke("output:append", entry),
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
+  },
+  clipboard: {
+    writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),
   },
   project: {
     openDialog: () => ipcRenderer.invoke("project:openDialog"),
@@ -52,7 +59,7 @@ const bridge: KineticBridge = {
       };
     },
     onError(cb) {
-      const on = (_e: unknown, message: string) => cb(message);
+      const on = (_e: unknown, failure: OpenFailure) => cb(failure);
       ipcRenderer.on("project:error", on);
       return () => {
         ipcRenderer.off("project:error", on);

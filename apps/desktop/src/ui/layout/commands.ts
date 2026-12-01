@@ -2,7 +2,7 @@
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
    the set is rebuilt whenever the saved presets change. */
 import { type Command, registerCommand } from "../commands/registry.js";
-import { getPanels } from "../panels/registry.js";
+import { getPanels, subscribePanels } from "../panels/registry.js";
 import { layout } from "./api.js";
 import { BUILT_IN_PRESETS } from "./presets.js";
 
@@ -55,16 +55,23 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       category: "Layout",
       run: () => layout.reset(),
     },
-    ...getPanels().map(
-      (p): Command => ({
+  ];
+  const offs = fixed.map(registerCommand);
+
+  let showOffs: (() => void)[] = [];
+  const syncShow = () => {
+    for (const off of showOffs) off();
+    showOffs = getPanels().map((p) =>
+      registerCommand({
         id: `window.show.${p.id}`,
         title: `Show ${p.title}`,
         category: "Window",
         run: () => layout.showPanel(p.id),
       }),
-    ),
-  ];
-  const offs = fixed.map(registerCommand);
+    );
+  };
+  syncShow();
+  const offPanels = subscribePanels(syncShow);
 
   let userOffs: (() => void)[] = [];
   const syncUser = () => {
@@ -85,7 +92,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
 
   return () => {
     offPresets();
-    for (const off of [...offs, ...userOffs]) off();
+    offPanels();
+    for (const off of [...offs, ...showOffs, ...userOffs]) off();
+    showOffs = [];
     userOffs = [];
   };
 }

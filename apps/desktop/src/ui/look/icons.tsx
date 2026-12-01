@@ -154,3 +154,13 @@ export function SafeAreaIcon() {
     </Svg>
   );
 }
+
+export function InfoIcon() {
+  return (
+    <Svg>
+      <circle cx="8" cy="8" r="5.75" />
+      <path d="M8 7.25v3.5" />
+      <path d="M8 5v.01" />
+    </Svg>
+  );
+}

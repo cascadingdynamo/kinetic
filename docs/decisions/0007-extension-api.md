@@ -1,0 +1,71 @@
+# 0007: The extension API, the Output panel and the agreed roadmap
+
+Status: accepted (2026-12-01).
+
+## Context
+Milestone 3 (editing) adds the Timeline and the Inspector. We want new features to be able to live behind a small, stable door instead of reaching into the store, layout and registries. That keeps them swappable, testable and safe for agents to write. Along the way two things came up: command failures need a better home than toasts, and the roadmap order needed settling.
+
+## Decision
+**The API.** `kineticApi` is one file: `apps/desktop/src/ui/extension-api/index.ts` (types and a version constant, importing only React types). The host is `apps/desktop/src/ui/extension-api/host.ts`. Members:
+- `registerPanel`, `registerCommand`, `runCommand`
+- `project.get` and `project.subscribe` (a read-only snapshot)
+- `checks.counts` and `checks.subscribe`
+- `toast`, `copyText`
+- `registerCheckSource`, `registerStatusItem`
+- `ExtensionModule` and `activateExtensions` (how an extension is switched on)
+
+Every id an extension registers must start with `<owner>.`, or the call throws. Built-in features use the same registries, with no side doors. The Live Checks sources and the status count are the first two. The first in-tree extension is `apps/desktop/src/ui/extensions/check-count/`.
+
+**Names.** The UI says "Live Checks" (owner decision). The code and the API say "checks". `packages/project` and the CLI still say "problem"; that is the same idea under an older name.
+
+**Versioning.** `KINETIC_API_VERSION` follows semver. While it is 0.x, any minor may break. 1.0 comes once two features have lived behind the API through one milestone unchanged. Any edit to `index.ts` bumps the version.
+
+**Contract tests.** Every public member has a `describe("api.<member>")` in `apps/desktop/test/contract/`. `surface.contract.test.ts` enforces that. A change that breaks one bumps the version or is not allowed.
+
+**Arch rules.** `extensions-use-only-the-public-api` (an extension may import only its own folder, the API file, the kit, the icons and React) and `extension-api-imports-nothing-from-the-app`.
+
+**Output panel.** Command failures go to the Output panel (events) plus the diagnostics logs. They are not toasts, and they are not Live Checks (state).
+- Output holds only the user's code and project errors and events. App issues go to diagnostics plus one quiet "internal error" toast.
+- A `ProjectError` marker survives IPC, so main can say "this is the user's".
+- The log is per run (one app launch), saved as JSON lines in `<diagnostics dir>/output/run-*.jsonl`. Agents read `<diagnostics dir>/output/latest.jsonl`. The last 10 runs are kept, with a 2 MB cap per run. Where the diagnostics folder is: [diagnostics guide](../guide/diagnostics.md).
+- Crash reports include the last 50 entries, with an "Include output log" checkbox. They name the OS in words and have an "Include system info" checkbox, so system info is the user's choice when copying.
+- The status item reads "N new errors".
+
+**Test hooks.** The `window.__kinetic*` test handles exist only with test hooks on. The test driver turns them on, or set `KINETIC_TEST_HOOKS=1`.
+
+**Next doors.**
+- `applyOperations`, arriving with the M3 operations. Then the M3 Inspector is built through the API.
+- `api.log(...)`, so extensions can write to Output.
+- An MCP `get_output` tool that reads the run log (after M3).
+
+**No plugin format yet.** No manifest, install flow, sandbox or version ranges until both hold: (a) the API is 1.0; (b) there are two real outside candidates (for example puppet #2 plus a component pack).
+
+**Where extensions live.** For now in this repo, under `apps/desktop/src/ui/extensions/`, where the arch rule gives the same isolation a separate repo would. A separate plugin-library repo comes later, once all three hold: the API is 1.0, a plugin format and manifest exist, and there are plugins with their own release cadence or for other users.
+
+**Roadmap (agreed order).**
+1. This PR (extension API and fixes).
+2. Packaging. Every release ships Windows and Linux. The Linux builds are checked on Arch-based Linux and Ubuntu 22.04 and 24.04. Windows and Ubuntu are first-class targets. Linux targets are named by distro family, not by device.
+3. The drag-and-dock redesign (owner-approved prototype round 4, in `spikes/dock-option-a/`, with per-panel minimum sizes and the safe-zones port).
+4. M3.
+5. The MCP server, right after M3.
+6. M4.
+
+Items 2 and 3 are their own PRs, both before M3.
+
+## Update 2026-12-01 (final review fixes, same PR)
+- **Badges.** The status bar's check count and Output's "N new errors" are now badges (an icon and a count, in fixed slots). The words moved to the tooltip, the button's label and a polite live region. The "reads 'N new errors'" line above describes the first version.
+- **Versioning wording.** Renames inside this PR kept `0.1.0`, because nothing outside the repo used the API yet. The rule now reads: once released, every change to `index.ts` bumps the version. The owner may still choose to bump to `0.2.0` for this PR.
+- **Test hooks.** `KINETIC_TEST_HOOKS=1` now works only in an unpackaged build.
+- **Panels keep their scroll.** The panel host keeps every scroller's position across tab switches, so no panel or extension has to (`layout/keep-scroll.ts`). Dockview's `renderer: "always"` was tried and rejected: it moves panel content out of the group element, which breaks the slide animation and the drag hit-testing.
+- **More next doors (before 1.0).** A public way for an extension's command to mark an error as the user's (today only Kinetic's own `ProjectError` reaches Output; diagnostics now record the command's owner). `ExtensionModule.activate` returning `void | Promise<void>` (the host already accepts a promise). Parked from the task reviews: owner-prefix nesting, character vs byte clipboard limits, and validation of optional check fields.
+
+## Open questions (for the owner)
+- **Panel trust:** are extension panels trusted, in the page, or sandboxed in a frame?
+- **Who extensions are for:** you and your agents, or strangers?
+- **Pinning:** is an extension pinned per project, or installed per user?
+
+## Consequences
+- A feature written against the API cannot break when the store or layout changes, and the contract suite shows when the API itself changed.
+- The API grows only when a real feature needs a door, so some doors (`applyOperations`, `api.log`) stay shut for now.
+- Resilience is not done yet: idea #16 (wrap every extension callback, a circuit breaker, a safe mode) is not built yet. Hardware and storage robustness is idea #17. M3 autosave must be atomic (write a temp file, then rename). A minimal hardware probe arrives with the M4 export dialog.
+- Until the plugin conditions hold, "extension" means in-tree code behind the API, not something a user installs.

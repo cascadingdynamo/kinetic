@@ -77,7 +77,7 @@ describe("hot reload", () => {
     expect(after).not.toBe(before);
   });
 
-  it("invalid JSON on disk → Problems shows json-syntax, preview frame still drawn, title shows problems", async () => {
+  it("invalid JSON on disk → Live Checks shows json-syntax, preview frame still drawn, title shows errors", async () => {
     const dir = await openCopy();
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
@@ -88,9 +88,7 @@ describe("hot reload", () => {
         expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain("json-syntax"),
       { timeout: 10000 },
     );
-    await vi.waitFor(async () =>
-      expect(await app?.title()).toBe("hello-short · Kinetic — problems"),
-    );
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic — errors"));
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
     expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
     expect(await app?.ui(HASH)).toBe(before);

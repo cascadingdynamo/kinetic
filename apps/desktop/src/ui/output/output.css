@@ -1,0 +1,152 @@
+/* The Output panel: a toolbar, then lines (time, level, source, text). */
+.k-output {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.k-output-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-1);
+  padding: var(--k-space-1) var(--k-space-2);
+  border-bottom: 1px solid var(--k-line);
+}
+/* A fixed slot, so "Copied" appearing moves nothing. */
+.k-output-note {
+  min-width: 12ch;
+  margin-left: var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-output-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overflow-anchor: auto;
+}
+.k-output-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-output-line {
+  border-bottom: 1px solid var(--k-line);
+  font-size: var(--k-text-sm);
+}
+.k-output-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--k-space-2);
+  width: 100%;
+  padding: var(--k-space-1) var(--k-space-3) var(--k-space-1) var(--k-space-2);
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  user-select: text;
+}
+.k-output-chevron {
+  display: inline-flex;
+  flex: none;
+  align-self: center;
+  width: var(--k-space-5);
+  height: var(--k-icon-sm);
+  align-items: center;
+  justify-content: center;
+  color: var(--k-dim);
+}
+/* The disclosure: a real button, at least 24px square, apart from the selectable text. */
+.k-output-chevron--button {
+  align-items: center;
+  justify-content: center;
+  align-self: flex-start;
+  width: var(--k-space-5);
+  height: var(--k-space-5);
+  margin: calc(var(--k-space-1) * -1) 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  cursor: pointer;
+}
+.k-output-chevron--button:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-output-chevron .k-icon {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-output-time {
+  flex: none;
+  color: var(--k-dim);
+  font-family: var(--k-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.k-output-level {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: center;
+  gap: var(--k-space-1);
+}
+.k-output-level .k-icon {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+/* The word is for screen readers: the icon shape and colour carry it for the eye. */
+.k-output-level-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.k-output-level--info {
+  color: var(--k-dim);
+}
+.k-output-level--warn {
+  color: var(--k-warn);
+}
+.k-output-level--error {
+  color: var(--k-bad);
+}
+.k-output-source {
+  flex: none;
+  max-width: 24ch;
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-output-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.k-output-detail {
+  margin: 0;
+  padding: var(--k-space-2) var(--k-space-3) var(--k-space-2) var(--k-space-5);
+  background: var(--k-panel-2);
+  color: var(--k-dim);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-xs);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The status bar's slot: always as wide as its longest text, so nothing beside it moves. */
+/* The status bar's Output badge: one badge slot plus the button's padding, filled or not. */
+.k-output-status {
+  display: inline-flex;
+  align-items: stretch;
+  flex: none;
+  justify-content: flex-end;
+  width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch + var(--k-space-2) * 2);
+  height: 100%;
+  font-size: var(--k-text-xs);
+}

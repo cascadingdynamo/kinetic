@@ -608,6 +608,51 @@ button.k-status-item:hover {
   color: var(--k-bad);
 }
 
+/* ---------- Badge (look/kit/Badge.tsx) ---------- */
+
+/* A count as an icon and a number in a status tone: no fill, no pill. */
+.k-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.k-badge .k-icon {
+  flex: none;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-badge--bad {
+  color: var(--k-bad);
+}
+.k-badge--warn {
+  color: var(--k-warn);
+}
+.k-badge--ok {
+  color: var(--k-ok);
+}
+.k-badge--dim {
+  color: var(--k-dim);
+}
+/* As wide as the widest badge ("99+"), empty or not. */
+.k-badge-slot {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
+  font-size: var(--k-text-xs);
+}
+.k-visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ---------- Shell frame ---------- */
 
 .k-app {
@@ -882,9 +927,43 @@ button.k-status-item:hover {
   max-width: 44ch;
 }
 .k-start-actions {
+  position: relative;
   display: flex;
   gap: var(--k-space-2);
   margin-top: var(--k-space-3);
+}
+/* A failed open, said where the user acted. Under the actions it floats in the gap above Recent
+   (one line, the whole message in the tooltip); in a recent row it takes the path's place. */
+.k-start-error {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  margin: 0;
+  color: var(--k-bad);
+  font-size: var(--k-text-sm);
+}
+.k-start-error .k-icon {
+  flex: none;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-start-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-start-actions > .k-start-error {
+  position: absolute;
+  top: calc(100% + var(--k-space-1));
+  left: 50%;
+  width: max-content;
+  max-width: var(--k-dialog-w);
+  translate: -50% 0;
+}
+.k-start-recent-item .k-start-error {
+  align-self: center;
 }
 .k-start-recent {
   align-self: stretch;
@@ -1042,6 +1121,40 @@ button.k-status-item:hover {
 .k-report-pre:focus-visible {
   outline: var(--k-focus);
   outline-offset: var(--k-focus-offset);
+}
+/* In the dialog footer, pushed to the left edge; the box and its label never change size. */
+.k-report-options {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--k-space-2);
+  margin-right: auto;
+}
+.k-report-option {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
+  gap: var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  cursor: pointer;
+}
+.k-report-option:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.k-report-option input {
+  margin: 0;
+  accent-color: var(--k-accent);
+}
+.k-report-option:has(input:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+  border-radius: var(--k-radius);
+}
+/* One ring, on the label: the global ring on the box itself would nest inside it. */
+.k-report-option input:focus-visible {
+  outline: none;
 }
 .k-report-empty {
   margin: 0;

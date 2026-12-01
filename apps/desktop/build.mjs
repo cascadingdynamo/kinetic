@@ -131,16 +131,8 @@ await Promise.all([
     format: "iife",
     jsx: "automatic",
     entryPoints: [join(root, "src/ui/main.tsx")],
-    outfile: join(dist, "ui.js"),
-  }),
-  // The UI's look: tokens + kit styles in one sheet, served next to ui.js (CSP: style-src 'self').
-  build({
-    bundle: true,
-    logLevel: "warning",
-    target: "chrome140",
-    entryPoints: [join(root, "src/ui/look/index.css")],
     plugins: [dockviewCss],
-    outfile: join(dist, "ui.css"),
+    outfile: join(dist, "ui.js"),
   }),
   ...drivers.map((driver) =>
     build({

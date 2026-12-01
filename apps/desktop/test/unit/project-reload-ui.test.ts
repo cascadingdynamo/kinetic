@@ -56,7 +56,7 @@ describe("reloadToast", () => {
 describe("window title", () => {
   it("titleFor", () => {
     expect(titleFor("p")).toBe("p · Kinetic");
-    expect(titleFor("p", true)).toBe("p · Kinetic — problems");
+    expect(titleFor("p", true)).toBe("p · Kinetic — errors");
     expect(titleFor(null, true)).toBe("Kinetic");
   });
 
@@ -92,7 +92,7 @@ describe("window title", () => {
     push(payload({ reason: "open" }));
     expect(titles.at(-1)).toBe("p · Kinetic");
     push(payload({ load: null, problems: [bad] }));
-    expect(titles.at(-1)).toBe("p · Kinetic — problems");
+    expect(titles.at(-1)).toBe("p · Kinetic — errors");
     push(payload());
     expect(titles.at(-1)).toBe("p · Kinetic");
   });

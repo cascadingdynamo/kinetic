@@ -133,6 +133,11 @@
 .k-panel-host {
   height: 100%;
 }
+/* The host takes the keyboard after a panel's Try again (PanelErrorBoundary). */
+.k-panel-host:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
 .k-panel {
   height: 100%;
   overflow: auto;

@@ -161,6 +161,56 @@ describe("closed unexpectedly", () => {
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
       "Crash report",
     );
+    // Both options sit in the footer, ticked by default.
+    const boxes = "[...document.querySelectorAll('dialog[open] footer input[type=checkbox]')]";
+    expect(await second.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, true]);
+    expect(await second.ui(`${boxes}.map((b) => b.closest('label')?.textContent?.trim())`)).toEqual(
+      ["Include output log", "Include system info (OS, graphics, runtime versions)"],
+    );
+    // Each option is easy to hit (WCAG 2.5.8: at least 24 px tall).
+    expect(
+      await second.ui(
+        `${boxes}.every((b) => b.closest('label').getBoundingClientRect().height >= 24)`,
+      ),
+    ).toBe(true);
+    const box = `${boxes}[0]`;
+    const sysBox = `${boxes}[1]`;
+    const shape = `JSON.stringify([...document.querySelectorAll('dialog[open] footer button, dialog[open] footer label')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })) + JSON.stringify((() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })())`;
+    // The dialog has finished opening when nothing animates.
+    await vi.waitFor(async () =>
+      expect(await second.ui("document.getAnimations().length")).toBe(0),
+    );
+    const footerBefore = await second.ui(shape);
+    await second.ui(`${box}.click()`);
+    expect(await second.ui(`${box}.checked`)).toBe(false);
+    await second.ui(`${box}.click()`);
+    expect(await second.ui(`${box}.checked`)).toBe(true);
+    // Unticking system info changes the copied text, and moves nothing.
+    let mark = 0;
+    const copied = async () => {
+      // A marker on the clipboard first, so the copy is known to have landed when it is gone.
+      await second.ui(`window.kinetic.clipboard.writeText("copy-pending-${++mark}").then(() => 0)`);
+      expect(await clickButton(second, "Copy as text")).toBe(true);
+      let text = "";
+      await vi.waitFor(async () => {
+        text = await second.clipboardText();
+        expect(text.startsWith("copy-pending-")).toBe(false);
+      });
+      return text;
+    };
+    const full = await copied();
+    expect(full).toMatch(/^ {2}OS: .+ \(.+\)$/m);
+    expect(full).toMatch(/^ {2}Graphics: .+$/m);
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(false);
+    expect(await second.ui(shape)).toBe(footerBefore);
+    const without = await copied();
+    expect(without).toContain("This computer: not included");
+    expect(without).not.toMatch(/^ {2}OS: /m);
+    expect(without).not.toContain("Graphics");
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(true);
+    expect(await second.ui(shape)).toBe(footerBefore);
     if (SHOTS) {
       await new Promise((r) => setTimeout(r, 400));
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());

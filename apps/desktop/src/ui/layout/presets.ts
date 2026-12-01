@@ -1,8 +1,8 @@
 /* The built-in layouts, as Dockview's serialized format so they go through the same
    validate → fromJSON path as a saved layout. Pure: sizes come from the dock's size.
-   Edit:    Problems | Preview | Inspector on top, Timeline full width below (the default).
+   Edit:    Live Checks | Preview | Inspector on top, Timeline full width below (the default).
    Focus:   Preview alone.
-   Compact: Problems and Inspector stacked as tabs left of Preview, Timeline below (1280×800). */
+   Compact: Live Checks and Inspector stacked as tabs left of Preview, Timeline below (1280×800). */
 import { removePanel, type SerializedLayout } from "./tree.js";
 
 export const BUILT_IN_PRESETS = ["Edit", "Focus", "Compact"] as const;
@@ -44,7 +44,7 @@ function build(name: BuiltInPreset, w: number, h: number): Omit<SerializedLayout
       ? {
           type: "branch",
           data: [
-            leaf("2", ["problems"], w * EDIT.left),
+            leaf("2", ["checks"], w * EDIT.left),
             leaf("1", ["preview"], w * (1 - EDIT.left - EDIT.right)),
             leaf("3", ["inspector"], w * EDIT.right),
           ],
@@ -53,7 +53,7 @@ function build(name: BuiltInPreset, w: number, h: number): Omit<SerializedLayout
       : {
           type: "branch",
           data: [
-            leaf("2", ["problems", "inspector"], w * COMPACT.left),
+            leaf("2", ["checks", "inspector"], w * COMPACT.left),
             leaf("1", ["preview"], w * (1 - COMPACT.left)),
           ],
           size: h * (1 - COMPACT.bottom),

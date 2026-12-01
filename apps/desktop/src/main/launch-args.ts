@@ -26,3 +26,12 @@ export function parseLaunch(
   const dir = resolve(cwd, first);
   return isDir(dir) ? { mode: "window", folder: dir } : { mode: "cli" };
 }
+
+/**
+ * Whether the window exposes its test handles (window.__kinetic*). Only the integration driver
+ * or KINETIC_TEST_HOOKS=1 turns them on, and never in a packaged (shipped) build, so a stray
+ * environment variable cannot hand a page script the panel registry and an API object.
+ */
+export function testHooksEnabled(env: NodeJS.ProcessEnv, isPackaged: boolean): boolean {
+  return !isPackaged && env.KINETIC_TEST_HOOKS === "1";
+}

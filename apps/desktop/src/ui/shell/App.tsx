@@ -4,15 +4,22 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
+import { installCommandErrorReporter } from "../command-errors.js";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { setOverlay, useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
-import { KineticMark } from "../look/icons.js";
+import { createKineticApi } from "../extension-api/host.js";
+import { CloseIcon, KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
+import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
+import { watchChecksForOutput } from "../output/events.js";
+import { registerOutputStatus } from "../output/status.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { startPlayback } from "../panels/preview/playback.js";
@@ -24,7 +31,7 @@ import { FileDropOverlay } from "./FileDropOverlay.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
-import { ProblemsStatus, StatusBar } from "./StatusBar.js";
+import { StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
 
 export interface AppProps {
@@ -45,8 +52,12 @@ export function App({ menuBar, children }: AppProps) {
     const offProject = registerProjectCommands();
     const offPlaybackCommands = registerPlaybackCommands();
     const offPlayback = startPlayback();
+    const offErrors = installCommandErrorReporter();
+    const offOutputEvents = watchChecksForOutput();
+    const offOutputStatus = registerOutputStatus(createKineticApi("output"));
     const offKeys = installKeyHandler(window);
     const offConnect = connectProject();
+    const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
     // A settings file that could not be read was reset at start: say so once.
     void window.kinetic.settings
       .notice()
@@ -55,8 +66,12 @@ export function App({ menuBar, children }: AppProps) {
     const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
     return () => {
       offNotice();
+      offChecks();
       offConnect();
       offKeys();
+      offErrors();
+      offOutputEvents();
+      offOutputStatus();
       offPlayback();
       offPlaybackCommands();
       offProject();
@@ -89,6 +104,7 @@ export function App({ menuBar, children }: AppProps) {
         )}
       </main>
       <StatusBar
+        items={!kit}
         left={
           kit ? (
             <KitStatus />
@@ -100,12 +116,7 @@ export function App({ menuBar, children }: AppProps) {
             </>
           )
         }
-        right={
-          <>
-            {!kit && <ProblemsStatus />}
-            <StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>
-          </>
-        }
+        right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
@@ -125,9 +136,13 @@ function KitStatus() {
       <StatusItem>00:04.03</StatusItem>
       <StatusItem>2×</StatusItem>
       <StatusItem tone="warn">Dropping frames</StatusItem>
-      <StatusItem tone="bad" onClick={() => {}} tooltip="Show problems">
-        2 problems
-      </StatusItem>
+      <Tooltip title="2 errors">
+        <button type="button" className="k-status-item" aria-label="2 errors">
+          <BadgeSlot>
+            <Badge name="error" tone="bad" icon={<CloseIcon />} count={2} />
+          </BadgeSlot>
+        </button>
+      </Tooltip>
     </>
   );
 }

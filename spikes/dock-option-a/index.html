@@ -1,0 +1,1708 @@
+<title>Dock and safe zones</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #0e0f12; --panel: #16181d; --panel-2: #1d2026; --line: #2a2e36;
+  --text: #e8e9ec; --dim: #9a9fab; --faint: #838996; --accent: #ff6a4d; --warn: #f2b84b;
+  --accent-fill: color-mix(in oklab, var(--accent) 18%, transparent);
+  --raised: color-mix(in oklab, var(--panel-2) 95%, var(--text));
+  --menu: 26px; --status: 20px; --strip: 28px; --chip-fs: 12px;
+  --font: system-ui, "Segoe UI", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { background: var(--bg); color: var(--text); margin: 0; }
+/* no content shifts: the scrollbar's space is always reserved, and both tab panels share one grid
+   cell (the hidden one keeps its size but is invisible), so switching tabs never changes the page height */
+html { scrollbar-gutter: stable; }
+.panels { display: grid; }
+.panels > [role="tabpanel"] { grid-area: 1 / 1; min-width: 0; }
+.panels > [role="tabpanel"][hidden] { display: block; visibility: hidden; }
+body { font: 15px/1.5 var(--font); -webkit-text-size-adjust: 100%; }
+.page {
+  max-width: 1180px; margin: 0 auto;
+  padding: 20px max(min(5vw, 40px), 16px, env(safe-area-inset-right, 0px)) 48px max(min(5vw, 40px), 16px, env(safe-area-inset-left, 0px));
+}
+h1 { font-size: 20px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 14px; }
+h2 { font-size: 14px; font-weight: 600; color: var(--dim); margin: 0 0 8px; }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* top tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+.tabs a {
+  color: var(--dim); text-decoration: none; padding: 10px 14px; font-weight: 550;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; min-height: 44px; display: flex; align-items: center;
+}
+.tabs a[aria-selected="true"] { color: var(--text); border-color: var(--accent); }
+
+/* buttons and segmented controls */
+.seg { display: inline-flex; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 3px; gap: 2px; }
+.seg button, .btn {
+  appearance: none; border: 0; background: transparent; color: var(--dim); padding: 0 14px; min-height: 36px;
+  border-radius: 6px; cursor: pointer; font-size: 14px; white-space: nowrap;
+}
+.seg button[aria-pressed="true"] { background: var(--panel-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line); }
+.btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); min-height: 42px; }
+.seg button:hover, .btn:hover { color: var(--text); }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+
+/* ---------- Tab 1 layout ---------- */
+.dock-page { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "ctl" "mock" "try"; }
+@media (min-width: 900px) {
+  .dock-page { grid-template-columns: minmax(0, 1fr) 260px; grid-template-areas: "mock ctl" "mock try"; grid-template-rows: auto 1fr; align-items: start; }
+  .dock-page .try { align-self: start; }
+}
+.ctl { grid-area: ctl; } .mockwrap { grid-area: mock; min-width: 0; } .try { grid-area: try; }
+.try ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.try button {
+  width: 100%; text-align: left; appearance: none; background: var(--panel); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; min-height: 44px; cursor: pointer; color: var(--text); font-size: 14px; line-height: 1.35;
+}
+.try button:hover { border-color: color-mix(in oklab, var(--line) 70%, var(--text)); }
+.try button span { display: block; color: var(--dim); font-size: 12.5px; margin-top: 2px; }
+.readout { min-height: 1.5em; margin: 10px 2px 0; color: var(--dim); font-size: 13.5px; }
+@media (max-width: 600px) { .readout { min-height: 3em; } } /* the longest sentence can wrap to two lines here */
+
+/* ---------- mock Kinetic window ---------- */
+.win {
+  position: relative; width: 100%; aspect-ratio: 3 / 4; max-height: min(72svh, 620px); min-height: 380px;
+  display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--line); border-radius: 10px;
+  overflow: hidden; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+}
+@media (min-width: 720px) { .win { aspect-ratio: 16 / 10; max-height: 80svh; } }
+@media (max-width: 560px) { :root { --menu: 24px; --strip: 26px; --chip-fs: 11px; } }
+.menu, .status { flex: none; display: flex; align-items: center; white-space: nowrap; overflow: hidden; background: var(--bg); }
+.menu { height: var(--menu); gap: 14px; padding: 0 10px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.menu b { display: flex; align-items: center; gap: 6px; font-weight: 650; }
+.menu b i { width: 12px; height: 10px; border: 1.5px solid var(--accent); border-radius: 3px; }
+.menu span { color: var(--text); opacity: .85; }
+.status { height: var(--status); gap: 16px; padding: 0 10px; font-size: 11px; color: var(--dim); border-top: 1px solid var(--line); }
+.status .ok { margin-left: auto; color: #3ecf8e; }
+.dock { position: relative; flex: 1; min-height: 0; background: var(--line); overflow: hidden; }
+.leaf { position: absolute; display: flex; flex-direction: column; background: var(--panel); overflow: hidden; }
+.dock.anim .leaf { transition: left .18s cubic-bezier(.2,.7,.2,1), top .18s cubic-bezier(.2,.7,.2,1), width .18s cubic-bezier(.2,.7,.2,1), height .18s cubic-bezier(.2,.7,.2,1); }
+.leaf.fresh { animation: fadein .18s ease-out; }
+@keyframes fadein { from { opacity: 0; } }
+.strip { height: var(--strip); flex: none; display: flex; background: var(--bg); overflow: hidden; }
+.chip {
+  appearance: none; border: 0; border-top: 2px solid transparent; background: transparent; color: var(--dim);
+  font-size: var(--chip-fs); padding: 0 12px; height: 100%; white-space: nowrap; flex: none; cursor: grab; touch-action: none;
+}
+@media (max-width: 560px) { .chip { padding: 0 8px; } }
+.chip[aria-selected="true"] { background: var(--panel); color: var(--text); }
+.leaf.focus .chip[aria-selected="true"] { border-top-color: var(--accent); }
+.chip.src { opacity: .4; }
+.chip.nudge { animation: nudge 1.1s ease-in-out 2; }
+@keyframes nudge { 50% { box-shadow: inset 0 0 0 2px var(--accent); } }
+.chip.pre {
+  display: inline-flex; align-items: center;
+  background: var(--accent-fill); color: var(--text); border-top-color: var(--accent); cursor: default;
+  overflow: hidden; pointer-events: none; animation: grow .14s ease-out;
+}
+@keyframes grow { from { max-width: 0; padding-left: 0; padding-right: 0; opacity: .3; } to { max-width: 140px; } }
+.body { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+
+/* fake panel content */
+.c-preview { position: absolute; inset: 0; background: #0c0d10; display: flex; flex-direction: column; }
+.c-preview .stage { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 8%; }
+.c-preview .frame {
+  height: 100%; max-width: 100%; aspect-ratio: 9 / 16; border: 1px solid var(--line); position: relative; overflow: hidden;
+  background: linear-gradient(170deg, #2a1d5c, #120d2a 65%, #08070f);
+}
+.c-preview .frame i { position: absolute; left: 12%; right: 30%; top: 36%; height: 9%; background: #6e6680; border-radius: 2px; }
+.c-preview .frame i + i { top: 49%; right: 48%; height: 6%; }
+.c-preview .ctrl { height: 22%; max-height: 40px; border-top: 1px solid var(--line); position: relative; }
+.c-preview .ctrl::before { content: ""; position: absolute; left: 8px; right: 8px; top: 30%; height: 2px; background: var(--line); }
+.c-preview .ctrl::after { content: ""; position: absolute; left: 6px; top: calc(30% - 4px); width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
+.c-timeline { position: absolute; inset: 0; padding: 6px 0 0 0; display: flex; flex-direction: column; gap: 4px; }
+.c-timeline .ruler { height: 10px; margin: 0 8px; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 24px); }
+.c-timeline .track { position: relative; height: 18%; max-height: 26px; min-height: 8px; margin: 0 8px; background: var(--panel-2); border-radius: 3px; }
+.c-timeline .track b { position: absolute; top: 2px; bottom: 2px; border-radius: 3px; }
+.c-timeline .ph { position: absolute; top: 4px; bottom: 0; left: 31%; width: 2px; background: var(--accent); }
+.c-inspector, .c-problems { position: absolute; inset: 0; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.c-inspector div { display: flex; gap: 8px; align-items: center; }
+.c-inspector b { height: 6px; width: 28%; background: var(--line); border-radius: 3px; flex: none; }
+.c-inspector i { height: 16px; flex: 1; background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; }
+.c-problems div { display: flex; gap: 8px; align-items: center; }
+.c-problems u { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--warn); }
+.c-problems u.ok { background: #3ecf8e; }
+.c-problems i { height: 6px; flex: 1; max-width: 70%; background: var(--line); border-radius: 3px; }
+
+.toast {
+  position: absolute; right: 10px; bottom: 10px; z-index: 4; display: flex; align-items: center; gap: 10px;
+  background: var(--raised); border-radius: 8px; padding: 8px 8px 8px 12px; font-size: 12px; max-width: calc(100% - 20px);
+  box-shadow: 0 12px 32px rgba(0,0,0,.5); transition: opacity .12s, visibility .12s;
+}
+.toast button { appearance: none; border: 0; border-radius: 5px; background: var(--accent); color: #1c0d09; font-weight: 600; font-size: 12px; padding: 5px 9px; cursor: pointer; }
+.toast button.x { background: transparent; color: var(--dim); padding: 5px 6px; }
+.win.dragging .toast, .toast[hidden] { opacity: 0; visibility: hidden; }
+@media (max-width: 600px) { .toast { display: none; } }
+
+/* drag overlay: shape only, no words */
+.ov { position: absolute; inset: 0; pointer-events: none; z-index: 5; }
+.ov div { position: absolute; }
+.ov > .bands, .ov > .afters { inset: 0; }
+.scrim { background: color-mix(in oklab, var(--bg) 36%, transparent); }
+/* seam bands: drawn only while dragging; the drawn band is the whole hit area */
+/* band = the hit lane (a light fill); track = line + ticks + square caps over what a slide can reach */
+.ov > .tracks, .ov > .reach { inset: 0; }
+.band { background: color-mix(in oklab, var(--text) 4.5%, transparent); transition: background-color .1s; }
+.band.on { background: color-mix(in oklab, var(--text) 8%, transparent); }
+.trk-line { background: color-mix(in oklab, var(--text) 34%, transparent); }
+.trk-tick { background: color-mix(in oklab, var(--text) 40%, transparent); }
+.trk-cap { background: color-mix(in oklab, var(--text) 45%, transparent); border-radius: 1px; }
+.reach .trk-line { background: color-mix(in oklab, var(--text) 55%, transparent); }
+.reach .trk-tick { background: color-mix(in oklab, var(--text) 70%, transparent); }
+.reach .trk-cap { background: color-mix(in oklab, var(--text) 80%, transparent); }
+.keep { background: repeating-linear-gradient(90deg, color-mix(in oklab, var(--text) 85%, transparent) 0 5px, transparent 5px 9px); }
+.keep[data-o="v"] { background: repeating-linear-gradient(180deg, color-mix(in oklab, var(--text) 85%, transparent) 0 5px, transparent 5px 9px); }
+.home { border: 1.5px dashed color-mix(in oklab, var(--text) 38%, transparent); border-radius: 4px; transition: border-color .12s, background-color .12s; }
+.home.on { border-color: color-mix(in oklab, var(--text) 85%, transparent); background: color-mix(in oklab, var(--bg) 25%, transparent); }
+.wash { background: color-mix(in oklab, var(--accent) 9%, transparent); }
+.slot { background: color-mix(in oklab, var(--accent) 15%, transparent); border: 1px solid color-mix(in oklab, var(--accent) 50%, transparent); border-radius: var(--rad); }
+.slot[data-edge="top"] { border-top: 2px solid var(--accent); border-top-left-radius: 0; border-top-right-radius: 0; }
+.slot[data-edge="bottom"] { border-bottom: 2px solid var(--accent); border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
+.slot[data-edge="left"] { border-left: 2px solid var(--accent); border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.slot[data-edge="right"] { border-right: 2px solid var(--accent); border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.bar { background: var(--accent); border-radius: 2px; }
+.live { transition: left .12s ease-out, top .12s ease-out, width .12s ease-out, height .12s ease-out; }
+.bar.bump { animation: bump .18s ease-out; }
+@keyframes bump { 45% { translate: var(--bx, 0) var(--by, 0); } }
+.win.dragging .c-timeline .ph, .win.dragging .c-preview .ctrl::after { background: color-mix(in oklab, var(--text) 22%, transparent); }
+.after { position: absolute; border: 0 solid color-mix(in oklab, var(--text) 30%, transparent); }
+
+/* sashes: drag a gap or hairline to resize */
+.sash { position: absolute; z-index: 3; touch-action: none; }
+.sash[data-dir="row"] { cursor: col-resize; }
+.sash[data-dir="col"] { cursor: row-resize; }
+.sash::after { content: ""; position: absolute; opacity: 0; transition: opacity .12s; background: color-mix(in oklab, var(--text) 32%, transparent); }
+.sash[data-dir="row"]::after { top: 0; bottom: 0; left: calc(50% - 1px); width: 2px; }
+.sash[data-dir="col"]::after { left: 0; right: 0; top: calc(50% - 1px); height: 2px; }
+.sash:hover::after, .sash.on::after { opacity: 1; }
+.sash.on::after { background: color-mix(in oklab, var(--text) 55%, transparent); }
+.win.dragging .sash { display: none; }
+
+/* look switch */
+.lookbar { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; font-size: 13px; color: var(--dim); }
+.seg-sm button { min-height: 32px; padding: 0 12px; font-size: 13px; }
+@media (pointer: coarse) { .seg-sm button { min-height: 40px; } }
+
+/* ---------- looks ----------
+   current: flat strips on the background, 1px hairlines, square corners (today's Dockview look)
+   cards:   each tab group is a card with a 4px radius on a darker ground, 6px gutters between
+   quiet:   panels nearly flush (4px gaps), tabs are plain text with an underline on the active one
+   Cards and Quiet use warm neutrals, scoped to the mock window only. */
+.win { --gut: 0px; --rad: 0px; }
+.win[data-look="cards"], .win[data-look="quiet"] {
+  --bg: #100f0e; --panel: #1a1917; --panel-2: #23211e; --line: #2e2b27; --raised: #2a2825;
+  --dim: #a39d94; --faint: #8a847b;
+}
+.win[data-look="cards"] { --gut: 6px; --rad: 4px; }
+.win[data-look="quiet"] { --gut: 4px; --rad: 2px; }
+.win[data-look="cards"] .status span:not(.ok), .win[data-look="quiet"] .status span:not(.ok) { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 10.5px; }
+.win[data-look="cards"] .dock, .win[data-look="quiet"] .dock { background: var(--bg); }
+.win[data-look="cards"] .leaf, .win[data-look="quiet"] .leaf { border-radius: var(--rad); }
+.win[data-look="cards"] .leaf::after, .win[data-look="quiet"] .leaf::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--line) 80%, transparent);
+}
+.win[data-look="cards"] .leaf.focus::after { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--text) 20%, transparent); }
+/* cards: a physical tab. The strip is darker; the active tab has the card's own surface and runs
+   into the body without a line. The focused card shows brighter tab text and a firmer outline. */
+.win[data-look="cards"] .strip { background: color-mix(in oklab, var(--panel) 55%, var(--bg)); align-items: flex-end; gap: 1px; padding: 0 4px; }
+.win[data-look="cards"] .chip { height: calc(var(--strip) - 5px); border: 0; border-radius: 3px 3px 0 0; padding: 0 10px; }
+.win[data-look="cards"] .chip[aria-selected="true"] { background: var(--panel); color: color-mix(in oklab, var(--text) 72%, var(--panel)); }
+.win[data-look="cards"] .leaf.focus .chip[aria-selected="true"] { color: var(--text); }
+.win[data-look="cards"] .chip.pre { background: var(--accent-fill); box-shadow: inset 0 0 0 1px var(--accent); }
+.win[data-look="cards"] .ghost { border-top: 0; border-radius: 3px; box-shadow: 0 10px 28px rgba(0,0,0,.55), 0 0 0 1px var(--line); }
+.win[data-look="cards"] .sash[data-dir="row"]::after { top: calc(50% - 12px); bottom: auto; height: 24px; left: calc(50% - 1px); width: 2px; border-radius: 1px; }
+.win[data-look="cards"] .sash[data-dir="col"]::after { left: calc(50% - 12px); right: auto; width: 24px; top: calc(50% - 1px); height: 2px; border-radius: 1px; }
+/* quiet: one surface per panel, text tabs, a short accent underline marks the active tab of the focused panel */
+.win[data-look="quiet"] .strip { background: var(--panel); box-shadow: inset 0 -1px 0 var(--line); padding: 0 4px; }
+.win[data-look="quiet"] .chip { border-top: 0; padding: 0 9px; color: var(--faint); }
+.win[data-look="quiet"] .chip:hover { color: var(--text); }
+.win[data-look="quiet"] .chip[aria-selected="true"] { background: transparent; color: var(--text); box-shadow: inset 0 -2px 0 color-mix(in oklab, var(--text) 30%, transparent); }
+.win[data-look="quiet"] .leaf.focus .chip[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.win[data-look="quiet"] .chip.pre { background: var(--accent-fill); box-shadow: inset 0 -2px 0 var(--accent); }
+.win[data-look="quiet"] .ghost { border-top: 0; border-radius: 2px; box-shadow: inset 0 -2px 0 var(--accent), 0 10px 28px rgba(0,0,0,.55), 0 0 0 1px var(--line); }
+.win[data-look="quiet"] .sash::after { inset: 0; width: auto; height: auto; left: 0; top: 0; background: var(--line); }
+.win[data-look="quiet"] .sash.on::after { background: color-mix(in oklab, var(--text) 28%, transparent); }
+.win[data-look="current"] .home { border-radius: 0; }
+.ghost {
+  position: absolute; left: 0; top: 0; z-index: 10; pointer-events: none; height: var(--strip);
+  display: flex; align-items: center; padding: 0 12px; font-size: var(--chip-fs); white-space: nowrap;
+  background: var(--panel-2); color: var(--text); border-top: 2px solid var(--accent); border-radius: 0 0 5px 5px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.55), 0 0 0 1px var(--line); transition: opacity .12s;
+}
+.ghost[hidden] { display: none; }
+.ghost.void { opacity: .5; }
+.ghost.fly { transition: transform .2s cubic-bezier(.2,.7,.2,1), opacity .2s; }
+
+/* ---------- Tab 2: safe zones ---------- */
+.safe-page { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); justify-items: center; }
+@media (min-width: 760px) { .safe-page { grid-template-columns: auto minmax(0, 360px); justify-content: center; justify-items: stretch; align-items: start; } }
+.framebox {
+  position: relative; width: min(100%, calc(min(78svh, 900px) * 9 / 16)); min-width: 220px; aspect-ratio: 9 / 16;
+  border-radius: 14px; overflow: hidden; container-type: inline-size; box-shadow: 0 0 0 1px var(--line); touch-action: pan-y;
+}
+.framebox svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.veil { fill: var(--text); opacity: .15; }
+/* a region that shows only on some videos: the same shape, hatched instead of solid */
+.veil-some { fill: url(#some-hatch); opacity: .3; }
+.ghosts { fill: var(--text); opacity: .22; }
+.crop line { stroke: var(--text); stroke-opacity: .55; stroke-dasharray: 7 7; }
+.crop path { stroke: var(--text); stroke-opacity: .55; fill: none; }
+.clear { fill: none; stroke: var(--text); stroke-opacity: .42; stroke-linejoin: round; }
+.clear-in { fill: none; stroke: var(--text); stroke-opacity: .2; stroke-linejoin: round; }
+.caption {
+  position: absolute; left: 17%; top: 58%; width: 58%; padding: 2.2cqw 3cqw; border-radius: 2cqw; touch-action: none; cursor: grab;
+  font-weight: 800; font-size: 6.4cqw; line-height: 1.12; color: #fff; text-shadow: 0 1px 6px rgba(0,0,0,.55);
+  outline: 1.5px dashed rgba(255,255,255,.55); outline-offset: 0; transition: background-color .15s, outline-color .15s;
+}
+.caption.warn { background: color-mix(in oklab, var(--warn) 26%, transparent); outline: 2px solid var(--warn); }
+.caption.caution { outline: 1.5px dashed color-mix(in oklab, var(--warn) 80%, transparent); }
+.side { display: grid; gap: 14px; width: 100%; max-width: 420px; min-width: 0; }
+.side .seg { justify-self: start; }
+@media (min-width: 760px) {
+  .framebox { width: min(calc(min(78svh, 900px) * 9 / 16), 55vw); position: sticky; top: 16px; }
+}
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
+#sz-reset { min-width: 9em; }
+.pick { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; color: var(--dim); min-width: 0; }
+.pick select {
+  width: min(100%, 300px);
+  appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; color: var(--text); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 8px; min-height: 40px; padding: 0 34px 0 12px; max-width: 100%; cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
+  background-position: right 16px top 50%, right 11px top 50%; background-size: 5px 5px; background-repeat: no-repeat;
+}
+.src { margin: 0; font-size: 13.5px; color: var(--dim); }
+.basis { font-weight: 600; margin-right: 6px; color: var(--text); }
+.basis[data-basis="measured"] { color: #6fc28b; }
+.basis[data-basis="estimate"] { color: var(--warn); }
+.basis[data-basis="edited"] { color: var(--accent); }
+.toggle { display: inline-flex; align-items: center; gap: 10px; appearance: none; background: none; border: 0; cursor: pointer; color: var(--text); font-size: 14px; min-height: 44px; padding: 0; }
+.toggle i { width: 34px; height: 20px; border-radius: 10px; background: var(--line); position: relative; transition: background-color .15s; }
+.toggle i::after { content: ""; position: absolute; left: 3px; top: 3px; width: 14px; height: 14px; border-radius: 50%; background: var(--dim); transition: transform .15s, background-color .15s; }
+.toggle[aria-pressed="true"] i { background: var(--accent-fill); }
+.toggle[aria-pressed="true"] i::after { transform: translateX(14px); background: var(--accent); }
+table { border-collapse: collapse; width: 100%; font-size: 14px; table-layout: fixed; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 500; color: var(--dim); width: 34%; }
+td small { color: var(--faint); display: block; font-size: 12.5px; }
+.note { color: var(--dim); font-size: 13px; margin: 0; }
+.adjust { border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.adjust > summary { cursor: pointer; padding: 0 14px; min-height: 44px; display: flex; align-items: center; gap: 8px; font-weight: 550; font-size: 14px; list-style: none; }
+.adjust > summary::-webkit-details-marker { display: none; }
+.adjust > summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid var(--dim); border-bottom: 1.5px solid var(--dim); transform: rotate(-45deg); transition: transform .15s; }
+.adjust[open] > summary::before { transform: rotate(45deg); }
+.adjust > :not(summary) { margin: 0 14px 14px; }
+.adjust fieldset { border: 0; border-top: 1px solid var(--line); padding: 10px 0 4px; margin: 0 14px; min-width: 0; }
+.adjust legend { font-size: 14px; font-weight: 550; padding: 0; display: flex; gap: 8px; align-items: baseline; float: left; width: 100%; margin-bottom: 6px; }
+.adjust legend + * { clear: both; }
+.tag { font-size: 12px; font-weight: 400; color: var(--faint); }
+.axis { display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; align-items: center; gap: 6px; font-size: 13px; color: var(--dim); margin: 4px 0; }
+.to { color: var(--faint); }
+.axis input {
+  width: 64px; min-height: 36px; font: inherit; font-size: 14px; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 8px; font-variant-numeric: tabular-nums;
+}
+.why { font-size: 12.5px; color: var(--faint); margin: 4px 0 6px; }
+#sz-json::selection { background: color-mix(in oklab, var(--accent) 45%, var(--bg)); color: #fff; }
+#sz-json { width: 100%; font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px; resize: vertical; }
+.copy { font-size: 13px; margin: 0 0 8px; color: var(--dim); min-height: 3em; }
+.copy[data-ok="true"] { color: #6fc28b; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; transition-duration: 1ms !important; }
+}
+</style>
+
+<div class="page">
+  <h1>Dock and safe zones</h1>
+  <nav class="tabs" role="tablist" aria-label="Prototype">
+    <a href="#dock" role="tab" id="t-dock" aria-controls="p-dock">Drag &amp; dock</a>
+    <a href="#safe" role="tab" id="t-safe" aria-controls="p-safe">Safe zones</a>
+  </nav>
+
+  <div class="panels">
+  <section id="p-dock" role="tabpanel" aria-labelledby="t-dock">
+    <div class="dock-page">
+      <div class="ctl">
+        <h2>Layout</h2>
+        <div class="row">
+          <div class="seg" role="group" aria-label="Layout preset">
+            <button type="button" data-preset="edit" aria-pressed="true">Edit</button>
+            <button type="button" data-preset="compact" aria-pressed="false">Compact</button>
+          </div>
+          <button type="button" class="btn" id="reset">Reset</button>
+        </div>
+      </div>
+      <div class="mockwrap">
+        <div class="lookbar">
+          <span id="look-lbl">Look</span>
+          <div class="seg seg-sm" role="group" aria-labelledby="look-lbl">
+            <button type="button" data-lk="current" aria-pressed="false">Current</button>
+            <button type="button" data-lk="cards" aria-pressed="false">Cards</button>
+            <button type="button" data-lk="quiet" aria-pressed="true">Quiet</button>
+          </div>
+        </div>
+        <div class="win" id="win" data-look="quiet">
+          <div class="menu" aria-hidden="true"><b><i></i>Kinetic</b><span>File</span><span>View</span><span>Playback</span><span>Layout</span><span>Window</span><span>Help</span></div>
+          <div class="dock" id="kdock">
+            <div class="ov" id="ov"></div>
+            <div class="toast" id="toast">
+              <span>Compact layout fits this window</span>
+              <button type="button" id="toast-use">Use Compact</button>
+              <button type="button" class="x" id="toast-x" aria-label="Dismiss">✕</button>
+            </div>
+          </div>
+          <div class="status" aria-hidden="true"><span>hello-short</span><span>1080 × 1920</span><span class="ok">No problems</span></div>
+        </div>
+        <p class="readout" id="readout" aria-live="polite"></p>
+      </div>
+      <div class="try">
+        <h2>Try these</h2>
+        <ul>
+          <li><button type="button" data-try="a">Inspector onto Preview<span>as a tab</span></button></li>
+          <li><button type="button" data-try="b">Timeline under Preview<span>on the bottom edge, then slide right to widen it</span></button></li>
+          <li><button type="button" data-try="c">Problems to the right edge<span>as a full-height column</span></button></li>
+          <li><button type="button" data-try="d">Compact: Timeline into the Problems tabs<span>drop it on their tab strip</span></button></li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="p-safe" role="tabpanel" aria-labelledby="t-safe" hidden>
+    <div class="safe-page">
+      <div class="framebox" id="framebox">
+        <svg viewBox="0 0 1080 1920" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+          <defs>
+            <pattern id="some-hatch" width="28" height="28" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="28" fill="#e8e9ec"/></pattern>
+            <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#241a46"/><stop offset=".45" stop-color="#7a3a6e"/>
+              <stop offset=".7" stop-color="#d0646a"/><stop offset="1" stop-color="#f0a35e"/>
+            </linearGradient>
+            <linearGradient id="ground" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stop-color="#2a1838"/><stop offset="1" stop-color="#120a1a"/>
+            </linearGradient>
+          </defs>
+          <rect width="1080" height="1920" fill="url(#sky)"/>
+          <circle cx="760" cy="1120" r="170" fill="#ffd08a" opacity=".85"/>
+          <path d="M0 1250 L180 1080 L330 1200 L520 990 L700 1180 L860 1060 L1080 1230 V1920 H0Z" fill="#4b2752"/>
+          <path d="M0 1420 L240 1300 L480 1400 L760 1280 L1080 1410 V1920 H0Z" fill="url(#ground)"/>
+          <g fill="#140c1c">
+            <circle cx="420" cy="760" r="120"/>
+            <path d="M200 1420 C210 1080 290 940 420 930 C560 940 640 1080 650 1420 Z"/>
+          </g>
+          <g id="zones"></g>
+        </svg>
+        <div class="caption" id="caption" role="img" aria-label="Sample caption, drag to move">Three things I wish I knew sooner</div>
+      </div>
+      <div class="side">
+        <div class="seg" role="group" aria-label="Platform" id="plat">
+          <button type="button" data-plat="tiktok" aria-pressed="false">TikTok</button>
+          <button type="button" data-plat="shorts" aria-pressed="false">Shorts</button>
+          <button type="button" data-plat="reels" aria-pressed="true">Reels</button>
+        </div>
+        <p class="src" id="sz-src" role="status"></p>
+        <div class="controls">
+          <label class="pick"><span>Phone</span><select id="sz-dev"></select></label>
+          <button type="button" class="toggle" id="crop" aria-pressed="true"><i></i>Crop marks</button>
+          <button type="button" class="toggle" id="optional" aria-pressed="true"><i></i>Show optional areas</button>
+        </div>
+        <div id="numswrap">
+        <table aria-label="Covered areas, in video pixels of 1080 by 1920">
+          <tbody id="nums"></tbody>
+        </table>
+        </div>
+        <details class="adjust" id="sz-adjust">
+          <summary>Adjust values</summary>
+          <p class="note">Points on the phone screen, counted from the edge of the status bar or home bar. 0 reaches the screen edge. Changes draw right away and stay in this browser.</p>
+          <div id="sz-fields"></div>
+          <div class="row">
+            <button type="button" class="btn" id="sz-export">Export values</button>
+            <button type="button" class="btn" id="sz-reset">Reset Reels</button>
+          </div>
+          <div id="sz-exportbox" hidden>
+            <p class="copy" id="sz-copy" role="status"></p>
+            <textarea id="sz-json" readonly rows="10" spellcheck="false" aria-label="Safe-zone values as JSON"></textarea>
+          </div>
+        </details>
+      </div>
+    </div>
+  </section>
+  </div>
+</div>
+
+<script>
+{
+// <safe-data>  Safe-zone reference data. Plain JSON-able values; port this block as-is.
+//
+// Units: points (iOS) / dp (Android), i.e. layout units of the phone SCREEN, not video pixels.
+// src: 'measured' (from a real screenshot), 'published' (platform or vendor guidance, see url)
+//      or 'estimate' (reasoned guess; see note).
+//
+// A region is a rectangle anchored to screen edges. Each axis is either null (spans the whole
+// screen on that axis) or { edge, near, far }: the region runs from `near` to `far` points away
+// from that edge's SAFE line (screen edge + system inset: status bar on top, home bar at the
+// bottom). near = 0 means "reaches the screen edge", so it also covers the system bar there.
+//   status bar only:   v: { edge: 'top', near: 0, far: 0 }
+//   button column:     h: { edge: 'right', near: 0, far: 53 }, v: { edge: 'bottom', near: 90, far: 473 }
+// ghost: which faint UI sketch to draw inside it ('header' | 'buttons' | 'caption' | 'nav' | null).
+//
+// A platform = a name, how the video is fitted to the screen, which screens it targets, and a list
+// of regions. A user-made zone set (e.g. for 16:9 video on a TV) has exactly this shape.
+//   fit: 'height'  fill the screen height (taller phones crop the sides, wider screens get side bars)
+//        'width'   fill the screen width
+//        'cover'   fill the whole screen, crop whatever overflows
+//        'contain' show the whole video, bars where it doesn't reach
+//   videoArea: the part of the screen the video is fitted into (optional; default the full screen).
+//     { top, right, bottom, left } in points from each side's SAFE line, 0 = the screen edge itself
+//     (same convention as a region's `near`). Shorts: { top: 0, right: 0, bottom: 51, left: 0 } means the
+//     video runs from the top of the screen down to the top of the 51 pt nav bar above the home bar.
+//     Regions entirely outside the video area (like that nav bar) don't cover the video at all.
+const VIDEO = { w: 1080, h: 1920 };
+
+const DEVICES = [
+  { id: 'iphone-se', name: 'iPhone SE', w: 375, h: 667, insets: { top: 20, right: 0, bottom: 0, left: 0 },
+    src: 'published', note: '16:9 screen, home button, no home bar. Size from Apple HIG layout table; insets are the standard iOS values.',
+    url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
+  { id: 'iphone-15', name: 'iPhone 15', w: 393, h: 852, insets: { top: 59, right: 0, bottom: 34, left: 0 },
+    src: 'published', note: '19.5:9. Size from Apple HIG layout table; insets are the standard iOS values.',
+    url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
+  { id: 'iphone-17-pro-max', name: 'iPhone 17 Pro Max', w: 440, h: 956, insets: { top: 62, right: 0, bottom: 34, left: 0 },
+    src: 'published', note: '19.5:9. 1320×2868 px at 3x (same size as the 16 Pro Max). The owner’s Reels and Shorts screenshots are from this phone.',
+    url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
+  { id: 'pixel-8', name: 'Pixel 8', w: 412, h: 915, insets: { top: 36, right: 0, bottom: 24, left: 0 },
+    src: 'estimate', note: '20:9. 1080×2400 px at 2.625x. Status bar and gesture-bar heights are estimates.' },
+  { id: 'galaxy-a', name: 'Galaxy A (small)', w: 360, h: 800, insets: { top: 28, right: 0, bottom: 24, left: 0 },
+    src: 'estimate', note: '20:9, the common 360 dp-wide budget Android. Insets are estimates.' },
+];
+
+const ALL_PHONES = DEVICES.map((d) => d.id);
+
+const PLATFORMS = {
+  tiktok: {
+    name: 'TikTok', fit: 'height', screens: ALL_PHONES, basis: 'estimate',
+    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // estimate: assumed to run under the tab bar, as on Reels
+    summary: 'Estimate. Built from TikTok’s ads safe zone and creator templates, trimmed for normal posts. A TikTok screenshot would pin it down.',
+    sources: [
+      { src: 'published', url: 'https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads?lang=en', note: 'In-Feed ads safe-zone files (ads, not organic). Values read off the template by Socialync: top 240, bottom 660, left/right 120, button column 180 wide from y 840, on 1080×1920.' },
+      { src: 'published', url: 'https://www.socialync.io/tools/safe-zones/tiktok', note: 'Creator tool restating the TikTok ads template in pixels.' },
+      { src: 'published', url: 'https://www.ignitesocialmedia.com/content-creation/what-are-the-safe-zones-for-tiktoks-and-instagram-reels/', note: 'Agency guide, organic-leaning: top 108, bottom 320, left 60, right 120 px.' },
+    ],
+    regions: [
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 44 },
+        src: 'estimate', note: 'Following / For You row under the status bar. Gives ~12% on an iPhone 15, matching the ads template’s 12.5%.' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 62 }, v: { edge: 'bottom', near: 56, far: 380 },
+        src: 'estimate', note: 'Width from the ads template’s 180 px column (17% of a 16:9 screen). Top lands at ~44% down on a 16:9 phone, as in the template.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 49, far: 150 },
+        src: 'estimate', note: 'Username, caption, sound. Sits between the organic guide (17%) and the ads template (34%, which adds a CTA button).' },
+      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 49 },
+        src: 'estimate', note: 'Standard 49 pt tab bar.' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 20 }, v: null,
+        src: 'estimate', note: 'Organic guide says 60 px of 1080 (~5.5%).' },
+    ],
+  },
+  shorts: {
+    name: 'Shorts', fit: 'height', screens: ALL_PHONES, basis: 'measured',
+    videoArea: { top: 0, right: 0, bottom: 51, left: 0 }, // measured: the video stops at the opaque nav bar (91.1% down) in both screenshots
+    summary: 'Measured from two of your Shorts screenshots (iPhone 17 Pro Max). Shorts layouts vary between videos, so each area is the larger of the two; the shop sticker only shows on some videos.',
+    sources: [
+      { src: 'measured', note: 'Owner screenshot shorts-iphone17promax.png: a Featured (promoted) Short. 1186×2576 px = iPhone 17 Pro Max 440×956 pt scaled (2.695 px/pt). Status bar only, no header. Right column from x 1050 px, Like icon top y 1406 to audio square bottom y 2301 (54.6–89.3%); channel row with Subscribe and a “Featured” line from y 2146 (83.3%); nav bar from y 2346 (91.1%), where the video stops (it doesn’t run under the nav); caption text from x 44 (3.7%).' },
+      { src: 'measured', note: 'Owner screenshot shorts2-iphone17promax.png: a regular Short, same phone and scale. Header icons (comments, search, more) at y 205–259 px (8.0–10.1%); Shop product sticker at x 940–1164, y 372–645 px (x 79.3–98.1%, y 14.4–25.0%); channel row from y 2060 (80.0%), then caption, a row of series/related chips, the progress bar and the nav; right column and left margin as in the first screenshot.' },
+      { src: 'published', url: 'https://support.google.com/google-ads/answer/9128498?hl=en', note: 'Google Ads: safe zone for vertical video ads (incl. Shorts): top 288, bottom 672, left 48, right 192 px on 1080×1920 (ads, larger than organic).' },
+    ],
+    regions: [
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 35 },
+        src: 'measured', note: 'Status bar plus the header row (comments, search, more) on regular Shorts: icons end 96 pt down (10.1%), 35 pt below the 62 pt safe inset. Featured Shorts show no header.' },
+      { id: 'shop', label: 'Shop sticker', ghost: 'shop', sometimes: true, h: { edge: 'right', near: 8, far: 92 }, v: { edge: 'top', near: 76, far: 178 },
+        src: 'measured', note: 'Product card with a Shop button, only on some videos: x 79.3–98.1%, y 14.4–25.0% of the screen (138–240 pt down).' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 51 }, v: { edge: 'bottom', near: 68, far: 400 },
+        src: 'measured', note: 'Like, comments, save, share, remix, audio. 51 pt of 440 wide (11.5%); y 54.6–89.3% of 956 pt = 434–102 pt above the screen bottom, minus the 34 pt home bar. Same in both screenshots.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 51, far: 158 },
+        src: 'measured', note: 'Channel and Subscribe, caption, series/related chips and progress bar: y 80.0–91.1% (the regular Short; the Featured one starts lower, at 83.3%).' },
+      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 51 },
+        src: 'measured', note: 'Opaque YouTube nav bar from y 91.1% (85 pt incl. the 34 pt home bar).' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 16 }, v: null,
+        src: 'measured', note: 'Caption text starts 3.7% from the left (16 pt) in both screenshots.' },
+    ],
+  },
+  reels: {
+    name: 'Reels', fit: 'height', screens: ALL_PHONES, basis: 'measured',
+    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // measured: the video runs under the floating tab bar (reels2)
+    summary: 'Measured from three of your Reels screenshots (iPhone 17 Pro Max). Hatched areas only show sometimes: the header when you scroll back up, and a taller caption and raised button column when a feedback row shows.',
+    sources: [
+      { src: 'measured', note: 'Owner screenshot of an organic Reel, 1320×2868 px = iPhone 17 Pro Max, 440×956 pt @3x. Screen fractions: top 5%, right column 12% wide over y 47–87%, bottom 20%, left 4%.' },
+      { src: 'measured', note: 'Owner screenshot reels2-iphone17promax.png, 1186×2576 px (2.695 px/pt), measured from the pixels: status bar only; Like icon top y 1211 px (47.0%) to menu icon bottom y 2228 (86.5%), column content from x ~1058 (11%); avatar row from y 2085 (80.9%), See more, progress bar at y 2310–2314 (89.7%), floating rounded tab bar at y 2371–2501 (92.0–97.1%) with gaps at its sides (counted as covered: the bar style varies); text from x 44 (3.7%). All inside the first screenshot’s areas.' },
+      { src: 'measured', note: 'Owner screenshot reels3-header-iphone17promax.png, 1186×2576 px (2.695 px/pt), measured from the pixels: the “Reels | Friends” header with a filter icon at y 206–262 px (8.0–10.2%), which only shows after scrolling back up; a “Not interested / Interested” feedback row at y 2176–2260 (84.5–87.7%) that lifts the avatar row to y 1933 (75.0%) and the button column to Like top y 1083 (42.0%) through menu bottom y 2098 (81.4%); progress bar y 2310–2314; floating tab bar y 2359–2513 (91.6–97.6%); text from x 46.' },
+    ],
+    regions: [
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 0 },
+        src: 'measured', note: 'Status bar only, no Reels header. Measured ~48 pt (5%); the model uses the 62 pt safe inset, slightly more.' },
+      { id: 'header', label: 'Reels header', ghost: 'header', sometimes: true, h: null, v: { edge: 'top', near: 14, far: 36 },
+        src: 'measured', note: '“Reels | Friends” and the filter icon, y 8.0–10.2% (76–98 pt down). Only after scrolling back up (reels3).' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 53 }, v: { edge: 'bottom', near: 90, far: 473 },
+        src: 'measured', note: '12% of 440 pt wide; y 47–87% of 956 pt = 124–507 pt above the screen bottom, minus the 34 pt home bar.' },
+      { id: 'buttons-up', label: 'Button column, raised', ghost: null, sometimes: true, h: { edge: 'right', near: 0, far: 53 }, v: { edge: 'bottom', near: 473, far: 521 },
+        src: 'measured', note: 'When a feedback row shows, the column moves up: Like from 42.0% (reels3) instead of 47%. This is the extra part above the usual column.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 49, far: 157 },
+        src: 'measured', note: 'Avatar, username and Follow, caption or See more, progress bar. Bottom 20% (191 pt) minus home bar (34) minus tab bar; the second screenshot starts lower (80.9%).' },
+      { id: 'caption-up', label: 'Caption band, taller', ghost: null, sometimes: true, h: null, v: { edge: 'bottom', near: 157, far: 205 },
+        src: 'measured', note: 'A “Not interested / Interested” row (84.5–87.7%) pushes the avatar row up to 75.0% (reels3). This is the extra part above the usual band.' },
+      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 49 },
+        src: 'measured', note: 'The newer floating tab bar measures 92.0–97.1% (top 43 pt above the home-bar line); the band keeps 49 pt, the classic full-width tab bar, which is larger.' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 18 }, v: null,
+        src: 'measured', note: '4% of 440 pt.' },
+    ],
+  },
+};
+// </safe-data>
+
+// <safe-core>  Pure mapping from screen points to video pixels (no DOM). The node test extracts this.
+/** Scale from video pixels to screen points for a fit mode. */
+function fitScale(fit, scr, video) {
+  const sw = scr.w / video.w, sh = scr.h / video.h;
+  if (fit === 'width') return sw;
+  if (fit === 'cover') return Math.max(sw, sh);
+  if (fit === 'contain') return Math.min(sw, sh);
+  return sh; // 'height'
+}
+/** One axis of a region, in screen points: [start, end]. */
+function axisSpan(spec, len, insStart, insEnd) {
+  if (!spec) return [0, len];
+  const lo = Math.max(0, Math.min(spec.near, spec.far)), hi = Math.max(0, spec.near, spec.far);
+  const fromStart = spec.edge === 'top' || spec.edge === 'left';
+  const ins = fromStart ? insStart : insEnd;
+  const d0 = lo === 0 ? 0 : ins + lo, d1 = ins + hi;
+  return fromStart ? [d0, d1] : [len - d1, len - d0];
+}
+/** The screen rectangle the video is fitted into, in points (see `videoArea` in the data). */
+function videoAreaRect(platform, device) {
+  const I = device.insets || { top: 0, right: 0, bottom: 0, left: 0 }, a = platform.videoArea || {};
+  const side = (v, ins) => (v ? ins + v : 0);
+  const x0 = side(a.left, I.left), y0 = side(a.top, I.top);
+  return { x: x0, y: y0, w: device.w - x0 - side(a.right, I.right), h: device.h - y0 - side(a.bottom, I.bottom) };
+}
+/**
+ * Map a platform's regions on one screen into VIDEO pixel coordinates.
+ * The video is fitted into the platform's video area (default: the whole screen).
+ * Returns { scale, area (screen pt), crop: {x, y} (video px cut off each side), bars: {x, y} (screen pt of
+ * empty bar each side inside the area), rects: [{ id, x0, y0, x1, y1 }] clipped to the video;
+ * regions fully off the video are dropped }.
+ */
+function mapRegions(platform, device, video) {
+  const A = videoAreaRect(platform, device);
+  const s = fitScale(platform.fit, A, video);
+  const offX = A.x + (A.w - video.w * s) / 2, offY = A.y + (A.h - video.h * s) / 2;
+  const I = device.insets || { top: 0, right: 0, bottom: 0, left: 0 };
+  const clamp = (v, max) => Math.max(0, Math.min(max, v));
+  const rects = [];
+  for (const r of platform.regions) {
+    const [sx0, sx1] = axisSpan(r.h, device.w, I.left, I.right), [sy0, sy1] = axisSpan(r.v, device.h, I.top, I.bottom);
+    const x0 = clamp((sx0 - offX) / s, video.w), x1 = clamp((sx1 - offX) / s, video.w);
+    const y0 = clamp((sy0 - offY) / s, video.h), y1 = clamp((sy1 - offY) / s, video.h);
+    if (x1 > x0 && y1 > y0) rects.push({ id: r.id, x0, y0, x1, y1 });
+  }
+  return { scale: s, area: A, crop: { x: Math.max(0, A.x - offX) / s, y: Math.max(0, A.y - offY) / s }, bars: { x: Math.max(0, offX - A.x), y: Math.max(0, offY - A.y) }, rects };
+}
+/** Worst case over several screens: per region the bounding box of all its rects; largest crop. */
+function worstCase(platform, devices, video) {
+  const by = {}, crop = { x: 0, y: 0 };
+  let scale = 0;
+  for (const d of devices) {
+    const m = mapRegions(platform, d, video);
+    crop.x = Math.max(crop.x, m.crop.x); crop.y = Math.max(crop.y, m.crop.y); scale = Math.max(scale, m.scale);
+    for (const r of m.rects) {
+      const b = by[r.id];
+      by[r.id] = b ? { id: r.id, x0: Math.min(b.x0, r.x0), y0: Math.min(b.y0, r.y0), x1: Math.max(b.x1, r.x1), y1: Math.max(b.y1, r.y1) } : { ...r };
+    }
+  }
+  const order = platform.regions.map((r) => r.id).filter((id) => by[id]);
+  return { scale, crop, rects: order.map((id) => by[id]) };
+}
+// </safe-core>
+
+// <tree-core>  Pure layout-tree logic (no DOM). The node test extracts this block.
+const SIDES = ['top', 'right', 'bottom', 'left'];
+const isH = (s) => s === 'top' || s === 'bottom';
+const leaf = (id, tabs, active) => ({ t: 'leaf', id, tabs: [...tabs], active: active || tabs[0] });
+const split = (dir, kids, sizes) => ({ t: 'split', dir, kids, sizes: sizes || kids.map(() => 1 / kids.length) });
+const clone = (n) => JSON.parse(JSON.stringify(n));
+const leavesOf = (n) => (n.t === 'leaf' ? [n] : n.kids.flatMap(leavesOf));
+const idsKey = (n) => leavesOf(n).map((l) => l.id).sort().join();
+const groupOf = (tree, pid) => leavesOf(tree).find((l) => l.tabs.includes(pid));
+/** Structure only (dirs, order, tabs); sizes and ids ignored. Used for no-op detection. */
+const shape = (n) => (n.t === 'leaf' ? '[' + n.tabs.join(',') + ']' : n.dir + '(' + n.kids.map(shape).join('|') + ')');
+
+/** Splice same-direction children into their parent and replace one-child splits by the child.
+    Every split stores its own direction, so collapsing never flips an orientation. */
+function normalize(n) {
+  if (n.t === 'leaf') return n;
+  const kids = [], sizes = [];
+  n.kids.forEach((k0, i) => {
+    const k = normalize(k0), f = n.sizes[i];
+    if (k.t === 'split' && k.dir === n.dir) k.kids.forEach((kk, j) => { kids.push(kk); sizes.push(f * k.sizes[j]); });
+    else { kids.push(k); sizes.push(f); }
+  });
+  if (kids.length === 1) return kids[0];
+  const sum = sizes.reduce((a, b) => a + b, 0);
+  return split(n.dir, kids, sizes.map((s) => s / sum));
+}
+
+/** Take a panel out. A lone group disappears and its share goes to the sibling(s) that touched it. */
+function removePanel(tree, pid) {
+  const t = clone(tree), g = groupOf(t, pid);
+  if (g.tabs.length > 1) {
+    const i = g.tabs.indexOf(pid);
+    g.tabs.splice(i, 1);
+    if (g.active === pid) g.active = g.tabs[Math.max(0, i - 1)];
+    return { tree: t, lone: null };
+  }
+  if (t === g) return { tree: null, lone: g.id };
+  (function rec(n) {
+    if (n.t !== 'split') return false;
+    const i = n.kids.indexOf(g);
+    if (i < 0) return n.kids.some(rec);
+    const nb = [i - 1, i + 1].filter((j) => j >= 0 && j < n.kids.length);
+    nb.forEach((j) => { n.sizes[j] += n.sizes[i] / nb.length; });
+    n.kids.splice(i, 1); n.sizes.splice(i, 1);
+    return true;
+  })(t);
+  return { tree: normalize(t), lone: g.id };
+}
+
+function addTab(tree, gid, pid, index) {
+  const t = clone(tree), g = leavesOf(t).find((l) => l.id === gid);
+  if (!g) return null;
+  g.tabs.splice(Math.max(0, Math.min(index, g.tabs.length)), 0, pid);
+  g.active = pid;
+  return t;
+}
+
+/** Put `nl` on `side` of the node (or run of consecutive siblings) holding exactly the groups in W.
+    The new slot takes `share` of the wrapped node only; nothing else changes size. */
+function wrapLeaves(tree, W, side, nl, share) {
+  const t = clone(tree), want = [...W].sort().join();
+  const dir = isH(side) ? 'col' : 'row', first = side === 'top' || side === 'left';
+  const make = (node, s) => split(dir, first ? [nl, node] : [node, nl], first ? [s, 1 - s] : [1 - s, s]);
+  if (idsKey(t) === want) return normalize(make(t, share)); // a whole dock edge
+  let done = false;
+  (function rec(n) {
+    if (done || n.t !== 'split') return;
+    const i = n.kids.findIndex((k) => idsKey(k) === want);
+    if (i >= 0) { n.kids[i] = make(n.kids[i], share); done = true; return; }
+    for (let a = 0; a < n.kids.length && !done; a++) {
+      for (let b = a + 1; b < n.kids.length; b++) {
+        if (a === 0 && b === n.kids.length - 1) continue;
+        if (n.kids.slice(a, b + 1).map(idsKey).join().split(',').sort().join() !== want) continue;
+        const sub = n.sizes.slice(a, b + 1), tot = sub.reduce((x, y) => x + y, 0);
+        const run = split(n.dir, n.kids.slice(a, b + 1), sub.map((x) => x / tot));
+        n.kids.splice(a, b - a + 1, make(run, share));
+        n.sizes.splice(a, b - a + 1, tot);
+        done = true; break;
+      }
+    }
+    n.kids.forEach(rec);
+  })(t);
+  return done ? normalize(t) : null;
+}
+
+/** Rects of every node, as a Map node -> {x,y,w,h}. */
+function layout(n, r, out = new Map()) {
+  out.set(n, r);
+  if (n.t === 'split') {
+    let p = n.dir === 'row' ? r.x : r.y;
+    n.kids.forEach((k, i) => {
+      const len = (n.dir === 'row' ? r.w : r.h) * n.sizes[i];
+      layout(k, n.dir === 'row' ? { x: p, y: r.y, w: len, h: r.h } : { x: r.x, y: p, w: r.w, h: len }, out);
+      p += len;
+    });
+  }
+  return out;
+}
+function leafRects(tree, r) {
+  const m = {};
+  for (const [n, rr] of layout(tree, r)) if (n.t === 'leaf') m[n.id] = rr;
+  return m;
+}
+
+const rnd = (v) => Math.round(v * 2) / 2;
+function edgeOf(r, side) {
+  if (side === 'top') return { o: 'h', pos: r.y, a: r.x, b: r.x + r.w };
+  if (side === 'bottom') return { o: 'h', pos: r.y + r.h, a: r.x, b: r.x + r.w };
+  if (side === 'left') return { o: 'v', pos: r.x, a: r.y, b: r.y + r.h };
+  return { o: 'v', pos: r.x + r.w, a: r.y, b: r.y + r.h };
+}
+/** Seam lines of the CURRENT layout. Each line has ticks (panel boundaries along it) and the
+    candidate spans that can open there: a node or a run of siblings, on one side of the line. */
+function seamLines(tree, R) {
+  const rects = layout(tree, R), cands = [];
+  for (const [n, r] of rects) {
+    const W = leavesOf(n).map((l) => l.id);
+    for (const side of SIDES) cands.push({ ...edgeOf(r, side), side, W });
+    if (n.t !== 'split') continue;
+    const runSides = n.dir === 'row' ? ['top', 'bottom'] : ['left', 'right'];
+    for (let a = 0; a < n.kids.length; a++) for (let b = a + 1; b < n.kids.length; b++) {
+      if (a === 0 && b === n.kids.length - 1) continue;
+      const ra = rects.get(n.kids[a]), rb = rects.get(n.kids[b]);
+      const u = { x: ra.x, y: ra.y, w: rb.x + rb.w - ra.x, h: rb.y + rb.h - ra.y };
+      const Wr = n.kids.slice(a, b + 1).flatMap(leavesOf).map((l) => l.id);
+      for (const side of runSides) cands.push({ ...edgeOf(u, side), side, W: Wr });
+    }
+  }
+  const lines = new Map();
+  for (const c of cands) {
+    c.pos = rnd(c.pos); c.a = rnd(c.a); c.b = rnd(c.b);
+    const k = c.o + c.pos;
+    if (!lines.has(k)) lines.set(k, { o: c.o, pos: c.pos, cands: [] });
+    lines.get(k).cands.push(c);
+  }
+  for (const L of lines.values()) {
+    L.ticks = [...new Set(L.cands.flatMap((c) => [c.a, c.b]))].sort((x, y) => x - y);
+    L.cands.forEach((c) => { c.s = L.ticks.indexOf(c.a); c.e = L.ticks.indexOf(c.b) - 1; });
+    L.live = L.ticks.slice(1).map((_, k) => L.cands.some((c) => c.s <= k && k <= c.e));
+  }
+  return [...lines.values()];
+}
+
+/** How much of the wrapped node the new slot takes, so the slot opens right at the seam.
+    If the wrapped groups will reach past the seam (the dragged panel left space on the far side),
+    the slot fills exactly that far part: its near edge stays on the line. Otherwise it opens into
+    the groups from the line, at a fixed share. Needs the layout rect R; without it, fixed shares. */
+function slotShare(base, W, cand, R) {
+  const all = leavesOf(base).length === W.length;
+  const def = all ? (isH(cand.side) ? 0.3 : 0.24) : 0.35;
+  if (!R) return def;
+  const rs = leafRects(base, R), rr = W.map((id) => rs[id]);
+  const x0 = Math.min(...rr.map((r) => r.x)), y0 = Math.min(...rr.map((r) => r.y));
+  const x1 = Math.max(...rr.map((r) => r.x + r.w)), y1 = Math.max(...rr.map((r) => r.y + r.h));
+  const len = isH(cand.side) ? y1 - y0 : x1 - x0;
+  const ext = { bottom: y1 - cand.pos, top: cand.pos - y0, right: x1 - cand.pos, left: cand.pos - x0 }[cand.side];
+  // exact, so the slot's edge stays on the seam the pointer is on; only clamped to the 72 px a sash allows
+  // (a 15%/70% clamp pushed the slot, and so the bar, up to ~25 px off the seam after a sash resize)
+  if (ext <= 4 || len < 160) return def;
+  return Math.min(len - 72, Math.max(72, ext)) / len;
+}
+/** The planned tree for dropping panel pid on a seam candidate. noop: it would rebuild today's layout. */
+function planSplit(tree, pid, cand, nid, R) {
+  const { tree: base, lone } = removePanel(tree, pid);
+  if (!base) return { plan: null };
+  const W = cand.W.filter((id) => id !== lone);
+  if (!W.length) return { plan: null };
+  const nl = leaf(lone || nid, [pid]);
+  const plan = wrapLeaves(base, W, cand.side, nl, slotShare(base, W, cand, R));
+  if (!plan) return { plan: null };
+  if (shape(plan) === shape(tree)) return { plan: null, noop: true };
+  if (!R) return { plan, newId: nl.id };
+  // The slot must open right at the seam the bar is on, and along the stretch the bar covers.
+  // Removing the dragged panel re-flows the layout; a slot that the re-flow carries off the seam
+  // is not offered at all (no band there), so a bar never appears without its slot touching it.
+  const sr = leafRects(plan, R)[nl.id], h = isH(cand.side);
+  const e0 = h ? sr.y : sr.x, e1 = e0 + (h ? sr.h : sr.w), a0 = h ? sr.x : sr.y, a1 = a0 + (h ? sr.w : sr.h);
+  const near = Math.abs(e0 - cand.pos) <= Math.abs(e1 - cand.pos) ? e0 : e1;
+  if (Math.abs(near - cand.pos) > 2 || Math.min(a1, cand.b) - Math.max(a0, cand.a) < 8) return { plan: null, off: true };
+  // nor a drop that would squeeze any panel below a usable size (a tab strip plus a little body),
+  // unless today's layout is already that tight (a small window)
+  const small = (t) => Math.min(...Object.values(leafRects(t, R)).map((r) => Math.min(r.w, r.h)));
+  if (small(plan) < Math.min(60, small(tree) - 0.5)) return { plan: null, off: true };
+  // dir: which side of the seam the slot lies on (+1 below / right, -1 above / left)
+  return { plan, newId: nl.id, dir: near === e0 ? 1 : -1 };
+}
+function planTab(tree, pid, gid, index) {
+  const home = groupOf(tree, pid);
+  if (home.id === gid) return null;
+  const { tree: base } = removePanel(tree, pid);
+  return addTab(base, gid, pid, index);
+}
+/** Text-selection span: the widest makeable candidate that holds the anchor segment and stays
+    inside segments lo..hi. Among equal spans, the slot opens on the pointer's side of the seam
+    (side: +1 below / right, -1 above / left) when it can; then the innermost node (fewest groups). */
+function bestSpan(L, anchor, lo, hi, evalCand, side) {
+  let best = null;
+  const rank = (c, r) => [c.e - c.s, side && r.dir === side ? 1 : 0, -c.W.length];
+  for (const c of L.cands) {
+    if (c.s > anchor || c.e < anchor || c.s < lo || c.e > hi) continue;
+    const r = evalCand(c);
+    if (!r.plan) continue;
+    const k = rank(c, r), bk = best && rank(best.c, best);
+    if (!best || k[0] > bk[0] || (k[0] === bk[0] && (k[1] > bk[1] || (k[1] === bk[1] && k[2] > bk[2])))) best = { c, ...r };
+  }
+  return best;
+}
+/** Which segments of a line a slide from `anchor` can stop on: segment k is on when the bar would cover
+    it with the pointer there (today's layout counts: it shows as "stays"). Where the panel boundaries on
+    the two sides of a seam don't line up, some segments can only be crossed, not stopped on: they are
+    off, and the track shows a gap there. null when no segment is on. */
+function reach(L, anchor, evalCand) {
+  const covers = (k) => {
+    const lo = Math.min(anchor, k), hi = Math.max(anchor, k);
+    if (L.cands.some((c) => c.s === lo && c.e === hi && evalCand(c).noop)) return true;
+    const b = bestSpan(L, anchor, lo, hi, evalCand);
+    return !!b && b.c.s <= k && k <= b.c.e;
+  };
+  const on = L.ticks.slice(1).map((_, k) => covers(k));
+  return on.some(Boolean) ? on : null;
+}
+/** Sliding along a seam, in segments, like selecting text: the span always runs from the segment
+    where the pointer entered the seam (anchor) to the segment under it now. Nothing is remembered. */
+const newSel = (anchor, side) => ({ anchor, lo: anchor, hi: anchor, side });
+const nextSel = (sel, s) => ({ anchor: sel.anchor, lo: Math.min(sel.anchor, s), hi: Math.max(sel.anchor, s), side: sel.side });
+// </tree-core>
+
+const $ = (s, el = document) => el.querySelector(s);
+const NAMES = { problems: 'Problems', preview: 'Preview', inspector: 'Inspector', timeline: 'Timeline' };
+const PRESETS = {
+  edit: () => split('col', [split('row', [leaf('g2', ['problems']), leaf('g1', ['preview']), leaf('g3', ['inspector'])], [0.2, 0.56, 0.24]), leaf('g4', ['timeline'])], [0.7, 0.3]),
+  compact: () => split('col', [split('row', [leaf('g2', ['problems', 'inspector']), leaf('g1', ['preview'])], [0.3, 0.7]), leaf('g4', ['timeline'])], [0.68, 0.32]),
+};
+const TRIES = {
+  a: { preset: 'edit', pid: 'inspector' },
+  b: { preset: 'edit', pid: 'timeline', tree: () => split('row', [leaf('g2', ['problems']), leaf('g1', ['preview']), leaf('g3', ['timeline', 'inspector'], 'timeline')], [0.2, 0.56, 0.24]) },
+  c: { preset: 'edit', pid: 'problems' },
+  d: { preset: 'compact', pid: 'timeline' },
+};
+const BODY = {
+  preview: '<div class="c-preview"><div class="stage"><div class="frame"><i></i><i></i></div></div><div class="ctrl"></div></div>',
+  timeline: '<div class="c-timeline"><div class="ruler"></div>' +
+    '<div class="track"><b style="left:2%;width:30%;background:#5b4a9e"></b><b style="left:34%;width:22%;background:#5b4a9e"></b><b style="left:60%;width:28%;background:#5b4a9e"></b></div>' +
+    '<div class="track"><b style="left:10%;width:40%;background:#a4503f"></b><b style="left:54%;width:16%;background:#a4503f"></b></div>' +
+    '<div class="track"><b style="left:0;width:72%;background:#2f7a62"></b></div><div class="ph"></div></div>',
+  inspector: '<div class="c-inspector">' + '<div><b></b><i></i></div>'.repeat(6) + '</div>',
+  problems: '<div class="c-problems"><div><u></u><i style="max-width:62%"></i></div><div><u></u><i style="max-width:48%"></i></div><div><u class="ok"></u><i style="max-width:56%"></i></div><div><u></u><i style="max-width:40%"></i></div></div>',
+};
+
+const win = $('#win'), dock = $('#kdock'), ov = $('#ov'), toast = $('#toast'), readout = $('#readout');
+const LOOKS = ['current', 'cards', 'quiet'];
+let look = 'quiet', preset = 'edit', tree = PRESETS.edit(), focusGid = 'g1', DW = 0, DH = 0, G = 0, uid = 0, animT = 0;
+const els = new Map(), sashes = new Map();
+
+/* Geometry. The layout tree is laid out in `area()`; each cell is drawn by `boxOf`.
+   Current look: no gutter, a 1px hairline (the dock background) between panels.
+   Gutter looks: the area is inset by half a gutter and each cell by another half, so every
+   gap between panels and around the dock edge is exactly one gutter wide. */
+const gut = () => parseFloat(getComputedStyle(win).getPropertyValue('--gut')) || 0;
+const area = () => ({ x: G / 2, y: G / 2, w: DW - G, h: DH - G });
+function boxOf(r) {
+  if (!G) {
+    const right = Math.abs(r.x + r.w - DW) < 1, bottom = Math.abs(r.y + r.h - DH) < 1;
+    const x = Math.round(r.x), y = Math.round(r.y);
+    return { x, y, w: Math.round(r.x + r.w) - x - (right ? 0 : 1), h: Math.round(r.y + r.h) - y - (bottom ? 0 : 1) };
+  }
+  const x = Math.round(r.x + G / 2), y = Math.round(r.y + G / 2);
+  return { x, y, w: Math.round(r.x + r.w - G / 2) - x, h: Math.round(r.y + r.h - G / 2) - y };
+}
+const setBox = (el, x, y, w, h) => { el.style.left = x + 'px'; el.style.top = y + 'px'; el.style.width = Math.max(0, w) + 'px'; el.style.height = Math.max(0, h) + 'px'; };
+const put = (el, b) => setBox(el, b.x, b.y, b.w, b.h);
+
+function render(anim) {
+  DW = dock.clientWidth; DH = dock.clientHeight; G = gut();
+  const R = leafRects(tree, area()), seen = new Set();
+  if (anim) { dock.classList.add('anim'); clearTimeout(animT); animT = setTimeout(() => dock.classList.remove('anim'), 240); }
+  for (const l of leavesOf(tree)) {
+    seen.add(l.id);
+    let el = els.get(l.id);
+    if (!el) {
+      el = document.createElement('section');
+      el.className = 'leaf' + (anim ? ' fresh' : '');
+      el.innerHTML = '<div class="strip" role="tablist"></div><div class="body"></div>';
+      dock.insertBefore(el, ov);
+      els.set(l.id, el);
+    }
+    el.dataset.id = l.id;
+    el.classList.toggle('focus', l.id === focusGid);
+    put(el, boxOf(R[l.id]));
+    const strip = el.firstChild;
+    strip.textContent = '';
+    for (const pid of l.tabs) {
+      const c = document.createElement('button');
+      c.type = 'button'; c.className = 'chip'; c.dataset.pid = pid; c.setAttribute('role', 'tab');
+      c.setAttribute('aria-selected', String(pid === l.active));
+      c.textContent = NAMES[pid];
+      strip.appendChild(c);
+    }
+    const body = el.lastChild;
+    if (body.dataset.panel !== l.active) { body.dataset.panel = l.active; body.innerHTML = BODY[l.active]; }
+    el.setAttribute('aria-label', NAMES[l.active]);
+  }
+  for (const [id, el] of els) if (!seen.has(id)) { el.remove(); els.delete(id); }
+  renderSashes();
+}
+
+/* Sashes: the hairlines / gutters between panels can be dragged to resize, as in the real app. */
+let rz = null;
+function renderSashes() {
+  const rects = layout(tree, area()), seen = new Set(), s = G ? Math.max(G, 6) : 5;
+  (function rec(n, path) {
+    if (n.t !== 'split') return;
+    const r = rects.get(n);
+    for (let i = 0; i < n.kids.length - 1; i++) {
+      const key = path + ':' + i, kr = rects.get(n.kids[i + 1]);
+      seen.add(key);
+      let el = sashes.get(key);
+      if (!el) {
+        el = document.createElement('div'); el.className = 'sash'; el.setAttribute('aria-hidden', 'true');
+        el.addEventListener('pointerdown', sashDown);
+        el.addEventListener('pointermove', sashMove);
+        el.addEventListener('pointerup', sashEnd);
+        el.addEventListener('pointercancel', sashEnd);
+        dock.insertBefore(el, ov); sashes.set(key, el);
+      }
+      el.dataset.dir = n.dir;
+      el.ref = { n, i, len: n.dir === 'row' ? r.w : r.h };
+      const at = (n.dir === 'row' ? kr.x : kr.y) - (G ? 0 : 0.5);
+      if (n.dir === 'row') setBox(el, at - s / 2, r.y + G / 2, s, r.h - G); else setBox(el, r.x + G / 2, at - s / 2, r.w - G, s);
+    }
+    n.kids.forEach((k, i) => rec(k, path + '.' + i));
+  })(tree, 'r');
+  for (const [k, el] of sashes) if (!seen.has(k)) { el.remove(); sashes.delete(k); }
+}
+function sashDown(e) {
+  if (drag || press || e.button > 0) return;
+  const el = e.currentTarget, { n, i, len } = el.ref;
+  rz = { el, n, i, len, id: e.pointerId, p: n.dir === 'row' ? e.clientX : e.clientY, a: n.sizes[i], b: n.sizes[i + 1] };
+  try { el.setPointerCapture(e.pointerId); } catch (_) { /* fine */ }
+  el.classList.add('on'); e.preventDefault();
+}
+function sashMove(e) {
+  if (!rz || e.pointerId !== rz.id) return;
+  const { n, i, len } = rz, min = 72 / len, tot = rz.a + rz.b;
+  const d = ((n.dir === 'row' ? e.clientX : e.clientY) - rz.p) / len;
+  const a = Math.max(min, Math.min(tot - min, rz.a + d));
+  n.sizes[i] = a; n.sizes[i + 1] = tot - a;
+  render(false);
+}
+function sashEnd(e) { if (rz && e.pointerId === rz.id) { rz.el.classList.remove('on'); rz = null; } }
+
+new ResizeObserver(() => { if (drag) cancel(); render(false); }).observe(dock);
+
+const chipEl = (pid) => dock.querySelector('.chip[data-pid="' + pid + '"]:not(.pre)');
+function setTree(t, anim) { tree = t; render(anim); }
+function activate(pid) {
+  const g = groupOf(tree, pid);
+  g.active = pid; focusGid = g.id; render(false);
+}
+
+/* ---------- drag ---------- */
+let press = null, drag = null, eatClick = false, flyT = 0;
+const ghost = document.createElement('div');
+ghost.className = 'ghost'; ghost.hidden = true; win.appendChild(ghost);
+const preChip = document.createElement('span');
+preChip.className = 'chip pre';
+const mk = (cls, parent = ov) => { const d = document.createElement('div'); d.className = cls; parent.appendChild(d); return d; };
+const inRect = (r, x, y, m) => x >= r.x - m && x <= r.x + r.w + m && y >= r.y - m && y <= r.y + r.h + m;
+/** a minus b, as up to four rects */
+function cut(a, b) {
+  const ox = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), oy = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (ox <= 0 || oy <= 0) return [a];
+  const out = [], y0 = Math.max(a.y, b.y), y1 = Math.min(a.y + a.h, b.y + b.h);
+  if (b.y > a.y) out.push({ x: a.x, y: a.y, w: a.w, h: b.y - a.y });
+  if (b.y + b.h < a.y + a.h) out.push({ x: a.x, y: b.y + b.h, w: a.w, h: a.y + a.h - b.y - b.h });
+  if (b.x > a.x) out.push({ x: a.x, y: y0, w: b.x - a.x, h: y1 - y0 });
+  if (b.x + b.w < a.x + a.w) out.push({ x: b.x + b.w, y: y0, w: a.x + a.w - b.x - b.w, h: y1 - y0 });
+  return out.filter((r) => r.w > 0.5 && r.h > 0.5);
+}
+
+dock.addEventListener('pointerdown', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c || c.classList.contains('pre') || drag || rz || e.button > 0) return;
+  press = { pid: c.dataset.pid, chip: c, x: e.clientX, y: e.clientY, id: e.pointerId, touch: e.pointerType !== 'mouse' };
+  try { c.setPointerCapture(e.pointerId); } catch (_) { /* fine */ }
+});
+window.addEventListener('pointermove', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  if (!drag) {
+    if (Math.hypot(e.clientX - press.x, e.clientY - press.y) < (press.touch ? 6 : 4)) return;
+    startDrag();
+  }
+  e.preventDefault();
+  move(e.clientX, e.clientY);
+});
+window.addEventListener('pointerup', (e) => {
+  if (!press || e.pointerId !== press.id) return;
+  if (drag) { eatClick = true; setTimeout(() => { eatClick = false; }, 0); drop(); }
+  press = null;
+});
+window.addEventListener('pointercancel', (e) => { if (press && e.pointerId === press.id) { if (drag) cancel(); press = null; } });
+dock.addEventListener('click', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c || c.classList.contains('pre')) return;
+  if (eatClick) { eatClick = false; return; }
+  activate(c.dataset.pid);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && drag) { cancel(); press = null; } });
+
+function evalCand(c) {
+  if (!drag.cache.has(c)) drag.cache.set(c, planSplit(tree, drag.pid, c, drag.nid, area()));
+  return drag.cache.get(c);
+}
+
+function startDrag() {
+  const pid = press.pid, g = groupOf(tree, pid), A = area(), R = leafRects(tree, A), touch = press.touch;
+  const d = dock.getBoundingClientRect();
+  const rel = (el) => { const b = el.getBoundingClientRect(); return { x: b.left - d.left, y: b.top - d.top, w: b.width, h: b.height }; };
+  const boxes = {}, strips = {}, mids = {};
+  for (const [id, el] of els) {
+    boxes[id] = boxOf(R[id]); strips[id] = rel(el.firstChild);
+    mids[id] = [...el.querySelectorAll('.chip')].map((c) => { const b = rel(c); return b.x + b.w / 2; });
+  }
+  const cb = press.chip.getBoundingClientRect();
+  drag = {
+    pid, home: g.id, R, boxes, strips, mids, touch, target: { k: 'init' }, key: '', cache: new Map(), nid: 'n' + (++uid),
+    gw: cb.width, gh: cb.height, src: press.chip, pieces: [], onL: null,
+  };
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  win.classList.add('dragging');
+  readout.textContent = ''; // the last drop's sentence must not caption this drag
+  press.chip.classList.add('src');
+  ov.textContent = '';
+  for (const id in boxes) {
+    const b = boxes[id], top = strips[id].y + strips[id].h;
+    setBox(mk('scrim'), b.x, top, b.w, b.y + b.h - top);
+  }
+  // Seam bands: what you see is exactly what you can hit. Same reach on both sides of the seam,
+  // only inside the dock, never over a tab strip, and only where a drop can do something.
+  // The top dock edge is not a target (tab strips sit on it; the tab menu makes a full-width top row).
+  const hw = touch ? 14 : 9, lines = seamLines(tree, A).filter((L) => !(L.o === 'h' && L.pos <= G / 2 + 1));
+  drag.hw = hw;
+  // a strip row is cut out across the gutters beside it too, so sliding along tabs never lights a sliver
+  const cutters = Object.values(strips).map((r) => ({ x: r.x - G - 1.5, y: r.y, w: r.w + 2 * G + 3, h: r.h }));
+  drag.lines = lines;
+  const bandLayer = mk('bands'), trackLayer = mk('tracks');
+  for (const L of lines) {
+    const h = L.o === 'h', lim = h ? DH : DW, along = h ? DW : DH;
+    L.ok = L.ticks.slice(1).map((_, k) => L.cands.some((c) => c.s <= k && k <= c.e && evalCand(c).plan));
+    let p0 = L.pos - hw, p1 = L.pos + hw;
+    if (L.pos <= G / 2 + 1) { p0 = 0; p1 = 2 * hw; } else if (L.pos >= lim - G / 2 - 1) { p0 = lim - 2 * hw; p1 = lim; }
+    L.p0 = p0; L.p1 = p1;
+    for (let k = 0; k < L.ok.length;) {
+      if (!L.ok[k]) { k++; continue; }
+      let j = k; while (j + 1 < L.ok.length && L.ok[j + 1]) j++;
+      let a = L.ticks[k], b = L.ticks[j + 1];
+      if (a <= G / 2 + 1) a = 0;
+      if (b >= along - G / 2 - 1) b = along;
+      let rs = [h ? { x: a, y: p0, w: b - a, h: p1 - p0 } : { x: p0, y: a, w: p1 - p0, h: b - a }];
+      for (const k of cutters) rs = rs.flatMap((r) => cut(r, k));
+      for (const r of rs) {
+        const el = mk('band', bandLayer); put(el, r);
+        el.dataset.o = L.o; el.dataset.pos = L.pos;
+        drag.pieces.push({ L, r, el });
+      }
+      drawTrack(trackLayer, L, k, j);
+      k = j + 1;
+    }
+  }
+  drag.reachLayer = mk('reach');
+  const hb = boxes[g.id];
+  drag.homeEl = mk('home'); setBox(drag.homeEl, hb.x + 2, hb.y + 2, hb.w - 4, hb.h - 4);
+  drag.wash = mk('wash'); drag.wash.hidden = true;
+  drag.slot = mk('slot'); drag.slot.hidden = true;
+  drag.after = mk('afters');
+  drag.keepEl = mk('keep'); drag.keepEl.hidden = true;
+  drag.bar = mk('bar'); drag.bar.hidden = true;
+  ghost.textContent = NAMES[pid];
+  clearTimeout(flyT); ghost.className = 'ghost'; ghost.hidden = false; ghost.style.transform = '';
+}
+
+function segAt(L, q) {
+  let k = 0;
+  while (k < L.ticks.length - 2 && q >= L.ticks[k + 1]) k++;
+  return k;
+}
+function seamTarget(L, sel) {
+  const { anchor, lo, hi } = sel;
+  if (L.cands.some((c) => c.s === lo && c.e === hi && evalCand(c).noop)) return { k: 'seam', L, sel, lo, hi, home: true };
+  const best = bestSpan(L, anchor, lo, hi, evalCand, sel.side);
+  // on a drawn band but nothing can open from this entry point yet: the band is hovered, nothing is lit
+  if (!best) return { k: 'seam', L, sel, lo, hi, pending: true };
+  return { k: 'seam', L, sel, lo, hi, c: best.c, plan: best.plan, newId: best.newId, over: hi > best.c.e ? 1 : lo < best.c.s ? -1 : 0 };
+}
+/** Inside the line's band as drawn before strips were cut out of it. */
+function inSpan(L, x, y) {
+  const p = L.o === 'h' ? y : x, q = L.o === 'h' ? x : y;
+  return p >= L.p0 && p <= L.p1 && q >= L.ticks[0] - 1 && q <= L.ticks[L.ticks.length - 1] + 1;
+}
+function hit(x, y) {
+  const D = drag, cur = D.target;
+  // Sliding along a seam through a tab strip's notch keeps the entry point (the strip still wins there).
+  if (D.memo && !inSpan(D.memo.L, x, y)) D.memo = null;
+  // nothing outside the dock counts: not the menu bar, not the status bar, not outside the window
+  if (x < 0 || y < 0 || x > DW || y > DH) return { k: 'none' };
+  // 1. tab strips win
+  for (const l of leavesOf(tree)) {
+    if (!inRect(D.strips[l.id], x, y, 0)) continue;
+    if (l.id === D.home) return { k: 'home' };
+    return { k: 'tab', gid: l.id, index: D.mids[l.id].filter((m) => m < x).length };
+  }
+  // 2. the visible seam bands; where two cross, stay on the one you are sliding along
+  let best = null, bd = Infinity;
+  for (const P of D.pieces) {
+    if (!(x >= P.r.x && x < P.r.x + P.r.w && y >= P.r.y && y < P.r.y + P.r.h)) continue;
+    // stay on the seam being slid along, also while crossing a tab strip's notch (the remembered one)
+    const keep = (cur.k === 'seam' && cur.L === P.L) || (D.memo && D.memo.L === P.L);
+    const dd = keep ? -1 : Math.abs((P.L.o === 'h' ? y : x) - P.L.pos);
+    if (dd < bd) { bd = dd; best = P.L; }
+  }
+  if (best) {
+    const s = segAt(best, best.o === 'h' ? x : y);
+    const from = cur.k === 'seam' && cur.L === best ? cur.sel : D.memo && D.memo.L === best ? D.memo.sel : null;
+    // the slot opens on the pointer's side of the seam: picked on entry, kept while sliding,
+    // switched only once the pointer is well into the other half of the band
+    const off = (best.o === 'h' ? y : x) - best.pos;
+    let side = off >= 0 ? 1 : -1;
+    if (from && from.side && off * from.side > -D.hw / 2) side = from.side;
+    const sel = from ? { ...nextSel(from, s), side } : newSel(s, side);
+    D.memo = { L: best, sel };
+    return seamTarget(best, sel);
+  }
+  // 3. home, with a little hysteresis before you leave it
+  if (inRect(D.R[D.home], x, y, cur.k === 'home' ? 8 : 0)) return { k: 'home' };
+  // 4. a panel body: add as the last tab
+  for (const l of leavesOf(tree)) if (inRect(D.R[l.id], x, y, 0)) return { k: 'tab', gid: l.id, index: l.tabs.length };
+  return { k: 'none' };
+}
+
+function move(cx, cy) {
+  const d = dock.getBoundingClientRect(), wr = win.getBoundingClientRect();
+  const t = hit(cx - d.left, cy - d.top);
+  const prev = drag.target;
+  drag.target = t;
+  paint(t, prev);
+  let gx = cx - wr.left - (drag.touch ? drag.gw / 2 : -14), gy = cy - wr.top - (drag.touch ? drag.gh + 48 : -18);
+  gx = Math.max(0, Math.min(gx, wr.width - drag.gw - 2)); gy = Math.max(0, Math.min(gy, wr.height - drag.gh - 2));
+  ghost.style.transform = 'translate(' + gx + 'px,' + gy + 'px)';
+}
+
+/* The span grammar, the same on every seam and edge in every look:
+   track  = a thin line along the segments a slide can reach, a tick at each segment boundary;
+            on the hovered seam, a small square cap at each end (the limit, visible before you reach it);
+   solid  = the accent bar over the track: the segments selected, entry point to pointer;
+   dashed = the selected span is today's layout: dropping there keeps things as they are
+            (dashed means only this, and the home outline: "stays"). The slot shows the side it opens to. */
+const lineAt = (L) => { const lim = L.o === 'h' ? DH : DW; return Math.min(Math.max(L.pos, 0), lim); };
+const barTh = () => Math.max(drag.touch ? 5 : 4, G);
+/** perpendicular box of size n centred on the line, kept inside the dock */
+function across(L, n) { const lim = L.o === 'h' ? DH : DW, p = Math.min(Math.max(lineAt(L) - n / 2, 0), lim - n); return p; }
+function along(L, s, e) { return [L.ticks[s] + G / 2, L.ticks[e + 1] - G / 2]; }
+function drawTrack(layer, L, s, e, caps) {
+  const h = L.o === 'h', [a, b] = along(L, s, e);
+  const box = (cls, q0, q1, n) => { const m = mk(cls, layer), p = across(L, n); if (h) setBox(m, q0, p, q1 - q0, n); else setBox(m, p, q0, n, q1 - q0); return m; };
+  box('trk-line', a, b, 1);
+  for (let k = s + 1; k <= e; k++) box('trk-tick', L.ticks[k] - 0.5, L.ticks[k] + 0.5, 7);
+  if (caps) { box('trk-cap', a, a + 5, 5); box('trk-cap', b - 5, b, 5); }
+}
+
+function paint(t, prev) {
+  const D = drag, isHome = t.k === 'home' || (t.k === 'seam' && !!t.home);
+  const split = t.k === 'seam' && !t.home && !t.pending;
+  const key = t.k + (t.k === 'tab' ? t.gid + ':' + t.index : '') +
+    (t.k === 'seam' ? D.lines.indexOf(t.L) + (t.home ? 'h' : t.pending ? 'p' : ':' + t.c.s + '-' + t.c.e + t.c.side) : '');
+  D.homeEl.classList.toggle('on', isHome);
+  ghost.classList.toggle('void', t.k === 'none' || !!t.pending);
+  // bump: the selection reached past what the tree can make
+  if (split && t.over && prev.k === 'seam' && prev.L === t.L && (prev.lo !== t.lo || prev.hi !== t.hi)) {
+    const h = t.L.o === 'h';
+    D.bar.style.setProperty('--bx', h ? t.over * 2 + 'px' : '0px');
+    D.bar.style.setProperty('--by', h ? '0px' : t.over * 2 + 'px');
+    D.bar.classList.remove('bump'); void D.bar.offsetWidth; D.bar.classList.add('bump');
+  }
+  // the hovered seam: its band (exactly its hit area) brightens; its track shows what the slide can reach
+  const onL = t.k === 'seam' ? t.L : null;
+  if (onL !== D.onL) { D.pieces.forEach((P) => P.el.classList.toggle('on', P.L === onL)); D.onL = onL; }
+  const rk = onL ? D.lines.indexOf(onL) + ':' + t.sel.anchor : '';
+  if (rk !== D.rk) {
+    D.rk = rk; D.reachLayer.textContent = '';
+    if (onL) {
+      if (!D.reachCache) D.reachCache = new Map();
+      if (!D.reachCache.has(rk)) D.reachCache.set(rk, reach(onL, t.sel.anchor, evalCand));
+      const r = D.reachCache.get(rk);
+      D.reach = r;
+      if (r) for (let k = 0; k < r.length;) { if (!r[k]) { k++; continue; } let j = k; while (j + 1 < r.length && r[j + 1]) j++; drawTrack(D.reachLayer, onL, k, j, true); k = j + 1; }
+    } else D.reach = null;
+  }
+  if (key === D.key) return;
+  D.key = key;
+  // dashed: the selection is today's layout
+  if (t.k === 'seam' && t.home) {
+    const th = 2, [a, b] = along(t.L, t.lo, t.hi), p = across(t.L, th);
+    D.keepEl.hidden = false; D.keepEl.dataset.o = t.L.o;
+    if (t.L.o === 'h') setBox(D.keepEl, a, p, b - a, th); else setBox(D.keepEl, p, a, th, b - a);
+  } else D.keepEl.hidden = true;
+  // tab target: a chip slides into the real strip, faint wash over the body
+  if (t.k === 'tab') {
+    const el = els.get(t.gid), b = D.boxes[t.gid], s = D.strips[t.gid], strip = el.firstChild;
+    preChip.textContent = NAMES[D.pid];
+    const real = [...strip.querySelectorAll('.chip:not(.pre)')];
+    strip.insertBefore(preChip, real[t.index] || null);
+    D.wash.hidden = false; setBox(D.wash, b.x, s.y + s.h, b.w, b.y + b.h - s.y - s.h);
+  } else { preChip.remove(); D.wash.hidden = true; }
+  // split target: the solid bar on the track, and the slot growing out of the bar
+  D.after.textContent = '';
+  if (!split) { D.bar.hidden = true; D.slot.hidden = true; D.barL = null; return; }
+  const c = t.c, L = t.L, h = L.o === 'h', th = barTh();
+  const P = leafRects(t.plan, area()), s = boxOf(P[t.newId]);
+  // the slot's edge on the seam: the one nearer the line
+  const e0 = h ? s.y : s.x, e1 = e0 + (h ? s.h : s.w), nearLo = Math.abs(e0 - L.pos) <= Math.abs(e1 - L.pos), e = nearLo ? e0 : e1;
+  // the bar sits on the track (the seam line); it is as thick as the gutter, so the slot's edge touches it
+  const bp = across(L, th), [a, b] = along(L, c.s, c.e);
+  const fresh = D.bar.hidden || D.barL !== L;
+  D.barL = L;
+  D.slot.dataset.edge = h ? (nearLo ? 'top' : 'bottom') : (nearLo ? 'left' : 'right');
+  D.bar.hidden = false; D.slot.hidden = false;
+  if (fresh) {
+    // grow out of the bar: start as a sliver on the bar's line, then open to full size
+    D.bar.classList.remove('live'); D.slot.classList.remove('live');
+    if (h) setBox(D.slot, s.x, e, s.w, 0); else setBox(D.slot, e, s.y, 0, s.h);
+    void D.slot.offsetWidth;
+    D.slot.classList.add('live');
+  } else { D.bar.classList.add('live'); D.slot.classList.add('live'); }
+  if (h) setBox(D.bar, a, bp, b - a, th); else setBox(D.bar, bp, a, th, b - a);
+  put(D.slot, s);
+  for (const id in P) {
+    const o = D.boxes[id], n = boxOf(P[id]);
+    if (!o || id === t.newId) continue;
+    const line = (x, y, w, hh, side) => { const m = mk('after', D.after); m.style['border' + side + 'Width'] = '1px'; setBox(m, x, y, w, hh); };
+    if (n.y > o.y + 1) line(n.x, n.y, n.w, 0, 'Top');
+    if (n.y + n.h < o.y + o.h - 1) line(n.x, n.y + n.h - 1, n.w, 0, 'Top');
+    if (n.x > o.x + 1) line(n.x, n.y, 0, n.h, 'Left');
+    if (n.x + n.w < o.x + o.w - 1) line(n.x + n.w - 1, n.y, 0, n.h, 'Left');
+  }
+}
+
+function endDrag() {
+  preChip.remove();
+  ov.textContent = '';
+  win.classList.remove('dragging');
+  if (drag && drag.src) drag.src.classList.remove('src');
+  const d = drag; drag = null;
+  return d;
+}
+function flyGhostTo(pid) {
+  const c = chipEl(pid), wr = win.getBoundingClientRect(), dr = dock.getBoundingClientRect();
+  if (!c) { ghost.hidden = true; return; }
+  const leafEl = c.closest('.leaf'), b = boxOf(leafRects(tree, area())[leafEl.dataset.id]);
+  const x = dr.left - wr.left + b.x + c.offsetLeft, y = dr.top - wr.top + b.y + c.offsetTop;
+  ghost.classList.remove('void'); ghost.classList.add('fly');
+  ghost.style.transform = 'translate(' + x + 'px,' + y + 'px)';
+  clearTimeout(flyT); flyT = setTimeout(() => { ghost.hidden = true; ghost.classList.remove('fly'); }, 210);
+}
+function cancel() {
+  const d = endDrag();
+  if (d) flyGhostTo(d.pid);
+}
+function drop() {
+  const t = drag.target, pid = drag.pid;
+  let res = null, msg = 'Nothing changed';
+  if (t.k === 'tab') {
+    res = planTab(tree, pid, t.gid, t.index);
+    const g = res && leavesOf(res).find((l) => l.id === t.gid);
+    if (g) msg = NAMES[pid] + ' is now a tab with ' + listNames(g.tabs.filter((p) => p !== pid));
+  } else if (t.k === 'seam' && !t.home && !t.pending) {
+    res = t.plan; msg = describeSplit(t, pid);
+  }
+  endDrag();
+  if (res) { tree = res; focusGid = groupOf(tree, pid).id; render(true); }
+  readout.textContent = msg;
+  flyGhostTo(pid);
+}
+function listNames(pids) {
+  const n = pids.map((p) => NAMES[p]);
+  return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
+}
+function describeSplit(t, pid) {
+  const { tree: base, lone } = removePanel(tree, pid);
+  const W = t.c.W.filter((id) => id !== lone), all = leavesOf(base).map((l) => l.id);
+  const side = t.c.side, name = NAMES[pid];
+  if (W.length === all.length) {
+    return isH(side) ? name + ' now spans the full width at the ' + side : name + ' is now a full-height column on the ' + side;
+  }
+  const rel = { top: 'above', bottom: 'under', left: 'left of', right: 'right of' }[side];
+  const pids = W.map((id) => leavesOf(base).find((l) => l.id === id).active);
+  return name + ' now sits ' + rel + ' ' + listNames(pids);
+}
+
+/* ---------- controls ---------- */
+function setLook(l) {
+  if (!LOOKS.includes(l)) return;
+  if (drag) { cancel(); press = null; }
+  look = l; win.dataset.look = l;
+  document.querySelectorAll('[data-lk]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.lk === l)));
+  render(false);
+}
+document.querySelectorAll('[data-lk]').forEach((b) => b.addEventListener('click', () => setLook(b.dataset.lk)));
+const hashLook = () => { const m = /[?&]look=(\w+)/.exec(location.hash); return m && m[1]; };
+setLook(hashLook() || 'quiet');
+function usePreset(p, t) {
+  preset = p;
+  document.querySelectorAll('[data-preset]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.preset === p)));
+  focusGid = 'g1';
+  setTree(t || PRESETS[p](), true);
+}
+document.querySelectorAll('[data-preset]').forEach((b) => b.addEventListener('click', () => { usePreset(b.dataset.preset); readout.textContent = ''; }));
+$('#reset').addEventListener('click', () => { usePreset(preset); readout.textContent = ''; });
+document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
+  const T = TRIES[b.dataset.try];
+  usePreset(T.preset, T.tree && T.tree());
+  readout.textContent = '';
+  const c = chipEl(T.pid);
+  if (c) { c.classList.remove('nudge'); void c.offsetWidth; c.classList.add('nudge'); setTimeout(() => c.classList.remove('nudge'), 2300); }
+  win.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}));
+$('#toast-use').addEventListener('click', () => { toast.hidden = true; usePreset('compact'); });
+$('#toast-x').addEventListener('click', () => { toast.hidden = true; });
+
+/* ---------- Tab 2: safe zones ---------- */
+const SVGNS = 'http://www.w3.org/2000/svg', FW = VIDEO.w, FH = VIDEO.h, STORE = 'kinetic.safeZones.v1';
+const DEFAULTS = JSON.parse(JSON.stringify(PLATFORMS));
+const deviceById = (id) => DEVICES.find((d) => d.id === id);
+let plat = 'reels', devSel = 'iphone-17-pro-max', cropOn = true, view = null; // default: the owner's phone
+/* Settings stored next to the platform values (in the app: per project). showOptional: draw regions that
+   only appear on some videos (flagged `sometimes`, e.g. the Shorts shop sticker) and count them in the worst case. */
+const SETTINGS = { showOptional: true };
+const zones = $('#zones'), caption = $('#caption'), framebox = $('#framebox');
+function sv(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+/* edits: only the near/far numbers are stored, keyed by platform and region id */
+function numbersOf(p) {
+  const o = {};
+  for (const r of p.regions) o[r.id] = { h: r.h && { near: r.h.near, far: r.h.far }, v: r.v && { near: r.v.near, far: r.v.far } };
+  return o;
+}
+function applyNumbers(p, nums) {
+  for (const r of p.regions) {
+    const n = nums && nums[r.id];
+    if (!n) continue;
+    for (const ax of ['h', 'v']) if (r[ax] && n[ax]) for (const k of ['near', 'far']) if (Number.isFinite(n[ax][k])) r[ax][k] = n[ax][k];
+  }
+}
+const isEdited = (id) => JSON.stringify(numbersOf(PLATFORMS[id])) !== JSON.stringify(numbersOf(DEFAULTS[id]));
+function save() {
+  const out = {};
+  for (const id in PLATFORMS) if (isEdited(id)) out[id] = numbersOf(PLATFORMS[id]);
+  if (!SETTINGS.showOptional) out.settings = { showOptional: false };
+  try { if (Object.keys(out).length) localStorage.setItem(STORE, JSON.stringify(out)); else localStorage.removeItem(STORE); } catch (_) { /* storage blocked: edits last this visit */ }
+}
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
+  if (saved) for (const id in saved) if (PLATFORMS[id]) applyNumbers(PLATFORMS[id], saved[id]);
+  if (saved && saved.settings && saved.settings.showOptional === false) SETTINGS.showOptional = false;
+} catch (_) { /* no storage: defaults */ }
+
+/** The platform as shown: without its `sometimes` regions when optional areas are off. */
+function shownPlatform(id) {
+  const P = PLATFORMS[id];
+  return SETTINGS.showOptional ? P : { ...P, regions: P.regions.filter((r) => !r.sometimes) };
+}
+function currentView() {
+  const P = shownPlatform(plat);
+  const devs = P.screens.map(deviceById).filter(Boolean);
+  if (devSel === 'all' || !deviceById(devSel)) return { ...worstCase(P, devs, VIDEO), devs };
+  const d = deviceById(devSel);
+  return { ...mapRegions(P, d, VIDEO), devs: [d] };
+}
+const rectOf = (id) => view.rects.find((r) => r.id === id);
+/** The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
+    a rectangle with a notch for a bottom-right column and one for a top-right sticker. */
+function clearShape(regs, rectFor, cropX) {
+  let y0 = 0, y1 = FH, xl = cropX, xr = FW - cropX, notchX = Infinity, notchY = FH, topX = Infinity, topY = 0;
+  for (const reg of regs) {
+    const r = rectFor(reg.id);
+    if (!r) continue;
+    if (!reg.h && reg.v) { if (reg.v.edge === 'top') y0 = Math.max(y0, r.y1); else y1 = Math.min(y1, r.y0); }
+    else if (!reg.v && reg.h) { if (reg.h.edge === 'left') xl = Math.max(xl, r.x1); else xr = Math.min(xr, r.x0); }
+    else if (reg.h && reg.h.edge === 'right' && reg.v && reg.v.edge === 'top') { topX = Math.min(topX, r.x0); topY = Math.max(topY, r.y1); }
+    else if (reg.h && reg.h.edge === 'right') { notchX = Math.min(notchX, r.x0); notchY = Math.min(notchY, r.y0); }
+  }
+  y0 += 16; y1 -= 16; xl += 16; xr -= 16;
+  const xc = Math.min(notchX - 16, xr), yc = Math.max(y0, Math.min(notchY - 16, y1));
+  const xt = Math.min(topX - 16, xr), yt = Math.min(Math.max(y0, topY + 16), yc);
+  const area = Math.max(0, (xr - xl) * (y1 - y0) - (xr - xc) * (y1 - yc) - (xr - xt) * (yt - y0));
+  return { d: `M${xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}H${xl}Z`, area };
+}
+let tiers = null;
+function computeTiers(P, v) {
+  const rectFor = (id) => v.rects.find((r) => r.id === id);
+  const always = P.regions.filter((g) => !g.sometimes);
+  const devs = P.screens.map(deviceById).filter(Boolean);
+  const widest = Math.max(v.crop.x, worstCase(P, devs, VIDEO).crop.x);
+  const safeCrop = cropOn ? v.crop.x : 0, safestCrop = cropOn ? widest : 0;
+  return {
+    safe: { ...clearShape(always, rectFor, safeCrop), crop: safeCrop, rects: always.map((g) => rectFor(g.id)).filter(Boolean) },
+    safest: { ...clearShape(P.regions, rectFor, safestCrop), crop: safestCrop, rects: P.regions.filter((g) => g.sometimes).map((g) => rectFor(g.id)).filter(Boolean) },
+    widest: widest > v.crop.x + 0.5,
+  };
+}
+function drawZones() {
+  const P = shownPlatform(plat);
+  view = currentView();
+  zones.textContent = '';
+  const cx = view.crop.x, s = view.scale;
+  const veil = sv('g', { class: 'veil' }, zones), veilSome = sv('g', { class: 'veil-some' }, zones);
+  const regOf = (id) => P.regions.find((g) => g.id === id);
+  for (const r of view.rects) {
+    // push edges that touch the frame past it, so only inner corners are rounded
+    // (an edge at or past the crop line counts as touching: the screen edge is there)
+    const ex = view.crop.x + 0.5, ey = view.crop.y + 0.5;
+    const x0 = r.x0 <= ex ? -60 : r.x0, y0 = r.y0 <= ey ? -60 : r.y0, x1 = r.x1 >= FW - ex ? FW + 60 : r.x1, y1 = r.y1 >= FH - ey ? FH + 60 : r.y1;
+    sv('rect', { x: x0, y: y0, width: x1 - x0, height: y1 - y0, rx: 36 }, regOf(r.id) && regOf(r.id).sometimes ? veilSome : veil);
+  }
+  // faint UI sketches, drawn inside the visible part of the video
+  const g = sv('g', { class: 'ghosts' }, zones), pill = (x, y, w, h) => sv('rect', { x, y: y - h / 2, width: Math.max(0, w), height: h, rx: h / 2 }, g);
+  const vis0 = cx + 40, vis1 = FW - cx - 40;
+  const insTop = Math.max(...view.devs.map((d) => d.insets.top)) / s;
+  const sy = Math.min(insTop / 2 + 6, 60);
+  pill(vis0 + 16, sy, 80, 22);
+  for (let i = 0; i < 3; i++) sv('circle', { cx: vis1 - 70 + i * 30, cy: sy, r: 8 }, g);
+  for (const reg of P.regions) {
+    const r = rectOf(reg.id);
+    if (!r || !reg.ghost) continue;
+    const bandH = reg.v ? Math.abs(reg.v.far - reg.v.near) / s : 0;
+    if (reg.ghost === 'header' && reg.v && reg.v.far > 0) {
+      const ty = r.y1 - bandH / 2;
+      pill(FW / 2 - 130, ty, 110, 22); pill(FW / 2 + 20, ty, 110, 22);
+      sv('circle', { cx: vis1 - 30, cy: ty, r: 14 }, g);
+    } else if (reg.ghost === 'buttons') {
+      const cw = r.x1 - r.x0, ch = r.y1 - r.y0, n = Math.max(3, Math.min(6, Math.floor(ch / (cw * 1.15))));
+      for (let i = 0; i < n; i++) sv('circle', { cx: r.x0 + Math.min(cw, 130) / 2 + 4, cy: r.y0 + (i + 0.5) * ch / n, r: Math.min(cw * 0.3, ch / n * 0.32, 36) }, g);
+    } else if (reg.ghost === 'caption') {
+      const y = r.y0 + 66;
+      sv('circle', { cx: vis0 + 34, cy: y, r: 28 }, g);
+      pill(vis0 + 76, y, 200, 26); pill(vis0 + 296, y, 100, 26);
+      pill(vis0, y + 64, Math.min(600, vis1 - vis0 - 200), 20); pill(vis0, y + 102, Math.min(430, vis1 - vis0 - 300), 20);
+    } else if (reg.ghost === 'shop') {
+      const cw = r.x1 - r.x0, ch = r.y1 - r.y0;
+      sv('rect', { x: r.x0 + 6, y: r.y0 + 6, width: cw - 12, height: ch * 0.74 - 6, rx: 18 }, g);
+      pill(r.x0 + cw * 0.12, r.y1 - ch * 0.11, cw * 0.76, Math.min(56, ch * 0.18));
+    } else if (reg.ghost === 'nav') {
+      const y = r.y0 + Math.max(bandH / 2, 30), w = vis1 - vis0 + 40;
+      for (let i = 0; i < 5; i++) sv('rect', { x: vis0 - 20 + (i + 0.5) * w / 5 - 22, y: y - 18, width: 44, height: 36, rx: 9 }, g);
+    }
+  }
+  // the clear area, in two tiers (no words on the drawing):
+  //   Safe    (solid outline): clear of the areas that always show, at this view's side crop
+  //   Safest  (faint inner outline): also clear of the hatched, sometimes-shown areas and the widest crop of any phone
+  tiers = computeTiers(P, view);
+  sv('path', { class: 'clear', d: tiers.safe.d, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, zones);
+  if (tiers.safest.d !== tiers.safe.d) sv('path', { class: 'clear-in', d: tiers.safest.d, 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke' }, zones);
+  if (cropOn && cx > 0.5) {
+    const c = sv('g', { class: 'crop' }, zones);
+    for (const x of [cx, FW - cx]) {
+      sv('line', { x1: x, y1: 0, x2: x, y2: FH, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, c);
+      const dir = x < FW / 2 ? -1 : 1;
+      sv('path', { d: `M${x} 40h${dir * 40}M${x} ${FH - 40}h${dir * 40}`, 'stroke-width': 1.5, 'vector-effect': 'non-scaling-stroke' }, c);
+    }
+  }
+  fillTable();
+  fillSource();
+  checkCaption();
+}
+const SRC_WORD = { measured: 'measured', published: 'published', estimate: 'estimate' };
+function fillTable() {
+  const P = shownPlatform(plat);
+  const pc = (v, of) => (Math.round(v / of * 1000) / 10) + '%';
+  const tb = $('#nums');
+  tb.textContent = '';
+  const row = (a, b, c) => {
+    const tr = document.createElement('tr'), th = document.createElement('th'), td = document.createElement('td'), sm = document.createElement('small');
+    th.scope = 'row'; th.textContent = a; td.textContent = b; sm.textContent = c;
+    td.appendChild(sm); tr.append(th, td); tb.appendChild(tr);
+  };
+  for (const reg of P.regions) {
+    const r = rectOf(reg.id);
+    if (!r) { row(reg.label, 'Outside the video', (reg.sometimes ? 'on some videos, ' : '') + 'the video stops before it, ' + SRC_WORD[reg.src]); continue; }
+    const px = (v) => Math.round(v) + ' px';
+    let main, sub;
+    if (!reg.h && reg.v) {          // full-width band
+      const top = reg.v.edge === 'top', d = top ? r.y1 : FH - r.y0;
+      main = px(d) + (top ? ' from the top, ' : ' from the bottom, ') + pc(d, FH);
+      sub = 'y ' + Math.round(r.y0) + ' to ' + Math.round(r.y1);
+    } else if (reg.h) {             // side margin or column
+      const left = reg.h.edge === 'left', d = left ? r.x1 : FW - r.x0;
+      main = px(d) + (left ? ' from the left, ' : ' from the right, ') + pc(d, FW);
+      sub = reg.v ? 'y ' + Math.round(r.y0) + ' to ' + Math.round(r.y1) + ' (' + pc(r.y0, FH) + ' to ' + pc(r.y1, FH) + ' down)' +
+          (view.crop.x > 0.5 ? ', includes ' + Math.round(view.crop.x) + ' px crop' : '')
+        : (view.crop.x > 0.5 ? 'includes ' + Math.round(view.crop.x) + ' px crop' : 'no crop here');
+    } else {
+      main = 'Whole frame'; sub = 'covers everything';
+    }
+    row(reg.label, main, sub + (reg.sometimes ? ', on some videos' : '') + ', ' + SRC_WORD[reg.src]);
+  }
+  const c = view.crop.x;
+  const many = devSel === 'all';
+  row('Side crop', c > 0.5 ? Math.round(c) + ' px each side, ' + pc(c, FW) : 'None', many ? 'largest of ' + view.devs.length + ' phones' : (c > 0.5 ? 'taller than 9:16, video zoomed to fill' : 'screen is 16:9, whole video shows'));
+  if (tiers) {
+    const frame = pc(tiers.safe.area, FW * FH), frame2 = pc(tiers.safest.area, FW * FH);
+    row('Safe', frame + ' of the frame', 'inside the solid outline: clear of what always shows' + (many ? ' on any phone' : ' on this phone'));
+    row('Safest', frame2 + ' of the frame', 'inside the faint outline: also clear of the hatched areas' + (tiers.widest ? ' and the widest crop of any phone' : ''));
+  }
+}
+function fillSource(edited = isEdited(plat)) {
+  const P = PLATFORMS[plat];
+  let t = P.summary;
+  if (edited) t += ' You changed some values here.';
+  const b = edited ? 'edited' : P.basis, tag = document.createElement('span');
+  tag.className = 'basis'; tag.dataset.basis = b; tag.textContent = b[0].toUpperCase() + b.slice(1);
+  // "Measured" + "Measured from your…" would stutter: the tag stands in for the summary's first word
+  t = t.replace(new RegExp('^' + b + '[.:]?\\s+', 'i'), '');
+  $('#sz-src').replaceChildren(tag, t);
+  $('#sz-reset').textContent = 'Reset ' + P.name;
+  $('#sz-reset').disabled = !edited;
+}
+function checkCaption() {
+  if (!view) return;
+  const f = framebox.getBoundingClientRect(), c = caption.getBoundingClientRect();
+  if (!f.width) return;
+  const x0 = (c.left - f.left) / f.width * FW, x1 = (c.right - f.left) / f.width * FW, y0 = (c.top - f.top) / f.height * FH, y1 = (c.bottom - f.top) / f.height * FH;
+  if (!tiers) return;
+  const over = (r) => x1 > r.x0 && x0 < r.x1 && y1 > r.y0 && y0 < r.y1;
+  const out = (c) => x0 < c || x1 > FW - c;
+  // over what always shows (the Safe tier): warning tint; over only hatched areas or the widest crop: a quieter cue
+  const safeHit = tiers.safe.rects.some(over) || out(tiers.safe.crop);
+  const optHit = !safeHit && (tiers.safest.rects.some(over) || out(tiers.safest.crop));
+  caption.classList.toggle('warn', safeHit);
+  caption.classList.toggle('caution', optHit);
+}
+let cap = null;
+caption.addEventListener('pointerdown', (e) => {
+  const f = framebox.getBoundingClientRect(), c = caption.getBoundingClientRect();
+  cap = { id: e.pointerId, dx: e.clientX - c.left, dy: e.clientY - c.top, f };
+  try { caption.setPointerCapture(e.pointerId); } catch (_) { /* fine */ }
+  caption.style.cursor = 'grabbing';
+});
+caption.addEventListener('pointermove', (e) => {
+  if (!cap || e.pointerId !== cap.id) return;
+  e.preventDefault();
+  const f = cap.f, w = caption.offsetWidth, h = caption.offsetHeight;
+  const x = Math.max(0, Math.min(e.clientX - f.left - cap.dx, f.width - w)), y = Math.max(0, Math.min(e.clientY - f.top - cap.dy, f.height - h));
+  caption.style.left = (x / f.width * 100) + '%'; caption.style.top = (y / f.height * 100) + '%';
+  checkCaption();
+});
+const capEnd = (e) => { if (cap && e.pointerId === cap.id) { cap = null; caption.style.cursor = ''; } };
+caption.addEventListener('pointerup', capEnd);
+caption.addEventListener('pointercancel', capEnd);
+
+/* adjust values: one row per region axis, numbers in points */
+const EDGE_WORD = { top: 'Below the status bar', bottom: 'Above the home bar', left: 'From the left edge', right: 'From the right edge' };
+function buildFields() {
+  const P = PLATFORMS[plat], box = $('#sz-fields');
+  box.textContent = '';
+  for (const reg of P.regions) {
+    const fs = document.createElement('fieldset'), lg = document.createElement('legend');
+    lg.textContent = reg.label;
+    const tag = document.createElement('span');
+    tag.className = 'tag'; tag.textContent = SRC_WORD[reg.src];
+    lg.appendChild(tag);
+    fs.appendChild(lg);
+    for (const ax of ['h', 'v']) {
+      const spec = reg[ax];
+      if (!spec) continue;
+      const line = document.createElement('div'), lab = document.createElement('span');
+      line.className = 'axis'; lab.className = 'axis-name'; lab.textContent = EDGE_WORD[spec.edge];
+      line.appendChild(lab);
+      for (const k of ['near', 'far']) {
+        const inp = document.createElement('input');
+        inp.type = 'number'; inp.min = '0'; inp.max = '1200'; inp.step = '1'; inp.inputMode = 'numeric';
+        inp.value = String(spec[k]);
+        inp.setAttribute('aria-label', reg.label + ', ' + EDGE_WORD[spec.edge].toLowerCase() + ', ' + (k === 'near' ? 'from' : 'to') + ' (points)');
+        inp.addEventListener('input', () => {
+          const n = Number(inp.value);
+          if (inp.value === '' || !Number.isFinite(n)) return;
+          spec[k] = Math.max(0, Math.min(1200, n));
+          save(); drawZones(); refreshExport();
+        });
+        if (k === 'far') { const to = document.createElement('span'); to.className = 'to'; to.textContent = 'to'; line.appendChild(to); }
+        line.appendChild(inp);
+      }
+      const unit = document.createElement('span'); unit.className = 'to'; unit.textContent = 'pt'; line.appendChild(unit);
+      fs.appendChild(line);
+    }
+    const n = document.createElement('p'); n.className = 'why'; n.textContent = reg.note; fs.appendChild(n);
+    box.appendChild(fs);
+  }
+}
+$('#sz-reset').addEventListener('click', () => {
+  PLATFORMS[plat] = JSON.parse(JSON.stringify(DEFAULTS[plat]));
+  save(); buildFields(); drawZones(); refreshExport();
+});
+const exportJSON = () => JSON.stringify(PLATFORMS, null, 2);
+function refreshExport() { if (!$('#sz-exportbox').hidden) $('#sz-json').value = exportJSON(); }
+$('#sz-export').addEventListener('click', async () => {
+  const box = $('#sz-exportbox'), ta = $('#sz-json'), st = $('#sz-copy');
+  box.hidden = false; ta.value = exportJSON();
+  ta.focus(); ta.select();
+  let ok = false;
+  try { await navigator.clipboard.writeText(ta.value); ok = true; } catch (_) {
+    try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+  }
+  st.textContent = ok ? 'Copied. Paste it into the chat.' : 'Couldn’t copy automatically. Select all the text below and copy it.';
+  st.dataset.ok = String(ok);
+});
+
+function setPlat(p) {
+  plat = p;
+  document.querySelectorAll('[data-plat]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.plat === p)));
+  fillDevices(); buildFields(); drawZones();
+}
+function fillDevices() {
+  const sel = $('#sz-dev'), P = PLATFORMS[plat];
+  sel.textContent = '';
+  const opt = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+  opt('all', 'All phones (worst case)');
+  for (const id of P.screens) { const d = deviceById(id); if (d) opt(d.id, d.name + ' (' + d.w + ' × ' + d.h + ')'); }
+  if (![...sel.options].some((o) => o.value === devSel)) devSel = 'all';
+  sel.value = devSel;
+}
+$('#sz-dev').addEventListener('change', (e) => { devSel = e.target.value; drawZones(); });
+document.querySelectorAll('[data-plat]').forEach((b) => b.addEventListener('click', () => setPlat(b.dataset.plat)));
+$('#optional').setAttribute('aria-pressed', String(SETTINGS.showOptional));
+$('#optional').addEventListener('click', (e) => {
+  SETTINGS.showOptional = !SETTINGS.showOptional;
+  e.currentTarget.setAttribute('aria-pressed', String(SETTINGS.showOptional));
+  save(); drawZones();
+});
+$('#crop').addEventListener('click', (e) => { cropOn = !cropOn; e.currentTarget.setAttribute('aria-pressed', String(cropOn)); drawZones(); });
+new ResizeObserver(checkCaption).observe(framebox);
+fillDevices(); buildFields();
+/* No content shifts: the table and the source line keep the height of the largest platform and phone
+   choice, measured at the current width, so switching never moves what is below them. */
+let reservedW = 0;
+function reserveSafe() {
+  const box = $('#numswrap'), src = $('#sz-src'), w = box.clientWidth;
+  if (!w || w === reservedW) return;
+  reservedW = w;
+  box.style.minHeight = ''; src.style.minHeight = '';
+  const keep = { plat, devSel, view, opt: SETTINGS.showOptional, tiers };
+  let th = 0, sh = 0;
+  for (const p in PLATFORMS) {
+    plat = p;
+    for (const opt of [true, false]) {
+      SETTINGS.showOptional = opt;
+      for (const d of ['all', ...PLATFORMS[p].screens]) { devSel = d; view = currentView(); tiers = computeTiers(shownPlatform(plat), view); fillTable(); th = Math.max(th, Math.ceil(box.getBoundingClientRect().height)); }
+    }
+    for (const edited of [false, true]) { fillSource(edited); sh = Math.max(sh, Math.ceil(src.getBoundingClientRect().height)); }
+  }
+  ({ plat, devSel, view, tiers } = keep); SETTINGS.showOptional = keep.opt;
+  fillTable(); fillSource();
+  box.style.minHeight = th + 'px'; src.style.minHeight = sh + 'px';
+}
+new ResizeObserver(reserveSafe).observe($('#numswrap'));
+
+/* ---------- routing ---------- */
+function route() {
+  const safe = location.hash === '#safe';
+  $('#p-dock').hidden = safe; $('#p-safe').hidden = !safe;
+  $('#t-dock').setAttribute('aria-selected', String(!safe));
+  $('#t-safe').setAttribute('aria-selected', String(safe));
+  if (safe) checkCaption(); else if (hashLook()) setLook(hashLook()); else render(false);
+}
+window.addEventListener('hashchange', route);
+render(false);
+drawZones();
+route();
+}
+</script>

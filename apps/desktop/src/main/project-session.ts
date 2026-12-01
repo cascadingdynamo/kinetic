@@ -8,11 +8,48 @@
  */
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { ProjectError } from "../shared/project-error.js";
 import { buildLoadPayload } from "./load-payload.js";
 import { type LoadedProject, loadProjectFolder } from "./project-folder.js";
+
+/** What each file-system error on the user's own folder means, in their words. */
+const FS_WORDS: Record<string, (what: string) => string> = {
+  EACCES: (what) => `Kinetic can't read ${what}: permission denied`,
+  EPERM: (what) => `Kinetic can't read ${what}: permission denied`,
+  ENOENT: (what) => `${what} disappeared while the project was opening`,
+  EISDIR: (what) => `${what} is a folder, not a file`,
+  ENOTDIR: (what) => `${what} is a file, not a folder`,
+  ELOOP: (what) => `${what} is a link that points back to itself`,
+};
+
+/**
+ * A file-system error on the user's own folder `abs` (or a file in it) as a `ProjectError` they
+ * can act on; null for anything else (another place, a system limit such as EMFILE, a bug).
+ */
+export function projectFsError(e: unknown, abs: string): ProjectError | null {
+  const { code, path } = (e ?? {}) as { code?: unknown; path?: unknown };
+  const words = typeof code === "string" ? FS_WORDS[code] : undefined;
+  if (!words) return null;
+  const rel = typeof path === "string" ? relative(abs, resolve(path)) : "";
+  if (rel.startsWith("..") || isAbsolute(rel)) return null;
+  return new ProjectError(words(rel === "" ? "this folder" : rel.split(sep).join("/")));
+}
+
+/** Like `exists`, but a folder Kinetic may not look into is the project's error, not "missing". */
+const present = (path: string, kind: "file" | "dir", abs: string): Promise<boolean> =>
+  stat(path).then(
+    (s) => (kind === "file" ? s.isFile() : s.isDirectory()),
+    (e: unknown) => {
+      const code = (e as { code?: unknown } | null)?.code;
+      // Refused while looking into the folder: the folder is what Kinetic may not read.
+      if (code === "EACCES" || code === "EPERM")
+        throw projectFsError({ code, path: abs }, abs) ?? e;
+      return false;
+    },
+  );
 
 const exists = (path: string, kind: "file" | "dir"): Promise<boolean> =>
   stat(path).then(
@@ -206,12 +243,18 @@ export class ProjectSession {
   /** Opens `dir`. Rejects with a message fit to show the user when it cannot be opened. */
   static async open(dir: string, send: (p: ProjectPayload) => void): Promise<ProjectSession> {
     const abs = resolve(dir);
-    if (!(await exists(abs, "dir"))) throw new Error("This folder doesn't exist");
-    if (!(await exists(join(abs, "project.json"), "file"))) {
-      throw new Error("No project.json in this folder");
+    if (!(await present(abs, "dir", abs))) throw new ProjectError("This folder doesn't exist");
+    if (!(await present(join(abs, "project.json"), "file", abs))) {
+      throw new ProjectError("No project.json in this folder");
     }
-    const loaded = await loadProjectFolder(abs);
-    const load = await buildLoadPayload(loaded);
+    let loaded: LoadedProject;
+    let load: Awaited<ReturnType<typeof buildLoadPayload>>;
+    try {
+      loaded = await loadProjectFolder(abs);
+      load = await buildLoadPayload(loaded);
+    } catch (e) {
+      throw projectFsError(e, abs) ?? e;
+    }
     const session = new ProjectSession(abs);
     session.start(loaded, send);
     send({

@@ -4,6 +4,7 @@
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
 import {
+  clipboard,
   type KeyboardInputEvent,
   Menu,
   type MouseInputEvent,
@@ -20,6 +21,7 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | {
       id: number;
@@ -52,6 +54,7 @@ startWindowApp({
   // pixel comparisons with export; it gets no animation frames or input, unlike off-screen.
   ...(process.env.KINETIC_WINDOW_MODE === "hidden" ? { hidden: true } : { offscreen: true }),
   size,
+  testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder ? { folder } : {}),
 }).then((app) => {
@@ -80,6 +83,8 @@ startWindowApp({
         return folders;
       case "errors":
         return errors;
+      case "clipboard":
+        return clipboard.readText();
       case "title":
         return app.window.getTitle();
       case "nativeMenu":

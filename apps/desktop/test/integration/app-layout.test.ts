@@ -70,6 +70,21 @@ const GROUP_OF = (id: string) =>
      : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
+/** Panel `id`'s group rect once the slide is over: no group sliding or waiting to slide, no
+    running animation, and the same rect on two looks in a row. */
+async function settledRect(a: AppHarness, id: string): Promise<Rect> {
+  let last = "";
+  for (let i = 0; i < 100; i++) {
+    const r = (await a.ui(`(() => {
+      const busy = document.getAnimations().length > 0 ||
+        !!document.querySelector('[data-dock] .k-sliding, [data-dock] [style*="translate("]');
+      return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
+    if (r !== "" && r === last) return JSON.parse(r) as Rect;
+    last = r;
+    await sleep(50);
+  }
+  throw new Error(`the group of ${id} never settled`);
+}
 
 async function openMenuBar(a: AppHarness, title: string) {
   await a.ui(
@@ -120,13 +135,13 @@ describe.each([
     return start(dir);
   };
 
-  it("Edit preset at large size shows Problems, Preview, Inspector, Timeline", async () => {
+  it("Edit preset at large size shows Live Checks, Preview, Inspector, Timeline", async () => {
     const a = await start();
     // panel contents render a moment after their tabs
     await until(a, "!!document.querySelector('[data-placeholder=timeline]')");
-    expect(await a.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
     const [pr, pv, ins, tl] = (await Promise.all(
-      ["problems", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
+      ["checks", "preview", "inspector", "timeline"].map((id) => a.ui(groupRect(id))),
     )) as Rect[];
     if (!pr || !pv || !ins || !tl) throw new Error("a panel is not shown");
     expect(pr.x + pr.w).toBeLessThanOrEqual(pv.x + 1);
@@ -148,7 +163,7 @@ describe.each([
       `window.kinetic.settings.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
     );
     const b = await relaunch(a);
-    expect(await b.ui(OPEN)).toEqual(["preview", "problems", "timeline"]);
+    expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
   });
 
   it("corrupt saved layout → Edit preset + notice", async () => {
@@ -158,11 +173,63 @@ describe.each([
       JSON.stringify({ version: 1, layout: { grid: { root: { type: "branch", data: [] } } } }),
     );
     const a = await start(dir);
-    expect(await a.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
     await until(
       a,
       `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("saved layout couldn't be read"))`,
     );
+  });
+
+  it("an old saved layout with a problems panel restores it as checks", async () => {
+    const dir = tmpUserData();
+    const leaf = (id: string, views: string[], size: number) => ({
+      type: "leaf",
+      data: { views, activeView: views[0], id },
+      size,
+    });
+    const panel = (id: string, title: string) => ({ id, contentComponent: id, title });
+    const old = {
+      grid: {
+        root: {
+          type: "branch",
+          size: 800,
+          data: [
+            {
+              type: "branch",
+              size: 500,
+              data: [
+                leaf("2", ["problems"], 300),
+                leaf("1", ["preview"], 700),
+                leaf("3", ["inspector"], 280),
+              ],
+            },
+            leaf("4", ["timeline"], 300),
+          ],
+        },
+        width: 1280,
+        height: 800,
+        orientation: "VERTICAL",
+      },
+      panels: {
+        problems: panel("problems", "Problems"),
+        preview: panel("preview", "Preview"),
+        inspector: panel("inspector", "Inspector"),
+        timeline: panel("timeline", "Timeline"),
+      },
+      activeGroup: "1",
+    };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, layout: old }));
+    const a = await start(dir);
+    expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"].sort());
+    expect(
+      await a.ui(`document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.textContent`),
+    ).toContain("Live Checks");
+    // The saved layout was kept, not replaced by the Edit preset plus a notice.
+    expect(
+      await a.ui(
+        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("saved layout couldn't be read"))`,
+      ),
+    ).toBe(false);
   });
 
   it("an unreadable settings file is reset with a notice, shown once", async () => {
@@ -194,16 +261,21 @@ describe.each([
   it("Window menu reopens a closed panel", async () => {
     const a = await start();
     await a.ui(
-      `document.querySelector('[data-dock] .k-tab[data-panel="problems"] .k-tab-close').click()`,
+      `document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-close').click()`,
     );
-    await until(a, `!${L}.openPanels().includes("problems")`);
+    await until(a, `!${L}.openPanels().includes("checks")`);
     await openMenuBar(a, "Window");
     expect(await menuLabels(a)).toEqual(
-      expect.arrayContaining(["Show Preview", "Show Problems", "Show Inspector", "Show Timeline"]),
+      expect.arrayContaining([
+        "Show Preview",
+        "Show Live Checks",
+        "Show Inspector",
+        "Show Timeline",
+      ]),
     );
-    await clickMenuItem(a, "Show Problems");
-    await until(a, `${L}.openPanels().includes("problems")`);
-    expect(await a.ui(groupRect("problems"))).not.toBeNull();
+    await clickMenuItem(a, "Show Live Checks");
+    await until(a, `${L}.openPanels().includes("checks")`);
+    expect(await a.ui(groupRect("checks"))).not.toBeNull();
   });
 
   it("double-click tab maximises, again restores", async () => {
@@ -214,7 +286,7 @@ describe.each([
     await until(a, `${L}.isMaximized("preview")`);
     const max = (await a.ui(groupRect("preview"))) as Rect;
     expect(max.w).toBeGreaterThan(before.w);
-    expect(await a.ui(groupRect("problems"))).toBeNull();
+    expect(await a.ui(groupRect("checks"))).toBeNull();
     const [x2, y2] = (await a.ui(tabCentre("preview"))) as [number, number];
     dblclick(a, x2, y2);
     await until(a, `!${L}.isMaximized("preview")`);
@@ -222,12 +294,12 @@ describe.each([
     expect(off((await a.ui(groupRect("preview"))) as Rect, before)).toBeLessThanOrEqual(1);
   });
 
-  it("tab menu: Problems → next to Preview offers the compass choices; they land where previewed (0–6 px)", async () => {
+  it("tab menu: Live Checks → next to Preview offers the compass choices; they land where previewed (0–6 px)", async () => {
     const a = await start();
     await a.ui(
       "window.__hov = []; window.__kineticLayout.onChoiceHover((p, c) => window.__hov.push(c && c.k)); 0",
     );
-    await rightClickTab(a, "problems");
+    await rightClickTab(a, "checks");
     const first = await menuLabels(a);
     expect(first).toEqual(
       expect.arrayContaining(["Next to Preview…", "Next to Inspector…", "Next to Timeline…"]),
@@ -252,12 +324,11 @@ describe.each([
 
     const previewGroup = await a.ui(GROUP_OF("preview"));
     const below = (await a.ui(
-      `${L}.previewChoice("problems", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(previewGroup)} })?.moved`,
+      `${L}.previewChoice("checks", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(previewGroup)} })?.moved`,
     )) as Rect | null;
     expect(below).not.toBeNull();
     await clickMenuItem(a, "New row below");
-    await sleep(400); // the slide
-    expect(off((await a.ui(groupRect("problems"))) as Rect, below as Rect)).toBeLessThanOrEqual(6);
+    expect(off(await settledRect(a, "checks"), below as Rect)).toBeLessThanOrEqual(6);
 
     // a span: Inspector next to Preview, as a full-width row above everything
     await rightClickTab(a, "inspector");
@@ -269,13 +340,23 @@ describe.each([
     )) as Rect | null;
     expect(span).not.toBeNull();
     await clickMenuItem(a, "Full-width row above");
-    await sleep(400);
-    const got = (await a.ui(groupRect("inspector"))) as Rect;
+    const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(6);
     const dockW = (await a.ui(
       "document.querySelector('[data-dock]').getBoundingClientRect().width",
     )) as number;
     expect(got.w).toBeGreaterThan(dockW - 4);
+  });
+
+  it("a user preset saved before the rename (panel id 'problems') loads with Live Checks", async () => {
+    const a = await start();
+    await a.ui(`(() => {
+      const old = JSON.parse(JSON.stringify(${L}.serialize()).replaceAll('"checks"', '"problems"'));
+      ${L}.setUserPresets([{ name: "Old", layout: old }]);
+      return 0; })()`);
+    expect(await a.ui(`${L}.applyPreset("Old")`)).toBe(true);
+    expect(await a.ui(`${L}.openPanels()`)).toContain("checks");
+    expect(await a.ui(`${L}.openPanels()`)).not.toContain("problems");
   });
 
   it("Ctrl+K 'Move panel' opens the chooser for the active panel", async () => {
@@ -288,11 +369,74 @@ describe.each([
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
     expect(await menuLabels(a)).toEqual(
-      expect.arrayContaining(["Next to Preview…", "Next to Problems…", "Next to Inspector…"]),
+      expect.arrayContaining(["Next to Preview…", "Next to Live Checks…", "Next to Inspector…"]),
     );
-    await clickMenuItem(a, "Next to Problems…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Problems"]')`);
-    expect(await menuLabels(a)).toContain("Stack with Problems");
+    await clickMenuItem(a, "Next to Live Checks…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Live Checks"]')`);
+    expect(await menuLabels(a)).toContain("Stack with Live Checks");
+  });
+
+  it("closing the last tab of a group leaves no empty group in the dock", async () => {
+    const a = await start();
+    const ids = (await a.ui(
+      `[...document.querySelector('.k-tab[data-panel="checks"]').closest('.dv-groupview').querySelectorAll('.k-tab')].map((t) => t.dataset.panel)`,
+    )) as string[];
+    expect(ids).toContain("checks");
+    for (const id of ids) await a.ui(`${L}.closePanel(${JSON.stringify(id)})`);
+    await sleep(300);
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('.dv-groupview')].filter((g) => !g.querySelector('.k-tab')).length",
+      ),
+    ).toBe(0);
+  });
+
+  it("after Move panel… from the keyboard, focus is on the moved panel's tab", async () => {
+    const a = await start();
+    await a.ui(`${L}.showPanel("checks")`);
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "move panel");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Live Checks"]')`);
+    await clickMenuItem(a, "Next to Preview…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await clickMenuItem(a, "New column right");
+    await until(a, "document.activeElement?.closest('.k-tab')?.dataset.panel === 'checks'");
+    expect(await a.ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("checks");
+  });
+
+  it("a panel registered at run time appears in the Window menu, opens, and closes when unregistered", async () => {
+    const a = await start();
+    await a.ui(
+      "void (window.__off = window.__kineticTest.registerPanel({id:'t.late', title:'Late', component: () => null, defaultPlacement:'right'}))",
+    );
+    await openMenuBar(a, "Window");
+    expect(await menuLabels(a)).toContain("Show Late");
+    press(a, "Escape");
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "show late");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    const TAB = `!!document.querySelector('.k-tab[data-panel="t.late"]')`;
+    await until(a, TAB);
+    expect(await a.ui(TAB)).toBe(true);
+    await a.ui("window.__off()");
+    await until(a, `!(${TAB})`);
+    expect(await a.ui(TAB)).toBe(false);
+  });
+
+  it("panel stylesheets still apply (Problems layout from checks.css)", async () => {
+    const a = await start();
+    // the empty Live Checks panel has no .k-checks element, so probe the rule with one
+    expect(
+      await a.ui(
+        `(() => { const e = document.createElement("div"); e.className = "k-checks";
+           document.body.append(e); const d = getComputedStyle(e).display; e.remove(); return d; })()`,
+      ),
+    ).toBe("flex");
   });
 
   it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
@@ -337,17 +481,17 @@ describe.each([
 
     const b = await relaunch(a);
     await b.ui(`${L}.reset()`);
-    expect(await b.ui(OPEN)).toEqual(["inspector", "preview", "problems", "timeline"]);
+    expect(await b.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
     await openMenuBar(b, "Layout");
     await clickMenuItem(b, "“Mine” layout (saved)");
     await until(b, `!${L}.openPanels().includes("inspector")`);
-    expect(await b.ui(OPEN)).toEqual(["preview", "problems", "timeline"]);
+    expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
     expect((await settings(b)).userPresets).toHaveLength(1);
   });
 
   it("double-click a divider evens both sides (within 2 px)", async () => {
     const a = await start();
-    const pr = (await a.ui(groupRect("problems"))) as Rect;
+    const pr = (await a.ui(groupRect("checks"))) as Rect;
     const pv = (await a.ui(groupRect("preview"))) as Rect;
     expect(Math.abs(pr.w - pv.w)).toBeGreaterThan(20);
     const insBefore = (await a.ui(groupRect("inspector"))) as Rect;
@@ -357,7 +501,7 @@ describe.each([
     dblclick(a, x, y);
     await until(
       a,
-      `(() => { const a = ${groupRect("problems")}, b = ${groupRect("preview")}; return Math.abs(a.w - b.w) <= 2; })()`,
+      `(() => { const a = ${groupRect("checks")}, b = ${groupRect("preview")}; return Math.abs(a.w - b.w) <= 2; })()`,
     );
     // the other areas keep their sizes
     const ins = (await a.ui(groupRect("inspector"))) as Rect;
@@ -374,7 +518,7 @@ describe.each([
       await a.ui(`(() => { const j = ${L}.serialize(); const row = j.grid.root.data[0];
         const w = j.grid.width; [0.15, 0.25, 0.6].forEach((f, i) => { row.data[i].size = w * f; });
         ${L}.restoreOrDefault(j); })()`);
-      const ids = ["problems", "preview", "inspector"];
+      const ids = ["checks", "preview", "inspector"];
       const before = (await Promise.all(ids.map((id) => a.ui(groupRect(id))))) as Rect[];
       const [l, r, other] = which === "first" ? [0, 1, 2] : [1, 2, 0];
       const left = before[l] as Rect;
@@ -399,8 +543,8 @@ describe.each([
     )) as number[];
     expect(sizes.length).toBeGreaterThanOrEqual(3);
     for (const s of sizes) expect(s).toBeGreaterThanOrEqual(8);
-    // and it is centred on the line: 3 px either side of the Problems | Preview line hits it
-    const pr = (await a.ui(groupRect("problems"))) as Rect;
+    // and it is centred on the line: 3 px either side of the Live Checks | Preview line hits it
+    const pr = (await a.ui(groupRect("checks"))) as Rect;
     const x = pr.x + pr.w;
     const y = Math.round(pr.y + pr.h / 2);
     for (const dx of [-3, 3]) {
@@ -408,5 +552,79 @@ describe.each([
         true,
       );
     }
+  });
+  const CRASH = `document.querySelector('[data-panel-error="test.crash"]')`;
+  const TRY_AGAIN = `${CRASH}?.querySelector('button')`;
+  async function showCrashy(a: AppHarness, crashes: boolean) {
+    await a.ui(
+      `window.__crash = ${crashes}; void window.__kineticTest.api.registerPanel({ id: 'test.crash', title: 'Crashy', defaultPlacement: 'right', component: () => { if (window.__crash) throw new Error('boom\\nat somewhere'); return null; } })`,
+    );
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "show crashy");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+  }
+
+  const groupOfCrashy = `document.querySelector('.k-tab[data-panel="test.crash"]')?.closest('.dv-groupview')`;
+  it("a panel that throws shows a contained error with Try again; the dock and other panels keep working", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    expect(await a.ui(`${CRASH}.textContent`)).toContain("Crashy stopped working");
+    expect(await a.ui(`${CRASH}.textContent`)).toContain("boom");
+    expect(await a.ui(`${CRASH}.textContent`)).not.toContain("somewhere");
+    // The alert is the message only, never the button.
+    expect(await a.ui(`${CRASH}.getAttribute('role')`)).toBeNull();
+    expect(await a.ui(`${CRASH}.querySelector('[role=alert]')?.textContent`)).toContain("boom");
+    expect(await a.ui(`!!${CRASH}.querySelector('[role=alert] button')`)).toBe(false);
+    expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true);
+    // the error fits inside its own group
+    const fits = await a.ui(`(() => { const e = ${CRASH}.getBoundingClientRect();
+      const g = ${CRASH}.closest('.dv-groupview').getBoundingClientRect();
+      return e.left >= g.left - 1 && e.right <= g.right + 1 && e.bottom <= g.bottom + 1; })()`);
+    expect(fits).toBe(true);
+    await a.ui("window.__crash = false");
+    await a.ui(`${TRY_AGAIN}.focus(); ${TRY_AGAIN}.click(); 0`);
+    await until(a, `!${CRASH}`);
+    expect(await a.ui(`!!${CRASH}`)).toBe(false);
+    // The focused button is gone: the keyboard lands in the panel, not on the page.
+    await until(
+      a,
+      `document.activeElement !== document.body && !!${groupOfCrashy}?.contains(document.activeElement)`,
+    );
+  });
+
+  it("a panel that still throws after Try again shows the error state again; the other panels stay", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    const before = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("checks"))];
+    await a.ui(`${TRY_AGAIN}.focus(); ${TRY_AGAIN}.click(); 0`);
+    // A retry that fails again says so, and the keyboard is on the new Try again.
+    await until(a, `${CRASH}?.textContent.includes("Crashy still isn't working")`);
+    await until(a, `document.activeElement === ${TRY_AGAIN}`);
+    expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true);
+    // no content shift: retrying moves nothing
+    const after = [await a.ui(groupRect("test.crash")), await a.ui(groupRect("checks"))];
+    expect(off(after[0] as Rect, before[0] as Rect)).toBeLessThanOrEqual(1);
+    expect(off(after[1] as Rect, before[1] as Rect)).toBeLessThanOrEqual(1);
+  });
+
+  it("Try again is reachable by keyboard (Tab lands on it, Enter retries)", async () => {
+    const a = await start();
+    await showCrashy(a, true);
+    await until(a, `!!${CRASH}`);
+    await a.ui("window.__crash = false");
+    for (let i = 0; i < 40 && !(await a.ui(`document.activeElement === ${TRY_AGAIN}`)); i++) {
+      press(a, "Tab");
+      await sleep(30);
+    }
+    expect(await a.ui(`document.activeElement === ${TRY_AGAIN}`)).toBe(true);
+    // a native button activates on the keypress that follows keyDown, so send the char too
+    a.input({ type: "keyDown", keyCode: "Enter" });
+    a.input({ type: "char", keyCode: "\r" });
+    a.input({ type: "keyUp", keyCode: "Enter" });
+    await until(a, `!${CRASH}`);
   });
 });

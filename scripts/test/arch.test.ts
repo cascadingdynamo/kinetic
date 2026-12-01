@@ -42,6 +42,9 @@ describe("architecture guardrails (real rules)", () => {
       '{"name":"dockview-core","main":"index.js"}',
     );
     writeFileSync(join(nm, "dockview-core/index.js"), "module.exports = {};");
+    mkdirSync(join(nm, "react"), { recursive: true });
+    writeFileSync(join(nm, "react/package.json"), '{"name":"react","main":"index.js"}');
+    writeFileSync(join(nm, "react/index.js"), "exports.useState = {};");
     mkdirSync(join(nm, "@kinetic"), { recursive: true });
     symlinkSync(join(tmp, "packages/engine"), join(nm, "@kinetic/engine"), "dir");
     fixture = cruise(tmp);
@@ -64,6 +67,13 @@ describe("architecture guardrails (real rules)", () => {
     ["preload-imports-only-electron-and-shared", "apps/desktop/src/ui/preload.ts"],
     ["dockview-only-in-layout", "apps/desktop/src/ui/bad-dockview.ts"],
     ["no-circular", "packages/engine/src/circular-a.ts"],
+    ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/bad-ext/index.ts"],
+    ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/bad-ext/sibling.ts"],
+    ["extensions-use-only-the-public-api", "apps/desktop/src/ui/extensions/index.ts"],
+    [
+      "extension-api-imports-nothing-from-the-app",
+      "apps/desktop/src/ui/extension-api/bad-import.ts",
+    ],
   ];
 
   it.each(expected)("fires %s for %s", (rule, from) => {
@@ -74,6 +84,21 @@ describe("architecture guardrails (real rules)", () => {
   it("allows dockview-core inside src/ui/layout", () => {
     const hit = fixture.summary.violations.find((v) => v.from.includes("ui/layout/"));
     expect(hit).toBeUndefined();
+  });
+
+  it("lets an extension import its own folder (code and css), the extension API, the kit, icons and React", () => {
+    const hit = fixture.summary.violations.find((v) => v.from.includes("ui/extensions/ok-ext/"));
+    expect(hit).toBeUndefined();
+    // The installed list may import the extension folders and the API (only the store is wrong).
+    const fromList = fixture.summary.violations.filter(
+      (v) => v.from === "apps/desktop/src/ui/extensions/index.ts",
+    );
+    expect(fromList.map((v) => v.to)).toEqual(["apps/desktop/src/ui/store.ts"]);
+    // The public API may import React types.
+    const fromApi = fixture.summary.violations.find(
+      (v) => v.from === "apps/desktop/src/ui/extension-api/index.ts",
+    );
+    expect(fromApi).toBeUndefined();
   });
 
   it("fires every rule defined in the config", async () => {

@@ -4,7 +4,7 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 
 ## Launching
 - `npm run desktop:dev` builds the desktop app and opens the window.
-- `npm run desktop:install-launcher` adds a **Kinetic (dev)** entry to the app menu. It runs the **last build**, it never rebuilds: after code changes run `npm run desktop:dev` (or `npm run build -w @kinetic/desktop`) first.
+- `npm run desktop:install-launcher` adds a **Kinetic (dev)** entry to the app menu. It runs `apps/desktop/bin/launch-dev.mjs` under Electron's own Node, so it needs no nvm. It rebuilds when the build is stale, starts the app and writes a log at `~/.local/state/kinetic/launcher.log`. If the build or startup fails it shows a dialog (kdialog, zenity or notify-send) that names the log.
 - `kinetic` with no arguments opens the window; with a folder it opens that project. Opening a second time hands the folder to the running window.
 
 ## Pieces at a glance
@@ -18,7 +18,8 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 | Look | `apps/desktop/src/ui/look/` | colour tokens and the small component kit |
 
 ## Panels
-A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Problems, and placeholders for Inspector and Timeline.
+A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Live Checks, Output, and placeholders for Inspector and Timeline.
+- **Panels that scroll need no code to keep their place.** The dock takes a hidden tab's content off the page, which loses scroll positions; the panel host (`apps/desktop/src/ui/layout/keep-scroll.ts`) keeps every scroller's position and puts it back when the tab returns. A console-like scroller that should keep following new lines marks itself `data-keep-scroll="end"`. A panel that needs to know whether its tab is shown uses `usePanelVisible()` or `usePanelVisibility()` from `apps/desktop/src/ui/panels/visibility.ts` (the dock's own visibility events, never a size guess). `apps/desktop/test/integration/app-panel-scroll.test.ts` checks every registered panel, so a new one is covered without its own test; a panel it cannot cover sets `scrollCheckOptOut` (the reason) in the registry.
 
 ## Commands
 Every action (menu item, shortcut, palette entry, drag twin) is a command with an id, title, category and optional `shortcut`, `when`, `repeat`. Shortcuts are written only in the command definition, never in components. A few keys are reserved for editing (Ctrl+Z, Ctrl+Shift+Z, S, Delete) and cannot be bound. Ctrl+K opens the palette; the Help menu lists every shortcut.
@@ -31,10 +32,27 @@ Every action (menu item, shortcut, palette entry, drag twin) is a command with a
 - Why: [decision 0004](../decisions/0004-docking-drag-model.md).
 
 ## The store seam
-Project data enters the page only through `applyPayload` in `apps/desktop/src/ui/store.ts`. The main process (`apps/desktop/src/main/project-session.ts`) opens the folder, watches it, builds a payload (project JSON, component code, problems) and sends it; the page calls `applyPayload`. Panels never read files. A broken edit keeps the last good project and shows the problems. Main finds JSON syntax, bundling and missing-file problems; the preview worker finds the rest (schema, unknown components, invalid props, fonts or images that don't decode) and the page keeps them as `workerProblems`, replaced on every payload. Problems, the status bar count and the window title show both lists together (`allProblems`).
+Project data enters the page only through `applyPayload` in `apps/desktop/src/ui/store.ts`. The main process (`apps/desktop/src/main/project-session.ts`) opens the folder, watches it, builds a payload (project JSON, component code, problems) and sends it; the page calls `applyPayload`. Panels never read files. A broken edit keeps the last good project and shows what is wrong in Live Checks (the UI calls the project's problems "checks"). Main finds JSON syntax, bundling and missing-file problems; the preview worker finds the rest (schema, unknown components, invalid props, fonts or images that don't decode) and the page keeps them as `workerProblems`, replaced on every payload. Live Checks, the status bar count and the window title show both lists together (`allProblems`).
 
 ## Preview path
 The Preview panel runs the same export worker as the CLI inside the UI window (`apps/desktop/src/ui/preview/worker-client.ts`), so a preview frame is pixel-identical to an exported one. A watchdog restarts a stalled worker. Playback state and the clock are in `apps/desktop/src/ui/panels/preview/`. Why: [decision 0006](../decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
+
+## Extension API
+Features that should work like outside extensions use `kineticApi`, the one file `apps/desktop/src/ui/extension-api/index.ts` (version 0.1.0; while 0.x any minor may break; once released, any edit to the file bumps it). The host is `apps/desktop/src/ui/extension-api/host.ts`. An extension is an `ExtensionModule` (`id`, `title`, `activate(api)`) listed in `apps/desktop/src/ui/extensions/index.ts`, and it may import only that API file, its own folder, the kit, the icons and React. Ids it registers must start with `<owner>.`.
+- Members: `registerPanel`, `registerCommand`, `runCommand`, `project.get` and `project.subscribe`, `checks.counts` and `checks.subscribe`, `toast`, `copyText`, `registerCheckSource`, `registerStatusItem`.
+- The model to copy is `apps/desktop/src/ui/extensions/check-count/`.
+- Every member has a contract test in `apps/desktop/test/contract/`; the surface test fails if one is missing.
+- Naming: the UI says "Live Checks"; the code and API say "checks"; `packages/project` and the CLI still say "problem".
+- Why, and what comes next (`applyOperations`, `api.log`): [decision 0007](../decisions/0007-extension-api.md).
+
+## Check sources
+Live Checks shows what its check sources return. The project's own problems are one source, registered through the same `registerCheckSource` an extension uses. A source has `id`, `get()` and `subscribe(onChange)`; each check has a severity, message and optional `code`, `where`, `group` and `open`.
+
+## Status items
+The status bar is filled from `registerStatusItem({ id, side, order, component })`. Lower `order` comes first on its side. The error and warning count is the first one, built as an extension. Counts are badges (`apps/desktop/src/ui/look/kit/Badge.tsx`): an icon and a number in a fixed slot, with the words in the tooltip, the accessible label and a polite live region. An item that throws keeps an empty slot and the rest of the window keeps working.
+
+## Output panel
+Output shows the user's own code and project errors and events, such as a command that failed. App issues go to the diagnostics log and show one quiet "internal error" toast instead. The log is per run (one app launch) and saved as JSON lines for agents; where is in [diagnostics](diagnostics.md). A badge in the status bar counts new errors until you look; clicking it opens Output with the keyboard in the log. A project that fails to open while the start screen is up also shows its error on the start screen, where you acted. Every way of opening (the start screen, Ctrl+O, the command line, a second launch, the last project) takes the same route. If a panel crashes, it shows "<Panel> stopped working" with a Try again button; if Try again fails too, it says "still isn't working".
 
 ## Settings
 `apps/desktop/src/main/settings.ts` stores window bounds, UI scale, recent projects, layout, user presets and the editor command in the user data folder. Loading settings never stops the app. A corrupt file is set aside as `settings.json.bad` and defaults are used, with a notice. A file that can't be read at all (no permission, a folder in its place) gives defaults for that session only, with a notice, and the file is left untouched. A recent-projects list longer than 10 is cut to 10; it doesn't reset the other settings. If saving fails later, a notice says so once. The Settings dialog is `apps/desktop/src/ui/shell/SettingsDialog.tsx`. "Open in editor" only opens allow-listed text files, with a detected or chosen editor, never through the shell.
@@ -43,7 +61,7 @@ The Preview panel runs the same export worker as the CLI inside the UI window (`
 `apps/desktop/src/main/crash-marker.ts` records a clean quit. After an unclean exit, an `app`/`ui` report written after the last clean quit, or a window crash not yet dismissed, the next launch shows the crash dialog (`apps/desktop/src/ui/shell/CrashDialog.tsx`) with a viewer for the report. If the window's page process dies while the app runs, the app reloads the page (the open project comes back) and shows "Kinetic's window stopped responding and was restarted."; the next launch still shows the dialog, even after a normal quit, until the user dismisses it. An error in the page that didn't kill it shows no dialog after a normal quit. Reports are described in [diagnostics](diagnostics.md).
 
 ## Tests
-`apps/desktop/test/integration/app-harness.ts` launches the real app. Offscreen windows accept automated input; hidden windows render text like the export, so pixel checks use hidden mode.
+`apps/desktop/test/integration/app-harness.ts` launches the real app. Offscreen windows accept automated input; hidden windows render text like the export, so pixel checks use hidden mode. The `window.__kinetic*` handles exist only when test hooks are on: the test driver turns them on, or set `KINETIC_TEST_HOOKS=1`.
 
 ## How to add a panel
 1. Create a component file in `apps/desktop/src/ui/panels/` (it reads/writes only the store).

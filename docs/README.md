@@ -9,14 +9,14 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [generated/components.md](generated/components.md): props of every built-in component (generated).
 - [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.
-  - [app-shell](guide/app-shell.md): the window, panel and command registries, layout and drag model, preview, settings, crash dialog; how to add a panel or command.
+  - [app-shell](guide/app-shell.md): the window, panel and command registries, the extension API, layout and drag model, preview, settings, crash dialog; how to add a panel or command.
   - [components](guide/components.md): rules for writing draw() and the sandbox limits.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
   - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.
 
 ## Other folders
-- `decisions/`: numbered decision records (why, not how). Newest is [0006](decisions/0006-preview-in-ui-worker-and-app-test-harness.md) (the app shell: [0004](decisions/0004-docking-drag-model.md), [0005](decisions/0005-commands-extension-point.md)).
+- `decisions/`: numbered decision records (why, not how). Newest is [0007](decisions/0007-extension-api.md) (the extension API and roadmap). The app shell: [0004](decisions/0004-docking-drag-model.md), [0005](decisions/0005-commands-extension-point.md), [0006](decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
 - `generated/`: files written by `npm run docs:gen`. Never edit by hand.
 - `archive/`: docs for shipped releases, see [archive/README.md](archive/README.md).
 - `superpowers/`: working specs and plans for the current milestone.

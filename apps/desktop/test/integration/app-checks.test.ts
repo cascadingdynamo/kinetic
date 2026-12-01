@@ -1,5 +1,5 @@
 /**
- * Problems panel, status bar count and open-in-editor, in the real window. The editor is a tiny
+ * Live Checks panel, status bar count and open-in-editor, in the real window. The editor is a tiny
  * script that records the arguments it was started with. Set KINETIC_LOOK_SHOTS=<folder> to save
  * screenshots of the panel (a schema error, a component build error and a clip error) and the
  * status bar.
@@ -32,7 +32,7 @@ afterEach(async () => {
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 function temp(): string {
-  const d = mkdtempSync(join(tmpdir(), "kinetic-problems-"));
+  const d = mkdtempSync(join(tmpdir(), "kinetic-checks-"));
   temps.push(d);
   return d;
 }
@@ -53,7 +53,7 @@ async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
   return { a, dir };
 }
 
-describe("problems", () => {
+describe("checks", () => {
   it("a component that throws shows a clip error row; clicking calls openInEditor with file and line", async () => {
     const { a } = await open("problems");
     // The editor: a script that writes the arguments it got, one per line.
@@ -65,7 +65,7 @@ describe("problems", () => {
       `window.kinetic.settings.update({ editorCommand: ${JSON.stringify(`"${script}" --at {line} {file}`)} })`,
     );
 
-    const row = "[data-clip-id=c1] [data-clip-error=draw-threw] button";
+    const row = "[data-check-group=c1] [data-check=draw-threw] button";
     await vi.waitFor(
       async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
       {
@@ -77,7 +77,7 @@ describe("problems", () => {
     expect(text).toContain("Boom could not draw");
     expect(text).toContain("Boom, frame 0");
     // The status bar counts it.
-    expect(await a.ui("document.querySelector('[data-status=problems]')?.dataset.count")).toBe("1");
+    expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1");
 
     await a.ui(`document.querySelector('${row}').click()`);
     await vi.waitFor(() => expect(existsSync(log)).toBe(true), { timeout: 10000 });
@@ -103,19 +103,61 @@ describe("problems", () => {
     expect(bad).toContain("line");
   });
 
-  it("the status bar count opens the Problems panel", async () => {
+  it("the Checks panel title, empty state and status text", async () => {
+    const { a } = await open("ok");
+    const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    const button = "document.querySelector('[data-status=checks] button')";
+    expect(await a.ui(`${button}.getAttribute('aria-label')`)).toBe("All checks pass");
+    // The face is a badge: an icon, no words.
+    expect(await a.ui(`${button}.querySelector('[data-badge=pass]') !== null`)).toBe(true);
+    expect(await a.ui(`${button}.innerText.trim()`)).toBe("");
+    await a.ui(`${button}.click()`);
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
+    );
+    expect(
+      await a.ui("document.querySelector('.k-tab[data-panel=checks]')?.textContent"),
+    ).toContain("Live Checks");
+    const body = (await a.ui(
+      "document.querySelector('[data-panel-body=checks]').textContent",
+    )) as string;
+    expect(body).toContain("All checks pass");
+    // Two errors and a warning read short: "2 errors, 1 warning".
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [{ severity: 'error', message: 'a' }, { severity: 'error', message: 'b' }, { severity: 'warning', message: 'c' }], subscribe: () => () => {} }), 0)",
+    );
+    await vi.waitFor(async () =>
+      expect(await a.ui(`${button}.getAttribute('aria-label')`)).toBe("2 errors, 1 warning"),
+    );
+    expect(
+      await a.ui(
+        `[...${button}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`,
+      ),
+    ).toEqual(["error2", "warning1"]);
+    // The list keeps room for its scrollbar, so rows never narrow when it starts to scroll.
+    expect(
+      await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
+    ).toBe("stable");
+    // Changes are announced politely, in words.
+    expect(
+      await a.ui("document.querySelector('[data-status=checks] [role=status]')?.textContent"),
+    ).toBe("2 errors, 1 warning");
+  });
+
+  it("the status bar count opens the Live Checks panel", async () => {
     const { a } = await open("problems");
     await vi.waitFor(async () =>
-      expect(await a.ui("document.querySelector('[data-status=problems]')?.dataset.count")).toBe(
-        "1",
+      expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1"),
+    );
+    expect(
+      await a.ui(
+        "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
       ),
-    );
-    expect(await a.ui("document.querySelector('[data-status=problems] button').textContent")).toBe(
-      "1 problem",
-    );
-    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    ).toBe("1 error");
+    await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () =>
-      expect(await a.ui("!!document.querySelector('[data-panel-body=problems]')")).toBe(true),
+      expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
     );
   });
 
@@ -167,7 +209,7 @@ describe("problems", () => {
     })()`);
     expect(px).toEqual([255, 45, 85, 255]);
     expect(
-      await a.ui("!!document.querySelector('[data-clip-id=spin] [data-clip-error=timed-out]')"),
+      await a.ui("!!document.querySelector('[data-check-group=spin] [data-check=timed-out]')"),
     ).toBe(true);
   });
 
@@ -184,7 +226,7 @@ describe("problems", () => {
       writeFileSync(join(shots, name), await a.capture());
     };
     const codes = async () => (await a.ui(`${STORE}.problems.map((p) => p.code)`)) as string[];
-    const rows = () => a.ui("document.querySelectorAll('.k-problem').length");
+    const rows = () => a.ui("document.querySelectorAll('.k-check').length");
 
     // A component that does not build: the open project stays, the clip error stays too.
     writeFileSync(
@@ -198,11 +240,13 @@ describe("problems", () => {
       timeout: 15000,
     });
     expect(await codes()).toContain("missing-asset-file");
-    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () => expect(await rows()).toBe(3));
-    expect(await a.ui("document.querySelector('[data-status=problems]').textContent")).toBe(
-      "3 problems",
-    );
+    expect(
+      await a.ui(
+        "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
+      ),
+    ).toBe("3 errors");
     await shoot("task-13-problems-build.png");
 
     // A project.json that breaks the schema.
@@ -215,11 +259,11 @@ describe("problems", () => {
     await shoot("task-13-problems-schema.png");
   });
 
-  it("a mistake only the preview worker finds (an invalid prop) shows in Problems, the count and the title; fixing it clears them", async () => {
+  it("a mistake only the preview worker finds (an invalid prop) shows in Live Checks, the count and the title; fixing it clears them", async () => {
     const { a, dir } = await open("ok");
     const file = join(dir, "project.json");
     const proj = JSON.parse(readFileSync(file, "utf8"));
-    const COUNT = "document.querySelector('[data-status=problems]')?.dataset.count";
+    const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
 
     proj.tracks[0].clips[0].props.size = -5; // Badge's size has min 1
@@ -232,21 +276,102 @@ describe("problems", () => {
       { timeout: 15000 },
     );
     expect(await a.ui(`${STORE}.problems`)).toEqual([]); // main didn't find it
-    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await a.ui("document.querySelector('[data-status=checks] button').click()");
     await vi.waitFor(async () =>
       expect(
         await a.ui(
-          "[...document.querySelectorAll('.k-problem')].some((r) => /size/.test(r.textContent))",
+          "[...document.querySelectorAll('.k-check')].some((r) => /size/.test(r.textContent))",
         ),
       ).toBe(true),
     );
     expect(Number(await a.ui(COUNT))).toBeGreaterThanOrEqual(1);
-    await vi.waitFor(async () => expect(await a.title()).toContain("— problems"));
+    await vi.waitFor(async () => expect(await a.title()).toContain("— errors"));
 
     proj.tracks[0].clips[0].props.size = 300;
     writeFileSync(file, JSON.stringify(proj, null, 2));
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
-    await vi.waitFor(async () => expect(await a.title()).not.toContain("— problems"));
-    expect(await a.ui("document.querySelectorAll('.k-problem').length")).toBe(0);
+    await vi.waitFor(async () => expect(await a.title()).not.toContain("— errors"));
+    expect(await a.ui("document.querySelectorAll('.k-check').length")).toBe(0);
+  });
+
+  it("a check source registered through the API shows its rows in the Live Checks panel and in the count", async () => {
+    const { a } = await open("ok");
+    const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [{ severity: 'warning', message: 'From a test source', code: 'test' }], subscribe: () => () => {} }), 0)",
+    );
+    await a.ui("document.querySelector('[data-status=checks] button').click()");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-check=test]')?.textContent")).toContain(
+        "From a test source",
+      ),
+    );
+    expect(await a.ui(COUNT)).toBe("1");
+    await a.ui("(window.__off(), 0)");
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"));
+  });
+  it("the count appearing, changing or disappearing does not move the version label", async () => {
+    // The version label is the last item on the right; the count sits to its left.
+    const VERSION = `(() => {
+      const r = document.querySelector('.k-statusbar-right').lastElementChild.getBoundingClientRect();
+      return [r.left, r.right, r.top, r.height];
+    })()`;
+    const COUNT = "document.querySelector('[data-status=checks]')?.dataset.count";
+
+    const SLOT = `(() => { const r = document.querySelector('[data-status=checks]')?.getBoundingClientRect(); return r ? [r.left, r.width] : null; })()`;
+    // No project and no checks: the count's slot is there, empty.
+    const bare = await launchApp({ size: [1280, 800] });
+    app = bare;
+    await vi.waitFor(
+      async () =>
+        expect(await bare.ui("!!document.querySelector('.k-statusbar-right')")).toBe(true),
+      { timeout: 15000 },
+    );
+    expect(await bare.ui(COUNT)).toBeUndefined();
+    expect(await bare.ui("document.querySelector('[data-status=checks] button')")).toBeNull();
+    const hidden = await bare.ui(VERSION);
+    const emptySlot = await bare.ui(SLOT);
+    expect(emptySlot).not.toBeNull();
+    await bare.quit();
+    app = undefined;
+
+    // A project is open: the count shows "All checks pass", then "1 warning".
+    const { a } = await open("ok");
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    expect(await a.ui(VERSION)).toEqual(hidden);
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [{ severity: 'warning', message: 'x' }], subscribe: () => () => {} }), 0)",
+    );
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("1"));
+    expect(await a.ui(VERSION)).toEqual(hidden);
+    expect(await a.ui(SLOT)).toEqual(emptySlot);
+    // 0, 1, 12 and 99+ of each: nothing beside the badges moves, and each badge keeps its place.
+    const OUTPUT = `document.querySelector('[data-status=output]').getBoundingClientRect().left`;
+    const BADGES = `[...document.querySelectorAll('[data-status=checks] [data-badge-slot]')].map(s => s.getBoundingClientRect().left)`;
+    const outputAt = await a.ui(OUTPUT);
+    let badgesAt: unknown;
+    for (const [e, w] of [
+      [1, 0],
+      [12, 1],
+      [150, 150],
+      [0, 12],
+      [0, 0],
+    ] as const) {
+      await a.ui(
+        `(() => { window.__off?.(); window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [...Array.from({ length: ${e} }, () => ({ severity: 'error', message: 'e' })), ...Array.from({ length: ${w} }, () => ({ severity: 'warning', message: 'w' }))], subscribe: () => () => {} }); return 0; })()`,
+      );
+      await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe(String(e + w)));
+      expect(await a.ui(VERSION)).toEqual(hidden);
+      expect(await a.ui(SLOT)).toEqual(emptySlot);
+      expect(await a.ui(OUTPUT)).toBe(outputAt);
+      badgesAt ??= await a.ui(BADGES);
+      expect(await a.ui(BADGES)).toEqual(badgesAt);
+    }
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('[data-status=checks] [data-badge]')].map(b => b.textContent)",
+      ),
+    ).toEqual([""]);
   });
 });

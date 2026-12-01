@@ -1,14 +1,50 @@
 /**
  * What the window shows while no project is open: open a folder, pick a recent project, or try
- * the example. Dropping a project folder anywhere also works (see FileDropOverlay).
+ * the example. Dropping a project folder anywhere also works (see FileDropOverlay). A project
+ * that won't open says why right where the user acted: in its recent row (in place of the path),
+ * or just under the actions (also for opens that began elsewhere: the command line, a second
+ * launch, the last project). Both spots already have room, so nothing moves.
  */
+import { useRef } from "react";
 import { runCommand } from "../commands/registry.js";
-import { FolderIcon } from "../look/icons.js";
+import { CloseIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
-import { folderName, openProjectFolder, parentPath, useRecent } from "../project.js";
+import {
+  folderName,
+  openProjectFolder,
+  parentPath,
+  type StartFailure,
+  useRecent,
+  useStartFailure,
+} from "../project.js";
+
+function FailureText({ failure }: { failure: StartFailure }) {
+  return (
+    <>
+      <CloseIcon />
+      <span className="k-start-error-text">{failure.message}</span>
+    </>
+  );
+}
+
+/** The recent list, with a row that just failed kept in its place even once it leaves the list. */
+function useRows(recent: string[], failure: StartFailure | null): string[] {
+  const places = useRef(new Map<string, number>());
+  recent.forEach((dir, i) => {
+    places.current.set(dir, i);
+  });
+  const dir = failure?.slot === "recent" ? failure.dir : undefined;
+  if (dir === undefined || recent.includes(dir)) return recent;
+  const rows = [...recent];
+  rows.splice(Math.min(places.current.get(dir) ?? 0, rows.length), 0, dir);
+  return rows;
+}
 
 export function StartScreen() {
   const recent = useRecent();
+  const failure = useStartFailure();
+  const rows = useRows(recent, failure);
+  const rowFailure = failure?.slot === "recent" ? failure : null;
   return (
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
@@ -30,28 +66,42 @@ export function StartScreen() {
             Open project…
           </Button>
           <Button onClick={() => void runCommand("file.openExample")}>Open example</Button>
+          {failure?.slot === "actions" && (
+            <p className="k-start-error" data-start-error role="alert" title={failure.message}>
+              <FailureText failure={failure} />
+            </p>
+          )}
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
           <h2 className="k-start-recent-title" id="k-start-recent-title">
             Recent
           </h2>
-          {recent.length === 0 ? (
+          {rows.length === 0 ? (
             <p className="k-start-recent-empty">Projects you open show up here.</p>
           ) : (
             <ul className="k-start-recent-list">
-              {recent.map((dir) => (
-                <li key={dir}>
-                  <button
-                    type="button"
-                    className="k-start-recent-item"
-                    title={dir}
-                    onClick={() => void openProjectFolder(dir)}
-                  >
-                    <span className="k-start-recent-name">{folderName(dir)}</span>
-                    <span className="k-start-recent-path">{parentPath(dir)}</span>
-                  </button>
-                </li>
-              ))}
+              {rows.map((dir) => {
+                const failed = rowFailure?.dir === dir ? rowFailure : null;
+                return (
+                  <li key={dir}>
+                    <button
+                      type="button"
+                      className="k-start-recent-item"
+                      title={failed ? `${failed.message}\n${dir}` : dir}
+                      onClick={() => void openProjectFolder(dir, "recent")}
+                    >
+                      <span className="k-start-recent-name">{folderName(dir)}</span>
+                      {failed ? (
+                        <span className="k-start-error" data-start-error role="alert">
+                          <FailureText failure={failed} />
+                        </span>
+                      ) : (
+                        <span className="k-start-recent-path">{parentPath(dir)}</span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </section>

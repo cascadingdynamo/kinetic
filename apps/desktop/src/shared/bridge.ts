@@ -6,6 +6,7 @@
 import type { Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { OutputEntry } from "./output-entry.js";
 import type { Settings } from "./settings-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -19,8 +20,14 @@ export interface ProjectPayload {
   reason: "open" | "reload" | "gone";
 }
 
-/** The answer to opening a project: on failure, a message fit to show the user as it is. */
-export type OpenResult = { ok: true } | { ok: false; message: string };
+/**
+ * The answer to opening a project: on failure, a message fit to show the user as it is.
+ * `project` is true when the cause is the user's own project (a missing folder, bad files): it
+ * goes to Output. Without it the failure is an application issue.
+ */
+export type OpenResult = { ok: true } | OpenFailure;
+/** A failed open: `project` marks the user's own problem (see shared/project-error.ts). */
+export type OpenFailure = { ok: false; message: string; project?: true };
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
 export interface LastSession {
@@ -32,7 +39,7 @@ export interface LastSession {
 }
 
 export interface KineticBridge {
-  app: { version: string };
+  app: { version: string; testHooks: boolean };
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
@@ -52,8 +59,12 @@ export interface KineticBridge {
     listReports(): Promise<CrashSummary[]>;
     /** One report, with the home folder hidden as `~`. Rejects for an unknown id. */
     readReport(id: string): Promise<CrashReport>;
-    /** Copies a report to the clipboard as plain text (home folder hidden). */
-    copyReport(id: string): Promise<void>;
+    /** Copies a report to the clipboard as plain text (home folder hidden). `includeOutput`
+        (default true) adds the Output log of the run. */
+    copyReport(
+      id: string,
+      opts?: { includeOutput?: boolean; includeSystem?: boolean },
+    ): Promise<void>;
     /** Opens the diagnostics folder (never a file in it) in the file manager. */
     openFolder(): Promise<void>;
     /** Sends a log line or an error to main, which writes it. Fire and forget. */
@@ -62,6 +73,11 @@ export interface KineticBridge {
         claims (component code runs there). Fire and forget. */
     sendWorker(msg: DiagMessage): void;
   };
+  output: {
+    /** Sends one Output entry to main, which saves it to this run's file. Rejects a malformed
+        entry; long text is cut (text 4 KB, detail 16 KB). */
+    append(entry: OutputEntry): Promise<void>;
+  };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */
     setZoom(factor: number): Promise<void>;
@@ -69,6 +85,11 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
+  };
+  clipboard: {
+    /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects
+        for a non-string or text over 1 MB. */
+    writeText(text: string): Promise<void>;
   };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
@@ -80,9 +101,9 @@ export interface KineticBridge {
     close(): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */
     onPayload(cb: (p: ProjectPayload) => void): () => void;
-    /** Calls `cb` with the message when a project opened by the app itself (launch folder,
+    /** Calls `cb` with the failure when a project opened by the app itself (launch folder,
         second launch, last project) could not open. */
-    onError(cb: (message: string) => void): () => void;
+    onError(cb: (failure: OpenFailure) => void): () => void;
     /** Shows the open project's folder in the file manager. */
     revealFolder(): Promise<void>;
     /**

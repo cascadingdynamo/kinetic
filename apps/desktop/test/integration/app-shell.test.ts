@@ -27,6 +27,14 @@ describe.each([
     return app;
   };
 
+  it("a normal launch exposes no window.__kinetic handles and the app still works", async () => {
+    app = await launchApp({ size: [width, height], testHooks: false });
+    expect(await app.ui("Object.keys(window).filter((k) => k.startsWith('__kinetic'))")).toEqual(
+      [],
+    );
+    expect(await app.ui("!!document.querySelector('[data-dock]')")).toBe(true);
+  });
+
   it("has no native menu bar, only the app's own menus", async () => {
     const a = await start();
     expect(await a.nativeMenu()).toBe(false);

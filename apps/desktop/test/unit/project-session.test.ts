@@ -14,8 +14,9 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
-import { ProjectSession } from "../../src/main/project-session.js";
+import { ProjectSession, projectFsError } from "../../src/main/project-session.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { ipcMessage, isProjectError } from "../../src/shared/project-error.js";
 
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 const temps: string[] = [];
@@ -28,7 +29,66 @@ function temp(): string {
   return d;
 }
 
+const fsErr = (code: string, path?: string) =>
+  Object.assign(new Error(`${code}: oops`), { code, ...(path ? { path } : {}) });
+/** chmod does not stop root, and Windows has no POSIX modes. */
+const canChmod = process.platform !== "win32" && process.getuid?.() !== 0;
+
+describe("projectFsError: file-system errors on the user's own folder are project errors", () => {
+  const dir = join(tmpdir(), "proj");
+  it.each([
+    [
+      "EACCES",
+      join(dir, "components", "A.ts"),
+      "Kinetic can't read components/A.ts: permission denied",
+    ],
+    ["EPERM", dir, "Kinetic can't read this folder: permission denied"],
+    ["ENOENT", join(dir, "logo.png"), "logo.png disappeared while the project was opening"],
+    ["EISDIR", join(dir, "logo.png"), "logo.png is a folder, not a file"],
+    ["ENOTDIR", join(dir, "components"), "components is a file, not a folder"],
+    ["ELOOP", join(dir, "loop"), "loop is a link that points back to itself"],
+  ])("%s", (code, path, words) => {
+    const e = projectFsError(fsErr(code, path), dir);
+    expect(isProjectError(e)).toBe(true);
+    expect(ipcMessage(e)).toBe(words);
+  });
+  it("an error outside the folder, a system limit or a non-fs error is not the project's", () => {
+    expect(projectFsError(fsErr("EACCES", join(tmpdir(), "elsewhere")), dir)).toBeNull();
+    expect(projectFsError(fsErr("EMFILE", join(dir, "a")), dir)).toBeNull();
+    expect(projectFsError(new TypeError("x is undefined"), dir)).toBeNull();
+  });
+});
+
 describe("ProjectSession", () => {
+  it.skipIf(!canChmod)("open on a folder Kinetic may not read is a project error", async () => {
+    const dir = temp();
+    cpSync(fx("ok"), dir, { recursive: true });
+    chmodSync(dir, 0o000);
+    try {
+      const e = await ProjectSession.open(dir, () => {}).catch((x: unknown) => x);
+      expect(isProjectError(e)).toBe(true);
+      expect(ipcMessage(e)).toBe("Kinetic can't read this folder: permission denied");
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+  });
+
+  it.skipIf(!canChmod)(
+    "open with an asset Kinetic may not read is a project error naming it",
+    async () => {
+      const dir = temp();
+      cpSync(fx("ok"), dir, { recursive: true });
+      writeFileSync(join(dir, "logo.png"), "png");
+      const json = JSON.parse(readFileSync(join(dir, "project.json"), "utf8"));
+      json.assets = [{ id: "logo", type: "image", path: "logo.png" }];
+      writeFileSync(join(dir, "project.json"), JSON.stringify(json));
+      chmodSync(join(dir, "logo.png"), 0o000);
+      const e = await ProjectSession.open(dir, () => {}).catch((x: unknown) => x);
+      expect(isProjectError(e)).toBe(true);
+      expect(ipcMessage(e)).toBe("Kinetic can't read logo.png: permission denied");
+    },
+  );
+
   it("open sends one payload with reason 'open' and the folder name", async () => {
     const got: ProjectPayload[] = [];
     const s = await ProjectSession.open(fx("ok"), (p) => got.push(p));

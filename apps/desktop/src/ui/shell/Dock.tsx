@@ -16,6 +16,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 import { registerBuiltInPanels } from "../panels/builtins.js";
 import { useStore } from "../store.js";
+import { exposeForTests } from "../test-hooks.js";
 
 export const AUTOSAVE_MS = 300;
 /** Below this window width the Edit layout gets cramped; Compact is suggested. */
@@ -33,7 +34,7 @@ export function Dock() {
     registerBuiltInPanels();
     layout.mount(el);
     // A handle for the integration tests and for poking at the layout from devtools.
-    Object.assign(window, { __kineticLayout: layout });
+    exposeForTests("__kineticLayout", layout);
     const offCommands = registerLayoutCommands({
       savePreset: () => setNaming(true),
       notify: (t) => toast(t),
