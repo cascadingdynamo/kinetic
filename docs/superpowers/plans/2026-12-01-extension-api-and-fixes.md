@@ -13,7 +13,7 @@
 - `docs/superpowers/handoffs/2026-12-01-after-m2-build.md`, "Deferred minors".
 - `docs/superpowers/specs/2026-11-30-video-app-foundation-design.md` §9 (milestones) and §12 ("One capability, two interfaces").
 - `docs/decisions/0005-commands-extension-point.md`, `0003-documentation-hygiene.md`, `0001-...` (ADR template).
-- The owner-agreed scope recorded in Task 12's ADR.
+- The owner-agreed scope recorded in Task 13's ADR.
 
 ## Global Constraints
 
@@ -23,7 +23,7 @@
 - Before each commit check `git config user.name` is `cascade` and `git config core.bare` is `false`. Never skip the pre-commit hook (`npm run check:fast`).
 - Run the full `npm run check` (adds integration tests) before a task is reported done. Integration tests launch offscreen Electron windows through `apps/desktop/test/integration/app-harness.ts`.
 - Push the branch after each completed, reviewed task (owner rule: backups). Do not push only to trigger CI (Actions minutes are scarce); do not open the PR until the final review passes.
-- Doc-touch rule is PR-level: Task 12 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
+- Doc-touch rule is PR-level: Task 13 changes the desktop and tooling docs, so intermediate commits need no `Docs: unaffected` trailer.
 - `KINETIC_API_VERSION = "0.1.0"`. While 0.x, any minor may break; 1.0 only after two features have lived behind the API through one milestone unchanged.
 - Everything public lives in `apps/desktop/src/ui/extension-api/index.ts` (types and the version constant only; it imports nothing from the app, only `react` types).
 - Out of scope: `applyOperations` (comes with M3 operations), plugin format, manifest, install flow, sandbox, version-range checking, the "Project info" demo extension, the drag overlay (Option A redesign comes separately), AppImage packaging (next PR).
@@ -804,7 +804,47 @@ git commit -m "feat(desktop): name the os in crash reports and let the user leav
 
 ---
 
-### Task 12: ADR 0007, docs and roadmap
+### Task 12: Rename "Problems" to "Checks" in the UI and the public API (UI)
+
+Owner decision (2026-12-01): the Problems panel becomes **Checks**. It shows what's wrong with the project *now* (errors, warnings and, later, edit-lint checks). Output is the history. API 0.1.0 has not been released yet, so this is the cheap moment to rename its public members too.
+
+**UI task.** Implementer and reviewer load `design-skills:ux-writing`, `design-skills:interaction-design` and `design-skills:accessibility-audit`. No content shifts.
+
+**Scope:**
+- **User-facing text:**
+  - Panel title "Checks", Window menu "Show Checks".
+  - Empty state "All checks pass".
+  - Status count `No issues found` → use `All checks pass` / `1 error` / `2 errors, 1 warning`. Keep tone and icon as today.
+  - Tooltip "Open Checks".
+  - ARIA labels: "Project checks", "Checks in Clip c1".
+  - Every remaining "problem(s)" a user can read in the desktop UI, including KitShowcase.
+- **Panel id:**
+  - `problems` → `checks`, so the command becomes `window.show.checks`.
+  - Saved layouts and user presets that contain `problems` must load: map the old id to `checks` in layout validation/restore, and add a test with an old saved layout.
+- **Public API (`extension-api/index.ts`), renamed before 0.1.0 ships:**
+  - `ApiProblem` → `ApiCheck`, `ApiProblemSource` → `ApiCheckSource`, `ApiProblemCounts` → `ApiCheckCounts`
+  - `registerProblemSource` → `registerCheckSource`
+  - `api.problems` → `api.checks`
+  - Contract test `describe` names follow, and the surface test still passes.
+- **Internal desktop names:**
+  - `ui/problems/` → `ui/checks/`, `Problems.tsx` → `Checks.tsx`, `extensions/problem-count` → `extensions/check-count` (item `checkCount.status`)
+  - Data attributes `data-problem*` → `data-check*`, `data-status=problems` → `data-status=checks`. Update the integration selectors; the assertions stay the same.
+- **Out of scope:**
+  - `packages/project`'s `Problem` type and the CLI's `validate` output wording. That is engine/CLI vocabulary for agents. Add one line in Task 13's docs noting that the UI calls them checks.
+  - Historical docs.
+
+- [ ] Step 1: Write failing tests:
+  - "an old saved layout with a problems panel restores it as checks"
+  - "the Checks panel title, empty state and status text"
+  - the contract surface for the renamed members
+- [ ] Step 2: Run them and see them fail.
+- [ ] Step 3: Rename (mechanical, plus the layout migration).
+- [ ] Step 4: Run `npm run check` and confirm it passes. Grep the desktop UI source for user-visible "problem" and expect none.
+- [ ] Step 5: Commit `refactor(desktop)!: rename problems to checks in the ui and the extension api`. The `!` is fine: API 0.x.
+
+---
+
+### Task 13: ADR 0007, docs and roadmap
 
 **Files:**
 - Create: `docs/decisions/0007-extension-api.md` (template: `0001`)
