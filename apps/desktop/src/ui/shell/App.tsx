@@ -10,12 +10,14 @@ import { Palette } from "../commands/Palette.js";
 import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
+import { createKineticApi } from "../extension-api/host.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { startPlayback } from "../panels/preview/playback.js";
+import { registerBuiltInProblemSources } from "../problems/builtin-sources.js";
 import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
@@ -47,6 +49,7 @@ export function App({ menuBar, children }: AppProps) {
     const offPlayback = startPlayback();
     const offKeys = installKeyHandler(window);
     const offConnect = connectProject();
+    const offProblems = registerBuiltInProblemSources(createKineticApi("problems"));
     // A settings file that could not be read was reset at start: say so once.
     void window.kinetic.settings
       .notice()
@@ -55,6 +58,7 @@ export function App({ menuBar, children }: AppProps) {
     const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
     return () => {
       offNotice();
+      offProblems();
       offConnect();
       offKeys();
       offPlayback();

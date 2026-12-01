@@ -65,7 +65,7 @@ describe("problems", () => {
       `window.kinetic.settings.update({ editorCommand: ${JSON.stringify(`"${script}" --at {line} {file}`)} })`,
     );
 
-    const row = "[data-clip-id=c1] [data-clip-error=draw-threw] button";
+    const row = "[data-problem-group=c1] [data-problem=draw-threw] button";
     await vi.waitFor(
       async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
       {
@@ -167,7 +167,7 @@ describe("problems", () => {
     })()`);
     expect(px).toEqual([255, 45, 85, 255]);
     expect(
-      await a.ui("!!document.querySelector('[data-clip-id=spin] [data-clip-error=timed-out]')"),
+      await a.ui("!!document.querySelector('[data-problem-group=spin] [data-problem=timed-out]')"),
     ).toBe(true);
   });
 
@@ -248,5 +248,23 @@ describe("problems", () => {
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
     await vi.waitFor(async () => expect(await a.title()).not.toContain("— problems"));
     expect(await a.ui("document.querySelectorAll('.k-problem').length")).toBe(0);
+  });
+
+  it("a problem source registered through the API shows its rows in the Problems panel and in the count", async () => {
+    const { a } = await open("ok");
+    const COUNT = "document.querySelector('[data-status=problems]')?.dataset.count";
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: 15000 });
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerProblemSource({ id: 'test.src', get: () => [{ severity: 'warning', message: 'From a test source', code: 'test' }], subscribe: () => () => {} }), 0)",
+    );
+    await a.ui("document.querySelector('[data-status=problems] button').click()");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.querySelector('[data-problem=test]')?.textContent")).toContain(
+        "From a test source",
+      ),
+    );
+    expect(await a.ui(COUNT)).toBe("1");
+    await a.ui("(window.__off(), 0)");
+    await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"));
   });
 });

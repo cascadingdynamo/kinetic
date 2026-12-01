@@ -5,54 +5,17 @@
  * that line in the editor. Severity is a word and an icon shape as well as a colour.
  */
 import "./problems.css";
-import type { ClipError } from "@kinetic/engine";
-import type { Problem } from "@kinetic/project";
-import { NO_EDITOR } from "../../shared/messages.js";
-import { openSettings } from "../commands/overlays.js";
+import { useSyncExternalStore } from "react";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import { allProblems, useStore } from "../store.js";
-
-/** What the page shows for a failed call: main's own words, without Electron's wrapper. */
-export function ipcMessage(e: unknown): string {
-  const raw = e instanceof Error ? e.message : String(e);
-  return raw.replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
-}
-
-/** Opens a project file at a line; a failure becomes a toast saying why. */
-export async function openSource(file: string, line?: number): Promise<void> {
-  try {
-    await window.kinetic.project.openInEditor(file, line);
-  } catch (e) {
-    const message = ipcMessage(e);
-    // No editor yet: the way forward is one click away, in Settings.
-    if (message === NO_EDITOR) {
-      useStore
-        .getState()
-        .toast(message, "warn", [{ label: "Open settings", run: () => openSettings("editor") }]);
-    } else useStore.getState().toast(message, "bad");
-  }
-}
-
-async function openClip(c: ClipError): Promise<void> {
-  const where = await window.kinetic.project
-    .locateClip({ clipId: c.clipId, component: c.component, kind: c.kind })
-    .catch(() => null);
-  if (!where) {
-    useStore.getState().toast(`Couldn't find the code for clip ${c.clipId}`, "bad");
-    return;
-  }
-  await openSource(where.file, where.line);
-}
+import {
+  listProblems,
+  type ProblemEntry,
+  problemCounts,
+  subscribeProblems,
+} from "../problems/registry.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
-
-function place(p: Problem): string {
-  if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";
-  const at =
-    p.line === undefined ? "" : `:${p.line}${p.column === undefined ? "" : `:${p.column}`}`;
-  return `${p.file}${at}`;
-}
 
 interface RowProps {
   severity: "error" | "warning";
@@ -102,10 +65,38 @@ function summary(errors: number, warnings: number): string {
   return errors > 0 ? e : w;
 }
 
+/** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
+function arrange(list: readonly ProblemEntry[]) {
+  const ungrouped = list
+    .filter((p) => p.group === undefined)
+    .sort((a, b) => Number(b.severity === "error") - Number(a.severity === "error"));
+  const groups = new Map<string, { title: string; rows: ProblemEntry[] }>();
+  for (const p of list) {
+    if (p.group === undefined) continue;
+    const g = groups.get(p.group.id) ?? { title: p.group.title, rows: [] };
+    g.rows.push(p);
+    groups.set(p.group.id, g);
+  }
+  return { ungrouped, groups: [...groups] };
+}
+
+function rowFor(p: ProblemEntry, key: string) {
+  return (
+    <Row
+      key={key}
+      severity={p.severity}
+      message={p.message}
+      where={p.where ?? ""}
+      onOpen={p.open}
+      attrs={p.code !== undefined ? { "data-problem": p.code } : {}}
+    />
+  );
+}
+
 export function ProblemsPanel() {
-  const problems = useStore(allProblems);
-  const clipErrors = useStore((s) => s.clipErrors);
-  if (problems.length === 0 && clipErrors.length === 0) {
+  const list = useSyncExternalStore(subscribeProblems, listProblems);
+  const { errors, warnings } = problemCounts();
+  if (list.length === 0) {
     return (
       <div className="k-panel" data-panel-body="problems">
         <EmptyState
@@ -116,51 +107,23 @@ export function ProblemsPanel() {
       </div>
     );
   }
-  const ordered = [...problems].sort(
-    (a, b) => Number(b.severity === "error") - Number(a.severity === "error"),
-  );
-  const byClip = new Map<string, ClipError[]>();
-  for (const c of clipErrors) byClip.set(c.clipId, [...(byClip.get(c.clipId) ?? []), c]);
-  const errors = problems.filter((p) => p.severity === "error").length + clipErrors.length;
-  const warnings = problems.length - problems.filter((p) => p.severity === "error").length;
+  const { ungrouped, groups } = arrange(list);
   return (
     <div className="k-panel k-problems" data-panel-body="problems">
       <p className="k-problems-summary" role="status">
         {summary(errors, warnings)}
       </p>
       <div className="k-problems-scroll">
-        {ordered.length > 0 && (
+        {ungrouped.length > 0 && (
           <ul className="k-problems-list" aria-label="Project problems">
-            {ordered.map((p, i) => {
-              const target = p.file ?? (p.path.length > 0 ? "project.json" : undefined);
-              return (
-                <Row
-                  // biome-ignore lint/suspicious/noArrayIndexKey: problems have no id; the list is replaced whole
-                  key={i}
-                  severity={p.severity}
-                  message={p.message}
-                  where={place(p)}
-                  onOpen={target !== undefined ? () => void openSource(target, p.line) : undefined}
-                  attrs={{ "data-problem": p.code }}
-                />
-              );
-            })}
+            {ungrouped.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
           </ul>
         )}
-        {[...byClip].map(([clipId, list]) => (
-          <section key={clipId} className="k-problems-clip" data-clip-id={clipId}>
-            <h3 className="k-problems-clip-title">Clip {clipId}</h3>
-            <ul className="k-problems-list" aria-label={`Errors in clip ${clipId}`}>
-              {list.map((c) => (
-                <Row
-                  key={`${c.component}:${c.kind}:${c.frame}:${c.message}`}
-                  severity="error"
-                  message={c.message}
-                  where={`${c.component}, frame ${c.frame}`}
-                  onOpen={() => void openClip(c)}
-                  attrs={{ "data-clip-error": c.kind }}
-                />
-              ))}
+        {groups.map(([id, g]) => (
+          <section key={id} className="k-problems-clip" data-problem-group={id}>
+            <h3 className="k-problems-clip-title">{g.title}</h3>
+            <ul className="k-problems-list" aria-label={`Problems in ${g.title}`}>
+              {g.rows.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
             </ul>
           </section>
         ))}
