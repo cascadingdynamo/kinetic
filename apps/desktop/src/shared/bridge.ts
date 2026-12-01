@@ -70,6 +70,11 @@ export interface KineticBridge {
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
   };
+  clipboard: {
+    /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects
+        for a non-string or text over 1 MB. */
+    writeText(text: string): Promise<void>;
+  };
   project: {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
     openDialog(): Promise<string | null>;

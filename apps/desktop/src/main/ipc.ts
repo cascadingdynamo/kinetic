@@ -68,6 +68,7 @@ const CHANNELS = [
   "window:setFullScreen",
   "window:isFullScreen",
   "window:setTitle",
+  "clipboard:writeText",
   "project:openDialog",
   "project:open",
   "project:openExample",
@@ -84,6 +85,7 @@ const CHANNELS = [
 ] as const;
 
 const MISSING = "This folder doesn't exist";
+const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
 export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
@@ -131,6 +133,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("window:setTitle", (e, title: unknown) => {
     if (typeof title !== "string") throw new Error("window:setTitle expects a string");
     BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
+  });
+  ipcMain.handle("clipboard:writeText", (e, text: unknown) => {
+    requireUi(e, "clipboard:writeText");
+    if (typeof text !== "string" || text.length > CLIPBOARD_MAX) {
+      throw new Error("clipboard:writeText expects text up to 1 MB");
+    }
+    clipboard.writeText(text);
   });
 
   // ---- diagnostics ----

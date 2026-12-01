@@ -82,6 +82,51 @@ module.exports = {
       to: { path: "(^|/)node_modules/dockview-core(/|$)" },
     },
     {
+      name: "extensions-use-only-the-public-api",
+      comment:
+        "An extension under src/ui/extensions/<name>/ may import only its own folder (code and " +
+        "css), the extension API (extension-api/index.ts), the kit, the icons and React. Never " +
+        "the store, layout, registries, bridge or another extension.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/ui/extensions/([^/]+)/" },
+      to: {
+        pathNot: [
+          "^apps/desktop/src/ui/extensions/$1/",
+          "^apps/desktop/src/ui/extension-api/index\\.ts$",
+          "^apps/desktop/src/ui/look/kit/",
+          "^apps/desktop/src/ui/look/icons\\.tsx$",
+          "(^|/)node_modules/react/",
+          "(^|/)node_modules/@types/react/",
+        ],
+      },
+    },
+    {
+      name: "extensions-use-only-the-public-api",
+      comment:
+        "The installed list (src/ui/extensions/index.ts) may import only the extension folders " +
+        "and the extension API.",
+      severity: "error",
+      from: { path: "^apps/desktop/src/ui/extensions/index\\.ts$" },
+      to: {
+        pathNot: [
+          "^apps/desktop/src/ui/extensions/[^/]+/",
+          "^apps/desktop/src/ui/extension-api/index\\.ts$",
+        ],
+      },
+    },
+    {
+      name: "extension-api-imports-nothing-from-the-app",
+      comment:
+        "The public API (everything in src/ui/extension-api/ but host.ts) is types and a constant: " +
+        "it may import only React's types, so app refactors never reach what extensions see.",
+      severity: "error",
+      from: {
+        path: "^apps/desktop/src/ui/extension-api/",
+        pathNot: "^apps/desktop/src/ui/extension-api/host\\.ts$",
+      },
+      to: { pathNot: ["(^|/)node_modules/react/", "(^|/)node_modules/@types/react/"] },
+    },
+    {
       name: "no-unresolvable",
       comment:
         "Unresolvable imports include deep imports like @kinetic/engine/src/x (blocked by package exports).",

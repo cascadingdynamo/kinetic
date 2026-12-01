@@ -17,6 +17,13 @@ export default defineConfig({
       },
       {
         test: {
+          // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
+          name: "contract",
+          include: ["apps/desktop/test/contract/**/*.contract.test.ts"],
+        },
+      },
+      {
+        test: {
           name: "integration",
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,

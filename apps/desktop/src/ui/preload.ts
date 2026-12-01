@@ -37,6 +37,9 @@ const bridge: KineticBridge = {
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
   },
+  clipboard: {
+    writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),
+  },
   project: {
     openDialog: () => ipcRenderer.invoke("project:openDialog"),
     open: (dir) => ipcRenderer.invoke("project:open", dir),
