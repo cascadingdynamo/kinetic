@@ -55,7 +55,7 @@ async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
 
 describe("problems", () => {
   it("a component that throws shows a clip error row; clicking calls openInEditor with file and line", async () => {
-    const { a, dir } = await open("problems");
+    const { a } = await open("problems");
     // The editor: a script that writes the arguments it got, one per line.
     const log = join(temp(), "editor.log");
     const script = join(temp(), "editor.sh");
