@@ -15,13 +15,19 @@
 - The tab menu's second step has no visible heading.
 - Ghost overlaps the lower compass icons during a drag.
 
+## Fixed in the final fix wave (after the whole-branch review)
+- An unreadable settings file (no permission, a folder in its place, a `.bad` copy that can't be written) no longer stops the app: defaults for the session plus a notice; a failed save later gives one notice.
+- An over-long recent-projects list is cut to 10 instead of resetting all settings.
+- A UI renderer crash reloads the window with a toast, and the next launch shows the crash dialog even after a normal quit, until dismissed (`unseen-crash.json`).
+- Preview-worker diagnostics are always labelled `worker` by main, so component code can't forge `ui` crash reports.
+- Validation problems found only by the preview worker (schema, invalid props, unknown components, undecodable assets) now reach Problems, the status count and the title.
+
 ## Deferred minors (from the review ledger)
-LIKELY MUST-FIX are marked.
-- **Settings:** (LIKELY MUST-FIX) `SettingsStore.load` can throw on non-ENOENT read, `.bad` write or rm errors; (LIKELY MUST-FIX) `recent.max(10)` makes an 11-entry file reset all settings instead of truncating; `settings:update` accepts `editorCommand` with no sender check; save on close not awaited, no fsync; clampBounds test gaps.
-- **Crash/diagnostics:** (LIKELY MUST-FIX) fatal reports followed by a clean quit do not show the dialog next launch (show once until dismissed); UI-forwarded messages not scrubbed of project content; marker lives in userData; second SIGTERM does not force-exit; worker crashes and watchdog restarts only `console.warn` (route to diagnostics).
-- **Preview/playback:** (consider MUST-FIX) one failed frame stops drawing for the rest of playback; keyboard-focused dock tab swallows Space; sideways scroll leaves Fit; `--k-preview-pad` unused; `frame()` callers must close the bitmap; offscreen screenshots will not match export pixels; same-code `load()` while stuck re-arms the stall timer.
+- **Settings:** save on close not awaited, no fsync; clampBounds test gaps; other out-of-range fields (e.g. `uiScale`) still reset all settings (per-field fallback not done).
+- **Crash/diagnostics:** UI-forwarded messages not scrubbed of project content; marker lives in userData; second SIGTERM does not force-exit; no React error boundary per panel; some bridge calls lack a `.catch` + toast.
+- **Preview/playback:** keyboard-focused dock tab swallows Space; sideways scroll leaves Fit; `--k-preview-pad` unused; `frame()` callers must close the bitmap; offscreen screenshots will not match export pixels; same-code `load()` while stuck re-arms the stall timer.
 - **Layout/drag:** span to a non-root branch collapsed by removal returns null; `freshGroupId` ignores floating/popout groups; `removePanel` leaves empty tab groups; `window.__kineticLayout` and `__kineticPreview` exposed in prod; autosave drops changes under 300 ms before close; Ctrl+B Focus restore discards changes made in Focus; tab menu re-measures often; focus lost after a drop that rebuilds the dock; SNAP_MS duplicates a token; failed-applyChoice branch untested.
-- **Commands/UI kit:** key auto-repeat handled via `repeat`, but Space may double-fire on a focused button; palette dialog shifts as results filter; menu and palette order differ; palette ARIA via DOM hacks; command errors only go to the console; low control-border contrast; 22 px small targets; toasts pause on hover only; no behaviour tests for Menu/Dialog/NumberField; colour guard test list incomplete; `--k-scrim` will not darken on a light theme.
+- **Commands/UI kit:** palette dialog shifts as results filter; menu and palette order differ; palette ARIA via DOM hacks; command errors only go to the console; low control-border contrast; 22 px small targets; toasts pause on hover only; no behaviour tests for Menu/Dialog/NumberField; colour guard test list incomplete; `--k-scrim` will not darken on a light theme.
 - **Project/watching:** edits during initial load missed; renamed parent folder unnoticed; "showing last good" toast wrong when the project still renders; watch-failure budget refills on each flush; asset paths with `./` miss the watch filter; failed quiet reopen drops the project from Recent; second launch before handlers exist is lost.
 - **Editor opening:** residual TOCTOU between realpath and spawn; no arrow-key navigation in Problems; raw px in `problems.css`.
 - **Launcher:** the menu entry never rebuilds and silently fails if startup fails (Terminal=false); rebuild `dist` at the final HEAD before the owner launches.
