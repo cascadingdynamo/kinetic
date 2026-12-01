@@ -46,6 +46,7 @@ describe("store", () => {
     s().applyPayload(payload({ load: null, reason: "gone" }));
     expect(s().project).not.toBeNull();
     expect(s().problems.map((p) => p.message)).toContain("project folder is gone");
+    expect(s().problems.map((p) => p.code)).toContain("project-folder-gone");
   });
 
   it("shuttle: L from paused → 1×, again → 2×, again → 4×; J from forward → -1×; K pauses", () => {
@@ -79,6 +80,24 @@ describe("store", () => {
     expect(s().playback.frame).toBe(0);
     s().setFrame(500);
     expect(s().playback.frame).toBe(99);
+  });
+
+  it("reason 'open' resets playback for the new project", () => {
+    s().applyPayload(payload());
+    s().setFrame(40);
+    s().shuttle(1);
+    s().shuttle(1);
+    s().applyPayload(payload({ dir: "/q", name: "q" }, 200));
+    expect(s().playback).toMatchObject({ frame: 0, playing: false, speed: 1, playStart: null });
+    expect(s().project?.name).toBe("q");
+  });
+
+  it("a load without valid settings keeps the last good project and reports a problem", () => {
+    s().applyPayload(payload());
+    const broken = { project: {}, componentCode: "", assets: [] };
+    s().applyPayload(payload({ load: broken, reason: "reload" }));
+    expect(s().project?.durationFrames).toBe(100);
+    expect(s().problems.map((p) => p.code)).toEqual(["schema"]);
   });
 
   it("toasts add and dismiss", () => {

@@ -61,7 +61,7 @@ export interface StoreState {
 
 const GONE: Problem = {
   severity: "error",
-  code: "missing-asset-file",
+  code: "project-folder-gone",
   message: "project folder is gone",
   path: [],
 };
@@ -73,11 +73,29 @@ function clamp(n: number, duration: number): number {
   return Math.max(0, Math.min(Math.max(0, duration - 1), Math.round(n)));
 }
 
-function readSettings(load: LoadPayload): { fps: number; durationFrames: number } {
-  const settings = (load.project as { settings?: { fps?: number; durationFrames?: number } } | null)
-    ?.settings;
-  return { fps: settings?.fps ?? 30, durationFrames: settings?.durationFrames ?? 1 };
+/** fps and duration from a loaded project's settings, or null when they are missing or invalid. */
+function readSettings(load: LoadPayload): { fps: number; durationFrames: number } | null {
+  const project: unknown = load.project;
+  const settings =
+    typeof project === "object" && project !== null && "settings" in project
+      ? project.settings
+      : null;
+  if (typeof settings !== "object" || settings === null) return null;
+  const fps = "fps" in settings ? settings.fps : null;
+  const durationFrames = "durationFrames" in settings ? settings.durationFrames : null;
+  if (typeof fps !== "number" || !(fps > 0)) return null;
+  if (!Number.isInteger(durationFrames) || (durationFrames as number) < 1) return null;
+  return { fps, durationFrames: durationFrames as number };
 }
+
+const INITIAL_PLAYBACK: PlaybackState = {
+  frame: 0,
+  playing: false,
+  speed: 1,
+  loop: false,
+  playStart: null,
+  dropping: false,
+};
 
 let nextToastId = 1;
 
@@ -85,29 +103,38 @@ export const useStore = create<StoreState>()((set, get) => ({
   project: null,
   problems: [],
   clipErrors: [],
-  playback: {
-    frame: 0,
-    playing: false,
-    speed: 1,
-    loop: false,
-    playStart: null,
-    dropping: false,
-  },
+  playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", safeArea: "none" },
   toasts: [],
 
   applyPayload(p) {
-    if (p.load) {
-      const { fps, durationFrames } = readSettings(p.load);
+    const load = p.load;
+    const settings = load ? readSettings(load) : null;
+    if (load && settings) {
+      const { fps, durationFrames } = settings;
       set((s) => ({
-        project: { dir: p.dir, name: p.name, load: p.load as LoadPayload, fps, durationFrames },
+        project: { dir: p.dir, name: p.name, load, fps, durationFrames },
         problems: p.problems,
         clipErrors: [],
-        playback: { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+        playback:
+          p.reason === "open"
+            ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
+            : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
       }));
-    } else {
-      set({ problems: p.reason === "gone" ? [...p.problems, GONE] : p.problems });
+      return;
     }
+    // Not renderable (or settings missing): keep the last good project, replace problems.
+    const extra: Problem[] = [];
+    if (load) {
+      extra.push({
+        severity: "error",
+        code: "schema",
+        message: "project settings (fps, durationFrames) are missing or invalid",
+        path: ["settings"],
+      });
+    }
+    if (p.reason === "gone") extra.push(GONE);
+    set({ problems: [...p.problems, ...extra] });
   },
 
   setFrame(n) {

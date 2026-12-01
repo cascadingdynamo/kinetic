@@ -12,7 +12,8 @@ export type ProblemCode =
   | "unknown-asset"
   | "asset-kind-mismatch"
   | "component-build"
-  | "missing-asset-file";
+  | "missing-asset-file"
+  | "project-folder-gone";
 
 export interface Problem {
   severity: "error" | "warning";
