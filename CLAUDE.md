@@ -7,6 +7,10 @@ A code-first, Remotion-like desktop video app. Read this before writing code.
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
 
+## Commits and versions
+- Commit messages are Conventional Commits (`feat(engine): add easing`, `fix!: drop field`); a commit-msg hook enforces it. The label decides the version.
+- Versions are computed from the labels and tags, never hand-edited. Merge PRs with a merge commit, not squash. Details: `docs/VERSIONING.md`.
+
 ## The three layers
 ```
 apps/desktop      (Electron UI)         may use project + engine

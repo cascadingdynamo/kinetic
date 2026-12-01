@@ -1,0 +1,46 @@
+name: Release preview
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      - run: npm ci
+      - name: Preview the merge result
+        # Preview what main would look like after a merge commit of this PR.
+        run: |
+          git config user.email ci@example.invalid
+          git config user.name ci
+          git fetch origin main
+          git checkout -q origin/main
+          git merge --no-ff -q -m "ci: preview merge" "${{ github.event.pull_request.head.sha }}"
+          VERSION="$(bash scripts/next-version.sh)"
+          {
+            if [ "$VERSION" = "none" ]; then
+              echo "Merging this creates no release (only docs/chores/tests)."
+            else
+              echo "Merging this releases **v$VERSION**"
+              echo
+              CHANGELOG="$(RUST_LOG=error npx --no -- git-cliff --config cliff.toml --unreleased --tag "v$VERSION" --strip all)"
+              for g in Breaking Added Fixed Performance; do
+                n="$(printf '%s\n' "$CHANGELOG" | awk -v g="### $g" '$0==g{f=1;next} /^### /{f=0} f&&/^- /{c++} END{print c+0}')"
+                echo "- $g: $n"
+              done
+              echo
+              printf '%s\n' "$CHANGELOG"
+            fi
+          } > comment.md
+      - uses: marocchino/sticky-pull-request-comment@v3
+        with:
+          path: comment.md
