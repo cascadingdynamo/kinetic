@@ -203,6 +203,63 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
 export const KEYFRAMES_KEYS = ["keyframes"] as const;
 export const KEYFRAME_KEYS = ["frame", "value", "easing"] as const;
 
+const PROP_KINDS: readonly string[] = [
+  "text",
+  "number",
+  "int",
+  "color",
+  "boolean",
+  "select",
+  "asset",
+  "list",
+  "object",
+];
+
+/**
+ * Why `v` is not a usable PropDef (as made by `p.*()`), or undefined if it is. Checked when a
+ * component is defined, so a slip like `p.text` (not called) fails clearly instead of at render.
+ * A problem inside a list item or object field is prefixed with its path (`item.w: ...`).
+ */
+export function propDefProblem(v: unknown): string | undefined {
+  const r = checkPropDef(v, []);
+  return r && (r.path.length > 0 ? `${r.path.join(".")}: ${r.why}` : r.why);
+}
+
+function checkPropDef(v: unknown, path: string[]): { path: string[]; why: string } | undefined {
+  const fail = (why: string) => ({ path, why });
+  if (typeof v === "function") {
+    const name = (v as { name?: unknown }).name;
+    return fail(
+      typeof name === "string" && name !== ""
+        ? `did you write p.${name} instead of p.${name}()?`
+        : "got a function; call it, like p.text()",
+    );
+  }
+  if (typeof v !== "object" || v === null) {
+    return fail(`expected p.text(), p.number(), ...; got ${v === null ? "null" : typeof v}`);
+  }
+  const d = v as Partial<PropDef>;
+  if (
+    typeof d.kind !== "string" ||
+    !PROP_KINDS.includes(d.kind) ||
+    typeof (d.schema as { safeParse?: unknown } | undefined)?.safeParse !== "function" ||
+    typeof d.animatable !== "boolean" ||
+    typeof d.meta !== "object" ||
+    d.meta === null
+  ) {
+    return fail("expected p.text(), p.number(), ...; got an object that is not one");
+  }
+  if (d.kind === "list") return checkPropDef(d.item, [...path, "item"]);
+  if (d.kind === "object") {
+    if (typeof d.shape !== "object" || d.shape === null) return fail("p.object() without a shape");
+    for (const [k, sub] of Object.entries(d.shape)) {
+      const r = checkPropDef(sub, [...path, k]);
+      if (r) return r;
+    }
+  }
+  return undefined;
+}
+
 // Relies on structuredClone as a host global (browsers, workers and Node >= 17).
 export function defaultProps(def: { props: Record<string, PropDef> }): Record<string, unknown> {
   const out: Record<string, unknown> = {};

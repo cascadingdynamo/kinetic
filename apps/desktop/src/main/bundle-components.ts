@@ -96,7 +96,8 @@ export async function bundleComponents(
   const imports = files
     .map((f, i) => `import d${i} from ${JSON.stringify(join(dir, "components", f))};`)
     .join("\n");
-  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\n`;
+  // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
+  const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
 
   try {
     const result = await build({

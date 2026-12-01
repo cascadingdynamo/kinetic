@@ -25,6 +25,7 @@ export {
   type PropMeta,
   type PropValueSchemaOptions,
   p,
+  propDefProblem,
   propValueSchema,
 } from "./props.js";
 export { seededRandom } from "./random.js";

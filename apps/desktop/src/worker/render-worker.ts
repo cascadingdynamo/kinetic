@@ -11,6 +11,7 @@ import {
   defineComponent,
   ease,
   p,
+  propDefProblem,
   type RenderAssets,
   renderFrame,
   resolveFrame,
@@ -66,9 +67,32 @@ scope.addEventListener("unhandledrejection", (e) => {
   });
 });
 
+/** What the bundle's defineComponent returns for a definition it rejects (see loadComponents). */
+interface InvalidComponent {
+  invalidComponent: { name: string; message: string };
+}
+
+function isInvalidComponent(v: unknown): v is InvalidComponent {
+  return typeof (v as Partial<InvalidComponent> | null)?.invalidComponent?.message === "string";
+}
+
+/**
+ * defineComponent for component bundles: a rejected definition (bad name, a prop that is not
+ * p.*()) must not stop the whole bundle from loading, so it becomes a marker that loadComponents
+ * reports as a problem, and only that component is left out.
+ */
+function defineComponentInBundle(def: Parameters<typeof defineComponent>[0]): unknown {
+  try {
+    return defineComponent(def);
+  } catch (e) {
+    const name = typeof def?.name === "string" ? def.name : "?";
+    return { invalidComponent: { name, message: messageOf(e) } } satisfies InvalidComponent;
+  }
+}
+
 /** The `kinetic` module that component bundles import. */
 Object.defineProperty(globalThis, "__KINETIC__", {
-  value: Object.freeze({ defineComponent, p, ease }),
+  value: Object.freeze({ defineComponent: defineComponentInBundle, p, ease }),
   writable: false,
   configurable: false,
 });
@@ -86,25 +110,35 @@ function messageOf(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
 }
 
-function isComponentDef(v: unknown): v is ComponentDef<unknown> {
+/** Why `v` is not a usable component (re-checked: the export may not come from defineComponent). */
+function componentProblem(v: unknown): string | undefined {
   const o = v as { name?: unknown; draw?: unknown; props?: unknown } | null;
-  return (
-    typeof o?.name === "string" &&
-    typeof o.draw === "function" &&
-    typeof o.props === "object" &&
-    o.props !== null
-  );
+  if (
+    typeof o?.name !== "string" ||
+    typeof o.draw !== "function" ||
+    typeof o.props !== "object" ||
+    o.props === null
+  ) {
+    return "A component file's default export is not a defineComponent(...) result";
+  }
+  for (const [key, pd] of Object.entries(o.props)) {
+    const why = propDefProblem(pd);
+    if (why) return `Component "${o.name}": prop "${key}" is not a prop definition (${why})`;
+  }
+  return undefined;
 }
 
 async function loadComponents(code: string, problems: Problem[]): Promise<ComponentRegistry> {
   // biome-ignore lint/suspicious/noExplicitAny: registry holds components of heterogeneous prop types
   const registry = new Map<string, ComponentDef<any>>(BUILTIN_COMPONENTS);
   const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-  let mod: { default?: unknown };
+  let mod: { default?: unknown; files?: unknown };
   try {
     // Only the synchronous start of evaluation is inside the sandbox; module code that runs after
     // an await (top-level await, imports) is contained by the CSP and the session filter instead.
-    mod = await withSandbox(() => import(/* @vite-ignore */ url) as Promise<{ default?: unknown }>);
+    mod = await withSandbox(
+      () => import(/* @vite-ignore */ url) as Promise<{ default?: unknown; files?: unknown }>,
+    );
   } catch (e) {
     problems.push({
       severity: "error",
@@ -117,16 +151,23 @@ async function loadComponents(code: string, problems: Problem[]): Promise<Compon
     URL.revokeObjectURL(url);
   }
   const defs = Array.isArray(mod.default) ? (mod.default as unknown[]) : [];
-  for (const def of defs) {
-    if (!isComponentDef(def)) {
+  const files = Array.isArray(mod.files) ? (mod.files as unknown[]) : [];
+  for (const [i, exported] of defs.entries()) {
+    const file = typeof files[i] === "string" ? { file: files[i] as string } : {};
+    const why = isInvalidComponent(exported)
+      ? exported.invalidComponent.message
+      : componentProblem(exported);
+    if (why !== undefined) {
       problems.push({
         severity: "error",
         code: "component-build",
-        message: "A component file's default export is not a defineComponent(...) result",
+        message: `${why}; the component was left out, its clips draw placeholders`,
         path: [],
+        ...file,
       });
       continue;
     }
+    const def = exported as ComponentDef<unknown>;
     if (BUILTIN_COMPONENTS.has(def.name)) {
       problems.push({
         severity: "warning",
@@ -183,7 +224,19 @@ async function loadAssets(
 async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   const problems: Problem[] = [];
   const components = await loadComponents(m.componentCode, problems);
-  const v = validateProject(m.project, components);
+  let v: ReturnType<typeof validateProject>;
+  try {
+    v = validateProject(m.project, components);
+  } catch (e) {
+    // A component that slipped past the checks above must not crash the job.
+    v = { project: null, problems: [] };
+    problems.push({
+      severity: "error",
+      code: "component-build",
+      message: `The project could not be validated against its components: ${messageOf(e)}`,
+      path: [],
+    });
+  }
   problems.push(...v.problems);
   if (v.project) {
     const { width, height } = v.project.settings;

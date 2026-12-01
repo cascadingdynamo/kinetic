@@ -32,6 +32,7 @@ interface Prob {
   severity: string;
   code: string;
   message: string;
+  file?: string;
 }
 interface RenderResult {
   png: string;
@@ -225,6 +226,31 @@ describe("RenderHost.renderFrame", () => {
     expect(r.ok).toBe(false);
     expect(r.error?.message).toBe("rendering made no progress for 1500 ms while encoding the PNG");
     expect(r.ms).toBeLessThan(5000);
+  });
+
+  it("leaves out a component with a malformed prop schema and still renders the others", async () => {
+    const dir = makeProject({
+      components: {
+        Good: component(
+          "Good",
+          'draw(ctx) { ctx.fillStyle = "#00ff00"; ctx.fillRect(0, 0, 200, 200); }',
+        ),
+        Broken: `import { defineComponent, p } from "kinetic";\nexport default defineComponent({ name: "Broken", props: { title: p.text }, draw() {} });\n`,
+      },
+      // the broken clip's placeholder is drawn first, under the good clip
+      clips: [[clip("broken", "Broken")], [clip("good", "Good")]],
+    });
+    const r = await d.call<RenderResult>({ cmd: "render", dir, frame: 0 });
+    const build = r.problems.filter((p) => p.code === "component-build");
+    expect(build).toEqual([
+      expect.objectContaining({
+        severity: "error",
+        file: "components/Broken.ts",
+        message: expect.stringContaining('prop "title" is not a prop definition'),
+      }),
+    ]);
+    expect(r.clipErrors.map((e) => [e.clipId, e.kind])).toEqual([["broken", "unknown-component"]]);
+    expect(pixel(decode(r.png), 5, 5)).toBe("#00ff00");
   });
 
   it("refuses to render a project whose project file fails validation", async () => {

@@ -1,5 +1,5 @@
 import type { ease } from "./easing.js";
-import type { PropDef } from "./props.js";
+import { type PropDef, propDefProblem } from "./props.js";
 
 export class MissingAssetError extends Error {
   constructor(readonly assetId: string) {
@@ -54,6 +54,17 @@ export function defineComponent<P>(def: {
 }): ComponentDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.name)) {
     throw new Error(`Component name "${def.name}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
+  }
+  if (typeof def.props !== "object" || def.props === null || Array.isArray(def.props)) {
+    throw new Error(`Component "${def.name}": props must be an object of p.*() definitions`);
+  }
+  for (const [key, pd] of Object.entries(def.props)) {
+    const why = propDefProblem(pd);
+    if (why)
+      throw new Error(`Component "${def.name}": prop "${key}" is not a prop definition (${why})`);
+  }
+  if (typeof def.draw !== "function") {
+    throw new Error(`Component "${def.name}": draw must be a function`);
   }
   return { name: def.name, props: def.props, draw: def.draw };
 }

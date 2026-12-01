@@ -115,6 +115,49 @@ describe("validate", () => {
     expect(r.stdout).toContain('Unknown keyframe key "ease" (did you mean "easing"?)');
   });
 
+  it("reports a malformed prop schema as a component-build problem, not a crash", async () => {
+    const dir = project("bad-prop-schema", {
+      "project.json": JSON.stringify({
+        schemaVersion: 1,
+        settings: { width: 64, height: 64, fps: 30, durationFrames: 10, background: "#000000" },
+        assets: [],
+        tracks: [
+          {
+            id: "t",
+            name: "T",
+            kind: "visual",
+            clips: [{ id: "box", component: "Rect", from: 0, duration: 10, props: {} }],
+          },
+          {
+            id: "u",
+            name: "U",
+            kind: "visual",
+            clips: [{ id: "title", component: "Title", from: 0, duration: 10, props: {} }],
+          },
+        ],
+      }),
+      "components/Title.ts":
+        'import { defineComponent, p } from "kinetic";\nexport default defineComponent({ name: "Title", props: { title: p.text }, draw() {} });\n',
+    });
+    const v = await cli("validate", dir, "--json");
+    expect(v.code, v.stderr).toBe(1);
+    const problems = (json(v) as { problems: { code: string; file?: string; message: string }[] })
+      .problems;
+    expect(problems).toContainEqual(
+      expect.objectContaining({
+        code: "component-build",
+        file: "components/Title.ts",
+        message: expect.stringContaining('prop "title" is not a prop definition'),
+      }),
+    );
+    const out = join(tmpRoot, "bad-prop-schema.png");
+    const r = await cli("render-frame", dir, "--frame", "0", "--out", out, "--json");
+    expect(r.code, r.stderr).toBe(1);
+    const res = json(r) as { clipErrors: { clipId: string; kind: string }[] };
+    expect(res.clipErrors.map((e) => [e.clipId, e.kind])).toEqual([["title", "unknown-component"]]);
+    expect(existsSync(out)).toBe(true);
+  });
+
   it("reports a component syntax error with its file, line and column", async () => {
     const r = await cli("validate", join(fixtures, "syntax-error"));
     expect(r.code).toBe(1);

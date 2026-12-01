@@ -13,7 +13,7 @@ The sandbox only catches accidental impurity. It cannot catch references stashed
 
 ## Imports in component files
 - Import the authoring API from `"kinetic"` (`defineComponent`, `p`, `ease`); it is provided by the renderer, not installed.
-- Each `components/*.ts` file must `export default` its component. Helpers go in the `lib` subfolder of the components folder (not loaded as components) and are imported with relative paths.
+- Each `components/*.ts` file must `export default` its component. Every prop must be a called `p.*()` definition (`p.text()`, not `p.text`); a component whose definition is rejected (bad name, malformed prop) is a `component-build` error naming its file, component and prop. Only that component is left out: its clips draw placeholders, the others render. Helpers go in the `lib` subfolder of the components folder (not loaded as components) and are imported with relative paths.
 - Bare npm imports resolve only from the project's own `node_modules`, never from the app's.
 - Blocked: `node:*`, every Node built-in (`fs`, `path`, ...) and `electron`. A blocked or unresolvable import is a `component-build` problem with file, line and column.
 - Asset paths in the project file are relative to the project folder and must stay inside it.
