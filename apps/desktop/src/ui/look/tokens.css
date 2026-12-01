@@ -121,7 +121,7 @@
   --k-playhead: 12px; /* preview scrub bar: the playhead knob */
   --k-playhead-line: 2px;
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
-  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx uses the same) */
+  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
   --k-focus: 2px solid var(--k-accent);

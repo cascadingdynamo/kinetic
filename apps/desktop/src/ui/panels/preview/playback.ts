@@ -7,14 +7,15 @@
  *
  * The pump keeps at most one frame request in flight: when it answers, it asks for whatever frame
  * the store is on by then. While playing, the rAF loop moves the store's frame with the clock
- * (`nextFrame`) and the pump follows as fast as the worker can draw; `isDropping` compares the
- * frame drawn with the frame the clock wanted.
+ * (`nextFrame`) and the pump follows as fast as the worker can draw. A frame is late when the
+ * clock moved more than one step while it was being drawn (`isDropping` on the clock's unwrapped
+ * position, so a loop wrap is not a drop; a new anchor such as a seek skips the check).
  */
 import { useSyncExternalStore } from "react";
 import type { LoadPayload } from "../../../worker/protocol.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
-import { isDropping, nextFrame } from "./clock.js";
+import { isDropping, nextFrame, rawFrame } from "./clock.js";
 
 /** How long "Dropping frames" stays up after the last late frame, so it doesn't flicker. */
 const DROP_HOLD_MS = 1000;
@@ -51,10 +52,14 @@ let canvas: HTMLCanvasElement | undefined;
 let inFlight = false;
 /** The frame on the canvas, or null when the canvas needs drawing (new canvas or new project). */
 let shown: number | null = null;
-/** The last request failed: wait for a new project or a move before asking again. */
-let broken = false;
+/**
+ * The frame whose request last failed: it is not asked for again until the project changes, but
+ * any other frame is (one bad frame never stops playback).
+ */
+let failedFrame: number | null = null;
 let raf = 0;
-let anchor = { frame: 0, ms: 0 };
+/** Where the clock started counting; `gen` changes at every new anchor (play, seek, speed, loop). */
+let anchor = { frame: 0, ms: 0, gen: 0 };
 /** The frame the clock itself last set, to tell it apart from a seek while playing. */
 let clockFrame: number | null = null;
 let lastDropMs = Number.NEGATIVE_INFINITY;
@@ -95,7 +100,9 @@ export function startPlayback(): () => void {
     inFlight = false;
     shown = null;
     clockFrame = null;
-    setUi({ full: false, error: null });
+    failedFrame = null;
+    if (ui.full) void setPreviewFull(false);
+    setUi({ error: null });
   };
 }
 
@@ -103,7 +110,7 @@ function sync(s: StoreState, prev: StoreState): void {
   const load = s.project?.load;
   if (load !== loaded) {
     loaded = load;
-    broken = false;
+    failedFrame = null;
     shown = null;
     if (!load) {
       worker?.dispose();
@@ -122,12 +129,12 @@ function sync(s: StoreState, prev: StoreState): void {
 
   const p = s.playback;
   const q = prev.playback;
-  if (p.playing && (!q.playing || p.speed !== q.speed)) {
+  if (p.playing && (!q.playing || p.speed !== q.speed || p.loop !== q.loop)) {
+    // Start counting again from where it is: a loop switched off after a wrap must not jump.
     reanchor(p.frame);
   } else if (p.playing && p.frame !== q.frame && p.frame !== clockFrame) {
     reanchor(p.frame); // moved while playing (Home, a scrub, a reload)
   }
-  if (!p.playing && p.frame !== q.frame) broken = false;
   if (p.playing && raf === 0) raf = requestAnimationFrame(tick);
   if (!p.playing && q.playing) {
     cancelAnimationFrame(raf);
@@ -139,12 +146,26 @@ function sync(s: StoreState, prev: StoreState): void {
 }
 
 function reanchor(frame: number): void {
-  anchor = { frame, ms: performance.now() };
+  anchor = { frame, ms: performance.now(), gen: anchor.gen + 1 };
   clockFrame = frame;
 }
 
-function tick(now: number): void {
+/** The clock's unwrapped position now (it keeps counting past the end while looping). */
+function clockRaw(): number | null {
+  const s = store();
+  if (!s.playback.playing || !s.project) return null;
+  return rawFrame({
+    startFrame: anchor.frame,
+    startMs: anchor.ms,
+    nowMs: performance.now(),
+    fps: s.project.fps,
+    speed: s.playback.speed,
+  });
+}
+
+function tick(): void {
   raf = 0;
+  const now = performance.now();
   const s = store();
   const project = s.project;
   if (!s.playback.playing || !project) return;
@@ -169,10 +190,11 @@ function tick(now: number): void {
 /** Asks the worker for the store's frame when nothing is in flight and the canvas is behind. */
 function pump(): void {
   const w = worker;
-  if (!w || !loaded || inFlight || broken || !canvas) return;
+  if (!w || !loaded || inFlight || !canvas) return;
   const want = store().playback.frame;
-  if (want === shown) return;
+  if (want === shown || want === failedFrame) return;
   inFlight = true;
+  const asked = { gen: anchor.gen, raw: clockRaw() };
   w.frame(want).then(
     ({ bitmap, clipErrors }) => {
       inFlight = false;
@@ -186,12 +208,14 @@ function pump(): void {
         lastClipErrors = errs;
         store().setClipErrors(clipErrors);
       }
+      failedFrame = null;
       setUi({ error: null });
       const s = store();
-      if (s.playback.playing) {
+      const raw = clockRaw();
+      if (raw !== null && asked.raw !== null && asked.gen === anchor.gen) {
         const speed = Math.abs(s.playback.speed);
         // At 2× or 4× the clock skips frames on purpose; count only frames beyond that.
-        if (isDropping(s.playback.frame / speed, want / speed)) {
+        if (isDropping(raw / speed, asked.raw / speed)) {
           lastDropMs = performance.now();
           if (!s.playback.dropping) s.setDropping(true);
         }
@@ -202,7 +226,8 @@ function pump(): void {
       inFlight = false;
       if (w !== worker) return;
       if (!isSuperseded(e)) {
-        broken = true;
+        // Show it and move on: the next frame is asked for as usual.
+        failedFrame = want;
         setUi({ error: messageOf(e) });
       }
       pump();

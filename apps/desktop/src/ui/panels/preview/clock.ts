@@ -25,10 +25,7 @@ export interface ClockInput {
  */
 export function nextFrame(o: ClockInput): { frame: number; ended: boolean } {
   const last = Math.max(0, o.duration - 1);
-  const elapsed = Math.max(0, o.nowMs - o.startMs);
-  // A tiny nudge so 1000 ms at 30 fps is exactly 30 frames despite floating point.
-  const moved = Math.trunc((elapsed * o.fps * o.speed) / 1000 + Math.sign(o.speed) * 1e-9);
-  const raw = o.startFrame + moved;
+  const raw = rawFrame(o);
   if (o.loop) {
     const d = Math.max(1, o.duration);
     return { frame: ((raw % d) + d) % d, ended: false };
@@ -36,6 +33,16 @@ export function nextFrame(o: ClockInput): { frame: number; ended: boolean } {
   if (o.speed > 0 && raw >= last) return { frame: last, ended: true };
   if (o.speed < 0 && raw <= 0) return { frame: 0, ended: true };
   return { frame: Math.min(last, Math.max(0, raw)), ended: false };
+}
+
+/** The clock's position before any wrap or stop: it keeps counting past either end. */
+export function rawFrame(
+  o: Pick<ClockInput, "startFrame" | "startMs" | "nowMs" | "fps" | "speed">,
+): number {
+  const elapsed = Math.max(0, o.nowMs - o.startMs);
+  // A tiny nudge so 1000 ms at 30 fps is exactly 30 frames despite floating point.
+  const moved = Math.trunc((elapsed * o.fps * o.speed) / 1000 + Math.sign(o.speed) * 1e-9);
+  return o.startFrame + moved;
 }
 
 /** True when the frame on screen is more than one frame away from the one the clock wants. */

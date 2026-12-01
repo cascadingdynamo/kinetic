@@ -151,6 +151,49 @@ describe("playback", () => {
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
   });
 
+  /** A real mouse click at the centre of the element `selector` finds. */
+  async function click(a: AppHarness, selector: string) {
+    const [x, y] = (await a.ui(
+      `(() => { const r = ${selector}.getBoundingClientRect(); return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`,
+    )) as [number, number];
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await sleep(100);
+  }
+
+  it("after clicking a panel tab, Space still plays", async () => {
+    const a = await open();
+    await click(
+      a,
+      "[...document.querySelectorAll('.dv-tab')].find(t => t.textContent.includes('Problems'))",
+    );
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+  });
+
+  it("after picking a menu item with the mouse, Space plays and opens no menu", async () => {
+    const a = await open();
+    await click(
+      a,
+      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View')",
+    );
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
+    );
+    await click(
+      a,
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom preview to fit'))",
+    );
+    await vi.waitFor(async () =>
+      expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),
+    );
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+  });
+
   it("F shows preview full screen, Esc exits", async () => {
     const a = await open();
     press(a, "F");

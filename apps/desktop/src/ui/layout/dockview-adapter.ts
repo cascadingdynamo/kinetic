@@ -180,13 +180,23 @@ export class Dock {
       opts.tabs.menu(id, r.left, r.bottom);
     };
     el.addEventListener("keydown", this.onKey);
+    // A mouse click on a tab does not focus it: a focused dockview tab keeps Space, Enter,
+    // arrows, Home/End and Delete for itself, so playback keys would stop working after an
+    // ordinary click. Tab and the keyboard still reach the tabs.
+    this.onMouseDown = (e: MouseEvent) => {
+      if ((e.target as Element | null)?.closest?.(".dv-tab")) e.preventDefault();
+    };
+    el.addEventListener("mousedown", this.onMouseDown);
   }
+
+  private readonly onMouseDown: (e: MouseEvent) => void;
 
   private readonly onKey: (e: KeyboardEvent) => void;
 
   dispose(): void {
     this.el.removeEventListener("dblclick", this.onDoubleClick);
     this.el.removeEventListener("keydown", this.onKey);
+    this.el.removeEventListener("mousedown", this.onMouseDown);
     this.api.dispose();
     this.shadow?.dispose();
     this.lifted?.dispose();

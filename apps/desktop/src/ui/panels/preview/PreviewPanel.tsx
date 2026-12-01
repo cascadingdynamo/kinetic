@@ -62,7 +62,7 @@ function PreviewBody({ full }: { full: boolean }) {
   const { error } = usePreviewUi();
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [box, setBox] = useState({ w: 0, h: 0 });
+  const [box, setBox] = useState({ w: 0, h: 0, pad: 0 });
   /** Where the zoom should stay put: a point in the viewport and its spot on the picture. */
   const anchor = useRef<{ vx: number; vy: number; fx: number; fy: number } | null>(null);
   const pointers = useRef(new Map<number, { x: number; y: number }>());
@@ -77,7 +77,13 @@ function PreviewBody({ full }: { full: boolean }) {
   useLayoutEffect(() => {
     const el = viewport.current;
     if (!el) return;
-    const measure = () => setBox({ w: el.clientWidth, h: el.clientHeight });
+    // The space around the picture at Fit comes from the --k-preview-pad token.
+    const measure = () =>
+      setBox({
+        w: el.clientWidth,
+        h: el.clientHeight,
+        pad: Number.parseFloat(getComputedStyle(el).getPropertyValue("--k-preview-pad")) || 0,
+      });
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -85,7 +91,7 @@ function PreviewBody({ full }: { full: boolean }) {
   }, []);
 
   const dpr = window.devicePixelRatio || 1;
-  const pad = 24;
+  const pad = box.pad;
   const fitScale = Math.max(
     0.01,
     Math.min((box.w - pad * 2) / width, (box.h - pad * 2) / height) || 0.01,
@@ -131,7 +137,8 @@ function PreviewBody({ full }: { full: boolean }) {
     const el = viewport.current;
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
-      if (e.shiftKey) return;
+      // Shift+wheel and sideways swipes scroll; only vertical wheel movement zooms.
+      if (e.shiftKey || e.deltaY === 0) return;
       e.preventDefault();
       const unit = e.deltaMode === 1 ? 33 : 1;
       const factor = Math.exp(-(e.deltaY * unit) * (e.ctrlKey ? 0.01 : 0.0015));

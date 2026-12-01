@@ -97,6 +97,7 @@
 /* ---- transport ---- */
 .k-transport {
   flex: none;
+  container-type: inline-size;
   border-top: 1px solid var(--k-line);
   background: var(--k-panel);
 }

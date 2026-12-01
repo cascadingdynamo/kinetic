@@ -90,6 +90,9 @@ export function MenuBar() {
             if (el) buttons.current.set(category, el);
             else buttons.current.delete(category);
           }}
+          // A click does not move focus here, so after a menu closes Space plays again instead of
+          // re-opening this menu (Tab and the keyboard still reach the titles).
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             const last = closedAt.current;
             closedAt.current = null;

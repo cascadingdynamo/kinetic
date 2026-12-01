@@ -117,11 +117,13 @@ const CONTROL_ROLES = new Set([
   "switch",
   "checkbox",
   "radio",
-  "tab",
   "link",
 ]);
 
-/** A focused control that Space or Enter presses itself (a button, link, menu item, ...). */
+/**
+ * A focused control that Space or Enter presses itself (a button, link, menu item, ...). Not a
+ * dock tab: clicking a tab focuses it, and Space must still play afterwards.
+ */
 function isControl(t: unknown): boolean {
   const el = t as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
   if (!el) return false;
