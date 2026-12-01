@@ -8,6 +8,8 @@ import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { AlertIcon, CloseIcon } from "../look/icons.js";
+import { Badge } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
@@ -105,9 +107,26 @@ export function ChecksPanel() {
   const { ungrouped, groups } = arrange(list);
   return (
     <div className="k-panel k-checks" data-panel-body="checks">
-      <p className="k-checks-summary" role="status">
-        {summary(errors, warnings)}
-      </p>
+      <div className="k-checks-summary">
+        <BadgeGroup
+          place="inline"
+          label={summary(errors, warnings)}
+          badges={[
+            errors > 0 ? (
+              <Badge key="error" name="error" tone="bad" icon={<CloseIcon />} count={errors} />
+            ) : null,
+            warnings > 0 ? (
+              <Badge
+                key="warning"
+                name="warning"
+                tone="warn"
+                icon={<AlertIcon />}
+                count={warnings}
+              />
+            ) : null,
+          ]}
+        />
+      </div>
       <div className="k-checks-scroll">
         {ungrouped.length > 0 && (
           <ul className="k-checks-list" aria-label="Project checks">

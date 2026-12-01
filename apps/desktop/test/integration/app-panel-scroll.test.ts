@@ -93,6 +93,7 @@ describe("switching tabs keeps every panel's scroll position", () => {
     )) as string[];
     expect(ids).toEqual(expect.arrayContaining(["output", "checks", "test.plain"]));
     const failures: string[] = [];
+    const exercised: Record<string, string[]> = {};
     for (const id of ids) {
       await a.ui(`${L}.showPanel(${JSON.stringify(id)}), 0`);
       await until(`!!${HOST(id)}`);
@@ -149,6 +150,7 @@ describe("switching tabs keeps every panel's scroll position", () => {
       const names = await a.ui(
         "window.__sc.map(e => e.dataset.scrollProbe !== undefined ? 'probe' : e.className)",
       );
+      exercised[id] = names as string[];
       const row = (what: string, got: unknown) =>
         `${id} ${what}: scrollers ${JSON.stringify(names)} wanted ${JSON.stringify(want)}, got ${JSON.stringify(got)}`;
       if (JSON.stringify(back) !== JSON.stringify(want)) failures.push(row("on return", back));
@@ -157,5 +159,10 @@ describe("switching tabs keeps every panel's scroll position", () => {
       if (after !== before) failures.push(`${id}: groups moved\n${before}\n${after}`);
     }
     expect(failures).toEqual([]);
+    // The panels' own scrollers moved, not only the probe laid over them.
+    const own = (id: string, cls: string) =>
+      (exercised[id] ?? []).some((n) => n.split(" ").includes(cls));
+    expect(own("output", "k-output-scroll"), "Output's own scroller").toBe(true);
+    expect(own("checks", "k-checks-scroll"), "Live Checks' own scroller").toBe(true);
   });
 });

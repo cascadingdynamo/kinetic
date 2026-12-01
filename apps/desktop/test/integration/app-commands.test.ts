@@ -231,6 +231,27 @@ describe("commands", () => {
     await until(a, `${STATUS}?.dataset.count === '1'`);
   });
 
+  it("a status item that crashes keeps its slot width", async () => {
+    const a = await openOk();
+    const VERSION = "document.querySelector('.k-statusbar-right').lastElementChild";
+    const LEFT = `${VERSION}.getBoundingClientRect().left`;
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerStatusItem({ id: 'test.wide', side: 'right', order: 50, component: () => { if (window.__boom) throw new Error('wide boom'); return 'WWWWWWWW' } }), 0)",
+    );
+    const SLOT = "document.querySelector('[data-status-slot=\"test.wide\"]')";
+    await until(a, `!!${SLOT} && ${SLOT}.getBoundingClientRect().width > 40`);
+    const left = await a.ui(LEFT);
+    const width = await a.ui(`${SLOT}.getBoundingClientRect().width`);
+    // Crash it on the next render (a neighbour re-registers, which re-renders the bar).
+    await a.ui(
+      "(window.__boom = true, window.__kineticTest.api.registerStatusItem({ id: 'test.near', side: 'right', order: 60, component: () => null })(), 0)",
+    );
+    await until(a, "!!document.querySelector('[data-status-error=\"test.wide\"]')");
+    expect(await a.ui(LEFT)).toBe(left);
+    expect(await a.ui(`${SLOT}.getBoundingClientRect().width`)).toBe(width);
+    expect(await a.ui(`${SLOT}.dataset.statusError`)).toBe("test.wide");
+  });
+
   it("text in an Output row can be selected without toggling its details", async () => {
     const a = await openOk();
     await registerFail(a);

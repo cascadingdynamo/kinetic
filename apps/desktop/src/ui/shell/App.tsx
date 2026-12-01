@@ -15,9 +15,9 @@ import { ShortcutList } from "../commands/ShortcutList.js";
 import { createKineticApi } from "../extension-api/host.js";
 import { CloseIcon, KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
-import { Badge, BadgeSlot } from "../look/kit/Badge.js";
+import { Badge } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { Tooltip } from "../look/kit/Tooltip.js";
 import { watchChecksForOutput } from "../output/events.js";
 import { registerOutputStatus } from "../output/status.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
@@ -136,13 +136,11 @@ function KitStatus() {
       <StatusItem>00:04.03</StatusItem>
       <StatusItem>2×</StatusItem>
       <StatusItem tone="warn">Dropping frames</StatusItem>
-      <Tooltip title="2 errors">
-        <button type="button" className="k-status-item" aria-label="2 errors">
-          <BadgeSlot>
-            <Badge name="error" tone="bad" icon={<CloseIcon />} count={2} />
-          </BadgeSlot>
-        </button>
-      </Tooltip>
+      <BadgeGroup
+        label="2 errors"
+        onClick={() => undefined}
+        badges={[<Badge key="error" name="error" tone="bad" icon={<CloseIcon />} count={2} />]}
+      />
     </>
   );
 }

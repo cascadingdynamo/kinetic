@@ -643,6 +643,32 @@ button.k-status-item:hover {
   width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
   font-size: var(--k-text-xs);
 }
+/* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
+
+/* A row of fixed badge slots: the same width for any counts. In the status bar it is a status
+   item (height and padding from .k-status-item); inline it sits in a panel's own line. */
+.k-badge-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+.k-badge-group--inline {
+  align-items: center;
+  /* Not on the text baseline: an empty slot has none, so the line would change with the counts. */
+  vertical-align: middle;
+}
+.k-badge-group .k-tip-anchor {
+  flex: 1;
+  align-items: stretch;
+}
+.k-badge-row {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--k-space-1);
+}
+.k-badge-group--inline .k-badge-row {
+  min-height: var(--k-icon-sm);
+}
 .k-visually-hidden {
   position: absolute;
   width: var(--k-sr-size);
@@ -704,6 +730,19 @@ button.k-status-item:hover {
 }
 .k-statusbar-left {
   flex: 1;
+}
+/* One registered status item: it keeps its place (and, after a crash, its width). */
+.k-status-slot {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+}
+.k-status-slot > * {
+  display: flex;
+  align-items: stretch;
+}
+.k-status-slot[data-status-error] {
+  flex: none;
 }
 .k-toasts {
   position: fixed;

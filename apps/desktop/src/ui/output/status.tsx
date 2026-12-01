@@ -7,8 +7,8 @@
 import { useSyncExternalStore } from "react";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
 import { AlertIcon } from "../look/icons.js";
-import { Badge, BadgeSlot } from "../look/kit/Badge.js";
-import { Tooltip } from "../look/kit/Tooltip.js";
+import { Badge, badgeCount } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
 
 /** Focuses Output's log once it is on the page (the button that was clicked is gone by then). */
@@ -20,29 +20,21 @@ function focusLog(tries = 3): void {
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
-  const words = n > 0 ? `${n > 99 ? "99+" : n} new ${n === 1 ? "error" : "errors"}` : "";
+  const words = n > 0 ? `${badgeCount(n)} new ${n === 1 ? "error" : "errors"}` : "";
   return (
-    <span className="k-output-status" data-status="output" data-count={n}>
-      {n > 0 && (
-        <Tooltip title={words}>
-          <button
-            type="button"
-            className="k-status-item"
-            aria-label={words}
-            onClick={() => {
-              void api.runCommand("window.show.output").then(() => focusLog());
-              markOutputSeen();
-            }}
-          >
-            <BadgeSlot>
-              <Badge name="output" tone="bad" icon={<AlertIcon />} count={n} />
-            </BadgeSlot>
-          </button>
-        </Tooltip>
-      )}
-      <span className="k-visually-hidden" role="status">
-        {words}
-      </span>
+    <span data-status="output" data-count={n}>
+      <BadgeGroup
+        label={words}
+        onClick={() => {
+          void api.runCommand("window.show.output").then(() => focusLog());
+          markOutputSeen();
+        }}
+        badges={[
+          n > 0 ? (
+            <Badge key="output" name="output" tone="bad" icon={<AlertIcon />} count={n} />
+          ) : null,
+        ]}
+      />
     </span>
   );
 }
