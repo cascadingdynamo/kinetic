@@ -10,6 +10,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.
   - [components](guide/components.md): rules for writing draw() and the sandbox limits.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
+  - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
 
 ## Other folders
 - `decisions/`: numbered decision records (why, not how). Newest is [0003](decisions/0003-documentation-hygiene.md).
