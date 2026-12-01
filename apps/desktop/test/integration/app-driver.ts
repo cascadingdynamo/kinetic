@@ -3,7 +3,12 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
-import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
+import {
+  type KeyboardInputEvent,
+  Menu,
+  type MouseInputEvent,
+  type MouseWheelInputEvent,
+} from "electron";
 import { startWindowApp } from "../../src/main/window-app.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
@@ -15,6 +20,7 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "nativeMenu" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -76,6 +82,8 @@ startWindowApp({
         return errors;
       case "title":
         return app.window.getTitle();
+      case "nativeMenu":
+        return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
         if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
