@@ -56,23 +56,15 @@
   justify-content: center;
   color: var(--k-dim);
 }
-/* The disclosure: a real button, at least 24px square, apart from the selectable text. */
-.k-output-chevron--button {
-  align-items: center;
-  justify-content: center;
+/* The disclosure is an icon button (its tooltip anchor is the flex item), apart from the selectable text. */
+.k-output-row > .k-tip-anchor {
   align-self: flex-start;
+  margin: calc(var(--k-space-1) * -1) 0;
+}
+/* A "sm" icon button is 22px; this one must be 24px (WCAG 2.5.8) and as wide as the empty slot. */
+.k-output-row .k-iconbtn {
   width: var(--k-space-5);
   height: var(--k-space-5);
-  margin: calc(var(--k-space-1) * -1) 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--k-radius-sm);
-  background: transparent;
-  cursor: pointer;
-}
-.k-output-chevron--button:hover {
-  background: var(--k-hover);
-  color: var(--k-text);
 }
 .k-output-time {
   flex: none;

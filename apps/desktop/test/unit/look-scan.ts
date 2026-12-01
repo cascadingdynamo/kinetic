@@ -7,7 +7,7 @@
  *
  * Opt-out keys are `"<rel path with />: <trimmed source line>"`, built by `finding`.
  */
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -289,6 +289,34 @@ export function selectors(css: string): string[] {
   for (const m of stripComments(css, "css").matchAll(/([^{};]+)\{/g)) {
     const s = (m[1] as string).trim();
     if (!s.startsWith("@")) out.push(s.replace(/\s+/g, " "));
+  }
+  return out;
+}
+
+/** `k-*` class names in script source: whole words, so `data-k-x` and `--k-x` are not read as one. */
+export function classTokens(src: string): string[] {
+  return [...src.matchAll(/(?<![\w-])k-[a-z0-9][\w-]*/gi)].map((m) => m[0].toLowerCase());
+}
+
+/**
+ * Every `k-*` class the kit writes in its markup: the string and template literals of
+ * `look/kit/*.tsx` and `look/icons.tsx`, comments stripped, split names joined. A name built
+ * from a template (`` `k-iconbtn--${size}` ``) counts as its base (`k-iconbtn`), and a modifier
+ * counts too (`k-btn--primary`). Not read from `kit.css`, which still holds app styles.
+ */
+export function kitClasses(): Set<string> {
+  const out = new Set<string>();
+  const files = uiFiles(/\.tsx$/).filter((f) => {
+    const r = rel(f);
+    return r === "look/icons.tsx" || (r.startsWith("look/kit/") && !r.slice(9).includes("/"));
+  });
+  for (const f of files) {
+    const text = joinStrings(decodeJs(stripComments(readFileSync(f, "utf8"), "ts")));
+    for (const t of classTokens(text)) {
+      const name = t.replace(/-+$/, "");
+      out.add(name);
+      out.add(name.split("--")[0] as string);
+    }
   }
   return out;
 }

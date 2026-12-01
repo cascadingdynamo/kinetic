@@ -10,6 +10,7 @@ import { runCommand } from "../commands/registry.js";
 import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Notice } from "../look/kit/Notice.js";
+import { RowButton } from "../look/kit/RowButton.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   folderName,
@@ -90,8 +91,7 @@ export function StartScreen() {
                 const failed = rowFailure?.dir === dir ? rowFailure : null;
                 return (
                   <li key={dir}>
-                    <button
-                      type="button"
+                    <RowButton
                       className="k-start-recent-item"
                       title={failed ? `${failed.message}\n${dir}` : dir}
                       onClick={() => void openProjectFolder(dir, "recent")}
@@ -112,7 +112,7 @@ export function StartScreen() {
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>
                       )}
-                    </button>
+                    </RowButton>
                   </li>
                 );
               })}

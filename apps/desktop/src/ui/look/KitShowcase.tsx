@@ -5,12 +5,17 @@
 import { useCallback, useRef, useState } from "react";
 import { AlertIcon, FolderIcon, LoopIcon, PauseIcon, PlayIcon, SettingsIcon } from "./icons.js";
 import { Button } from "./kit/Button.js";
+import { Checkbox } from "./kit/Checkbox.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
+import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
+import { Kbd } from "./kit/Kbd.js";
 import { Menu } from "./kit/Menu.js";
 import { NumberField } from "./kit/NumberField.js";
+import { RowButton } from "./kit/RowButton.js";
 import { Select } from "./kit/Select.js";
+import { Slider } from "./kit/Slider.js";
 import { TextField } from "./kit/TextField.js";
 import { Toast } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
@@ -24,6 +29,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [fps, setFps] = useState(30);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
+  const [size, setSize] = useState(100);
+  const [withLog, setWithLog] = useState(true);
+  const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
@@ -101,6 +109,43 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         <div className="k-kit-row">
           <Toggle label="Snap to frames" checked={snap} onChange={setSnap} />
           <Toggle label="Show safe area" checked={false} onChange={() => {}} />
+        </div>
+        <h3 className="k-kit-head">Choices</h3>
+        <div className="k-kit-grid">
+          <Slider
+            label="Interface size"
+            hint="Applies as you drag"
+            min={80}
+            max={200}
+            step={5}
+            value={size}
+            valueText={(v) => `${v} percent`}
+            onChange={setSize}
+            onCommit={() => {}}
+          />
+          <div className="k-kit-col">
+            <Checkbox label="Include output log" checked={withLog} onChange={setWithLog} />
+            <Checkbox
+              label="Include system info"
+              checked={false}
+              disabled
+              title="This report has no system info"
+              onChange={() => {}}
+            />
+          </div>
+          <Fieldset legend="Presets">
+            {["Kate", "VS Code"].map((p) => (
+              <Button key={p} onClick={() => setPreset(p)} disabled={preset === p}>
+                {p}
+              </Button>
+            ))}
+          </Fieldset>
+          <div className="k-kit-col">
+            <RowButton className="k-kit-rowbtn" onClick={() => toast("Project opened", "ok")}>
+              <span>hello-short</span>
+              <Kbd>Ctrl+O</Kbd>
+            </RowButton>
+          </div>
         </div>
       </section>
 

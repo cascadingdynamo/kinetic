@@ -23,7 +23,6 @@ import {
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Notice } from "../../look/kit/Notice.js";
-import { Tooltip } from "../../look/kit/Tooltip.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
@@ -137,24 +136,22 @@ function MenuButton({
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <>
-      <Tooltip title={label}>
-        <button
-          type="button"
-          className={["k-iconbtn", className].filter(Boolean).join(" ")}
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={at !== null}
-          {...(pressed === undefined ? {} : { "data-on": pressed })}
-          onMouseDown={keepFocus}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setAt({ x: r.left, y: r.top - 4 - items.length * 30 });
-          }}
-        >
-          {children}
-        </button>
-      </Tooltip>
-      {at && <Menu at={at} label={label} items={items} onClose={() => setAt(null)} />}
+      <IconButton
+        icon={children}
+        label={label}
+        {...(className === undefined ? {} : { className })}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        {...(pressed === undefined ? {} : { "data-on": pressed })}
+        onMouseDown={keepFocus}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({ x: r.left, y: r.top - 4 });
+        }}
+      />
+      {at && (
+        <Menu at={at} placement="above" label={label} items={items} onClose={() => setAt(null)} />
+      )}
     </>
   );
 }

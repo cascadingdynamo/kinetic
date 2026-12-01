@@ -5,6 +5,7 @@
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Kbd } from "../look/kit/Kbd.js";
 import { TextField } from "../look/kit/TextField.js";
 import { formatShortcut } from "./keys.js";
 import { setOverlay } from "./overlays.js";
@@ -35,15 +36,6 @@ function PaletteBody({ close }: { close: () => void }) {
   const optionId = (i: number) => `${listId}-${i}`;
 
   useEffect(() => {
-    const input = root.current?.querySelector("input");
-    input?.setAttribute("role", "combobox");
-    input?.setAttribute("aria-expanded", "true");
-    input?.setAttribute("aria-controls", listId);
-  }, [listId]);
-  useEffect(() => {
-    const input = root.current?.querySelector("input");
-    if (results.length > 0) input?.setAttribute("aria-activedescendant", optionId(active));
-    else input?.removeAttribute("aria-activedescendant");
     root.current?.querySelector(`[id="${optionId(active)}"]`)?.scrollIntoView({ block: "nearest" });
   });
 
@@ -79,6 +71,11 @@ function PaletteBody({ close }: { close: () => void }) {
           setIndex(0);
         }}
         onEnter={() => run(active)}
+        combobox={{
+          controls: listId,
+          expanded: results.length > 0,
+          activeDescendant: results.length > 0 ? optionId(active) : undefined,
+        }}
       />
       {results.length === 0 ? (
         <p className="k-palette-empty">No command matches “{query}”. Try fewer letters.</p>
@@ -99,9 +96,7 @@ function PaletteBody({ close }: { close: () => void }) {
             >
               <span className="k-palette-title">{c.title}</span>
               <span className="k-palette-cat">{c.category}</span>
-              {c.shortcut && (
-                <span className="k-kbd k-palette-kbd">{formatShortcut(c.shortcut)}</span>
-              )}
+              {c.shortcut && <Kbd className="k-palette-kbd">{formatShortcut(c.shortcut)}</Kbd>}
             </div>
           ))}
         </div>

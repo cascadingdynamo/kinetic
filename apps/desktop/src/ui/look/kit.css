@@ -359,6 +359,86 @@ textarea {
   background: var(--k-panel);
 }
 
+/* ---------- RowButton ---------- */
+
+/* Zero specificity: the list that owns the row sets its padding, gap and alignment in its own class. */
+:where(.k-rowbtn) {
+  display: flex;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--k-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-rowbtn:hover {
+  background: var(--k-hover);
+}
+.k-rowbtn:active {
+  background: var(--k-press);
+}
+.k-rowbtn:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+
+/* ---------- Checkbox ---------- */
+
+.k-checkbox {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
+  gap: var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  cursor: pointer;
+}
+.k-checkbox:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.k-checkbox input {
+  margin: 0;
+  accent-color: var(--k-accent);
+}
+.k-checkbox:has(input:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+  border-radius: var(--k-radius);
+}
+/* One ring, on the label: the global ring on the box itself would nest inside it. */
+.k-checkbox input:focus-visible {
+  outline: none;
+}
+
+/* ---------- Slider ---------- */
+
+.k-slider {
+  width: 100%;
+  height: var(--k-control-h);
+  margin: 0;
+  accent-color: var(--k-accent);
+  background: transparent;
+}
+
+/* ---------- Fieldset ---------- */
+
+.k-fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.k-fieldset > legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--k-space-2);
+}
+
 /* ---------- Fields: TextField, NumberField, Select ---------- */
 
 .k-field {
@@ -844,6 +924,13 @@ button.k-status-item:hover {
   grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
   gap: var(--k-space-4);
 }
+.k-kit-rowbtn {
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  border-radius: var(--k-radius);
+}
 .k-kit-col {
   display: flex;
   flex-direction: column;
@@ -1034,29 +1121,11 @@ button.k-status-item:hover {
   list-style: none;
 }
 .k-start-recent-item {
-  display: flex;
   align-items: baseline;
   gap: var(--k-space-3);
-  width: 100%;
   min-height: var(--k-control-h);
   padding: var(--k-space-1) var(--k-space-2);
-  border: 0;
   border-radius: var(--k-radius);
-  background: transparent;
-  color: var(--k-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.k-start-recent-item:hover {
-  background: var(--k-hover);
-}
-.k-start-recent-item:active {
-  background: var(--k-press);
-}
-.k-start-recent-item:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(var(--k-focus-offset) * -1);
 }
 .k-start-recent-name {
   flex: none;
@@ -1174,32 +1243,6 @@ button.k-status-item:hover {
   gap: var(--k-space-2);
   margin-right: auto;
 }
-.k-report-option {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
-  gap: var(--k-space-2);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  cursor: pointer;
-}
-.k-report-option:has(input:disabled) {
-  cursor: default;
-  opacity: 0.6;
-}
-.k-report-option input {
-  margin: 0;
-  accent-color: var(--k-accent);
-}
-.k-report-option:has(input:focus-visible) {
-  outline: var(--k-focus);
-  outline-offset: var(--k-focus-offset);
-  border-radius: var(--k-radius);
-}
-/* One ring, on the label: the global ring on the box itself would nest inside it. */
-.k-report-option input:focus-visible {
-  outline: none;
-}
 .k-report-empty {
   margin: 0;
   color: var(--k-faint);
@@ -1227,30 +1270,9 @@ button.k-status-item:hover {
 }
 .k-settings-size {
   display: grid;
-  grid-template-columns: 1fr minmax(0, var(--k-settings-size-w)) auto;
+  grid-template-columns: minmax(0, var(--k-settings-size-w)) auto;
   align-items: end;
   gap: var(--k-space-3);
-}
-.k-settings-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--k-space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.k-settings-presets > legend {
-  float: left;
-  padding: 0;
-  margin-right: var(--k-space-2);
-}
-.k-range {
-  width: 100%;
-  height: var(--k-control-h);
-  margin: 0;
-  accent-color: var(--k-accent);
-  background: transparent;
 }
 .k-settings-section > p {
   margin: 0;

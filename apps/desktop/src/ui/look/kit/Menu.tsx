@@ -5,6 +5,7 @@
  * A click outside closes it.
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Kbd } from "./Kbd.js";
 
 export type MenuEntry =
   | {
@@ -18,8 +19,13 @@ export type MenuEntry =
   | { separator: true };
 
 export interface MenuProps {
-  /** Where the menu's top-left corner goes (client px); it shifts to stay inside the window. */
+  /**
+   * Where the menu's top-left corner goes (client px); it shifts to stay inside the window. With
+   * `placement="above"`, `y` is where the menu's bottom edge goes instead.
+   */
   at: { x: number; y: number };
+  /** Which side of `at.y` the menu opens on: "below" (default) or "above". */
+  placement?: "below" | "above";
   items: MenuEntry[];
   onClose: () => void;
   /** Accessible name, e.g. the menu bar title ("File"). */
@@ -30,7 +36,14 @@ export interface MenuProps {
 
 const EDGE = 4;
 
-export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
+export function Menu({
+  at,
+  items,
+  onClose,
+  label,
+  inline = false,
+  placement = "below",
+}: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
 
@@ -40,9 +53,15 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
     const r = el.getBoundingClientRect();
     setPos({
       left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
-      top: Math.max(EDGE, Math.min(at.y, window.innerHeight - r.height - EDGE)),
+      top: Math.max(
+        EDGE,
+        Math.min(
+          placement === "above" ? at.y - r.height : at.y,
+          window.innerHeight - r.height - EDGE,
+        ),
+      ),
     });
-  }, [at.x, at.y, inline]);
+  }, [at.x, at.y, inline, placement]);
 
   // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
   // focus hidden elements. On close, focus goes back to whatever opened the menu.
@@ -149,7 +168,7 @@ function MenuItem({
       }}
     >
       <span>{item.label}</span>
-      {item.shortcut && <span className="k-kbd">{item.shortcut}</span>}
+      {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
     </button>
   );
 }

@@ -1,0 +1,60 @@
+/**
+ * Slider: pick a number in a range by dragging. A native range input with a label above and an
+ * optional hint below. `onChange` runs on every move (apply it live); `onCommit` runs once the
+ * user lets go: pointer up, key up or leaving the slider (save it there). `valueText` is what a
+ * screen reader says ("120 percent").
+ */
+import { useId } from "react";
+
+export interface SliderProps {
+  label: string;
+  hint?: string;
+  min: number;
+  max: number;
+  step: number;
+  value: number;
+  valueText: (v: number) => string;
+  onChange: (v: number) => void;
+  onCommit: () => void;
+}
+
+export function Slider({
+  label,
+  hint,
+  min,
+  max,
+  step,
+  value,
+  valueText,
+  onChange,
+  onCommit,
+}: SliderProps) {
+  const id = useId();
+  return (
+    <div className="k-field">
+      <label className="k-field-label" htmlFor={id}>
+        {label}
+      </label>
+      <input
+        id={id}
+        className="k-slider"
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-valuetext={valueText(value)}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onCommit}
+        onKeyUp={onCommit}
+        onBlur={onCommit}
+      />
+      {hint && (
+        <span id={`${id}-hint`} className="k-field-hint">
+          {hint}
+        </span>
+      )}
+    </div>
+  );
+}

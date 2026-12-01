@@ -13,6 +13,11 @@
  * (`const r = x + "ert"; <p role={r}>`), and files that are not scripts or `.css` under `src/ui`
  * (the HTML page). The way to say a status is `Notice`, `Announce` or `ToastStack`
  * (docs/guide/look.md).
+ *
+ * Controls come from the kit too (the "interactive elements" and "kit classes in markup" guards
+ * below): outside `look/`, no raw `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>`,
+ * `createElement` of one, `contentEditable`, widget `role`, or focusable-and-clickable plain
+ * element; and no string holds a class the kit writes in its markup (`kitClasses()`).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
@@ -24,6 +29,7 @@ import {
   finding,
   inKit,
   joinStrings,
+  kitClasses,
   type OptOut,
   rel,
   selectors,
@@ -63,13 +69,13 @@ const lineAt = (text: string, index: number): string =>
   text.split("\n")[text.slice(0, index).split("\n").length - 1] ?? "";
 
 /** Does this JS expression (after `role=` / `role:`) hand over a live role? */
-function setsLiveRole(after: string): boolean {
+function setsLiveRole(after: string, token: RegExp = ROLE_TOKEN): boolean {
   let e = after.replace(/\\/g, "").replace(/^[\s{(]+/, "");
   const first = /^(["'`])(.*?)\1/s.exec(e);
-  if (first) return (first[2] as string).split(/\s+/).some((t) => ROLE_TOKEN.test(t));
+  if (first) return (first[2] as string).split(/\s+/).some((t) => token.test(t));
   e = e.slice(0, e.search(/[;},)]|$/));
   return [...e.matchAll(/(["'`])(.*?)\1/gs)].some((m) =>
-    (m[2] as string).split(/\s+/).some((t) => ROLE_TOKEN.test(t)),
+    (m[2] as string).split(/\s+/).some((t) => token.test(t)),
   );
 }
 
@@ -332,6 +338,397 @@ describe("status tones", () => {
 
   it("opt-outs stay explained", () => {
     for (const [key, o] of Object.entries(TONE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Interactive elements and kit classes
+
+const WIDGET_ROLES =
+  "button|checkbox|switch|slider|menu|menuitem|menuitemcheckbox|menuitemradio|menubar|tab|tablist|" +
+  "listbox|option|combobox|dialog|alertdialog|radio|radiogroup|spinbutton|textbox|searchbox|link|" +
+  "treeitem|scrollbar";
+const WIDGET_TOKEN = new RegExp(`^(?:${WIDGET_ROLES})$`, "i");
+const RAW_TAGS = "button|input|select|textarea|dialog|details|summary";
+/** A handler that makes a plain element a control. (Pointer-move and drag handlers are not.) */
+const CONTROL_HANDLER = /\bon(?:Click|DoubleClick|KeyDown|KeyUp|KeyPress|Press)\b/;
+
+/** `<tag ...>` openers of lowercase (HTML) tags: [index, text]. Braces and quotes are balanced. */
+function openingTags(text: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (const m of text.matchAll(/<([a-z][\w-]*)(?=[\s/>])/g)) {
+    let depth = 0;
+    let quote = "";
+    let i = m.index + m[0].length;
+    for (; i < text.length; i++) {
+      const c = text[i] as string;
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = "";
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth <= 0) break;
+    }
+    out.push([m.index, text.slice(m.index, i + 1)]);
+  }
+  return out;
+}
+
+/** The lines of script source that make an interactive element by hand. One finding per line. */
+export function interactiveFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const lines = new Set<number>();
+  const add = (index: number): void => {
+    lines.add(text.slice(0, index).split("\n").length - 1);
+  };
+  // <button>, <input type=...>, ... in JSX or in a string of HTML (not the kit's <Button>)
+  for (const m of text.matchAll(new RegExp(`<(${RAW_TAGS})(?![\\w-])`, "gi")))
+    if (!/^[A-Z][a-z]+$/.test(m[1] as string)) add(m.index);
+  // createElement("button"), createElementNS(ns, "input"), React.createElement('select')
+  for (const m of text.matchAll(
+    new RegExp(
+      `createElement(?:NS)?\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
+      "gi",
+    ),
+  ))
+    add(m.index);
+  // contentEditable, contenteditable="true", el.contentEditable = ..., designMode
+  for (const m of text.matchAll(/(?<!is)content-?editable|designMode/gi)) add(m.index);
+  // a widget role: role="button", role={x ? "tab" : "y"}, { role: "menu" }, setAttribute("role", ..)
+  const key = /(?:(?<![\w-])role\b|["'`]role["'`])\s*\]?\s*(?:[:,]|=(?!=))/gi;
+  for (const m of text.matchAll(key))
+    if (setsLiveRole(text.slice(m.index + m[0].length, m.index + m[0].length + 200), WIDGET_TOKEN))
+      add(m.index);
+  // ... or a role in a string of HTML: "<p role=button>"
+  const html = new RegExp(
+    `<[a-z][\\w-]*\\b[^<>]*?(?<![\\w-])role\\s*=\\s*\\\\?["']?\\s*(?:${WIDGET_ROLES})\\b`,
+    "gi",
+  );
+  for (const m of text.matchAll(html)) add(m.index + m[0].toLowerCase().lastIndexOf("role"));
+  // a plain element made focusable and clickable: <div tabIndex={0} onClick=...> (a role is
+  // reported above already)
+  for (const [index, tag] of openingTags(text)) {
+    if (!/(?<![\w-])tabIndex\b/i.test(tag) || !CONTROL_HANDLER.test(tag)) continue;
+    if (
+      /(?<![\w-])role\s*=/i.test(tag) &&
+      setsLiveRole(tag.slice(tag.search(/role\s*=/i) + 5), WIDGET_TOKEN)
+    )
+      continue;
+    add(index);
+  }
+  const all = text.split("\n");
+  return [...lines].sort((a, b) => a - b).map((n) => finding(file, all[n] ?? ""));
+}
+
+/**
+ * The lines that write a kit class name (`k-btn`, `k-iconbtn--sm`, ...) as a string. A name in
+ * the source as written is reported on its own line (so the opt-out key is the line you see); one
+ * that only exists once pieces are joined (`"k-" + "btn"`) is reported on the joined line.
+ */
+export function kitClassFindings(file: string, src: string, kit: Set<string>): string[] {
+  const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
+  const TOKEN = /(?<![\w-])k-[a-z0-9][\w-]*/gi;
+  const count = new Map<string, number>();
+  const found: string[] = [];
+  for (const line of decodeJs(codeLines(src)).split("\n")) {
+    let hit = false;
+    for (const m of line.matchAll(TOKEN)) {
+      const name = m[0].toLowerCase();
+      if (!isKit(name)) continue;
+      count.set(name, (count.get(name) ?? 0) + 1);
+      hit = true;
+    }
+    if (hit) found.push(finding(file, line));
+  }
+  for (const line of fold(src).split("\n")) {
+    let hit = false;
+    for (const m of line.matchAll(TOKEN)) {
+      const name = m[0].toLowerCase();
+      if (!isKit(name)) continue;
+      const n = count.get(name) ?? 0;
+      if (n > 0) count.set(name, n - 1);
+      else hit = true;
+    }
+    if (hit) found.push(finding(file, line));
+  }
+  return found;
+}
+
+/** Opt-outs: `"<path>: <source line>": "<reason>"`. */
+const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
+  'layout/dockview-adapter.ts: const x = document.createElement("button");':
+    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+  "shell/MenuBar.tsx: <button":
+    "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
+  'panels/preview/Transport.tsx: role="slider"':
+    "the frame scrub bar is a frame-accurate custom control; becomes a kit Scrubber when the M3 Timeline needs it",
+  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">':
+    "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
+  'commands/Palette.tsx: role="option"':
+    "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
+};
+const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
+  'layout/dockview-adapter.ts: \'<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" \' +':
+    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+};
+
+describe("interactive elements", () => {
+  it("no raw interactive element outside the kit", () => {
+    const found = outsideKit(SCRIPT).flatMap((f) => interactiveFindings(f, read(f)));
+    const { unlisted, stale, noReason } = checkOptOuts(found, INTERACTIVE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const f = (src: string): string[] => interactiveFindings("x.tsx", src);
+    for (const bad of [
+      "<button>x</button>",
+      '<button type="button" onClick={go}>x</button>',
+      "<BUTTON>x</BUTTON>",
+      "<bUtton>x</bUtton>",
+      '<input type="checkbox" />',
+      "<input type='range' min={0} />",
+      '<input\n  type="radio"\n/>',
+      "<INPUT type=text />",
+      '<input type={"che" + "ckbox"} />',
+      "<select><option>a</option></select>",
+      "<textarea />",
+      "<dialog open>x</dialog>",
+      "<details><summary>x</summary></details>",
+      'el.innerHTML = "<button>x</button>";',
+      "el.innerHTML = '<input type=range>';",
+      'el.insertAdjacentHTML("beforeend", `<select></select>`);',
+      'const b = document.createElement("button");',
+      "const b = document.createElement('input');",
+      "const b = document.createElement(`select`);",
+      'const b = document.createElement("BUTTON");',
+      'const b = document.createElement( "textarea" );',
+      'const b = React.createElement("button", null, "x");',
+      'const b = createElement("dialog");',
+      'const b = document.createElementNS("http://www.w3.org/1999/xhtml", "button");',
+      'const b = document.createElement("but" + "ton");',
+      'const b = document.createElement("but".concat("ton"));',
+      'const b = document.createElement(["but", "ton"].join(""));',
+      'const b = document.createElement(`but${"ton"}`);',
+      'const b = document.createElement("\\x62utton");',
+      'const b = document.createElement("\\u0062utton");',
+      "<div contentEditable />",
+      '<div contentEditable="true" />',
+      '<div contenteditable="plaintext-only" />',
+      "<div contentEditable={true} />",
+      "el.contentEditable = 'true';",
+      'el.setAttribute("contenteditable", "true");',
+      'el.setAttribute("content" + "Editable", "true");',
+      'document.designMode = "on";',
+      '<div role="button" />',
+      "<div role='checkbox' />",
+      '<div role="switch" />',
+      '<div role="slider" />',
+      '<div role="menu" />',
+      '<div role="menuitem" />',
+      '<div role="menubar" />',
+      '<div role="tab" />',
+      '<div role="tablist" />',
+      '<div role="listbox" />',
+      '<div role="option" />',
+      '<div role="combobox" />',
+      '<div role="dialog" />',
+      '<div role="BUTTON" />',
+      '<div role="  button " />',
+      '<div role="presentation button" />',
+      '<div role={"button"} />',
+      "<div role={`tab`} />",
+      '<div role={on ? "button" : undefined} />',
+      '<div role="but" + "ton" />',
+      '<div role={"but" + "ton"} />',
+      '<div role="\\u0062utton" />',
+      '<div role="but\\x74on" />',
+      'const p = { role: "button" };',
+      'const p = { "role": "tab" };',
+      'const role = "tab";',
+      "el.isContentEditable = true; el.contentEditable = 'true';",
+      'Object.assign(el, { role: "button" });',
+      'el.role = "button";',
+      'el["role"] = "button";',
+      'el.setAttribute("role", "button");',
+      "el.setAttribute('role', 'slider');",
+      'el.setAttribute("ROLE", "tab");',
+      'el.setAttribute("ro" + "le", "button");',
+      'el.setAttribute("role", "but" + "ton");',
+      'el.setAttribute("role", ["but", "ton"].join(""));',
+      'el.setAttribute("role", `but${"ton"}`);',
+      'el.setAttribute("role", "\\x62utton");',
+      'el.setAttribute("role", on ? "button" : "x");',
+      'el.innerHTML = "<p role=button>x</p>";',
+      'el.innerHTML = "<p role=\\"tab\\">x</p>";',
+      'el.innerHTML = \'<p class="a" role="menuitem">x</p>\';',
+      'el.innerHTML = "<p role=\\"&#98;utton\\">x</p>";',
+      "<div tabIndex={0} onClick={go} />",
+      "<div tabIndex={-1} onClick={go}>x</div>",
+      "<span\n  tabIndex={0}\n  onClick={() => go()}\n/>",
+      "<li tabIndex={0} onKeyDown={go}>x</li>",
+      "<div onClick={go} tabIndex={0}>x</div>",
+      '<div tabindex="0" onClick={go} />',
+      '<div className="a>b" tabIndex={0} onClick={() => a > b} />',
+      '<p>see http://x.com <b role="button">x</b></p>',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      "<Button>x</Button>",
+      "<IconButton icon={x} label={y} />",
+      "<Checkbox label={x} checked onChange={f} />",
+      "<Slider label={x} />",
+      "<Select label={x} />",
+      "<TextField label={x} />",
+      "<Dialog open>x</Dialog>",
+      "<RowButton onClick={f}>x</RowButton>",
+      "<Input />",
+      "<Menu at={a} items={b} />",
+      "<div className={x} />",
+      '<div role="presentation" />',
+      '<div role="img" aria-label="x" />',
+      '<div role="tooltip" />',
+      '<div role="group" />',
+      '<div role="separator" />',
+      'if (el.getAttribute("role") === "button") x();',
+      "if (props.role === 'tab') x();",
+      'el.setAttribute("aria-label", "button");',
+      'el.setAttribute("data-role", "button");',
+      '<div data-role="button" />',
+      "<div tabIndex={0} onPointerDown={go} />",
+      "<div tabIndex={0} />",
+      "<div onClick={go} />",
+      "if (el.isContentEditable) x();",
+      "const el = t as { isContentEditable?: boolean };",
+      "<div onPointerMove={go} />",
+      "<form onSubmit={go} />",
+      'const t = document.createElement("div");',
+      "const t = createElement(TabMenu, { at });",
+      "const t = createElement(def.component, def.props ?? {});",
+      'const s = "the button and the input";',
+      "const s = 'a < button and b > input';",
+      "const a = 1 <button_count;",
+      "// <button> in a comment\nconst a = 1;",
+      '/* role="button" */\nconst a = 1;',
+      '/**\n * <input type="checkbox" />\n */\nconst a = 1;',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("the opt-outs are counted: one more identical line fails", () => {
+    const twice = checkOptOuts(["a.tsx: <button", "a.tsx: <button"], {
+      "a.tsx: <button": "a reason",
+    });
+    expect(twice.unlisted).toEqual(["a.tsx: <button"]);
+    const src = "<button>a</button>\n<button>a</button>\n";
+    expect(interactiveFindings("a.tsx", src)).toHaveLength(2);
+  });
+
+  it("lists the opt-outs (with their reasons)", () => {
+    expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
+      [
+        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
+        'commands/Palette.tsx: role="option"',
+        'layout/dockview-adapter.ts: const x = document.createElement("button");',
+        'panels/preview/Transport.tsx: role="slider"',
+        "shell/MenuBar.tsx: <button",
+      ].sort(),
+    );
+    for (const [key, o] of Object.entries(INTERACTIVE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+describe("kit classes in markup", () => {
+  it("kitClasses reads the kit's markup, not its stylesheet", () => {
+    const kit = kitClasses();
+    for (const c of [
+      "k-btn",
+      "k-iconbtn",
+      "k-status-item",
+      "k-field",
+      "k-field-label",
+      "k-kbd",
+      "k-icon",
+    ])
+      expect(kit.has(c), c).toBe(true);
+    // new primitives
+    for (const c of ["k-rowbtn", "k-checkbox", "k-slider", "k-fieldset"])
+      expect(kit.has(c), c).toBe(true);
+    // app styles that live in kit.css until Task 8 are not kit classes
+    for (const c of ["k-palette-list", "k-start-recent-item", "k-check-row", "k-transport"])
+      expect(kit.has(c), c).toBe(false);
+  });
+
+  it("kit class names are used only by the kit", () => {
+    const kit = kitClasses();
+    const found = outsideKit(SCRIPT).flatMap((f) => kitClassFindings(f, read(f), kit));
+    const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CLASS_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const kit = new Set(["k-btn", "k-iconbtn", "k-kbd", "k-icon"]);
+    const f = (src: string): string[] => kitClassFindings("x.tsx", src, kit);
+    for (const bad of [
+      '<span className="k-kbd">x</span>',
+      '<span className="a k-kbd b">x</span>',
+      "<span className='k-kbd' />",
+      "<span className={`k-kbd`} />",
+      '<span className={on ? "k-kbd" : "x"} />',
+      '<span className="K-KBD" />',
+      '<span className="k-btn--primary" />',
+      '<span className="k-iconbtn--sm" />',
+      '<span className={"k-" + "kbd"} />',
+      '<span className={"k-k" + "bd"} />',
+      '<span className={["k", "kbd"].join("-")} />',
+      '<span className={"k-".concat("kbd")} />',
+      '<span className={`k-${"kbd"}`} />',
+      '<span className="k-\\x6bbd" />',
+      '<span className="\\u006b-kbd" />',
+      'el.classList.add("k-kbd");',
+      'el.className = "k-kbd";',
+      'el.setAttribute("class", "k-kbd");',
+      "el.innerHTML = '<span class=\"k-icon k-icon--sm\"></span>';",
+      'const s = `<span class="k-kbd">`;',
+      'document.querySelector(".k-kbd");',
+      'cx("k-kbd", extra);',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      '<span className="k-palette-kbd" />',
+      '<span className="k-kbd-x" />',
+      '<span className="k-check-row" />',
+      '<span data-k-kbd="1" />',
+      '<span style={{ color: "var(--k-kbd)" }} />',
+      '<span className="kbd" />',
+      '<span className="my-k-kbd" />',
+      "// k-kbd in a comment\nconst a = 1;",
+      '/* "k-kbd" */\nconst a = 1;',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("a second identical line is a second finding", () => {
+    const kit = new Set(["k-kbd"]);
+    expect(
+      kitClassFindings("a.tsx", '<b className="k-kbd" />\n<b className="k-kbd" />\n', kit),
+    ).toHaveLength(2);
+    expect(kitClassFindings("a.tsx", '<b className="k-kbd k-kbd" />\n', kit)).toHaveLength(1);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(KIT_CLASS_OPT_OUTS)) {
       expect(key, key).toMatch(/^[\w./-]+: \S/);
       expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
     }

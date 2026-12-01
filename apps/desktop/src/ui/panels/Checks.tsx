@@ -11,6 +11,7 @@ import { AlertIcon, ErrorIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
@@ -50,14 +51,13 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   return (
     <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
-        <button
-          type="button"
+        <RowButton
           className="k-check-row"
           onClick={onOpen}
-          aria-label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
+          label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
         >
           {body}
-        </button>
+        </RowButton>
       ) : (
         <div className="k-check-row">{body}</div>
       )}

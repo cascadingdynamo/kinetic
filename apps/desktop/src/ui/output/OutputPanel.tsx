@@ -25,6 +25,7 @@ import {
 import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { IconButton } from "../look/kit/IconButton.js";
 import { Notice } from "../look/kit/Notice.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
@@ -77,16 +78,14 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
     <li className="k-output-line" data-level={e.level} data-output-line>
       <div className="k-output-row">
         {e.detail ? (
-          <button
-            type="button"
-            className="k-output-chevron k-output-chevron--button"
-            aria-label={open ? "Hide details" : "Show details"}
+          <IconButton
+            size="sm"
+            icon={open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
+            label={open ? "Hide details" : "Show details"}
             aria-expanded={open}
             aria-controls={open ? detailId : undefined}
             onClick={toggle}
-          >
-            {open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
-          </button>
+          />
         ) : (
           <span className="k-output-chevron" aria-hidden="true" />
         )}

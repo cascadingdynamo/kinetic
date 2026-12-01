@@ -44,11 +44,7 @@
   user-select: text;
 }
 button.k-check-row {
-  cursor: pointer;
   user-select: none;
-}
-button.k-check-row:hover {
-  background: var(--k-hover);
 }
 /* The severity column: as wide as the word was, the badge centred on the first line. */
 .k-check-sev {
