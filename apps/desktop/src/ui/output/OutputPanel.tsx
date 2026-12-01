@@ -16,8 +16,8 @@ import {
 } from "react";
 import {
   AlertIcon,
-  CloseIcon,
   CollapseIcon,
+  ErrorIcon,
   ExpandIcon,
   type IconProps,
   InfoIcon,
@@ -26,6 +26,7 @@ import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { Notice } from "../look/kit/Notice.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { usePanelVisibility } from "../panels/visibility.js";
 import { useStore } from "../store.js";
@@ -46,7 +47,7 @@ const LEVEL: Record<
 > = {
   info: { word: "Info", icon: InfoIcon, tone: "dim" },
   warn: { word: "Warning", icon: AlertIcon, tone: "warn" },
-  error: { word: "Error", icon: CloseIcon, tone: "bad" },
+  error: { word: "Error", icon: ErrorIcon, tone: "bad" },
 };
 
 /** Within this many pixels of the end counts as "at the bottom". */
@@ -62,7 +63,9 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
         {formatTime(e.time)}
       </time>
       <span className="k-output-level">
-        <Badge name={e.level} tone={tone} icon={<Icon />} />
+        <Tooltip title={word}>
+          <Badge name={e.level} tone={tone} icon={<Icon />} />
+        </Tooltip>
         <VisuallyHidden>{word}</VisuallyHidden>
       </span>
       <span className="k-output-source">{e.source}</span>

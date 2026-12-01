@@ -34,10 +34,24 @@ import {
 const ROLES = "status|alert|log|timer|marquee";
 const ROLE_TOKEN = new RegExp(`^(?:${ROLES})$`, "i");
 
+/**
+ * The source with its comment-only lines blanked and everything else kept raw. `stripComments`
+ * cannot tell JSX text from code: `see http://x.com <b role="alert">` would lose the tag after
+ * `//`. A line that holds code is scanned whole, a trailing comment included (a role named in
+ * one is a finding too: the safe side), a line that is only comment is skipped.
+ */
+function codeLines(src: string): string {
+  const stripped = stripComments(src, "ts").split("\n");
+  return src
+    .split("\n")
+    .map((l, i) => ((stripped[i] ?? "").trim() === "" ? "" : l))
+    .join("\n");
+}
+
 /** Source text with escapes, entities and split names read as the characters they stand for. */
 function fold(src: string): string {
   return joinStrings(
-    decodeJs(stripComments(src, "ts"))
+    decodeJs(codeLines(src))
       .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
         String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
       )
@@ -64,22 +78,31 @@ export function tsFindings(file: string, src: string): string[] {
   const text = fold(src);
   const roleLines = new Set<string>();
   // role = ..., role: ..., "role", ..., ["role"] = ...  (not a comparison)
-  const key = /(?:\brole\b|["'`]role["'`])\s*\]?\s*(?:[:,]|=(?!=))/gi;
+  const key = /(?:(?<![\w-])role\b|["'`]role["'`])\s*\]?\s*(?:[:,]|=(?!=))/gi;
   for (const m of text.matchAll(key))
     if (setsLiveRole(text.slice(m.index + m[0].length, m.index + m[0].length + 200)))
       roleLines.add(lineAt(text, m.index));
   // a tag with the role in a string of HTML: "<p role=alert>", "<p role=\"alert\">"
   const html = new RegExp(
-    `<[a-z][\\w-]*\\b[^<>]*?\\brole\\s*=\\s*\\\\?["']?\\s*(?:${ROLES})\\b`,
+    `<[a-z][\\w-]*\\b[^<>]*?(?<![\\w-])role\\s*=\\s*\\\\?["']?\\s*(?:${ROLES})\\b`,
     "gi",
   );
   for (const m of text.matchAll(html)) roleLines.add(lineAt(text, m.index));
   const liveLines = new Set<string>();
   for (const m of text.matchAll(/aria-live|arialive/gi)) liveLines.add(lineAt(text, m.index));
   const outputLines = new Set<string>();
-  for (const m of text.matchAll(/<output\b|createElement\(\s*["'`]output["'`]/gi))
+  for (const m of text.matchAll(/<output\b|createElement\(\s*["'`]output["'`]/g))
     outputLines.add(lineAt(text, m.index));
-  return [...roleLines, ...liveLines, ...outputLines].map((l) => finding(file, l));
+  // a notice built by hand: its class name
+  const noticeLines = new Set<string>();
+  for (const m of text.matchAll(/\bk-notice/gi)) noticeLines.add(lineAt(text, m.index));
+  // a polite Notice must be always mounted: one that comes and goes is `urgent` or `live={false}`
+  const politeLines = new Set<string>();
+  for (const m of text.matchAll(/<Notice\b(?:[^>{]|\{[^}]*\})*>/g))
+    if (!/\burgent\b|\blive=\{false\}/.test(m[0])) politeLines.add(lineAt(text, m.index));
+  return [...roleLines, ...liveLines, ...outputLines, ...noticeLines, ...politeLines].map((l) =>
+    finding(file, l),
+  );
 }
 
 const TONE = /--k-(?:ok|warn|bad)\b/i;
@@ -107,7 +130,10 @@ const outsideKit = (ext: RegExp): string[] =>
 const SCRIPT = /\.(?:[mc]?[jt]s|[jt]sx)$/;
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. None today. */
-const LIVE_OPT_OUTS: Record<string, OptOut> = {};
+const LIVE_OPT_OUTS: Record<string, OptOut> = {
+  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note">':
+    "the Output note is a polite region that is always on the page; its text comes and goes",
+};
 const TONE_OPT_OUTS: Record<string, OptOut> = {};
 
 describe("live regions", () => {
@@ -189,6 +215,15 @@ describe("live regions", () => {
       '<output name="x" />',
       'document.createElement("output");',
       'React.createElement("output", null, "x");',
+      '<p>see http://x.com <b role="alert">x</b></p>',
+      '<p>a // b <b aria-live="polite" /></p>',
+      '<p>/* x */ <b role="status" /></p>',
+      '<a href="https://x.com">x</a> <b role="alert">x</b>',
+      '<p className="k-notice k-notice--bad">x</p>',
+      'const c = "k-" + "notice";',
+      'el.classList.add("k-n\\x6ftice");',
+      '<Notice tone="bad">x</Notice>',
+      '<Notice\n  tone="bad"\n  icon={<AlertIcon />}\n>\n  x\n</Notice>',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -211,8 +246,17 @@ describe("live regions", () => {
       'const ariaLabel = "live";',
       '<Notice tone="bad" urgent>x</Notice>',
       "<Announce urgent>{text}</Announce>",
+      '<Notice tone="bad" urgent>x</Notice>',
+      '<Notice tone="bad" live={false} icon={<AlertIcon />}>x</Notice>',
+      "<Output />",
+      '<Output name="x" />',
+      '<p data-role="alert" />',
+      'const p = { "data-role": "alert" };',
+      'import { Notice } from "../look/kit/Notice.js";',
+      "// see http://x.com\nconst a = 1;",
       '// <p role="alert"> in a comment\nconst a = 1;',
-      "/* aria-live in a comment */ const a = 1;",
+      "/* aria-live in a comment */\nconst a = 1;",
+      '/**\n * role="alert" here\n */\nconst a = 1;',
       "const out = outputPanel();",
       'const s = "the output of a run";',
     ])

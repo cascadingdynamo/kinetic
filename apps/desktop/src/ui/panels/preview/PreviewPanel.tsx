@@ -22,6 +22,7 @@ import { AlertIcon, FolderIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Notice } from "../../look/kit/Notice.js";
+import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { safeAreasApply, useVideoSize } from "./format.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
@@ -213,11 +214,13 @@ function PreviewBody({ full }: { full: boolean }) {
         </div>
         {error && (
           <div className="k-preview-error">
-            <Notice tone="bad" icon={<AlertIcon />}>
+            <Notice tone="bad" icon={<AlertIcon />} live={false}>
               Couldn't draw this frame: {error}
             </Notice>
           </div>
         )}
+        {/* The one voice for the error: always on the page, so a new text is noticed. */}
+        <Announce>{error ? `Couldn't draw this frame: ${error}` : ""}</Announce>
       </div>
       <Transport fitScale={fitScale} />
     </div>

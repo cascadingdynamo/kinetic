@@ -24,6 +24,7 @@ import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { Tooltip } from "../../look/kit/Tooltip.js";
+import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { safeAreaMenu, useVideoSize } from "./format.js";
@@ -193,6 +194,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
     <div className="k-transport" data-transport-bar>
       <ScrubBar />
       <div className="k-transport-row">
+        <Announce>{dropping ? "Dropping frames" : ""}</Announce>
         <div className="k-transport-time">
           <span className="k-timecode" data-timecode>
             {formatTime(frame, fps)}
@@ -203,7 +205,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
           {dropping && (
-            <Notice tone="warn" as="span">
+            <Notice tone="warn" as="span" live={false}>
               Dropping frames
             </Notice>
           )}

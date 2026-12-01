@@ -7,7 +7,7 @@
  */
 import { useRef } from "react";
 import { runCommand } from "../commands/registry.js";
-import { CloseIcon, FolderIcon } from "../look/icons.js";
+import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Notice } from "../look/kit/Notice.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
@@ -38,6 +38,11 @@ export function StartScreen() {
   const failure = useStartFailure();
   const rows = useRows(recent, failure);
   const rowFailure = failure?.slot === "recent" ? failure : null;
+  // A second identical failure is a new fact: its text differs by an invisible mark, so it is read again.
+  const turn = useRef<{ f: StartFailure | null; n: number }>({ f: null, n: 0 });
+  if (rowFailure && turn.current.f !== rowFailure)
+    turn.current = { f: rowFailure, n: turn.current.n + 1 };
+  const spoken = rowFailure ? rowFailure.message + (turn.current.n % 2 ? "" : "\u200b") : "";
   return (
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
@@ -64,7 +69,7 @@ export function StartScreen() {
               tone="bad"
               urgent
               truncate
-              icon={<CloseIcon />}
+              icon={<ErrorIcon />}
               title={failure.message}
               className="k-start-notice"
               data-start-error
@@ -98,7 +103,7 @@ export function StartScreen() {
                           as="span"
                           live={false}
                           truncate
-                          icon={<CloseIcon />}
+                          icon={<ErrorIcon />}
                           className="k-start-notice"
                           data-start-error
                         >
@@ -114,7 +119,7 @@ export function StartScreen() {
             </ul>
           )}
           {/* The one voice for a failed recent row: the row itself is inside a button. */}
-          <Announce urgent>{rowFailure?.message ?? ""}</Announce>
+          <Announce urgent>{spoken}</Announce>
         </section>
       </div>
     </div>

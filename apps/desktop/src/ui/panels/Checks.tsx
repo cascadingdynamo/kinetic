@@ -7,10 +7,11 @@
 import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
-import { AlertIcon, CloseIcon } from "../look/icons.js";
+import { AlertIcon, ErrorIcon } from "../look/icons.js";
 import { Badge, BadgeSlot } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
@@ -28,13 +29,17 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const label = SEVERITY[severity];
   const body = (
     <>
-      <BadgeSlot>
-        <Badge
-          name={severity}
-          tone={severity === "error" ? "bad" : "warn"}
-          icon={severity === "error" ? <CloseIcon /> : <AlertIcon />}
-        />
-      </BadgeSlot>
+      <span className="k-check-sev">
+        <BadgeSlot>
+          <Tooltip title={label}>
+            <Badge
+              name={severity}
+              tone={severity === "error" ? "bad" : "warn"}
+              icon={severity === "error" ? <ErrorIcon /> : <AlertIcon />}
+            />
+          </Tooltip>
+        </BadgeSlot>
+      </span>
       <VisuallyHidden>{label}</VisuallyHidden>
       <span className="k-check-text">
         <span className="k-check-message">{message}</span>
@@ -119,7 +124,7 @@ export function ChecksPanel() {
           label={summary(errors, warnings)}
           badges={[
             errors > 0 ? (
-              <Badge key="error" name="error" tone="bad" icon={<CloseIcon />} count={errors} />
+              <Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={errors} />
             ) : null,
             warnings > 0 ? (
               <Badge

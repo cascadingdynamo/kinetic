@@ -13,7 +13,7 @@
   border-bottom: var(--k-line-w) solid var(--k-line);
 }
 /* A fixed slot, so "Copied" appearing moves nothing. */
-.k-output-note {
+.k-output-toolbar .k-output-note {
   min-width: 12ch;
   margin-left: var(--k-space-2);
 }

@@ -13,7 +13,7 @@ import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
 import { createKineticApi } from "../extension-api/host.js";
-import { CloseIcon, KineticMark } from "../look/icons.js";
+import { ErrorIcon, KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
@@ -139,7 +139,7 @@ function KitStatus() {
       <BadgeGroup
         label="2 errors"
         onClick={() => undefined}
-        badges={[<Badge key="error" name="error" tone="bad" icon={<CloseIcon />} count={2} />]}
+        badges={[<Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
       />
     </>
   );

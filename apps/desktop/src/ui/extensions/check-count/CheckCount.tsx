@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { KineticApi } from "../../extension-api/index.js";
-import { AlertIcon, CheckIcon, CloseIcon } from "../../look/icons.js";
+import { AlertIcon, CheckIcon, ErrorIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 
@@ -31,7 +31,7 @@ export function CheckCount({ api }: { api: KineticApi }) {
         onClick={() => void api.runCommand("window.show.checks")}
         badges={[
           errors > 0 ? (
-            <Badge key="error" name="error" tone="bad" icon={<CloseIcon />} count={errors} />
+            <Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={errors} />
           ) : null,
           warnings > 0 ? (
             <Badge key="warning" name="warning" tone="warn" icon={<AlertIcon />} count={warnings} />

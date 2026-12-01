@@ -50,6 +50,15 @@ button.k-check-row {
 button.k-check-row:hover {
   background: var(--k-hover);
 }
+/* The severity column: as wide as the word was, the badge centred on the first line. */
+.k-check-sev {
+  display: flex;
+  flex: none;
+  align-items: center;
+  min-width: calc(var(--k-space-5) * 3);
+  min-height: 1lh;
+  font-size: var(--k-text-sm);
+}
 .k-check-text {
   display: flex;
   flex-direction: column;

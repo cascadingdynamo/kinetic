@@ -99,6 +99,16 @@ export function CloseIcon({ size }: IconProps) {
     </Svg>
   );
 }
+/** An error: an octagon (a stop sign) with an exclamation mark. Only for errors. */
+export function ErrorIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M5.2 2h5.6L14 5.2v5.6L10.8 14H5.2L2 10.8V5.2z" />
+      <path d="M8 5v3.5" />
+      <path d="M8 10.75v.01" />
+    </Svg>
+  );
+}
 export function CheckIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
