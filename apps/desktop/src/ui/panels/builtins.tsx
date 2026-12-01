@@ -6,10 +6,23 @@ import { runCommand } from "../commands/registry.js";
 import { AlertIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { useStore } from "../store.js";
 import { Placeholder } from "./Placeholder.js";
 import { getPanel, registerPanel } from "./registry.js";
 
 function PreviewEmpty() {
+  const project = useStore((s) => s.project);
+  if (project) {
+    return (
+      <div className="k-panel" data-panel-body="preview">
+        <EmptyState
+          icon={<FolderIcon />}
+          title={project.name}
+          body="The preview is coming soon. This project is open."
+        />
+      </div>
+    );
+  }
   return (
     <div className="k-panel" data-panel-body="preview">
       <EmptyState

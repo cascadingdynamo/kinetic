@@ -7,13 +7,17 @@ import { type ReactNode, useEffect, useState } from "react";
 import { registerDefaultCommands } from "../commands/defaults.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
+import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
 import { Dock } from "./Dock.js";
+import { FileDropOverlay } from "./FileDropOverlay.js";
+import { StartScreen } from "./StartScreen.js";
 import { StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
 
@@ -28,17 +32,22 @@ export function App({ menuBar, children }: AppProps) {
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const overlay = useOverlay();
+  const project = useStore((s) => s.project);
 
   useEffect(() => {
     const offCommands = registerDefaultCommands({ notify: (text) => toast(text) });
+    const offProject = registerProjectCommands();
     const offKeys = installKeyHandler(window);
+    const offConnect = connectProject();
     // A settings file that could not be read was reset at start: say so once.
     void window.kinetic.settings
       .notice()
       .then((n) => n && toast(n, "warn"))
       .catch(() => {});
     return () => {
+      offConnect();
       offKeys();
+      offProject();
       offCommands();
     };
   }, [toast]);
@@ -54,13 +63,28 @@ export function App({ menuBar, children }: AppProps) {
           {menuBar}
         </nav>
       </header>
-      <main className="k-dock">{kit ? <KitShowcase toast={toast} /> : (children ?? <Dock />)}</main>
+      <main className="k-dock">
+        {kit ? (
+          <KitShowcase toast={toast} />
+        ) : (
+          <>
+            {/* The dock stays mounted behind the start screen so its commands and saved layout are ready. */}
+            <div className="k-dock-layer" inert={project === null}>
+              {children ?? <Dock />}
+            </div>
+            {project === null && <StartScreen />}
+          </>
+        )}
+      </main>
       <StatusBar
-        left={kit ? <KitStatus /> : <StatusItem>No project</StatusItem>}
+        left={
+          kit ? <KitStatus /> : <StatusItem>{project ? project.name : "No project"}</StatusItem>
+        }
         right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
+      <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>
   );

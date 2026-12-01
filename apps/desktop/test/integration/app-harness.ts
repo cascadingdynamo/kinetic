@@ -5,9 +5,21 @@
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver } from "./electron-harness.js";
+
+/** A project folder to open at launch, for tests that need the editor (not the start screen). */
+export const EXAMPLE_PROJECT = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "..",
+  "examples",
+  "hello-short",
+);
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -27,6 +39,13 @@ export interface AppHarness {
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
+  /** The native window's title. */
+  title(): Promise<string>;
+  /** Sends one phase of a native drag of these files or folders over the window. */
+  dragFiles(
+    phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
+    files: string[],
+  ): Promise<void>;
   quit(): Promise<void>;
   userDataDir: string;
 }
@@ -70,7 +89,7 @@ export async function launchApp(o: {
     }
   };
 
-  return {
+  const harness: AppHarness = {
     userDataDir,
     input,
     async ui(js) {
@@ -93,6 +112,12 @@ export async function launchApp(o: {
     async folders() {
       return await driver.call<string[]>({ cmd: "folders" });
     },
+    async title() {
+      return await driver.call<string>({ cmd: "title" });
+    },
+    async dragFiles(phase, files) {
+      await driver.call({ cmd: "dragFiles", phase, files });
+    },
     async resize(width, height) {
       await driver.call({ cmd: "resize", width, height });
     },
@@ -104,4 +129,13 @@ export async function launchApp(o: {
       if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
     },
   };
+  if (o.folder) {
+    // The project opens a moment after the page loads; until then the start screen is up and
+    // the editor behind it ignores input.
+    for (let i = 0; i < 100; i++) {
+      if (await harness.ui("!document.querySelector('[data-start-screen]')")) break;
+      await sleep(100);
+    }
+  }
+  return harness;
 }

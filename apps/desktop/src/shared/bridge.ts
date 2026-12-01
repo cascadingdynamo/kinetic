@@ -18,6 +18,9 @@ export interface ProjectPayload {
   reason: "open" | "reload" | "gone";
 }
 
+/** The answer to opening a project: on failure, a message fit to show the user as it is. */
+export type OpenResult = { ok: true } | { ok: false; message: string };
+
 export interface KineticBridge {
   app: { version: string };
   settings: {
@@ -32,6 +35,26 @@ export interface KineticBridge {
     setZoom(factor: number): Promise<void>;
     setFullScreen(on: boolean): Promise<void>;
     isFullScreen(): Promise<boolean>;
+    /** Sets the window title (the title bar and task switcher). */
+    setTitle(title: string): Promise<void>;
+  };
+  project: {
+    /** Shows the folder picker; the chosen folder, or null when cancelled. */
+    openDialog(): Promise<string | null>;
+    open(dir: string): Promise<OpenResult>;
+    /** Opens the example project that ships with Kinetic. */
+    openExample(): Promise<OpenResult>;
+    /** Closes the open project (the next launch starts at the start screen). */
+    close(): Promise<void>;
+    /** Calls `cb` for each project payload; returns the unsubscribe function. */
+    onPayload(cb: (p: ProjectPayload) => void): () => void;
+    /** Calls `cb` with the message when a project opened by the app itself (launch folder,
+        second launch, last project) could not open. */
+    onError(cb: (message: string) => void): () => void;
+    /** Shows the open project's folder in the file manager. */
+    revealFolder(): Promise<void>;
+    /** The path of a file or folder the user dropped on the window ("" if it has none). */
+    pathForFile(file: File): string;
   };
 }
 

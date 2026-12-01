@@ -827,3 +827,153 @@ button.k-status-item:hover {
   gap: var(--k-space-4);
   padding: var(--k-space-1) 0;
 }
+
+/* ---------- Start screen and file drop ---------- */
+
+.k-dock-layer {
+  position: absolute;
+  inset: 0;
+  isolation: isolate;
+}
+.k-start {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 1;
+  overflow: auto;
+  padding: var(--k-space-6);
+  background: var(--k-bg);
+  color: var(--k-dim);
+}
+.k-start-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--k-space-2);
+  width: min(100%, var(--k-dialog-w));
+  text-align: center;
+}
+.k-start-icon {
+  display: grid;
+  place-items: center;
+  width: var(--k-empty-icon);
+  height: var(--k-empty-icon);
+  margin-bottom: var(--k-space-1);
+  border: 1px solid var(--k-line);
+  border-radius: var(--k-radius-lg);
+  color: var(--k-faint);
+}
+.k-start-icon .k-icon {
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
+}
+.k-start-title {
+  margin: 0;
+  color: var(--k-text);
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-strong);
+}
+.k-start-body {
+  margin: 0;
+  max-width: 44ch;
+}
+.k-start-actions {
+  display: flex;
+  gap: var(--k-space-2);
+  margin-top: var(--k-space-3);
+}
+.k-start-recent {
+  align-self: stretch;
+  margin-top: var(--k-space-5);
+  text-align: left;
+}
+.k-start-recent-title {
+  margin: 0 0 var(--k-space-2);
+  padding: 0 var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+.k-start-recent-empty {
+  margin: 0;
+  padding: 0 var(--k-space-2);
+  color: var(--k-faint);
+}
+.k-start-recent-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.k-start-recent-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--k-space-3);
+  width: 100%;
+  min-height: var(--k-control-h);
+  padding: var(--k-space-1) var(--k-space-2);
+  border: 0;
+  border-radius: var(--k-radius);
+  background: transparent;
+  color: var(--k-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-start-recent-item:hover {
+  background: var(--k-hover);
+}
+.k-start-recent-item:active {
+  background: var(--k-press);
+}
+.k-start-recent-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-start-recent-name {
+  flex: none;
+  font-weight: var(--k-weight-strong);
+}
+.k-start-recent-path {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--k-faint);
+  font-size: var(--k-text-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.k-drop {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: grid;
+  place-items: center;
+  padding: var(--k-space-4);
+  background: var(--k-scrim);
+  pointer-events: none;
+}
+.k-drop-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--k-space-1);
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  border: 2px dashed var(--k-accent);
+  border-radius: var(--k-radius-lg);
+  background: var(--k-accent-fill);
+  text-align: center;
+}
+.k-drop-title {
+  margin: 0;
+  color: var(--k-text);
+  font-size: var(--k-text-xl);
+  font-weight: var(--k-weight-strong);
+}
+.k-drop-body {
+  margin: 0;
+  color: var(--k-dim);
+}

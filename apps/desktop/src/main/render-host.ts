@@ -28,10 +28,11 @@ import { app, BrowserWindow, powerMonitor, type Session, session } from "electro
 import { DIAGNOSTICS_CHANNEL, type Diagnostics, initDiagnostics } from "../diagnostics/index.js";
 import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
-import type { HostJob, HostReply, JobLimits, LoadAsset, LoadPayload } from "../worker/protocol.js";
+import type { HostJob, HostReply, JobLimits, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
+import { buildLoadPayload } from "./load-payload.js";
 import type { LoadedProject } from "./project-folder.js";
 import { RENDER_HOST_ALLOWED, RENDER_HOST_SCHEME, requestScheme } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
@@ -357,17 +358,9 @@ export class RenderHost {
   }
 
   private async payload(p: LoadedProject): Promise<LoadPayload> {
-    if (p.json === null || p.componentCode === null) throw new RenderBlockedError(p.problems);
-    const declared = (p.json as { assets?: unknown }).assets;
-    const assets: LoadAsset[] = [];
-    for (const a of Array.isArray(declared) ? declared : []) {
-      const { id, type } = (a ?? {}) as { id?: unknown; type?: unknown };
-      if (typeof id !== "string" || (type !== "image" && type !== "font")) continue;
-      const file = p.assetFiles.get(id);
-      if (!file) continue;
-      assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
-    }
-    return { project: p.json, componentCode: p.componentCode, assets };
+    const load = await buildLoadPayload(p);
+    if (!load) throw new RenderBlockedError(p.problems);
+    return load;
   }
 
   /** Watchdog skips still valid for this code; drops the project's entries for older code. */

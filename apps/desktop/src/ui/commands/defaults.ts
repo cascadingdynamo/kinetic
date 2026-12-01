@@ -41,13 +41,6 @@ export function registerDefaultCommands({ notify }: DefaultDeps): () => void {
       shortcut: "Ctrl+,",
       run: () => notify("Settings aren't available in this build yet."),
     },
-    {
-      id: "file.open",
-      title: "Open project…",
-      category: "File",
-      shortcut: "Ctrl+O",
-      run: () => notify("Opening projects isn't available in this build yet."),
-    },
   ];
   const offs = defs.map(registerCommand);
   return () => {

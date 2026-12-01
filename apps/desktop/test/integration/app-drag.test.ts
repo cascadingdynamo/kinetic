@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function until(a: AppHarness, js: string, tries = 50) {
@@ -140,7 +140,7 @@ describe.each([
   const show = (r: Drop) => JSON.stringify(r);
 
   beforeAll(async () => {
-    a = await launchApp({ size: [width, height] });
+    a = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height] });
     await until(a, READY);
   });
   afterAll(async () => {

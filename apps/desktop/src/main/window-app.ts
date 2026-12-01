@@ -2,8 +2,10 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, screen } from "electron";
-import { registerBridgeHandlers } from "./ipc.js";
+import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -26,6 +28,16 @@ export interface WindowApp {
 
 let currentWindow: BrowserWindow | undefined;
 
+/** In a source checkout the bundles sit in apps/desktop/dist, three levels below the repo root. */
+const EXAMPLE_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "..",
+  "examples",
+  "hello-short",
+);
+
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
   const diagnostics = startApp({ ...(userDataDir ? { userDataDir } : {}) });
@@ -37,9 +49,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }
   // The folder travels as additionalData (resolved by the second launch), not re-parsed from
   // argv, which Electron may extend or reorder with Chromium switches.
+  let handlers: BridgeHandlers | undefined;
   app.on("second-instance", (_e, _argv, _cwd, data) => {
     const folder = (data as { folder?: unknown } | null)?.folder;
-    if (typeof folder === "string") o.onFolder?.(folder);
+    if (typeof folder === "string") {
+      o.onFolder?.(folder);
+      handlers?.openFolder(folder);
+    }
     const win = currentWindow;
     if (win && !win.isDestroyed()) {
       if (win.isMinimized()) win.restore();
@@ -49,7 +65,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   await app.whenReady();
   const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
   if (notice) diagnostics.log("warn", notice);
-  registerBridgeHandlers({ settings, settingsNotice: notice });
+  handlers = registerBridgeHandlers({
+    settings,
+    settingsNotice: notice,
+    getWindow: () => currentWindow,
+    exampleDir: EXAMPLE_DIR,
+  });
   const saved = settings.get().window;
   const hasSaved = saved.x !== undefined || saved.maximized;
   const bounds = hasSaved
@@ -68,7 +89,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   if (bounds?.maximized) window.maximize();
   const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;
-  if (o.folder) o.onFolder?.(o.folder);
+  if (o.folder) {
+    o.onFolder?.(o.folder);
+    handlers.openFolder(o.folder);
+  } else {
+    // No folder asked for: continue with the last project, if it is still there.
+    const last = settings.get().lastProject;
+    if (last) handlers.openFolder(last, { quiet: true });
+  }
   app.on("window-all-closed", () => app.quit());
   await new Promise<void>((resolve) => {
     window.webContents.once("did-finish-load", () => resolve());

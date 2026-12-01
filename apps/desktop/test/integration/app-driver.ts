@@ -14,6 +14,13 @@ type Cmd =
   | { id: number; cmd: "capture" }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
+  | { id: number; cmd: "title" }
+  | {
+      id: number;
+      cmd: "dragFiles";
+      phase: "dragEnter" | "dragOver" | "drop" | "dragCancel";
+      files: string[];
+    }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "quit" };
 
@@ -64,6 +71,19 @@ startWindowApp({
         return folders;
       case "errors":
         return errors;
+      case "title":
+        return app.window.getTitle();
+      case "dragFiles": {
+        // A native drag of real files or folders, sent through the page's input pipeline.
+        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        await wc.debugger.sendCommand("Input.dispatchDragEvent", {
+          type: c.phase,
+          x: 400,
+          y: 300,
+          data: { items: [], files: c.files, dragOperationsMask: 1 },
+        });
+        return { ok: true };
+      }
       case "quit":
         setTimeout(() => void app.quit(), 50);
         return { ok: true };

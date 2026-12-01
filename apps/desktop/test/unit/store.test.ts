@@ -107,4 +107,13 @@ describe("store", () => {
     s().dismissToast(t?.id ?? -1);
     expect(s().toasts).toEqual([]);
   });
+
+  it("closeProject clears the project, problems and playback", () => {
+    s().applyPayload(payload());
+    s().setFrame(10);
+    s().closeProject();
+    expect(s().project).toBeNull();
+    expect(s().problems).toEqual([]);
+    expect(s().playback.frame).toBe(0);
+  });
 });

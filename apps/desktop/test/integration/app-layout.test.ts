@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -104,7 +104,11 @@ describe.each([
   [2259, 1271],
 ] as const)("layout at %ix%i", (width, height) => {
   const start = async (userDataDir?: string) => {
-    const a = await launchApp({ size: [width, height], ...(userDataDir ? { userDataDir } : {}) });
+    const a = await launchApp({
+      folder: EXAMPLE_PROJECT,
+      size: [width, height],
+      ...(userDataDir ? { userDataDir } : {}),
+    });
     apps.push(a);
     await until(a, READY);
     return a;

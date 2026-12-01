@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -19,7 +19,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("look", () => {
   it("tokens are defined", async () => {
-    app = await launchApp({ size: [1280, 800] });
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     const accent = await app.ui(
       "getComputedStyle(document.documentElement).getPropertyValue('--k-accent').trim()",
     );
@@ -54,7 +54,7 @@ describe("look", () => {
   it("interface size applies", async () => {
     const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
     try {
-      const first = await launchApp({ size: [1280, 800], userDataDir });
+      const first = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
       let base: number;
       try {
         base = (await first.ui("window.devicePixelRatio")) as number;
@@ -62,7 +62,7 @@ describe("look", () => {
       } finally {
         await first.quit();
       }
-      app = await launchApp({ size: [1280, 800], userDataDir });
+      app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
       const scaled = (await app.ui("window.devicePixelRatio")) as number;
       expect(scaled / base).toBeCloseTo(1.5, 1);
     } finally {
@@ -73,7 +73,7 @@ describe("look", () => {
   });
 
   it("setZoom changes the interface size at once", async () => {
-    app = await launchApp({ size: [1280, 800] });
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     const base = (await app.ui("window.devicePixelRatio")) as number;
     await app.ui("window.kinetic.window.setZoom(1.25)");
     await vi.waitFor(
@@ -85,7 +85,7 @@ describe("look", () => {
   });
 
   it("focus ring visible", async () => {
-    app = await launchApp({ size: [1280, 800] });
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
     await vi.waitFor(
@@ -99,7 +99,7 @@ describe("look", () => {
   });
 
   it("the shell frame has a menu bar slot, a dock area, a status bar and toasts", async () => {
-    app = await launchApp({ size: [1280, 800] });
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     const parts = await app.ui(
       "['.k-menubar', '.k-dock', '.k-statusbar', '.k-toasts'].map(s => !!document.querySelector(s))",
     );
@@ -108,11 +108,9 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the control just before the Preview panel's "Open project" button (the Preview
-    // tab), then Tab moves on to the button, as a keyboard user would.
-    await app.ui(
-      "document.querySelector('[data-dock] .k-tab[data-panel=preview]').closest('.dv-tab').focus()",
-    );
+    // Focus the last menu bar button, then Tab moves on to the start screen's "Open project"
+    // button, as a keyboard user would.
+    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
     await vi.waitFor(
@@ -127,7 +125,7 @@ describe("look", () => {
 
 describe("kit behaviour", () => {
   const openKit = async () => {
-    app = await launchApp({ size: [1280, 800] });
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     await app.ui("location.hash = '#kit'");
     await vi.waitFor(async () =>
       expect(await app?.ui("!!document.querySelector('.k-dock [aria-haspopup=menu]')")).toBe(true),
@@ -210,10 +208,14 @@ describe.skipIf(!shots).each([
   it("captures", async () => {
     const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
     try {
-      const first = await launchApp({ size: [width, height], userDataDir });
+      const first = await launchApp({
+        folder: EXAMPLE_PROJECT,
+        size: [width, height],
+        userDataDir,
+      });
       await first.ui(`window.kinetic.settings.update({ uiScale: ${scale} })`);
       await first.quit();
-      app = await launchApp({ size: [width, height], userDataDir });
+      app = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height], userDataDir });
       await app.ui("location.hash = '#kit'");
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('.k-kit')")).toBe(true),

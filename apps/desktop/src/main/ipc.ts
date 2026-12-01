@@ -2,14 +2,32 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { BrowserWindow, ipcMain } from "electron";
+import { stat } from "node:fs/promises";
+import { dirname } from "node:path";
+import { BrowserWindow, dialog, ipcMain, shell, type WebContents } from "electron";
+import type { OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
-import type { SettingsStore } from "./settings.js";
+import { ProjectSession } from "./project-session.js";
+import { addRecent, type SettingsStore } from "./settings.js";
 
 export interface BridgeServices {
   settings: SettingsStore;
   /** The notice from loading settings; handed to the UI once (it shows it as a toast). */
   settingsNotice?: string | undefined;
+  /** The UI window, for projects opened by the app itself (launch folder, second launch). */
+  getWindow?: () => BrowserWindow | undefined;
+  /** The example project's folder (it ships with the repo, not with every build). */
+  exampleDir?: string | undefined;
+}
+
+export interface BridgeHandlers {
+  /**
+   * Opens a project the app was asked to open (command line, second launch, last project).
+   * Until the page listens, the newest request waits; a failure is sent to the page, or, for
+   * `quiet` requests (the last project), dropped.
+   */
+  openFolder(dir: string, opts?: { quiet?: boolean }): void;
+  dispose(): void;
 }
 
 const CHANNELS = [
@@ -19,10 +37,18 @@ const CHANNELS = [
   "window:setZoom",
   "window:setFullScreen",
   "window:isFullScreen",
+  "window:setTitle",
+  "project:openDialog",
+  "project:open",
+  "project:openExample",
+  "project:close",
+  "project:revealFolder",
 ] as const;
 
-/** Registers the handlers; returns a function that removes them again. */
-export function registerBridgeHandlers(services: BridgeServices): () => void {
+const MISSING = "This folder doesn't exist";
+
+/** Registers the handlers. */
+export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers {
   ipcMain.handle("settings:get", () => services.settings.get());
   ipcMain.handle("settings:update", (_e, patch: unknown) => {
     if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
@@ -52,7 +78,141 @@ export function registerBridgeHandlers(services: BridgeServices): () => void {
     "window:isFullScreen",
     (e) => BrowserWindow.fromWebContents(e.sender)?.isFullScreen() ?? false,
   );
-  return () => {
-    for (const c of CHANNELS) ipcMain.removeHandler(c);
+  ipcMain.handle("window:setTitle", (e, title: unknown) => {
+    if (typeof title !== "string") throw new Error("window:setTitle expects a string");
+    BrowserWindow.fromWebContents(e.sender)?.setTitle(title.slice(0, 200));
+  });
+
+  // ---- project ----
+  let session: ProjectSession | undefined;
+  let lastPayload: ProjectPayload | undefined;
+  let listening = false;
+  let pending: { dir: string; quiet: boolean } | undefined;
+  /** Each open takes a number; an open that is no longer the newest when it ends is dropped. */
+  let latest = 0;
+
+  const forgetRecent = (dir: string) => {
+    const s = services.settings.get();
+    const recent = s.recent.filter((d) => d !== dir);
+    const patch: Partial<Settings> = { recent };
+    if (s.lastProject === dir) patch.lastProject = undefined;
+    return services.settings.update(patch).catch(() => {});
+  };
+
+  async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
+    const mine = ++latest;
+    let payload: ProjectPayload | undefined;
+    let next: ProjectSession;
+    try {
+      next = await ProjectSession.open(dir, (p) => {
+        payload = p;
+      });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (message === MISSING) await forgetRecent(dir);
+      return { ok: false, message };
+    }
+    if (!payload) return { ok: false, message: "Couldn't open this project" };
+    if (!payload.load) {
+      next.close();
+      const first = payload.problems.find((p) => p.severity === "error");
+      const where = first?.line !== undefined ? ` (line ${first.line})` : "";
+      return {
+        ok: false,
+        message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
+      };
+    }
+    if (mine !== latest || wc.isDestroyed()) {
+      next.close();
+      return { ok: true };
+    }
+    session?.close();
+    session = next;
+    lastPayload = payload;
+    wc.send("project:payload", payload);
+    await services.settings
+      .update({
+        recent: addRecent(services.settings.get().recent, next.dir),
+        lastProject: next.dir,
+      })
+      .catch(() => {});
+    return { ok: true };
+  }
+
+  const uiContents = (): WebContents | undefined => {
+    const win = services.getWindow?.();
+    return win && !win.isDestroyed() ? win.webContents : undefined;
+  };
+
+  async function runRequest(dir: string, quiet: boolean): Promise<void> {
+    const wc = uiContents();
+    if (!wc) return;
+    const r = await openProject(dir, wc);
+    if (!r.ok && !quiet && !wc.isDestroyed()) wc.send("project:error", r.message);
+    if (!r.ok && quiet) await forgetRecent(dir);
+  }
+
+  ipcMain.on("project:listening", (e) => {
+    listening = true;
+    if (pending) {
+      const { dir, quiet } = pending;
+      pending = undefined;
+      void runRequest(dir, quiet);
+    } else if (session && lastPayload && !e.sender.isDestroyed()) {
+      // The page was reloaded: it starts empty, so it gets the open project again.
+      e.sender.send("project:payload", lastPayload);
+    }
+  });
+  ipcMain.handle("project:openDialog", async (e) => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    const last = services.settings.get().lastProject;
+    const options = {
+      title: "Open project",
+      properties: ["openDirectory" as const],
+      ...(last ? { defaultPath: dirname(last) } : {}),
+    };
+    const r = win
+      ? await dialog.showOpenDialog(win, options)
+      : await dialog.showOpenDialog(options);
+    return r.canceled ? null : (r.filePaths[0] ?? null);
+  });
+  ipcMain.handle("project:open", (e, dir: unknown) => {
+    if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
+    return openProject(dir, e.sender);
+  });
+  ipcMain.handle("project:openExample", async (e): Promise<OpenResult> => {
+    const dir = services.exampleDir;
+    const there = dir
+      ? await stat(dir).then(
+          (s) => s.isDirectory(),
+          () => false,
+        )
+      : false;
+    if (!dir || !there) {
+      return { ok: false, message: "The example project isn't included in this build" };
+    }
+    return openProject(dir, e.sender);
+  });
+  ipcMain.handle("project:close", async () => {
+    latest++;
+    session?.close();
+    session = undefined;
+    lastPayload = undefined;
+    await services.settings.update({ lastProject: undefined }).catch(() => {});
+  });
+  ipcMain.handle("project:revealFolder", async () => {
+    if (session) await shell.openPath(session.dir);
+  });
+
+  return {
+    openFolder(dir, opts = {}) {
+      const quiet = opts.quiet ?? false;
+      if (!listening) pending = { dir, quiet };
+      else void runRequest(dir, quiet);
+    },
+    dispose() {
+      for (const c of CHANNELS) ipcMain.removeHandler(c);
+      ipcMain.removeAllListeners("project:listening");
+    },
   };
 }

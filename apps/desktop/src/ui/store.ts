@@ -45,6 +45,8 @@ export interface StoreState {
   view: { zoom: "fit" | number; safeArea: SafeArea };
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
+  /** Back to no project open (the user closed it). */
+  closeProject(): void;
   setFrame(n: number): void;
   play(): void;
   pause(): void;
@@ -136,6 +138,15 @@ export const useStore = create<StoreState>()((set, get) => ({
     }
     if (p.reason === "gone") extra.push(GONE);
     set({ problems: [...p.problems, ...extra] });
+  },
+
+  closeProject() {
+    set({
+      project: null,
+      problems: [],
+      clipErrors: [],
+      playback: { ...INITIAL_PLAYBACK },
+    });
   },
 
   setFrame(n) {
