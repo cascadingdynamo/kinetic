@@ -242,6 +242,13 @@ describe.each([
     expect(r.after.w).toBeGreaterThan(dock.w - 20);
   });
 
+  it("after a drop that rebuilds the dock, focus is on the moved panel's tab", async () => {
+    const r = await compassDrop("inspector", "preview", "bottom");
+    expect(landed(r), show(r)).toBe(true);
+    await until(a, "document.activeElement?.closest('.k-tab')?.dataset.panel === 'inspector'", 100);
+    expect(await ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("inspector");
+  });
+
   it("region: the centre of a panel stacks", async () => {
     const r = await compassDrop("inspector", "preview", null, {
       point: (b) => [Math.round(b.x + b.w / 2), Math.round(b.y + b.h / 2)],

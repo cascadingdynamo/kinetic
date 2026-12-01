@@ -382,6 +382,18 @@ function addAtDefault(id: string): void {
   else p.group.api.setSize({ width: Math.round(width * 0.22) });
 }
 
+/** Puts keyboard focus on a panel's tab (a rebuilt dock loses it); retries on the next frame
+    when the rebuilt tab is not in the DOM yet. */
+function focusTab(el: HTMLElement, panelId: string, retry = true): void {
+  const tab = el.querySelector<HTMLElement>(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  if (!tab) {
+    if (retry) requestAnimationFrame(() => focusTab(el, panelId, false));
+    return;
+  }
+  if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;
+  tab.focus({ preventScroll: true });
+}
+
 export const layout = {
   /** Creates the dock in `el` (once). */
   mount(el: HTMLElement): void {
@@ -601,6 +613,7 @@ export const layout = {
     else d.stack(panelId, plan.moved.group, choice.index);
     d.api.getPanel(panelId)?.api.setActive();
     d.slideFrom(before, panelId);
+    focusTab(d.el, panelId);
     return true;
   },
 };

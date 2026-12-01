@@ -295,6 +295,37 @@ describe.each([
     expect(await menuLabels(a)).toContain("Stack with Problems");
   });
 
+  it("closing the last tab of a group leaves no empty group in the dock", async () => {
+    const a = await start();
+    const ids = (await a.ui(
+      `[...document.querySelector('.k-tab[data-panel="problems"]').closest('.dv-groupview').querySelectorAll('.k-tab')].map((t) => t.dataset.panel)`,
+    )) as string[];
+    expect(ids).toContain("problems");
+    for (const id of ids) await a.ui(`${L}.closePanel(${JSON.stringify(id)})`);
+    await sleep(300);
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('.dv-groupview')].filter((g) => !g.querySelector('.k-tab')).length",
+      ),
+    ).toBe(0);
+  });
+
+  it("after Move panel… from the keyboard, focus is on the moved panel's tab", async () => {
+    const a = await start();
+    await a.ui(`${L}.showPanel("problems")`);
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "move panel");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Problems"]')`);
+    await clickMenuItem(a, "Next to Preview…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await clickMenuItem(a, "New column right");
+    await until(a, "document.activeElement?.closest('.k-tab')?.dataset.panel === 'problems'");
+    expect(await a.ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("problems");
+  });
+
   it("a panel registered at run time appears in the Window menu, opens, and closes when unregistered", async () => {
     const a = await start();
     await a.ui(

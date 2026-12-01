@@ -237,3 +237,56 @@ describe("property", () => {
     }
   });
 });
+
+describe("removePanel never leaves an empty group", () => {
+  const allLeaves = (n: Node): Leaf[] =>
+    n.type === "leaf" ? [leaf(n)] : kids(n).flatMap(allLeaves);
+  const idsOf = (j: SerializedLayout): string[] => allLeaves(j.grid.root).flatMap((l) => l.views);
+  const empties = (j: SerializedLayout): Leaf[] =>
+    allLeaves(j.grid.root).filter((l) => l.views.length === 0);
+
+  it("removing the last panel of any group leaves no empty group", () => {
+    for (const id of idsOf(fixture())) {
+      expect(empties(removePanel(fixture(), id))).toEqual([]);
+    }
+  });
+
+  it("removing the only panel of a single-group layout leaves no empty group", () => {
+    const j = fixture();
+    j.grid.root = {
+      type: "branch",
+      size: 900,
+      data: [
+        { type: "leaf", size: 1400, data: { views: ["preview"], activeView: "preview", id: "1" } },
+      ],
+    } as unknown as Node;
+    j.panels = { preview: j.panels.preview as never };
+    const out = removePanel(j, "preview");
+    expect(empties(out)).toEqual([]);
+    expect(idsOf(out)).toEqual([]);
+    expect(out.panels.preview).toBeUndefined();
+  });
+
+  it("a root that is itself a leaf is handled", () => {
+    const j = fixture();
+    j.grid.root = {
+      type: "leaf",
+      size: 900,
+      data: { views: ["preview"], activeView: "preview", id: "1" },
+    } as unknown as Node;
+    const out = removePanel(j, "preview");
+    expect(empties(out)).toEqual([]);
+    expect(idsOf(out)).toEqual([]);
+    expect(out.panels.preview).toBeUndefined();
+  });
+
+  it("removing every panel one by one never leaves an empty group", () => {
+    let j = fixture();
+    for (const id of idsOf(fixture())) {
+      j = removePanel(j, id);
+      expect(empties(j)).toEqual([]);
+      expect(idsOf(j)).not.toContain(id);
+    }
+    expect(idsOf(j)).toEqual([]);
+  });
+});
