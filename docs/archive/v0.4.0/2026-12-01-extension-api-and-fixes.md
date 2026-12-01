@@ -1,3 +1,5 @@
+> Historical: shipped in v0.4.0. Current behaviour: see [the app shell guide](../../guide/app-shell.md).
+
 # Extension API 0.1 and pre-M3 fixes: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (owner's choice) to implement this plan task by task: one task at a time, a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks the task against this plan before the next task starts, and a whole-branch review at the end. Steps use checkbox (`- [ ]`) syntax for tracking. Tasks marked **UI** require both the implementer and the reviewer to load the design skills named in the task before touching code or reviewing.
