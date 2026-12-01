@@ -15,6 +15,7 @@ import {
   subscribeCommands,
 } from "../commands/registry.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
+import { useStore } from "../store.js";
 
 interface Open {
   category: CommandCategory;
@@ -23,15 +24,18 @@ interface Open {
 
 export function MenuBar() {
   const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
+  // Opening or closing a project changes which commands are available (e.g. Playback).
+  const hasProject = useStore((s) => s.project !== null);
   const [open, setOpen] = useState<Open | null>(null);
   const closedAt = useRef<{ category: CommandCategory; t: number } | null>(null);
   const buttons = useRef(new Map<CommandCategory, HTMLButtonElement>());
 
   const categories = useMemo(() => {
     void version;
+    void hasProject;
     const live = new Set(availableCommands().map((c) => c.category));
     return CATEGORY_ORDER.filter((c) => live.has(c));
-  }, [version]);
+  }, [version, hasProject]);
 
   const openMenu = (category: CommandCategory) => {
     const r = buttons.current.get(category)?.getBoundingClientRect();

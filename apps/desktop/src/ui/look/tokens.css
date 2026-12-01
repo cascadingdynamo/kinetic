@@ -60,6 +60,10 @@
   /* outlines of the layout drawn over the scrim while a panel is dragged */
   --k-outline: color-mix(in oklab, var(--k-text) 35%, transparent);
   --k-outline-strong: color-mix(in oklab, var(--k-text) 70%, transparent);
+  /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
+  --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
+  /* the preview's safe-area overlay: a light veil over the covered bands (reads on dark video) */
+  --k-safe-veil: color-mix(in oklab, var(--k-text) 14%, transparent);
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
@@ -112,6 +116,12 @@
   --k-empty-icon: 40px;
   --k-compass-btn: 44px; /* drag compass: a region's icon */
   --k-compass-btn-outer: 36px; /* drag compass: a spanning region's icon */
+  --k-scrub-hit: 20px; /* preview scrub bar: grab height */
+  --k-scrub-track: 4px; /* preview scrub bar: the line itself */
+  --k-playhead: 12px; /* preview scrub bar: the playhead knob */
+  --k-playhead-line: 2px;
+  --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
+  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx uses the same) */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
   --k-focus: 2px solid var(--k-accent);

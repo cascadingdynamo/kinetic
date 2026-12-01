@@ -1,48 +1,12 @@
 /**
- * The milestone 2 panels. Preview and Problems show their empty states until their own tasks
- * replace these components; Timeline and Inspector are placeholders for milestone 3.
+ * The milestone 2 panels. Preview is the real viewer; Problems shows its empty state until its
+ * own task replaces it; Timeline and Inspector are placeholders for milestone 3.
  */
-import { runCommand } from "../commands/registry.js";
-import { AlertIcon, FolderIcon } from "../look/icons.js";
-import { Button } from "../look/kit/Button.js";
+import { AlertIcon } from "../look/icons.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
-import { useStore } from "../store.js";
 import { Placeholder } from "./Placeholder.js";
+import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
-
-function PreviewEmpty() {
-  const project = useStore((s) => s.project);
-  if (project) {
-    return (
-      <div className="k-panel" data-panel-body="preview">
-        <EmptyState
-          icon={<FolderIcon />}
-          title={project.name}
-          body="The preview is coming soon. This project is open."
-        />
-      </div>
-    );
-  }
-  return (
-    <div className="k-panel" data-panel-body="preview">
-      <EmptyState
-        icon={<FolderIcon />}
-        title="No project open"
-        body="Open a project folder to preview it here. Kinetic reloads it whenever you save a file."
-        actions={
-          <Button
-            variant="primary"
-            tooltip="Open project"
-            shortcut="Ctrl+O"
-            onClick={() => void runCommand("file.open")}
-          >
-            Open project…
-          </Button>
-        }
-      />
-    </div>
-  );
-}
 
 function ProblemsEmpty() {
   return (
@@ -70,7 +34,7 @@ export function registerBuiltInPanels(): void {
   registerPanel({
     id: "preview",
     title: "Preview",
-    component: PreviewEmpty,
+    component: PreviewPanel,
     defaultPlacement: "centre",
   });
   registerPanel({

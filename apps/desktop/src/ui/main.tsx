@@ -1,5 +1,6 @@
 /** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
 import { createRoot } from "react-dom/client";
+import { setOverlay } from "./commands/overlays.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -12,6 +13,7 @@ Object.assign(window, {
     PreviewWorker,
     load: () => useStore.getState().project?.load,
     store: useStore,
+    goTo: () => setOverlay("goto"),
   },
 });
 

@@ -15,6 +15,8 @@ export interface Command {
   shortcut?: string;
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
+  /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
+  repeat?: boolean;
   run: () => void | Promise<void>;
 }
 
@@ -106,6 +108,28 @@ function isTyping(t: unknown): boolean {
   return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable === true;
 }
 
+const CONTROL_ROLES = new Set([
+  "button",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "option",
+  "switch",
+  "checkbox",
+  "radio",
+  "tab",
+  "link",
+]);
+
+/** A focused control that Space or Enter presses itself (a button, link, menu item, ...). */
+function isControl(t: unknown): boolean {
+  const el = t as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
+  if (!el) return false;
+  if (["BUTTON", "A", "SELECT", "SUMMARY"].includes(el.tagName ?? "")) return true;
+  const role = typeof el.getAttribute === "function" ? el.getAttribute("role") : null;
+  return role != null && CONTROL_ROLES.has(role);
+}
+
 function insideDialog(t: unknown): boolean {
   const el = t as { closest?: (s: string) => unknown } | null;
   return typeof el?.closest === "function" && el.closest("dialog") != null;
@@ -113,11 +137,16 @@ function insideDialog(t: unknown): boolean {
 
 /**
  * Runs shortcuts from key presses on `target`. Keys typed into a text field are left alone
- * (except Esc), and inside an open dialog only Ctrl shortcuts and Esc still work.
+ * (except Esc), and inside an open dialog only Ctrl shortcuts and Esc still work. Space and
+ * Enter on a focused button go to the button. A held key repeats only commands with `repeat`.
  */
 export function installKeyHandler(target: Window): () => void {
   const onKey = (e: KeyboardEvent) => {
-    if (e.defaultPrevented || e.repeat) return;
+    if (e.defaultPrevented) return;
+    // Space and Enter on a focused control press that control; running a shortcut as well would
+    // act twice (or act on the wrong thing).
+    const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
+    if (plain && (e.key === " " || e.key === "Enter") && isControl(e.target)) return;
     if (e.key !== "Escape") {
       if (isTyping(e.target)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
@@ -125,6 +154,7 @@ export function installKeyHandler(target: Window): () => void {
     const c = matchShortcut(e);
     if (!c) return;
     e.preventDefault();
+    if (e.repeat && !c.repeat) return;
     void Promise.resolve(runCommand(c.id)).catch((err) => {
       console.error(`Command "${c.id}" failed`, err);
     });

@@ -106,6 +106,55 @@ describe("command registry", () => {
     off();
   });
 
+  it("key auto-repeat runs only commands that allow it (hold-to-scrub)", () => {
+    const step = vi.fn();
+    const play = vi.fn();
+    reg(cmd("step", { shortcut: "ArrowRight", repeat: true, run: step }));
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    let handler: (e: KeyboardEvent) => void = () => {};
+    const off = installKeyHandler({
+      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+        handler = h;
+      },
+      removeEventListener: () => {},
+    } as unknown as Window);
+    handler(key("ArrowRight"));
+    handler(key("ArrowRight", { repeat: true }));
+    handler(key("ArrowRight", { repeat: true }));
+    handler(key(" "));
+    handler(key(" ", { repeat: true }));
+    expect(step).toHaveBeenCalledTimes(3);
+    expect(play).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("Space and Enter on a focused button press the button, not the shortcut", () => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+    let handler: (e: KeyboardEvent) => void = () => {};
+    const off = installKeyHandler({
+      addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
+        handler = h;
+      },
+      removeEventListener: () => {},
+    } as unknown as Window);
+    const button = { tagName: "BUTTON" };
+    const e = key(" ", {}, button);
+    handler(e);
+    handler(key("Enter", {}, button));
+    handler(key(" ", {}, { tagName: "DIV", getAttribute: () => "menuitem" }));
+    expect(play).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    expect(e.preventDefault).not.toHaveBeenCalled();
+    handler(key(" ", {}, { tagName: "DIV" }));
+    handler(key("Enter", {}, { tagName: "BODY" }));
+    expect(play).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+    off();
+  });
+
   it("Escape still works inside an input", () => {
     const run = vi.fn();
     reg(cmd("esc", { shortcut: "Escape", run }));

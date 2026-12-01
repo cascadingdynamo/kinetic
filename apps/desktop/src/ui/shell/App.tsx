@@ -5,7 +5,7 @@
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { registerDefaultCommands } from "../commands/defaults.js";
-import { useOverlay } from "../commands/overlays.js";
+import { setOverlay, useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
@@ -13,10 +13,14 @@ import { ShortcutList } from "../commands/ShortcutList.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
+import { registerPlaybackCommands } from "../panels/preview/commands.js";
+import { GoToFrame } from "../panels/preview/GoToFrame.js";
+import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
+import { PlaybackStatus } from "./PlaybackStatus.js";
 import { StartScreen } from "./StartScreen.js";
 import { StatusBar } from "./StatusBar.js";
 import { Toasts } from "./Toasts.js";
@@ -37,6 +41,8 @@ export function App({ menuBar, children }: AppProps) {
   useEffect(() => {
     const offCommands = registerDefaultCommands({ notify: (text) => toast(text) });
     const offProject = registerProjectCommands();
+    const offPlaybackCommands = registerPlaybackCommands();
+    const offPlayback = startPlayback();
     const offKeys = installKeyHandler(window);
     const offConnect = connectProject();
     // A settings file that could not be read was reset at start: say so once.
@@ -47,6 +53,8 @@ export function App({ menuBar, children }: AppProps) {
     return () => {
       offConnect();
       offKeys();
+      offPlayback();
+      offPlaybackCommands();
       offProject();
       offCommands();
     };
@@ -78,12 +86,20 @@ export function App({ menuBar, children }: AppProps) {
       </main>
       <StatusBar
         left={
-          kit ? <KitStatus /> : <StatusItem>{project ? project.name : "No project"}</StatusItem>
+          kit ? (
+            <KitStatus />
+          ) : (
+            <>
+              <StatusItem>{project ? project.name : "No project"}</StatusItem>
+              <PlaybackStatus />
+            </>
+          )
         }
         right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
+      <GoToFrame open={overlay === "goto"} onClose={() => setOverlay(null)} />
       <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />
     </div>

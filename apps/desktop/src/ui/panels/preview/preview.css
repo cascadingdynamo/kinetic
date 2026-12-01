@@ -1,0 +1,228 @@
+/* The Preview panel: a dark stage for the picture, the transport under it. */
+.k-preview {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--k-bg);
+}
+.k-preview--full {
+  position: fixed;
+  inset: 0;
+  z-index: 750; /* over the whole shell; menus, tooltips and toasts stay above */
+}
+.k-preview-away {
+  background: var(--k-bg);
+}
+
+/* ---- the stage ---- */
+.k-preview-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  touch-action: none;
+}
+.k-preview-viewport--big {
+  overflow: auto;
+  cursor: grab;
+}
+.k-preview-viewport--big:active {
+  cursor: grabbing;
+}
+.k-preview-stagewrap {
+  display: grid;
+  place-items: center;
+  min-width: 100%;
+  min-height: 100%;
+  width: max-content;
+  height: max-content;
+}
+.k-preview-stage {
+  position: relative;
+  outline: 1px solid var(--k-line);
+}
+.k-preview-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.k-preview-error {
+  position: absolute;
+  left: var(--k-space-3);
+  bottom: var(--k-space-3);
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  max-width: calc(100% - var(--k-space-5));
+  padding: var(--k-space-1) var(--k-space-2);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-raised);
+  box-shadow: var(--k-shadow);
+  color: var(--k-bad);
+  font-size: var(--k-text-sm);
+}
+
+/* ---- safe areas ---- */
+.k-safe {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.k-safe-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.k-safe-band {
+  fill: var(--k-safe-veil);
+}
+.k-safe-box {
+  fill: none;
+  stroke: var(--k-outline-strong);
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.k-safe-label {
+  position: absolute;
+  margin: var(--k-space-1);
+  padding: 0 var(--k-space-1);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-scrim-strong);
+  color: var(--k-text);
+  font-size: var(--k-text-xs);
+  line-height: var(--k-leading);
+  white-space: nowrap;
+}
+
+/* ---- transport ---- */
+.k-transport {
+  flex: none;
+  border-top: 1px solid var(--k-line);
+  background: var(--k-panel);
+}
+.k-scrub {
+  position: relative;
+  height: var(--k-scrub-hit);
+  margin: 0 var(--k-space-3);
+  cursor: pointer;
+  touch-action: none;
+}
+.k-scrub:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+  border-radius: var(--k-radius-sm);
+}
+.k-scrub-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(50% - var(--k-scrub-track) / 2);
+  height: var(--k-scrub-track);
+  border-radius: var(--k-radius-full);
+  background: var(--k-line);
+  overflow: hidden;
+}
+.k-scrub-fill {
+  height: 100%;
+  background: var(--k-scrub-played);
+}
+.k-scrub-head {
+  position: absolute;
+  top: calc(50% - var(--k-playhead) / 2);
+  width: var(--k-playhead);
+  height: var(--k-playhead);
+  margin-left: calc(var(--k-playhead) / -2);
+  border-radius: var(--k-radius-full);
+  background: var(--k-accent);
+  box-shadow: 0 0 0 var(--k-playhead-line) var(--k-panel);
+  transition: transform var(--k-dur-fast) var(--k-ease);
+}
+.k-scrub:hover .k-scrub-head,
+.k-scrub:active .k-scrub-head {
+  transform: scale(1.2);
+}
+
+.k-transport-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--k-space-3);
+  padding: 0 var(--k-space-3) var(--k-space-2);
+}
+.k-transport-time {
+  display: flex;
+  align-items: baseline;
+  gap: var(--k-space-2);
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.k-timecode {
+  color: var(--k-text);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-lg);
+  font-variant-numeric: tabular-nums;
+}
+.k-timecode-frame {
+  color: var(--k-dim);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.k-timecode-total {
+  color: var(--k-faint);
+}
+.k-transport-speed {
+  color: var(--k-accent);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+.k-transport-drop {
+  color: var(--k-warn);
+  font-size: var(--k-text-sm);
+}
+.k-transport-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+}
+.k-transport-controls [data-transport="toggle"] {
+  width: var(--k-play-btn);
+  height: var(--k-play-btn);
+  color: var(--k-text);
+}
+.k-transport-controls [data-transport="toggle"] .k-icon {
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
+}
+.k-transport-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--k-space-1);
+  min-width: 0;
+}
+.k-transport-tools [data-on="true"] {
+  background: var(--k-accent-fill);
+  color: var(--k-accent);
+}
+.k-zoom-btn {
+  width: auto;
+  min-width: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Narrow panel: the time drops its frame count, the tools keep their place. */
+@container (max-width: 460px) {
+  .k-timecode-frame {
+    display: none;
+  }
+}
+
+/* The status bar's playback items are wrapped only to be found by tests and tools. */
+.k-statusbar [data-status] {
+  display: contents;
+}

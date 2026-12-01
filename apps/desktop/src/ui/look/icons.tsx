@@ -96,3 +96,61 @@ export function SettingsIcon() {
     </Svg>
   );
 }
+/** Go to start: a bar and a wedge pointing at it. */
+export function ToStartIcon() {
+  return (
+    <Svg>
+      <path d="M4 3.5v9" />
+      <path d="M12.5 3.75v8.5L6 8z" fill="currentColor" />
+    </Svg>
+  );
+}
+export function ToEndIcon() {
+  return (
+    <Svg>
+      <path d="M12 3.5v9" />
+      <path d="M3.5 3.75v8.5L10 8z" fill="currentColor" />
+    </Svg>
+  );
+}
+/** One frame back: a small wedge and a bar. */
+export function StepBackIcon() {
+  return (
+    <Svg>
+      <path d="M11.5 4.5v7L6.5 8z" fill="currentColor" />
+      <path d="M4.5 4.5v7" />
+    </Svg>
+  );
+}
+export function StepForwardIcon() {
+  return (
+    <Svg>
+      <path d="M4.5 4.5v7L9.5 8z" fill="currentColor" />
+      <path d="M11.5 4.5v7" />
+    </Svg>
+  );
+}
+/** Full screen: four corners pointing out. */
+export function ExpandIcon() {
+  return (
+    <Svg>
+      <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
+    </Svg>
+  );
+}
+export function CollapseIcon() {
+  return (
+    <Svg>
+      <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
+    </Svg>
+  );
+}
+/** Safe area: a phone-shaped frame with an inner box. */
+export function SafeAreaIcon() {
+  return (
+    <Svg>
+      <rect x="3.75" y="1.75" width="8.5" height="12.5" rx="1.5" />
+      <rect x="5.5" y="4" width="5" height="6" rx="0.5" strokeDasharray="1.5 1.25" />
+    </Svg>
+  );
+}
