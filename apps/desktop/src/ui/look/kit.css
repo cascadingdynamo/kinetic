@@ -1043,6 +1043,29 @@ button.k-status-item:hover {
   outline: var(--k-focus);
   outline-offset: var(--k-focus-offset);
 }
+/* In the dialog footer, pushed to the left edge; the box and its label never change size. */
+.k-report-option {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  margin-right: auto;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  cursor: pointer;
+}
+.k-report-option:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.k-report-option input {
+  margin: 0;
+  accent-color: var(--k-accent);
+}
+.k-report-option:has(input:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: 2px;
+  border-radius: var(--k-radius);
+}
 .k-report-empty {
   margin: 0;
   color: var(--k-faint);

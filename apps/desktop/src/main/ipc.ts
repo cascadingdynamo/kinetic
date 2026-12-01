@@ -19,14 +19,16 @@ import {
   DIAGNOSTICS_WORKER_CHANNEL,
   type Diagnostics,
   diagnosticsDir,
-  formatReportText,
+  formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
 
@@ -41,6 +43,8 @@ export interface BridgeServices {
   exampleDir?: string | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
+  /** Where Output entries from the page are saved (this run's file). */
+  outputRun?: Pick<OutputRun, "append"> | undefined;
   /** How the last window session ended; handed to the UI once (it shows the dialog). */
   lastSession?: LastSession | undefined;
   /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
@@ -83,6 +87,7 @@ const CHANNELS = [
   "diagnostics:readReport",
   "diagnostics:copyReport",
   "diagnostics:openFolder",
+  "output:append",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -188,10 +193,24 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (typeof id !== "string") throw new Error("diagnostics:readReport expects a report id");
     return redactReport(await diag("diagnostics:readReport").readReport(id));
   });
-  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown) => {
+  ipcMain.handle("diagnostics:copyReport", async (e, id: unknown, opts: unknown) => {
     requireUi(e, "diagnostics:copyReport");
     if (typeof id !== "string") throw new Error("diagnostics:copyReport expects a report id");
-    clipboard.writeText(formatReportText(await diag("diagnostics:copyReport").readReport(id)));
+    clipboard.writeText(
+      formatReportForCopy(await diag("diagnostics:copyReport").readReport(id), opts),
+    );
+  });
+  // The Output log of this run, saved for agents and crash reports. The page is untrusted: only
+  // a well-formed entry is written, and its long fields are cut.
+  ipcMain.handle("output:append", (e, entry: unknown) => {
+    requireUi(e, "output:append");
+    const clean: OutputEntry | null = parseOutputEntry(entry);
+    if (!clean) throw new Error("output:append expects an Output entry");
+    try {
+      services.outputRun?.append(clean);
+    } catch (err) {
+      services.diagnostics?.log("warn", "Could not save an Output entry", { error: String(err) });
+    }
   });
   // The folder only, never a file inside it: a file would be opened by whatever the system picks.
   ipcMain.handle("diagnostics:openFolder", async (e) => {

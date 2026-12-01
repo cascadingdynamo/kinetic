@@ -1,22 +1,11 @@
+import type { OutputEntry } from "../../shared/output-entry.js";
+
 /**
  * The Output log: events over time (a command that failed, later a render that finished), as
  * plain structured entries. Problems describes the project's state; Output records what
  * happened. The panel, the status item and (later) agents all read this one list.
  */
-export type OutputLevel = "info" | "warn" | "error";
-
-export interface OutputEntry {
-  id: number;
-  /** Epoch milliseconds. */
-  time: number;
-  level: OutputLevel;
-  /** Where it came from, e.g. a command's title. */
-  source: string;
-  /** One line for people. */
-  text: string;
-  /** The long form (full message, stack); shown on demand. */
-  detail?: string;
-}
+export type { OutputEntry, OutputLevel } from "../../shared/output-entry.js";
 
 /** The log keeps this many of the newest entries. */
 export const OUTPUT_MAX = 1000;
@@ -36,7 +25,19 @@ export function appendOutput(e: Omit<OutputEntry, "id" | "time">): OutputEntry {
   entries = next.length > OUTPUT_MAX ? next.slice(next.length - OUTPUT_MAX) : next;
   if (entry.level === "error") unseen++;
   changed();
+  saveToRun(entry);
   return entry;
+}
+
+/** Sends the entry to main, which keeps this run's file for agents and crash reports. Best
+    effort: Output on screen works without it (unit tests have no bridge). */
+function saveToRun(entry: OutputEntry): void {
+  try {
+    // No bridge in unit tests (and `window` itself is missing there): the catch covers both.
+    window.kinetic.output.append(entry).catch(() => {});
+  } catch {
+    // never let saving break the log
+  }
 }
 
 /** The same array until the log changes (a stable snapshot for useSyncExternalStore). */

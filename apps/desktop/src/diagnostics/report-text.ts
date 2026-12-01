@@ -7,7 +7,7 @@ const json = (v: unknown) => JSON.stringify(v);
  * A crash report as plain text for pasting into a message or an issue. The user's home folder is
  * replaced with `~` (same rule as any sink that leaves the machine).
  */
-export function formatReportText(r: CrashReport): string {
+export function formatReportText(r: CrashReport, opts: { includeOutput?: boolean } = {}): string {
   const lines: string[] = [
     `Kinetic ${r.appVersion} crash report ${r.id}`,
     "",
@@ -43,7 +43,28 @@ export function formatReportText(r: CrashReport): string {
           (e) => `  ${e.t} ${e.level} ${e.proc} ${e.msg}${e.data ? ` ${json(e.data)}` : ""}`,
         )),
   );
+  if (opts.includeOutput !== false && r.outputTail) {
+    lines.push(
+      "",
+      "Output (this run)",
+      ...(r.outputTail.length === 0
+        ? ["  Nothing in Output"]
+        : r.outputTail.flatMap((e) => [
+            `  ${new Date(e.time).toISOString()} ${e.level} ${e.source} ${e.text}`,
+            ...(e.detail ? e.detail.split("\n").map((l) => `    ${l}`) : []),
+          ])),
+    );
+  }
   return redactPaths(`${lines.join("\n")}\n`);
+}
+
+/** What "Copy as text" puts on the clipboard; `opts` comes from the page, so it is checked. */
+export function formatReportForCopy(r: CrashReport, opts: unknown): string {
+  const includeOutput =
+    typeof opts === "object" && opts !== null && "includeOutput" in opts
+      ? opts.includeOutput !== false
+      : true;
+  return formatReportText(r, { includeOutput });
 }
 
 /** The same report with the home folder replaced by `~` in every string (what the viewer shows). */

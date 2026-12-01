@@ -8,6 +8,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { reportFailure } from "./command-errors.js";
 import type { ToastTone } from "./look/kit/Toast.js";
+import { appendOutput } from "./output/log.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -138,6 +139,9 @@ export function connectProject(): () => void {
   const offError = bridge.onError(fail);
   const offPayload = bridge.onPayload((p) => {
     useStore.getState().applyPayload(p);
+    // Marks where a project began within this run (clearing the panel doesn't touch the run file).
+    if (p.reason === "open")
+      appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });
     const t = reloadToast(p);
     if (t) useStore.getState().toast(t.text, t.tone);
     void refreshRecent();

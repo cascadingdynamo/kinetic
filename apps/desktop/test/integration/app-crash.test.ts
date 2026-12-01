@@ -161,6 +161,25 @@ describe("closed unexpectedly", () => {
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
       "Crash report",
     );
+    // "Include output log" sits in the footer, ticked by default.
+    const box = "document.querySelector('dialog[open] footer input[type=checkbox]')";
+    expect(await second.ui(`${box}?.checked`)).toBe(true);
+    expect(await second.ui(`${box}?.closest('label')?.textContent?.trim()`)).toBe(
+      "Include output log",
+    );
+    const footerBefore = await second.ui(
+      "JSON.stringify([...document.querySelectorAll('dialog[open] footer button')].map((b) => b.getBoundingClientRect().left))",
+    );
+    await second.ui(`${box}.click()`);
+    expect(await second.ui(`${box}.checked`)).toBe(false);
+    await second.ui(`${box}.click()`);
+    expect(await second.ui(`${box}.checked`)).toBe(true);
+    // Ticking the box moved nothing.
+    expect(
+      await second.ui(
+        "JSON.stringify([...document.querySelectorAll('dialog[open] footer button')].map((b) => b.getBoundingClientRect().left))",
+      ),
+    ).toBe(footerBefore);
     if (SHOTS) {
       await new Promise((r) => setTimeout(r, 400));
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());

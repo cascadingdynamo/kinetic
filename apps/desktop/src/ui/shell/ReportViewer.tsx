@@ -27,6 +27,7 @@ const PART: Record<CrashReport["proc"], string> = {
 
 export function ReportViewer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const toast = useStore((s) => s.toast);
+  const [includeOutput, setIncludeOutput] = useState(true);
   const [state, setState] = useState<
     { id: string; report: CrashReport } | { id: string; error: string } | null
   >(null);
@@ -46,9 +47,11 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
   const current = state && state.id === id ? state : null;
   const report = current && "report" in current ? current.report : null;
 
+  // Only a report that has an Output section can include it; the box stays in place either way.
+  const hasOutput = report?.outputTail !== undefined;
   const copy = () => {
     if (id === null) return;
-    window.kinetic.diagnostics.copyReport(id).then(
+    window.kinetic.diagnostics.copyReport(id, { includeOutput: includeOutput && hasOutput }).then(
       () => toast("Report copied"),
       () => toast("Couldn't copy the report", "bad"),
     );
@@ -62,6 +65,15 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
       onClose={onClose}
       footer={
         <>
+          <label className="k-report-option">
+            <input
+              type="checkbox"
+              checked={includeOutput && hasOutput}
+              disabled={!hasOutput}
+              onChange={(e) => setIncludeOutput(e.currentTarget.checked)}
+            />
+            Include output log
+          </label>
           <Button onClick={copy} disabled={!report}>
             Copy as text
           </Button>
@@ -158,6 +170,23 @@ function ReportBody({ r }: { r: CrashReport }) {
           <ScrollText label="Recent edits" text={r.recentOperations.map(line).join("\n")} />
         )}
       </Section>
+      {r.outputTail && (
+        <Section title="Output (this run)">
+          {r.outputTail.length === 0 ? (
+            <p className="k-report-empty">Nothing was in Output.</p>
+          ) : (
+            <ScrollText
+              label="Output lines"
+              text={r.outputTail
+                .map(
+                  (e) =>
+                    `${e.level} ${e.source} ${e.text}${e.detail ? `\n  ${e.detail.split("\n").join("\n  ")}` : ""}`,
+                )
+                .join("\n")}
+            />
+          )}
+        </Section>
+      )}
       <Section title="Recent log">
         {r.logTail.length === 0 ? (
           <p className="k-report-empty">Nothing was logged.</p>

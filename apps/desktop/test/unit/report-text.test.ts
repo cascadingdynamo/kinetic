@@ -1,7 +1,11 @@
 import { homedir } from "node:os";
 import { describe, expect, it } from "vitest";
 import type { CrashReport } from "../../src/diagnostics/index.js";
-import { formatReportText, redactReport } from "../../src/diagnostics/index.js";
+import {
+  formatReportForCopy,
+  formatReportText,
+  redactReport,
+} from "../../src/diagnostics/index.js";
 
 const home = homedir();
 const report: CrashReport = {
@@ -34,5 +38,62 @@ describe("report text", () => {
     expect(JSON.stringify(r)).not.toContain(home);
     expect(r.message).toBe("Cannot read ~/x");
     expect(r.id).toBe(report.id);
+  });
+});
+
+describe("report text: the Output section", () => {
+  const withOutput: CrashReport = {
+    ...report,
+    outputTail: [
+      {
+        id: 1,
+        time: Date.UTC(2026, 11, 1, 9, 59),
+        level: "error",
+        source: "c1",
+        text: "Box threw",
+      },
+      {
+        id: 2,
+        time: Date.UTC(2026, 11, 1, 10, 0),
+        level: "info",
+        source: "Project",
+        text: `Opened ${home}/demo`,
+        detail: "l1\nl2",
+      },
+    ],
+  };
+
+  it("prints 'Output (this run)' by default, with details indented", () => {
+    const text = formatReportText(withOutput);
+    expect(text).toContain("Output (this run)");
+    expect(text).toContain("error c1 Box threw");
+    expect(text).toContain("    l2");
+    expect(text).not.toContain(home);
+  });
+
+  it("leaves the section out without includeOutput, and for older reports", () => {
+    expect(formatReportText(withOutput, { includeOutput: false })).not.toContain(
+      "Output (this run)",
+    );
+    expect(formatReportText(report)).not.toContain("Output (this run)");
+  });
+
+  it("says so when the run had no output", () => {
+    expect(formatReportText({ ...report, outputTail: [] })).toContain("Nothing in Output");
+  });
+});
+
+describe("Copy as text options", () => {
+  const r: CrashReport = {
+    ...report,
+    outputTail: [{ id: 1, time: 0, level: "info", source: "x", text: "hi" }],
+  };
+  it("without 'Include output log' leaves the Output section out", () => {
+    expect(formatReportForCopy(r, { includeOutput: false })).not.toContain("Output (this run)");
+  });
+  it("keeps it for the default, for a ticked box and for options it does not understand", () => {
+    for (const o of [undefined, {}, { includeOutput: true }, "junk", null]) {
+      expect(formatReportForCopy(r, o)).toContain("Output (this run)");
+    }
   });
 });

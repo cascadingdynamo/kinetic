@@ -11,6 +11,7 @@
  */
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import type { OutputEntry } from "../shared/output-entry.js";
 import { installCapture } from "./capture.js";
 import {
   type CrashEnv,
@@ -33,10 +34,10 @@ import { type DiagnosticsSink, dispatchToSinks } from "./sinks.js";
 // Its own file so the sandboxed preload can import it without pulling in Node modules.
 export { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "./channel.js";
 export type { CrashInput, CrashKind, CrashReport, CrashSummary } from "./crash-report.js";
-export { resolveAppVersion } from "./crash-report.js";
+export { fileStamp, resolveAppVersion } from "./crash-report.js";
 export type { LogEvent, LogLevel, ProcName } from "./logger.js";
 export { diagnosticsDir } from "./paths.js";
-export { formatReportText, redactReport } from "./report-text.js";
+export { formatReportForCopy, formatReportText, redactReport } from "./report-text.js";
 export type { DiagnosticsSink } from "./sinks.js";
 export { redactPaths } from "./sinks.js";
 
@@ -52,6 +53,8 @@ export interface Diagnostics {
   listReports(): Promise<CrashSummary[]>;
   readReport(id: string): Promise<CrashReport>;
   flush(): Promise<void>;
+  /** Where crash reports get the last Output entries of this run (throws if unreadable). */
+  setOutputTail(read: () => OutputEntry[]): void;
 }
 
 export interface InitOptions {
@@ -78,6 +81,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
 
   const logger = new SessionLogger(join(logsDir, `${fileStamp()}-${process.pid}.jsonl`), o.proc);
   const sinks: DiagnosticsSink[] = [];
+  let readOutputTail: (() => OutputEntry[]) | undefined;
 
   const diag: Diagnostics = {
     log: (level, msg, data) => logger.log(level, msg, data),
@@ -85,6 +89,9 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
     recordOperation: (op) => logger.recordOperation(op),
     addSink: (s) => void sinks.push(s),
     flush: () => logger.flush(),
+    setOutputTail: (read) => {
+      readOutputTail = read;
+    },
     listReports: () => listReportsIn(crashesDir),
     readReport: (id) => readReportIn(crashesDir, id),
     async reportCrash(c) {
@@ -114,6 +121,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         node: process.versions.node,
       } as CrashEnv);
       const details = attempt(() => sanitizeRecord(c.details), { value: "[unserializable]" });
+      const outputTail = attempt(() => readOutputTail?.(), undefined);
       const build = (): CrashReport => ({
         formatVersion: 1,
         id,
@@ -127,6 +135,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         env,
         recentOperations: attempt(() => logger.recentOperations(), []),
         logTail: attempt(() => logger.logTail(), []),
+        ...(outputTail !== undefined ? { outputTail } : {}),
         ...(c.nativeDump !== undefined ? { nativeDump: String(c.nativeDump) } : {}),
       });
       let report = build();
@@ -139,6 +148,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
         report = { ...report, id };
         if ((err as NodeJS.ErrnoException)?.code !== "EEXIST") {
           report = { ...report, recentOperations: [], logTail: [] };
+          delete report.outputTail;
           delete report.details;
         }
         dir = writeReportSync(crashesDir, report);

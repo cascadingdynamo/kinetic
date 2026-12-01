@@ -4,6 +4,7 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { arch, release, type } from "node:os";
 import { join } from "node:path";
+import type { OutputEntry } from "../shared/output-entry.js";
 import type { LogEvent, ProcName } from "./logger.js";
 
 export type CrashKind =
@@ -48,6 +49,8 @@ export interface CrashReport {
   env: CrashEnv;
   recentOperations: unknown[];
   logTail: LogEvent[];
+  /** The last 50 Output entries of this run; left out when the run file can't be read. */
+  outputTail?: OutputEntry[];
   nativeDump?: string;
 }
 

@@ -6,6 +6,7 @@
 import type { Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { OutputEntry } from "./output-entry.js";
 import type { Settings } from "./settings-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -56,8 +57,9 @@ export interface KineticBridge {
     listReports(): Promise<CrashSummary[]>;
     /** One report, with the home folder hidden as `~`. Rejects for an unknown id. */
     readReport(id: string): Promise<CrashReport>;
-    /** Copies a report to the clipboard as plain text (home folder hidden). */
-    copyReport(id: string): Promise<void>;
+    /** Copies a report to the clipboard as plain text (home folder hidden). `includeOutput`
+        (default true) adds the Output log of the run. */
+    copyReport(id: string, opts?: { includeOutput?: boolean }): Promise<void>;
     /** Opens the diagnostics folder (never a file in it) in the file manager. */
     openFolder(): Promise<void>;
     /** Sends a log line or an error to main, which writes it. Fire and forget. */
@@ -65,6 +67,11 @@ export interface KineticBridge {
     /** Passes on an event from the preview worker; main records it as proc "worker" whatever it
         claims (component code runs there). Fire and forget. */
     sendWorker(msg: DiagMessage): void;
+  };
+  output: {
+    /** Sends one Output entry to main, which saves it to this run's file. Rejects a malformed
+        entry; long text is cut (text 4 KB, detail 16 KB). */
+    append(entry: OutputEntry): Promise<void>;
   };
   window: {
     /** Sets the interface size (zoom factor, 0.8 to 2). Rejects other values. */

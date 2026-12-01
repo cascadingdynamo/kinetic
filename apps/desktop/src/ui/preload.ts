@@ -27,10 +27,13 @@ const bridge: KineticBridge = {
     dismissLastSession: () => ipcRenderer.invoke("diagnostics:dismissLastSession"),
     listReports: () => ipcRenderer.invoke("diagnostics:listReports"),
     readReport: (id) => ipcRenderer.invoke("diagnostics:readReport", id),
-    copyReport: (id) => ipcRenderer.invoke("diagnostics:copyReport", id),
+    copyReport: (id, opts) => ipcRenderer.invoke("diagnostics:copyReport", id, opts),
     openFolder: () => ipcRenderer.invoke("diagnostics:openFolder"),
     send: (msg) => ipcRenderer.send(DIAGNOSTICS_CHANNEL, msg),
     sendWorker: (msg) => ipcRenderer.send(DIAGNOSTICS_WORKER_CHANNEL, msg),
+  },
+  output: {
+    append: (entry) => ipcRenderer.invoke("output:append", entry),
   },
   window: {
     setZoom: (factor) => ipcRenderer.invoke("window:setZoom", factor),
