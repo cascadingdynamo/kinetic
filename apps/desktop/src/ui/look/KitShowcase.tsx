@@ -36,6 +36,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
+  const [aboveAt, setAboveAt] = useState<{ x: number; y: number } | null>(null);
+  const aboveButton = useRef<HTMLSpanElement>(null);
+  const closeAbove = useCallback(() => setAboveAt(null), []);
   const viewItems = [
     { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
     { label: "Actual size", shortcut: "Ctrl+1", onSelect: () => {} },
@@ -63,6 +66,8 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             onClick={() => setLoop(!loop)}
           />
           <IconButton icon={<SettingsIcon />} label="Settings" shortcut="Ctrl+," />
+          <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
+          <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…
@@ -168,6 +173,28 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </Button>
         </span>
         {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
+        <span ref={aboveButton} className="k-kit-menu">
+          <Button
+            size="sm"
+            aria-haspopup="menu"
+            aria-expanded={aboveAt !== null}
+            onClick={() => {
+              const r = aboveButton.current?.getBoundingClientRect();
+              if (r) setAboveAt({ x: r.left, y: r.top });
+            }}
+          >
+            Menu above
+          </Button>
+        </span>
+        {aboveAt && (
+          <Menu
+            at={aboveAt}
+            placement="above"
+            label="View"
+            onClose={closeAbove}
+            items={viewItems}
+          />
+        )}
         <div className="k-kit-menu">
           <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
         </div>

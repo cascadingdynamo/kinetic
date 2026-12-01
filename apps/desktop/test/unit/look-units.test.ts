@@ -1,3 +1,4 @@
+/* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures hold template syntax as plain text */
 /**
  * Single-source units: every px, z-index, shadow, radius and font size in the UI comes from
  * look/tokens.css. See docs/guide/look.md ("Guards and opt-outs") for how to add an opt-out.

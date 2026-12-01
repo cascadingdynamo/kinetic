@@ -61,11 +61,7 @@
   align-self: flex-start;
   margin: calc(var(--k-space-1) * -1) 0;
 }
-/* A "sm" icon button is 22px; this one must be 24px (WCAG 2.5.8) and as wide as the empty slot. */
-.k-output-row .k-iconbtn {
-  width: var(--k-space-5);
-  height: var(--k-space-5);
-}
+
 .k-output-time {
   flex: none;
   color: var(--k-dim);

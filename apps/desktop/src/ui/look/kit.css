@@ -205,6 +205,11 @@ textarea {
   width: var(--k-control-h-sm);
   height: var(--k-control-h-sm);
 }
+/* A button inside a text row (a disclosure chevron): a 24px target, WCAG 2.5.8. */
+.k-iconbtn--row {
+  width: var(--k-space-5);
+  height: var(--k-space-5);
+}
 /* The play button: bigger and always in the full text colour. Use it with a "lg" icon. */
 .k-iconbtn--lg {
   width: var(--k-play-btn);
@@ -1270,7 +1275,8 @@ button.k-status-item:hover {
 }
 .k-settings-size {
   display: grid;
-  grid-template-columns: minmax(0, var(--k-settings-size-w)) auto;
+  grid-template-columns: minmax(0, var(--k-settings-size-w)) max-content;
+  justify-content: start;
   align-items: end;
   gap: var(--k-space-3);
 }

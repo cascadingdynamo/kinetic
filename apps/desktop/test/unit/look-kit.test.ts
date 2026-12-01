@@ -1,3 +1,4 @@
+/* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures hold template syntax as plain text */
 /**
  * Notices and live regions come from the kit. Outside `look/` (the kit, its CSS and the tokens):
  *  - no live region: no `role` of `status`, `alert`, `log`, `timer` or `marquee`, no `aria-live`
@@ -352,9 +353,15 @@ const WIDGET_ROLES =
   "listbox|option|combobox|dialog|alertdialog|radio|radiogroup|spinbutton|textbox|searchbox|link|" +
   "treeitem|scrollbar";
 const WIDGET_TOKEN = new RegExp(`^(?:${WIDGET_ROLES})$`, "i");
-const RAW_TAGS = "button|input|select|textarea|dialog|details|summary";
+const RAW_TAGS = "button|input|select|textarea|dialog|details|summary|form|iframe";
 /** A handler that makes a plain element a control. (Pointer-move and drag handlers are not.) */
-const CONTROL_HANDLER = /\bon(?:Click|DoubleClick|KeyDown|KeyUp|KeyPress|Press)\b/;
+const CONTROL_HANDLER =
+  /\bon(?:Click|DoubleClick|AuxClick|KeyDown|KeyUp|KeyPress|Press|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
+/** Handlers that make a plain element act on a press, with or without focus (keys need a tabIndex too). */
+const PRESS_HANDLER =
+  /\bon(?:Click|DoubleClick|AuxClick|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
+const DOM_PRESS_EVENT =
+  /addEventListener\(\s*["'`](?:click|dblclick|auxclick|keydown|keyup|keypress|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)["'`]/;
 
 /** `<tag ...>` openers of lowercase (HTML) tags: [index, text]. Braces and quotes are balanced. */
 function openingTags(text: string): [number, string][] {
@@ -409,17 +416,33 @@ export function interactiveFindings(file: string, src: string): string[] {
     "gi",
   );
   for (const m of text.matchAll(html)) add(m.index + m[0].toLowerCase().lastIndexOf("role"));
-  // a plain element made focusable and clickable: <div tabIndex={0} onClick=...> (a role is
-  // reported above already)
+  // <a href>, <video controls>, <audio controls>: a link or a player is a control
+  for (const m of text.matchAll(/<(a|video|audio)\b[^<>]*?(?<![\w-])(href|controls)\b/g))
+    if ((m[1] === "a") === (m[2] === "href")) add(m.index);
+  // JSX openers: a plain element made focusable and clickable, or pressable at all
+  // (<div tabIndex={0} onClick=...>, <div onPointerDown=...>); an element with a widget role is
+  // reported above already
   for (const [index, tag] of openingTags(text)) {
-    if (!/(?<![\w-])tabIndex\b/i.test(tag) || !CONTROL_HANDLER.test(tag)) continue;
+    const name = /^<([a-z][\w-]*)/.exec(tag)?.[1] ?? "";
+    if (new RegExp(`^(?:${RAW_TAGS})$`).test(name)) continue;
+    if (name === "a" && /(?<![\w-])href\b/.test(tag)) add(index);
     if (
       /(?<![\w-])role\s*=/i.test(tag) &&
       setsLiveRole(tag.slice(tag.search(/role\s*=/i) + 5), WIDGET_TOKEN)
     )
       continue;
-    add(index);
+    const focusable = /(?<![\w-])tabIndex\b/i.test(tag) && CONTROL_HANDLER.test(tag);
+    if (focusable || PRESS_HANDLER.test(tag)) add(index);
   }
+  // React.createElement("div", { tabIndex: 0, onClick: go }) and the like
+  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*:/g)) {
+    const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
+    if (new RegExp(`${CONTROL_HANDLER.source}\\s*:`).test(around)) add(m.index);
+  }
+  // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
+  if (DOM_PRESS_EVENT.test(text))
+    for (const m of text.matchAll(/\.tabIndex\s*=(?!=)|setAttribute\(\s*["'`]tabindex["'`]/gi))
+      add(m.index);
   const all = text.split("\n");
   return [...lines].sort((a, b) => a - b).map((n) => finding(file, all[n] ?? ""));
 }
@@ -458,10 +481,35 @@ export function kitClassFindings(file: string, src: string, kit: Set<string>): s
   return found;
 }
 
+/** The CSS rules outside the kit whose selector names a kit class (`.k-iconbtn`, `[class*="k-btn"]`). */
+export function kitClassCssFindings(file: string, rawCss: string, kit: Set<string>): string[] {
+  const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
+  const found: string[] = [];
+  for (const sel of selectors(decodeCss(rawCss))) {
+    const bare = sel.replace(/"[^"]*"|'[^']*'/g, (q) => ` ${q} `);
+    const named = [...bare.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].some((m) =>
+      isKit((m[1] as string).toLowerCase()),
+    );
+    const inAttr = [...sel.matchAll(/\[\s*class[^\]]*\]/gi)].some((m) =>
+      [...m[0].matchAll(/(?<![\w-])k-[a-z0-9][\w-]*/gi)].some((t) => isKit(t[0].toLowerCase())),
+    );
+    if (named || inAttr) found.push(finding(file, sel));
+  }
+  return found;
+}
+
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
   'layout/dockview-adapter.ts: const x = document.createElement("button");':
     "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+  'layout/api.ts: if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;':
+    "dock tabs are plain DOM from the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+  "layout/dockview-adapter.ts: x.tabIndex = -1;":
+    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+  "panels/preview/GoToFrame.tsx: <form":
+    "a form is how Enter reaches the dialog; it wraps one kit NumberField; becomes a kit Form if a second one appears",
+  "panels/preview/PreviewPanel.tsx: <div":
+    "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
   "shell/MenuBar.tsx: <button":
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'panels/preview/Transport.tsx: role="slider"':
@@ -474,6 +522,15 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
 const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
   'layout/dockview-adapter.ts: \'<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" \' +':
     "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+};
+
+const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
+  "output/output.css: .k-output-row > .k-tip-anchor":
+    "places the chevron's tooltip anchor in the row (top-aligned, negative margin); becomes a placement prop on IconButton when a second row needs it",
+  "panels/panel-error.css: .k-panel-error .k-empty":
+    "a crashed panel sizes the kit EmptyState to its panel; becomes an EmptyState prop when another panel needs it",
+  "panels/panel-error.css: .k-panel-error .k-empty-body":
+    "a crashed panel sizes the kit EmptyState to its panel; becomes an EmptyState prop when another panel needs it",
 };
 
 describe("interactive elements", () => {
@@ -577,6 +634,36 @@ describe("interactive elements", () => {
       '<div tabindex="0" onClick={go} />',
       '<div className="a>b" tabIndex={0} onClick={() => a > b} />',
       '<p>see http://x.com <b role="button">x</b></p>',
+      "<div tabIndex={0} onClickCapture={go} />",
+      "<div tabIndex={0} onKeyDownCapture={go} />",
+      "<div tabIndex={0} onPointerUp={go} />",
+      "<div tabIndex={0} onMouseUp={go} />",
+      "<div tabIndex={0} onTouchEnd={go} />",
+      "<div tabIndex={0} onPointerDown={go} />",
+      "<div onClick={go} />",
+      "<div onPointerDown={go} />",
+      "<div onPointerUp={go} />",
+      "<div onMouseDown={go} />",
+      "<div onMouseUp={go} />",
+      "<div onTouchEnd={go} />",
+      "<div onClickCapture={go} />",
+      "<span onPointerDownCapture={go} />",
+      '<a href="https://example.com">x</a>',
+      '<a className="x" href={url} onClick={go}>x</a>',
+      '<a className={a > b ? "x" : "y"} href="#">x</a>',
+      "el.innerHTML = '<a href=\"x\">y</a>';",
+      "<form onSubmit={go} />",
+      "<FORM />",
+      "<iframe src={x} />",
+      "<video controls src={x} />",
+      "<audio controls />",
+      'el.innerHTML = "<video controls></video>";',
+      'el.tabIndex = 0;\nel.addEventListener("click", go);',
+      'el.setAttribute("tabindex", "0");\nel.addEventListener("keydown", go);',
+      "el.tabIndex = 0; el.addEventListener(`mousedown`, go);",
+      'React.createElement("div", { tabIndex: 0, onClick: go });',
+      'React.createElement("div", { onKeyDown: go, tabIndex: 0 });',
+      'createElement("div", { tabIndex: 0, onClickCapture: go });',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -601,13 +688,20 @@ describe("interactive elements", () => {
       'el.setAttribute("aria-label", "button");',
       'el.setAttribute("data-role", "button");',
       '<div data-role="button" />',
-      "<div tabIndex={0} onPointerDown={go} />",
       "<div tabIndex={0} />",
-      "<div onClick={go} />",
+      "<div tabIndex={0} onFocus={go} />",
+      "<div onPointerEnter={go} onPointerLeave={go} />",
+      "<div onKeyDown={go} />",
+      "<Foo onPointerDown={go} onClick={go} />",
+      "<video src={x} />",
+      "<audio />",
+      "<a>no link</a>",
+      'el.tabIndex = 0;\nel.addEventListener("focus", go);',
+      'el.addEventListener("click", go);',
+      'const t = React.createElement("div", { tabIndex: 0 });',
       "if (el.isContentEditable) x();",
       "const el = t as { isContentEditable?: boolean };",
       "<div onPointerMove={go} />",
-      "<form onSubmit={go} />",
       'const t = document.createElement("div");',
       "const t = createElement(TabMenu, { at });",
       "const t = createElement(def.component, def.props ?? {});",
@@ -635,7 +729,11 @@ describe("interactive elements", () => {
       [
         'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
+        'layout/api.ts: if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;',
         'layout/dockview-adapter.ts: const x = document.createElement("button");',
+        "layout/dockview-adapter.ts: x.tabIndex = -1;",
+        "panels/preview/GoToFrame.tsx: <form",
+        "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
         "shell/MenuBar.tsx: <button",
       ].sort(),
@@ -715,6 +813,45 @@ describe("kit classes in markup", () => {
       '<span className="my-k-kbd" />',
       "// k-kbd in a comment\nconst a = 1;",
       '/* "k-kbd" */\nconst a = 1;',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("no stylesheet outside the kit selects a kit class", () => {
+    const kit = kitClasses();
+    const found = outsideKit(/\.css$/).flatMap((f) => kitClassCssFindings(f, read(f), kit));
+    const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CSS_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the CSS guard catches the ways around it", () => {
+    const kit = new Set(["k-iconbtn", "k-tip-anchor", "k-icon"]);
+    const f = (css: string): string[] => kitClassCssFindings("x.css", css, kit);
+    for (const bad of [
+      ".k-iconbtn { width: 1px; }",
+      ".k-iconbtn--sm { width: 1px; }",
+      ".row .k-iconbtn:hover { top: 0; }",
+      ".row > .k-tip-anchor { top: 0; }",
+      "a, .k-iconbtn { top: 0; }",
+      "button.k-iconbtn[aria-pressed] { top: 0; }",
+      ".K-ICONBTN { top: 0; }",
+      ".k-ic\\6f nbtn { top: 0; }",
+      ":is(.row, .k-iconbtn) { top: 0; }",
+      "@media (min-width: 1px) { .k-iconbtn { top: 0; } }",
+      '[class*="k-iconbtn"] { top: 0; }',
+      "[class~=k-iconbtn] { top: 0; }",
+      "[class^='k-tip-anchor'] { top: 0; }",
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      ".k-output-row { top: 0; }",
+      ".k-iconbtn-like { top: 0; }",
+      "[data-k-iconbtn] { top: 0; }",
+      '[class*="output"] { top: 0; }',
+      "/* .k-iconbtn */ a { top: 0; }",
+      "a { content: '.k-iconbtn'; }",
     ])
       expect(f(ok), ok).toEqual([]);
   });

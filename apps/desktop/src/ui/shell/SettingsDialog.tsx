@@ -75,6 +75,7 @@ function SettingsBody() {
 
 function SizeSection({ initial }: { initial: number }) {
   const toast = useStore((s) => s.toast);
+  const headingId = useId();
   const [percent, setPercent] = useState(initial);
   const saved = useRef(initial);
   const latest = useRef(initial);
@@ -99,9 +100,12 @@ function SizeSection({ initial }: { initial: number }) {
   useEffect(() => () => saveRef.current(), []);
 
   return (
-    <section className="k-settings-section">
+    <section className="k-settings-section" aria-labelledby={headingId}>
+      <h3 id={headingId} className="k-settings-head">
+        Interface size
+      </h3>
       <Slider
-        label="Interface size"
+        label="Size"
         hint="Makes text and controls larger or smaller. Changes apply as you go."
         min={SIZE_MIN}
         max={SIZE_MAX}

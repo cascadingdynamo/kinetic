@@ -79,7 +79,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
       <div className="k-output-row">
         {e.detail ? (
           <IconButton
-            size="sm"
+            size="row"
             icon={open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
             label={open ? "Hide details" : "Show details"}
             aria-expanded={open}
