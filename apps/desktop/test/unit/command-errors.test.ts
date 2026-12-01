@@ -6,17 +6,16 @@ import { clearOutput, listOutput, unseenErrors } from "../../src/ui/output/log.j
 import { useStore } from "../../src/ui/store.js";
 
 describe("commandErrorText", () => {
-  it("names the command and the reason", () => {
+  it("is the reason alone (Output's source column already names the command)", () => {
     expect(
       commandErrorText(
-        "Open project",
         new Error("Error invoking remote method 'project:open': Error: Folder is gone"),
       ),
-    ).toBe("\u201cOpen project\u201d didn't work: Folder is gone");
+    ).toBe("Folder is gone");
   });
 
   it("a failing command's message is one line and at most 200 characters", () => {
-    const t = commandErrorText("X", new Error(`${"a".repeat(500)}\nstack`));
+    const t = commandErrorText(new Error(`${"a".repeat(500)}\nstack`));
     expect(t.includes("\n")).toBe(false);
     expect(t.length).toBeLessThanOrEqual(200);
     expect(t.endsWith("\u2026")).toBe(true);
@@ -48,7 +47,7 @@ describe("installCommandErrorReporter", () => {
     expect(list[0]).toMatchObject({
       level: "error",
       source: "Fail on purpose",
-      text: "\u201cFail on purpose\u201d didn't work: on purpose",
+      text: "on purpose",
     });
     expect(list[0]?.detail).toContain("on purpose\nsecond line");
     expect(useStore.getState().toasts).toHaveLength(0);
@@ -77,7 +76,13 @@ describe("installCommandErrorReporter", () => {
     expect(sent).toHaveLength(2);
     expect(sent[0]).toMatchObject({
       type: "log",
-      payload: { level: "error", proc: "ui", msg: "command failed", data: { command: "t.bug" } },
+      payload: {
+        level: "error",
+        proc: "ui",
+        msg: "command failed",
+        // The owner (the id's first part) says whose command it was: Kinetic's or an extension's.
+        data: { command: "t.bug", owner: "t" },
+      },
     });
     useStore.setState({ toasts: [] });
   });

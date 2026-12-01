@@ -15,6 +15,7 @@
   flex: 1;
   min-height: 0;
   overflow: auto;
+  scrollbar-gutter: stable; /* rows never narrow when the list starts to scroll */
 }
 .k-checks-list {
   margin: 0;

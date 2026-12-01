@@ -105,9 +105,8 @@ describe("commands", () => {
     await until(a, `${OUTPUT_TEXT}.includes("on purpose")`);
     // The clicked badge is gone; the keyboard is in Output's log, not lost on the page.
     await until(a, "document.activeElement?.classList.contains('k-output-scroll')");
-    expect(await a.ui(OUTPUT_TEXT)).toContain(
-      "\u201cFail on purpose\u201d didn't work: on purpose",
-    );
+    // Source "Fail on purpose", text "on purpose": the title is not said twice.
+    expect(await a.ui(OUTPUT_TEXT)).toContain("Fail on purposeon purpose");
     await until(a, `${STATUS}.dataset.count === '0' && !${STATUS}.querySelector('button')`);
   });
 
@@ -211,6 +210,27 @@ describe("commands", () => {
     expect(await a.ui(`${SCROLL}.scrollTop`)).toBe(300);
   });
 
+  it("a status item that throws stays in its own slot; the window keeps working", async () => {
+    const a = await openOk();
+    const version = "document.querySelector('.k-statusbar-right').lastElementChild.textContent";
+    const before = await a.ui(version);
+    await a.ui(
+      "window.__kineticTest.api.registerStatusItem({ id: 'test.bad', side: 'right', order: 50, component: () => { throw new Error('status boom') } }), 0",
+    );
+    await until(a, "!!document.querySelector('[data-status-error=\"test.bad\"]')");
+    expect(await a.ui(version)).toBe(before);
+    expect(
+      await a.ui(
+        "!!document.querySelector('[data-dock] .k-tab') && !!document.querySelector('.k-menubar')",
+      ),
+    ).toBe(true);
+    // Other status items still update.
+    await registerFail(a);
+    await a.ui("window.__kineticTest.api.runCommand('window.show.timeline').then(() => 0)");
+    await runFromPalette(a, "fail on");
+    await until(a, `${STATUS}?.dataset.count === '1'`);
+  });
+
   it("text in an Output row can be selected without toggling its details", async () => {
     const a = await openOk();
     await registerFail(a);
@@ -219,12 +239,17 @@ describe("commands", () => {
     await until(a, "!!document.querySelector('[data-output-line]')");
     const BTN = "document.querySelector('[data-output-line] button[aria-expanded]')";
     expect(await a.ui(`${BTN}.getAttribute('aria-expanded')`)).toBe("false");
+    // Collapsed, the button points at nothing (the details are not on the page).
+    expect(await a.ui(`${BTN}.getAttribute('aria-controls')`)).toBeNull();
     expect(await a.ui(`${BTN}.getBoundingClientRect().width >= 24`)).toBe(true);
     // Clicking the text does nothing to the details.
     await a.ui("document.querySelector('.k-output-text').click(); 0");
     expect(await a.ui(`${BTN}.getAttribute('aria-expanded')`)).toBe("false");
     await a.ui(`${BTN}.click(); 0`);
     await until(a, "!!document.querySelector('.k-output-detail')");
+    expect(
+      await a.ui(`document.getElementById(${BTN}.getAttribute('aria-controls'))?.className`),
+    ).toBe("k-output-detail");
     expect(
       await a.ui(`getComputedStyle(document.querySelector('.k-output-text')).userSelect`),
     ).not.toBe("none");

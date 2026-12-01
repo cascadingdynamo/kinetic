@@ -135,6 +135,10 @@ describe("checks", () => {
         `[...${button}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + b.textContent)`,
       ),
     ).toEqual(["error2", "warning1"]);
+    // The list keeps room for its scrollbar, so rows never narrow when it starts to scroll.
+    expect(
+      await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
+    ).toBe("stable");
     // Changes are announced politely, in words.
     expect(
       await a.ui("document.querySelector('[data-status=checks] [role=status]')?.textContent"),

@@ -32,7 +32,7 @@ describe("a failed open takes the right route", () => {
     bridge(async () => ({ ok: false, message: "No project.json in this folder", project: true }));
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput().map((e) => [e.source, e.text])).toEqual([
-      ["Open project", "“Open project” didn't work: No project.json in this folder"],
+      ["Open project", "No project.json in this folder"],
     ]);
     expect(unseenErrors()).toBe(1);
     expect(useStore.getState().toasts).toHaveLength(0);

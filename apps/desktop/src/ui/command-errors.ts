@@ -19,9 +19,9 @@ export const INTERNAL_ERROR = "Kinetic hit an internal error";
 
 const firstLine = (e: unknown): string => ipcMessage(e).split(/\r?\n/, 1)[0]?.trim() ?? "";
 
-/** `\u201c<title>\u201d didn't work: <reason>`, one line, at most 200 characters. */
-export function commandErrorText(title: string, error: unknown): string {
-  return oneLine(`\u201c${title}\u201d didn't work: ${firstLine(error)}`, MAX);
+/** The reason, one line, at most 200 characters (Output's source column names the command). */
+export function commandErrorText(error: unknown): string {
+  return oneLine(firstLine(error), MAX);
 }
 
 /** The full message; for an unexpected error also its stack (without the first line, which repeats the message). */
@@ -64,14 +64,19 @@ export function reportFailure(command: Pick<Command, "id" | "title">, error: unk
       level: "error",
       proc: "ui",
       msg: "command failed",
-      data: { command: command.id, message: firstLine(error) },
+      data: {
+        command: command.id,
+        // Whose command: "file" and the other built-ins are Kinetic's, anything else an extension's.
+        owner: command.id.split(".", 1)[0] ?? command.id,
+        message: firstLine(error),
+      },
     },
   });
   if (isProjectError(error)) {
     appendOutput({
       level: "error",
       source: command.title,
-      text: commandErrorText(command.title, error),
+      text: commandErrorText(error),
       detail: detailOf(error),
     });
   } else {

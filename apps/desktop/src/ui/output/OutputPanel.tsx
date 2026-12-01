@@ -64,7 +64,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
             className="k-output-chevron k-output-chevron--button"
             aria-label={open ? "Hide details" : "Show details"}
             aria-expanded={open}
-            aria-controls={detailId}
+            aria-controls={open ? detailId : undefined}
             onClick={toggle}
           >
             {open ? <CollapseIcon /> : <ExpandIcon />}
