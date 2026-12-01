@@ -296,13 +296,19 @@ describe("checks", () => {
     // Playback reaches the clip at frame 20 (about 0.7 s) and draw() hangs there.
     await sleep(1500);
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
-    let slowest = 0;
-    for (let i = 0; i < 5; i++) {
-      const t = Date.now();
-      await a.ui("1 + 1");
-      slowest = Math.max(slowest, Date.now() - t);
-      await sleep(100);
-    }
+    // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
+    // A round trip from the test would also time the test runner and Electron's main process,
+    // which an oversubscribed CPU can stall for a second while the page itself stays responsive.
+    const slowest = await a.ui(`(async () => {
+      let worst = 0;
+      for (let i = 0; i < 5; i++) {
+        const t = performance.now();
+        await new Promise((r) => setTimeout(r, 0));
+        worst = Math.max(worst, performance.now() - t);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return worst;
+    })()`);
     expect(slowest).toBeLessThan(200);
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
