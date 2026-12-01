@@ -63,7 +63,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
 - **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
 - **Doc-touch rule:** on a PR, if code in an area changed, one of that area's docs must change too. If none is affected, add the commit trailer `Docs: unaffected — <reason>` (a reason is required). Docs-only and test-only changes need nothing.
-- **Archive rule:** when a plan's release is tagged, move its spec and plan to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` See `docs/archive/README.md`.
+- **Archive rule:** when a plan's release is tagged, move its plan (only the plan) to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` The spec stays where it is: it is the living vision, updated as the app changes. See `docs/archive/README.md`.
 - `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 
 ## Commands

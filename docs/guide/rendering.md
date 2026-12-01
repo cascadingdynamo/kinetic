@@ -29,13 +29,13 @@ Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop
 ## The watchdog
 Before each clip the worker tells the host page which clip it is drawing, and when the frame's clips are done. If a clip's `draw()` does not finish within 3 seconds, the host page terminates the worker, starts a new one, and renders again with that clip drawn as a red placeholder. The clip gets a `timed-out` clip error: `draw() took longer than 3000 ms and was stopped` (and while it stays disabled, a `timed-out` error saying so). The session log records a warning (not a crash report).
 
-The clip then stays disabled, across renders and exports, until the component code changes (the main process remembers it per project folder with a hash of the built components). Each frame with a disabled clip reports `draw() was disabled after taking longer than 3000 ms; it runs again when its code changes`, without waiting.
+The clip then stays disabled, across renders and exports within one render host (one CLI command, or one app session), until the component code changes (the render host remembers it per project folder with a hash of the built components). A new render host starts with no memory of it. Each frame with a disabled clip reports `draw() was disabled after taking longer than 3000 ms; it runs again when its code changes`, without waiting.
 
 ## Stalls and a frozen host page
 - Every other phase (loading the project, encoding a PNG or video frame, finishing the file) fails the job if it makes no progress for 30 seconds: `rendering made no progress for 30000 ms while <phase>`.
 - The host page sends a heartbeat every second from its own main thread. If main hears nothing for 5 seconds, it fails the pending jobs (`render host stopped responding ...`), kills the page's process, writes one `renderer-gone` crash report with `details.reason: "unresponsive"`, and opens a fresh window. It does not wait for Electron to notice the process is gone.
 - Silence is measured on a monotonic clock. When the main process itself was not running (the device slept, the process was stalled), or the system reports a resume, the count starts afresh instead of blaming the page.
-- A fresh window that never becomes ready (it freezes or its process dies before saying ready) is retried after 1, 2 and 4 seconds, one window at a time. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...`.
+- A fresh window that never becomes ready (it freezes or its process dies before saying ready) is retried after 1, 2 and 4 seconds, one window at a time. After that the render host gives up: it logs one error and every job fails with `render host failed to start: ...` until the render host is recreated (the next CLI command, or the next app session).
 
 ## Containment of component code
 Component code is written by people and AI alike, so the render host is the runtime boundary:
