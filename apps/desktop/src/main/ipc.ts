@@ -248,7 +248,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       {
         dir: session.dir,
         editorCommand: services.settings.get().editorCommand,
-        openPath: (f) => shell.openPath(f),
       },
       file,
       line ?? undefined,

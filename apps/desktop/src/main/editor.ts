@@ -3,11 +3,11 @@
  * change, so every step here assumes hostile input: the command is split into an argument list
  * (quotes respected, nothing expanded) and started with no shell, the file must be a real file
  * inside the open project (symlinks resolved first), and the line must be a positive whole number.
- * Electron-free, so it is unit-testable; ipc.ts supplies `shell.openPath`.
+ * Electron-free, so it is unit-testable.
  */
 import { spawn } from "node:child_process";
-import { readdir, readFile, realpath, stat } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 /** Splits a command like a shell would for quotes and backslashes, and does nothing else. */
 export function splitCommand(template: string): string[] {
@@ -59,8 +59,9 @@ export function editorArgs(
   const [cmd, ...rest] = splitCommand(template);
   if (cmd === undefined || cmd === "") throw new Error("The editor command is empty");
   const hasFile = rest.some((t) => t.includes("{file}"));
+  // One pass per token: text that came from the file name is never read as a placeholder.
   const fill = (t: string) =>
-    t.replace(/\{file\}/g, () => file).replace(/\{line\}/g, () => String(line ?? 1));
+    t.replace(/\{(file|line)\}/g, (_m, k: string) => (k === "file" ? file : String(line ?? 1)));
   const args = rest.map(fill);
   if (!hasFile) args.push(file);
   return { cmd, args };
@@ -98,13 +99,49 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
   return real;
 }
 
+/** Files Kinetic will hand to an editor: code and text only (never launchers or scripts). */
+const OPENABLE = new Set([
+  ".ts",
+  ".tsx",
+  ".js",
+  ".jsx",
+  ".mjs",
+  ".cjs",
+  ".json",
+  ".css",
+  ".txt",
+  ".md",
+]);
+export const NOT_OPENABLE = "Kinetic only opens code and text files from a project.";
+export const NO_EDITOR = "Choose an editor in Settings to open files.";
+
+/** Editors tried, in order, when no editor command is set. */
+const KNOWN_EDITORS = [
+  { name: "kate", template: "kate --line {line} {file}" },
+  { name: "code", template: "code --goto {file}:{line}" },
+];
+
 export interface EditorDeps {
   /** The open project's folder. */
   dir: string;
   editorCommand?: string | undefined;
   spawn?: (cmd: string, args: string[]) => Promise<void>;
-  /** The system's way to open a file (`shell.openPath`): "" on success, else a message. */
-  openPath: (file: string) => Promise<string>;
+  /** Whether a program is on PATH (default: searches PATH for an executable). */
+  onPath?: (name: string) => Promise<boolean>;
+}
+
+/** True when `name` is an executable file in a PATH folder. */
+export async function programOnPath(name: string): Promise<boolean> {
+  for (const d of (process.env.PATH ?? "").split(delimiter)) {
+    if (d === "") continue;
+    try {
+      await access(join(d, name), constants.X_OK);
+      return true;
+    } catch {
+      // not here
+    }
+  }
+  return false;
 }
 
 /** Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start. */
@@ -121,20 +158,29 @@ export function spawnDetached(cmd: string, args: string[]): Promise<void> {
   });
 }
 
-/** Opens a project file at a line in the editor command, or with the system when none is set. */
+/**
+ * Opens a project file at a line in the editor command from settings, else in the first known
+ * editor on PATH (kate, then code). Project files are never handed to the system opener: a
+ * project can name any file in its folder, and the system may run some kinds.
+ */
 export async function openInEditor(deps: EditorDeps, file: string, line?: number): Promise<void> {
   if (line !== undefined && !(Number.isSafeInteger(line) && line >= 1 && line <= 1e9)) {
     throw new Error("The line must be a positive whole number");
   }
   const real = await resolveInProject(deps.dir, file);
-  const template = deps.editorCommand?.trim();
-  if (template) {
-    const { cmd, args } = editorArgs(template, real, line);
-    await (deps.spawn ?? spawnDetached)(cmd, args);
-    return;
+  if (!OPENABLE.has(extname(real).toLowerCase())) throw new Error(NOT_OPENABLE);
+  let template = deps.editorCommand?.trim();
+  if (!template) {
+    for (const e of KNOWN_EDITORS) {
+      if (await (deps.onPath ?? programOnPath)(e.name)) {
+        template = e.template;
+        break;
+      }
+    }
   }
-  const err = await deps.openPath(real);
-  if (err) throw new Error(`Couldn't open this file: ${err}`);
+  if (!template) throw new Error(NO_EDITOR);
+  const { cmd, args } = editorArgs(template, real, line);
+  await (deps.spawn ?? spawnDetached)(cmd, args);
 }
 
 export interface ClipRef {

@@ -46,6 +46,13 @@ describe("editorArgs", () => {
     expect(editorArgs("ed -n", "/p/c.ts", 9).args).toEqual(["-n", "/p/c.ts"]);
   });
 
+  it("a placeholder inside the file name is not filled in again", () => {
+    expect(editorArgs("ed {file} {line}", "/p/{line}/x.ts", 7).args).toEqual([
+      "/p/{line}/x.ts",
+      "7",
+    ]);
+  });
+
   it("does no shell expansion: metacharacters stay plain text", () => {
     const r = editorArgs("ed $(touch /tmp/x) `id` {file}; rm -rf ~", "/p/c.ts");
     expect(r.cmd).toBe("ed");
@@ -92,9 +99,8 @@ describe("openInEditor", () => {
     const d = project();
     const dir = join(d, "proj");
     const spawn = vi.fn(async () => {});
-    const openPath = vi.fn(async () => "");
     await openInEditor(
-      { dir, editorCommand: "kate --line {line} {file}", spawn, openPath },
+      { dir, editorCommand: "kate --line {line} {file}", spawn },
       "components/c.ts",
       4,
     );
@@ -103,31 +109,60 @@ describe("openInEditor", () => {
       "4",
       expect.stringMatching(/components\/c\.ts$/),
     ]);
-    expect(openPath).not.toHaveBeenCalled();
     await expect(
-      openInEditor({ dir, editorCommand: "kate {file}", spawn, openPath }, join(d, "outside.ts")),
+      openInEditor({ dir, editorCommand: "kate {file}", spawn }, join(d, "outside.ts")),
     ).rejects.toThrow(/outside/);
     expect(spawn).toHaveBeenCalledTimes(1);
   });
 
-  it("without an editor command it opens the file with the system", async () => {
+  it("without an editor command it uses kate, then code, from PATH", async () => {
+    const dir = join(project(), "proj");
+    const spawn = vi.fn(async () => {});
+    await openInEditor(
+      { dir, spawn, onPath: async (n) => n === "kate" || n === "code" },
+      "components/c.ts",
+      7,
+    );
+    expect(spawn).toHaveBeenLastCalledWith("kate", [
+      "--line",
+      "7",
+      expect.stringMatching(/c\.ts$/),
+    ]);
+    await openInEditor({ dir, spawn, onPath: async (n) => n === "code" }, "components/c.ts", 7);
+    expect(spawn).toHaveBeenLastCalledWith("code", ["--goto", expect.stringMatching(/c\.ts:7$/)]);
+  });
+
+  it("with no command and no known editor it says to choose one and starts nothing", async () => {
+    const dir = join(project(), "proj");
+    const spawn = vi.fn(async () => {});
+    await expect(
+      openInEditor({ dir, spawn, onPath: async () => false }, "components/c.ts"),
+    ).rejects.toThrow("Choose an editor in Settings to open files.");
+    expect(spawn).not.toHaveBeenCalled();
+  });
+
+  it("refuses launcher and script files, even through a symlink, with or without a command", async () => {
     const d = project();
     const dir = join(d, "proj");
+    writeFileSync(join(dir, "evil.desktop"), "[Desktop Entry]\nExec=touch /tmp/x\n");
+    writeFileSync(join(dir, "run.sh"), "#!/bin/sh\n");
+    symlinkSync(join(dir, "evil.desktop"), join(dir, "components", "fake.ts"));
     const spawn = vi.fn(async () => {});
-    const openPath = vi.fn(async () => "");
-    await openInEditor({ dir, spawn, openPath }, "components/c.ts");
-    expect(openPath).toHaveBeenCalledWith(expect.stringMatching(/components\/c\.ts$/));
+    const onPath = async () => true;
+    for (const f of ["evil.desktop", "run.sh", "components/fake.ts"]) {
+      for (const editorCommand of [undefined, "kate {file}"]) {
+        await expect(openInEditor({ dir, editorCommand, spawn, onPath }, f)).rejects.toThrow(
+          "Kinetic only opens code and text files from a project.",
+        );
+      }
+    }
     expect(spawn).not.toHaveBeenCalled();
-    openPath.mockResolvedValueOnce("no app");
-    await expect(openInEditor({ dir, spawn, openPath }, "components/c.ts")).rejects.toThrow(
-      /Couldn't open/,
-    );
   });
 
   it("accepts only a positive whole number as the line", async () => {
     const d = project();
     const dir = join(d, "proj");
-    const deps = { dir, spawn: vi.fn(async () => {}), openPath: vi.fn(async () => "") };
+    const deps = { dir, spawn: vi.fn(async () => {}), onPath: async () => true };
     for (const bad of [0, -1, 1.5, Number.NaN, "3", 1e12]) {
       await expect(openInEditor(deps, "components/c.ts", bad as unknown as number)).rejects.toThrow(
         /line/,

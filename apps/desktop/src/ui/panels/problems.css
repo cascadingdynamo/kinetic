@@ -54,7 +54,7 @@ button.k-problem-row:hover {
   flex: none;
   align-items: center;
   gap: var(--k-space-1);
-  min-width: 76px;
+  min-width: calc(var(--k-space-5) * 3);
   font-size: var(--k-text-sm);
   font-weight: var(--k-weight-strong);
 }
@@ -72,7 +72,7 @@ button.k-problem-row:hover {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  gap: 2px;
+  gap: var(--k-space-1);
 }
 .k-problem-message {
   overflow-wrap: anywhere;
