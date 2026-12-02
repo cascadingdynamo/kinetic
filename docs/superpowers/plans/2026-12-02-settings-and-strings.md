@@ -177,7 +177,7 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 **Files:**
 - Create: `apps/desktop/src/shared/settings/types.ts`, `apps/desktop/src/shared/settings/define.ts`, `apps/desktop/src/shared/settings/core.ts`
-- Create: `docs/decisions/0009-settings-registry.md` (copy the 0001 template: one registry; four homes; settings vs state; tolerant per-key files; project pref writes as an operation now; agent field only; `kind` as the serializable declaration; why before M3 and before drag-dock's safe-zone toggle becomes a setting)
+- Create: `docs/decisions/0009-settings-registry.md` (copy the 0001 template: one registry; four homes; settings vs state; tolerant per-key files; project pref writes as an operation now; `prefs` in `project.json` without a `schemaVersion` bump, because older readers keep the optional member untouched (owner decision 1); agent field only; `kind` as the serializable declaration; why before M3 and before drag-dock's safe-zone toggle becomes a setting)
 - Create: `docs/guide/settings.md` (scopes and files, how to add a setting, state vs settings); doc map and `docs/README.md`
 - Modify: `CLAUDE.md` extension-points table and "How to add one": **New setting → Settings registry** (`defineSetting` in `apps/desktop/src/shared/settings/core.ts`, or `api.registerSetting` in an extension; never a field in a schema or a hand-built dialog section; test default, invalid value rejected, reset, listed in the generated doc) and **New UI text → strings file** (a key in `apps/desktop/src/shared/strings/en.ts` with slot and note; never a literal)
 - Modify: `apps/desktop/src/shared/strings/en.ts` (titles and descriptions of the core settings and sections)
@@ -349,9 +349,9 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - Create: `packages/project/src/operations/types.ts`, `packages/project/src/operations/registry.ts`, `packages/project/src/operations/set-project-pref.ts`, `packages/project/src/operations/index.ts`
 - Modify: `packages/project/src/index.ts` (exports)
 - Test: `packages/project/test/json-edit.test.ts`, `packages/project/test/operations.test.ts` (match the package's existing test folder)
-- Modify: `docs/guide/project-format.md` (`prefs`), `CLAUDE.md` only if the "Edit operation" recipe needs the registry's file name
+- Modify: `docs/guide/project-format.md` (`prefs`), `CLAUDE.md` (the one-line note under "Format change" pointing at ADR 0009; the "Edit operation" recipe names the registry's file)
 
-**No `schemaVersion` bump** (see open question 1): `prefs` is optional and additive, and every v1 reader already keeps unknown members (`looseObject`). ADR 0009 records why.
+**No `schemaVersion` bump** (owner decision 1, 2026-12-02): `prefs` is optional and additive, and every v1 reader already keeps unknown members (`looseObject`), so older readers keep `prefs` untouched. ADR 0009 records the exception and the reason, and this task adds one line to CLAUDE.md's "Format change" recipe: "An optional, additive member that older readers keep untouched needs no bump; see `docs/decisions/0009-settings-registry.md`."
 
 **Interfaces:**
 - Produces:
@@ -536,7 +536,7 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 - Fixed-size dialog. Header: App | Project `SegmentedControl` (Project disabled with its reason when no project is open). Left: the tab's sections, fixed width, each with a badge slot for its count of changed settings. Right: the section's rows in a fixed-height scroll pane with a stable gutter.
 - Row grid, fixed columns: changed dot (default value in its tooltip), label, control, badges (`restart`, `this computer` for machine scope, `history` for a changed project row, `extension` with the owner in the tooltip), reset button. The dot, badge and reset slots are always reserved; an error line has a reserved height under the control. `description` is the label's tooltip and accessible description, never a sentence on screen.
 - Controls derived from `kind` (spec §3.2): boolean → Toggle; enum with 2–4 options → SegmentedControl, 5+ → Select; number → Slider + NumberField (Interface size keeps its live preview while dragging); string → TextField saved on blur or Enter when valid; `json` → no row.
-- Project tab: Video (width × height, fps, duration, background) as read-only rows (open question 2), then project and project-local settings by section.
+- Project tab: Video (width × height, fps, duration, background) as read-only rows until M3 brings `updateSettings` (owner decision 2), then project and project-local settings by section.
 - Live apply, no Save. Done closes. Reset applies at once with an Undo toast; a project reset is an operation (Ctrl+Z also works).
 - A dialog-level ⋯ menu: Reset All (Undo toast), Export Settings…, Import Settings… (the Task 11 commands).
 - The old hint sentences go (Interface size's live preview and the editor presets' buttons say it).
@@ -622,7 +622,7 @@ Rules for the sweep:
 **Files:**
 - Exemplars applied here: E03, E04, E08, E09 (drag-dock moved the dock tab's close label to `layout/DockTabContent.tsx`; apply it there), E10, E11, E12, E13, E14, E18 (main/editor.ts, through keys), E27, E30.
 - Modify: `apps/desktop/src/ui/panels/**`, `apps/desktop/src/ui/layout/**` (drag-dock's tab content and menus included), `apps/desktop/src/ui/preview/**`, `apps/desktop/src/ui/safe-zones/**`, `apps/desktop/src/ui/checks/**`, `apps/desktop/src/ui/output/**`, `apps/desktop/src/ui/extensions/**`, the kit's own words
-- Modify: main-process messages that reach the UI as toasts, notices or dialogs (settings notices, project errors, save failures): main sends `{ key, values }` and the UI formats it (open question 3); CLI output, Output log lines and crash reports stay English
+- Modify: main-process messages that reach the UI as toasts, notices or dialogs (settings notices, project errors, save failures): main sends `{ key, values }` and the UI formats it (owner decision 3: translate only what appears in the app window); CLI output, Output log lines and copied crash reports stay English
 - Modify: `apps/desktop/src/ui/look/kit/text.ts` (**delete `LegacyText`**)
 - Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` is removed: the guard covers all of `src/ui`)
 - Modify: `docs/guide/strings.md`, `docs/guide/look.md`
@@ -646,11 +646,11 @@ Rules for the sweep:
 
 ---
 
-## Open questions for the owner
+## Owner decisions (2026-12-02, all as recommended)
 
-1. **No `schemaVersion` bump for `prefs`.** CLAUDE.md says a format change bumps `schemaVersion`. Bumping here would make v0.6/v0.7 Kinetic refuse every project that has a pref set, while `prefs` is optional and every v1 reader already keeps it untouched. **Recommended:** no bump; ADR 0009 records the reason, and the rule stays for changes an older reader would get wrong.
-2. **Video settings in the Project tab.** **Recommended:** read-only rows until M3 brings `updateSettings` (changing fps or size has knock-on effects on clips that M3's operations handle).
-3. **Which text is translated.** **Recommended:** everything a person sees in the app window, including messages main sends to the UI (as keys), goes through the strings file. The CLI, Output log lines and copied crash reports stay English: they are console-like, agents parse them, and bug reports stay readable.
+1. **No `schemaVersion` bump for `prefs`.** Older readers keep the optional member untouched. ADR 0009 records the exception and its reason, and CLAUDE.md's "Format change" recipe gets a one-line note pointing at the ADR (Tasks 4 and 9).
+2. **Video rows in the Project tab stay read-only until M3**, which brings `updateSettings` (Task 16).
+3. **Translate only what appears in the app window**, including messages main sends to the UI, which go as keys. The CLI, Output log lines and copied crash reports stay English (Task 20).
 
 ## Appendix: Exemplars (owner kept all 30 as proposed, 2026-12-02)
 
