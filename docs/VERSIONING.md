@@ -32,8 +32,22 @@ The extension API has its own version, `KINETIC_API_VERSION`, separate from the 
 
 - `main` holds releases only. You cannot commit on it (the pre-commit hook refuses). Work on a feature branch.
 - Merge pull requests into `main` with a **merge commit** (not squash and not rebase), so each commit's label survives. Squashing would collapse everything into one label.
-- When a merge reaches `main`, the release workflow computes the version, creates the annotated tag `vX.Y.Z` and a GitHub Release whose notes are that version's changelog. It makes no commits back to `main`.
-- Builds read the version with `git describe --tags --abbrev=0` (fallback `0.0.0-dev`).
+- When a merge reaches `main`, the release workflow computes the version and creates a draft GitHub Release whose notes are that version's changelog. It builds the Windows and Linux packages, attaches them, smoke-tests them, and only then publishes the release; GitHub creates the tag `vX.Y.Z` at that moment. If a step fails, the draft stays unpublished and merging the fix computes the same version. It makes no commits back to `main`. Details: [packaging guide](guide/packaging.md#how-a-release-is-made).
+- The app in development (`npm run desktop:dev`, tests) shows the latest tag (`git describe --tags --abbrev=0`). Packages follow the build-version rule below.
+
+## Build versions
+
+Every package states honestly what it is. Only numbers, never words (no `dev`, `test`, `pre`):
+
+| Build | Version | Example (latest tag v0.5.0, a `feat` since) |
+|---|---|---|
+| Release (only the release workflow's `package` job) | the plain next version, `X.Y.Z` | `0.6.0` |
+| GitHub dry run (`package-dry-run`) | `X.Y.Z-N`, N = the workflow's run number | `0.6.0-42` |
+| Local `npm run package` | `X.Y.Z-0` | `0.6.0-0` |
+
+`X.Y.Z` is always what `npm run version:next` prints, so it is greater than the latest tag; when nothing since the tag is releasable, a build uses the next patch (`0.5.1-N`). In semver a `-N` version comes before `X.Y.Z`, so the release is newer than any build of it.
+
+It is enforced the way commit labels are: `scripts/package/version.mjs` is the one place that chooses the version (unit-tested), `npm run package` refuses a `--version` that doesn't fit, refuses `--release` anywhere but the release workflow's `package` job (a push to `main`; a local build gets `X.Y.Z-0`), and checks the files it made, and `scripts/package/verify.mjs --kind release|build` fails any package or `latest*.yml` whose version doesn't fit. A test of the release workflow checks that only the `package` job builds a release, that the dry run passes its run number, and that the draft and `package` jobs leave the same unpublished tags out of the version (`scripts/package/release-tags.sh`). The `--release` check reads GitHub's own variables, so anyone can fake them; like the commit hooks, it stops accidents, not someone determined.
 
 ## The 1.0 switch
 

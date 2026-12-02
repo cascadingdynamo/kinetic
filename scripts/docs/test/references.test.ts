@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { checkDocMap, checkOrphans, checkReferences } from "../check-references.ts";
-import { DOC_MAP, tempRepo } from "./helpers.ts";
+import { DOC_MAP, tempRepo, writeFiles } from "./helpers.ts";
 
 const base = {
   "package.json": JSON.stringify({ scripts: { build: "x" }, workspaces: ["packages/*"] }),
@@ -88,6 +88,47 @@ describe("checkReferences", () => {
   });
 });
 
+describe("in a git repo, paths exist only if git tracks them", () => {
+  // Local and CI must agree: build output on disk (gitignored) is absent in a clean checkout.
+  function repoWithIgnoredBuild(doc: string) {
+    const root = tempRepo(
+      { ...base, ".gitignore": "apps/desktop/release/\nlocal.md\n", "README.md": "# r\n" },
+      true,
+    );
+    writeFiles(root, {
+      "apps/desktop/release/kinetic.AppImage": "bin",
+      "local.md": "# untracked\n",
+      "notes/scratch.ts": "untracked",
+      "README.md": doc,
+    });
+    return root;
+  }
+
+  it("reports a gitignored folder that exists on disk", () => {
+    const f = checkReferences(repoWithIgnoredBuild("Output: `apps/desktop/release/`.\n"));
+    expect(f).toHaveLength(1);
+    expect(f[0]?.problem).toContain("apps/desktop/release");
+  });
+
+  it("reports ignored or untracked files in code spans and links", () => {
+    const f = checkReferences(
+      repoWithIgnoredBuild(
+        "`apps/desktop/release/kinetic.AppImage`\n`notes/scratch.ts`\n[l](local.md)\n",
+      ),
+    );
+    expect(f.map((x) => x.line)).toEqual([1, 2, 3]);
+  });
+
+  it("accepts tracked files and folders that contain tracked files", () => {
+    const f = checkReferences(
+      repoWithIgnoredBuild(
+        "`packages/engine/src/real.ts` `packages/engine/src/` `packages/engine` [g](docs/guide/real.md#sub-heading) [d](docs/guide/)\n",
+      ),
+    );
+    expect(f).toEqual([]);
+  });
+});
+
 describe("npm flags before the script name", () => {
   it("skips flags like --silent and still checks the script and CLI command", () => {
     const cli = { "docs/generated/cli.md": "# CLI\n\n## validate\n" };
@@ -126,6 +167,24 @@ describe("checkDocMap", () => {
     const f = checkDocMap(root);
     expect(f).toHaveLength(1);
     expect(f[0]?.problem).toContain("nothing/here/**");
+  });
+
+  it("in a git repo, a glob matching only gitignored files matches nothing", () => {
+    const root = tempRepo(
+      {
+        ...base,
+        ".gitignore": "build/\n",
+        "README.md": "x",
+        "docs/doc-map.json": JSON.stringify({
+          areas: [{ name: "a", code: ["build/**", "packages/engine/src/**"], docs: ["README.md"] }],
+        }),
+      },
+      true,
+    );
+    writeFiles(root, { "build/out.js": "x" });
+    expect(checkDocMap(root).map((x) => x.problem)).toEqual([
+      'area "a" code glob "build/**" matches no files',
+    ]);
   });
 
   it("passes when every glob matches", () => {

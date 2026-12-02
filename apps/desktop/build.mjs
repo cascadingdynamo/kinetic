@@ -12,7 +12,10 @@ import { build } from "esbuild";
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
 
+// KINETIC_VERSION wins: `npm run package` sets it to the version it builds, which in the release
+// workflow is not tagged yet (GitHub tags it when the draft is published).
 function appVersion() {
+  if (process.env.KINETIC_VERSION) return process.env.KINETIC_VERSION;
   try {
     const tag = execFileSync("git", ["describe", "--tags", "--abbrev=0"], {
       cwd: root,

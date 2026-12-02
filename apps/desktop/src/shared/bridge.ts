@@ -39,7 +39,12 @@ export interface LastSession {
 }
 
 export interface KineticBridge {
-  app: { version: string; testHooks: boolean };
+  /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
+  app: { version: string; testHooks: boolean; sandboxDisabled: boolean };
+  help: {
+    /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
+    openSandboxGuide(): Promise<void>;
+  };
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
@@ -95,8 +100,6 @@ export interface KineticBridge {
     /** Shows the folder picker; the chosen folder, or null when cancelled. */
     openDialog(): Promise<string | null>;
     open(dir: string): Promise<OpenResult>;
-    /** Opens the example project that ships with Kinetic. */
-    openExample(): Promise<OpenResult>;
     /** Closes the open project (the next launch starts at the start screen). */
     close(): Promise<void>;
     /** Calls `cb` for each project payload; returns the unsubscribe function. */

@@ -160,6 +160,14 @@ describe("kit snapshots", () => {
     await shot("kit-rest", ctx);
   });
 
+  it("the status bar shows the pinned test version, not the built one", async () => {
+    // launchApp pins KINETIC_TEST_APP_VERSION, so a release (a new git tag) cannot move the shots;
+    // a stray value in the caller's environment must not win over the helper's pin
+    expect(await app.ui("document.querySelector('.k-statusbar')?.textContent")).toContain(
+      "Kinetic 0.0.0-test",
+    );
+  });
+
   it("two captures in a row are identical", async () => {
     await settle();
     const first = await app.capture();

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as wrapper from "../test-integration.mjs";
 
 const {
+  XVFB_SERVER_ARGS,
   chooseDisplay,
   exitCodeFor,
   findOnPath,
@@ -26,11 +27,22 @@ describe("chooseDisplay", () => {
   it("uses a private kwin on linux when available", () => {
     expect(chooseDisplay(base).mode).toBe("kwin");
   });
-  it("leaves CI (own xvfb) and opt-out alone", () => {
+  it("runs CI and the opt-out directly unless xvfb is asked for", () => {
     expect(chooseDisplay({ ...base, env: { ...base.env, CI: "true" } }).mode).toBe("direct");
     expect(chooseDisplay({ ...base, env: { ...base.env, KINETIC_VDISPLAY: "0" } }).mode).toBe(
       "direct",
     );
+  });
+  it("uses xvfb when KINETIC_VDISPLAY=xvfb, even in CI (CI runs through this script)", () => {
+    const x = { kwin: "/usr/bin/kwin_wayland", xvfb: "/usr/bin/xvfb-run" };
+    const env = { ...base.env, CI: "true", KINETIC_VDISPLAY: "xvfb" };
+    expect(chooseDisplay({ ...base, env, tools: x })).toEqual({ mode: "xvfb" });
+  });
+  it("fails loudly when KINETIC_VDISPLAY=xvfb and xvfb-run is missing", () => {
+    const env = { ...base.env, CI: "true", KINETIC_VDISPLAY: "xvfb" };
+    const r = chooseDisplay({ ...base, env, tools });
+    expect(r.mode).toBe("fail");
+    expect(r.notice).toMatch(/xvfb-run/);
   });
   it("does not nest", () => {
     const env = { ...base.env, KINETIC_VDISPLAY_ACTIVE: "1" };
@@ -55,6 +67,20 @@ describe("chooseDisplay", () => {
     expect(shared.notice).toMatch(/runtime folder/);
     const x = { kwin: "/usr/bin/kwin_wayland", xvfb: "/usr/bin/xvfb-run" };
     expect(chooseDisplay({ ...base, tools: x, runtimePrivate: false }).mode).toBe("xvfb");
+  });
+});
+
+describe("XVFB_SERVER_ARGS", () => {
+  it("keeps the X server from resetting when its last client leaves", () => {
+    // Without -noreset a reset drops a client that is mid-connect: Electron then exits with
+    // "The platform failed to initialize" (docs/guide/rendering.md, Tests).
+    expect(XVFB_SERVER_ARGS.split(" ")).toContain("-noreset");
+  });
+  it("makes a screen larger than the biggest test window (2259x1271, 1280x1600)", () => {
+    const m = /-screen 0 (\d+)x(\d+)x24/.exec(XVFB_SERVER_ARGS);
+    expect(m).not.toBeNull();
+    expect(Number(m?.[1])).toBeGreaterThan(2259);
+    expect(Number(m?.[2])).toBeGreaterThan(1600);
   });
 });
 

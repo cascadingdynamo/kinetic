@@ -12,6 +12,17 @@ function isDir(p: string): boolean {
 }
 
 /**
+ * The user's arguments without the Chromium switches a launcher puts in front of them: the
+ * AppImage's AppRun runs `kinetic --no-sandbox "$@"` when the sandbox is blocked (Ubuntu 24.04),
+ * and Electron keeps the switch in process.argv. Electron has already applied it.
+ */
+export function userArgs(args: string[]): string[] {
+  let i = 0;
+  while (args[i] === "--no-sandbox") i++;
+  return args.slice(i);
+}
+
+/**
  * What the arguments (after the executable/script) ask for: the window app, with an optional
  * project folder, or a CLI command. A first argument that is an existing directory and not a
  * command name is a folder to open; no arguments at all is the window app.
@@ -34,4 +45,19 @@ export function parseLaunch(
  */
 export function testHooksEnabled(env: NodeJS.ProcessEnv, isPackaged: boolean): boolean {
   return !isPackaged && env.KINETIC_TEST_HOOKS === "1";
+}
+
+/**
+ * The version the UI reports. KINETIC_TEST_APP_VERSION replaces the built one so golden
+ * screenshots do not move with the latest git tag; it needs the test hooks (the same gate as
+ * testHooksEnabled) and never applies in a packaged build.
+ */
+export function reportedAppVersion(
+  built: string,
+  env: NodeJS.ProcessEnv,
+  testHooks: boolean,
+  isPackaged: boolean,
+): string {
+  const pinned = env.KINETIC_TEST_APP_VERSION;
+  return testHooks && !isPackaged && pinned ? pinned : built;
 }

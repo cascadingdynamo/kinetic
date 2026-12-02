@@ -40,3 +40,6 @@ A crash in the CLI exits with code 70 after the report is written. Expected fail
 
 ## Where the code lives
 All of it is in `apps/desktop/src/diagnostics/`. Read reports from the command line with `npm run cli -- diagnostics list`, `show <id>` or `path` ([CLI reference](../generated/cli.md#diagnostics)).
+
+## Release smoke hook
+Set `KINETIC_SMOKE=1` when starting the window app (an installed package, an AppImage or `npm run desktop:dev`) and it checks itself: once the UI has started (the shell has rendered and finished its start-up setup, connecting to main last, not just the page loaded) it prints one JSON line to stdout and exits 0, for example `{"smoke":"ok","userData":"/home/you/.config/Kinetic","sandbox":true}`. `sandbox` is false when Chromium runs with `--no-sandbox`. If the UI has not started within 60 seconds it prints `{"smoke":"fail","reason":"..."}` and exits 1. Without the variable nothing changes. The release workflow runs every package this way before publishing.

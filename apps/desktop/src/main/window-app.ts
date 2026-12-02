@@ -2,9 +2,7 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { app, type BrowserWindow, Menu, screen } from "electron";
+import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import {
@@ -16,7 +14,9 @@ import {
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsStore } from "./settings.js";
+import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -41,16 +41,6 @@ export interface WindowApp {
 }
 
 let currentWindow: BrowserWindow | undefined;
-
-/** In a source checkout the bundles sit in apps/desktop/dist, three levels below the repo root. */
-const EXAMPLE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "examples",
-  "hello-short",
-);
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
@@ -113,7 +103,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     lastSession: prior,
     settingsNotice: notice,
     getWindow: () => currentWindow,
-    exampleDir: EXAMPLE_DIR,
     onCrashSeen: () => clearFatalCrash(userData),
   });
   const bridge = handlers;
@@ -139,6 +128,21 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();
+  const smoke = installSmokeHook({
+    env: process.env,
+    userData,
+    sandbox: !sandboxDisabled(),
+    print: (line) => process.stdout.write(`${line}\n`),
+    exit: (code) =>
+      smokeExit(code, {
+        flush: () => diagnostics.flush(),
+        markCleanExit: () => markCleanExit(userData),
+        drain: () => new Promise<void>((resolve) => process.stdout.write("", () => resolve())),
+        exit: (c) => app.exit(c),
+      }),
+  });
+  // Not did-finish-load: a page can load and still fail to start the UI.
+  readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;

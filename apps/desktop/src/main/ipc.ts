@@ -2,7 +2,6 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   BrowserWindow,
@@ -26,6 +25,7 @@ import {
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
+import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -40,8 +40,6 @@ export interface BridgeServices {
   settingsNotice?: string | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
-  /** The example project's folder (it ships with the repo, not with every build). */
-  exampleDir?: string | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
   /** Where Output entries from the page are saved (this run's file). */
@@ -77,7 +75,6 @@ const CHANNELS = [
   "clipboard:writeText",
   "project:openDialog",
   "project:open",
-  "project:openExample",
   "project:close",
   "project:revealFolder",
   "project:openInEditor",
@@ -89,6 +86,7 @@ const CHANNELS = [
   "diagnostics:copyReport",
   "diagnostics:openFolder",
   "output:append",
+  "help:openSandboxGuide",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -221,6 +219,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (failure) throw new Error("Couldn't open the diagnostics folder");
   });
 
+  // ---- help ----
+  // A fixed URL only: the page never chooses what the browser opens.
+  ipcMain.handle("help:openSandboxGuide", async (e) => {
+    requireUi(e, "help:openSandboxGuide");
+    await shell.openExternal(SANDBOX_GUIDE_URL);
+  });
+
   // ---- project ----
   let session: ProjectSession | undefined;
   let lastPayload: ProjectPayload | undefined;
@@ -337,19 +342,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("project:open", (e, dir: unknown) => {
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    return openProject(dir, e.sender);
-  });
-  ipcMain.handle("project:openExample", async (e): Promise<OpenResult> => {
-    const dir = services.exampleDir;
-    const there = dir
-      ? await stat(dir).then(
-          (s) => s.isDirectory(),
-          () => false,
-        )
-      : false;
-    if (!dir || !there) {
-      return { ok: false, message: "The example project isn't included in this build" };
-    }
     return openProject(dir, e.sender);
   });
   ipcMain.handle("project:close", async () => {

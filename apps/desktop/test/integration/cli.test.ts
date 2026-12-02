@@ -492,3 +492,22 @@ describe("usage and diagnostics", () => {
     expect(missing.stderr).toContain("Crash report not found: nope");
   });
 });
+
+describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
+  it("reports ok once the UI has started, then exits 0", async () => {
+    const userData = join(tmpRoot, "smoke-profile");
+    const r = await cliWith({
+      KINETIC_SMOKE: "1",
+      KINETIC_USER_DATA: userData,
+      KINETIC_DIAGNOSTICS_DIR: diagDir,
+      KINETIC_TEST_HOOKS: "0",
+    });
+    const lines = r.stdout
+      .split("\n")
+      .filter((l) => l.startsWith("{"))
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => "smoke" in l);
+    expect(lines, r.stderr).toEqual([{ smoke: "ok", userData, sandbox: expect.any(Boolean) }]);
+    expect(r.code).toBe(0);
+  }, 90_000);
+});

@@ -1,6 +1,6 @@
 /**
- * Opening a project in the real window: start screen, the example, recent and relaunch, dropping a
- * folder, and a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
+ * Opening a project in the real window: start screen, recent and relaunch, dropping a folder, and
+ * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -43,10 +43,15 @@ const buttons =
   "[...document.querySelectorAll('[data-start-screen] button')].map(b => b.textContent)";
 
 describe("opening a project", () => {
-  it("no last project → start screen with Open, Recent, Open example", async () => {
+  it("no last project → start screen with Open and Recent, and no example button", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
-    expect(await app.ui(buttons)).toEqual(["Open project…", "Open example"]);
+    expect(await app.ui(buttons)).toEqual(["Open project…"]);
+    expect(
+      await app.ui(
+        "[...document.querySelectorAll('[data-start-screen] button, [data-start-screen] a')].filter(b => /example/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '') + ' ' + (b.title ?? ''))).length",
+      ),
+    ).toBe(0);
     expect(await app.ui("document.querySelector('.k-start-recent-title')?.textContent")).toBe(
       "Recent",
     );
@@ -54,13 +59,11 @@ describe("opening a project", () => {
     await shot(app, "task-9-start-screen.png");
   });
 
-  it("Open example → title 'hello-short · Kinetic', recent has it, relaunch reopens it", async () => {
+  it("opening hello-short → title 'hello-short · Kinetic', recent has it, relaunch reopens it", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
-    await app.ui(
-      "[...document.querySelectorAll('[data-start-screen] button')].find(b => b.textContent === 'Open example').click()",
-    );
+    await app.ui(`window.kinetic.project.open(${JSON.stringify(example)}).then(() => 0)`);
     await until(app, `!${START}`);
     await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
     const settings = (await app.ui("window.kinetic.settings.get()")) as {
