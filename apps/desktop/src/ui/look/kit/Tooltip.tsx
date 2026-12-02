@@ -2,13 +2,16 @@
  * Tooltip: a short label for a control, shown on hover (after a short delay) and at once on
  * keyboard focus. With a shortcut it reads "Title (Shortcut)", e.g. "Play (Space)". Escape hides
  * it. Placed below the control, or above when there is no room, and kept inside the window.
- * `showOnClick` shows it at once on a click instead of hiding it (a control whose single click
+ * The control inside is described by the same words (`aria-describedby` on the control, to a
+ * hidden copy that is always there). `showOnClick` shows it at once on a click instead of hiding it (a control whose single click
  * does nothing else, such as InlineNumber's readout); `disabled` hides it and keeps it shut.
  */
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 const HOVER_DELAY_MS = 450;
 const GAP = 6;
+/** What in the wrapped content gets the description: the control, not a decoration around it. */
+const FOCUSABLE = "button, [href], input, select, textarea, [tabindex]";
 
 /** The tooltip's text: "Title (Shortcut)", or just the title. */
 export function tooltipText(title: string, shortcut?: string): string {
@@ -65,6 +68,17 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
   }, [disabled]);
   useEffect(() => () => clearTimeout(timer.current), []);
 
+  // The control itself is described by the tip's words, always (not only while the tip shows,
+  // and not its wrapper), so a screen reader reads them when the control gets focus.
+  const descId = `${id}-desc`;
+  useLayoutEffect(() => {
+    const el = anchor.current?.querySelector(FOCUSABLE) ?? anchor.current?.firstElementChild;
+    if (!el) return;
+    const now = el.getAttribute("aria-describedby") ?? "";
+    if (!now.split(/\s+/).includes(descId))
+      el.setAttribute("aria-describedby", `${now} ${descId}`.trim());
+  });
+
   useLayoutEffect(() => {
     if (!open || !anchor.current || !tip.current) return;
     setPos(placeTip(anchor.current.getBoundingClientRect(), tip.current.getBoundingClientRect()));
@@ -75,7 +89,6 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
     <span
       ref={anchor}
       className="k-tip-anchor"
-      aria-describedby={open ? id : undefined}
       onPointerEnter={() => show(HOVER_DELAY_MS)}
       onPointerLeave={hide}
       onPointerDown={showOnClick ? undefined : hide}
@@ -89,11 +102,15 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
       }}
     >
       {children}
+      <span id={descId} className="k-visually-hidden">
+        {tooltipText(title, shortcut)}
+      </span>
       {open && (
         <div
           ref={tip}
           id={id}
           role="tooltip"
+          aria-hidden="true"
           className="k-tip"
           style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
         >

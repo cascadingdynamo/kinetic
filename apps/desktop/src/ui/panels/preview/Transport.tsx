@@ -147,6 +147,12 @@ function FrameReadout({
 }) {
   const editor = useRef<InlineNumberHandle>(null);
   useEffect(() => onFrameEditRequest(() => editor.current?.edit()), []);
+  // The accessible name holds still while playing (a name that changes 30 times a second gets
+  // read out on the focused button); it catches up on pause or a seek.
+  const playing = useStore((s) => s.playback.playing);
+  // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
+  const named = useRef(frame);
+  if (!playing) named.current = frame;
   const goTo = getCommands().find((c) => c.id === "playback.goTo");
   return (
     <InlineNumber
@@ -162,13 +168,14 @@ function FrameReadout({
         if (on && s.playback.playing) s.pause();
         onEditingChange(on);
       }}
-      valueLabel={t("preview.frame.value", { frame })}
+      valueLabel={t("preview.frame.value", { frame: String(named.current) })}
       label={t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
       shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
+      keyShortcuts={goTo?.shortcut}
       error={{
         what: t("preview.frame.invalid.what"),
-        fix: t("preview.frame.invalid.fix", { first: 0, last }),
+        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
       }}
     />
   );

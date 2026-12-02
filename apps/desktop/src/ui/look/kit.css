@@ -248,7 +248,9 @@ textarea {
   color: var(--k-text);
   font-size: var(--k-text-sm);
   line-height: var(--k-leading-tight);
-  white-space: nowrap;
+  /* short tips stay on one line; a long one wraps inside the max width, never past it */
+  white-space: normal;
+  overflow-wrap: break-word;
   pointer-events: none;
   animation: k-fade var(--k-dur-fast) var(--k-ease);
 }
@@ -630,12 +632,18 @@ textarea {
 .k-inline-num-input[aria-invalid="true"] {
   outline-color: var(--k-bad);
 }
+/* The error tip: the icon beside two lines, what is wrong and what to type. */
 .k-inline-num-error {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: var(--k-space-1);
   font-family: var(--k-font);
   text-align: left;
+}
+.k-inline-num-error-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 .k-inline-num-error-icon {
   display: inline-flex;

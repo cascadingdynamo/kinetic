@@ -55,6 +55,9 @@ function click(a: AppHarness, [x, y]: [number, number], count = 1) {
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 const editing = (a: AppHarness) =>
   a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)})`);
+/** The text of everything the focused element's own aria-describedby names. */
+const DESCRIPTION = `(document.activeElement.getAttribute('aria-describedby') ?? '').split(/\\s+/)
+  .filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')`;
 const tipText = (a: AppHarness) =>
   a.ui("document.querySelector('[role=tooltip]')?.textContent ?? null");
 
@@ -98,10 +101,9 @@ describe("go to frame: the readout", () => {
     expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 42");
     // Keyboard focus shows the tip at once, and the readout is described by it.
     await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"));
-    expect(
-      await a.ui(`(() => { const id = document.activeElement.closest('[aria-describedby]')?.getAttribute('aria-describedby');
-        return id ? document.getElementById(id)?.textContent : null; })()`),
-    ).toBe("Double-click to edit (G)");
+    // The focused button itself is described by the hint, and names its shortcut.
+    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit (G)");
+    expect(await a.ui("document.activeElement.getAttribute('aria-keyshortcuts')")).toBe("G");
 
     press(a, "Enter");
     await vi.waitFor(async () => expect(await editing(a)).toBe(true));
@@ -296,6 +298,102 @@ describe("go to frame: the editor", () => {
       ),
     ).toBe(true);
     press(a, "Escape");
+  });
+});
+
+describe("go to frame: review fixes", () => {
+  /** The error tip shows what and fix on two lines, inside its bubble. */
+  async function errorFits(a: AppHarness) {
+    return (await a.ui(`(() => {
+      const b = document.querySelector('.k-inline-num-error');
+      const r = b.getBoundingClientRect();
+      const lines = [...b.querySelectorAll('.k-inline-num-error-text > span')].map((x) => x.getBoundingClientRect());
+      return {
+        scroll: b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight,
+        inside: lines.every((l) => l.left >= r.left - 0.5 && l.right <= r.right + 0.5 && l.bottom <= r.bottom + 0.5),
+        twoLines: lines.length === 2 && lines[1].top >= lines[0].bottom - 0.5,
+      };
+    })()`)) as { scroll: boolean; inside: boolean; twoLines: boolean };
+  }
+
+  it("the error tip holds its text on two lines (last frame 449 and 99999)", async () => {
+    const a = await open();
+    const fits = { scroll: true, inside: true, twoLines: true };
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "x");
+    press(a, "Enter");
+    await a.waitFor("!!document.querySelector('[role=alert]')", { label: "the error shows" });
+    await a.settle();
+    expect(await a.ui("document.querySelector('[role=alert]').textContent")).toContain("0–449");
+    expect(await errorFits(a)).toEqual(fits);
+    press(a, "Escape");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+
+    await a.ui(
+      `window.__kineticPreview.store.setState((s) => ({ project: { ...s.project, durationFrames: 100000 } }))`,
+    );
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "x");
+    press(a, "Enter");
+    await a.waitFor("document.querySelector('[role=alert]')?.textContent.includes('0–99999')", {
+      label: "the error names the longer range",
+    });
+    await a.settle();
+    expect(await errorFits(a)).toEqual(fits);
+  });
+
+  it("a fractional frame or a comma shows the invalid state instead of rounding", async () => {
+    const a = await open();
+    await setFrame(a, 7);
+    for (const text of ["12.5", "1,000"]) {
+      press(a, "G");
+      await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+      type(a, text);
+      press(a, "Enter");
+      await vi.waitFor(async () =>
+        expect(await a.ui("document.activeElement.getAttribute('aria-invalid')")).toBe("true"),
+      );
+      expect(await frame(a)).toBe(7);
+      press(a, "Escape");
+      await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+    }
+  });
+
+  it("holding Enter on the readout opens the editor and leaves it open", async () => {
+    const a = await open();
+    await setFrame(a, 21);
+    await tabInto(a, "[data-frame-readout]");
+    a.input({ type: "keyDown", keyCode: "Enter" });
+    for (let i = 0; i < 3; i++)
+      a.input({ type: "keyDown", keyCode: "Enter", modifiers: ["isautorepeat"] });
+    a.input({ type: "keyUp", keyCode: "Enter" });
+    await a.settle();
+    expect(await editing(a)).toBe(true);
+    expect(await a.ui("document.activeElement.value")).toBe("21");
+    expect(await frame(a)).toBe(21);
+    press(a, "Escape");
+  });
+
+  it("the focused readout's name holds still while playing and catches up on pause", async () => {
+    const a = await open();
+    await tabInto(a, "[data-frame-readout]");
+    await a.ui(`window.__labels = 0; new MutationObserver((m) => { window.__labels += m.length; })
+      .observe(document.activeElement, { attributes: true, attributeFilter: ['aria-label'] }); true`);
+    await a.ui(`${STORE}.play()`);
+    await a.waitFor(`${STORE}.playback.frame > 20`, { label: "played on past frame 20" });
+    expect(await a.ui("window.__labels")).toBe(0);
+    await a.ui(`${STORE}.pause()`);
+    const f = await frame(a);
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe(`Frame ${f}`),
+    );
+    // A seek while paused updates it too.
+    await a.ui(`${STORE}.setFrame(3)`);
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 3"),
+    );
   });
 });
 

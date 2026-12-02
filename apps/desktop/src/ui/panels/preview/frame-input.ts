@@ -1,14 +1,16 @@
 /**
  * What the Preview's frame editor accepts (#29): a frame number ("120"), the readout's own
  * timecode ("1:23.10", m:ss.ff, ff = frames into the second) or seconds ("2s", "2.5s"). The result
- * is a whole frame, clamped to 0..last (hard rule 1: time is integer frames). Built on
- * NumberField's parsing and clamping; timecode counts whole frames per second, as `formatTime`.
+ * is a whole frame, clamped to 0..last (hard rule 1: time is integer frames): a fractional frame
+ * number ("12.5") and a comma ("1,000", which could mean a thousand or one) are refused, never
+ * rounded. Built on NumberField's parsing and clamping; timecode counts whole frames per second,
+ * as `formatTime`.
  */
 import { clampNumber, parseNumber } from "../../look/kit/NumberField.js";
 
-const FRAMES = /^[+-]?\d+(?:[.,]\d+)?$/;
-const TIMECODE = /^(\d+):(\d{1,2})(?:[.,](\d{1,2}))?$/;
-const SECONDS = /^(\d+(?:[.,]\d+)?)\s*s$/i;
+const FRAMES = /^[+-]?\d+$/;
+const TIMECODE = /^(\d+):(\d{1,2})(?:\.(\d{1,2}))?$/;
+const SECONDS = /^(\d+(?:\.\d+)?)\s*s$/i;
 
 /** The frame `text` names, clamped to 0..last; undefined when it is not a frame or a time. */
 export function parseFrameInput(
@@ -19,8 +21,7 @@ export function parseFrameInput(
   const perSecond = Math.max(1, Math.round(fps));
   const max = Math.max(0, last);
   if (FRAMES.test(t)) {
-    const n = parseNumber(t, 0, max);
-    return n === undefined ? undefined : Math.round(n);
+    return parseNumber(t, 0, max);
   }
   const tc = TIMECODE.exec(t);
   if (tc) {

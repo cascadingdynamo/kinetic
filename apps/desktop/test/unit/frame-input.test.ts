@@ -13,10 +13,14 @@ describe("parseFrameInput", () => {
     expect(at30("0")).toBe(0);
   });
 
-  it("rounds a fractional frame to a whole frame (time is integer frames)", () => {
-    expect(at30("12.4")).toBe(12);
-    expect(at30("12.6")).toBe(13);
-    expect(at30("12,6")).toBe(13);
+  it("refuses a fractional frame number instead of rounding it (time is whole frames)", () => {
+    expect(at30("12.4")).toBeUndefined();
+    expect(at30("12.6")).toBeUndefined();
+    expect(at30("12.0")).toBeUndefined();
+  });
+
+  it("refuses a comma, so 1,000 never means frame 1", () => {
+    for (const bad of ["12,6", "1,000", "2,5s", "0:02,10"]) expect(at30(bad), bad).toBeUndefined();
   });
 
   it("clamps to the project's frames", () => {

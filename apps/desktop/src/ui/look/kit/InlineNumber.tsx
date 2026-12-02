@@ -26,7 +26,7 @@ import {
   useState,
 } from "react";
 import { ErrorIcon } from "../icons.js";
-import { parseNumber } from "./NumberField.js";
+import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip } from "./Tooltip.js";
 
 export interface InlineNumberHandle {
@@ -38,7 +38,7 @@ export interface InlineNumberProps {
   value: number;
   min?: number;
   max?: number;
-  /** Reads typed text; undefined means "not a value". Default: a number, clamped to min..max. */
+  /** Reads typed text; undefined means "not a value". Default: a number. Clamped to min..max after. */
   parse?: (text: string) => number | undefined;
   /** A new value was entered (only called when it differs). */
   onCommit: (value: number) => void;
@@ -50,8 +50,10 @@ export interface InlineNumberProps {
   label: string;
   /** The tooltip: how to edit ("Double-click to edit"). */
   hint: string;
-  /** The shortcut that opens the editor, shown in the tooltip. */
+  /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G"). */
   shortcut?: string | undefined;
+  /** The same shortcut for assistive tech, in aria-keyshortcuts form ("G", "Control+G"). */
+  keyShortcuts?: string | undefined;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
   error: { what: string; fix: string };
   /** Figures to hold room for; default: the widest of min and max. */
@@ -79,6 +81,7 @@ export function InlineNumber({
   label,
   hint,
   shortcut,
+  keyShortcuts,
   error,
   digits,
   className,
@@ -126,8 +129,9 @@ export function InlineNumber({
   };
   const commit = () => {
     if (text.trim() === "") return end(true);
-    const n = parse ? parse(text) : parseNumber(text, min, max);
-    if (n === undefined) return setInvalid(true);
+    const read = parse ? parse(text) : parseNumber(text);
+    if (read === undefined) return setInvalid(true);
+    const n = clampNumber(read, min, max);
     if (n !== value) onCommit(n);
     end(true);
   };
@@ -187,11 +191,13 @@ export function InlineNumber({
             if (e.detail === 0) begin();
           }}
           onDoubleClick={begin}
+          aria-keyshortcuts={keyShortcuts}
           onKeyDown={(e) => {
-            // Enter opens it on the press itself, as Enter in the editor commits on the press.
+            // Enter opens it on the press itself, as Enter in the editor commits on the press. A
+            // held key's repeats do nothing, so holding Enter never opens and then commits.
             if (e.key === "Enter" && !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey)) {
               e.preventDefault();
-              begin();
+              if (!e.repeat) begin();
             }
           }}
         >
@@ -218,7 +224,7 @@ export function InlineNumber({
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              commit();
+              if (!e.repeat) commit();
             } else if (e.key === "Escape") {
               e.preventDefault();
               end(true);
@@ -238,8 +244,10 @@ export function InlineNumber({
           <span className="k-inline-num-error-icon">
             <ErrorIcon size="sm" />
           </span>
-          <span>{error.what}</span>
-          <span>{error.fix}</span>
+          <span className="k-inline-num-error-text">
+            <span>{error.what}</span>
+            <span>{error.fix}</span>
+          </span>
         </span>
       )}
     </span>
