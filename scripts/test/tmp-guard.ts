@@ -9,7 +9,7 @@
  * At the end the folder is always removed; what a test left in it is reported as an error.
  * Folders of runs that were killed (no teardown) are removed by a later run once proven stale.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain .mjs script
@@ -94,37 +94,71 @@ export function byPrefix(names: string[]): string {
 
 const ENV_KEYS = ["TMPDIR", "TEMP", "TMP"] as const;
 
-export default function setup(): (() => void) | undefined {
-  // one folder per run, even with several projects (each runs this setup) or a nested vitest
-  if (process.env.KINETIC_TEST_RUN_DIR) return undefined;
-  const parent = join(tmpdir(), RUNS_DIR_NAME);
+type Env = Record<string, string | undefined>;
+
+/**
+ * Starts a guarded run in `env` (process.env for real): makes the run's folder under
+ * `<base>/kinetic-test-runs` and points TMPDIR, TEMP and TMP at it. Returns the teardown, or
+ * undefined when this run already has its folder (several projects, a nested vitest). The
+ * parent must be our own real folder: on a shared /tmp another user could make it first.
+ */
+export function startRun(
+  env: Env,
+  base: string,
+  o: { remove?: (p: string) => void; uid?: number } = {},
+): (() => void) | undefined {
+  if (env.KINETIC_TEST_RUN_DIR) return undefined;
+  const remove = o.remove ?? ((p: string) => rmSync(p, { recursive: true, force: true }));
+  const uid = "uid" in o ? o.uid : process.getuid?.();
+  const parent = join(base, RUNS_DIR_NAME);
   mkdirSync(parent, { recursive: true, mode: 0o700 });
+  const st = lstatSync(parent);
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new Error(`refusing ${parent} as the test runs' temp folder: it is a symlink`);
+  if (uid !== undefined && st.uid !== uid)
+    throw new Error(`refusing ${parent} as the test runs' temp folder: it belongs to another user`);
   try {
     reapRuns(parent);
   } catch {}
   const start = procStart(process.pid) ?? "0";
   const dir = mkdtempSync(join(parent, `run-${process.pid}-${start}-`));
-  const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
-  for (const k of ENV_KEYS) process.env[k] = dir;
-  process.env.KINETIC_TEST_RUN_DIR = dir;
+  const saved = Object.fromEntries(ENV_KEYS.map((k) => [k, env[k]]));
+  for (const k of ENV_KEYS) env[k] = dir;
+  env.KINETIC_TEST_RUN_DIR = dir;
   return () => {
     for (const k of ENV_KEYS) {
-      if (saved[k] === undefined) delete process.env[k];
-      else process.env[k] = saved[k];
+      if (saved[k] === undefined) delete env[k];
+      else env[k] = saved[k];
     }
-    delete process.env.KINETIC_TEST_RUN_DIR;
-    let left: string[] = [];
+    delete env.KINETIC_TEST_RUN_DIR;
+    const problems: string[] = [];
     try {
-      const names = readdirSync(dir);
-      left = strays(names, (n) => readdirSync(join(dir, n)).length === 0);
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
+      const left = strays(readdirSync(dir), (n) => {
+        try {
+          return readdirSync(join(dir, n)).length === 0;
+        } catch {
+          return false;
+        }
+      });
+      if (left.length)
+        problems.push(
+          `tests left ${left.length} temp folder(s) or file(s) behind; remove them in the test ` +
+            `(try/finally, afterEach or afterAll): ${byPrefix(left)}`,
+        );
+    } catch (e) {
+      problems.push(`could not list the run's temp folder ${dir}: ${(e as Error).message}`);
     }
-    if (left.length) {
-      throw new Error(
-        `tests left ${left.length} temp folder(s) or file(s) behind; remove them in the test ` +
-          `(try/finally, afterEach or afterAll): ${byPrefix(left)}`,
-      );
+    // a failed removal (EBUSY on Windows while Electron holds a file) is reported after the
+    // leak report, never instead of it
+    try {
+      remove(dir);
+    } catch (e) {
+      problems.push(`could not remove the run's temp folder ${dir}: ${(e as Error).message}`);
     }
+    if (problems.length) throw new Error(problems.join("\n"));
   };
+}
+
+export default function setup(): (() => void) | undefined {
+  return startRun(process.env, tmpdir());
 }

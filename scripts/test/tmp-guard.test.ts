@@ -1,7 +1,16 @@
-import { readFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { byPrefix, reapRuns, strays } from "./tmp-guard.ts";
+import { afterAll, describe, expect, it } from "vitest";
+import { byPrefix, reapRuns, startRun, strays } from "./tmp-guard.ts";
 
 describe("strays (what a test run left in its temp folder)", () => {
   it("lists every folder or file a test made and did not remove", () => {
@@ -80,5 +89,67 @@ describe("vitest config", () => {
     const projects = config.split("name:").length - 1;
     expect(projects).toBe(3);
     expect(config.split("scripts/test/tmp-guard.ts").length - 1).toBe(projects);
+  });
+});
+
+describe("startRun (the setup and teardown themselves)", () => {
+  const base = mkdtempSync(join(tmpdir(), "kinetic-guard-test-"));
+  afterAll(() => rmSync(base, { recursive: true, force: true }));
+  let n = 0;
+  const fresh = () => {
+    const b = join(base, String(n++));
+    mkdirSync(b);
+    return b;
+  };
+
+  it("gives the run its own folder as TMPDIR, TEMP and TMP, and restores them after", () => {
+    const env: Record<string, string | undefined> = { TMPDIR: "/old", TEMP: undefined };
+    const end = startRun(env, fresh());
+    const dir = env.KINETIC_TEST_RUN_DIR as string;
+    expect(dir).toMatch(/kinetic-test-runs\/run-\d+-\d+-\w+$/);
+    expect(existsSync(dir)).toBe(true);
+    for (const k of ["TMPDIR", "TEMP", "TMP"]) expect(env[k]).toBe(dir);
+    end?.();
+    expect(env.TMPDIR).toBe("/old");
+    expect("TEMP" in env && env.TEMP !== undefined).toBe(false);
+    expect(env.KINETIC_TEST_RUN_DIR).toBeUndefined();
+    expect(existsSync(dir)).toBe(false);
+  });
+  it("a second setup in the same run (another project) does nothing", () => {
+    const env: Record<string, string | undefined> = {};
+    const b = fresh();
+    const end = startRun(env, b);
+    expect(startRun(env, b)).toBeUndefined();
+    end?.();
+  });
+  it("fails the run on a leftover, naming it, and still removes the folder", () => {
+    const env: Record<string, string | undefined> = {};
+    const end = startRun(env, fresh());
+    const dir = env.KINETIC_TEST_RUN_DIR as string;
+    mkdirSync(join(dir, "docs-test-abc123"));
+    expect(() => end?.()).toThrow(/left 1 temp folder.*docs-test-\*/);
+    expect(existsSync(dir)).toBe(false);
+  });
+  it("a cleanup error does not hide the leak report", () => {
+    const env: Record<string, string | undefined> = {};
+    const end = startRun(env, fresh(), {
+      remove: () => {
+        throw new Error("EBUSY: resource busy");
+      },
+    });
+    const dir = env.KINETIC_TEST_RUN_DIR as string;
+    writeFileSync(join(dir, "kinetic-diag-q1w2e3"), "");
+    expect(() => end?.()).toThrow(/left 1 temp folder.*kinetic-diag-\*[\s\S]*EBUSY/);
+    rmSync(dir, { recursive: true, force: true });
+  });
+  it("refuses a parent folder that is a symlink", () => {
+    const b = fresh();
+    const target = join(b, "elsewhere");
+    mkdirSync(target);
+    symlinkSync(target, join(b, "kinetic-test-runs"));
+    expect(() => startRun({}, b)).toThrow(/symlink/);
+  });
+  it("refuses a parent folder that belongs to another user", () => {
+    expect(() => startRun({}, fresh(), { uid: 12345 })).toThrow(/another user/);
   });
 });
