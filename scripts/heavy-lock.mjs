@@ -263,6 +263,13 @@ export async function acquireHeavyLock({
   holder.stdin.unref?.();
   holder.stdout.destroy();
   let guarded = false;
+  // the record goes with the lock, also when this process exits without releasing
+  const dropRecord = () => {
+    try {
+      if (JSON.parse(readFileSync(holderPath, "utf8")).pid === process.pid) unlinkSync(holderPath);
+    } catch {}
+  };
+  process.on("exit", dropRecord);
   return {
     mode: "flock",
     guard: (pgid) => {
@@ -271,10 +278,8 @@ export async function acquireHeavyLock({
     },
     /** Lets the lock go; resolves once the holder has been told (before a process.exit). */
     release: () => {
-      try {
-        if (JSON.parse(readFileSync(holderPath, "utf8")).pid === process.pid)
-          unlinkSync(holderPath);
-      } catch {}
+      dropRecord();
+      process.off("exit", dropRecord);
       delete env[HELD_VAR];
       return new Promise((r) => holder.stdin.end(guarded ? "done\n" : "\n\n", r));
     },

@@ -338,6 +338,25 @@ describe("heavy-lock CLI (flock)", () => {
   );
 
   it.skipIf(process.platform === "win32")(
+    "removes its holder record when a process that took the lock exits without releasing",
+    async () => {
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const lock = join(dir, "exit.lock");
+      const script = `import(${JSON.stringify(HELPER)}).then(async (h) => { await h.acquireHeavyLock(); process.exit(0); });`;
+      const child = spawn(process.execPath, ["-e", script], {
+        env: { ...base, KINETIC_HEAVY_LOCK_FILE: lock },
+        stdio: "ignore",
+      });
+      expect(await new Promise((r) => child.on("exit", r))).toBe(0);
+      expect(existsSync(lock)).toBe(true);
+      expect(existsSync(`${lock}.holder.json`)).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
     "when the lock owner is SIGKILLed, its command dies too and the lock is free",
     async () => {
       const a = contender("kill-a");
