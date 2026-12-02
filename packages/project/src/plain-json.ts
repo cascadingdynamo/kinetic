@@ -8,25 +8,37 @@
  * and the minimal JSON edit use it too. It lives here so the app and the project share one rule.
  */
 export function isPlainJson(v: unknown): boolean {
-  return plain(v, new Set());
+  return plain(v, new Set(), new WeakSet());
 }
 
-function plain(v: unknown, path: Set<object>): boolean {
+/**
+ * `path` holds the objects above `v` (a cycle); `ok` the objects already found plain, so a shared
+ * object is checked once and a value built from shared references takes linear time.
+ */
+function plain(v: unknown, path: Set<object>, ok: WeakSet<object>): boolean {
   if (v === null || typeof v === "string" || typeof v === "boolean") return true;
   if (typeof v === "number") return Number.isFinite(v) && !Object.is(v, -0);
   if (typeof v !== "object") return false;
+  if (ok.has(v)) return true;
   // a cycle: JSON.stringify throws on it
   if (path.has(v)) return false;
   path.add(v);
   try {
+    let good: boolean;
     if (Array.isArray(v)) {
-      for (let i = 0; i < v.length; i++) if (!(i in v) || !plain(v[i], path)) return false;
-      return Object.keys(v).length === v.length && Object.getOwnPropertySymbols(v).length === 0;
+      good = true;
+      for (let i = 0; i < v.length && good; i++)
+        if (!(i in v) || !plain(v[i], path, ok)) good = false;
+      good &&= Object.keys(v).length === v.length && Object.getOwnPropertySymbols(v).length === 0;
+    } else {
+      const proto = Object.getPrototypeOf(v);
+      good =
+        (proto === Object.prototype || proto === null) &&
+        Object.getOwnPropertySymbols(v).length === 0 &&
+        Object.values(v).every((x) => plain(x, path, ok));
     }
-    const proto = Object.getPrototypeOf(v);
-    if (proto !== Object.prototype && proto !== null) return false;
-    if (Object.getOwnPropertySymbols(v).length > 0) return false;
-    return Object.values(v).every((x) => plain(x, path));
+    if (good) ok.add(v);
+    return good;
   } finally {
     path.delete(v);
   }

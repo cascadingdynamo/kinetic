@@ -53,6 +53,23 @@ export function validateProject(
   }
   const project = parsed.data as unknown as Project;
 
+  // Prefs are validated loosely (ADR 0009): an object of anything, kept as read (an own
+  // "__proto__" key included). Anything else is ignored, so every project pref uses its default,
+  // and setProjectPref refuses to write until the user fixes it; the file is never changed here.
+  const prefs: unknown = (project as { prefs?: unknown }).prefs;
+  if (
+    prefs !== undefined &&
+    (typeof prefs !== "object" || prefs === null || Array.isArray(prefs))
+  ) {
+    add(
+      "warning",
+      "invalid-prefs",
+      "prefs must be an object of settings. Kinetic ignores it until it's fixed.",
+      ["prefs"],
+    );
+    delete project.prefs;
+  }
+
   // Rules pass: ids.
   const seen = new Set<string>();
   const checkId = (idv: string, path: Path, clipId?: string): void => {

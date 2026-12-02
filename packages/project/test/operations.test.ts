@@ -7,6 +7,7 @@ import {
   applyOperation,
   applyOperationToText,
   getOperation,
+  isPlainJson,
   isSettingId,
   type OperationCall,
   type ProjectDoc,
@@ -14,6 +15,7 @@ import {
   setProjectPref,
   setTopLevelMember,
 } from "../src/index.js";
+import { sameDocument } from "../src/operations/self-check.js";
 import { minimal } from "./fixtures.js";
 
 const set = (id: string, value?: unknown): OperationCall =>
@@ -326,5 +328,109 @@ describe("applyOperationToText on many hand-written layouts (seeded)", () => {
       if (before && Object.hasOwn(before, id)) expect(parse(back)).toEqual(parse(start));
       else expect(back).toBe(start);
     }
+  });
+});
+
+describe("a change is made only if it can be undone (hard rule 3)", () => {
+  const deep = `${"[".repeat(101)}1${"]".repeat(101)}`;
+  const big = JSON.stringify("x".repeat(65 * 1024));
+  const olds: [string, string][] = [
+    ["-0", "-0"],
+    ["1e400", "1e400"],
+    ["-1e400", "-1e400"],
+    ["deeper than 100 levels", deep],
+    ["over 64 KiB", big],
+  ];
+  for (const [name, old] of olds) {
+    it(`refuses to change or remove a pref whose old value is ${name}`, () => {
+      const start = `{\n  "prefs": {\n    "acme.a.b": ${old}\n  }\n}\n`;
+      for (const call of [set("acme.a.b", 1), set("acme.a.b")]) {
+        const r = applyOperationToText(start, call);
+        expect(problem(r)).toMatch(
+          /can't be written back, so the change couldn't be undone.*acme\.a\.b/,
+        );
+      }
+      // another pref can still be set
+      expect("text" in applyOperationToText(start, set("acme.a.c", 1))).toBe(true);
+    });
+  }
+
+  it("checks the undo on the parsed document too", () => {
+    const doc = { ...minimal(), prefs: { "acme.a.b": -0 } };
+    expect(problem(applyOperation(doc, set("acme.a.b", 1)))).toMatch(/couldn't be undone/);
+  });
+});
+
+describe("values that are expensive or odd", () => {
+  it("names a value that refers to itself", () => {
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(problem(applyOperation(minimal(), set("acme.a.b", cycle)))).toMatch(/refers to itself/);
+    const list: unknown[] = [];
+    list.push([list]);
+    expect(problem(applyOperation(minimal(), set("acme.a.b", list)))).toMatch(/refers to itself/);
+  });
+
+  it("checks shared references in linear time", () => {
+    let x: unknown = 1;
+    for (let i = 0; i < 22; i++) x = [x, x];
+    let t = performance.now();
+    expect(isPlainJson(x)).toBe(true);
+    expect(performance.now() - t).toBeLessThan(50);
+    t = performance.now();
+    expect(problem(applyOperation(minimal(), set("acme.a.b", x)))).toMatch(/64 KiB/);
+    expect(performance.now() - t).toBeLessThan(50);
+  });
+
+  it("writes a pref in a file nested 10 000 levels deep elsewhere", () => {
+    const start = `{"schemaVersion": 1, "tracks": ${"[".repeat(10000)}${"]".repeat(10000)}}\n`;
+    const out = text(applyOperationToText(start, set("acme.a.b", 1)));
+    expect(out).toBe(start.replace("}\n", ', "prefs": {"acme.a.b": 1}}\n'));
+  });
+
+  it("replaces a pref's object whole when many of its keys change, fast on a large file", () => {
+    const clips = Array.from({ length: 30000 }, (_, i) => ({
+      id: `c${i}`,
+      props: { label: `x${i}` },
+    }));
+    const old = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, i]));
+    const doc = { ...minimal(), tracks: [{ id: "t", clips }], prefs: { "acme.a.b": old } };
+    const start = `${JSON.stringify(doc, null, 2)}\n`;
+    expect(start.length).toBeGreaterThan(2_000_000);
+    const next = Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`k${i}`, i + 1]));
+    const t = performance.now();
+    const r = applyOperationToText(start, set("acme.a.b", next));
+    expect(performance.now() - t).toBeLessThan(1000);
+    if ("problem" in r) throw new Error(r.problem);
+    expect(JSON.parse(r.text).prefs["acme.a.b"]).toEqual(next);
+    expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+  });
+
+  it("replaces a pref's object whole when its keys move", () => {
+    const start = '{"prefs": {"acme.a.b": {"a": 1.0, "b": 1}}}';
+    expect(text(applyOperationToText(start, set("acme.a.b", { b: 1, a: 1, c: 2 })))).toBe(
+      '{"prefs": {"acme.a.b": {"b": 1, "a": 1, "c": 2}}}',
+    );
+  });
+
+  it("still edits a few changed keys one by one", () => {
+    const start = '{"prefs": {"acme.a.b": {"a": 1.0, "b": 1, "c": 1}}}';
+    expect(text(applyOperationToText(start, set("acme.a.b", { a: 1, b: 2, c: 3 })))).toBe(
+      '{"prefs": {"acme.a.b": {"a": 1.0, "b": 2, "c": 3}}}',
+    );
+  });
+});
+
+describe("the self-check", () => {
+  it("compares values and key order, deep, without recursion", () => {
+    expect(sameDocument({ a: 1, b: [1, { c: 2 }] }, { a: 1, b: [1, { c: 2 }] })).toBe(true);
+    expect(sameDocument({ a: 1, b: 2 }, { b: 2, a: 1 })).toBe(false);
+    expect(sameDocument({ a: { x: 1, y: 2 } }, { a: { y: 2, x: 1 } })).toBe(false);
+    expect(sameDocument({ a: [1, 2] }, { a: [2, 1] })).toBe(false);
+    expect(sameDocument({ a: 1 }, { a: 1, b: undefined })).toBe(false);
+    expect(sameDocument([], {})).toBe(false);
+    const deepA = JSON.parse(`${"[".repeat(20000)}${"]".repeat(20000)}`);
+    const deepB = JSON.parse(`${"[".repeat(20000)}${"]".repeat(20000)}`);
+    expect(sameDocument(deepA, deepB)).toBe(true);
   });
 });

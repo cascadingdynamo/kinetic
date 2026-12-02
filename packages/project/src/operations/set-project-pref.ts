@@ -39,11 +39,29 @@ function utf8Bytes(s: string): number {
   return n;
 }
 
-/** True when containers in `v` nest more than `max` deep; stops looking at `max + 1`. */
-function tooDeep(v: unknown, max: number): boolean {
-  if (typeof v !== "object" || v === null) return false;
-  if (max === 0) return true;
-  return Object.values(v).some((x) => tooDeep(x, max - 1));
+/**
+ * One bounded walk before the other checks: a value that refers to itself, nests deeper than
+ * `MAX_PREF_DEPTH`, or has more than `MAX_PREF_BYTES` nodes (each costs at least one byte of
+ * JSON, and a shared object is counted each time it would be written) is refused here. So the
+ * later checks, and `JSON.stringify`, never see a cycle or walk a huge shared structure.
+ */
+function shapeProblem(v: unknown): "cycle" | "deep" | "big" | null {
+  let nodes = 0;
+  const path = new Set<object>();
+  const walk = (x: unknown, depth: number): "cycle" | "deep" | "big" | null => {
+    if (++nodes > MAX_PREF_BYTES) return "big";
+    if (typeof x !== "object" || x === null) return null;
+    if (path.has(x)) return "cycle";
+    if (depth >= MAX_PREF_DEPTH) return "deep";
+    path.add(x);
+    for (const c of Object.values(x)) {
+      const p = walk(c, depth + 1);
+      if (p) return p;
+    }
+    path.delete(x);
+    return null;
+  };
+  return walk(v, 0);
 }
 
 function prefsOf(doc: ProjectDoc): Prefs | undefined {
@@ -67,8 +85,11 @@ export const setProjectPref: Operation<SetProjectPrefPayload> = {
     if (doc.prefs !== undefined && !isObject(doc.prefs))
       return "prefs in project.json is not an object";
     if (value === undefined) return null;
-    if (tooDeep(value, MAX_PREF_DEPTH))
+    const shape = shapeProblem(value);
+    if (shape === "cycle") return `The value of ${id} refers to itself`;
+    if (shape === "deep")
       return `The value of ${id} is nested too deep (over ${MAX_PREF_DEPTH} levels)`;
+    if (shape === "big") return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;
     if (!isPlainJson(value)) return `The value of ${id} is not plain JSON`;
     if (utf8Bytes(JSON.stringify(value)) > MAX_PREF_BYTES)
       return `The value of ${id} is over ${MAX_PREF_BYTES / 1024} KiB`;

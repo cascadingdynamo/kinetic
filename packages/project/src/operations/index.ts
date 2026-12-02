@@ -1,5 +1,6 @@
 import { setMemberAt } from "../json-edit.js";
 import { getOperation } from "./registry.js";
+import { sameDocument, sameJson } from "./self-check.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
 export { getOperation, registerOperation } from "./registry.js";
@@ -32,7 +33,15 @@ export function applyOperation(
     const payload = parsed.data;
     const reason = op.validate(doc, payload);
     if (reason !== null) return { problem: reason };
-    return { doc: op.apply(doc, payload), inverse: op.invert(doc, payload) };
+    const next = op.apply(doc, payload);
+    const inverse = op.invert(doc, payload);
+    // hard rule 3: a change is made only if its undo would be accepted on the new document
+    const undo = undoProblem(next, inverse);
+    if (undo !== null)
+      return {
+        problem: `The old value can't be written back, so the change couldn't be undone: ${undo}`,
+      };
+    return { doc: next, inverse };
   } catch (e) {
     return { problem: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}` };
   }
@@ -41,30 +50,42 @@ export function applyOperation(
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Deep equality of parsed JSON values; key order doesn't count. */
-function sameJson(a: unknown, b: unknown): boolean {
-  if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
-  if (Array.isArray(a) !== Array.isArray(b)) return false;
-  const ka = Object.keys(a);
-  const kb = Object.keys(b);
-  if (ka.length !== kb.length) return false;
-  const ob = b as Record<string, unknown>;
-  return ka.every(
-    (k) => Object.hasOwn(ob, k) && sameJson((a as Record<string, unknown>)[k], ob[k]),
-  );
+/** The reason `call` would be refused on `doc`, or null. */
+function undoProblem(doc: ProjectDoc, call: OperationCall): string | null {
+  const op = getOperation(call.type);
+  if (!op) return `unknown operation "${call.type}"`;
+  const parsed = op.schema.safeParse(call.payload);
+  if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
+  return op.validate(doc, parsed.data);
 }
 
 /**
- * The smallest set of member edits that turns `a` into `b`: where both are objects, only the keys
- * that differ, all the way down; anything else is replaced whole.
+ * Edits under one object past this many are replaced by one edit of the whole object: each edit
+ * parses and scans the whole file again, so 1000 key edits on a large file would freeze main.
  */
-function diff(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-  path: string[],
-  out: { path: string[]; value: unknown }[],
-): void {
+export const MAX_EDITS_PER_OBJECT = 8;
+
+type Edit = { path: string[]; value: unknown };
+
+/**
+ * Whether editing `a` key by key gives `b`'s key order: a changed key stays where it is, a removed
+ * one goes, a new one is added last. If not, the object is replaced whole.
+ */
+function keyEditsKeepOrder(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const kept = Object.keys(a).filter((k) => Object.hasOwn(b, k));
+  const added = Object.keys(b).filter((k) => !Object.hasOwn(a, k));
+  const want = Object.keys(b);
+  const got = [...kept, ...added];
+  return got.length === want.length && got.every((k, i) => k === want[i]);
+}
+
+/**
+ * The member edits that turn `a` into `b`: where both are objects, only the keys that differ, all
+ * the way down (at most `MAX_EDITS_PER_OBJECT` under one object, else that object whole);
+ * anything else is replaced whole. It recurses only where both sides are objects that differ.
+ */
+function diff(a: Record<string, unknown>, b: Record<string, unknown>, path: string[]): Edit[] {
+  const out: Edit[] = [];
   for (const k of Object.keys(a)) {
     if (!Object.hasOwn(b, k)) out.push({ path: [...path, k], value: undefined });
   }
@@ -73,9 +94,13 @@ function diff(
     const x = a[k];
     const y = b[k];
     if (had && sameJson(x, y)) continue;
-    if (had && isObject(x) && isObject(y)) diff(x, y, [...path, k], out);
-    else out.push({ path: [...path, k], value: y });
+    if (had && isObject(x) && isObject(y)) {
+      const inner = keyEditsKeepOrder(x, y) ? diff(x, y, [...path, k]) : undefined;
+      if (!inner || inner.length > MAX_EDITS_PER_OBJECT) out.push({ path: [...path, k], value: y });
+      else out.push(...inner);
+    } else out.push({ path: [...path, k], value: y });
   }
+  return out;
 }
 
 /**
@@ -83,7 +108,7 @@ function diff(
  * whose value changed (down to the one key inside `prefs`) is rewritten through the minimal JSON
  * edit, every other byte stays as the user wrote it. Refuses text that is not a JSON object or
  * that has a key twice where the edit goes. The result is checked: it must parse to exactly the
- * operation's document, or nothing is returned but the reason.
+ * operation's document, key order included, or nothing is returned but the reason.
  */
 export function applyOperationToText(
   text: string,
@@ -100,9 +125,9 @@ export function applyOperationToText(
   const r = applyOperation(doc, call);
   if ("problem" in r) return r;
 
-  const edits: { path: string[]; value: unknown }[] = [];
+  let edits: Edit[];
   try {
-    diff(doc, r.doc, [], edits);
+    edits = diff(doc, r.doc, []);
   } catch {
     return { problem: "The change is nested too deep to write" };
   }
@@ -112,11 +137,14 @@ export function applyOperationToText(
     if ("problem" in step) return step;
     out = step.text;
   }
+  // the self-check: the values and the key order must be exactly the operation's document
+  let written: unknown;
   try {
-    if (!sameJson(JSON.parse(out.startsWith("﻿") ? out.slice(1) : out), r.doc))
-      return { problem: "The edit didn't give the expected file; nothing was written" };
+    written = JSON.parse(out.startsWith("﻿") ? out.slice(1) : out);
   } catch {
     return { problem: "The edit didn't give valid JSON; nothing was written" };
   }
+  if (!sameDocument(written, r.doc))
+    return { problem: "The edit didn't give the expected file; nothing was written" };
   return { text: out, inverse: r.inverse };
 }

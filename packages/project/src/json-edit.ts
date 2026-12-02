@@ -5,7 +5,9 @@
  *
  * The text is checked with `JSON.parse` first, so the scanner below walks valid JSON only: it
  * finds an object's members by their byte spans (strings with escapes, nesting depth), never with
- * a regex over JSON, and never recurses (a deeply nested value elsewhere in the file is fine).
+ * a regex over JSON, and never recurses, so a deeply nested value elsewhere in the file doesn't
+ * stop an edit here. (The value being written is printed recursively; `setProjectPref` caps its
+ * depth at 100. `applyOperationToText` compares documents without recursion too.)
  */
 import { isPlainJson } from "./plain-json.js";
 

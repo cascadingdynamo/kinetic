@@ -495,6 +495,9 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - The inverse is an `OperationCall`; undo after an outside edit sets the old value and keeps the outside edit (pinned in `operations.test.ts`).
   - `validateProject(...).project.prefs` is the parsed prefs (unknown ids kept) for the UI payload.
 
+- **After review (Task 9):** I1 `applyOperation` runs the inverse's schema and `validate` on the new document and refuses a change whose undo would be refused ("The old value can't be written back, so the change couldn't be undone: …"; pinned for old values `-0`, `1e400`, `-1e400`, 101 levels, 65 KiB). M1 the self-check and the diff's comparison are iterative (`operations/self-check.ts`); a pref write works with 10 000 levels elsewhere in the file. M2 more than 8 changed keys under one object (`MAX_EDITS_PER_OBJECT`) replace that object whole (1000 keys on a 2 MB file: well under 1 s). M3 (coordinator's call per the spec, "validated loosely") a non-object `prefs` is an `invalid-prefs` **warning**: the project opens, `project.prefs` is left out (defaults), `setProjectPref` refuses until it's fixed, the block is never rewritten; `prefs` left the zod schema for a rules-pass check. N1 `isPlainJson` memoises plain objects (linear on shared references); `setProjectPref` first runs one bounded walk (cycle, depth, a 64 Ki node budget). N2 a value that refers to itself has its own reason. N3 the self-check compares key order too (`sameDocument`); an object whose keys would move under key edits is replaced whole, so the check never refuses a good edit. N4 noted: no `Claude-Session:` trailers.
+- **New owner-facing text (after review):** the `invalid-prefs` warning, "prefs must be an object of settings. Kinetic ignores it until it's fixed." (a project problem; problems are English today like the others).
+
 ### Task 10: Project and project-local scopes in the app, and Undo/Redo
 
 **Risk:** High. Project scopes, undo and redo.

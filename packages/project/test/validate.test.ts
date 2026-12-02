@@ -24,11 +24,15 @@ describe("validateProject", () => {
     expect(validateProject(minimal(), registry).project?.prefs).toBeUndefined();
   });
 
-  it("rejects prefs that are not an object", () => {
-    for (const prefs of [5, [1], null]) {
+  it("warns about prefs that are not an object, opens the project and ignores them", () => {
+    for (const prefs of [5, [1], null, "x"]) {
       const r = validateProject({ ...minimal(), prefs }, registry);
-      expect(r.project).toBeNull();
-      expect(r.problems[0]).toMatchObject({ code: "schema", path: ["prefs"] });
+      expect(r.project).not.toBeNull();
+      expect(r.project?.prefs).toBeUndefined();
+      expect(r.problems).toEqual([
+        expect.objectContaining({ code: "invalid-prefs", severity: "warning", path: ["prefs"] }),
+      ]);
+      expect(r.problems[0]?.message).toMatch(/prefs/);
     }
   });
 

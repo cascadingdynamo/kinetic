@@ -12,6 +12,7 @@ export {
   applyOperationToText,
   getOperation,
   isSettingId,
+  MAX_EDITS_PER_OBJECT,
   MAX_PREF_BYTES,
   MAX_PREF_DEPTH,
   type Operation,
