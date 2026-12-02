@@ -6,7 +6,6 @@ import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   existsSync,
-  lstatSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -279,10 +278,6 @@ export function killRecorded(runtime, wrapperPid, d = realDeps()) {
   return killed;
 }
 
-/** The app harness makes every test profile (userData) folder in here (app-harness.ts). */
-export const PROFILES_DIR_NAME = "kinetic-test-profiles";
-const PROFILE_MAX_AGE_MS = 6 * 3600_000;
-
 /** Command lines and environments of every live process we may read; throws without /proc. */
 export function liveRefs() {
   const refs = [];
@@ -295,55 +290,6 @@ export function liveRefs() {
     }
   }
   return refs;
-}
-
-const realProfileDeps = () => ({
-  hasProc: existsSync("/proc/self/stat"),
-  uid: process.getuid?.(),
-  now: Date.now,
-  list: (dir) => readdirSync(dir),
-  lstat: (p) => lstatSync(p),
-  liveRefs,
-  remove: (p) => rmSync(p, { recursive: true, force: true }),
-});
-
-/**
- * Removes test profile folders that killed runs left in `parent`. Like reapStale it acts only
- * on proof: a folder goes only if it is our own real folder (no link) named profile-*, older
- * than 6 hours, and no live process names it in its command line or environment. Without /proc
- * (or a parent that is not our own real folder) nothing is removed. Returns how many went.
- */
-export function reapProfiles(parent, d = realProfileDeps()) {
-  if (!d.hasProc || d.uid === undefined) return 0;
-  try {
-    const p = d.lstat(parent);
-    if (!p.isDirectory() || p.isSymbolicLink() || p.uid !== d.uid) return 0;
-  } catch {
-    return 0;
-  }
-  let refs;
-  try {
-    refs = d.liveRefs();
-  } catch {
-    return 0;
-  }
-  let removed = 0;
-  for (const name of d.list(parent)) {
-    if (!/^profile-[\w-]+$/.test(name)) continue;
-    const path = join(parent, name);
-    let st;
-    try {
-      st = d.lstat(path);
-    } catch {
-      continue;
-    }
-    if (!st.isDirectory() || st.isSymbolicLink() || st.uid !== d.uid) continue;
-    if (d.now() - st.mtimeMs < PROFILE_MAX_AGE_MS) continue;
-    if (refs.some((r) => r.includes(path))) continue;
-    d.remove(path);
-    removed++;
-  }
-  return removed;
 }
 
 /**

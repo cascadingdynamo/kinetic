@@ -11,8 +11,6 @@ const {
   findOnPath,
   killRecorded,
   kwinEnv,
-  PROFILES_DIR_NAME,
-  reapProfiles,
   reapStale,
   runtimeIsPrivate,
   validPid,
@@ -336,74 +334,9 @@ describe("killRecorded", () => {
   });
 });
 
-describe("reapProfiles", () => {
-  const HOUR = 3600_000;
-  const NOW = 100 * HOUR;
-  const P = "/t/kinetic-test-profiles";
-  type Entry = { dir?: boolean; link?: boolean; uid?: number; age: number };
-  function profiles(entries: Record<string, Entry>, refs: string[] | null = [], hasProc = true) {
-    const removed: string[] = [];
-    const parent = { dir: true, link: false, uid: 1000, age: 0 };
-    const stat = (e: Entry) => ({
-      isDirectory: () => e.dir ?? true,
-      isSymbolicLink: () => e.link ?? false,
-      uid: e.uid ?? 1000,
-      mtimeMs: NOW - e.age * HOUR,
-    });
-    const d = {
-      hasProc,
-      uid: 1000,
-      now: () => NOW,
-      list: () => Object.keys(entries),
-      lstat: (p: string) => {
-        if (p === P) return stat(parent);
-        const e = entries[p.split("/").pop() as string];
-        if (!e) throw new Error("ENOENT");
-        return stat(e);
-      },
-      liveRefs: () => {
-        if (refs === null) throw new Error("no /proc");
-        return refs;
-      },
-      remove: (p: string) => void removed.push(p.split("/").pop() as string),
-    };
-    return { d, removed, parent };
-  }
-  it("removes only our own profile dirs older than 6 hours", () => {
-    const w = profiles({
-      "profile-old1": { age: 7 },
-      "profile-new1": { age: 5 },
-      "profile-them": { age: 9, uid: 0 },
-      "profile-link": { age: 9, link: true },
-      "profile-file": { age: 9, dir: false },
-      "other-thing": { age: 9 },
-    });
-    expect(reapProfiles(P, w.d)).toBe(1);
-    expect(w.removed).toEqual(["profile-old1"]);
-  });
-  it("keeps a dir that a live process names in its command line or environment", () => {
-    const w = profiles({ "profile-old1": { age: 7 }, "profile-old2": { age: 8 } }, [
-      `electron --user-data-dir=${P}/profile-old1`,
-      `KINETIC_USER_DATA=${P}/profile-old2`,
-    ]);
-    expect(reapProfiles(P, w.d)).toBe(0);
-    expect(w.removed).toEqual([]);
-  });
-  it("removes nothing without a way to prove it stale (no /proc, unreadable /proc)", () => {
-    expect(reapProfiles(P, profiles({ "profile-old1": { age: 7 } }, [], false).d)).toBe(0);
-    expect(reapProfiles(P, profiles({ "profile-old1": { age: 7 } }, null).d)).toBe(0);
-  });
-  it("removes nothing when the parent is not our own real folder", () => {
-    const w = profiles({ "profile-old1": { age: 7 } });
-    w.parent.link = true;
-    expect(reapProfiles(P, w.d)).toBe(0);
-    const v = profiles({ "profile-old1": { age: 7 } });
-    v.parent.uid = 0;
-    expect(reapProfiles(P, v.d)).toBe(0);
-  });
-  it("uses the same parent folder as the app harness, which every test uses", () => {
+describe("test profiles", () => {
+  it("every integration test makes its profile with newProfileDir (in the run's temp folder)", () => {
     const dir = join(__dirname, "../../apps/desktop/test/integration");
-    expect(readFileSync(join(dir, "app-harness.ts"), "utf8")).toContain(`"${PROFILES_DIR_NAME}"`);
     for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
       expect(readFileSync(join(dir, f), "utf8"), f).not.toContain('"kinetic-userdata-"');
     }
