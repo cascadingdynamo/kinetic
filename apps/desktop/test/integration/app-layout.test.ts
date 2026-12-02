@@ -262,7 +262,7 @@ describe.each([
   it("Window menu reopens a closed panel", async () => {
     const a = await start();
     await a.ui(
-      `document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-close').click()`,
+      `document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-close button').click()`,
     );
     await until(a, `!${L}.openPanels().includes("checks")`);
     await openMenuBar(a, "Window");
@@ -277,6 +277,39 @@ describe.each([
     await clickMenuItem(a, "Show Live Checks");
     await until(a, `${L}.openPanels().includes("checks")`);
     expect(await a.ui(groupRect("checks"))).not.toBeNull();
+  });
+
+  it("a real click on a tab's close button closes its panel; a double-click on it does not maximise", async () => {
+    const a = await start();
+    const closeBtn = (id: string) =>
+      `document.querySelector('[data-dock] .k-tab[data-panel="${id}"] .k-tab-close button')`;
+    const centre = (id: string) =>
+      a.ui(`(() => { const r = ${closeBtn(id)}.getBoundingClientRect();
+        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`) as Promise<
+        [number, number]
+      >;
+    // a double-click on the button is the button's own: the group is not maximised
+    await a.ui(
+      `${closeBtn("preview")}.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, button: 0 })), 0`,
+    );
+    await a.settle();
+    expect(await a.ui(`${L}.isMaximized("preview")`)).toBe(false);
+    expect(await a.ui(`${L}.openPanels().includes("preview")`)).toBe(true);
+    const [x, y] = await centre("checks");
+    a.input({ type: "mouseMove", x, y });
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await until(a, `!${L}.openPanels().includes("checks")`);
+  });
+
+  it("Shift+F10 on a keyboard-focused tab opens its tab menu", async () => {
+    const a = await start();
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
+    );
+    press(a, "F10", ["shift"]);
+    await until(a, "!!document.querySelector('[role=menu]')");
+    expect(await menuLabels(a)).toContain("Close");
   });
 
   it("double-click tab maximises, again restores", async () => {

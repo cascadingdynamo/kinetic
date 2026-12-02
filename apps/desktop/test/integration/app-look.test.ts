@@ -588,6 +588,78 @@ describe.each([
     expect((r.ringBottom as number) - (r.under as number)).toBeGreaterThanOrEqual(1);
   });
 
+  it("tabs and their close buttons hold their boxes on hover, focus, showing a tab and the close reveal", async () => {
+    const a = await start();
+    // Compact stacks Live Checks and Inspector, so one group has a hidden tab
+    expect(await a.ui("window.__kineticLayout.applyPreset('Compact')")).toBe(true);
+    await a.settle();
+    const MEASURE = `(() => [...document.querySelectorAll('[data-dock] .dv-tab')].map(t => {
+      const R = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+      const b = t.querySelector('.k-tab-close button');
+      return { id: t.querySelector('.k-tab').dataset.panel, tab: R(t), close: R(b),
+        label: b.getAttribute('aria-label'), kit: b.matches('.k-iconbtn.k-iconbtn--sm'),
+        shown: getComputedStyle(t.querySelector('.k-tab-close')).opacity }; }))()`;
+    type Tab = {
+      id: string;
+      tab: number[];
+      close: number[];
+      label: string;
+      kit: boolean;
+      shown: string;
+    };
+    const boxes = (ts: Tab[]) => ts.map(({ id, tab, close }) => ({ id, tab, close }));
+    const rest = (await a.ui(MEASURE)) as Tab[];
+    const hidden = (await a.ui(
+      "[...document.querySelectorAll('[data-dock] .dv-tab:not(.dv-active-tab) .k-tab')].map(t => t.dataset.panel)",
+    )) as string[];
+    expect(hidden.length).toBeGreaterThanOrEqual(1);
+    const target = hidden[0] as string;
+    const titles = (await a.ui(
+      "Object.fromEntries([...document.querySelectorAll('[data-dock] .k-tab')].map(t => [t.dataset.panel, t.querySelector('.k-tab-title').textContent]))",
+    )) as Record<string, string>;
+    for (const t of rest) {
+      // the kit's small icon button, named for its panel; its target is no smaller than before
+      expect(t.kit, t.id).toBe(true);
+      expect(t.label).toBe(`Close ${titles[t.id]}`);
+      expect(t.shown, t.id).toBe(hidden.includes(t.id) ? "0" : "1");
+    }
+    const minTarget = (await a.ui(
+      `parseFloat((${RESOLVE})('width', 'var(--k-control-h-sm)'))`,
+    )) as number;
+    expect(minTarget).toBeGreaterThanOrEqual(22);
+    for (const t of rest) {
+      expect(t.close[2], t.id).toBeGreaterThanOrEqual(minTarget - 1 / 64);
+      expect(t.close[3], t.id).toBeGreaterThanOrEqual(minTarget - 1 / 64);
+    }
+
+    // hover a hidden tab: its close button fades in where it already was
+    const tabOf = `document.querySelector('[data-dock] .k-tab[data-panel="${target}"]').closest('.dv-tab')`;
+    const [x, y] = (await a.ui(`(() => { const r = ${tabOf}.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const revealed = a.expectChange(
+      `getComputedStyle(${tabOf}.querySelector('.k-tab-close')).opacity === '1'`,
+      { label: "the hovered tab's close button is shown" },
+    );
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    await revealed;
+    expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
+
+    // show it with a click
+    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await a.waitFor(`${tabOf}.classList.contains('dv-active-tab')`, { label: "the tab is shown" });
+    await a.settle();
+    expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
+
+    // move away, then reach a tab with the keyboard (the focus ring and the close reveal)
+    a.input({ type: "mouseMove", x: 1, y: 1 });
+    await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await tabInto(a, "[data-dock]");
+    expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);
+    await a.settle();
+    expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
+  });
+
   it("a mouse click on a tab leaves the focus where it was", async () => {
     const a = await start();
     await a.ui("document.querySelector('.k-menubar-btn').focus()");

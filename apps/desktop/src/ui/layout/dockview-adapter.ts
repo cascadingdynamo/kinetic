@@ -15,6 +15,7 @@ import {
 } from "dockview-core";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
+import { type DockTabContentProps, mountTabContent, type TabContent } from "./DockTabContent.js";
 import { keepScroll } from "./keep-scroll.js";
 import { removePanel, type SerializedLayout } from "./tree.js";
 
@@ -77,66 +78,56 @@ export interface TabHooks {
   press?(e: PointerEvent, panelId: string, tabEl: HTMLElement): void;
 }
 
-const CLOSE_SVG =
-  '<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-  'stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+/** True when `t` is inside a tab's close button: its press and double-click are its own. */
+const inClose = (t: EventTarget | null): boolean =>
+  !!(t as Element | null)?.closest?.(".k-tab-close");
 
-/** Our tab. The inert version (twins) draws the same box with no behaviour. */
-class KTab implements ITabRenderer {
+/** Our tab: one React root of kit parts (DockTabContent). The inert version (twins) draws the
+    same box with a plain title and no behaviour. */
+export class KTab implements ITabRenderer {
   readonly element = document.createElement("div");
   private offs: (() => void)[] = [];
+  private content: TabContent | null = null;
   constructor(
     private readonly inert: boolean,
     private readonly hooks?: TabHooks,
   ) {
     this.element.className = "k-tab";
-    this.element.innerHTML = `<span class="k-tab-title"></span>`;
-    if (!inert) {
-      const x = document.createElement("button");
-      x.type = "button";
-      x.className = "k-tab-close";
-      x.tabIndex = -1;
-      x.innerHTML = CLOSE_SVG;
-      this.element.append(x);
-    }
+    if (inert) this.element.innerHTML = `<span class="k-tab-title"></span>`;
   }
 
   init(p: TabPartInitParameters): void {
     const id = p.api.id;
     this.element.dataset.panel = id;
-    const title = this.element.querySelector(".k-tab-title") as HTMLElement;
-    title.textContent = p.title ?? id;
-    if (this.inert) return;
-    const close = this.element.querySelector(".k-tab-close") as HTMLButtonElement;
-    close.setAttribute("aria-label", `Close ${p.title ?? id}`);
-    close.title = "Close";
-    const d = p.api.onDidTitleChange((e) => {
-      title.textContent = e.title;
+    if (this.inert) {
+      const title = this.element.firstElementChild;
+      if (title) title.textContent = p.title ?? id;
+      return;
+    }
+    const props = (title: string): DockTabContentProps => ({
+      title,
+      onClose: () => p.api.close(),
     });
+    this.content = mountTabContent(this.element, props(p.title ?? id));
+    const d = p.api.onDidTitleChange((e) => this.content?.update(props(e.title)));
+    this.offs.push(() => d.dispose());
     const on = <K extends keyof HTMLElementEventMap>(
-      el: HTMLElement,
       type: K,
       fn: (e: HTMLElementEventMap[K]) => void,
     ) => {
-      el.addEventListener(type, fn);
-      this.offs.push(() => el.removeEventListener(type, fn));
+      this.element.addEventListener(type, fn);
+      this.offs.push(() => this.element.removeEventListener(type, fn));
     };
-    this.offs.push(() => d.dispose());
-    on(close, "pointerdown", (e) => e.stopPropagation());
-    on(close, "click", (e) => {
-      e.stopPropagation();
-      p.api.close();
+    on("pointerdown", (e) => {
+      if (e.button === 0 && !inClose(e.target)) this.hooks?.press?.(e, id, this.element);
     });
-    on(this.element, "pointerdown", (e) => {
-      if (e.button === 0) this.hooks?.press?.(e, id, this.element);
-    });
-    on(this.element, "contextmenu", (e) => {
+    on("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.hooks?.menu(id, e.clientX, e.clientY);
     });
-    on(this.element, "dblclick", (e) => {
-      if ((e.target as Element).closest(".k-tab-close")) return;
+    on("dblclick", (e) => {
+      if (inClose(e.target)) return;
       const g = p.api.group;
       if (g.api.isMaximized()) p.containerApi.exitMaximizedGroup();
       else g.api.maximize();
@@ -146,6 +137,8 @@ class KTab implements ITabRenderer {
   dispose(): void {
     for (const off of this.offs) off();
     this.offs = [];
+    this.content?.dispose();
+    this.content = null;
   }
 }
 

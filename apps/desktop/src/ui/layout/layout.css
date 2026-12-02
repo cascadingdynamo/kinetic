@@ -97,7 +97,7 @@
   content: none;
 }
 
-/* Our tab (KTab). */
+/* Our tab (KTab): DockTabContent's title, badge slot and close button in a row. */
 .k-tab {
   display: flex;
   align-items: center;
@@ -114,28 +114,21 @@
 .k-dockview .dv-tab:hover > .k-tab {
   color: var(--k-text);
 }
+/* The slot for a panel's tab badge: empty, it takes no room (and no flex gap). */
+.k-tab-slot:empty {
+  display: none;
+}
+/* The close button (a kit IconButton) always holds its place; it shows on hover, on focus and
+   on the shown tab, by opacity, so the tab never changes width. */
 .k-tab-close {
-  display: grid;
-  place-items: center;
-  width: var(--k-control-h-sm);
-  height: var(--k-control-h-sm);
-  padding: 0;
-  border: 0;
-  border-radius: var(--k-radius-sm);
-  background: transparent;
-  color: var(--k-faint);
+  display: flex;
   opacity: 0;
-  cursor: pointer;
   transition: opacity var(--k-dur-fast) var(--k-ease);
 }
 .dv-tab:hover .k-tab-close,
 .dv-tab:focus-within .k-tab-close,
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
-}
-.dv-tab .k-tab-close:hover {
-  background: var(--k-hover);
-  color: var(--k-text);
 }
 
 /* Dividers: Dockview's 4px sash fills the gutter between two groups; widen its grab area to
