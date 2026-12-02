@@ -14,10 +14,12 @@ export interface HeartbeatOptions {
   /** Silence longer than this means the page is frozen (once warm, see `warm()`). */
   timeoutMs: number;
   /**
-   * The limit for the host's first page until `warm()`: while the host has not drawn a frame yet,
-   * Chromium may hold the page's main thread until the GPU process has started, which from a cold
-   * disk takes seconds. Later pages (start retries) get `timeoutMs`, so a page that never becomes
-   * ready still gives up in under a minute. Default: `timeoutMs`.
+   * The cold budget, until `warm()`: while the host has not drawn a frame yet, Chromium may hold
+   * the page's main thread until the GPU process has started, which from a cold disk takes
+   * seconds. It is a deadline counted from the first page's open: a page opened before it (a start
+   * retry after a fast first-page death) gets `max(timeoutMs, firstOpen + coldTimeoutMs -
+   * pageOpen)`, later pages `timeoutMs`. So a page that never becomes ready still gives up in
+   * under a minute. Default: `timeoutMs`.
    */
   coldTimeoutMs?: number;
   /** How often `tick()` is called. */
@@ -31,12 +33,16 @@ export class HeartbeatMonitor {
   private lastBeat: number;
   private lastTick: number;
   private warmed = false;
-  private pages = 0;
+  /** When the first page opened (undefined until `newPage()`; then the monitor's start). */
+  private firstOpen: number | undefined;
+  /** The current page's silence limit while cold (see `coldTimeoutMs`). */
+  private coldLimit: number;
 
   constructor(private readonly o: HeartbeatOptions) {
     this.now = o.now ?? (() => performance.now());
     this.lastBeat = this.now();
     this.lastTick = this.lastBeat;
+    this.coldLimit = Math.max(o.timeoutMs, o.coldTimeoutMs ?? o.timeoutMs);
   }
 
   /** A heartbeat (or any sign of life) arrived. */
@@ -53,11 +59,14 @@ export class HeartbeatMonitor {
   }
 
   /**
-   * A new page (window) opens: count afresh. Only the first page gets the cold limit; by the time
-   * a retry opens, the GPU process has had the whole cold limit to start.
+   * A new page (window) opens: count afresh. The cold budget is a deadline from the first page's
+   * open, so a retry after a fast first-page death gets what is left of it (at least `timeoutMs`).
    */
   newPage(): void {
-    if (this.pages++ > 0) this.warmed = true;
+    const t = this.now();
+    this.firstOpen ??= t;
+    const cold = this.o.coldTimeoutMs ?? this.o.timeoutMs;
+    this.coldLimit = Math.max(this.o.timeoutMs, this.firstOpen + cold - t);
     this.reset();
   }
 
@@ -78,7 +87,7 @@ export class HeartbeatMonitor {
       return undefined;
     }
     const silent = t - this.lastBeat;
-    const limit = this.warmed ? this.o.timeoutMs : (this.o.coldTimeoutMs ?? this.o.timeoutMs);
+    const limit = this.warmed ? this.o.timeoutMs : this.coldLimit;
     return silent >= limit ? silent : undefined;
   }
 }

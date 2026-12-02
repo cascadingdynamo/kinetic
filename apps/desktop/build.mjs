@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { browserNodeEnv } from "./build-defines.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -45,13 +46,15 @@ const nodeCjs = {
   },
 };
 
+// Not minified, packaged builds included: the UI's crash reports carry raw Error.stack, which
+// Chromium does not map through the source map, so readable names and lines matter more than size.
 const browser = {
   bundle: true,
   platform: "browser",
   target: "chrome140",
   sourcemap: "inline",
   logLevel: "warning",
-  define,
+  define: { ...define, "process.env.NODE_ENV": JSON.stringify(browserNodeEnv(process.env)) },
 };
 
 // Dockview ships its stylesheet only inside its UMD bundle (injected at run time). Our CSP and

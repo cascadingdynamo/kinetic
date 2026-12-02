@@ -83,7 +83,7 @@ describe("HeartbeatMonitor", () => {
 
   // Every start retry used to get the cold limit again: a page that never became ready took
   // 4 x 30 s + backoff (about 127 s) to give up instead of about 27 s.
-  it("gives only the first page the cold limit; later pages get the normal one", () => {
+  it("a page opened after the cold deadline gets the normal limit", () => {
     const c = clock();
     const m = new HeartbeatMonitor({
       timeoutMs: 5000,
@@ -95,6 +95,75 @@ describe("HeartbeatMonitor", () => {
     expect(run(m, c, 29500)).toBeUndefined();
     expect(run(m, c, 500)).toBe(30000);
     // a retry, still without a frame drawn
+    m.newPage();
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
+  // #37: the cold limit is a deadline from the first page's open, not a first-page flag. A first
+  // page that dies fast (a crash, or lost before its first frame) left the retry only 5 s while
+  // the GPU process could still be starting.
+  it("gives a retry after a fast first-page death the rest of the cold budget", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 2000); // page 1 dies 2 s in
+    c.advance(1000); // the 1 s backoff
+    m.newPage(); // opened 3 s after the first page: 27 s of the cold budget are left
+    expect(run(m, c, 26500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(27000);
+  });
+
+  it("gives each of several retries inside the cold window what is left of it", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 500); // page 1 dies 0.5 s in
+    c.advance(1000); // backoff
+    m.newPage(); // opened at 1.5 s: 28.5 s left
+    run(m, c, 1000); // page 2 dies 1 s in
+    c.advance(2000); // backoff
+    m.newPage(); // opened at 4.5 s: 25.5 s left
+    expect(run(m, c, 25000)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(25500);
+  });
+
+  it("never gives a retry less than the normal limit, however late in the cold window", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 28000);
+    m.newPage(); // 2 s of the cold budget left: the normal 5 s still applies
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
+  it("a retry after warm() gets the normal limit, even inside the cold window", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 2000);
+    m.warm(); // a frame was drawn: the GPU process is up
     m.newPage();
     expect(run(m, c, 4500)).toBeUndefined();
     expect(run(m, c, 500)).toBe(5000);
@@ -190,5 +259,45 @@ describe("ReopenTimer", () => {
     vi.advanceTimersByTime(5000);
     expect(open).not.toHaveBeenCalled();
     expect(t.pending).toBe(false);
+  });
+});
+
+// The monitor and the restart policy together, as the render host drives them: a host whose
+// pages never become ready must give up in about 52 s (docs/guide/rendering.md), whichever way
+// its pages fail.
+describe("HeartbeatMonitor with RestartPolicy: the give-up bound", () => {
+  /**
+   * Opens pages until the policy gives up. Each page dies after `diesAfter[i]` ms (a crash) or,
+   * when that is undefined, is killed for silence. Returns the time from the first open.
+   */
+  function giveUpTime(diesAfter: (number | undefined)[]): number {
+    const c = clock();
+    const start = c.now();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    const p = new RestartPolicy(3, 1000);
+    for (let page = 0; ; page++) {
+      m.newPage();
+      const death = diesAfter[page];
+      if (death === undefined) expect(run(m, c, 60_000)).toBeDefined();
+      else expect(run(m, c, death)).toBeUndefined();
+      const d = p.lost(false);
+      if (d.action === "give-up") return c.now() - start;
+      c.advance(d.delayMs);
+    }
+  }
+
+  it("gives up after 52 s when every page freezes", () => {
+    expect(giveUpTime([])).toBe(52000);
+  });
+
+  it("never takes longer when early pages die fast", () => {
+    for (const pattern of [[500], [500, 500], [500, 500, 500], [28500], [29500]]) {
+      expect(giveUpTime(pattern)).toBeLessThanOrEqual(52000);
+    }
   });
 });

@@ -6,7 +6,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import * as stager from "../package/stage.mjs";
 
 const { stage, stageArgs } = stager as {
-  stage: (o: { target: "linux" | "win"; out: string; version: string }) => Promise<void>;
+  stage: (o: {
+    target: "linux" | "win";
+    out: string;
+    version: string;
+    build?: (env: Record<string, string | undefined>) => Promise<void>;
+  }) => Promise<void>;
   stageArgs: (
     args: string[],
     versions: () => { next: string; latest: string | null },
@@ -53,6 +58,37 @@ describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
     });
     expect(pkg.dependencies.esbuild).toMatch(/^\d+\.\d+\.\d+$/);
   }, 240_000);
+});
+
+describe("stage makes a package build", () => {
+  it("passes KINETIC_PACKAGE_BUILD=1 to the app build, even when run on its own", async () => {
+    // node scripts/package/stage.mjs does not go through npm run package, so stage() itself must
+    // make it a package build (apps/desktop/build-defines.mjs: React's production build, #40).
+    const out = mkdtempSync(join(tmpdir(), "kinetic-stage-env-"));
+    dirs.push(out);
+    const before = process.env.KINETIC_PACKAGE_BUILD;
+    delete process.env.KINETIC_PACKAGE_BUILD;
+    let seen: Record<string, string | undefined> | undefined;
+    const stop = new Error("stop after the build");
+    try {
+      await expect(
+        stage({
+          target: "linux",
+          out,
+          version: "1.2.3",
+          build: async (env) => {
+            seen = env;
+            throw stop;
+          },
+        }),
+      ).rejects.toBe(stop);
+    } finally {
+      if (before === undefined) delete process.env.KINETIC_PACKAGE_BUILD;
+      else process.env.KINETIC_PACKAGE_BUILD = before;
+    }
+    expect(seen?.KINETIC_PACKAGE_BUILD).toBe("1");
+    expect(seen?.PATH).toBe(process.env.PATH);
+  });
 });
 
 describe("stage.mjs run directly (stageArgs)", () => {
