@@ -35,3 +35,18 @@ export function parseLaunch(
 export function testHooksEnabled(env: NodeJS.ProcessEnv, isPackaged: boolean): boolean {
   return !isPackaged && env.KINETIC_TEST_HOOKS === "1";
 }
+
+/**
+ * The version the UI reports. KINETIC_TEST_APP_VERSION replaces the built one so golden
+ * screenshots do not move with the latest git tag; it needs the test hooks (the same gate as
+ * testHooksEnabled) and never applies in a packaged build.
+ */
+export function reportedAppVersion(
+  built: string,
+  env: NodeJS.ProcessEnv,
+  testHooks: boolean,
+  isPackaged: boolean,
+): string {
+  const pinned = env.KINETIC_TEST_APP_VERSION;
+  return testHooks && !isPackaged && pinned ? pinned : built;
+}
