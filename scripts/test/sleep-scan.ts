@@ -241,66 +241,271 @@ function splitTop(s: string, seps: string): string[] {
 }
 
 /** Words that may open a statement with `word (` but are not calls. */
-const NOT_CALLS = new Set(["function", "typeof", "delete", "yield", "catch", "super"]);
-/** A body that throws, rejects or branches does work, whatever else it calls. */
-const BRANCHES = /\b(?:throw|if|for|while|do|switch)\b|\breject\s*\(/;
+const NOT_CALLS = new Set([
+  "function",
+  "typeof",
+  "delete",
+  "yield",
+  "catch",
+  "super",
+  "if",
+  "for",
+  "while",
+  "switch",
+  "return",
+  "await",
+  "void",
+  "new",
+  "in",
+  "of",
+  "instanceof",
+]);
+/** A statement that throws or rejects (at the top level of a callback body): it does work. */
+const THROWS = /^(?:throw\b|reject\s*\()/;
+/** A statement that branches (at the top level of a callback body). */
+const BRANCH = /^(?:if|for|while|do|switch|else)\b/;
 const LEAD = /^(?:(?:return|void|await)\s+)+/;
+const PLAIN_CALL = new RegExp(`(?<![\\w$.])(${ID})\\s*(?:\\?\\.\\s*)?\\(`, "g");
 
-/** Whether a statement is a top-level call of a plain name other than `reject`: `r(…)`, `r?.(…)`. */
-function isPlainCall(stmt: string): boolean {
-  const m = new RegExp(`^(${ID})\\s*(?:\\?\\.\\s*)?\\(`).exec(stmt.trim().replace(LEAD, ""));
-  return m !== null && m[1] !== "reject" && !NOT_CALLS.has(m[1] as string);
+/**
+ * Whether an expression calls a plain name other than `reject` outside any brackets: `r()`,
+ * `ok && r()`, `x = r()`, `c ? r() : r()`, `(log(), r())` (a wrapping pair of parentheses is
+ * looked through). Calls inside arguments (`kill(f())`) and inside a function literal after
+ * `=>` are not counted. A member call (`ac.abort()`) is not a plain call: it counts as work.
+ */
+function callsPlainName(expr: string): boolean {
+  let e = expr.trim().replace(LEAD, "");
+  while (e.startsWith("(") && matchClose(e, 0) === e.length - 1) e = e.slice(1, -1).trim();
+  for (const part of splitTop(e, ",")) {
+    // only the text at depth 0, up to a nested arrow function (its body is not run here)
+    let flat = "";
+    let depth = 0;
+    for (let i = 0; i < part.length; i++) {
+      const c = part[i] as string;
+      if (c === "'" || c === '"') {
+        const j = skipQuote(part, i);
+        if (depth === 0) flat += " ".repeat(j - i);
+        i = j - 1;
+        continue;
+      }
+      if (depth === 0 && c === "=" && part[i + 1] === ">") break;
+      if (CLOSE.has(c)) depth--;
+      flat += depth === 0 ? c : " ";
+      if (OPEN[c]) depth++;
+    }
+    for (const m of flat.matchAll(PLAIN_CALL)) {
+      const name = m[1] as string;
+      if (name !== "reject" && !NOT_CALLS.has(name)) return true;
+    }
+  }
+  return false;
 }
 
 /** A function literal's body (block contents or expression), or null if `a` is not one. */
-function fnBody(a: string): string | null {
+function fnBody(a: string): { body: string; block: boolean } | null {
   const fn = FN_START.exec(a);
   if (!fn) return null;
   if (/\bfunction\b/.test(fn[0])) {
     const open = a.indexOf("{", fn[0].length);
-    return open < 0 ? "" : a.slice(open + 1, matchClose(a, open));
+    return { body: open < 0 ? "" : a.slice(open + 1, matchClose(a, open)), block: true };
   }
   const body = a.slice(fn[0].length).trim();
-  return body.startsWith("{") ? body.slice(1, matchClose(body, 0)) : body;
+  return body.startsWith("{")
+    ? { body: body.slice(1, matchClose(body, 0)), block: true }
+    : { body, block: false };
 }
 
-const statements = (body: string) => splitTop(body, ";\n").filter((st) => st.trim() !== "");
+/** Like `splitTop(s, ";\\n")`, but says which character ended each part ("" for the last). */
+function splitStatements(s: string): { text: string; sep: string }[] {
+  const parts: { text: string; sep: string }[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i] as string;
+    if (c === "'" || c === '"') i = skipQuote(s, i) - 1;
+    else if (OPEN[c]) depth++;
+    else if (CLOSE.has(c)) depth--;
+    else if (depth === 0 && (c === ";" || c === "\n")) {
+      parts.push({ text: s.slice(from, i), sep: c });
+      from = i + 1;
+    }
+  }
+  parts.push({ text: s.slice(from), sep: "" });
+  return parts;
+}
+
+/** The index just after a `{ … }` block starting at or after `i` (whitespace only before it). */
+function afterBlock(st: string, i: number): number {
+  const open = /^\s*\{/.exec(st.slice(i));
+  if (!open) return -1;
+  const close = matchClose(st, i + open[0].length - 1);
+  return close < 0 ? -1 : close + 1;
+}
+
+/**
+ * Splits a statement that starts with a branch or `try` whose body is a block from the code
+ * after it (`if (x) {} r()`): the branch with its `else` / `catch` / `finally` parts, then the
+ * rest. Returns null when nothing follows.
+ */
+function peelBlock(st: string): [string, string] | null {
+  let end: number;
+  const head = /^(?:if|for|while|switch)\s*\(/.exec(st);
+  if (head) {
+    const close = matchClose(st, head[0].length - 1);
+    if (close < 0) return null;
+    end = afterBlock(st, close + 1);
+    if (end < 0) return null;
+    for (;;) {
+      const tail = /^\s*else\b\s*/.exec(st.slice(end));
+      if (!tail) break;
+      const at = end + tail[0].length;
+      const elseIf = /^if\s*\(/.exec(st.slice(at));
+      const next = elseIf
+        ? afterBlock(st, matchClose(st, at + elseIf[0].length - 1) + 1)
+        : afterBlock(st, at);
+      if (next < 0) return null;
+      end = next;
+    }
+  } else if (/^try\s*\{/.test(st)) {
+    end = afterBlock(st, 3);
+    for (;;) {
+      const tail = /^\s*(?:catch\s*(?:\([^)]*\))?|finally)\s*/.exec(st.slice(end));
+      if (end < 0 || !tail) break;
+      end = afterBlock(st, end + tail[0].length);
+    }
+    if (end < 0) return null;
+  } else return null;
+  const rest = st.slice(end).trim();
+  return rest === "" ? null : [st.slice(0, end), rest];
+}
+
+/**
+ * The top-level statements of a block body. A braceless `if (…)` / `for (…)` / `while (…)`
+ * keeps the statement on its next line as its own; code after a branch's block is a statement
+ * of its own. The contents of a top-level `try { … }` or bare `{ … }` block count as top level
+ * too (they run unconditionally).
+ */
+function statements(body: string): string[] {
+  const parts = splitStatements(body);
+  const out: string[] = [];
+  const add = (st: string) => {
+    const peeled = peelBlock(st);
+    if (peeled) {
+      add(peeled[0]);
+      add(peeled[1]);
+      return;
+    }
+    const block = /^(?:try\s*)?\{/.exec(st);
+    if (block) {
+      const open = block[0].length - 1;
+      const close = matchClose(st, open);
+      out.push(...statements(st.slice(open + 1, close < 0 ? undefined : close)));
+      return;
+    }
+    out.push(st);
+  };
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i] as { text: string; sep: string };
+    let st = part.text.trim();
+    if (st === "") continue;
+    const head = /^(?:if|for|while)\s*\(/.exec(st);
+    // a braceless body on the next line (not an empty body ended by `;`)
+    if (head && part.sep === "\n" && matchClose(st, head[0].length - 1) === st.length - 1) {
+      while (i + 1 < parts.length && (parts[i + 1]?.text.trim() ?? "") === "") i++;
+      if (i + 1 < parts.length) st = `${st} ${(parts[++i] as { text: string }).text.trim()}`;
+    }
+    add(st);
+  }
+  return out;
+}
 
 /**
  * Whether a timer's first argument (source text, string contents masked) is a callback that
- * does work. A plain `reject` does. A function literal does unless one of its top-level
- * statements is a call of a plain name (a resolver, whatever its arguments or neighbours) and
- * the body neither throws, rejects nor branches. An empty body does no work.
+ * does work. A plain `reject` does. A function literal does when a top-level statement of its
+ * body throws or rejects. Otherwise any top-level call of a plain name (a resolver, whatever
+ * its arguments, or inside `ok && r()`, `x = r()`, `(log(), r())`) makes it a sleep, even
+ * when the body branches elsewhere; a body without one does work (a member call such as
+ * `ac.abort()`, an assignment, a top-level branch). An empty body does no work. Throws and
+ * branches nested deeper (in a branch, or a function the body only defines) do not count.
  */
 function doesWork(arg: string): boolean {
   const a = arg.trim();
   if (a === "reject") return true;
-  const body = fnBody(a);
-  if (body === null) return false; // a resolver, `r.bind(…)`, a number (timers/promises): a sleep
-  const parts = statements(body);
+  const fn = fnBody(a);
+  if (fn === null) return false; // a resolver, `r.bind(…)`, a number (timers/promises): a sleep
+  if (!fn.block)
+    return fn.body.trim() !== "" && (THROWS.test(fn.body.trim()) || !callsPlainName(fn.body));
+  const parts = statements(fn.body);
   if (parts.length === 0) return false;
-  if (BRANCHES.test(body)) return true;
-  return !parts.some(isPlainCall);
+  if (parts.some((st) => THROWS.test(st))) return true;
+  return !parts.some((st) => !BRANCH.test(st) && callsPlainName(st));
 }
 
 /** Whether a timer's callback only rejects: `reject`, or a body of `reject(…)` calls alone. */
 function onlyRejects(arg: string): boolean {
   const a = arg.trim();
   if (a === "reject") return true;
-  const parts = statements(fnBody(a) ?? "");
-  return parts.length > 0 && parts.every((st) => /^reject\s*\(/.test(st.trim().replace(LEAD, "")));
+  const fn = fnBody(a);
+  const parts = fn === null ? [] : fn.block ? statements(fn.body) : [fn.body.trim()];
+  return parts.length > 0 && parts.every((st) => /^reject\s*\(/.test(st.replace(LEAD, "")));
 }
 
-/** Whether `arg` (a `.catch(…)` argument) is a handler that does nothing. */
-function swallows(arg: string): boolean {
-  const body = fnBody(arg.trim());
-  return body !== null && /^(?:|undefined|null|void 0|\{\s*\})$/.test(body.trim());
+/**
+ * Whether `arg` (a rejection handler: `.catch(arg)`, `.then(_, arg)`) swallows the rejection.
+ * A function literal does when its body is empty. A name does unless this file declares it as
+ * a function with a body (a name from elsewhere, like `noop`, is assumed to swallow).
+ */
+function swallows(arg: string, m: string): boolean {
+  const a = arg.trim();
+  const fn = fnBody(a);
+  if (fn !== null) return /^(?:|undefined|null|void 0|\{\s*\})$/.test(fn.body.trim());
+  if (!new RegExp(`^${ID}(?:\\s*\\.\\s*${ID})*$`).test(a)) return false;
+  const decl = declarations(m).find((d) => d.name === a);
+  if (!decl) return true;
+  const text = m.slice(decl.start, decl.end + 1);
+  const named = new RegExp(
+    `^(?:function\\s*\\*?\\s*${ID}\\s*\\([^)]*\\)\\s*\\{([\\s\\S]*)\\}|(?:const|let|var)\\s+${ID}[^=]*=([\\s\\S]*))$`,
+  ).exec(text);
+  if (!named) return false;
+  if (named[1] !== undefined) return named[1].trim() === "";
+  const body = fnBody((named[2] ?? "").trim());
+  return body !== null && /^(?:|undefined|null|void 0|\{\s*\})$/.test(body.body.trim());
+}
+
+/**
+ * Whether the promise ending at `from` (just after its `)`, or after a name holding it) has a
+ * chained `.catch(h)` or `.then(_, h)` whose handler swallows the rejection.
+ */
+function chainSwallows(m: string, from: number): boolean {
+  let at = from;
+  for (;;) {
+    const link = new RegExp(`^[\\s)\\]]*\\.\\s*(${ID})\\s*\\(`).exec(m.slice(at));
+    if (!link) return false;
+    const o = at + link[0].length - 1;
+    const end = matchClose(m, o);
+    if (end < 0) return false;
+    const args = splitTop(m.slice(o + 1, end), ",");
+    if (link[1] === "catch" && swallows(args[0] ?? "", m)) return true;
+    if (link[1] === "then" && args.length > 1 && swallows(args[1] ?? "", m)) return true;
+    at = end + 1;
+  }
+}
+
+/** Whether position `p` sits in a `try { … }` whose `catch` block is empty. */
+function inEmptyTry(m: string, p: number): boolean {
+  for (const t of m.slice(0, p).matchAll(/\btry\s*\{/g)) {
+    const open = (t.index ?? 0) + t[0].length - 1;
+    const close = matchClose(m, open);
+    if (close > p && /^\s*catch\s*(?:\([^)]*\))?\s*\{\s*\}/.test(m.slice(close + 1))) return true;
+  }
+  return false;
 }
 
 /**
  * Whether the rejection of the promise whose executor holds the timer at `p` is swallowed:
- * the `new Promise(…)` is followed by `.catch(() => {})`, or is assigned to a name that later
- * gets one. A timer that rejects into a swallowed promise is only a wait.
+ * the `new Promise(…)` sits in a `try` with an empty `catch`, or is followed by a swallowing
+ * `.catch(…)` / `.then(_, …)` (`swallows`), or is assigned to a name that later gets one or is
+ * used in such a `try`. A timer that rejects into a swallowed promise is only a wait.
  */
 function swallowedAt(m: string, p: number): boolean {
   let open = -1;
@@ -311,21 +516,18 @@ function swallowedAt(m: string, p: number): boolean {
     if (c > p) [open, close] = [np.index ?? 0, c];
   }
   if (close < 0) return false;
-  const caught = (from: number, re: RegExp) => {
-    const c = re.exec(m.slice(from));
-    if (!c) return false;
-    const o = from + (c.index ?? 0) + c[0].length - 1;
-    const end = matchClose(m, o);
-    return end > 0 && swallows(m.slice(o + 1, end));
-  };
-  if (caught(close + 1, /^[\s)\]]*\.\s*catch\s*\(/)) return true;
+  if (inEmptyTry(m, open) || chainSwallows(m, close + 1)) return true;
   const named = new RegExp(`\\b(?:const|let|var)\\s+(${ID})\\s*(?::[^=;]*)?=\\s*$`).exec(
     m.slice(0, open),
   );
-  return (
-    named !== null &&
-    caught(close + 1, new RegExp(`(?<![\\w$.])${named[1]}\\s*\\.\\s*catch\\s*\\(`))
-  );
+  if (named === null) return false;
+  for (const use of m
+    .slice(close + 1)
+    .matchAll(new RegExp(`(?<![\\w$.])${named[1]}(?![\\w$])`, "g"))) {
+    const at = close + 1 + (use.index ?? 0);
+    if (inEmptyTry(m, at) || chainSwallows(m, at + use[0].length)) return true;
+  }
+  return false;
 }
 
 /** A function declaration: its name and the span of its whole text. */
@@ -519,7 +721,7 @@ function scanFile(source: string, bare: Set<string>, methods: Set<string>): File
     const text = m[open] === "(" ? m : stripped;
     const close = matchClose(text, open);
     const first = splitTop(close < 0 ? "" : text.slice(open + 1, close), ",")[0] ?? "";
-    if (doesWork(first) && !(onlyRejects(first) && swallowedAt(m, p))) return;
+    if (doesWork(first) && !(onlyRejects(first) && swallowedAt(text, p))) return;
     const lines = [lineOf(p), lineOf(close < 0 ? p : close)];
     const mark = lines.find(isMarked);
     if (mark !== undefined) {

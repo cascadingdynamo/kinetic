@@ -205,10 +205,52 @@ describe("findSleeps", () => {
       "const h = setInterval(() => { if (ready()) { clearInterval(h); r(); } }, 50);",
       "setTimeout(() => { log('late'); throw new Error('late'); }, 5);",
       "setTimeout(() => { note(); reject(new Error('late')); }, 5);",
-      "setTimeout(() => { for (const c of kids) c.kill(); done(); }, 5);",
       "await new Promise((_, reject) => setTimeout(reject, 5)).catch((e) => report(e));",
+      "setTimeout(() => { if (ready()) r(); }, 5);",
+      "setTimeout(() => {",
+      "  if (ready())",
+      "    r();",
+      "}, 5);",
+      "setTimeout(() => ok && reject(new Error('late')), 5);",
+      "setTimeout(() => { controller.abort(); }, 5);",
+      "setTimeout(() => ac.abort(), 5);",
+      "setTimeout(() => { timedOut = true; }, 5);",
+      "try { await new Promise((_, reject) => setTimeout(reject, 5)); } catch (e) { fail(e); }",
+      "const report = (e) => { log(e); };",
+      "await new Promise((_, reject) => setTimeout(reject, 5)).catch(report);",
     );
     expect(findSleeps(s)).toEqual([]);
+  });
+
+  it("counts a top-level plain call as a sleep even when the body branches or throws elsewhere", () => {
+    const s = src(
+      'await new Promise((r) => setTimeout(() => { if (debug) console.log("x"); r(); }, 2000));', // 1
+      "setTimeout(() => { if (0) {} r(); }, 5);", // 2
+      "setTimeout(() => { for (;false;); r(); }, 5);", // 3
+      "setTimeout(() => { r(); o.do; }, 5);", // 4
+      "setTimeout(() => { r(); const f = () => { throw 1; }; }, 5);", // 5
+      "setTimeout(() => { for (const c of kids) c.kill(); done(); }, 5);", // 6
+      "setTimeout(() => {", // 7
+      "  if (debug)",
+      "    console.log('x');",
+      "  r();",
+      "}, 5);",
+      "setTimeout(() => { try { r(); } catch {} }, 5);", // 12
+      "setTimeout(() => { while (busy()) spin(); r(); }, 5);", // 13
+    );
+    expect(findSleeps(s)).toEqual([1, 2, 3, 4, 5, 6, 7, 12, 13]);
+  });
+
+  it("counts an expression or assignment that calls a plain name as a sleep", () => {
+    const s = src(
+      "setTimeout(() => ok && r(), 5);", // 1
+      "setTimeout(() => (log(), r()), 5);", // 2
+      "setTimeout(() => (ok ? r() : r()), 5);", // 3
+      "setTimeout(() => { x = r(); }, 5);", // 4
+      "setTimeout(() => { const v = r(); }, 5);", // 5
+      "setTimeout(() => x = r(), 5);", // 6
+    );
+    expect(findSleeps(s)).toEqual([1, 2, 3, 4, 5, 6]);
   });
 
   it("counts a plain call in a timer callback as a sleep, whatever its arguments or neighbours", () => {
@@ -240,6 +282,26 @@ describe("findSleeps", () => {
       "  .catch((_e) => {});",
     );
     expect(findSleeps(s)).toEqual([1, 2, 4, 8]);
+  });
+
+  it("counts a reject timer swallowed by try/catch, .catch(noop) or .then(null, …) as a sleep", () => {
+    const s = src(
+      "try { await new Promise((_, reject) => setTimeout(reject, 2000)); } catch {}", // 1
+      "try {",
+      "  await new Promise((_, reject) => setTimeout(reject, 2000));", // 3
+      "} catch (e) {",
+      "}",
+      "await new Promise((_, reject) => setTimeout(reject, 5)).catch(noop);", // 6
+      "await new Promise((_, reject) => setTimeout(reject, 5)).then(null, () => {});", // 7
+      "await new Promise((_, reject) => setTimeout(reject, 5)).then(go).catch(() => {});", // 8
+      "const p = new Promise((_, reject) => setTimeout(reject, 5));", // 9
+      "try { await p; } catch {}",
+      "const q = new Promise((_, reject) => setTimeout(reject, 5));", // 11
+      "await q.then(undefined, noop);",
+      "const ignore = () => {};",
+      "await new Promise((_, reject) => setTimeout(reject, 5)).catch(ignore);", // 14
+    );
+    expect(findSleeps(s)).toEqual([1, 3, 6, 7, 8, 9, 11, 14]);
   });
 
   it("is not fooled by quotes in a regex or a string", () => {
