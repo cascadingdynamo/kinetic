@@ -7,13 +7,17 @@
 //                   (default 2.5); 0 turns the check off
 //   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
 // The busy loops are worker threads inside this process, so they end with it, even on SIGKILL.
-// Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash.
+// Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash. On the
+// virtual-display path the wrapper starts vitest (and Electron) in a further group of their own;
+// the wrapper ends that group on SIGTERM, and when the runner has to SIGKILL (a wedged wrapper,
+// a crash) it kills that group too, found through the wrapper's state file.
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism, freemem, constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { killRecorded } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GB = 2 ** 30;
@@ -76,6 +80,17 @@ export function memoryVerdict(availableBytes, minGb) {
   };
 }
 
+/**
+ * The exit code: 0 when every run passed, 1 when any run failed, 2 when a memory refusal stopped
+ * the runs before any failed. A failed run outranks the refusal, so a script that checks for 1
+ * does not miss it.
+ */
+export function finalCode({ runs, done, passed, refused }) {
+  if (passed < done) return 1;
+  if (refused) return 2;
+  return passed === runs ? 0 : 1;
+}
+
 /** The process's OS thread count, where the platform says (Linux), else null. */
 function threadCount() {
   try {
@@ -88,11 +103,24 @@ function threadCount() {
 
 const isWindows = process.platform === "win32";
 
-/** Signals a run's whole process group (its whole tree on Windows). Never throws. */
+/**
+ * Signals a run's whole process group (its whole tree on Windows). A SIGKILL also kills the
+ * test group the wrapper recorded in its state file (vitest and Electron run detached from the
+ * wrapper on the virtual-display path, so the wrapper's group does not hold them). Never throws.
+ */
 function killGroup(pid, sig) {
   if (isWindows) {
+    // taskkill /T walks the tree by parent pid, so it reaches the tests from the wrapper.
+    // After the wrapper has exited it cannot find them; leftovers are then the wrapper's job.
     spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
     return;
+  }
+  if (sig === "SIGKILL") {
+    try {
+      killRecorded(process.env.XDG_RUNTIME_DIR, pid);
+    } catch {
+      // a recorded process went away between the check and the kill
+    }
   }
   try {
     process.kill(-pid, sig);
@@ -101,8 +129,14 @@ function killGroup(pid, sig) {
   }
 }
 
+/**
+ * Whether anything in a run's process group is left. Windows has no process groups: this says
+ * false there, so after a normal run nothing checks for leftovers (and once the wrapper has
+ * exited, taskkill /T could not find its orphans anyway). On Windows the wrapper's direct mode
+ * ends its own vitest; the runner relies on that.
+ */
 function groupAlive(pid) {
-  if (isWindows) return false; // taskkill /T /F has ended the tree
+  if (isWindows) return false;
   try {
     process.kill(-pid, 0);
     return true;
@@ -147,13 +181,15 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     // A worker's exit event comes a few ms before its OS thread is gone: wait for the thread.
     await until(() => baseThreads === null || (threadCount() ?? 0) <= baseThreads, 2000);
   };
+  // test-integration.mjs gives its own tests 3 s to stop before it kills them. Tests of the
+  // runner shorten the wait.
+  const graceMs = Number(process.env.KINETIC_STRESS_GRACE_MS) || 5000;
   /** Ends the current run's process group: SIGTERM, then SIGKILL after a grace period. */
   const stopRun = async (sig = "SIGTERM") => {
     const c = child;
     if (!c?.pid) return;
     killGroup(c.pid, sig);
-    // test-integration.mjs gives its own tests 3 s to stop before it kills them
-    const done = await until(() => c.exitCode !== null || c.signalCode !== null, 5000);
+    const done = await until(() => c.exitCode !== null || c.signalCode !== null, graceMs);
     if (!(await until(() => !groupAlive(c.pid), done ? 2000 : 0))) killGroup(c.pid, "SIGKILL");
     await until(() => !groupAlive(c.pid), 2000);
   };
@@ -196,20 +232,23 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s), ${mem.message}`);
 
   let passed = 0;
-  let code = 0;
+  let done = 0;
+  let refused = false;
   for (let i = 1; i <= opts.runs && !stopping; i++) {
     if (i > 1) {
       const m = memoryVerdict(freemem(), opts.minMemGb);
       if (!m.ok) {
         console.error(`stress: stopped before run ${i}: ${m.message}`);
-        code = 2;
+        refused = true;
         break;
       }
     }
     const t0 = Date.now();
     child = spawn(process.execPath, [command, ...opts.files], {
       stdio: "inherit",
-      // its own process group, so a stop reaches vitest and Electron too
+      // its own process group, so a stop reaches the wrapper and kwin. vitest and Electron run
+      // in the wrapper's own detached group: the wrapper ends it on SIGTERM, and killGroup
+      // finds it through the wrapper's state file for a SIGKILL.
       detached: !isWindows,
     });
     const result = await new Promise((resolve) => {
@@ -217,11 +256,20 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       child.on("exit", (c, s) => resolve({ code: c, sig: s }));
     });
     if (stopping) break;
-    // anything the run left behind goes with it
+    // anything the run left behind goes with it (a wrapper that exited normally has already
+    // ended its test group and removed its state file; one that was killed has not)
     if (child.pid && groupAlive(child.pid)) await stopRun("SIGTERM");
+    if (child.pid && !isWindows) {
+      try {
+        killRecorded(process.env.XDG_RUNTIME_DIR, child.pid);
+      } catch {
+        // a recorded process went away between the check and the kill
+      }
+    }
     child = null;
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
     const ok = result.code === 0;
+    done++;
     if (ok) passed++;
     const how = result.error
       ? `could not start: ${result.error.message}`
@@ -234,5 +282,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   await stopLoad();
   report("stopped");
   console.log(`stress: ${passed}/${opts.runs} runs passed`);
-  process.exit(code || (passed === opts.runs ? 0 : 1));
+  process.exit(finalCode({ runs: opts.runs, done, passed, refused }));
 }

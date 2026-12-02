@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as stress from "../test-integration-stress.mjs";
 
-const { parseArgs, memoryVerdict } = stress;
+const { parseArgs, memoryVerdict, finalCode } = stress;
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "..", "test-integration-stress.mjs");
 const GB = 2 ** 30;
 
@@ -66,6 +66,18 @@ describe("memoryVerdict", () => {
   });
 });
 
+describe("finalCode", () => {
+  it("is 0 when every run passed and 1 when any failed", () => {
+    expect(finalCode({ runs: 3, done: 3, passed: 3, refused: false })).toBe(0);
+    expect(finalCode({ runs: 3, done: 3, passed: 2, refused: false })).toBe(1);
+  });
+  it("is 2 for a memory refusal only when every run before it passed", () => {
+    expect(finalCode({ runs: 3, done: 1, passed: 1, refused: true })).toBe(2);
+    // a failed run outranks the refusal, so a script checking for 1 still sees it
+    expect(finalCode({ runs: 3, done: 2, passed: 1, refused: true })).toBe(1);
+  });
+});
+
 /** A fake test command, run in place of the integration tests (no shell involved). */
 function fake(dir: string, body: string): string {
   const f = join(dir, "fake.mjs");
@@ -80,10 +92,11 @@ function run(
   args: string[],
   command: string,
   onLine?: (line: string, child: ChildProcess) => void,
+  env: Record<string, string> = {},
 ): Promise<{ code: number | null; signal: string | null; out: string; reports: Report[] }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [RUNNER, ...args], {
-      env: { ...process.env, KINETIC_STRESS_COMMAND: command },
+      env: { ...process.env, KINETIC_STRESS_COMMAND: command, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
@@ -115,9 +128,21 @@ const alive = (pid: number) => {
   }
 };
 
+// Signals end a Windows process outright (no handler runs), so these tests are POSIX-only;
+// on Windows the runner relies on Ctrl-C reaching the whole console and on taskkill /T.
+const posixOnly = process.platform === "win32";
+
 describe("the stress runner", () => {
   let dir = "";
+  /** Pids a test started; killed afterwards so a failing test leaves nothing running. */
+  let started: number[] = [];
   afterEach(() => {
+    for (const pid of started) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {}
+    }
+    started = [];
     if (dir) rmSync(dir, { recursive: true, force: true });
     dir = "";
   });
@@ -172,35 +197,91 @@ describe("the stress runner", () => {
   });
 
   for (const sig of ["SIGTERM", "SIGINT"] as const) {
-    it(`on ${sig} mid-run, stops the loops and leaves no process of the test command behind`, async () => {
+    it.skipIf(posixOnly)(
+      `on ${sig} mid-run, stops the loops and leaves no process of the test command behind`,
+      async () => {
+        dir = mkdtempSync(join(tmpdir(), "kstress-"));
+        // The fake test starts a grandchild that would run for a minute, prints both pids, and waits.
+        const cmd = fake(
+          dir,
+          [
+            'import { spawn } from "node:child_process";',
+            'const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });',
+            'console.log("fake-pids " + JSON.stringify([process.pid, g.pid]));',
+            "setInterval(() => {}, 1000);",
+          ].join("\n"),
+        );
+        let pids: number[] = [];
+        const r = await run(
+          ["--self-test", "--load", "2", "--runs", "3", "--min-mem-gb", "0"],
+          cmd,
+          (line, child) => {
+            const m = /^fake-pids (.*)$/.exec(line);
+            if (m) {
+              pids = JSON.parse(m[1] as string);
+              started.push(...pids);
+              child.kill(sig);
+            }
+          },
+        );
+        expect(pids, r.out).toHaveLength(2);
+        expect(r.code, r.out).toBe(sig === "SIGTERM" ? 143 : 130);
+        expect(r.reports.find((x) => x.phase === "stopped")?.workers, r.out).toBe(0);
+        expect(r.out).not.toMatch(/run 2\/3/); // no further run started
+        for (const pid of pids) expect(alive(pid), `pid ${pid} still alive`).toBe(false);
+      },
+    );
+  }
+
+  // Like test-integration.mjs on the kwin path: the wrapper starts the tests in their own
+  // process group and records that group in a state file. This wrapper is wedged: it passes
+  // SIGTERM on but never exits, and the tests ignore SIGTERM. Only the runner's SIGKILL
+  // escalation can end them, and it must reach the recorded group, not just the wrapper's.
+  it.skipIf(posixOnly || !existsSync("/proc/self/stat"))(
+    "SIGKILL escalation also ends the detached test group the wrapper recorded",
+    async () => {
       dir = mkdtempSync(join(tmpdir(), "kstress-"));
-      // The fake test starts a grandchild that would run for a minute, prints both pids, and waits.
       const cmd = fake(
         dir,
         [
           'import { spawn } from "node:child_process";',
-          'const g = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });',
-          'console.log("fake-pids " + JSON.stringify([process.pid, g.pid]));',
+          'import { readFileSync, writeFileSync } from "node:fs";',
+          'import { join } from "node:path";',
+          "const start = (pid) => {",
+          '  const s = readFileSync("/proc/" + pid + "/stat", "utf8");',
+          '  return s.slice(s.lastIndexOf(")") + 2).split(" ")[19];',
+          "};",
+          // "vitest" in its command line, as the real group leader has
+          'const g = spawn(process.execPath, ["-e", "process.on(\'SIGTERM\', () => {}); console.log(\'ready\'); setInterval(() => {}, 1000)", "vitest"], { stdio: ["ignore", "pipe", "ignore"], detached: true });',
+          'const socket = "kinetic-test-" + process.pid + "-abcdef";',
+          'writeFileSync(join(process.env.XDG_RUNTIME_DIR, socket + ".json"), JSON.stringify({',
+          "  socket,",
+          "  wrapper: { pid: process.pid, start: start(process.pid) },",
+          "  group: { pid: g.pid, start: start(g.pid) },",
+          "}));",
+          'process.on("SIGTERM", () => { try { process.kill(-g.pid, "SIGTERM"); } catch {} });',
+          "// the pids go out once the tests ignore SIGTERM, so only a SIGKILL can end them",
+          'g.stdout.once("data", () => console.log("fake-pids " + JSON.stringify([process.pid, g.pid])));',
           "setInterval(() => {}, 1000);",
         ].join("\n"),
       );
       let pids: number[] = [];
       const r = await run(
-        ["--self-test", "--load", "2", "--runs", "3", "--min-mem-gb", "0"],
+        ["--load", "1", "--runs", "1", "--min-mem-gb", "0"],
         cmd,
         (line, child) => {
           const m = /^fake-pids (.*)$/.exec(line);
           if (m) {
             pids = JSON.parse(m[1] as string);
-            child.kill(sig);
+            started.push(...pids);
+            child.kill("SIGTERM");
           }
         },
+        { XDG_RUNTIME_DIR: dir, KINETIC_STRESS_GRACE_MS: "300" },
       );
       expect(pids, r.out).toHaveLength(2);
-      expect(r.code, r.out).toBe(sig === "SIGTERM" ? 143 : 130);
-      expect(r.reports.find((x) => x.phase === "stopped")?.workers, r.out).toBe(0);
-      expect(r.out).not.toMatch(/run 2\/3/); // no further run started
+      expect(r.code, r.out).toBe(143);
       for (const pid of pids) expect(alive(pid), `pid ${pid} still alive`).toBe(false);
-    });
-  }
+    },
+  );
 });

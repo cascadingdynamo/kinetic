@@ -223,19 +223,57 @@ export function reapStale(runtime, d = realDeps()) {
       continue;
     }
     if (d.start(w.pid) === w.start) continue; // its wrapper is still running: not stale
-    if (same(r.kwin, socket, d)) d.kill(r.kwin.pid, "SIGKILL");
-    // the group leader must be the vitest we started, and lead its own group
-    if (r.group && same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
-      d.kill(-r.group.pid, "SIGKILL");
-    } else {
-      // no group recorded (killed first) or its leader is gone: find the children by the
-      // private socket in their environment
-      for (const pid of d.byEnv(socket)) if (validPid(pid, d)) d.kill(pid, "SIGKILL");
-    }
-    for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
+    killRun(runtime, f, r, socket, d);
     reaped++;
   }
   return reaped;
+}
+
+/** SIGKILLs a recorded run's kwin and test group (each only once proven ours); drops its files. */
+function killRun(runtime, f, r, socket, d) {
+  if (same(r.kwin, socket, d)) d.kill(r.kwin.pid, "SIGKILL");
+  // the group leader must be the vitest we started, and lead its own group
+  if (r.group && same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
+    d.kill(-r.group.pid, "SIGKILL");
+  } else {
+    // no group recorded (killed first) or its leader is gone: find the children by the
+    // private socket in their environment
+    for (const pid of d.byEnv(socket)) if (validPid(pid, d)) d.kill(pid, "SIGKILL");
+  }
+  for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
+}
+
+/**
+ * Kills the run that the wrapper with pid `wrapperPid` recorded, whether or not that wrapper is
+ * still alive. For a caller that started the wrapper (the stress runner) and must end vitest and
+ * Electron too: they run in their own process group, which a signal to the wrapper's group
+ * misses. Same proofs as reapStale. Returns how many runs it killed. Synchronous, so it works
+ * in an exit handler.
+ */
+export function killRecorded(runtime, wrapperPid, d = realDeps()) {
+  if (!runtime || !d.hasProc || !Number.isInteger(wrapperPid)) return 0;
+  let killed = 0;
+  let files;
+  try {
+    files = d.list(runtime);
+  } catch {
+    return 0;
+  }
+  for (const f of files) {
+    if (!f.startsWith(`${RUN_PREFIX}${wrapperPid}-`) || !f.endsWith(".json")) continue;
+    let r;
+    try {
+      r = JSON.parse(d.read(join(runtime, f)));
+    } catch {
+      continue;
+    }
+    const socket =
+      typeof r?.socket === "string" && /^kinetic-test-[\w-]+$/.test(r.socket) ? r.socket : null;
+    if (!socket || r?.wrapper?.pid !== wrapperPid) continue;
+    killRun(runtime, f, r, socket, d);
+    killed++;
+  }
+  return killed;
 }
 
 function connects(path) {
