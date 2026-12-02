@@ -10,6 +10,7 @@ import { ErrorIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
+import { newErrorsWords } from "./tab-badge.js";
 
 /** Focuses Output's log once it is on the page (the button that was clicked is gone by then). */
 function focusLog(tries = 3): void {
@@ -20,7 +21,7 @@ function focusLog(tries = 3): void {
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
-  const words = n > 0 ? `${n} new ${n === 1 ? "error" : "errors"}` : "";
+  const words = newErrorsWords(n);
   return (
     <span data-status="output" data-count={n}>
       <BadgeGroup

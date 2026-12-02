@@ -844,6 +844,124 @@ describe.each([
     ).toEqual(["Close Preview", false, false]);
   });
 
+  /** Every dock tab's box, by panel: equal before and after means no tab moved or resized. */
+  const TAB_BOXES = `JSON.stringify([...document.querySelectorAll('[data-dock] .dv-tab')].map((t) => {
+    const r = t.getBoundingClientRect(); return [t.querySelector('.k-tab')?.dataset.panel, r.left, r.top, r.width, r.height]; }))`;
+  const dvTab = (id: string) =>
+    `document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').closest('.dv-tab')`;
+  /** Replaces the test check source with `e` errors and `w` warnings. */
+  const setChecks = (a: AppHarness, e: number, w: number) =>
+    a.ui(`(() => { window.__off?.(); window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src',
+      get: () => [...Array.from({ length: ${e} }, () => ({ severity: 'error', message: 'e' })),
+        ...Array.from({ length: ${w} }, () => ({ severity: 'warning', message: 'w' }))], subscribe: () => () => {} });
+      return 0; })()`);
+
+  it("the Live Checks tab keeps its width for 0, 3 and 120 checks; its name says the counts", async () => {
+    const a = await start();
+    expect(await a.ui("window.__kineticTest.api.checks.counts()")).toEqual({
+      errors: 0,
+      warnings: 0,
+    });
+    const TAB = dvTab("checks");
+    const FACE = `${TAB}.querySelector('.k-tab-slot').textContent`;
+    const rest = await a.ui(TAB_BOXES);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks");
+    // the slot is there, empty, at 0
+    expect(
+      await a.ui(`${TAB}.querySelector('.k-tab-slot').getBoundingClientRect().width > 0`),
+    ).toBe(true);
+
+    await setChecks(a, 0, 3);
+    await a.waitFor(`${FACE} === '3'`, { label: "the tab shows 3" });
+    await a.settle();
+    expect(await a.ui(TAB_BOXES)).toBe(rest);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks, 3 warnings");
+
+    await setChecks(a, 120, 3);
+    await a.waitFor(`${FACE} === '99+'`, { label: "the tab shows 99+" });
+    await a.settle();
+    expect(await a.ui(TAB_BOXES)).toBe(rest);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe(
+      "Live Checks, 120 errors, 3 warnings",
+    );
+
+    await setChecks(a, 0, 0);
+    await a.waitFor(`${FACE} === ''`, { label: "the tab shows no count" });
+    await a.settle();
+    expect(await a.ui(TAB_BOXES)).toBe(rest);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks");
+  });
+
+  it("a tab's name keeps the badge's words when Dockview rebuilds the tab (a move)", async () => {
+    const a = await start();
+    await setChecks(a, 2, 3);
+    await a.waitFor(
+      `${dvTab("checks")}.getAttribute('aria-label') === 'Live Checks, 2 errors, 3 warnings'`,
+      {
+        label: "the name has the words",
+      },
+    );
+    const group = (await a.ui(
+      `(() => { const j = window.__kineticLayout.serialize(); const find = (n) => n.type === 'leaf' ? (n.data.views.includes('preview') ? n.data.id : null) : n.data.map(find).find(Boolean) ?? null; return find(j.grid.root); })()`,
+    )) as string;
+    expect(group).toBeTruthy();
+    expect(
+      await a.ui(
+        `window.__kineticLayout.applyChoice('checks', { k: 'stack', group: ${JSON.stringify(group)} })`,
+      ),
+    ).toBe(true);
+    await a.waitFor(
+      `${dvTab("checks")}?.closest('.dv-groupview')?.querySelector('.k-tab[data-panel="preview"]') != null`,
+      { label: "Live Checks is a tab beside Preview" },
+    );
+    await a.settle();
+    expect(await a.ui(`${dvTab("checks")}.getAttribute('aria-label')`)).toBe(
+      "Live Checks, 2 errors, 3 warnings",
+    );
+    expect(await a.ui(`${dvTab("preview")}.getAttribute('aria-label')`)).toBe("Preview");
+  });
+
+  it("hovering a tab badge shows its words in a tooltip under it", async () => {
+    const a = await start();
+    await setChecks(a, 2, 3);
+    const ANCHOR = `${dvTab("checks")}.querySelector('.k-tab-slot .k-tip-anchor')`;
+    await a.waitFor(`!!${ANCHOR}`, { label: "the badge has a tooltip" });
+    const [x, y] = (await a.ui(`(() => { const r = ${ANCHOR}.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    await a.waitFor(
+      "!!document.querySelector('[role=tooltip]') && getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
+      { label: "the badge's tooltip is shown" },
+    );
+    expectTipUnder((await a.ui(TIP_PLACE(ANCHOR))) as TipPlace | null, "2 errors, 3 warnings");
+  });
+
+  it("the Output tab keeps its width for 0 and 5 unseen errors; its name says them", async () => {
+    const a = await start();
+    // Output opens beside the Timeline; showing the Timeline again hides it, so errors stay unseen
+    await a.ui("window.__kineticLayout.showPanel('output'), 0");
+    await a.waitFor(`!!${dvTab("output")}`, { label: "Output has a tab" });
+    await a.ui("window.__kineticLayout.showPanel('timeline'), 0");
+    await a.waitFor(`!${dvTab("output")}.classList.contains('dv-active-tab')`, {
+      label: "Output is hidden",
+    });
+    await a.settle();
+    const TAB = dvTab("output");
+    const rest = await a.ui(TAB_BOXES);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Output");
+    await a.ui(
+      "window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Fail', category: 'View', run: () => { throw new Error('[project] on purpose'); } }), 0",
+    );
+    for (let i = 0; i < 5; i++)
+      await a.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
+    await a.waitFor(`${TAB}.querySelector('.k-tab-slot').textContent === '5'`, {
+      label: "the tab shows 5",
+    });
+    await a.settle();
+    expect(await a.ui(TAB_BOXES)).toBe(rest);
+    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Output, 5 new errors");
+  });
+
   it("a mouse click on a tab leaves the focus where it was", async () => {
     const a = await start();
     await a.ui("document.querySelector('.k-menubar-btn').focus()");
@@ -896,6 +1014,28 @@ describe.skipIf(!shots)("look review screenshots", () => {
     app.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
     await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
     await save(app, "dialog.png");
+  });
+  it("tab badges: Live Checks with errors and warnings, Output with unseen errors, the tooltip", async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
+    await app.ui(`(() => { window.__kineticTest.api.registerCheckSource({ id: 'test.src', subscribe: () => () => {},
+      get: () => [...Array.from({ length: 2 }, () => ({ severity: 'error', message: 'e' })),
+        ...Array.from({ length: 3 }, () => ({ severity: 'warning', message: 'w' }))] });
+      window.__kineticLayout.showPanel('output'); window.__kineticLayout.showPanel('timeline');
+      window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Fail', category: 'View', run: () => { throw new Error('[project] on purpose'); } });
+      return 0; })()`);
+    for (let i = 0; i < 4; i++)
+      await app.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
+    await app.settle();
+    await save(app, "tab-badges.png");
+    const [x, y] =
+      (await app.ui(`(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-slot').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    app.input({ type: "mouseMove", x: x as number, y: y as number });
+    await app.waitFor("!!document.querySelector('[role=tooltip]')", {
+      label: "the badge's tooltip",
+    });
+    await save(app, "tab-badge-tooltip.png");
   });
   it("the start screen", async () => {
     app = await launchApp({ size: [1280, 800] });

@@ -1,6 +1,7 @@
 /**
- * What a dock tab shows, from kit parts: the title, a badge slot (empty for now; a panel's
- * `tabBadge` fills it) and the close button, a kit IconButton. Dockview owns the tab itself
+ * What a dock tab shows, from kit parts: the title, a badge slot (a panel's `tabBadge`, or empty)
+ * and the close button, a kit IconButton. The badge's words come up through the kit's
+ * `BadgeWordsProvider` to `onWords`; KTab puts them in the tab's name. Dockview owns the tab itself
  * (`.dv-tab`: role, focus, the underline); KTab in dockview-adapter.ts mounts one React root per
  * tab through `mountTabContent`, and disposes it when Dockview disposes the tab.
  *
@@ -8,18 +9,39 @@
  * is shown only on hover, focus and the shown tab; it always holds its place, so nothing shifts.
  * It closes only on a click whose press began on it (or a keyboard or programmatic click).
  */
-import { useRef } from "react";
+import { Component, type ReactNode, useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { CloseIcon } from "../look/icons.js";
+import { BadgeGroup, BadgeWordsProvider } from "../look/kit/BadgeGroup.js";
 import { IconButton } from "../look/kit/IconButton.js";
 
 export interface DockTabContentProps {
   title: string;
   onClose(): void;
+  /** The panel's tab badge (its `tabBadge`), or null/undefined for none: the slot stays empty. */
+  slot?: ReactNode;
+  /** Gets the badge's words ("2 errors, 3 warnings"; "" when there are none). Keep it stable. */
+  onWords?: ((words: string) => void) | undefined;
 }
 
-export function DockTabContent({ title, onClose }: DockTabContentProps) {
+/** A badge that throws keeps an empty slot of the same width, so the tab never changes width;
+    the title and close button stay. */
+class BadgeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? (
+      <BadgeGroup place="tab" label="" badges={[null]} />
+    ) : (
+      this.props.children
+    );
+  }
+}
+
+export function DockTabContent({ title, onClose, slot, onWords }: DockTabContentProps) {
   // Whether a press began on the visible button: "down" while it is held, "up" once it lifted on
   // the button (its click comes next). A touch tap on a hidden tab's close spot shows the tab on
   // its press (Dockview), which reveals the button under the finger before the tap's click is
@@ -35,7 +57,13 @@ export function DockTabContent({ title, onClose }: DockTabContentProps) {
   return (
     <>
       <span className="k-tab-title">{title}</span>
-      <span className="k-tab-slot" />
+      <span className="k-tab-slot">
+        {slot !== null && slot !== undefined && (
+          <BadgeWordsProvider onWords={onWords ?? null}>
+            <BadgeBoundary>{slot}</BadgeBoundary>
+          </BadgeWordsProvider>
+        )}
+      </span>
       <span className="k-tab-close">
         <IconButton
           size="sm"

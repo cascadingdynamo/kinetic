@@ -28,7 +28,7 @@ import {
   ToStartIcon,
 } from "./icons.js";
 import { Badge, BadgeSlot } from "./kit/Badge.js";
-import { BadgeGroup } from "./kit/BadgeGroup.js";
+import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
 import { Dialog } from "./kit/Dialog.js";
@@ -321,6 +321,13 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
               <Badge key="w" name="warning" tone="warn" icon={<AlertIcon />} count={1} />,
             ]}
           />
+          <BadgeWordsProvider onWords={null}>
+            <BadgeGroup
+              place="tab"
+              label="2 errors, 3 warnings"
+              badges={[<Badge key="e" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
+            />
+          </BadgeWordsProvider>
           <span className="k-kit-gap" />
           <Tooltip title="Go to frame" shortcut="Ctrl+G">
             <Button size="sm">Hover for a tip</Button>

@@ -6,7 +6,7 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
-import { getPanel, getPanels, minOf, subscribePanels } from "../panels/registry.js";
+import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import { floorsFor, fromSerialized, leavesOf, loadable } from "./dock-tree.js";
 import { type Box, Dock } from "./dockview-adapter.js";
@@ -467,6 +467,7 @@ export const layout = {
       tabs: {
         menu: openTabMenu,
         press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
+        slot: tabBadgeOf,
       },
     });
     drag = createDragMachine(dragDeps());

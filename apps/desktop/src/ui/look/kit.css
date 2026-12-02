@@ -838,7 +838,7 @@ button.k-status-item:hover {
   display: inline-flex;
   flex: none;
   align-items: center;
-  width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
+  width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
 }
 /* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
@@ -853,6 +853,10 @@ button.k-status-item:hover {
   align-items: center;
   /* Not on the text baseline: an empty slot has none, so the line would change with the counts. */
   vertical-align: middle;
+}
+/* In a dock tab: as tall as the tab (so the whole height shows the tooltip), no padding. */
+.k-badge-group--tab {
+  align-self: stretch;
 }
 .k-badge-group .k-tip-anchor {
   flex: 1;

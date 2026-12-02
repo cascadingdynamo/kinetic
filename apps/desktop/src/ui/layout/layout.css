@@ -114,7 +114,16 @@
 .k-dockview .dv-tab:hover > .k-tab {
   color: var(--k-text);
 }
-/* The slot for a panel's tab badge: empty, it takes no room (and no flex gap). */
+/* The slot for a panel's tab badge: always one badge wide, so the tab never changes width with
+   the count; as tall as the tab. A panel without one leaves it empty: then it takes no room (and
+   no flex gap). */
+.k-tab-slot {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  width: var(--k-badge-slot-w);
+  font-size: var(--k-text-xs);
+}
 .k-tab-slot:empty {
   display: none;
 }

@@ -8,17 +8,35 @@
  *   visually hidden copy of them).
  * - an empty label: the same empty slots and no button (no project yet).
  * - `place="status"` has the status bar item's height and padding; `"inline"` sits in a panel.
+ * - `place="tab"` sits in a dock tab, as tall as the tab, with no padding of its own. It is never
+ *   a button (a control inside a tab is a nested control; `onClick` is ignored) and never speaks
+ *   (the status bar's count already does). Its words are the tooltip and go up to the tab through
+ *   `BadgeWordsProvider`, which puts them in the tab's own name.
  */
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext, useLayoutEffect } from "react";
 import { BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
 import { Announce, VisuallyHidden } from "./VisuallyHidden.js";
+
+const BadgeWordsContext = createContext<((words: string) => void) | null>(null);
+
+/** Wraps a container that names itself after the `place="tab"` badges inside it (a dock tab):
+    `onWords` gets their words, and "" when they go. Keep `onWords` stable. */
+export function BadgeWordsProvider({
+  onWords,
+  children,
+}: {
+  onWords: ((words: string) => void) | null;
+  children: ReactNode;
+}) {
+  return <BadgeWordsContext.Provider value={onWords}>{children}</BadgeWordsContext.Provider>;
+}
 
 export interface BadgeGroupProps {
   label: string;
   badges: readonly (ReactNode | null)[];
   onClick?: () => void;
-  place?: "status" | "inline";
+  place?: "status" | "inline" | "tab";
   /** Add the live region (default true). */
   announce?: boolean;
 }
@@ -30,6 +48,13 @@ export function BadgeGroup({
   place = "status",
   announce = true,
 }: BadgeGroupProps) {
+  const inTab = place === "tab";
+  const tell = useContext(BadgeWordsContext);
+  useLayoutEffect(() => {
+    if (!inTab || !tell) return;
+    tell(label);
+    return () => tell("");
+  }, [inTab, tell, label]);
   // Index keys are right here: a slot is its position (errors, warnings), never reordered.
   const slots = badges.map((b, i) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: slots never reorder
@@ -37,7 +62,7 @@ export function BadgeGroup({
   ));
   const inner = place === "status" ? "k-badge-row k-status-item" : "k-badge-row";
   let face: ReactNode;
-  if (label !== "" && onClick) {
+  if (label !== "" && onClick && !inTab) {
     face = (
       <Tooltip title={label}>
         <button type="button" className={inner} aria-label={label} onClick={onClick}>
@@ -50,7 +75,7 @@ export function BadgeGroup({
       <Tooltip title={label}>
         <span className={inner}>
           {slots}
-          {!announce && <VisuallyHidden>{label}</VisuallyHidden>}
+          {!announce && !inTab && <VisuallyHidden>{label}</VisuallyHidden>}
         </span>
       </Tooltip>
     );
@@ -60,7 +85,7 @@ export function BadgeGroup({
   return (
     <span className={`k-badge-group k-badge-group--${place}`} data-badge-group>
       {face}
-      {announce && <Announce>{label}</Announce>}
+      {announce && !inTab && <Announce>{label}</Announce>}
     </span>
   );
 }

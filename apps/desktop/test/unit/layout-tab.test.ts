@@ -48,8 +48,20 @@ function fakeElement() {
       listeners.get(t)?.delete(f);
     },
     querySelector: () => null,
+    /** Dockview's `.dv-tab` holding it, once a test puts it in one. */
+    parentElement: null as FakeTab | null,
   };
 }
+/** Dockview's tab element, as far as KTab names it. */
+function fakeTab() {
+  const attrs = new Map<string, string>();
+  return {
+    classList: { contains: (c: string) => c === "dv-tab" },
+    getAttribute: (n: string) => attrs.get(n) ?? null,
+    setAttribute: (n: string, v: string) => void attrs.set(n, v),
+  };
+}
+type FakeTab = ReturnType<typeof fakeTab>;
 type Fake = ReturnType<typeof fakeElement>;
 
 beforeEach(() => {
@@ -60,7 +72,7 @@ afterEach(() => {
   roots.length = 0;
 });
 
-const { KTab } = await import("../../src/ui/layout/dockview-adapter.js");
+const { KTab, tabName } = await import("../../src/ui/layout/dockview-adapter.js");
 
 /** Dockview's init parameters, as far as KTab reads them. */
 function params(id: string, title: string) {
@@ -103,6 +115,17 @@ describe("DockTabContent", () => {
     expect(button).toMatch(/aria-label="Close Preview"/);
     expect(button).toMatch(/tabindex="-1"/);
     expect(html).toMatch(/<svg[^>]*class="k-icon k-icon--sm"/);
+  });
+
+  it("puts a panel's badge in the slot", () => {
+    const withBadge = renderToStaticMarkup(
+      createElement(DockTabContent, {
+        title: "Live Checks",
+        onClose: () => {},
+        slot: createElement("i", null, "B"),
+      }),
+    );
+    expect(withBadge).toMatch(/<span class="k-tab-slot"><i>B<\/i><\/span>/);
   });
 
   it("has no tooltip on the close button (a close X needs none; the owner's call)", () => {
@@ -168,6 +191,40 @@ describe("KTab", () => {
     const tab = new KTab(true);
     tab.init(params("preview", "Preview").p as never);
     expect(roots).toHaveLength(0);
+    tab.dispose();
+  });
+
+  it("names Dockview's tab with the title and the badge's words, and keeps them on a rename", () => {
+    const badge = createElement("i");
+    const tab = new KTab(false, {
+      menu: () => {},
+      slot: (id) => (id === "checks" ? badge : null),
+    });
+    const { p, rename } = params("checks", "Live Checks");
+    const dv = fakeTab();
+    dv.setAttribute("aria-label", "Live Checks");
+    (tab.element as unknown as Fake).parentElement = dv;
+    tab.init(p as never);
+    const props = () =>
+      roots[0]?.rendered?.props as unknown as { slot: unknown; onWords(w: string): void };
+    expect(props().slot).toBe(badge);
+    props().onWords("2 errors, 3 warnings");
+    expect(dv.getAttribute("aria-label")).toBe("Live Checks, 2 errors, 3 warnings");
+    // Dockview sets the bare title on a rename (its own listener); the words stay
+    dv.setAttribute("aria-label", "Checks");
+    rename("Checks");
+    expect(dv.getAttribute("aria-label")).toBe("Checks, 2 errors, 3 warnings");
+    props().onWords("");
+    expect(dv.getAttribute("aria-label")).toBe("Checks");
+    expect(tabName(tab.element as never)).toBe("Checks");
+    tab.dispose();
+  });
+
+  it("a panel without a badge gets none, and its name is its title", () => {
+    const tab = new KTab(false, { menu: () => {}, slot: () => null });
+    tab.init(params("preview", "Preview").p as never);
+    expect(roots[0]?.rendered?.props.slot).toBeNull();
+    expect(tabName(tab.element as never)).toBe("Preview");
     tab.dispose();
   });
 });

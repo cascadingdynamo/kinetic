@@ -3,7 +3,7 @@
  * component and default place. Registering it makes it appear in the Window menu, Ctrl+K
  * ("Show Live Checks"), the presets and layout validation. A panel reads and writes only the store.
  */
-import type { FC } from "react";
+import { createElement, type FC, type ReactElement } from "react";
 
 export type Placement = "left" | "centre" | "right" | "bottom";
 
@@ -26,6 +26,12 @@ export interface PanelDef<P extends object = object> {
    * (every load stamps it). The drag planner refuses drops below it once it is wired in (Task 10).
    */
   minSize?: { width?: number; height?: number };
+  /**
+   * Drawn in the panel's tab, after its title: a kit `BadgeGroup` with `place="tab"`, one fixed
+   * slot holding a count (or nothing). Its words become the tooltip and join the tab's name.
+   * Gets the same `props` as `component`.
+   */
+  tabBadge?: FC<P>;
 }
 
 /** The minimum of a panel that sets none: a tab strip plus a little body. */
@@ -82,4 +88,10 @@ export function minOf(panelId: string): { width: number; height: number } {
     width: m?.width ?? DEFAULT_PANEL_MIN.width,
     height: m?.height ?? DEFAULT_PANEL_MIN.height,
   };
+}
+
+/** Panel `panelId`'s tab badge, with its props; null when it has none (or is not registered). */
+export function tabBadgeOf(panelId: string): ReactElement | null {
+  const def = panels.get(panelId);
+  return def?.tabBadge ? createElement(def.tabBadge, def.props ?? {}) : null;
 }
