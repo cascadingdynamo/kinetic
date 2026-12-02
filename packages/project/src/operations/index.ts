@@ -1,6 +1,6 @@
 import { setMemberAt } from "../json-edit.js";
 import { getOperation } from "./registry.js";
-import { sameDocument, sameJson } from "./self-check.js";
+import { sameDocument } from "./self-check.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
 export { getOperation, registerOperation } from "./registry.js";
@@ -21,7 +21,7 @@ export type { Operation, OperationCall, ProjectDoc } from "./types.js";
 export function applyOperation(
   doc: ProjectDoc,
   call: OperationCall,
-): { doc: ProjectDoc; inverse: OperationCall } | { problem: string } {
+): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
   try {
     const op = getOperation(call.type);
     if (!op) return { problem: `Unknown operation "${call.type}"` };
@@ -39,7 +39,8 @@ export function applyOperation(
     const undo = undoProblem(next, inverse);
     if (undo !== null)
       return {
-        problem: `The old value can't be written back, so the change couldn't be undone: ${undo}`,
+        kind: "undo-impossible",
+        problem: `This change couldn't be undone: ${undo.charAt(0).toLowerCase()}${undo.slice(1)}, so Kinetic can't write it back. Fix it in project.json.`,
       };
     return { doc: next, inverse };
   } catch (e) {
@@ -49,6 +50,17 @@ export function applyOperation(
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Why an operation was refused, in plain English for the log. `kind: "undo-impossible"`: the
+ * change itself is fine, but its undo would be refused (hard rule 3), for example removing a
+ * hand-written pref whose value Kinetic can't write back; the reason names it and says to fix it
+ * in project.json. Every other refusal has no kind.
+ */
+export interface OperationProblem {
+  problem: string;
+  kind?: "undo-impossible";
+}
 
 /** The reason `call` would be refused on `doc`, or null. */
 function undoProblem(doc: ProjectDoc, call: OperationCall): string | null {
@@ -93,7 +105,8 @@ function diff(a: Record<string, unknown>, b: Record<string, unknown>, path: stri
     const had = Object.hasOwn(a, k);
     const x = a[k];
     const y = b[k];
-    if (had && sameJson(x, y)) continue;
+    // key order counts: an object the file holds in another order is rewritten in the new one
+    if (had && sameDocument(x, y)) continue;
     if (had && isObject(x) && isObject(y)) {
       const inner = keyEditsKeepOrder(x, y) ? diff(x, y, [...path, k]) : undefined;
       if (!inner || inner.length > MAX_EDITS_PER_OBJECT) out.push({ path: [...path, k], value: y });
@@ -113,7 +126,7 @@ function diff(a: Record<string, unknown>, b: Record<string, unknown>, path: stri
 export function applyOperationToText(
   text: string,
   call: OperationCall,
-): { text: string; inverse: OperationCall } | { problem: string } {
+): { text: string; inverse: OperationCall } | OperationProblem {
   const src = text.startsWith("﻿") ? text.slice(1) : text;
   let doc: unknown;
   try {

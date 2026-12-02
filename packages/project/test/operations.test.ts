@@ -346,9 +346,8 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
       const start = `{\n  "prefs": {\n    "acme.a.b": ${old}\n  }\n}\n`;
       for (const call of [set("acme.a.b", 1), set("acme.a.b")]) {
         const r = applyOperationToText(start, call);
-        expect(problem(r)).toMatch(
-          /can't be written back, so the change couldn't be undone.*acme\.a\.b/,
-        );
+        expect(r).toMatchObject({ kind: "undo-impossible" });
+        expect(problem(r)).toMatch(/couldn't be undone.*acme\.a\.b.*Fix it in project\.json/);
       }
       // another pref can still be set
       expect("text" in applyOperationToText(start, set("acme.a.c", 1))).toBe(true);
@@ -357,7 +356,11 @@ describe("a change is made only if it can be undone (hard rule 3)", () => {
 
   it("checks the undo on the parsed document too", () => {
     const doc = { ...minimal(), prefs: { "acme.a.b": -0 } };
-    expect(problem(applyOperation(doc, set("acme.a.b", 1)))).toMatch(/couldn't be undone/);
+    const r = applyOperation(doc, set("acme.a.b", 1));
+    expect(r).toMatchObject({ kind: "undo-impossible" });
+    expect(problem(r)).toMatch(/couldn't be undone/);
+    // a refusal of the change itself has no kind
+    expect(applyOperation(doc, set("bad", 1))).not.toHaveProperty("kind");
   });
 });
 
@@ -404,6 +407,22 @@ describe("values that are expensive or odd", () => {
     if ("problem" in r) throw new Error(r.problem);
     expect(JSON.parse(r.text).prefs["acme.a.b"]).toEqual(next);
     expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+  });
+
+  it("rewrites an object whose file key order differs from the new value's", () => {
+    const start = '{"prefs": {"acme.n.n": 1.0, "acme.a.b": {"y": 1, "x": 2}}}';
+    const r = applyOperationToText(start, set("acme.a.b", { x: 2, y: 1 }));
+    if ("problem" in r) throw new Error(r.problem);
+    expect(r.text).toBe('{"prefs": {"acme.n.n": 1.0, "acme.a.b": {"x": 2, "y": 1}}}');
+    expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+
+    const start2 = '{"prefs": {"acme.n.n": 1.0, "acme.a.b": {"o": {"y": 1, "x": 2}, "k": 1}}}';
+    const r2 = applyOperationToText(start2, set("acme.a.b", { o: { x: 2, y: 1 }, k: 2 }));
+    if ("problem" in r2) throw new Error(r2.problem);
+    expect(r2.text).toBe(
+      '{"prefs": {"acme.n.n": 1.0, "acme.a.b": {"o": {"x": 2, "y": 1}, "k": 2}}}',
+    );
+    expect(text(applyOperationToText(r2.text, r2.inverse))).toBe(start2);
   });
 
   it("replaces a pref's object whole when its keys move", () => {

@@ -17,6 +17,7 @@ export {
   MAX_PREF_DEPTH,
   type Operation,
   type OperationCall,
+  type OperationProblem,
   type ProjectDoc,
   registerOperation,
   type SetProjectPrefPayload,

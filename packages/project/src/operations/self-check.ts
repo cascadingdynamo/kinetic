@@ -6,7 +6,13 @@
 
 type Obj = Record<string, unknown>;
 
-function same(a: unknown, b: unknown, ordered: boolean): boolean {
+/**
+ * Same values **and** the same key order in every object. The diff uses it to find what changed
+ * (an object the file holds in another order counts as changed, so it is rewritten in the new
+ * order), and the self-check after an edit uses it, so a member moved or put in the wrong place
+ * is caught, not only a wrong value.
+ */
+export function sameDocument(a: unknown, b: unknown): boolean {
   const stack: [unknown, unknown][] = [[a, b]];
   while (stack.length > 0) {
     const [x, y] = stack.pop() as [unknown, unknown];
@@ -18,22 +24,9 @@ function same(a: unknown, b: unknown, ordered: boolean): boolean {
     if (kx.length !== ky.length) return false;
     for (let i = 0; i < kx.length; i++) {
       const k = kx[i] as string;
-      if (ordered ? ky[i] !== k : !Object.hasOwn(y, k)) return false;
+      if (ky[i] !== k) return false;
       stack.push([(x as Obj)[k], (y as Obj)[k]]);
     }
   }
   return true;
-}
-
-/** Same values; key order doesn't count. Used to find what an operation changed. */
-export function sameJson(a: unknown, b: unknown): boolean {
-  return same(a, b, false);
-}
-
-/**
- * Same values **and** the same key order in every object: the self-check after an edit, so a
- * member moved or put in the wrong place is caught, not only a wrong value.
- */
-export function sameDocument(a: unknown, b: unknown): boolean {
-  return same(a, b, true);
 }
