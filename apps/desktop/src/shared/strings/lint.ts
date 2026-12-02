@@ -144,6 +144,37 @@ export const SMALL_WORDS: readonly string[] = [
 /** Units, always lower case, Title Case included ("Export at 24 fps", copy.md Numbers and units). */
 export const UNITS: readonly string[] = ["fps", "px", "ms"];
 
+/**
+ * Units people write in capitals by habit ("FPS"): in capitals they are still the unit, and the
+ * fix is lower case. Any other all-caps word is an acronym and keeps its case ("MS Paint").
+ */
+export const UNITS_IN_CAPS: readonly string[] = ["fps"];
+
+/**
+ * Key names, written as the keyboard shows them: capitalised inside sentence case too ("Hold
+ * Shift for steps of 10"). A shortcut such as "Ctrl+K" or "Shift+ArrowLeft" is one name.
+ */
+export const KEY_NAMES: readonly string[] = [
+  "Shift",
+  "Ctrl",
+  "Alt",
+  "Cmd",
+  "Esc",
+  "Tab",
+  "Enter",
+  "Space",
+  "Delete",
+  "Backspace",
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Left Arrow",
+  "Right Arrow",
+  "Up Arrow",
+  "Down Arrow",
+];
+
 /** Capitalised inside sentence case too. */
 export const PROPER_NOUNS: readonly string[] = [
   "Kinetic",
@@ -228,8 +259,22 @@ const NO_PERIOD_SLOTS: readonly Slot[] = [
 const PERIOD_SLOTS: readonly Slot[] = ["errorWhat", "errorFix"];
 /** Slots of one sentence at most. */
 const ONE_SENTENCE_SLOTS: readonly Slot[] = ["tooltip"];
-/** A sentence end: "." or "?" before a capital or the end of the text (not "project.json"). */
-const SENTENCE_END = /[.?](?=\s+\p{Lu}|\s*$)/gu;
+/**
+ * A sentence end: "." or "?" before a capital or the end of the text (not "project.json", and not
+ * the abbreviations "e.g." and "i.e.").
+ */
+const SENTENCE_END = /(?<!\b(?:[eE]\.g|[iI]\.e))[.?](?=\s+\p{Lu}|\s*$)/gu;
+/** "e.g." and "i.e.": they end in a period but end no sentence. */
+const ABBREVIATION = /(?:^|[^\p{L}])(?:e\.g|i\.e)\.$/iu;
+/** A shortcut: modifier keys joined to a key with "+" ("Ctrl+K", "Shift+ArrowLeft"). */
+const SHORTCUT = /(?<![\p{L}\p{N}])(?:(?:Ctrl|Shift|Alt|Cmd)\+)+[^\s.,;:?)]+/gu;
+/**
+ * A straight-quoted name: one placeholder or plain words between straight quotes. Not a command
+ * line's argument such as "{file}:{line}".
+ */
+const QUOTED_NAME = /"(?:\{[\p{L}_][\p{L}\p{N}_]*\}|[\p{L}\p{N}][\p{L}\p{N} '’-]*)"/u;
+/** A command-line flag ("--goto", "-n"): the text shows a command line, whose quotes are code. */
+const COMMAND_FLAG = /(?:^|\s)--?\p{L}/u;
 
 export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
 
@@ -288,8 +333,12 @@ export function titleCase(text: string): string {
     if (!isWord(tok)) return tok;
     i += 1;
     if (!hasCase(tok)) return tok;
-    const core = tok.replace(/[^\p{L}'’]/gu, "").toLowerCase();
-    if (UNITS.includes(core)) return setFirstLetter(tok, false);
+    const letters = tok.replace(/[^\p{L}'’]/gu, "");
+    const core = letters.toLowerCase();
+    if (UNITS.includes(core)) {
+      const allCaps = letters.length > 1 && letters === letters.toUpperCase();
+      return allCaps && !UNITS_IN_CAPS.includes(core) ? tok : tok.toLowerCase();
+    }
     const middle = i > 0 && i < words.length - 1;
     return setFirstLetter(tok, !(middle && SMALL_WORDS.includes(core)));
   });
@@ -297,7 +346,7 @@ export function titleCase(text: string): string {
 
 /** Words of shown text that break sentence case. `names` are quoted with their capitals. */
 function sentenceCaseErrors(text: string, names: readonly string[]): string[] {
-  let masked = text;
+  let masked = text.replace(SHORTCUT, "{}");
   for (const name of [...names].sort((a, b) => b.length - a.length)) {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     masked = masked.replace(
@@ -315,7 +364,8 @@ function sentenceCaseErrors(text: string, names: readonly string[]): string[] {
       if (!first && !sentenceStart && upper) bad.push(`"${tok}" should be lower case`);
     }
     if (isWord(tok)) first = false;
-    if (isWord(tok) || /[.?]$/.test(tok)) sentenceStart = /[.?]$/.test(tok);
+    if (isWord(tok) || /[.?]$/.test(tok))
+      sentenceStart = /[.?]$/.test(tok) && !ABBREVIATION.test(tok);
   }
   return bad;
 }
@@ -390,7 +440,8 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
     if (b.pattern.test(text)) add("banned", `banned (${b.pattern}): ${b.why}`);
   for (const a of [...AVOID, ...(SLOT_AVOID[slot] ?? [])])
     if (a.pattern.test(text)) add("avoid", `avoid (${a.pattern}): ${a.why}`);
-  if (text.includes('"')) add("quotes", "straight quotes: quote a name with “ and ”");
+  if (slot !== "console" && QUOTED_NAME.test(text) && !COMMAND_FLAG.test(text))
+    add("quotes", "straight quotes: quote a name with “ and ”");
 
   if (text.includes("...")) add("ellipsis", 'three dots: use one "…" character');
   if (text.includes("…")) {
@@ -441,7 +492,7 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
       const want = titleCase(shown);
       if (want !== shown) add("case", `${slot} text is Title Case: "${want}"`);
     } else {
-      const bad = sentenceCaseErrors(shown, [...PROPER_NOUNS, ...names]);
+      const bad = sentenceCaseErrors(shown, [...PROPER_NOUNS, ...KEY_NAMES, ...names]);
       if (bad.length > 0) add("case", `${slot} text is sentence case: ${bad.join("; ")}`);
     }
   }

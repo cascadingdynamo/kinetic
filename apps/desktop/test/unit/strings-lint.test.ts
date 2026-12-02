@@ -455,6 +455,69 @@ describe("edge cases", () => {
   });
 });
 
+describe("capitals, console quotes, abbreviations and key names", () => {
+  it("suggests a lower-case unit for a unit written in capitals (R1)", () => {
+    expect(titleCase("Target FPS")).toBe("Target fps");
+    expect(rules("label", "Target FPS")).toEqual(["case"]);
+    expect(lint("label", "Target FPS")[0]?.message).toContain('"Target fps"');
+  });
+
+  it("leaves an acronym that spells a unit alone (R1)", () => {
+    expect(titleCase("Open in MS Paint")).toBe("Open in MS Paint");
+    expect(lint("menu", "Open in MS Paint")).toEqual([]);
+  });
+
+  it("keeps px and ms lower case in Title Case", () => {
+    expect(UNITS).toEqual(expect.arrayContaining(["fps", "px", "ms"]));
+    expect(titleCase("snap grid (px)")).toBe("Snap Grid (px)");
+    expect(titleCase("delay (ms)")).toBe("Delay (ms)");
+    expect(lint("label", "Snap Grid (px)")).toEqual([]);
+    expect(rules("label", "Snap Grid (Px)")).toEqual(["case"]);
+  });
+
+  it("never asks for typographic quotes in console text (R2)", () => {
+    expect(lint("console", 'project.json: "fps" must be a number')).toEqual([]);
+  });
+
+  it("leaves quotes on a command line alone (R2)", () => {
+    expect(lint("description", 'For example: code --goto "{file}:{line}"')).toEqual([]);
+    expect(lint("description", 'For example: code --goto "{file}"')).toEqual([]);
+  });
+
+  it("still asks for typographic quotes around a name (R2)", () => {
+    expect(rules("toast", 'Layout "{name}" saved')).toEqual(["quotes"]);
+    expect(rules("toast", 'Layout "Review Cut" saved')).toEqual(["quotes"]);
+  });
+
+  it('does not split a tooltip at "e.g." or "i.e." (R3)', () => {
+    expect(lint("tooltip", "Opens your editor, e.g. VS Code.")).toEqual([]);
+    expect(lint("tooltip", "Snaps to frames, i.e. Kinetic rounds the time.")).toEqual([]);
+    expect(rules("tooltip", "Opens your editor. Kinetic waits.")).toEqual(["sentences"]);
+  });
+
+  it('allows no capital after "e.g." in sentence case (R3)', () => {
+    expect(rules("description", "Opens an editor, e.g. This one.")).toEqual(["case"]);
+  });
+
+  it("treats key names as proper nouns in sentence case (R4)", () => {
+    for (const key of ["Shift", "Ctrl", "Alt", "Cmd", "Esc", "Tab", "Enter", "Space"])
+      expect(lint("tooltip", `Hold ${key} for steps of 10`)).toEqual([]);
+    expect(lint("description", "Delete and Backspace remove the clip.")).toEqual([]);
+    expect(lint("description", "Press Shift+ArrowLeft to step back 10 frames.")).toEqual([]);
+    expect(lint("description", "Press Ctrl+K for the palette.")).toEqual([]);
+    expect(lint("description", "The Left Arrow steps back one frame.")).toEqual([]);
+    expect(rules("description", "Hold Shift for Steps.")).toEqual(["case"]);
+  });
+
+  it('rejects "Toggle" only at the start of a menu item', () => {
+    expect(lint("menu", "Show Toggle Bar")).toEqual([]);
+  });
+
+  it('rejects "you" in an accessible name', () => {
+    expect(rules("aria", "Projects for You")).toEqual(["avoid"]);
+  });
+});
+
 /** The 30 exemplars the owner approved (plan appendix), verbatim, with their slots. */
 const EXEMPLARS: [string, Slot, string][] = [
   ["E01", "menu", "Open Project…"],
