@@ -31,6 +31,16 @@ describe("generated docs", () => {
   });
 });
 
+describe("generated docs line endings", () => {
+  it("passes the check on a CRLF checkout of an up-to-date file", async () => {
+    const root = tempRepo({});
+    await writeGenerated(root, gen);
+    const file = join(root, "docs/generated/fake.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+    expect(await checkGenerated(root, gen)).toEqual([]);
+  });
+});
+
 describe("generated settings doc", () => {
   const settingsGen = () => {
     const g = generators.find((x) => x.out === "docs/generated/settings.md");
@@ -62,6 +72,7 @@ describe("generated settings doc", () => {
     expect(ui).toContain("| 100% |");
     const lang = text.split("\n").find((l) => l.includes("`kinetic.appearance.language`"));
     expect(lang).toContain("the locale files present (English)");
+    expect(lang).toContain("| English (`en`) |");
   });
 
   it("puts App tab sections before Project tab sections", async () => {

@@ -108,6 +108,10 @@ function settingType(def: AnySettingDef): string {
 function settingDefault(def: AnySettingDef): string {
   if (def.kind.type === "number") return shown(def.default as number, def.kind);
   if (def.kind.type === "boolean") return def.default ? "on" : "off";
+  if (def.kind.type === "enum") {
+    const o = def.kind.options.find((x) => x.value === def.default);
+    if (o) return `${o.name ?? english(o.title as string)} (\`${o.value}\`)`;
+  }
   if (def.default === "") return "(empty)";
   return `\`${JSON.stringify(def.default)}\``;
 }
@@ -123,6 +127,7 @@ export function settingsMarkdown(
   const parts = [
     "# Settings\n",
     "Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.\n",
+    "Applies: `live` takes effect at once, `restart` from the next launch. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.\n",
   ];
   for (const sec of ordered) {
     const rows = settings.filter((d) => d.section === sec.id);
@@ -174,7 +179,8 @@ export async function checkGenerated(root: string, gens: Generator[]): Promise<F
         line: 1,
         problem: "generated file missing — run `npm run docs:gen`",
       });
-    } else if (readText(root, g.out) !== (await render(g))) {
+    } else if (readText(root, g.out).replace(/\r\n/g, "\n") !== (await render(g))) {
+      // a Windows checkout may turn LF into CRLF: only a real change counts
       found.push({
         file: g.out,
         line: 1,

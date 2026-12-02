@@ -4,12 +4,14 @@
 
 Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.
 
+Applies: `live` takes effect at once, `restart` from the next launch. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.
+
 ## Appearance (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Agent |
 |---|---|---|---|---|---|---|
 | Interface Size | `kinetic.appearance.uiScale` | user | number, 80%–200%, step 1% | 100% | live | allowed |
-| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | `"en"` | restart | allowed |
+| Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (`en`) | restart | allowed |
 
 ## Editing (App tab)
 

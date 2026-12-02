@@ -839,6 +839,7 @@ Rules for the sweep:
 - Joined text becomes one key with placeholders or a plural; numbers and names are placeholders.
 - [ ] **Step 1:** Extend `ENFORCED` (as built: delete these areas' `NOT_YET_SWEPT` entries) → the guard FAILS, listing every literal in these areas.
   - **As built, by hand (the guard can't see these):** `titleFor` in `apps/desktop/src/ui/project.ts` is seen only through its " · " glue: the window title and its `"Kinetic"` fallback must still move; the reload toast in `reloadToast` (project.ts) as a whole; the menu names: `CommandCategory` and `CATEGORY_ORDER` in `commands/registry.ts`, drawn by `shell/MenuBar.tsx` (the `category:` uses are counted, the union is not); `INTERNAL_ERROR` in `command-errors.ts`; any thrown `Error` message shown in a toast.
+  - **From Task 12:** add an app-level palette category (e.g. "Settings") for `app.settings`, `app.settings.export` and `app.settings.import`, which are `File` until then (owner: keep user-level items apart from project ones).
 - [ ] **Step 2:** Move each to a key; reword per the guide and exemplars; delete text the exemplars drop.
 - [ ] **Step 3:** The guard, the usage check and the lint pass with no new opt-outs (an opt-out needs a reason the reviewer accepts, e.g. a brand name in a picture).
 - [ ] **Step 4:** Full `npm run check`. Publish an owner review page (artifact) listing every changed string: old → new, its slot and where it shows.
