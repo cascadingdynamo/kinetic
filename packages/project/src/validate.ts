@@ -64,7 +64,7 @@ export function validateProject(
     add(
       "warning",
       "invalid-prefs",
-      "prefs must be an object of settings. Kinetic ignores it until it's fixed.",
+      "\"prefs\" isn't an object, so project settings use their defaults and can't be saved. Change it to an object, such as {}.",
       ["prefs"],
     );
     delete project.prefs;
