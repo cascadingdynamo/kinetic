@@ -37,6 +37,7 @@ export function safeZonesDir(userData: string): string {
 const OUTSIDE_NAME = "Its name points outside the safe-zones folder.";
 const OUTSIDE_LINK = "It's a link to a file outside the safe-zones folder.";
 const DANGLING = "It's a link to a file that doesn't exist.";
+const LOOP = "It's a link that leads back to itself.";
 const FOLDER = "It's a folder, not a file.";
 const NOT_FILE = "It isn't a regular file.";
 const TOO_BIG = "It's bigger than 256 KB, the most Kinetic reads from one safe-zone file.";
@@ -88,7 +89,7 @@ function jsonReason(text: string, e: unknown): string {
   const at = /at position (\d+)/.exec(message);
   const pos = at ? Number(at[1]) : -1;
   if (/end of JSON input/i.test(message) || pos >= text.trimEnd().length)
-    return "It isn't valid JSON: it ends before every { and [ is closed.";
+    return "It isn't valid JSON: the file ends too soon (a {, [ or quote is never closed).";
   if (at) {
     const before = text.slice(0, pos);
     const line = before.split("\n").length;
@@ -100,7 +101,13 @@ function jsonReason(text: string, e: unknown): string {
 
 /** Turns a file's bytes into its JSON, or a reason. A leading UTF-8 byte order mark is dropped. */
 export function parseSafeZoneBytes(bytes: Uint8Array): { json: unknown } | { error: string } {
-  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))
+  // UTF-16 with a byte order mark, or without one: JSON text starts with an ASCII character,
+  // which UTF-16 stores next to a zero byte (and JSON never holds a raw zero byte).
+  if (
+    (bytes[0] === 0xff && bytes[1] === 0xfe) ||
+    (bytes[0] === 0xfe && bytes[1] === 0xff) ||
+    (bytes.length >= 2 && (bytes[0] === 0 || bytes[1] === 0))
+  )
     return { error: UTF16 };
   // Older Windows Notepad saves UTF-8 with a byte order mark; JSON.parse would choke on it.
   const body =
@@ -145,6 +152,8 @@ export async function readSafeZoneFile(
   try {
     real = await fsp.realpath(listed);
   } catch (e) {
+    // ELOOP here is a loop of links (a.json -> b.json -> a.json), not a change during the read.
+    if (code(e) === "ELOOP") return { file: name, error: LOOP };
     if (code(e) !== "ENOENT") return { file: name, error: readReason(e) };
     // A link to nothing is worth naming; a file that is simply gone is not.
     const isLink = await fsp.lstat(listed).then(
@@ -200,12 +209,11 @@ export async function listSafeZoneSets(
   } catch (e) {
     const c = code(e);
     if (c === "ENOENT") return [];
-    if (c === "ENOTDIR") throw new Error("The safe-zones library isn't a folder");
+    // Shown as "Couldn't read the safe-zones folder: <message>", like a file's reason.
+    if (c === "ENOTDIR") throw new Error("It's a file, not a folder.");
     if (c === "EACCES" || c === "EPERM")
-      throw new Error("Kinetic isn't allowed to open the safe-zones folder (permission denied)");
-    throw new Error(
-      `The safe-zones folder couldn't be opened (${c ? `error ${c}` : "unknown error"})`,
-    );
+      throw new Error("Kinetic isn't allowed to open it (permission denied).");
+    throw new Error(`It couldn't be opened (${c ? `error ${c}` : "unknown error"}).`);
   }
   const sets = names.filter(isSetName).sort(byName);
   await hooks.afterList?.();

@@ -64,6 +64,12 @@ describe("userSetId", () => {
     const long = id(`${"a".repeat(300)}.json`);
     expect(long).toBe(`user.${"a".repeat(64)}`);
   });
+  it("a cut never leaves half of a letter outside the BMP", () => {
+    const astral = id(`a${"𝒜".repeat(40)}.json`);
+    expect(astral).toBe(`user.a${"𝒜".repeat(31)}`);
+    const taken = new Set([astral]);
+    expect(userSetId(`a${"𝒜".repeat(40)}.json`, taken)).toBe(`user.a${"𝒜".repeat(30)}-2`);
+  });
   it("two files that clean up to the same id get -2, -3 (taken ids are skipped)", () => {
     const taken = new Set<string>();
     expect(userSetId("my set.json", taken)).toBe("user.my-set");
@@ -154,17 +160,13 @@ describe("the zone registry", () => {
   it("a folder that can't be read is one Output line; the built-ins stay", async () => {
     const failing = async () => {
       throw new Error(
-        "Error invoking remote method 'library:safeZones': Error: The safe-zones library isn't a folder",
+        "Error invoking remote method 'library:safeZones': Error: It's a file, not a folder.",
       );
     };
     await loadZoneLibrary(failing);
     await loadZoneLibrary(failing);
     expect(outputText()).toEqual([
-      [
-        "error",
-        "Safe zones",
-        "Couldn't read the safe-zones folder: The safe-zones library isn't a folder",
-      ],
+      ["error", "Safe zones", "Couldn't read the safe-zones folder: It's a file, not a folder."],
     ]);
     expect(zoneSets()).toHaveLength(BUILTIN_SETS.length);
   });

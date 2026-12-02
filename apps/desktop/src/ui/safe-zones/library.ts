@@ -37,11 +37,13 @@ export function userSetId(file: string, taken: Set<string>): string {
       .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
       .replace(/-{2,}/g, "-")
       .replace(/^[-._]+|[-._]+$/g, "")
-      .slice(0, LIMITS.id) || "set";
+      .slice(0, LIMITS.id)
+      // A cut through a letter outside the BMP would leave half of it (a lone surrogate).
+      .replace(/[\uD800-\uDBFF]$/, "") || "set";
   let id = `user.${clean}`;
   for (let n = 2; taken.has(id); n++) {
     const suffix = `-${n}`;
-    id = `user.${clean.slice(0, LIMITS.id - suffix.length)}${suffix}`;
+    id = `user.${clean.slice(0, LIMITS.id - suffix.length).replace(/[\uD800-\uDBFF]$/, "")}${suffix}`;
   }
   taken.add(id);
   return id;

@@ -127,6 +127,15 @@ describe("listSafeZoneSets", () => {
     expect(errorOf(r, "up.json")).toBe("It's a link to a file outside the safe-zones folder.");
   });
 
+  it("a loop of links is skipped with its own reason", async () => {
+    symlinkSync("b.json", join(lib, "a.json"));
+    symlinkSync("a.json", join(lib, "b.json"));
+    expect(await listSafeZoneSets(lib)).toEqual([
+      { file: "a.json", error: "It's a link that leads back to itself." },
+      { file: "b.json", error: "It's a link that leads back to itself." },
+    ]);
+  });
+
   it("a symlink to another file inside the folder is read", async () => {
     put("real.json");
     symlinkSync(join(lib, "real.json"), join(lib, "alias.json"));
@@ -169,7 +178,7 @@ describe("listSafeZoneSets", () => {
       "It isn't valid JSON: the first mistake is on line 3, column 1.",
     );
     expect(errorOf(r, "cut.json")).toBe(
-      "It isn't valid JSON: it ends before every { and [ is closed.",
+      "It isn't valid JSON: the file ends too soon (a {, [ or quote is never closed).",
     );
     expect(errorOf(r, "empty.json")).toBe("The file is empty.");
     expect(errorOf(r, "words.json")).toMatch(/^It isn't valid JSON/);
@@ -196,8 +205,12 @@ describe("listSafeZoneSets", () => {
       Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(JSON.stringify(SET), "utf16le")]),
     );
     put("latin1.json", Buffer.from('{"label": "Caf\xe9"}', "latin1"));
+    put("utf16-no-bom.json", Buffer.from(JSON.stringify(SET), "utf16le"));
     const r = await listSafeZoneSets(lib);
     expect(errorOf(r, "utf16.json")).toBe(
+      "It's saved as UTF-16. Save it as UTF-8 and Kinetic will read it.",
+    );
+    expect(errorOf(r, "utf16-no-bom.json")).toBe(
       "It's saved as UTF-16. Save it as UTF-8 and Kinetic will read it.",
     );
     expect(errorOf(r, "latin1.json")).toBe(
@@ -305,7 +318,7 @@ describe("listSafeZoneSets", () => {
   it("a folder that can't be listed rejects with a plain message (not the system's)", async () => {
     put("plain-file");
     await expect(listSafeZoneSets(join(lib, "plain-file"))).rejects.toThrow(
-      "The safe-zones library isn't a folder",
+      "It's a file, not a folder.",
     );
   });
 });
