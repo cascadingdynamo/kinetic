@@ -752,6 +752,29 @@ describe("converters: details", () => {
       expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floorOf))[0]).toBe(241);
     });
 
+    it("a nested split's floor includes its own gap share, so its groups keep their floors", () => {
+      // row[a, col[b, row[c, d]]]: c and d need 300 wide each. The inner row is drawn at the
+      // col's gross − 2 (the outer row's share), so the col needs 300 + 300 + that 2 px.
+      const floorOf = (g: string) =>
+        g === "c" || g === "d" ? { width: 300, height: 60 } : { width: 60, height: 60 };
+      const t = split(
+        "row",
+        [
+          leaf("a", ["a"]),
+          split("col", [leaf("b", ["b"]), split("row", [leaf("c", ["c"]), leaf("d", ["d"])])]),
+        ],
+        [0.6, 0.4],
+      );
+      const out = toSerialized(t, DOCK, GAP, panelsFor(t), floorOf);
+      const col = kidsOf(rootOf(out))[1] as JNode;
+      const inner = kidsOf(col)[1] as JNode;
+      expect(kidsOf(inner).map((k) => k.size)).toEqual([300, 300]);
+      expect(col.size).toBe(602);
+      const r = layoutRects(t, AREA, GAP, floorOf);
+      for (const id of ["c", "d"]) expect((r.get(id) as Rect).w).toBeCloseTo(300 - 2, 9);
+      nearRects(r, dockviewLayout(out, GAP).boxes, 1e-6, "nested floor");
+    });
+
     it("a split's floor is its children's: summed along its axis, the largest across it", () => {
       const floorOf = (g: string) =>
         g === "b" ? { width: 400, height: 60 } : { width: 60, height: 60 };
@@ -761,7 +784,8 @@ describe("converters: details", () => {
         [0.8, 0.2],
       );
       expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floorOf)).slice(0, 2)).toEqual([
-        880, 400,
+        878,
+        402, // b's 400 plus the col's own 2 px share: the col is drawn at gross − 2
       ]);
     });
 

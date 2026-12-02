@@ -180,10 +180,9 @@ function wholePx(fractions: readonly number[], total: number): number[] {
 const shareOf = (gap: number, n: number): number => (gap * (n - 1)) / n;
 const NO_FLOOR = (): Floor => ({ width: 0, height: 0 });
 
-/** The whole px a node needs along an axis ("w" or "h"): a group's floor, rounded up; a split's
-    children's summed along its own axis and the largest across it (Dockview's `BranchNode`
-    minimum works the same way). A child never needs less than its gap share, so nothing is drawn
-    below zero. */
+/** The whole px a node's drawn length needs along an axis ("w" or "h"): a group's floor, rounded
+    up; a split's children's summed along its own axis and the largest across it (Dockview's
+    `BranchNode` minimum works the same way). */
 function floorAlong(
   n: DockTree,
   axis: "w" | "h",
@@ -191,9 +190,26 @@ function floorAlong(
   floorOf: (g: string) => Floor,
 ): number {
   if (n.t === "leaf") return Math.ceil(axis === "w" ? floorOf(n.id).width : floorOf(n.id).height);
+  const along = (n.dir === "row") === (axis === "w");
+  if (!along) return Math.max(...n.kids.map((k) => floorAlong(k, axis, gap, floorOf)));
   const share = Math.ceil(shareOf(gap, n.kids.length));
-  const kids = n.kids.map((k) => Math.max(share, floorAlong(k, axis, gap, floorOf)));
-  return (n.dir === "row") === (axis === "w") ? kids.reduce((x, y) => x + y, 0) : Math.max(...kids);
+  return n.kids.reduce((sum, k) => sum + grossFloor(k, axis, share, gap, floorOf), 0);
+}
+
+/** The gross whole px a child of a split needs along that split's axis, where its gap share is
+    `share` (rounded up). A group's floor bounds its gross size (Dockview applies a minimum to the
+    size including the gap; spike, Step 3). A nested split's children split its DRAWN length,
+    gross − share, so its floor gets that share added. Never below the share itself, so nothing
+    is drawn below zero. */
+function grossFloor(
+  k: DockTree,
+  axis: "w" | "h",
+  share: number,
+  gap: number,
+  floorOf: (g: string) => Floor,
+): number {
+  const own = floorAlong(k, axis, gap, floorOf);
+  return Math.max(share, k.t === "split" ? own + share : own);
 }
 
 /** How a split spends `length` along its axis. The one computation behind both `layoutRects` and
@@ -217,7 +233,7 @@ function splitPx(
   const total = Math.round(length);
   const share = shareOf(gap, n.kids.length);
   const axis = n.dir === "row" ? "w" : "h";
-  const mins = n.kids.map((k) => Math.max(Math.ceil(share), floorAlong(k, axis, gap, floorOf)));
+  const mins = n.kids.map((k) => grossFloor(k, axis, Math.ceil(share), gap, floorOf));
   let gross: number[];
   if (mins.reduce((x, y) => x + y, 0) >= total) gross = wholePx(mins, total);
   else {

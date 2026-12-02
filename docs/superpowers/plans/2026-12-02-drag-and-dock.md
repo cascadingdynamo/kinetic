@@ -102,7 +102,7 @@ git commit -m "docs(dock): dockview gap and size spike findings"
   - The root's `size` is the dock's orthogonal length; `grid.width`/`grid.height` are the dock's size.
   - Every `panels` entry gets `minimumWidth` **and** `minimumHeight` from `floorOf` of its group (Task 4 supplies `floorOf`; until then tests pass a constant). Old stamps in the input are replaced.
   - `activeGroup` (the optional last parameter: a `DockTree` holds none) is kept when that group still exists.
-  - Added in the Task 2 review: the tree is normalized first; no size goes below its group's floor (raised, the px taken from the siblings, the last first) unless the dock is too small for the floors; a nested split's sub-px rest (`L − round(L)`) goes to its last child in `layoutRects`, as Dockview's `distributeEmptySpace` does.
+  - Added in the Task 2 review: the tree is normalized first; no size goes below its group's floor (raised, the px taken from the siblings, the last first); a nested split's floor includes its own gap share, because its children split its drawn length unless the dock is too small for the floors; a nested split's sub-px rest (`L − round(L)`) goes to its last child in `layoutRects`, as Dockview's `distributeEmptySpace` does.
 - **Always go through the converters.** Never load Dockview's own `toJSON` output back with `fromJSON` directly: the net sizes are rescaled and drift by up to ~1.8 px a round trip. Every load is `toSerialized(fromSerialized(j, gap), …)`.
 
 Steps:
@@ -364,6 +364,8 @@ Steps:
   - **Hand-off from Task 2:** until then, preset JSON holds GROSS sizes and is read with `fromSerialized(j, 0)`. Never read it with the real gap: that biases every preset by 1–3 px with no error. Once presets are trees, gap 0 has no caller left; drop that reading from the doc comment.
   - Move `SerializedLayout` into `dock-tree.ts` (it comes from `tree.ts` today) and update the imports test's allowed list. Point `regions.ts`' `Rect` users at `dock-tree`'s `Rect`.
   - `dragDeps` calls `fromSerialized(toJSON(), gap)` on Dockview's live JSON, which is not validated: an empty group would be dropped silently, so the pure boxes would disagree.
+  - Known, not a bug: when a nested split's length rounds up and its last child sits at its floor, `layoutRects` gives that child the negative sub-px rest unclamped, while Dockview takes it from the child before. The boxes can differ by up to 0.5 px there; the 2 px property test allows it.
+  - After Task 4, `layoutRects`' `floorOf` must be the same one `toSerialized` gets: make it required then, or build both calls from one shared closure, so a group at its floor is drawn where it lands.
 - Rewrite: `apps/desktop/test/integration/app-drag.test.ts`
 - Modify: `apps/desktop/src/ui/test-hooks.ts` (layout hook: `targets`, `previewDrop`, `onDropHover`)
 
