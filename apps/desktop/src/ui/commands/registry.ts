@@ -18,9 +18,9 @@ export interface Command {
   altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
-  /** The menu section it goes in: 0 (the default) first, then each higher one after a
-      separator. Within a section, registration order. */
-  group?: number;
+  /** false: a palette command only (Ctrl+K), in no menu-bar menu (owner: user-level items such
+      as Export Settings stay out of File). */
+  menu?: false;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -97,15 +97,9 @@ export function getCommands(): Command[] {
   return [...commands.values()];
 }
 
-/** One menu's commands in sections (by `group`, lowest first; registration order within one). */
-export function menuSections(category: CommandCategory): Command[][] {
-  const byGroup = new Map<number, Command[]>();
-  for (const c of commands.values()) {
-    if (c.category !== category) continue;
-    const g = c.group ?? 0;
-    byGroup.set(g, [...(byGroup.get(g) ?? []), c]);
-  }
-  return [...byGroup.entries()].sort((a, b) => a[0] - b[0]).map(([, cs]) => cs);
+/** One menu-bar menu's commands, in registration order: palette-only ones (`menu: false`) left out. */
+export function menuCommands(category: CommandCategory): Command[] {
+  return getCommands().filter((c) => c.category === category && c.menu !== false);
 }
 
 /** Commands that can run right now (`when` allows them). */

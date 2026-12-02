@@ -607,9 +607,10 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - **M1:** the restore entry is taken out before the write and put back if it fails (tested: two restores of one list at once, a failed write retried). **N5:** the last 20 imports only (`MAX_RESTORABLE`).
   - **M2:** an export over 1 MiB pretty-printed is written compact (one line); over 1 MiB even compact is refused (`settings.export.tooLarge`: "Couldn't export settings: together they're over 1 MB." / "Delete some saved layout presets, then try again."). `exportSettings` returns `{ text } | { problem }`.
   - **M3:** a well-formed language code is applied on import without its file. **M4:** the page splits `kept` with its registry (installed: no line; unknown extension: "…for an extension that isn't installed"; bare key: "Settings import kept {id} from an older Kinetic"); ids cut at 80 characters with "…", control characters escaped; skip reasons no longer repeat the id. **N1:** export leaves out 0.6 names with a new home.
-  - **M5:** `Command.group` (menu sections, separator between; `menuSections` in the command registry, drawn by `MenuBar.tsx`); Export and Import Settings are group 1, after the project items. Settings… placement stays for Task 19.
+  - **M5:** `Command.group` (menu sections, separator between; `menuSections` in the command registry, drawn by `MenuBar.tsx`); Export and Import Settings are group 1, after the project items. Settings… placement stays for Task 19. **Superseded** by the owner decision below (palette only).
   - **Copy:** "Some settings imported; Output lists the skipped ones" (replaces "Settings imported; the skipped ones are listed in Output"). New: the tooMany, export tooLarge and "Import undone, except settings you changed since" texts above.
   - **Test helper:** `AppHarness.zoom()` (the page's zoom factor); app-settings' `click` scales by it, and the import test is back on Interface Size, which checks it.
+- **Owner decision (re-review 1):** Export and Import Settings are in no menu-bar menu: next to project and video export they mixed user things with project things. They are palette commands only (`Command.menu: false`; `menuCommands` in the command registry leaves them out, and a menu with only such commands isn't shown), and Task 16 adds them to the Settings dialog's ⋯ menu. The M5 `group` field is gone (nothing else needed it). Nits: `KeyedFile.update` counts only the write as a failed save (a throwing `fn` rejects without the notice); a failed re-read still runs the read a later change asked for. Literal guard unchanged (the two `category: "File"` lines stay: the palette shows the category; Task 19 sweeps categories).
 - **What Task 12 must know:** nothing in the registry changed. The generated doc could mention that only user-scope settings travel in an export (the Scope column says it).
 
 ### Task 12: The generated settings doc
@@ -742,7 +743,7 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 - Controls derived from `kind` (spec §3.2): boolean → Toggle; enum with 2–4 options → SegmentedControl, 5+ → Select; number → Slider + NumberField (Interface size keeps its live preview while dragging); string → TextField saved on blur or Enter when valid; `json` → no row.
 - Project tab: Video (width × height, fps, duration, background) as read-only rows until M3 brings `updateSettings` (owner decision 2), then project and project-local settings by section.
 - Live apply, no Save. Done closes. Reset applies at once with an Undo toast; a project reset is an operation (Ctrl+Z also works).
-- A dialog-level ⋯ menu: Reset All (Undo toast), Export Settings…, Import Settings… (the Task 11 commands).
+- A dialog-level ⋯ menu: Reset All (Undo toast), Export Settings…, Import Settings… (the Task 11 commands), as the approved option A mock shows. **Owner (Task 11 re-review): this ⋯ menu and the Ctrl+K palette are their only places; they are in no menu-bar menu** (the commands are `menu: false`).
 - The old hint sentences go (Interface size's live preview and the editor presets' buttons say it).
 - [ ] **Step 1: Write the failing tests** (integration at 1280×800 and 2259×1271)
   - Interface size 150 % applies live and persists; Reset brings 100 % with an Undo toast that restores 150 %.
@@ -807,6 +808,8 @@ The drag-dock build remembers "Show optional areas" as `safeZonesShowOptional` i
 - [ ] **Step 5: Commit** `feat(preview): safe-zone choices as registered settings`.
 
 ### Task 19: Strings sweep 1: shell, start screen, menus, commands and dialogs
+
+**Owner (Task 11 re-review):** user-level items stay out of File; propose Settings… in the Kinetic menu on the menu look page.
 
 **Risk:** Low. Strings sweep; Tasks 19 and 20 share ONE review gate, after Task 20.
 

@@ -408,10 +408,19 @@ function readAgain(): Promise<void> {
   }
   rereading = (async () => {
     try {
+      // a failed read still makes the read a later change asked for; only the last one's
+      // failure is reported
+      let failed: { error: unknown } | undefined;
       do {
         readAgainAfter = false;
-        await readAll();
+        try {
+          await readAll();
+          failed = undefined;
+        } catch (error) {
+          failed = { error };
+        }
       } while (readAgainAfter);
+      if (failed) throw failed.error;
     } finally {
       rereading = undefined;
     }

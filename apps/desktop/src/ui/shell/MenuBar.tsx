@@ -10,7 +10,7 @@ import {
   CATEGORY_ORDER,
   type CommandCategory,
   getCommandsVersion,
-  menuSections,
+  menuCommands,
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
@@ -33,7 +33,11 @@ export function MenuBar() {
   const categories = useMemo(() => {
     void version;
     void hasProject;
-    const live = new Set(availableCommands().map((c) => c.category));
+    const live = new Set(
+      availableCommands()
+        .filter((c) => c.menu !== false)
+        .map((c) => c.category),
+    );
     // Edit stays while a project is open, its items greyed when there is nothing to undo or
     // redo: a menu title that came and went with each change would shift the menus after it.
     if (hasProject) live.add("Edit");
@@ -59,17 +63,14 @@ export function MenuBar() {
 
   const items = (category: CommandCategory): MenuEntry[] => {
     void version;
-    return menuSections(category).flatMap((section, i): MenuEntry[] => [
-      ...(i > 0 ? [{ separator: true as const }] : []),
-      ...section.map((c) => ({
-        label: c.title,
-        ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-        disabled: c.when?.() === false,
-        onSelect: () => {
-          void runCommand(c.id);
-        },
-      })),
-    ]);
+    return menuCommands(category).map((c) => ({
+      label: c.title,
+      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+      disabled: c.when?.() === false,
+      onSelect: () => {
+        void runCommand(c.id);
+      },
+    }));
   };
 
   return (

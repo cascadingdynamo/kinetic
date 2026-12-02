@@ -3,7 +3,7 @@ import {
   getCommands,
   installKeyHandler,
   matchShortcut,
-  menuSections,
+  menuCommands,
   RESERVED_SHORTCUTS,
   registerCommand,
   runCommand,
@@ -433,32 +433,32 @@ describe("command failures", () => {
   });
 });
 
-describe("menu sections (Task 11 review M5)", () => {
-  it("commands go in their group's section, lowest first, in registration order within one", () => {
-    reg(cmd("s.settings"));
-    reg(cmd("s.export", { group: 1 }));
+describe("palette-only commands (owner, Task 11 re-review)", () => {
+  it("a command with menu: false is in the palette but in no menu-bar menu", () => {
     reg(cmd("s.open"));
-    reg(cmd("s.import", { group: 1 }));
-    reg(cmd("s.recent"));
-    reg({ ...cmd("s.view"), category: "View" as const });
-    expect(menuSections("File").map((g) => g.map((c) => c.id))).toEqual([
-      ["s.settings", "s.open", "s.recent"],
-      ["s.export", "s.import"],
-    ]);
-    expect(menuSections("View").map((g) => g.map((c) => c.id))).toEqual([["s.view"]]);
+    reg(cmd("s.paletteOnly", { menu: false }));
+    expect(menuCommands("File").map((c) => c.id)).toEqual(["s.open"]);
+    expect(searchCommands("paletteOnly").map((c) => c.id)).toContain("s.paletteOnly");
   });
 
-  it("the default commands put Export and Import Settings in a section after the project items", async () => {
+  it("a menu holding only palette-only commands doesn't show in the menu bar", () => {
+    reg({ ...cmd("s.helpOnly", { menu: false }), category: "Help" as const });
+    expect(menuCommands("Help").map((c) => c.id)).toEqual([]);
+  });
+
+  it("Export and Import Settings are palette commands only, in no menu", async () => {
     vi.stubGlobal("window", { kinetic: {} });
     try {
       const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
       undo.push(registerDefaultCommands());
-      reg(cmd("file.open"));
-      const ids = menuSections("File").map((g) => g.map((c) => c.id));
-      expect(ids).toEqual([
-        ["app.settings", "file.open"],
-        ["app.settings.export", "app.settings.import"],
-      ]);
+      const inMenus = (["File", "Edit", "View", "Window", "Help"] as const).flatMap((c) =>
+        menuCommands(c).map((x) => x.id),
+      );
+      expect(inMenus).not.toContain("app.settings.export");
+      expect(inMenus).not.toContain("app.settings.import");
+      expect(inMenus).toContain("app.settings");
+      const found = searchCommands("Settings").map((c) => c.id);
+      expect(found).toEqual(expect.arrayContaining(["app.settings.export", "app.settings.import"]));
     } finally {
       vi.unstubAllGlobals();
     }

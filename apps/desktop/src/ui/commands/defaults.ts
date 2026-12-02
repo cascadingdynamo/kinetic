@@ -48,14 +48,15 @@ export function registerDefaultCommands(): () => void {
       run: () => openSettings(),
     },
     {
-      // Settings import and export (ui/settings/transfer.ts): user settings only, one file
+      // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
+      // the palette only (owner): user-level items stay out of File, next to project items;
+      // the Settings dialog's ⋯ menu adds them (plan Task 16)
       id: "app.settings.export",
       get title() {
         return t("command.app.settings.export");
       },
       category: "File",
-      // their own section, after the project items (Open, recent projects)
-      group: 1,
+      menu: false,
       run: exportSettingsToFile,
     },
     {
@@ -64,7 +65,7 @@ export function registerDefaultCommands(): () => void {
         return t("command.app.settings.import");
       },
       category: "File",
-      group: 1,
+      menu: false,
       run: importSettingsFromFile,
     },
     {

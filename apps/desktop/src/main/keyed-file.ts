@@ -362,10 +362,21 @@ export class KeyedFile {
       result: T;
     },
   ): Promise<T> {
-    return this.writes.run(async () => {
-      const { patch = {}, removed = [], result } = fn(this.content.values);
+    const run = async () => {
+      // only the write counts as a failed save: a throwing `fn` is its caller's error
+      let planned: ReturnType<typeof fn>;
+      try {
+        planned = fn(this.content.values);
+      } catch (e) {
+        return { threw: e };
+      }
+      const { patch = {}, removed = [], result } = planned;
       if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
-      return result;
+      return { result };
+    };
+    return this.writes.run(run).then((r) => {
+      if ("threw" in r) throw r.threw;
+      return r.result;
     });
   }
 

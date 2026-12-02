@@ -610,3 +610,25 @@ describe("clampBounds", () => {
     expect(b.width).toBe(800);
   });
 });
+
+describe("KeyedFile.update (Task 11 re-review nit)", () => {
+  it("a throwing fn rejects without using up the failed-save notice", async () => {
+    const file = (
+      await KeyedFile.load(dir, "settings.json", {
+        rename: async () => {
+          throw Object.assign(new Error("full"), { code: "ENOSPC" });
+        },
+      })
+    ).file;
+    const failed = vi.fn();
+    file.onSaveFailed = failed;
+    await expect(
+      file.update(() => {
+        throw new Error("bug in fn");
+      }),
+    ).rejects.toThrow("bug in fn");
+    expect(failed).not.toHaveBeenCalled();
+    await expect(file.set("a.b.c", 1)).rejects.toThrow("full");
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+});

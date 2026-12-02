@@ -501,3 +501,24 @@ describe("re-reads after main's changes (Task 11 review I1)", () => {
     expect(rt.getValue("kinetic.output.runsKept")).toBe(40);
   });
 });
+
+describe("a failed re-read (Task 11 re-review nit)", () => {
+  it("doesn't drop the read a later change asked for", async () => {
+    let fail: (() => void) | undefined;
+    bridge.settings.all.mockClear();
+    bridge.settings.all.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          fail = () => reject(new Error("main busy"));
+        }),
+    );
+    bridge.emit("user", "x.y.z"); // this read will fail
+    await flush();
+    bridge.files.user["kinetic.output.runsKept"] = 50;
+    bridge.emit("user", "kinetic.output.runsKept"); // asks for one more read meanwhile
+    fail?.();
+    for (let i = 0; i < 5; i++) await flush();
+    expect(bridge.settings.all).toHaveBeenCalledTimes(2);
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(50);
+  });
+});
