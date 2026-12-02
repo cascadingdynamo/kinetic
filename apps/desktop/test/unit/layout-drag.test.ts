@@ -288,4 +288,18 @@ describe("drag state machine: an error inside the drag ends it cleanly", () => {
     }
     err.mockRestore();
   });
+
+  it("a throw while the listeners detach still ends the drag", () => {
+    const err = quiet();
+    const t = setup();
+    t.press(10, 10);
+    t.m.move(t.pt(30, 40));
+    t.off.mockImplementationOnce(() => {
+      throw new Error("off");
+    });
+    expect(() => t.m.cancel("esc")).not.toThrow();
+    expect(t.m.state().kind).toBe("idle");
+    expect(t.ends.at(-1)).toEqual({ kind: "cancel", panelId: "a", reason: "error" });
+    err.mockRestore();
+  });
 });

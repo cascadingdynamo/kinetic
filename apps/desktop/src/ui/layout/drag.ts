@@ -285,9 +285,13 @@ export function createDragMachine(deps: DragDeps) {
   function finish(x: Session, e: DragEnd | null): void {
     clearTimeout(x.timer);
     s = null;
+    // set before `off`, so a throw there (or in `end`) still lets `fail` end the drag
+    ending = x;
     x.off();
-    if (!x.begun || !e) return;
-    ending = x; // left set if `end` throws, for `fail`
+    if (!x.begun || !e) {
+      ending = null;
+      return;
+    }
     deps.end(e);
     ending = null;
   }
