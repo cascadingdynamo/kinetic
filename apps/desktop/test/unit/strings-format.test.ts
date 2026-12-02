@@ -51,6 +51,23 @@ describe("formatMessage: placeholders", () => {
 });
 
 describe("formatMessage: numbers", () => {
+  it("formats a number in a plain {n} with the locale's number format", () => {
+    expect(formatMessage("{n}", { n: 1234.5 }, "de")).toBe(
+      new Intl.NumberFormat("de").format(1234.5),
+    );
+  });
+
+  it("does not read an empty string as 0", () => {
+    expect(() => formatMessage("{n, number}", { n: "" }, "en")).toThrow(MessageError);
+  });
+
+  it("treats an undefined value as missing, never as the word undefined", () => {
+    const values = { name: undefined } as unknown as Record<string, string>;
+    expect(() => formatMessage("Open {name}", values, "en")).toThrow(MessageError);
+    vi.stubGlobal("__KINETIC_STRICT_STRINGS__", false);
+    expect(formatMessage("Open {name}", values, "en")).toBe("Open {name}");
+  });
+
   it("formats {n, number} with the locale's number format (exemplar E10)", () => {
     const out = formatMessage("Frame {frame, number}, {time}", { frame: 1200, time: "0:50" }, "en");
     expect(out).toBe(`Frame ${new Intl.NumberFormat("en").format(1200)}, 0:50`);
@@ -117,6 +134,12 @@ describe("formatMessage: plurals", () => {
     expect(() => formatMessage(msg, { a: 1, b: 1 }, "en")).toThrow(MessageError);
   });
 
+  it("refuses a duplicate selector", () => {
+    expect(() => formatMessage("{n, plural, one {a} one {b} other {c}}", { n: 1 }, "en")).toThrow(
+      MessageError,
+    );
+  });
+
   it("refuses a bad selector or a branch without braces", () => {
     expect(() => formatMessage("{n, plural, lots {x} other {y}}", { n: 1 }, "en")).toThrow(
       MessageError,
@@ -153,6 +176,14 @@ describe("formatMessage: apostrophe quoting", () => {
   it("quotes # inside a plural branch", () => {
     const msg = "{n, plural, one {'#'# clip} other {'#'# clips}}";
     expect(formatMessage(msg, { n: 2 }, "en")).toBe("#2 clips");
+  });
+
+  it("quotes a closing brace", () => {
+    expect(formatMessage("a'}'b", {}, "en")).toBe("a}b");
+  });
+
+  it("does not start a quote at '# outside a plural (the next '{ does)", () => {
+    expect(formatMessage("Track '#'{n}", { n: 2 }, "en")).toBe("Track '#{n}");
   });
 
   it("leaves typographic quotes alone", () => {

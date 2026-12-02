@@ -4,7 +4,7 @@ Every word the app window shows comes from one strings file per language. How th
 
 ## The files
 - `apps/desktop/src/shared/strings/en.ts` is the only English source: a flat object of entries, `as const satisfies Record<string, StringEntry>`.
-- `apps/desktop/src/shared/strings/index.ts` is what code imports: `t`, `userText`, `setLocale`, `currentLocale`, `formatMessage`, `MessageError`, and the types `StringKey`, `Slot`, `StringEntry`, `UiText`, `Values`.
+- `apps/desktop/src/shared/strings/index.ts` is what code imports: `t`, `userText`, `setLocale`, `currentLocale`, `formatMessage`, `MessageError`, and the types `StringKey`, `SlotOf` (the slot of a key), `Slot`, `StringEntry`, `UiText`, `Values`.
 - Only what appears in the app window is translated. The CLI, Output log lines and copied crash reports stay English.
 
 ## An entry
@@ -31,7 +31,9 @@ The formatter is a small ICU subset (`apps/desktop/src/shared/strings/format.ts`
 - `{project}`: a value, named for what it holds (never `{0}`). A number value is formatted for the language.
 - `{frame, number}`: a number with the language's separators (`Intl.NumberFormat`).
 - `{count, plural, =0 {No clips} one {# clip} other {# clips}}`: `=N` wins, then the language's plural category (`Intl.PluralRules`: `zero`, `one`, `two`, `few`, `many`), then `other`, which is required. `#` is the number. A plural inside a plural is refused; write two plurals side by side.
-- Quoting: an apostrophe before a brace starts quoted text, so `'{file}'` prints `{file}`. `''` prints one apostrophe. A lone apostrophe (`Couldn't`) stays as is.
+- Quoting: an apostrophe before a brace starts quoted text, so `'{file}'` prints `{file}`. Inside a plural branch the same goes for `#`: `'#'` prints `#`, not the number. `''` prints one apostrophe. A lone apostrophe (`Couldn't`) stays as is.
+- Trap: outside a plural `'#` is not a quote, so in `Track '#'{n}` the second apostrophe quotes the brace and the text prints `Track '#{n}`. Write `Track #{n}`.
+- No `select`: a language that needs gender or other variants can't express it yet.
 - Bad syntax always throws `MessageError`; `checkMessage(text)` parses without formatting and returns the placeholder names (quoted braces are text).
 - A missing value, or a non-number value for `number` or `plural`, throws in dev and test builds and under vitest. In the builds `npm run package` makes it prints its placeholder (`{project}`) instead, and `t` never throws. The switch is the build constant `__KINETIC_STRICT_STRINGS__` (`apps/desktop/build-defines.mjs`), never the environment.
 

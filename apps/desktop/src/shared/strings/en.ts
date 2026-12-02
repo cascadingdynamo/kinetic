@@ -53,7 +53,7 @@ export const en = {
     note: "Settings row label: how many past app runs keep their Output log file.",
   },
   "settings.output.runSizeMb.title": {
-    text: "Run Size",
+    text: "Run Size Limit",
     slot: "label",
     note: "Settings row label: the largest size, in MB, of one run's Output log file.",
   },
