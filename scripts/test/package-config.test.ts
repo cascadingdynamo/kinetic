@@ -14,6 +14,7 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
   nsis: { oneClick: boolean; perMachine: boolean; artifactName: string };
   directories: { app: string; output: string };
   publish?: { provider: string; owner: string; repo: string; releaseType?: string };
+  extraFiles?: { from: string; to: string }[];
 };
 
 describe("electron-builder config", () => {
@@ -65,5 +66,13 @@ describe("electron-builder config", () => {
       repo: "kinetic",
       releaseType: "release",
     });
+  });
+
+  it("ships Kinetic's licence and third-party notices next to the executable", () => {
+    // extraFiles land beside Electron's own LICENSE.electron.txt and LICENSES.chromium.html.
+    expect(config.extraFiles).toEqual([
+      { from: "LICENSE", to: "LICENSE" },
+      { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+    ]);
   });
 });

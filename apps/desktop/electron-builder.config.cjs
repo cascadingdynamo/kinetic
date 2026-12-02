@@ -18,6 +18,13 @@ module.exports = {
   // esbuild runs as a child process, so its binary cannot stay inside the asar.
   asarUnpack: ["node_modules/esbuild/**", "node_modules/@esbuild/**"],
   icon: "apps/desktop/assets/icon.png",
+  // Kinetic's licence and the third-party notices, next to the executable: the same folder as
+  // Electron's own LICENSE.electron.txt and LICENSES.chromium.html (verify.mjs checks all four).
+  // Paths are relative to the repo root, where `npm run package` runs electron-builder.
+  extraFiles: [
+    { from: "LICENSE", to: "LICENSE" },
+    { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+  ],
   // The static AppImage runtime: no libfuse2 needed on the user's machine.
   toolsets: { appimage: "1.0.3" },
   linux: {

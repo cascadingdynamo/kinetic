@@ -9,6 +9,8 @@
 // X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
 // generic icon. The update metadata (latest.yml, latest-linux.yml; a
 // future updater reads them, issue #27) must exist and name this build's installer and AppImage.
+// Every package, and the win-unpacked / linux-unpacked trees electron-builder leaves, must carry
+// the licence files next to the executable (LICENCES below).
 // Every tool runs with an argument array, never a shell.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
@@ -119,6 +121,21 @@ async function checkDesktop(root, rel, label) {
   );
 }
 
+/** Kinetic's licence and notices (extraFiles) and Electron's own, next to the executable. */
+const LICENCES = [
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  "LICENSE.electron.txt",
+  "LICENSES.chromium.html",
+];
+
+/** The licence files missing from the app folder `base` ("" or ending in "/") of `files`. */
+function missingLicences(files, base, label) {
+  return LICENCES.filter((l) => !files.includes(`${base}${l}`)).map(
+    (l) => `${label}: no ${l} next to the executable`,
+  );
+}
+
 const isTestFile = (p) => /(^|\/)test-[^/]*\.cjs$/.test(p);
 
 /** Checks one installed app folder (the one holding resources/app.asar). */
@@ -130,6 +147,7 @@ async function checkApp(root, target, label) {
   const base = asar.slice(0, -"resources/app.asar".length);
   const inAsar = await asarFiles(join(root, asar));
   if (!inAsar.includes("dist/main.cjs")) problems.push(`${label}: app.asar has no dist/main.cjs`);
+  problems.push(...missingLicences(files, base, label));
 
   const want = ESBUILD[target];
   const unpacked = `${base}resources/app.asar.unpacked/node_modules/@esbuild/`;
@@ -247,6 +265,11 @@ export async function verify(dir, { minBytes = 50 * MB } = {}) {
     }
   }
   problems.push(...(await checkMetadata(dir, names, byKind)));
+  // electron-builder's own unpacked trees (absent when only the packages were copied somewhere).
+  for (const tree of ["win-unpacked", "linux-unpacked"]) {
+    const root = join(dir, tree);
+    if (existsSync(root)) problems.push(...missingLicences(walk(root), "", tree));
+  }
   return problems;
 }
 

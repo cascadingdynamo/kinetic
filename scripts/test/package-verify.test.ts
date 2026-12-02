@@ -93,7 +93,17 @@ interface AppTree {
   desktop?: string | null;
   extra?: string[];
   asarFiles?: string[];
+  /** Licence files left out of the app folder (default: all four are there). */
+  without?: string[];
 }
+
+/** The licence files every package must carry next to the executable. */
+const LICENCES = [
+  "LICENSE",
+  "THIRD_PARTY_NOTICES.md",
+  "LICENSE.electron.txt",
+  "LICENSES.chromium.html",
+];
 
 /** An installed app folder: resources/app.asar plus the unpacked esbuild binary. */
 function appTree(root: string, t: AppTree) {
@@ -101,6 +111,7 @@ function appTree(root: string, t: AppTree) {
   const bin = t.esbuild === "win32-x64" ? "esbuild.exe" : "bin/esbuild";
   put(root, `resources/app.asar.unpacked/node_modules/@esbuild/${t.esbuild}/${bin}`);
   for (const e of t.extra ?? []) put(root, e);
+  for (const l of LICENCES) if (!(t.without ?? []).includes(l)) put(root, l);
 }
 
 interface Fake {
@@ -266,6 +277,38 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     );
     expect(stale).toEqual([
       'latest-linux.yml: path is "Kinetic-1.2.2-linux-x64.AppImage", expected "Kinetic-1.2.3-linux-x64.AppImage"',
+    ]);
+  }, 60_000);
+
+  it.each(LICENCES)(
+    "requires %s in every package",
+    async (missing) => {
+      const problems = await check(
+        fakeOut({
+          win: { ...GOOD.win, without: [missing] },
+          appImage: { ...GOOD.appImage, without: [missing] },
+          deb: { ...GOOD.deb, without: [missing] },
+        }),
+      );
+      expect(problems).toEqual([
+        `Kinetic-1.2.3-windows-x64-setup.exe: no ${missing} next to the executable`,
+        `Kinetic-1.2.3-linux-x64.AppImage: no ${missing} next to the executable`,
+        `kinetic_1.2.3_amd64.deb: no ${missing} next to the executable`,
+      ]);
+    },
+    60_000,
+  );
+
+  it("requires the licence files in the unpacked trees electron-builder leaves", async () => {
+    const out = fakeOut();
+    appTree(join(out, "win-unpacked"), { esbuild: "win32-x64", without: ["LICENSE"] });
+    appTree(join(out, "linux-unpacked"), {
+      esbuild: "linux-x64",
+      without: ["THIRD_PARTY_NOTICES.md"],
+    });
+    expect(await check(out)).toEqual([
+      "win-unpacked: no LICENSE next to the executable",
+      "linux-unpacked: no THIRD_PARTY_NOTICES.md next to the executable",
     ]);
   }, 60_000);
 

@@ -8,6 +8,15 @@ Every Kinetic release comes for Windows and Linux (64-bit Intel or AMD only). Ge
 | Ubuntu-based Linux (Ubuntu, Linux Mint, Pop!_OS...) | `kinetic_<version>_amd64.deb` | [Ubuntu-based](#ubuntu-based) |
 | Arch-based and other Linux (Manjaro, EndeavourOS, Fedora, a Steam Deck...) | `Kinetic-<version>-linux-x64.AppImage` | [Arch-based and other distros](#arch-based-and-other-distros) |
 
+<!-- docs-check: ignore-next-line -->
+Every package carries Kinetic's licence (`LICENSE`, GPL-3.0-or-later) and `THIRD_PARTY_NOTICES.md`, next to Electron's `LICENSE.electron.txt` and `LICENSES.chromium.html`. All four sit in the folder that holds the Kinetic program:
+
+| Package | Folder |
+|---|---|
+| Windows installer | the install folder, next to `Kinetic.exe` (by default `%LOCALAPPDATA%\Programs\Kinetic`) |
+| `.deb` | /opt/Kinetic |
+| AppImage | its top level, next to `AppRun` (`./Kinetic-<version>-linux-x64.AppImage --appimage-extract LICENSE` copies one out into `squashfs-root`) |
+
 Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux), so they stay when you update or reinstall.
 
 ## Windows
@@ -74,7 +83,8 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 - Windows packages build on Linux too, but electron-builder needs `wine` on PATH to make the uninstaller. Without wine, the Windows build is skipped with a one-line note, and the Linux builds still run.
 - How it works: `scripts/package/stage.mjs` puts the built app into a small staging folder together with esbuild for the target platform (Kinetic bundles project components with esbuild at run time, so the Windows package must carry the Windows esbuild binary). Then electron-builder packs it using `apps/desktop/electron-builder.config.cjs`.
 - One app id, so taskbars show the Kinetic icon: `apps/desktop/src/main/app-identity.ts` sets the Windows AppUserModelID to the installer's `appId` (a pinned shortcut and the running window share one button) and the Linux app id (the Wayland app_id and X11 WM_CLASS) to `kinetic` in every launch mode. Each Linux `.desktop` entry, packaged or the dev launcher's, says `StartupWMClass=kinetic`.
-- `node scripts/package/verify.mjs apps/desktop/release/out` checks the output: every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, the Linux packages' `.desktop` entry carries the app id (`StartupWMClass=kinetic`) and icon, and no test files slipped in.
+- `node scripts/package/verify.mjs apps/desktop/release/out` checks the output: every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, the Linux packages' `.desktop` entry carries the app id (`StartupWMClass=kinetic`) and icon, every package (and the `win-unpacked` / `linux-unpacked` folders) has the four licence files next to the executable, and no test files slipped in.
+- The licence files: `LICENSE` and `THIRD_PARTY_NOTICES.md` from the repo root go in through electron-builder's `extraFiles`, so they land next to the executable, beside the two licence files that Electron brings.
 - `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4. It needs `jq`, and `xvfb-run` or a running desktop session.
 - `npm run package:icons` re-renders `apps/desktop/assets/icon.png` from `apps/desktop/assets/icon.svg`.
 
