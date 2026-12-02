@@ -30,6 +30,14 @@ export function registerDefaultCommands(): () => void {
       },
     },
     {
+      // The status bar's sandbox badge runs this; only there while the sandbox is off.
+      id: "help.sandboxGuide",
+      title: "Open sandbox guide",
+      category: "Help",
+      when: () => window.kinetic?.app?.sandboxDisabled === true,
+      run: () => window.kinetic.help.openSandboxGuide(),
+    },
+    {
       id: "app.settings",
       title: "Open settings",
       category: "File",

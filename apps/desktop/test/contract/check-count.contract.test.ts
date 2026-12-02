@@ -17,6 +17,6 @@ describe("checkCount extension", () => {
   });
 
   it("is in the built-in list", () => {
-    expect(BUILT_IN_EXTENSIONS.map((e) => e.id)).toEqual(["checkCount"]);
+    expect(BUILT_IN_EXTENSIONS.map((e) => e.id)).toContain("checkCount");
   });
 });

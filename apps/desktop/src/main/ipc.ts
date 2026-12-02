@@ -26,6 +26,7 @@ import {
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
+import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -89,6 +90,7 @@ const CHANNELS = [
   "diagnostics:copyReport",
   "diagnostics:openFolder",
   "output:append",
+  "help:openSandboxGuide",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -219,6 +221,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "diagnostics:openFolder");
     const failure = await shell.openPath(diagnosticsDir());
     if (failure) throw new Error("Couldn't open the diagnostics folder");
+  });
+
+  // ---- help ----
+  // A fixed URL only: the page never chooses what the browser opens.
+  ipcMain.handle("help:openSandboxGuide", async (e) => {
+    requireUi(e, "help:openSandboxGuide");
+    await shell.openExternal(SANDBOX_GUIDE_URL);
   });
 
   // ---- project ----

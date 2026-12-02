@@ -33,7 +33,7 @@ export function buildOnce(): void {
 }
 
 export async function startDriver(
-  o: { script?: string; env?: Record<string, string> } = {},
+  o: { script?: string; env?: Record<string, string>; args?: string[] } = {},
 ): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
@@ -42,7 +42,7 @@ export async function startDriver(
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   const child: ChildProcess = spawn(
     electron,
-    [join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
+    [...(o.args ?? []), join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
     {
       stdio: ["ignore", "pipe", "pipe", "ipc"],
       env: { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir },

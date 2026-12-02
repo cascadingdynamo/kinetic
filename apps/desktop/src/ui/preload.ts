@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import { sandboxOffFromArgv } from "../shared/sandbox.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
 // The main process passes its version as `--kinetic-version=<x>` (additionalArguments).
@@ -11,7 +12,14 @@ const version =
     ?.slice("--kinetic-version=".length) ?? "0.0.0-dev";
 
 const bridge: KineticBridge = {
-  app: { version, testHooks: testHooksFromArgv(process.argv) },
+  app: {
+    version,
+    testHooks: testHooksFromArgv(process.argv),
+    sandboxDisabled: sandboxOffFromArgv(process.argv),
+  },
+  help: {
+    openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
+  },
   settings: {
     get: () => ipcRenderer.invoke("settings:get"),
     update: (patch) => ipcRenderer.invoke("settings:update", patch),

@@ -17,7 +17,7 @@ type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
-  | { id: number; cmd: "capture" }
+  | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
@@ -76,7 +76,7 @@ startWindowApp({
         wc.sendInputEvent(c.ev);
         return { ok: true };
       case "capture":
-        return (await wc.capturePage()).toPNG().toString("base64");
+        return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":
         app.window.setSize(c.width, c.height);
         return { ok: true };

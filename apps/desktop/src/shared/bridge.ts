@@ -39,7 +39,12 @@ export interface LastSession {
 }
 
 export interface KineticBridge {
-  app: { version: string; testHooks: boolean };
+  /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
+  app: { version: string; testHooks: boolean; sandboxDisabled: boolean };
+  help: {
+    /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
+    openSandboxGuide(): Promise<void>;
+  };
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;

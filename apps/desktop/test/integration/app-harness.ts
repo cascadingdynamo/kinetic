@@ -34,7 +34,8 @@ export interface AppHarness {
   ): Promise<void>;
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
-  capture(): Promise<Buffer>;
+  /** The window as PNG, or only `rect` of it (page pixels). */
+  capture(rect?: { x: number; y: number; width: number; height: number }): Promise<Buffer>;
   /** Makes the page see prefers-reduced-motion (as the OS setting would), so animations are instant. */
   reducedMotion(on: boolean): Promise<void>;
   /** Console errors the UI window has logged so far. */
@@ -79,11 +80,14 @@ export async function launchApp(o: {
   mode?: "offscreen" | "hidden";
   /** Exposes the window.__kinetic* handles (default true); false is a normal launch. */
   testHooks?: boolean;
+  /** Extra command-line switches for Electron (e.g. "--no-sandbox"). */
+  args?: string[];
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
   const driver = await startDriver({
     script: "test-app-driver.cjs",
+    ...(o.args ? { args: o.args } : {}),
     env: {
       // golden shots must not move with the latest git tag (the status bar shows the version)
       KINETIC_TEST_APP_VERSION: "0.0.0-test",
@@ -156,8 +160,11 @@ export async function launchApp(o: {
     async resize(width, height) {
       await driver.call({ cmd: "resize", width, height });
     },
-    async capture() {
-      return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");
+    async capture(rect) {
+      return Buffer.from(
+        await driver.call<string>({ cmd: "capture", ...(rect ? { rect } : {}) }),
+        "base64",
+      );
     },
     async reducedMotion(on) {
       await driver.call({ cmd: "reducedMotion", on });

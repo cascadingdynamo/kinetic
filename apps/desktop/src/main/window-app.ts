@@ -16,6 +16,7 @@ import {
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { installSmokeHook, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
@@ -143,7 +144,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const smoke = installSmokeHook({
     env: process.env,
     userData,
-    sandbox: !app.commandLine.hasSwitch("no-sandbox"),
+    sandbox: !sandboxDisabled(),
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {
