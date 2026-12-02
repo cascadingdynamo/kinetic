@@ -48,7 +48,7 @@ const UTF16 = "It's saved as UTF-16. Save it as UTF-8 and Kinetic will read it."
 const NOT_UTF8 = "It isn't saved as UTF-8. Save it as UTF-8 and Kinetic will read it.";
 const EMPTY = "The file is empty.";
 const TOO_DEEP = "It's nested too deeply to be a safe-zone file.";
-const NO_CLONE = "Kinetic couldn't pass it on to the window.";
+const NO_CLONE = "It holds values a safe-zone file can't contain.";
 
 /** The deepest nesting of { } and [ ] read. The format needs about 5; Electron can't pass on a
     value a few thousand levels deep, and that would fail the whole call, not just this file. */

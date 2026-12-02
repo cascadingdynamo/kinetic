@@ -215,7 +215,7 @@ describe("listSafeZoneSets", () => {
     expect(clonableOrError(good)).toBe(good);
     expect(clonableOrError({ file: "f.json", json: { f: () => 1 } })).toEqual({
       file: "f.json",
-      error: "Kinetic couldn't pass it on to the window.",
+      error: "It holds values a safe-zone file can't contain.",
     });
     const bad = { file: "e.json", error: "The file is empty." };
     expect(clonableOrError(bad)).toBe(bad);
