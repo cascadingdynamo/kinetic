@@ -2,7 +2,6 @@
  * Main-side handlers for every `window.kinetic` call. One `ipcMain.handle` per channel, named
  * `<namespace>:<call>` to match the bridge in shared/bridge.ts. Each feature adds its own block here.
  */
-import { stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   BrowserWindow,
@@ -41,8 +40,6 @@ export interface BridgeServices {
   settingsNotice?: string | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
-  /** The example project's folder (it ships with the repo, not with every build). */
-  exampleDir?: string | undefined;
   /** Reports, and where events from the UI page are written. */
   diagnostics?: Diagnostics | undefined;
   /** Where Output entries from the page are saved (this run's file). */
@@ -78,7 +75,6 @@ const CHANNELS = [
   "clipboard:writeText",
   "project:openDialog",
   "project:open",
-  "project:openExample",
   "project:close",
   "project:revealFolder",
   "project:openInEditor",
@@ -346,19 +342,6 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("project:open", (e, dir: unknown) => {
     if (typeof dir !== "string" || dir === "") throw new Error("project:open expects a folder");
-    return openProject(dir, e.sender);
-  });
-  ipcMain.handle("project:openExample", async (e): Promise<OpenResult> => {
-    const dir = services.exampleDir;
-    const there = dir
-      ? await stat(dir).then(
-          (s) => s.isDirectory(),
-          () => false,
-        )
-      : false;
-    if (!dir || !there) {
-      return { ok: false, message: "The example project isn't included in this build" };
-    }
     return openProject(dir, e.sender);
   });
   ipcMain.handle("project:close", async () => {

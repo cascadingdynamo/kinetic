@@ -1,10 +1,9 @@
-/** The project commands: open, open recent, open the example, close, show the folder. */
+/** The project commands: open, open recent, close, show the folder. */
 import {
   chooseAndOpenProject,
   closeProject,
   folderName,
   getRecent,
-  openExampleProject,
   openProjectFolder,
   subscribeRecent,
 } from "../project.js";
@@ -22,12 +21,6 @@ export function registerProjectCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+O",
       run: chooseAndOpenProject,
-    },
-    {
-      id: "file.openExample",
-      title: "Open example project",
-      category: "File",
-      run: async () => void (await openExampleProject()),
     },
     {
       id: "file.close",

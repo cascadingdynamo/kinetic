@@ -2,8 +2,6 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
@@ -43,16 +41,6 @@ export interface WindowApp {
 }
 
 let currentWindow: BrowserWindow | undefined;
-
-/** In a source checkout the bundles sit in apps/desktop/dist, three levels below the repo root. */
-const EXAMPLE_DIR = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "..",
-  "examples",
-  "hello-short",
-);
 
 export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowApp> {
   const userDataDir = o.userDataDir ?? process.env.KINETIC_USER_DATA;
@@ -115,7 +103,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     lastSession: prior,
     settingsNotice: notice,
     getWindow: () => currentWindow,
-    exampleDir: EXAMPLE_DIR,
     onCrashSeen: () => clearFatalCrash(userData),
   });
   const bridge = handlers;

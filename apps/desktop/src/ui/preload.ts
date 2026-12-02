@@ -55,7 +55,6 @@ const bridge: KineticBridge = {
   project: {
     openDialog: () => ipcRenderer.invoke("project:openDialog"),
     open: (dir) => ipcRenderer.invoke("project:open", dir),
-    openExample: () => ipcRenderer.invoke("project:openExample"),
     close: () => ipcRenderer.invoke("project:close"),
     onPayload(cb) {
       const on = (_e: unknown, p: ProjectPayload) => cb(p);

@@ -128,20 +128,6 @@ export async function openProjectFolder(
   }
 }
 
-export async function openExampleProject(): Promise<boolean> {
-  clearStartFailure();
-  try {
-    const r = await window.kinetic.project.openExample();
-    if (!r.ok) failOpen("file.openExample", "Open example project", r);
-    return r.ok;
-  } catch (e) {
-    reportFailure({ id: "file.openExample", title: "Open example project" }, e);
-    return false;
-  } finally {
-    void refreshRecent();
-  }
-}
-
 /** Shows the folder picker, then opens the chosen folder. */
 export async function chooseAndOpenProject(): Promise<void> {
   let dir: string | null;
