@@ -1,0 +1,399 @@
+/* The keyboard path's list of drops (design §6): every layout the drag can make is in the
+   two-step chooser, and nothing else. The drag side is found by driving the real drag machine
+   over fake geometry (as layout-drag.test.ts does): every band at every entry segment, a slide
+   to every other point on the same seam, on both sides, every strip slot and every body. */
+import { describe, expect, it } from "vitest";
+import {
+  type DockLeaf,
+  type DockSplit,
+  type DockTree,
+  layoutRects,
+  leavesOf,
+  type MinOf,
+  type Rect,
+  shape,
+} from "../../src/ui/layout/dock-tree.js";
+import {
+  createDragMachine,
+  type DragDeps,
+  type DragGeometry,
+  type DragHandlers,
+  dropView,
+  type OverlayView,
+} from "../../src/ui/layout/drag.js";
+import { type Cand, type Line, planSplit, planTab, seamLines } from "../../src/ui/layout/seams.js";
+import { dropTargets, type MoveStep, moveSteps } from "../../src/ui/layout/targets.js";
+
+const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
+  t: "leaf",
+  id,
+  tabs: [...tabs],
+  active: active ?? (tabs[0] as string),
+});
+const split = (dir: "row" | "col", kids: DockTree[], sizes: number[]): DockSplit => ({
+  t: "split",
+  dir,
+  kids,
+  sizes,
+});
+// The prototype's trees (test-tree.cjs).
+const edit = () =>
+  split(
+    "col",
+    [
+      split(
+        "row",
+        [leaf("g2", ["problems"]), leaf("g1", ["preview"]), leaf("g3", ["inspector"])],
+        [0.2, 0.56, 0.24],
+      ),
+      leaf("g4", ["timeline"]),
+    ],
+    [0.7, 0.3],
+  );
+const compact = () =>
+  split(
+    "col",
+    [
+      split("row", [leaf("g2", ["problems", "inspector"]), leaf("g1", ["preview"])], [0.3, 0.7]),
+      leaf("g4", ["timeline"]),
+    ],
+    [0.68, 0.32],
+  );
+const bStart = () =>
+  split(
+    "row",
+    [
+      leaf("g2", ["problems"]),
+      leaf("g1", ["preview"]),
+      leaf("g3", ["inspector", "timeline"], "timeline"),
+    ],
+    [0.2, 0.56, 0.24],
+  );
+
+const GAP = 4;
+const AREA: Rect = { x: 4, y: 36, w: 1272, h: 720 };
+const STRIP_H = 28;
+const TAB_W = 80;
+const MIN60: MinOf = () => ({ width: 60, height: 60 });
+const TITLES: Record<string, string> = {
+  problems: "Problems",
+  preview: "Preview",
+  inspector: "Inspector",
+  timeline: "Timeline",
+};
+const titleOf = (id: string) => TITLES[id] ?? id;
+const DEPS = { area: AREA, gap: GAP, minOf: MIN60, titleOf };
+
+/** Fake strips: each group's tabs spread evenly over its strip, so every slot can be hit. */
+function geometry(tree: DockTree): DragGeometry {
+  const R = layoutRects(tree, AREA, GAP);
+  return {
+    dock: AREA,
+    tree,
+    gap: GAP,
+    strips: leavesOf(tree).map((l) => {
+      const b = R.get(l.id) as Rect;
+      return {
+        group: l.id,
+        rect: { x: b.x, y: b.y, w: b.w, h: STRIP_H },
+        mids: l.tabs.map((_, i) => b.x + (b.w * (i + 0.5)) / l.tabs.length),
+      };
+    }),
+    touch: false,
+    minOf: MIN60,
+    tab: { w: TAB_W, h: STRIP_H },
+    viewport: { w: 1280, h: 800 },
+  };
+}
+
+/** Every layout shape the drag reaches for `pid`, found by moving the pointer. */
+function dragShapes(tree: DockTree, pid: string): Set<string> {
+  const geo = geometry(tree);
+  let view: OverlayView | null = null;
+  let handlers: DragHandlers | null = null;
+  const deps: DragDeps = {
+    begin: () => geo,
+    title: titleOf,
+    isMaximized: () => false,
+    render: (v) => {
+      view = v ?? view;
+    },
+    end: () => {},
+    listen: (h) => {
+      handlers = h;
+      return () => {};
+    },
+  };
+  const m = createDragMachine(deps);
+  const pt = (x: number, y: number) => ({
+    pointerId: 1,
+    pointerType: "mouse",
+    clientX: x,
+    clientY: y,
+  });
+  const home = leavesOf(tree).find((l) => l.tabs.includes(pid)) as DockLeaf;
+  const hs = geo.strips.find((s) => s.group === home.id);
+  if (!hs) throw new Error("no home strip");
+  const x0 = hs.mids[home.tabs.indexOf(pid)] as number;
+  const y0 = hs.rect.y + STRIP_H / 2;
+  m.press(pt(x0, y0), pid, {} as HTMLElement);
+  m.move(pt(x0, y0 + 5));
+  if (!handlers || !view) throw new Error("the drag did not start");
+  const bands = (view as OverlayView).bands.map((b) => b.rect);
+  const out = new Set<string>();
+  const record = () => {
+    const st = m.state();
+    if (st.kind !== "dragging") return;
+    const t = st.target;
+    if (t.k === "seam" && t.at === "split") out.add(shape(t.plan));
+    if (t.k === "tab") {
+      const p = planTab(tree, pid, t.group, t.index);
+      if (p) out.add(shape(p));
+    }
+  };
+  const away = () => m.move(pt(-100, -100)); // off the dock: the next band entered is a new entry
+  // sample points inside every band piece: a grid along it, near both edges across it
+  const pts: [number, number][] = [];
+  for (const r of bands) {
+    const along = r.w >= r.h;
+    const len = along ? r.w : r.h;
+    const start = along ? r.x : r.y;
+    const qs = new Set<number>([start + 0.5, start + len / 2, start + len - 0.5]);
+    for (let q = start + 6; q < start + len; q += 12) qs.add(q);
+    const ps = along ? [r.y + 1, r.y + r.h - 1] : [r.x + 1, r.x + r.w - 1];
+    for (const q of qs) for (const p of ps) pts.push(along ? [q, p] : [p, q]);
+  }
+  // one representative point per (seam, entry segment, side)
+  const reps = new Map<Line, Map<string, [number, number]>>();
+  for (const [x, y] of pts) {
+    away();
+    m.move(pt(x, y));
+    const st = m.state();
+    if (st.kind !== "dragging" || st.target.k !== "seam") continue;
+    const { line, sel } = st.target;
+    let byLine = reps.get(line);
+    if (!byLine) {
+      byLine = new Map();
+      reps.set(line, byLine);
+    }
+    const k = `${sel.anchor}:${sel.side}`;
+    if (!byLine.has(k)) byLine.set(k, [x, y]);
+  }
+  for (const byLine of reps.values()) {
+    const list = [...byLine.values()];
+    for (const a of list)
+      for (const b of list) {
+        away();
+        m.move(pt(a[0], a[1]));
+        m.move(pt(b[0], b[1]));
+        record();
+      }
+  }
+  // every strip slot of the other groups, and every body
+  const R = layoutRects(tree, AREA, GAP);
+  for (const s of geo.strips) {
+    if (s.group === home.id) continue;
+    const edges = [s.rect.x + 1, ...s.mids, s.rect.x + s.rect.w - 1];
+    for (let i = 0; i + 1 < edges.length; i++) {
+      away();
+      m.move(pt(((edges[i] as number) + (edges[i + 1] as number)) / 2, s.rect.y + STRIP_H / 2));
+      record();
+    }
+    const b = R.get(s.group) as Rect;
+    away();
+    m.move(pt(b.x + b.w / 2, b.y + STRIP_H + (b.h - STRIP_H) / 2));
+    record();
+  }
+  m.cancel("esc");
+  return out;
+}
+
+/** Every layout shape listed across both steps of the chooser. */
+function menuShapes(steps: MoveStep[]): Set<string> {
+  return new Set(steps.flatMap((s) => s.items.map((i) => i.shape)));
+}
+
+const sorted = (s: Set<string>) => [...s].sort();
+
+/** The prototype's seeded generator (an LCG) and its size jiggle (layout-seams.test.ts). */
+function lcg(seed0: number) {
+  let seed = seed0;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+    return seed / 0x7fffffff;
+  };
+  const jig = (n: DockTree): void => {
+    if (n.t !== "split") return;
+    const v = n.kids.map(() => 0.3 + rand());
+    const t = v.reduce((a, b) => a + b);
+    n.sizes = v.map((x) => x / t);
+    n.kids.forEach(jig);
+  };
+  return { rand, jig };
+}
+
+/** 100 seeded layouts: Edit and Compact, each moved by up to 4 random drops and jiggled. */
+function randomTrees(): DockTree[] {
+  const { rand, jig } = lcg(23);
+  const out: DockTree[] = [];
+  const pids = Object.keys(TITLES);
+  for (let it = 0; it < 100; it++) {
+    let tree: DockTree = (it % 2 ? compact : edit)();
+    const steps = 1 + Math.floor(rand() * 4);
+    for (let step = 0; step < steps; step++) {
+      jig(tree);
+      const pid = pids[Math.floor(rand() * pids.length)] as string;
+      const plans: DockTree[] = [];
+      for (const L of seamLines(tree, AREA, GAP))
+        for (const c of L.cands) {
+          const r = planSplit(tree, pid, c as Cand, `r${it}s${step}`, AREA, GAP, MIN60);
+          if (r.plan) plans.push(r.plan);
+        }
+      for (const g of leavesOf(tree)) {
+        const p = planTab(tree, pid, g.id, 0);
+        if (p) plans.push(p);
+      }
+      if (!plans.length) break;
+      tree = plans[Math.floor(rand() * plans.length)] as DockTree;
+    }
+    jig(tree);
+    out.push(tree);
+  }
+  return out;
+}
+
+const labels = (steps: MoveStep[], step: string) =>
+  steps.find((s) => s.label === step)?.items.map((i) => i.label);
+
+describe("targets: the menus reach exactly what the drag reaches", () => {
+  it("Edit and Compact, every panel", () => {
+    for (const tree of [edit(), compact()])
+      for (const l of leavesOf(tree))
+        for (const pid of l.tabs) {
+          const d = dragShapes(tree, pid);
+          expect(d.size).toBeGreaterThan(3);
+          expect(sorted(menuShapes(moveSteps(tree, pid, DEPS)))).toEqual(sorted(d));
+        }
+  });
+
+  it("100 seeded random layouts, every panel", () => {
+    let compared = 0;
+    for (const tree of randomTrees())
+      for (const l of leavesOf(tree))
+        for (const pid of l.tabs) {
+          const d = dragShapes(tree, pid);
+          const m = menuShapes(moveSteps(tree, pid, DEPS));
+          expect(sorted(m), `${shape(tree)} moving ${pid}`).toEqual(sorted(d));
+          compared++;
+        }
+    expect(compared).toBeGreaterThanOrEqual(400);
+  }, 120_000);
+});
+
+describe("targets: words and order", () => {
+  it("Edit, Timeline: step one names every other group and panel", () => {
+    const steps = moveSteps(edit(), "timeline", DEPS);
+    expect(steps.map((s) => s.label)).toEqual([
+      "Tab with Problems…",
+      "Tab with Preview…",
+      "Tab with Inspector…",
+      "Next to Problems…",
+      "Next to Preview…",
+      "Next to Inspector…",
+    ]);
+  });
+
+  it("a tab step lists its slots", () => {
+    const steps = moveSteps(compact(), "timeline", DEPS);
+    expect(labels(steps, "Tab with Problems and Inspector…")).toEqual([
+      "First tab",
+      "After Problems",
+      "After Inspector",
+    ]);
+    expect(labels(steps, "Tab with Preview…")).toEqual(["First tab", "After Preview"]);
+  });
+
+  it("Next to Preview: narrowest first, above, under, left, right; no layout twice", () => {
+    const steps = moveSteps(edit(), "timeline", DEPS);
+    const list = steps.find((s) => s.label === "Next to Preview…")?.items ?? [];
+    // the top edge is not a target (the strips sit on it), so nothing opens above Preview
+    expect(list.map((i) => i.label).slice(0, 3)).toEqual([
+      "Under Preview",
+      "Left of Preview",
+      "Right of Preview",
+    ]);
+    expect(new Set(list.map((i) => i.shape)).size).toBe(list.length);
+    for (let i = 1; i < list.length; i++)
+      expect((list[i] as { groups: string[] }).groups.length).toBeGreaterThanOrEqual(
+        (list[i - 1] as { groups: string[] }).groups.length,
+      );
+  });
+
+  it("the prototype's four 'Try these' cases", () => {
+    // (a) Edit: Inspector onto Preview as a tab
+    expect(labels(moveSteps(edit(), "inspector", DEPS), "Tab with Preview…")).toEqual([
+      "First tab",
+      "After Preview",
+    ]);
+    // (b) Edit: Timeline under Preview, then slid along under Inspector too
+    expect(labels(moveSteps(edit(), "timeline", DEPS), "Next to Preview…")).toContain(
+      "Under Preview and Inspector",
+    );
+    // (c) Edit: Problems to the right edge, a full-height column
+    expect(labels(moveSteps(edit(), "problems", DEPS), "Next to Inspector…")).toContain(
+      "Full-height column on the right",
+    );
+    // (d) bStart: Timeline out of Inspector's group, full width at the bottom
+    expect(labels(moveSteps(bStart(), "timeline", DEPS), "Next to Preview…")).toContain(
+      "Full width at the bottom",
+    );
+  });
+
+  it("Live Checks (Problems) next to Preview in Edit: today's place is not offered", () => {
+    const list = labels(moveSteps(edit(), "problems", DEPS), "Next to Preview…") ?? [];
+    expect(list).not.toContain("Left of Preview");
+    expect(list).not.toContain("Above Preview");
+    expect(list).toContain("Under Preview");
+    expect(list).toContain("Right of Preview");
+    expect(new Set(list).size).toBe(list.length);
+  });
+
+  it("a panel sharing its group can go beside its own group's other tabs", () => {
+    const steps = moveSteps(compact(), "inspector", DEPS);
+    expect(steps.some((s) => s.label === "Tab with Problems…")).toBe(false);
+    expect(labels(steps, "Next to Problems…")).toContain("Right of Problems");
+  });
+
+  it("dropTargets: a panel not in the tree has none", () => {
+    expect(dropTargets(edit(), "nobody", DEPS)).toEqual([]);
+  });
+});
+
+describe("dropView: a menu's preview draws the drag's marks for the drop", () => {
+  it("a split: the slot whole on its bar, hairlines, no bands", () => {
+    const tree = edit();
+    const t = dropTargets(tree, "timeline", DEPS).find(
+      (x) => x.label === "Under Preview and Inspector",
+    );
+    if (t?.drop.k !== "split") throw new Error("no target");
+    const v = dropView(geometry(tree), "timeline", t.drop, "Timeline");
+    expect(v?.slot?.fresh).toBe(false);
+    expect(v?.slot?.edge).toBe("top");
+    expect(v?.bar).not.toBeNull();
+    expect(v?.wash).toBeNull();
+    expect(v?.chip).toBeNull();
+    // the slot touches the bar
+    const slot = v?.slot as Rect;
+    const bar = v?.bar as Rect;
+    expect(Math.abs(slot.y - (bar.y + bar.h))).toBeLessThanOrEqual(GAP);
+  });
+
+  it("a tab drop: the wash and the chip at its index", () => {
+    const tree = edit();
+    const v = dropView(geometry(tree), "timeline", { k: "tab", group: "g1", index: 1 }, "Timeline");
+    expect(v?.chip).toMatchObject({ group: "g1", index: 1, title: "Timeline" });
+    expect(v?.wash).not.toBeNull();
+    expect(v?.slot).toBeNull();
+    expect(v?.bar).toBeNull();
+  });
+});

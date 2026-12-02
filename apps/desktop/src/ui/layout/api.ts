@@ -10,7 +10,6 @@ import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import {
-  type DockSide,
   type DockTree,
   floorsFor,
   fromSerialized,
@@ -23,52 +22,29 @@ import {
 } from "./dock-tree.js";
 import { type Box, Dock, type StripBox } from "./dockview-adapter.js";
 import {
-  aftersOf,
   createDragMachine,
   type DragDeps,
+  type DragGeometry,
   type DragMachine,
-  freshId,
-  type SlotEdge,
+  dropView,
 } from "./drag.js";
-import { createOverlay, type DrawnView, EMPTY_VIEW, type Overlay } from "./Overlay.js";
+import { createOverlay, EMPTY_VIEW, type Overlay } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
-import { type Drop, describe, planSplit, planTab, seamLines } from "./seams.js";
+import { type Drop, describe, planTab } from "./seams.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
+import {
+  type DropTarget,
+  dropTargets,
+  type MoveStep,
+  moveSteps,
+  type TargetDeps,
+} from "./targets.js";
 import { migrateLayout, validateLayout } from "./validate.js";
 
 export type { SerializedLayout } from "./dock-tree.js";
 export type { Drop } from "./seams.js";
+export type { DropTarget } from "./targets.js";
 export { BUILT_IN_PRESETS, validateLayout };
-
-type Side = DockSide;
-type Scope = "panel" | "span";
-
-/* The tab menu's choices (until Task 11 builds the menus from the seam planner): stack with a
-   panel, a new column or row beside it, or one spanning that whole edge. */
-type ChoiceKey = "stack" | Side | `${Side}-span`;
-interface Choice {
-  k: ChoiceKey;
-  side?: Side;
-  scope?: Scope;
-}
-const MENU_CHOICES: readonly Choice[] = [
-  { k: "stack" },
-  { k: "left", side: "left", scope: "panel" },
-  { k: "right", side: "right", scope: "panel" },
-  { k: "top", side: "top", scope: "panel" },
-  { k: "bottom", side: "bottom", scope: "panel" },
-  { k: "left-span", side: "left", scope: "span" },
-  { k: "right-span", side: "right", scope: "span" },
-  { k: "top-span", side: "top", scope: "span" },
-  { k: "bottom-span", side: "bottom", scope: "span" },
-];
-
-/** Where to put a panel: a menu choice, aimed at a group (default: the panel's own group).
-    For "stack", `index` is the tab slot (default: last). */
-export type LayoutChoice = Pick<Choice, "k" | "side" | "scope"> & {
-  group?: string;
-  index?: number;
-};
 
 /** A drop's result, laid out on the pure tree before anything moves: where every group will be
     (window coordinates), with the same floors the dock is loaded with. */
@@ -77,13 +53,6 @@ export interface Plan {
   /** the box of the group the moved panel ends up in */
   moved: Box;
   signature: string;
-}
-
-/** A menu choice with its planned result and words (the tab menu's, until Task 11). */
-interface PlannedChoice {
-  choice: Choice;
-  plan: Plan;
-  label: string;
 }
 
 export interface UserPreset {
@@ -265,82 +234,12 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
   };
 }
 
-/** Called when a move choice in a menu is hovered or focused (null: the menu closed). */
-export type ChoiceHover = (panelId: string, choice: LayoutChoice | null) => void;
-const hoverListeners = new Set<ChoiceHover>();
-/** A compass choice aimed at `group`. */
-const aim = (c: Choice, group: string): LayoutChoice => ({
-  k: c.k,
-  ...(c.side ? { side: c.side } : {}),
-  ...(c.scope ? { scope: c.scope } : {}),
-  group,
-});
-const hover = (panelId: string, choice: LayoutChoice | null) => {
-  for (const cb of hoverListeners) cb(panelId, choice);
+/** Called when a drop in a menu is focused or hovered (null: the menu closed). */
+export type DropHover = (panelId: string, drop: Drop | null) => void;
+const hoverListeners = new Set<DropHover>();
+const hover = (panelId: string, drop: Drop | null) => {
+  for (const cb of hoverListeners) cb(panelId, drop);
 };
-
-const CREATE_LABEL: Record<Side, string> = {
-  left: "New column left",
-  right: "New column right",
-  top: "New row above",
-  bottom: "New row below",
-};
-const SPAN_LABEL: Record<Side, [full: string, partial: string]> = {
-  left: ["Full-height column left", "Tall column left"],
-  right: ["Full-height column right", "Tall column right"],
-  top: ["Full-width row above", "Wide row above"],
-  bottom: ["Full-width row below", "Wide row below"],
-};
-
-/** The choices the tab menu offers for dropping `panelId` on group `group` (stacking with
-    `targetTitle`): each that the planner makes, minus results equal to an earlier one, each with
-    its plan and its words. */
-function plannedChoices(panelId: string, group: string, targetTitle: string): PlannedChoice[] {
-  const tree = liveTree();
-  const seen = new Set<string>();
-  const out: PlannedChoice[] = [];
-  // a plain row or column that makes the same layout as a span is listed once, as the span (the
-  // wider drop, with the span's share); the menu keeps MENU_CHOICES' order
-  const spansFirst = [...MENU_CHOICES].sort(
-    (x, y) => Number(y.scope === "span") - Number(x.scope === "span"),
-  );
-  for (const c of spansFirst) {
-    // a span that covers only the group itself is the plain choice
-    if (c.scope === "span" && c.side && spanGroups(tree, group, c.side).length < 2) continue;
-    const drop = dropFor(tree, panelId, aim(c, group));
-    const plan = drop && planOf(tree, panelId, drop);
-    if (!drop || !plan || seen.has(plan.shape)) continue;
-    seen.add(plan.shape);
-    out.push({ choice: c, plan, label: choiceLabel(c, plan, targetTitle) });
-  }
-  return out.sort((x, y) => MENU_CHOICES.indexOf(x.choice) - MENU_CHOICES.indexOf(y.choice));
-}
-
-/** Words for a choice (interim until Task 11, which words every target with `menuLabel`). */
-function choiceLabel(c: Pick<Choice, "k" | "side" | "scope">, plan: Plan, target: string): string {
-  if (c.k === "stack" || !c.side) return `Stack with ${target}`;
-  if (c.scope !== "span") return CREATE_LABEL[c.side];
-  const { width, height } = need().size();
-  const m = plan.moved;
-  const horizontal = c.side === "left" || c.side === "right";
-  const full = horizontal ? m.h >= height - 2 : m.w >= width - 2;
-  return SPAN_LABEL[c.side][full ? 0 : 1];
-}
-
-/** The choices the tab menu offers for moving `panelId` over `targetId`'s panel. */
-export function choicesOver(
-  panelId: string,
-  targetId: string,
-): { label: string; choice: LayoutChoice }[] {
-  const d = need();
-  const target = d.api.getPanel(targetId);
-  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
-  const group = target.group.id;
-  return plannedChoices(panelId, group, target.title ?? targetId).map((p) => ({
-    label: p.label,
-    choice: aim(p.choice, group),
-  }));
-}
 
 /** The dock as it is now, as a pure tree (Dockview's live layout, net sizes). */
 function liveTree(): DockTree {
@@ -368,63 +267,6 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
   const moved = boxes.find((b) => b.moved);
   if (!moved) return null;
   return { boxes, moved, signature: signature(boxes), shape: shape(next) };
-}
-
-/** Which side of a split a side is on: "row" for left and right. */
-const AXIS_OF: Record<Side, "row" | "col"> = {
-  left: "row",
-  right: "row",
-  top: "col",
-  bottom: "col",
-};
-
-/** The groups a span from group `groupId` toward `side` covers: the widest node whose `side`
-    edge the group lies on (the whole dock when it is on the dock's edge). */
-function spanGroups(tree: DockTree, groupId: string, side: Side): string[] {
-  const path: DockTree[] = [];
-  const find = (n: DockTree): boolean => {
-    path.push(n);
-    if (n.t === "leaf" ? n.id === groupId : n.kids.some(find)) return true;
-    path.pop();
-    return false;
-  };
-  if (!find(tree)) return [];
-  const first = side === "left" || side === "top";
-  let best = path.length - 1;
-  for (let i = path.length - 2; i >= 0; i--) {
-    const p = path[i] as Extract<DockTree, { t: "split" }>;
-    const idx = p.kids.indexOf(path[i + 1] as DockTree);
-    if (p.dir === AXIS_OF[side] && idx !== (first ? 0 : p.kids.length - 1)) break;
-    best = i;
-  }
-  return leavesOf(path[best] as DockTree).map((l) => l.id);
-}
-
-/** Interim until Task 11 (whose menus list the planner's own targets): a menu choice as the
-    drop the drag would make. A stack is a tab drop (last, or at `index`); a new column or row is
-    the planner's split on the seam candidate that wraps the target group ("panel") or the widest
-    node whose edge it lies on ("span"). Null when the planner refuses it, as the drag would. */
-function dropFor(tree: DockTree, panelId: string, choice: LayoutChoice): Drop | null {
-  const home = leavesOf(tree).find((l) => l.tabs.includes(panelId));
-  if (!home) return null;
-  const group = choice.group ?? home.id;
-  if (choice.k === "stack") {
-    const g = leavesOf(tree).find((l) => l.id === group);
-    return g ? { k: "tab", group, index: choice.index ?? g.tabs.length } : null;
-  }
-  const { side, scope } = choice;
-  if (!side || !scope) return null;
-  const want = (scope === "span" ? spanGroups(tree, group, side) : [group]).sort().join();
-  const d = need();
-  const area = d.area();
-  const gap = d.gap();
-  for (const L of seamLines(tree, area, gap))
-    for (const c of L.cands) {
-      if (c.side !== side || [...c.W].sort().join() !== want) continue;
-      const r = planSplit(tree, panelId, c, freshId(tree), area, gap, minOf);
-      return r.plan ? { k: "split", plan: r.plan, newId: r.newId, cand: c } : null;
-    }
-  return null;
 }
 
 /** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), a split loads
@@ -558,53 +400,46 @@ function dragDeps(): DragDeps {
   };
 }
 
-/** A menu choice is hovered: show its result in the drag overlay (null: hide it). */
-function previewHovered(panelId: string, choice: LayoutChoice | null): void {
+/** What the open chooser previews on: the dock as it was when the chooser opened (the drops it
+    lists were planned on it), with the strips and the moved tab's size for a tab drop's chip. */
+let menuGeo: DragGeometry | null = null;
+
+/** A drop in a menu is focused or hovered: draw it as the drag would, without bands or tracks
+    (null: hide it). */
+function previewHovered(panelId: string, drop: Drop | null): void {
   if (drag && drag.state().kind !== "idle") return;
-  const plan = choice ? layout.previewChoice(panelId, choice) : null;
-  if (!choice || !plan) {
+  const v = drop && menuGeo ? dropView(menuGeo, panelId, drop, titleOf(panelId)) : null;
+  if (!v) {
     overlay?.render(null);
     return;
   }
-  ov().render(menuView(choice, plan));
+  ov().render({ ...EMPTY_VIEW, ...v });
 }
 
-/** The slot's edge on the seam for a new group on `side` of its target: the edge facing it. */
-const FACING: Record<Side, SlotEdge> = {
-  left: "right",
-  right: "left",
-  top: "bottom",
-  bottom: "top",
-};
-
-/** Interim until Task 11 (which previews the planner's drop, with its bar): a menu choice drawn
-    as a drop is, without bands or tracks. The slot (or, for a tab, the target's wash) and a
-    hairline at each neighbour's new edge. */
-function menuView(choice: LayoutChoice, plan: Plan): DrawnView {
-  const rects = (bs: Box[]) =>
-    new Map(bs.filter((b) => !b.moved).map((b) => [b.group, { x: b.x, y: b.y, w: b.w, h: b.h }]));
-  const { x, y, w, h } = plan.moved;
-  const afters = aftersOf(rects(need().currentBoxes()), rects(plan.boxes), "");
-  if (choice.k === "stack" || !choice.side) return { ...EMPTY_VIEW, wash: { x, y, w, h }, afters };
-  return {
-    ...EMPTY_VIEW,
-    slot: { x, y, w, h, edge: FACING[choice.side], fresh: false },
-    afters,
-  };
+/** The planner's inputs for the dock now. */
+function targetDeps(): TargetDeps {
+  const d = need();
+  return { area: d.area(), gap: d.gap(), minOf, titleOf };
 }
 
-/** Step one: one entry per other open panel; choosing it opens step two at the same place. */
-function moveEntries(panelId: string, at: { x: number; y: number }): TabMenuItem[] {
-  return need()
-    .api.panels.filter((p) => p.id !== panelId)
-    .map((p) => {
-      const enabled = choicesOver(panelId, p.id).length > 0;
-      return {
-        label: `Next to ${p.title ?? p.id}…`,
-        enabled,
-        run: () => openChooser(panelId, p.id, at),
-      };
-    });
+/** The chooser's two steps for `panelId`, on the dock as it is now. */
+function stepsOf(panelId: string): MoveStep[] {
+  if (!need().api.getPanel(panelId)) return [];
+  return moveSteps(liveTree(), panelId, targetDeps());
+}
+
+/** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
+    choosing one opens step two at the same place. An entry with nothing there is disabled. */
+function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
+  const steps = stepsOf(panelId);
+  const entry = (st: MoveStep): TabMenuItem => ({
+    label: st.label,
+    enabled: st.items.length > 0,
+    run: () => openChooser(panelId, st, at),
+  });
+  const tabs = steps.filter((st) => st.kind === "tab").map(entry);
+  const next = steps.filter((st) => st.kind === "next").map(entry);
+  return [...tabs, ...(tabs.length && next.length ? ["separator" as const] : []), ...next];
 }
 
 /** The tab's right-click menu: the move entries, then maximise and close. */
@@ -659,18 +494,35 @@ function openTabMenu(panelId: string, x: number, y: number): void {
   showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
 }
 
-/** Step two: where to put `panelId` relative to `targetId`. */
-function openChooser(panelId: string, targetId: string, at: { x: number; y: number }): void {
-  const items = choicesOver(panelId, targetId).map(
-    ({ label, choice }): TabMenuItem => ({
-      label,
+/** Step two: the drops of one step-one entry. Focusing or hovering one draws it; choosing it
+    does it, and only a choice made with the keyboard leaves the keyboard on the moved tab. */
+function openChooser(panelId: string, step: MoveStep, at: { x: number; y: number }): void {
+  const d = need();
+  // read once, before any preview makes room in a strip (a later read would see tabs moved)
+  const strips = d.strips();
+  dragStrips = new Map(strips.map((st) => [st.group, st]));
+  const tab = d.el.querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  const r = tab?.getBoundingClientRect();
+  menuGeo = {
+    dock: d.area(),
+    tree: liveTree(),
+    gap: d.gap(),
+    strips,
+    touch: false,
+    minOf,
+    tab: { w: r?.width ?? 0, h: r?.height ?? 0 },
+    viewport: { w: innerWidth, h: innerHeight },
+  };
+  const items = step.items.map(
+    (t): TabMenuItem => ({
+      label: t.label,
       enabled: true,
-      run: () =>
-        layout.applyChoice(panelId, choice, lastInputWasKeyboard() ? "keyboard" : "pointer"),
-      hover: () => hover(panelId, choice),
+      run: () => layout.applyDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer"),
+      hover: () => hover(panelId, t.drop),
     }),
   );
-  showMenu(`Move ${titleOf(panelId)} next to ${titleOf(targetId)}`, at, items, panelId);
+  const where = step.label.replace(/^Tab with/, "to a tab with").replace(/^Next to/, "next to");
+  showMenu(`Move ${titleOf(panelId)} ${where.replace(/…$/, "")}`, at, items, panelId);
 }
 
 /** Adds a closed panel at its default place, sized like the presets' side panels. */
@@ -786,8 +638,8 @@ export const layout = {
     showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
   },
 
-  /** Subscribes to hovered move choices in the menus (Task 8 draws their preview). */
-  onChoiceHover(cb: ChoiceHover): () => void {
+  /** Subscribes to the drops focused or hovered in the menus (the overlay draws them). */
+  onDropHover(cb: DropHover): () => void {
     hoverListeners.add(cb);
     return () => hoverListeners.delete(cb);
   },
@@ -930,8 +782,18 @@ export const layout = {
     return doDrop(panelId, drop, via) !== null;
   },
 
+  /** Every drop the planner can make for `panelId` now, each with its words: exactly what the
+      drag can reach (the tab menu and Move panel… list them in two steps). */
+  targets(panelId: string): DropTarget[] {
+    if (!need().api.getPanel(panelId)) return [];
+    return dropTargets(liveTree(), panelId, targetDeps());
+  },
+};
+
+/** For the integration tests only (on `window.__kineticLayout` with the rest). */
+export const layoutTestHooks = {
   /** The drop a release would make now, while a panel is dragged (null otherwise, or over
-      nothing). For the tests: what was drawn is what lands. */
+      nothing): what was drawn is what lands. */
   pendingDrop(): { panelId: string; drop: Drop } | null {
     const st = drag?.state();
     if (!dragging || st?.kind !== "dragging") return null;
@@ -944,22 +806,6 @@ export const layout = {
         drop: { k: "split", plan: t.plan, newId: t.newId, cand: t.cand },
       };
     return null;
-  },
-
-  /** Interim until Task 11: what a menu choice would do (`previewDrop` of its drop). */
-  previewChoice(panelId: string, choice: LayoutChoice): Plan | null {
-    if (!need().api.getPanel(panelId)) return null;
-    const tree = liveTree();
-    const drop = dropFor(tree, panelId, choice);
-    const p = drop && planOf(tree, panelId, drop);
-    return p && { boxes: p.boxes, moved: p.moved, signature: p.signature };
-  },
-
-  /** Interim until Task 11: does a menu choice (`applyDrop` of its drop). */
-  applyChoice(panelId: string, choice: LayoutChoice, via: MoveVia = "pointer"): boolean {
-    if (!need().api.getPanel(panelId)) return false;
-    const drop = dropFor(liveTree(), panelId, choice);
-    return !!drop && layout.applyDrop(panelId, drop, via);
   },
 };
 

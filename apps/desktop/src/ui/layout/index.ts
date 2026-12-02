@@ -5,10 +5,11 @@
  */
 export {
   BUILT_IN_PRESETS,
-  type ChoiceHover,
+  type DropHover,
+  type DropTarget,
   type Layout,
-  type LayoutChoice,
   layout,
+  layoutTestHooks,
   type Plan,
   RESTORE_NOTICE,
   type SerializedLayout,

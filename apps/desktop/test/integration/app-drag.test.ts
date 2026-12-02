@@ -43,6 +43,12 @@ const PLANNED = `(() => { const p = ${L}.pendingDrop(); if (!p) return null;
   const plan = ${L}.previewDrop(p.panelId, p.drop); if (!plan) return null;
   return { panel: p.panelId, kind: p.drop.k, boxes: plan.boxes.map((b) =>
     ({ panels: b.panels, x: b.x, y: b.y, w: b.w, h: b.h })) }; })()`;
+/** The drop with these words in the planner's list for panel `pid` (the menus' words). */
+const DROP = (pid: string, label: string) =>
+  `${L}.targets(${JSON.stringify(pid)}).find((t) => t.label === ${JSON.stringify(label)}).drop`;
+/** Panel `pid` as the last tab of group `group`. */
+const LAST_TAB = (pid: string, group: string) =>
+  `${L}.targets(${JSON.stringify(pid)}).filter((t) => t.drop.k === "tab" && t.drop.group === ${JSON.stringify(group)}).at(-1).drop`;
 /** The area the groups fill: the dock host's content box, inside the gutter at its edges. */
 const DOCK = `(() => { const e = document.querySelector('[data-dock]'), r = e.getBoundingClientRect();
   const p = parseFloat(getComputedStyle(e).paddingLeft);
@@ -259,9 +265,7 @@ describe.each([
 
   it("onto Preview's strip at index 1: the chip in the strip, the tabs after it make room by a transform; lands as a tab there", async () => {
     const pv = await ui<string>(GROUP_OF("preview"));
-    expect(
-      await a.ui(`${L}.applyChoice("checks", { k: "stack", group: ${JSON.stringify(pv)} })`),
-    ).toBe(true);
+    expect(await a.ui(`${L}.applyDrop("checks", ${LAST_TAB("checks", pv)})`)).toBe(true);
     await settled();
     type Tab = Rect & {
       panel: string;
@@ -902,9 +906,9 @@ describe.each([
           };
           tick();
         };
-        ${L}.applyChoice('inspector', { k: 'stack', group: ${JSON.stringify(pv)} });
+        ${L}.applyDrop('inspector', ${LAST_TAB("inspector", pv)});
         once(1, () => {
-          ${L}.applyChoice('checks', { k: 'stack', group: ${JSON.stringify(pv)} });
+          ${L}.applyDrop('checks', ${LAST_TAB("checks", pv)});
           once(2, () => {
             restore();
             const sliding = () => g.classList.contains('k-sliding');
@@ -921,7 +925,7 @@ describe.each([
     await settled();
   });
 
-  it("hovering a choice in the move chooser shows its preview", async () => {
+  it("hovering a drop in the move chooser draws it as the drag would: slot, bar, no bands", async () => {
     const [x, y] = await ui<Pt>(tabPoint("inspector"));
     a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
     a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
@@ -935,16 +939,14 @@ describe.each([
     );
     const item =
       await ui<Pt>(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
-      .find(b => b.firstChild.textContent === 'New row below'); const r = b.getBoundingClientRect();
+      .find(b => b.firstChild.textContent === 'Under Preview'); const r = b.getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
-    const pv = await ui<string>(GROUP_OF("preview"));
     const below = await ui<Rect>(
-      `${L}.previewChoice("inspector", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} }).moved`,
+      `${L}.previewDrop("inspector", ${DROP("inspector", "Under Preview")}).moved`,
     );
-    // (the menu focuses its first choice on open, which previews too: as a wash, not this slot)
     const near = (r: Rect) =>
       `((s) => !!s && Math.abs(s.x - ${r.x}) <= 1 && Math.abs(s.y - ${r.y}) <= 1 && Math.abs(s.w - ${r.w}) <= 1 && Math.abs(s.h - ${r.h}) <= 1)(${MARK("k-drag-slot")})`;
-    const previewed = change(near(below), "New row below previewed as its slot");
+    const previewed = change(near(below), "Under Preview previewed as its slot");
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await previewed.catch(async (e) => {
       const seen = await ui(
@@ -954,12 +956,19 @@ describe.each([
         `${(e as Error).message}: want ${JSON.stringify(below)}, drawn ${JSON.stringify(seen)}`,
       );
     });
-    // the slot's edge on the seam is its top; the menu preview draws no bands, tracks or home
+    // the slot opens up into Preview from the seam, so its edge on the seam is its bottom, on the
+    // bar; the menu preview draws no bands, tracks, home or ghost
     expect(
       await ui(`({ edge: document.querySelector('.k-drag-slot').dataset.edge,
+        bar: !!document.querySelector('.k-drag-bar'),
         bands: document.querySelectorAll('.k-seam-band').length,
-        home: !!document.querySelector('.k-drag-home') })`),
-    ).toEqual({ edge: "top", bands: 0, home: false });
+        tracks: document.querySelectorAll('.k-seam-track, .k-seam-reach').length,
+        home: !!document.querySelector('.k-drag-home'),
+        ghost: !!document.querySelector('.k-drag-ghost') })`),
+    ).toEqual({ edge: "bottom", bar: true, bands: 0, tracks: 0, home: false, ghost: false });
+    const bar = await ui<Rect>(MARK("k-drag-bar"));
+    // the slot's bottom edge touches the bar (it grows out of it in a drag)
+    expect(Math.abs(below.y + below.h - bar.y)).toBeLessThanOrEqual(await ui<number>(GUTTER));
     esc();
     await until(`!document.querySelector('[role=menu]') && !(${OVERLAY})`, "menu and preview gone");
   });
@@ -1098,17 +1107,11 @@ describe.each([
   it("a slide past what the tree can make bumps the bar (is-bump, along the seam) and keeps it at the widest span", async () => {
     // Live Checks beside a column of Preview, Inspector and Output, Timeline under both: on the
     // right dock edge, Inspector + Output make a column, Inspector to Timeline doesn't
-    const pv = await ui<string>(GROUP_OF("preview"));
-    await a.ui(
-      `${L}.applyChoice("inspector", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} }); true`,
-    );
+    await a.ui(`${L}.applyDrop("inspector", ${DROP("inspector", "Under Preview")}); true`);
     await a.settle();
     await a.ui(`${L}.showPanel("output"); true`);
     await a.settle();
-    const ins = await ui<string>(GROUP_OF("inspector"));
-    await a.ui(
-      `${L}.applyChoice("output", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(ins)} }); true`,
-    );
+    await a.ui(`${L}.applyDrop("output", ${DROP("output", "Under Inspector")}); true`);
     await settled();
     const before = await ui<string>(SIG);
     const p = await pickUp("checks");

@@ -963,7 +963,7 @@ describe.each([
     expect(group).toBeTruthy();
     expect(
       await a.ui(
-        `window.__kineticLayout.applyChoice('test.badged', { k: 'stack', group: ${JSON.stringify(group)} })`,
+        `window.__kineticLayout.applyDrop('test.badged', window.__kineticLayout.targets('test.badged').filter((t) => t.drop.k === 'tab' && t.drop.group === ${JSON.stringify(group)}).at(-1).drop)`,
       ),
     ).toBe(true);
     await a.waitFor(

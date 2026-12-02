@@ -393,6 +393,31 @@ export function reach(
   return on.some(Boolean) ? on : null;
 }
 
+/** The lines a drop can use: every seam but the dock's top edge (the tab strips sit on it). The
+    drag draws its bands on these, and the keyboard path lists their drops. */
+export function dropLines(tree: DockTree, area: Rect, gap: number): Line[] {
+  return seamLines(tree, area, gap).filter((L) => !(L.o === "h" && L.pos <= area.y + 1));
+}
+
+/** Which segments of a line some drop covers: where the drag draws a band, and where a slide
+    can enter or stop. */
+export function openSegments(L: Line, evalCand: (c: Cand) => PlanResult): boolean[] {
+  return L.ticks
+    .slice(1)
+    .map((_, k) => L.cands.some((c) => c.s <= k && k <= c.e && evalCand(c).plan !== null));
+}
+
+/** What a selection on a seam does: `keep` when its span is today's layout, else the widest
+    makeable span (`bestSpan`), else `pending` (nothing opens from this entry point yet). The
+    drag and the keyboard path both pick with this. */
+export type SeamPick = { at: "keep" } | { at: "pending" } | ({ at: "split"; c: Cand } & PlanOk);
+export function pickOnSeam(L: Line, sel: Sel, evalCand: (c: Cand) => PlanResult): SeamPick {
+  if (L.cands.some((c) => c.s === sel.lo && c.e === sel.hi && evalCand(c).noop))
+    return { at: "keep" };
+  const best = bestSpan(L, sel.anchor, sel.lo, sel.hi, evalCand, sel.side);
+  return best ? { at: "split", ...best } : { at: "pending" };
+}
+
 /** Sliding along a seam, in segments, like selecting text: the span always runs from the segment
     where the pointer entered the seam (anchor) to the segment under it now. Nothing is remembered. */
 export const newSel = (anchor: number, side?: 1 | -1): Sel => ({
@@ -409,7 +434,7 @@ export const nextSel = (sel: Sel, s: number): Sel => ({
 });
 
 /** "A", "A and B", "A, B and C". */
-function listNames(names: string[]): string {
+export function listNames(names: string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 

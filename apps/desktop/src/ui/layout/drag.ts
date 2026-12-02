@@ -30,13 +30,15 @@ import {
   type Rect,
 } from "./dock-tree.js";
 import {
-  bestSpan,
   type Cand,
   type Drop,
+  dropLines,
   type Line,
   newSel,
   nextSel,
+  openSegments,
   type PlanResult,
+  pickOnSeam,
   planSplit,
   planTab,
   reach,
@@ -324,7 +326,7 @@ function along(f: Pick<Frame, "geo" | "host">, L: Line, s: number, e: number): [
   return [a <= x.al0 + 1 ? a : a + g / 2, b >= x.al1 - 1 ? b : b - g / 2];
 }
 /** A box along the line from q0 to q1, n thick across it. */
-function onLine(f: Frame, L: Line, q0: number, q1: number, n: number): Rect {
+function onLine(f: Pick<Frame, "geo" | "host">, L: Line, q0: number, q1: number, n: number): Rect {
   const p = across(f, L, n);
   return L.o === "h" ? { x: q0, y: p, w: q1 - q0, h: n } : { x: p, y: q0, w: n, h: q1 - q0 };
 }
@@ -378,15 +380,23 @@ const evalOf =
     return r;
   };
 
+/** The whole dock, outer gutter included: the groups' area grown by one gutter. */
+const hostOf = (dock: Rect, gap: number): Rect => ({
+  x: dock.x - gap,
+  y: dock.y - gap,
+  w: dock.w + 2 * gap,
+  h: dock.h + 2 * gap,
+});
+
 /** Everything the drag draws and hits that does not change while it runs (index.html:1106–1170). */
 function pickUp(geo: DragGeometry, panelId: string): Frame {
   const { tree, dock, gap, strips, touch } = geo;
-  const host = { x: dock.x - gap, y: dock.y - gap, w: dock.w + 2 * gap, h: dock.h + 2 * gap };
+  const host = hostOf(dock, gap);
   const R = layoutRects(tree, dock, gap);
   const home = leavesOf(tree).find((l) => l.tabs.includes(panelId))?.id ?? "";
   const hw = touch ? BAND_HALF.touch : BAND_HALF.mouse;
   // The top dock edge is not a target: the tab strips sit on it.
-  const lines = seamLines(tree, dock, gap).filter((L) => !(L.o === "h" && L.pos <= dock.y + 1));
+  const lines = dropLines(tree, dock, gap);
   const f: Frame = {
     geo,
     host,
@@ -425,9 +435,7 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
     const e = extents(f, L);
     const h = L.o === "h";
     // only where a drop can do something: what you see is exactly what you can hit
-    const ok = L.ticks
-      .slice(1)
-      .map((_, k) => L.cands.some((c) => c.s <= k && k <= c.e && ev(c).plan !== null));
+    const ok = openSegments(L, ev);
     let p0 = L.pos - hw;
     let p1 = L.pos + hw;
     if (L.pos <= e.in0 + 1) {
@@ -476,13 +484,12 @@ function inSpan(f: Frame, L: Line, x: number, y: number): boolean {
 }
 
 function seamTarget(f: Frame, panelId: string, L: Line, sel: Sel): Target {
-  const ev = evalOf(f, panelId);
   const { lo, hi } = sel;
   const base = { k: "seam" as const, line: L, sel, lo, hi };
-  if (L.cands.some((c) => c.s === lo && c.e === hi && ev(c).noop)) return { ...base, at: "keep" };
-  const best = bestSpan(L, sel.anchor, lo, hi, ev, sel.side);
+  const best = pickOnSeam(L, sel, evalOf(f, panelId));
+  if (best.at === "keep") return { ...base, at: "keep" };
   // on a drawn band, but nothing can open from this entry point yet: the band is hovered, nothing is lit
-  if (!best) return { ...base, at: "pending" };
+  if (best.at === "pending") return { ...base, at: "pending" };
   return {
     ...base,
     at: "split",
@@ -556,7 +563,7 @@ function keyOf(f: Frame, t: Target): string {
 
 /** The parts of the view that follow the target (index.html:1260–1335). */
 function targetPart(
-  f: Frame,
+  f: Pick<Frame, "geo" | "host" | "R" | "home" | "bump" | "bumps">,
   t: Target,
   title: string,
   prev: { value: TargetPart; barLine: Line | null } | null,
@@ -611,6 +618,56 @@ function targetPart(
   out.bar = { ...onLine(f, L, a, b, th), o: L.o, bump: f.bump, bumps: f.bumps };
   out.afters = aftersOf(f.R, P, t.newId);
   return { value: out, barLine: L };
+}
+
+/** What a drop draws when it is chosen from a menu instead of dragged (design §6, "preview on
+    focus"): the drag's own marks for that target (the slot and its bar, the neighbours'
+    hairlines; or a tab target's wash and chip), without bands, tracks, reach, home or ghost.
+    The slot is drawn whole at once (`fresh` false): stepping through a menu grows nothing. Null
+    when the split's seam is not one of `geo.tree`'s. */
+export function dropView(
+  geo: DragGeometry,
+  panelId: string,
+  drop: Drop,
+  title: string,
+): Pick<OverlayView, "wash" | "slot" | "afters" | "bar" | "chip"> | null {
+  const { tree, dock, gap } = geo;
+  const f = {
+    geo,
+    host: hostOf(dock, gap),
+    R: layoutRects(tree, dock, gap),
+    home: leavesOf(tree).find((l) => l.tabs.includes(panelId))?.id ?? "",
+    bump: 0 as const,
+    bumps: 0,
+  };
+  let t: Target;
+  if (drop.k === "tab") t = { k: "tab", group: drop.group, index: drop.index };
+  else {
+    const c = drop.cand;
+    const L = seamLines(tree, dock, gap).find((l) => l.o === c.o && l.pos === c.pos);
+    if (!L) return null;
+    const sel = { anchor: c.s, lo: c.s, hi: c.e };
+    t = {
+      k: "seam",
+      line: L,
+      sel,
+      lo: c.s,
+      hi: c.e,
+      at: "split",
+      cand: c,
+      plan: drop.plan,
+      newId: drop.newId,
+      over: 0,
+    };
+  }
+  const v = targetPart(f, t, title, null).value;
+  return {
+    wash: v.wash,
+    slot: v.slot && { ...v.slot, fresh: false },
+    afters: v.afters,
+    bar: v.bar,
+    chip: v.chip,
+  };
 }
 
 /** A hairline at each new edge of every group whose box changes from `now` to `next` (but

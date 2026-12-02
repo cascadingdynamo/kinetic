@@ -232,6 +232,8 @@ It is rewritten to draw the new view and nothing else. It is still its own React
    - "Full width at the bottom", "Full-height column on the right"
 
    The words are the prototype's readout sentences (`index.html:1373`–`1387`), shortened to menu items in sentence case (ux-writing: front-load the place, name the panels the user sees). Duplicates by plan shape are dropped. For a tab, step two lists the slots: "First tab", "After <tab>"…
+
+   As built (Task 11): the list is exactly the drag's reach, so the dock's top edge gives nothing ("Above Preview" exists only for a panel below the top row), a panel's own place is never listed (the drag's dashed keep), and a span that makes the same layout as a narrower drop is listed once, as the narrower one (in Edit, "Full width at the bottom" is "Under Timeline"). A preview draws the slot whole at once, without the grow, so stepping through a menu with the arrows doesn't animate. "Tab with …" names every tab of the group ("Tab with Problems and Inspector…").
 3. **Preview on focus:** focusing or hovering an item draws that drop in the overlay: the slot, the neighbour hairlines and the bar, without the bands or tracks. This is today's hover hook, kept.
 4. **Choosing applies it.** It slides like a drop, focus goes to the moved tab, and the sentence is announced ("Timeline now sits under Preview and Inspector").
 
