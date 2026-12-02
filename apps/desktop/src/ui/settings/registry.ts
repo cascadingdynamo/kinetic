@@ -42,6 +42,8 @@ const tokens = new Map<string, object>();
 let stored: Stored = { user: {}, machine: {}, project: {}, "project-local": {} };
 /** True while a project is open: the project scopes can be written. */
 let projectOpen = false;
+/** Bumped when the open project goes: an answer for an earlier project's write is dropped. */
+let projectEra = 0;
 /** Resolved values by id, kept while the declaration and the raw value are the same objects, so
     a reader (`useSyncExternalStore`) gets the same value until that setting changes. */
 const resolved = new Map<
@@ -270,6 +272,7 @@ export function setLocalValues(values: Record<string, unknown>): void {
 /** No project open: both project scopes read their defaults, and writes reject. */
 export function clearProjectValues(): void {
   projectOpen = false;
+  projectEra++;
   for (const [key, p] of pending)
     if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
   stored = { ...stored, project: {}, "project-local": {} };
@@ -311,6 +314,7 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
   const had = Object.hasOwn(stored[scope], id);
   const before = stored[scope][id];
   const entry = { scope, id, next };
+  const era = projectEra;
   pending.set(key, entry);
   stored = withValue(stored, scope, id, next);
   announce();
@@ -335,9 +339,17 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
     }
     throw e;
   }
-  if (pending.get(key) === entry) pending.delete(key);
-  // what main now holds (a fixed file read again brings its values back)
-  if (scope === "project-local" && typeof saved === "object" && saved !== null && projectOpen)
+  const current = pending.get(key) === entry;
+  if (current) pending.delete(key);
+  // what main now holds (a fixed file read again brings its values back), only while this write
+  // is still the latest for the setting and its project is still the open one
+  if (
+    scope === "project-local" &&
+    current &&
+    era === projectEra &&
+    typeof saved === "object" &&
+    saved !== null
+  )
     setLocalValues(saved as Record<string, unknown>);
 }
 

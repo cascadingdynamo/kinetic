@@ -438,4 +438,23 @@ describe("the project scopes (plan Task 10)", () => {
     await rt.setValue("test.view.zoom", 4);
     expect(rt.getValue("test.view.other")).toBe(7);
   });
+
+  it("a project-local write still in flight when project B opens never shows A's values in B", async () => {
+    rt.registerSetting(LOCAL);
+    rt.registerSetting({ ...LOCAL, id: "test.view.secret" });
+    const project = stubProject(() => null);
+    let answer: (v: unknown) => void = () => {};
+    project.setLocalPref.mockImplementationOnce(() => new Promise((r) => (answer = r)) as never);
+    rt.markProjectOpen(); // project A
+    const p = rt.setValue("test.view.zoom", 5);
+    await flush();
+    // project B opens with its own (empty) local prefs
+    rt.clearProjectValues();
+    rt.markProjectOpen();
+    rt.setLocalValues({});
+    answer({ "test.view.zoom": 5, "test.view.secret": 9 });
+    await p;
+    expect(rt.getValue("test.view.zoom")).toBe(2);
+    expect(rt.getValue("test.view.secret")).toBe(2);
+  });
 });
