@@ -1,7 +1,7 @@
 # Packaging spike: electron-builder 26.18.1 behaviour
 
 Date: 2026-12-01. Machine: Arch-based Linux (Steam Deck), no wine, no dpkg, `ar` present.
-Scratch project: `/tmp/claude-1000/pkg-spike` (hello-world app, `electron@45.5.0`, `electron-builder@26.18.1`, config in `eb.yml`). Nothing was installed into the repo.
+Scratch project: a temporary folder outside the repo (hello-world app, `electron@45.5.0`, `electron-builder@26.18.1`, config in `eb.yml`). Nothing was installed into the repo.
 Config used: `toolsets: {appimage: "1.0.3"}`, `files: [main.js, package.json]`, a 512 px `build/icon.png`.
 Note: without `files`, electron-builder packed the output `dist/` folder into the next build (1.7 GB). Real config must exclude the output dir (the app lives under `apps/desktop`, so keep `directories.output` outside the packaged `files`).
 

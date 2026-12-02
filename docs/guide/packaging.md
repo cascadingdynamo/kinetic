@@ -1,0 +1,88 @@
+# Installing Kinetic, and how packages are made
+
+Every Kinetic release comes for Windows and Linux (64-bit Intel or AMD only). Get the files from the [Releases page](https://github.com/cascadingdynamo/kinetic/releases): open the newest release and look under **Assets**.
+
+| Your computer | Download | |
+|---|---|---|
+| Windows | `Kinetic-<version>-windows-x64-setup.exe` | [Windows](#windows) |
+| Ubuntu-based Linux (Ubuntu, Linux Mint, Pop!_OS...) | `kinetic_<version>_amd64.deb` | [Ubuntu-based](#ubuntu-based) |
+| Arch-based and other Linux (Manjaro, EndeavourOS, Fedora, a Steam Deck...) | `Kinetic-<version>-linux-x64.AppImage` | [Arch-based and other distros](#arch-based-and-other-distros) |
+
+Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux), so they stay when you update or reinstall.
+
+## Windows
+1. Double-click `Kinetic-<version>-windows-x64-setup.exe`.
+2. Windows may show a blue box: "Windows protected your PC". Kinetic isn't signed with a paid certificate yet, so Windows doesn't recognise it. Click **More info**, then **Run anyway**.
+3. When the installer asks who to install for, keep **Only for me** (already selected). It installs into your own user folder, so Windows doesn't ask for an administrator password. ("Anyone who uses this computer" also works, but asks for one.)
+4. Choose a folder or keep the suggested one, then finish. Kinetic appears in the Start menu and on the desktop.
+
+To update, run the newer setup file; it replaces the old version. To remove Kinetic, open **Settings > Apps > Installed apps**, find Kinetic and choose **Uninstall**.
+
+## Ubuntu-based
+Use the `.deb` file. It's the recommended way on Ubuntu 22.04, 24.04 and the distros built on them.
+
+1. Double-click `kinetic_<version>_amd64.deb`. Your software app opens (App Center on Ubuntu 24.04, Ubuntu Software on 22.04).
+2. Click **Install** and enter your password when asked.
+3. Kinetic appears in your app menu.
+
+If the software app doesn't open the file, this terminal command does the same thing (run it in the folder with the download):
+
+```bash
+sudo apt install ./kinetic_*_amd64.deb
+```
+
+To update, install the newer `.deb` the same way. To remove it, uninstall Kinetic from the software app, or run `sudo apt remove kinetic`.
+
+**Why the `.deb` and not the AppImage?** Kinetic, like other apps built on Chromium (the engine inside Google Chrome), runs its windows inside a *sandbox*: a safety wall that limits what a window can do to the rest of your computer. Ubuntu 24.04 blocks the system feature that this sandbox needs, unless an app comes with a permission file (an *AppArmor profile*). The `.deb` installs that file, so the sandbox stays on.
+
+The AppImage also runs on Ubuntu, but on 24.04 it has to start with the sandbox **off**. When that happens, the status bar shows a shield with an exclamation mark. Hover it to read "Sandbox off", or click it to come back to this page. Kinetic still works; it's just less protected. To turn the sandbox back on, remove the AppImage and install the `.deb` instead. On Ubuntu 22.04 the AppImage keeps its sandbox on.
+
+## Arch-based and other distros
+Use the AppImage. An AppImage is the whole app in one file: there's nothing to install, and you can keep it anywhere (a folder like `~/Applications` works well).
+
+1. Allow the file to run: right-click it, open **Properties**, and turn on **Allow executing file as program** (GNOME) or **Is executable** (KDE, on the Permissions tab).
+2. Double-click it to start Kinetic.
+
+An AppImage doesn't add itself to your app menu. The easiest way to add it is **Gear Lever**: install it from your software store (Discover, GNOME Software, or Flathub), open it, and drag the AppImage onto it. Gear Lever also helps with updates.
+
+Without Gear Lever, you can add a menu entry yourself: save this as `~/.local/share/applications/kinetic.desktop`, with `Exec` pointing to where you keep the AppImage.
+
+```ini
+[Desktop Entry]
+Type=Application
+Name=Kinetic
+Exec=/home/you/Applications/Kinetic.AppImage
+Categories=AudioVideo;
+```
+
+To update, replace the file with the newer one (keep the same name, and a menu entry keeps working). To remove Kinetic, delete the file.
+
+If double-clicking does nothing, the AppImage may be missing `fusermount`, which almost every desktop already has. Install your distro's `fuse3` package, or start it with `--appimage-extract-and-run`.
+
+## Build the packages yourself
+<!-- docs-check: ignore-next-line -->
+`npm run package` builds all three files into `apps/desktop/release/out/`. Add `-- --linux` or `-- --win` to build only one platform, or `-- --version 1.2.3` to choose the version in the file names (by default it is the newest git tag).
+
+- Windows packages build on Linux too, but electron-builder needs `wine` on PATH to make the uninstaller. Without wine, the Windows build is skipped with a one-line note, and the Linux builds still run.
+- How it works: `scripts/package/stage.mjs` puts the built app into a small staging folder together with esbuild for the target platform (Kinetic bundles project components with esbuild at run time, so the Windows package must carry the Windows esbuild binary). Then electron-builder packs it using `apps/desktop/electron-builder.config.cjs`.
+- `node scripts/package/verify.mjs apps/desktop/release/out` checks the output: every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, and no test files slipped in.
+- `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4.
+- `npm run package:icons` re-renders `apps/desktop/assets/icon.png` from `apps/desktop/assets/icon.svg`.
+
+## How a release is made
+A merge into `main` releases automatically (`.github/workflows/release.yml`). Versions come from the commit labels; see [VERSIONING.md](../VERSIONING.md).
+
+1. **Draft:** the workflow works out the version and creates a *draft* release with the changelog. A draft is invisible to the public, and GitHub doesn't create the version tag yet.
+2. **Package:** one Ubuntu machine builds all three files (with wine for Windows), runs `scripts/package/verify.mjs`, and uploads them to the draft (`.github/actions/build-packages/`).
+3. **Smoke test:** on fresh Ubuntu 22.04 and 24.04 machines it installs the `.deb`, starts it, renders a project, and does the same with the AppImage. It also checks the sandbox: on for the `.deb` everywhere, on for the AppImage on 22.04, off on 24.04.
+4. **Publish:** only when every check passes does the draft become a public release. GitHub creates the tag now.
+
+If anything fails, the draft stays unpublished and no tag exists. Fix the problem and merge again: the same version is worked out again, and the old draft is replaced.
+
+**Dry run:** to test the build on GitHub without releasing anything, open the repo's **Actions** tab, pick **Release** and click **Run workflow**. Only the `package-dry-run` job runs. It builds and verifies the files and keeps them for 3 days as a download named `kinetic-packages`. It uses Actions minutes, so run it only when the packaging itself changed.
+
+Why the release works this way: [decision 0008](../decisions/0008-packaging-and-release.md).
+
+## Update files
+<!-- docs-check: ignore-next-line -->
+Each release also carries `latest.yml` (for Windows) and `latest-linux.yml` (for the AppImage). They name the newest version and its file, size and checksum. Nothing reads them yet: they are there so a future built-in updater ([issue #27](https://github.com/cascadingdynamo/kinetic/issues/27)) can update from every release made from now on.

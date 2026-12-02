@@ -74,7 +74,7 @@ Stop and propose where it should plug in (or a new extension point) before writi
 
 ## Docs
 Docs stay organized and current by machine checks (`npm run docs:check`, part of `check:fast`). Why: `docs/decisions/0003-documentation-hygiene.md`.
-- **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, tooling) with its code globs and the docs that describe it. Every glob must match a file.
+- **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, packaging, tooling) with its code globs and the docs that describe it. Every glob must match a file.
 - **Hub rule:** README.md, this file and `docs/README.md` are hubs: short, they link to topic files. When a doc grows, split it into `docs/guide/<topic>.md`, link it from a hub and add it to the doc map. An unlinked or unmapped doc fails the check. Prefer merging or deleting over adding.
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
 - **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
@@ -91,3 +91,4 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
+- `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; Windows needs `wine`). Guide: `docs/guide/packaging.md`

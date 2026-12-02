@@ -11,7 +11,7 @@ Start here, then read `2026-12-02-after-v0.5.0.md` for the background and the or
 1. ~~Task 4b: sandbox badge icon~~ **Done** (99be5f1, ac55e68, both reviewed). The owner compared options and chose **F: `ShieldAlertIcon`, a shield with "!"** (no slash; stem and dot as in ErrorIcon), icon only. Don't bring back the slashed shield.
 2. **Task 6: docs**, as in the plan, plus:
    - **Licences:** do NOT write LICENSE or THIRD_PARTY_NOTICES here: PR #28 (below) adds both to main. After #28 merges, merge main into `packaging`, then wire both files into the package (electron-builder `extraFiles`/`extraResources`) and make `verify.mjs` check that they and Electron's `LICENSE` + `LICENSES.chromium.html` are in the Windows and Linux output.
-   - Generalize the local paths (`/tmp/claude-1000/…`, `~/Desktop/Claude/…`) in `docs/superpowers/spikes/2026-12-02-packaging-spike.md` (that file is only on this branch, so #28 skipped it).
+   - Generalize the local machine paths (scratch and checkout folders) in `docs/superpowers/spikes/2026-12-02-packaging-spike.md` (that file is only on this branch, so #28 skipped it).
    - Install guide: an AppImage doesn't add itself to the app menu; mention Gear Lever (Discover) for that.
    - Add `.claude/worktrees/` to `.gitignore` (agent worktrees live there; `git add -A` would stage one) — after #28 merges, since #28 also edits `.gitignore`.
 3. **Dry run on GitHub, once:** `workflow_dispatch` on release.yml → runs only `package-dry-run` (proves wine + the Windows build on the real runner). Costs Actions minutes; run exactly once, just before opening the PR.

@@ -32,7 +32,7 @@ The extension API has its own version, `KINETIC_API_VERSION`, separate from the 
 
 - `main` holds releases only. You cannot commit on it (the pre-commit hook refuses). Work on a feature branch.
 - Merge pull requests into `main` with a **merge commit** (not squash and not rebase), so each commit's label survives. Squashing would collapse everything into one label.
-- When a merge reaches `main`, the release workflow computes the version, creates the annotated tag `vX.Y.Z` and a GitHub Release whose notes are that version's changelog. It makes no commits back to `main`.
+- When a merge reaches `main`, the release workflow computes the version and creates a draft GitHub Release whose notes are that version's changelog. It builds the Windows and Linux packages, attaches them, smoke-tests them, and only then publishes the release; GitHub creates the tag `vX.Y.Z` at that moment. If a step fails, the draft stays unpublished and merging the fix computes the same version. It makes no commits back to `main`. Details: [packaging guide](guide/packaging.md#how-a-release-is-made).
 - Builds read the version with `git describe --tags --abbrev=0` (fallback `0.0.0-dev`).
 
 ## The 1.0 switch
