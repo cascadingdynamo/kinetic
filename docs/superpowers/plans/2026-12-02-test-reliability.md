@@ -77,7 +77,10 @@
   - The bounded 6 s loop (old lines 148–153) becomes `waitFor(..., { label })`, which throws.
   - `settled()` becomes `settle()` plus a wait on the dock's own "no slide running" state.
   - Replace every `sleep(...)` in app-drag with a named wait: the lines currently at 15, 83, 95, 126, 135, 141, 150, 181, 242, 352, 355, 381, 384, 484, 486, 500 and 509.
-  - **Slide test:** apply the fix from `.superpowers/sdd/slide-race-investigation.md`. Its conclusion is copied into this step before execution.
+  - **Slide test** ("slide animation completes ... ends at the outline", around line 404–443). Same bug class, in its own inline drag that doesn't use `compassDrop`.
+    - **Root cause:** `until(!!MOVED)` at around line 411 becomes true as soon as *any* outline exists. The first outline drawn after the 110 ms compass delay is the mid-path "Stack" outline (moves 6–7). Then line 412 reads it in a separate eval before moves 8–10 ("New row below") are handled. The drop itself correctly lands on row-below, so the 534 px difference is exactly the gap between the two outlines.
+    - **Fix:** after the moves, `await settle()`. Read moved and hot in one eval. Assert `hot === "bottom"` before comparing rects, so a stale read fails with a clear message.
+    - **Regression test:** in the slide-test setup, deliver only moves 1–7, then evaluate the new wait condition and assert it is false (the old `!!MOVED` is true there).
 - [ ] **Step 4:** app-drag passes 10/10 under stress load, and `npm run check` passes. Record the suite time before and after in the commit body.
 - [ ] **Step 5:** commit `test(drag): wait for the drawn pointer, not for time`.
 
