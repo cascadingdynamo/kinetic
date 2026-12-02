@@ -3,7 +3,6 @@
  * keyed by setting id, and `state.json`, what the app remembers on its own. A v1 `settings.json`
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
-import * as fsp from "node:fs/promises";
 import { CORE_SETTINGS } from "../shared/settings/core.js";
 import { resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AnySettingDef } from "../shared/settings/types.js";
@@ -42,7 +41,7 @@ export const SettingsStores = {
    * migration can't write, this session runs on the migrated values in memory and the files stay
    * as they were, so the next start tries again.
    */
-  async load(dir: string, io: SettingsIo = fsp): Promise<LoadedStores> {
+  async load(dir: string, io: Partial<SettingsIo> = {}): Promise<LoadedStores> {
     const { stores, notices } = await loadFiles(dir, io);
     const badIds = CORE_SETTINGS.filter((def) => {
       const values = fileOf(stores, def)?.values();
@@ -60,7 +59,7 @@ export const SettingsStores = {
 /** The three files, after the migration; their notices, each once. */
 async function loadFiles(
   dir: string,
-  io: SettingsIo,
+  io: Partial<SettingsIo>,
 ): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: string[] }> {
   try {
     await runMigrationIfNeeded(dir, io);

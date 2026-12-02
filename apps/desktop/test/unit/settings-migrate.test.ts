@@ -107,6 +107,80 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expectEveryValueInItsHome();
   });
 
+  for (const at of ["machine.json", "state.json"]) {
+    it(`a crash at the ${at} rename leaves the v1 file, and a retry converges (I4)`, async () => {
+      writeFileSync(join(dir, "settings.json"), fixtureText);
+      const crash = {
+        rename: async (from: string, to: string) => {
+          if (to.endsWith(at)) throw new Error("crash");
+          await realRename(from, to);
+        },
+      };
+      await expect(runMigrationIfNeeded(dir, crash)).rejects.toThrow("crash");
+      expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+      expect(await runMigrationIfNeeded(dir)).toBe("migrated");
+      expectEveryValueInItsHome();
+    });
+  }
+
+  it("a failed write of the v1 copy changes nothing, and a retry converges", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const io = {
+      writeFile: async (path: string) => {
+        if (path.endsWith("settings.v1.json")) throw new Error("disk full");
+      },
+    };
+    await expect(runMigrationIfNeeded(dir, io)).rejects.toThrow("disk full");
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+    expect(existsSync(join(dir, "machine.json"))).toBe(false);
+    expect(await runMigrationIfNeeded(dir)).toBe("migrated");
+    expectEveryValueInItsHome();
+  });
+
+  it("merges into files a crashed run left: their unknown ids and fields kept, migrated values win", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    writeFileSync(
+      join(dir, "machine.json"),
+      JSON.stringify({
+        version: 3,
+        profile: "p",
+        values: { "acme.x.y": 1, "kinetic.editing.editorCommand": "old {file}" },
+      }),
+    );
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({ version: 1, lastProject: "/old", extraState: true }),
+    );
+    expect(await runMigrationIfNeeded(dir)).toBe("migrated");
+    expect(readJson("machine.json")).toEqual({
+      version: 3,
+      profile: "p",
+      values: { "acme.x.y": 1, "kinetic.editing.editorCommand": v1.editorCommand },
+    });
+    expect(readJson("state.json")).toMatchObject({
+      version: 1,
+      extraState: true,
+      lastProject: v1.lastProject,
+      recent: v1.recent,
+    });
+  });
+
+  it("only a real v1 shape counts as v1 (M12)", async () => {
+    const halfV2 = JSON.stringify({ values: { "kinetic.output.runsKept": 5 } });
+    writeFileSync(join(dir, "settings.json"), halfV2);
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 4, uiScale: 1.5 }));
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+  });
+
+  it("keeps keys named like Object members as they are (M3)", () => {
+    const odd = JSON.parse('{"version":1,"__proto__":{"x":1},"constructor":2,"toString":3}');
+    const { user } = migrateV1(odd);
+    expect(Object.keys(user).sort()).toEqual(["__proto__", "constructor", "toString"]);
+    expect(Object.getOwnPropertyDescriptor(user, "__proto__")?.value).toEqual({ x: 1 });
+    expect(JSON.parse(JSON.stringify({ values: user })).values.constructor).toBe(2);
+  });
+
   it("a migration that can't write keeps the values for this session and the file as it was", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     const r = await SettingsStores.load(dir, {

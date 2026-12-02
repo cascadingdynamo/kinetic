@@ -18,23 +18,32 @@
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
-import { parseKeyed, type SettingsIo, writeJsonAtomic } from "./keyed-file.js";
+import { ioOf, parseKeyed, type SettingsIo, writeJsonAtomic } from "./keyed-file.js";
 
-const TO_USER: Record<string, string> = {
-  uiScale: "kinetic.appearance.uiScale",
-  userPresets: "kinetic.layout.presets",
-};
-const TO_MACHINE: Record<string, string> = {
-  editorCommand: "kinetic.editing.editorCommand",
-};
-const TO_STATE = [
+// Maps, not objects: a v1 key named like an Object member ("constructor") must not match.
+const TO_USER = new Map([
+  ["uiScale", "kinetic.appearance.uiScale"],
+  ["userPresets", "kinetic.layout.presets"],
+]);
+const TO_MACHINE = new Map([["editorCommand", "kinetic.editing.editorCommand"]]);
+const TO_STATE = new Set([
   "window",
   "recent",
   "lastProject",
   "layout",
   "dismissedCompactHint",
   "safeZonesShowOptional",
-];
+]);
+
+/** Sets an own property, even one named `__proto__`, as JSON.parse would. */
+function put(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, {
+    value,
+    enumerable: true,
+    writable: true,
+    configurable: true,
+  });
+}
 
 export interface MigratedV1 {
   user: Record<string, unknown>;
@@ -48,12 +57,12 @@ export function migrateV1(v1: unknown): MigratedV1 {
   if (typeof v1 !== "object" || v1 === null || Array.isArray(v1)) return out;
   for (const [key, value] of Object.entries(v1)) {
     if (key === "version") continue;
-    const user = TO_USER[key];
-    const machine = TO_MACHINE[key];
-    if (user !== undefined) out.user[user] = value;
-    else if (machine !== undefined) out.machine[machine] = value;
-    else if (TO_STATE.includes(key)) out.state[key] = value;
-    else out.user[key] = value;
+    const user = TO_USER.get(key);
+    const machine = TO_MACHINE.get(key);
+    if (user !== undefined) put(out.user, user, value);
+    else if (machine !== undefined) put(out.machine, machine, value);
+    else if (TO_STATE.has(key)) put(out.state, key, value);
+    else put(out.user, key, value);
   }
   return out;
 }
@@ -73,7 +82,11 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
   } catch {
     return undefined; // corrupt: the settings loader sets it aside
   }
-  return SettingsV1Schema.safeParse(json).success ? { bytes, v1: json } : undefined;
+  if (!SettingsV1Schema.safeParse(json).success) return undefined;
+  // no version but a `values` object: a half-written v2 file, not v1
+  const r = json as Record<string, unknown>;
+  if (r.version === undefined && Object.hasOwn(r, "values")) return undefined;
+  return { bytes, v1: json };
 }
 
 /** A keyed file already there (from a crashed earlier run, say): its content, to merge into. */
@@ -102,12 +115,13 @@ async function existingState(dir: string): Promise<Record<string, unknown>> {
  */
 export async function runMigrationIfNeeded(
   dir: string,
-  io: SettingsIo = fsp,
+  ioPart: Partial<SettingsIo> = {},
 ): Promise<"none" | "migrated"> {
+  const io = ioOf(ioPart);
   const found = await readV1(dir);
   if (found === undefined) return "none";
   const { user, machine, state } = migrateV1(found.v1);
-  await fsp.writeFile(join(dir, "settings.v1.json"), found.bytes);
+  await io.writeFile(join(dir, "settings.v1.json"), found.bytes);
   const oldMachine = await existingKeyed(dir, "machine.json");
   await writeJsonAtomic(
     dir,

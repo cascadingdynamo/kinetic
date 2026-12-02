@@ -6,9 +6,8 @@
  * be read gives defaults for the session only. Fields a newer build adds, and a newer `version`,
  * are kept. Loading never stops the app.
  */
-import * as fsp from "node:fs/promises";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
-import { readJsonFile, type SettingsIo, WriteQueue, writeJsonAtomic } from "./keyed-file.js";
+import { ioOf, readJsonFile, type SettingsIo, WriteQueue, writeJsonAtomic } from "./keyed-file.js";
 
 const NAME = "state.json";
 
@@ -51,8 +50,9 @@ export class StateStore {
   /** Never throws: whatever goes wrong, the app starts (see `readJsonFile`). */
   static async load(
     dir: string,
-    io: SettingsIo = fsp,
+    ioPart: Partial<SettingsIo> = {},
   ): Promise<{ store: StateStore; notice?: string }> {
+    const io = ioOf(ioPart);
     const read = await readJsonFile(dir, NAME, parseState);
     const defaults = () => structuredClone(DEFAULT_STATE);
     switch (read.kind) {
@@ -73,7 +73,7 @@ export class StateStore {
   /** In memory only, never written: for a session whose files couldn't be updated. */
   static inMemory(dir: string, state: unknown): StateStore {
     const r = parseState(state);
-    return new StateStore(dir, r?.state ?? structuredClone(DEFAULT_STATE), {}, fsp, true);
+    return new StateStore(dir, r?.state ?? structuredClone(DEFAULT_STATE), {}, ioOf(), true);
   }
 
   set onSaveFailed(cb: ((e: unknown) => void) | undefined) {

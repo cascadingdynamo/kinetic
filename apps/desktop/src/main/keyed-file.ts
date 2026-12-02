@@ -9,9 +9,23 @@
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 
-/** File operations the stores use; tests replace `rename` to simulate a crash mid-write. */
+/**
+ * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
+ * (each temp file and the v1 copy) and `rename` (each atomic replace). Reads go to `node:fs`.
+ */
 export interface SettingsIo {
   rename(from: string, to: string): Promise<void>;
+  writeFile(path: string, data: string | Uint8Array): Promise<void>;
+}
+
+const REAL_IO: SettingsIo = {
+  rename: (from, to) => fsp.rename(from, to),
+  writeFile: (path, data) => fsp.writeFile(path, data),
+};
+
+/** `io` with the real operation for each one a test left out. */
+export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
+  return { ...REAL_IO, ...io };
 }
 
 export const RESET_NOTICE = "Settings were unreadable and were reset";
@@ -85,7 +99,7 @@ export async function writeJsonAtomic(
   const file = join(dir, name);
   const tmp = `${file}.${process.pid}.tmp`;
   try {
-    await fsp.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    await io.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
     await io.rename(tmp, file);
   } catch (e) {
     await fsp.rm(tmp, { force: true });
@@ -158,8 +172,9 @@ export class KeyedFile {
   static async load(
     dir: string,
     name: KeyedFileName,
-    io: SettingsIo = fsp,
+    ioPart: Partial<SettingsIo> = {},
   ): Promise<{ file: KeyedFile; notice?: string }> {
+    const io = ioOf(ioPart);
     const read = await readJsonFile(dir, name, parseKeyed);
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
@@ -179,7 +194,7 @@ export class KeyedFile {
 
   /** In memory only, never written: for a session whose files couldn't be updated. */
   static inMemory(dir: string, name: KeyedFileName, values: Record<string, unknown>): KeyedFile {
-    return new KeyedFile(dir, name, { version: 2, values: { ...values }, rest: {} }, fsp, true);
+    return new KeyedFile(dir, name, { version: 2, values: { ...values }, rest: {} }, REAL_IO, true);
   }
 
   set onSaveFailed(cb: ((e: unknown) => void) | undefined) {

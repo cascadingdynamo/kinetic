@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -304,7 +305,25 @@ describe("KeyedFile", () => {
       expect(notice).toBe("Settings were unreadable and were reset");
       expect(file.values()).toEqual({});
       expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
+      // the broken file is gone, so the next start doesn't reset again (K7)
+      expect(existsSync(join(dir, "settings.json"))).toBe(false);
+      rmSync(join(dir, "settings.json.bad"));
     }
+  });
+
+  it("a broken file that can't be set aside is never written (K15)", async () => {
+    const path = join(dir, "settings.json");
+    writeFileSync(path, "{ not json");
+    chmodSync(dir, 0o500); // the .bad copy can't be written
+    try {
+      const { file, notice } = await KeyedFile.load(dir, "settings.json");
+      expect(notice).toBe("Settings were unreadable and were reset");
+      await file.set("a.b.c", 1);
+      expect(file.values()["a.b.c"]).toBe(1);
+    } finally {
+      chmodSync(dir, 0o700);
+    }
+    expect(readFileSync(path, "utf8")).toBe("{ not json");
   });
 
   it("a file that can't be read → memory only, never written", async () => {
@@ -345,6 +364,13 @@ describe("KeyedFile", () => {
 });
 
 describe("SettingsStores.load", () => {
+  it("gives a notice shared by two files once (S2)", async () => {
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    writeFileSync(join(dir, "machine.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notice).toBe("Settings were unreadable and were reset");
+  });
+
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
     const r = await SettingsStores.load(dir);
     expect(r.notice).toBeUndefined();
