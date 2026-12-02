@@ -34,6 +34,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "crashRenderer" }
+  | { id: number; cmd: "reload" }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -131,6 +132,14 @@ startWindowApp({
         await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
+        return { ok: true };
+      }
+      case "reload": {
+        // From main, as the app's own crash recovery does: the page's location.reload() is a
+        // navigation, which the window refuses (will-navigate).
+        const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
+        wc.reload();
+        await loaded;
         return { ok: true };
       }
       case "crashRenderer":

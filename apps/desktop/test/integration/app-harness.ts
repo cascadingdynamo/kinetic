@@ -85,6 +85,8 @@ export interface AppHarness {
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
     files: string[],
   ): Promise<void>;
+  /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
+  reload(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
@@ -248,6 +250,9 @@ export async function launchApp(o: {
     },
     async reducedMotion(on) {
       await driver.call({ cmd: "reducedMotion", on });
+    },
+    async reload() {
+      await driver.call({ cmd: "reload" });
     },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });

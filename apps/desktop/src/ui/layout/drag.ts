@@ -28,7 +28,7 @@ export const DRAG_THRESHOLD = 5;
 /** Pause on a panel before its compass appears (ms). */
 export const COMPASS_DELAY_MS = 110;
 /** Where the ghost sits relative to the pointer. */
-const GHOST_OFFSET = { x: 14, y: 12 };
+export const GHOST_OFFSET = { x: 14, y: 12 };
 
 export type Pointer = Pick<PointerEvent, "pointerId" | "clientX" | "clientY">;
 

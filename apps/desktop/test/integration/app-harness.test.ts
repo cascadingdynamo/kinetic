@@ -175,6 +175,25 @@ describe("app harness", () => {
     );
   });
 
+  it("reload makes a new page, and settle works on it (its marker count starts again)", async () => {
+    const a = await start();
+    await a.settle();
+    await a.settle();
+    const page = await a.ui("window.__kineticTest.input.page");
+    await a.reload();
+    await a.waitFor(`window.__kineticTest?.input?.page !== ${JSON.stringify(page)}`, {
+      label: "a new page",
+    });
+    expect(await a.ui("window.__kineticTest.input.markers")).toBe(0);
+    const last = moves(a, 5);
+    await a.settle();
+    expect(await a.ui("window.__kineticTest.input.pointerAtMarker")).toEqual({
+      x: last[0],
+      y: last[1],
+    });
+    expect(await a.ui("window.__kineticTest.input.markers")).toBe(1);
+  });
+
   it("a normal launch has no barrier listener, and settle says why", async () => {
     app = await launchApp({ size: [1280, 800], testHooks: false });
     await expect(app.settle()).rejects.toThrow(/test hooks/);
