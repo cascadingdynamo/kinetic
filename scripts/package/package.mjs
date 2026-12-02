@@ -6,12 +6,41 @@
 // without wine it is skipped with one line saying why.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { lstat, readdir, rm } from "node:fs/promises";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { stage } from "./stage.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const staged = join(repo, "apps/desktop/release/app");
+const output = join(repo, "apps/desktop/release/out");
+
+/** What electron-builder writes into the output folder: the packages, update metadata, scratch. */
+const BUILD_OUTPUT = [
+  /^Kinetic-.+-windows-x64-setup\.exe(\.blockmap)?$/,
+  /^Kinetic-.+-linux-x64\.AppImage$/,
+  /^kinetic_.+_amd64\.deb$/,
+  /^latest.*\.yml$/,
+  /^[^.].*-unpacked$/,
+  /^\.icon-ico$/,
+];
+
+/**
+ * Deletes the previous build's packages, update metadata and unpacked trees from `dir`, so
+ * verify.mjs never sees an old version next to the new one. Anything else stays. Refuses any
+ * folder that is not an apps/desktop/release/out (or is a link). Returns the names it removed.
+ */
+export async function clearOutput(dir) {
+  const d = resolve(dir);
+  if (!d.endsWith(`${sep}${join("apps", "desktop", "release", "out")}`)) {
+    throw new Error(`refusing to clear ${d}: only apps/desktop/release/out`);
+  }
+  if (!existsSync(d)) return [];
+  if ((await lstat(d)).isSymbolicLink()) throw new Error(`refusing to clear ${d}: it is a link`);
+  const removed = (await readdir(d)).filter((n) => BUILD_OUTPUT.some((p) => p.test(n)));
+  for (const n of removed) await rm(join(d, n), { recursive: true, force: true });
+  return removed;
+}
 
 function onPath(name) {
   const exts = process.platform === "win32" ? [".exe", ".cmd", ""] : [""];
@@ -85,6 +114,8 @@ async function main() {
   const both = !wantLinux && !wantWin;
   const version = packageVersion(args, process.env, gitDescribe);
   console.log(`Packaging Kinetic ${version}`);
+  const cleared = await clearOutput(output);
+  if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
 
   if (both || wantLinux) await build("linux", version);
   if (both || wantWin) {

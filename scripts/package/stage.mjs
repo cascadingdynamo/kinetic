@@ -3,7 +3,8 @@
 // Usage: node scripts/package/stage.mjs --target linux|win [--out <dir>] [--version <semver>]
 import { execFile } from "node:child_process";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -19,8 +20,39 @@ async function esbuildVersion() {
   return v;
 }
 
+/** True when `child` is `parent` itself or inside it. */
+const within = (child, parent) => {
+  const rel = relative(parent, child);
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+};
+
+/**
+ * Throws unless `dir` is safe to delete and recreate as the staging folder: inside the repo only
+ * a folder under apps/desktop/release (not the build output), outside it never the filesystem
+ * root, the home or temp folder, or a folder that holds the repo. A typo like `--out .` or
+ * `--out apps/desktop` would otherwise delete the source tree.
+ */
+export function assertSafeStageDir(dir) {
+  const d = resolve(dir);
+  const release = join(repo, "apps/desktop/release");
+  const output = join(release, "out");
+  const refuse = (why) => {
+    throw new Error(`refusing to stage into ${d}: ${why}`);
+  };
+  if (within(d, repo)) {
+    if (d === release || !within(d, release))
+      refuse("inside the repo, only apps/desktop/release/<folder>");
+    if (within(d, output)) refuse("that is the build output");
+    return;
+  }
+  if (within(repo, d)) refuse("it holds the repo");
+  if (d === dirname(d)) refuse("the filesystem root");
+  if (within(homedir(), d) || d === resolve(tmpdir())) refuse("the home or temp folder");
+}
+
 export async function stage({ target, out, version }) {
   if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+  assertSafeStageDir(out);
   const desktop = join(repo, "apps/desktop");
   // shell:true is needed for npm.cmd on Windows; the arguments are fixed strings, no paths.
   await run(npm, ["run", "build", "-w", "@kinetic/desktop"], {
