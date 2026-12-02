@@ -24,7 +24,6 @@ import {
   parseKeyed,
   type SettingsIo,
   writeJsonAtomic,
-  writeNewFile,
 } from "./keyed-file.js";
 
 // Maps, not objects: a v1 key named like an Object member ("constructor") must not match.
@@ -232,9 +231,8 @@ async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Pr
 
 /**
  * When settings.json is missing but v0.6 set a v2 file aside (it opened, then quit without
- * writing), puts that file back, byte for byte. A numbered copy of it is made first, so v0.6
- * overwriting `settings.json.bad` next time can't lose it. Only v0.6 sets aside a file that
- * parses as v2: this build sets aside only what `parseKeyed` refuses.
+ * writing), puts that file back, byte for byte. Only v0.6 sets aside a file that parses as v2:
+ * this build sets aside only what `parseKeyed` refuses, and retires every set-aside it has used.
  */
 async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "restored"> {
   try {
@@ -245,16 +243,51 @@ async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "r
   }
   const aside = await setAsideV2(dir);
   if (aside === undefined) return "none";
-  let copied = false;
-  for (const name of await fsp.readdir(dir)) {
-    if (name === aside.name || !name.startsWith("settings.json.bad")) continue;
-    if ((await fsp.readFile(join(dir, name))).equals(aside.bytes)) copied = true;
-  }
-  const file = join(dir, "settings.json");
-  if (!copied)
-    await writeNewFile((n) => (n === 1 ? `${file}.bad` : `${file}.bad.${n}`), aside.bytes);
-  await writeBytesAtomic(file, aside.bytes, io);
+  await writeBytesAtomic(join(dir, "settings.json"), aside.bytes, io);
   return "restored";
+}
+
+/**
+ * Renames every `settings.json.bad*` that parses as v2 to a backup outside that pattern
+ * (`settings.v2.json`, then `settings.v2.2.json`, …), byte for byte, never over another; one with
+ * the same bytes as a backup already there is simply removed. Run once settings.json is a v2 file:
+ * a used set-aside is then never restored again, so a later reset (deleting settings.json, or a
+ * corrupt file reset with a notice) stays a reset, and v0.6 can't overwrite it.
+ */
+async function retireSetAsides(dir: string, io: SettingsIo): Promise<void> {
+  let names: string[];
+  try {
+    names = await fsp.readdir(dir);
+  } catch {
+    return;
+  }
+  for (const name of names.filter((n) => n.startsWith("settings.json.bad"))) {
+    const from = join(dir, name);
+    let bytes: Buffer;
+    try {
+      bytes = await fsp.readFile(from);
+      if (parseKeyed(JSON.parse(bytes.toString("utf8"))) === undefined) continue;
+    } catch {
+      continue; // not JSON, or unreadable: a reset's .bad copy, not ours to retire
+    }
+    for (let n = 1; n < 1000; n++) {
+      const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
+      let existing: Buffer | undefined;
+      try {
+        existing = await fsp.readFile(to);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      }
+      if (existing === undefined) {
+        await io.rename(from, to);
+        break;
+      }
+      if (existing.equals(bytes)) {
+        await fsp.rm(from);
+        break;
+      }
+    }
+  }
 }
 
 /** The three files' content after a migration of `v1Json` onto what is already there. */
@@ -307,11 +340,16 @@ export async function runMigrationIfNeeded(
 ): Promise<"none" | "migrated" | "restored"> {
   const io = ioOf(ioPart);
   const found = await readV1(dir);
-  if (found === undefined) return restoreSetAside(dir, io);
+  if (found === undefined) {
+    const restored = await restoreSetAside(dir, io);
+    await retireSetAsides(dir, io);
+    return restored;
+  }
   const plan = await planMigration(dir, found.v1);
   await backUpV1(dir, found.bytes, io);
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);
   await writeJsonAtomic(dir, "settings.json", keyedJson(plan.user), io);
+  await retireSetAsides(dir, io);
   return "migrated";
 }

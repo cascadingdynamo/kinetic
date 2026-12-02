@@ -370,13 +370,63 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(v1.uiScale);
     expect(readFileSync(join(dir, "settings.json")).equals(v2)).toBe(true);
-    // the set-aside file is kept, and a numbered copy survives v0.6 overwriting it next time
-    expect(readFileSync(join(dir, "settings.json.bad")).equals(v2)).toBe(true);
-    expect(readFileSync(join(dir, "settings.json.bad.2")).equals(v2)).toBe(true);
+    // the used set-aside is retired as a backup v0.6 can't overwrite and a restore won't reuse
+    expect(readFileSync(join(dir, "settings.v2.json")).equals(v2)).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.startsWith("settings.json.bad"))).toEqual([]);
     // idempotent: a second start changes nothing
     const files = readdirSync(dir).sort();
     await SettingsStores.load(dir);
     expect(readdirSync(dir).sort()).toEqual(files);
+  });
+
+  /** v0.6 opened and quit without writing: the v2 file set aside, no settings.json. */
+  function runV06NoWrite(): Buffer {
+    const v2 = readFileSync(join(dir, "settings.json"));
+    writeFileSync(join(dir, "settings.json.bad"), v2);
+    rmSync(join(dir, "settings.json"));
+    return v2;
+  }
+
+  it("a reset after a restore stays a reset: deleting settings.json gives defaults (R7, S1)", async () => {
+    await upgradeThenUse();
+    runV06NoWrite();
+    const r = await SettingsStores.load(dir);
+    await r.user.set("kinetic.output.runsKept", 7);
+    rmSync(join(dir, "settings.json"));
+    const again = await SettingsStores.load(dir);
+    expect(again.user.values()).toEqual({});
+    expect(existsSync(join(dir, "settings.json"))).toBe(false);
+  });
+
+  it("an announced reset isn't undone by a later start (R7, S2)", async () => {
+    await upgradeThenUse();
+    runV06NoWrite();
+    const r = await SettingsStores.load(dir);
+    await r.user.set("kinetic.output.runsKept", 7);
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const reset = await SettingsStores.load(dir);
+    expect(reset.notices).toEqual(["Settings were unreadable and were reset"]);
+    expect(reset.user.values()).toEqual({});
+    // a session that writes no user setting, then a restart
+    const next = await SettingsStores.load(dir);
+    expect(next.notices).toEqual([]);
+    expect(next.user.values()).toEqual({});
+  });
+
+  it("retires the set-aside a re-upgrade used, and never overwrites a retired one", async () => {
+    await upgradeThenUse();
+    const first = readFileSync(join(dir, "settings.json"));
+    runV06({});
+    await SettingsStores.load(dir);
+    expect(readFileSync(join(dir, "settings.v2.json")).equals(first)).toBe(true);
+    const r = await SettingsStores.load(dir);
+    await r.user.set("kinetic.output.runsKept", 9);
+    const second = readFileSync(join(dir, "settings.json"));
+    runV06({});
+    await SettingsStores.load(dir);
+    expect(readFileSync(join(dir, "settings.v2.json")).equals(first)).toBe(true);
+    expect(readFileSync(join(dir, "settings.v2.2.json")).equals(second)).toBe(true);
+    expect(readdirSync(dir).filter((f) => f.startsWith("settings.json.bad"))).toEqual([]);
   });
 
   it("a session that can't write merges the same way, in memory (R4, probe P-k)", async () => {
