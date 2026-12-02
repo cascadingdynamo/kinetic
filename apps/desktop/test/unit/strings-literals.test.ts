@@ -179,8 +179,15 @@ describe("the literal-text guard finds", () => {
     ["a plural helper", 'const s = plural(n, "clip", "clips");'],
     ["upper case in code", "const s = title.toUpperCase();"],
     ["a cache key join (needs an opt-out)", 'const k = ids.join(",");'],
+    ["a plus join", 'const s = keys.join("+");'],
   ])("%s (text builder)", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
+  });
+
+  it("text after a join of mixed quote kinds", () => {
+    expect(fixture('const s = `a${x}` + "b";\nconst el = <p>Save the file</p>;')).toHaveLength(1);
+    expect(fixture("const s = \"a\" + 'b';\nconst el = <p>Save the file</p>;")).toHaveLength(1);
+    expect(fixture('const s = " + " + `x`;\nconst el = <p>Save the file</p>;')).toHaveLength(1);
   });
 
   it("text-transform in CSS, but not none", () => {

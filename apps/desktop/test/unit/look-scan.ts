@@ -263,15 +263,63 @@ export function joinStrings(text: string): string {
         const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
         return JSON.stringify(parts.join(sep ?? ","));
       })
-      // "a".concat("b", t): the literals side by side join
-      .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
-      .replace(/(["'`])\s*\+\s*\1/g, "")
-      .replace(/(["'`])\s*\+\s*(["'`])/g, "")
       .replace(/\$\{\s*(["'])([^"'`$]*)\1\s*\}/g, "$2")
       .replace(/(["'`]),\s*(["'`])\s*\]\s*\.join\(\s*(["'`])\s*\3\s*\)/g, "$1$2]");
-    if (next === out) return out;
-    out = next;
+    const merged = mergeLiterals(next);
+    if (merged === out) return out;
+    out = merged;
   }
+}
+
+/** A string or template literal, or a run of anything else (one quote alone when unmatched). */
+const PIECE = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|[^"'`]+|["'`]/g;
+const isLiteral = (piece: string): boolean =>
+  piece.length >= 2 && /^["'`]$/.test(piece[0] as string) && piece.endsWith(piece[0] as string);
+
+/** A literal's contents, re-escaped for a literal quoted with `quote`. */
+function requote(literal: string, quote: string): string {
+  const from = literal[0];
+  const body = literal.slice(1, -1);
+  if (from === quote) return body;
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i] as string;
+    if (c === "\\") {
+      out += c + (body[i + 1] ?? "");
+      i++;
+    } else if (c === quote || (quote === "`" && c === "$" && body[i + 1] === "{")) out += `\\${c}`;
+    else out += c;
+  }
+  return out;
+}
+
+/** Two literals as one: a template if either is one, else a double-quoted string. */
+function mergeTwo(a: string, b: string): string {
+  const q = a[0] === "`" || b[0] === "`" ? "`" : a[0] === b[0] ? (a[0] as string) : '"';
+  return q + requote(a, q) + requote(b, q) + q;
+}
+
+/**
+ * One pass, literal by literal: `"a" + "b"` and `"a".concat("b", t)` (the literals side by side)
+ * join, whatever their quote kinds. A match never starts inside a literal, so `.join("+")` stays.
+ */
+function mergeLiterals(text: string): string {
+  const pieces = text.match(PIECE) ?? [];
+  let out = "";
+  for (let i = 0; i < pieces.length; i++) {
+    let piece = pieces[i] as string;
+    if (isLiteral(piece))
+      while (
+        i + 2 < pieces.length &&
+        /^\s*(?:\+|\.concat\()\s*$/.test(pieces[i + 1] as string) &&
+        isLiteral(pieces[i + 2] as string)
+      ) {
+        piece = mergeTwo(piece, pieces[i + 2] as string);
+        i += 2;
+      }
+    out += piece;
+  }
+  return out;
 }
 
 /** JS escapes read as the characters they stand for: `\x62`, `\u0062`, `\u{62}`. */
@@ -672,8 +720,7 @@ export function textBuilders(
     return cssDeclarations(src)
       .filter((d) => d.prop === "text-transform" && d.value.toLowerCase() !== "none")
       .map((d) => ({ line: d.line, what: `text-transform: ${d.value}` }));
-  // not joinStrings: it would read the separator "+" as two literals joined by +
-  const text = decodeJs(stripComments(src, "ts"));
+  const text = prepare(src);
   const out: { index: number; what: string }[] = [];
   const add = (re: RegExp, what: (m: RegExpMatchArray) => string): void => {
     for (const m of text.matchAll(re)) out.push({ index: m.index ?? 0, what: what(m) });
