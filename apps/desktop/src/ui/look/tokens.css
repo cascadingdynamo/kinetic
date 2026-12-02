@@ -11,6 +11,8 @@
  *   text      --k-text, --k-dim, --k-faint     (strongest first)
  *   accent    --k-accent                       (one value; every accent tint follows it)
  *   status    --k-ok, --k-warn, --k-bad
+ * The window's own background before the page paints (src/main/window-background.ts) must
+ * equal --k-bg; a unit test fails until it does.
  * Every other colour is DERIVED from those with color-mix(), so it follows automatically. Variants
  * mix toward the text colour (or fade to transparent), never toward "white" or "lighter", so they
  * invert correctly on a light base. After a change, run `npm run test:integration -- app-look`:

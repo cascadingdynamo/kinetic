@@ -4,7 +4,7 @@ The look is three things under `apps/desktop/src/ui/look/`: the design **tokens*
 
 ## Tokens
 `apps/desktop/src/ui/look/tokens.css` is the only place with raw values. Everything else says `var(--k-*)`.
-- Colours: a small base block (the only colour literals) and a derived block built with `color-mix()`. To retheme, change only the base block.
+- Colours: a small base block (the only colour literals) and a derived block built with `color-mix()`. To retheme, change only the base block. The one copy outside it is the window's background before the page paints (`apps/desktop/src/main/window-background.ts`), which `apps/desktop/test/unit/window-background.test.ts` holds equal to `--k-bg`.
 - Spacing, type sizes, radii, control heights, icon sizes and the sizes of particular components.
 - Units: line widths (`--k-line-w`, `-mid`, `-strong`, `--k-sr-size`), layers (`--k-z-*`, one ordered list), shadows (`--k-shadow*`), and sizes such as `--k-dock-sash` (Dockview's fixed sash width).
 - Motion durations and the easing curve.
