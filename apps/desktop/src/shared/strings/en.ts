@@ -74,17 +74,17 @@ export const en = {
   },
   // Notices main sends at start or while the app runs (shared/notices.ts): one toast each
   "settings.notice.reset": {
-    text: "Settings were unreadable and were reset",
+    text: "Settings were damaged and reset to defaults; a copy was kept",
     slot: "toast",
     note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use.",
   },
   "settings.notice.unreadable": {
-    text: "Settings couldn't be read; defaults apply until you quit",
+    text: "Settings couldn't be read; using defaults until restart",
     slot: "toast",
     note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session. The cause goes to the diagnostics log.",
   },
   "settings.notice.notUpdated": {
-    text: "Settings couldn't be updated; changes last until you quit",
+    text: "Settings couldn't be updated; changes revert on restart",
     slot: "toast",
     note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
   },
@@ -94,7 +94,7 @@ export const en = {
     note: "Warning toast at start: one or more stored settings were invalid; each uses its default and the stored value is kept.",
   },
   "settings.notice.saveFailed": {
-    text: "Couldn't save settings; recent changes weren't kept",
+    text: "Couldn't save settings; recent changes revert on restart",
     slot: "toast",
     note: "Warning toast, shown once a session, when a settings or app state file couldn't be written (a full disk, say).",
   },

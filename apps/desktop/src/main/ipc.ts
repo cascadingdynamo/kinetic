@@ -34,7 +34,12 @@ import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
-import { addRecent, type SettingsService } from "./settings.js";
+import {
+  addRecent,
+  checkPlainJson,
+  MAX_STATE_PATCH_BYTES,
+  type SettingsService,
+} from "./settings.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -100,7 +105,8 @@ const MISSING = "This folder doesn't exist";
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
 
-/** A state patch from the page: an object of known fields only (each is checked on write). */
+/** A state patch from the page: an object of known fields only (each is checked on write), plain
+    JSON of at most 1 MiB. */
 export function checkStatePatch(patch: unknown): Partial<AppState> {
   if (typeof patch !== "object" || patch === null || Array.isArray(patch))
     throw new Error("state:update expects an object");
@@ -108,6 +114,7 @@ export function checkStatePatch(patch: unknown): Partial<AppState> {
     if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
       throw new Error(`state:update: unknown field ${key}`);
   }
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
   return patch as Partial<AppState>;
 }
 const CLIPBOARD_MAX = 1024 * 1024;

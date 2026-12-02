@@ -24,7 +24,13 @@ vi.mock("electron", () => ({
 }));
 
 const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
-const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+const {
+  MAX_CORE_VALUE_BYTES,
+  MAX_ID_LENGTH,
+  MAX_STATE_PATCH_BYTES,
+  SettingsService,
+  SettingsStores,
+} = await import("../../src/main/settings.js");
 
 let dir: string;
 let sent: unknown[][];
@@ -48,8 +54,11 @@ const call = (channel: string, e: unknown, ...args: unknown[]) => {
 const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 const changes = () => sent.filter((m) => m[0] === "settings:changed");
 
-async function start(notices: Parameters<typeof registerBridgeHandlers>[0]["settingsNotices"]) {
-  service = new SettingsService(await SettingsStores.load(dir));
+async function start(
+  notices: Parameters<typeof registerBridgeHandlers>[0]["settingsNotices"],
+  io: Parameters<typeof SettingsStores.load>[1] = {},
+) {
+  service = new SettingsService(await SettingsStores.load(dir, io));
   const h = registerBridgeHandlers({
     settings: service,
     settingsNotices: notices,
@@ -214,5 +223,115 @@ describe("window:setZoom", () => {
     expect(wc.setZoomFactor).toHaveBeenCalledWith(1.25);
     await expect(call("window:setZoom", ui, 2.5)).rejects.toThrow("0.8 to 2");
     await expect(call("window:setZoom", ui, "1")).rejects.toThrow("0.8 to 2");
+  });
+});
+
+describe("every write is plain JSON within its cap (review M1)", () => {
+  const PRESETS = "kinetic.layout.presets";
+  const preset = (layout: unknown) => [{ name: "A", layout }];
+
+  it.each([
+    ["undefined", { a: undefined }],
+    ["NaN", { a: Number.NaN }],
+    ["a Date", { at: new Date(0) }],
+    ["a BigInt", { n: BigInt(1) }],
+  ])(
+    "refuses %s inside a core value, storing nothing and using up no save-failed notice",
+    async (_, layout) => {
+      await start([]);
+      const failed = vi.fn();
+      service.onSaveFailed = failed;
+      await expect(call("settings:set", ui, "user", PRESETS, preset(layout))).rejects.toThrow(
+        "plain JSON",
+      );
+      expect(service.all().user).toEqual({});
+      expect(changes()).toEqual([]);
+      expect(failed).not.toHaveBeenCalled();
+    },
+  );
+
+  it("refuses a core value over its cap", async () => {
+    await start([]);
+    const big = preset({ blob: "x".repeat(MAX_CORE_VALUE_BYTES) });
+    await expect(call("settings:set", ui, "user", PRESETS, big)).rejects.toThrow("KiB");
+    expect(service.all().user).toEqual({});
+  });
+
+  it("refuses an id longer than the cap", async () => {
+    await start([]);
+    const id = `acme.a.${"b".repeat(MAX_ID_LENGTH)}`;
+    await expect(call("settings:set", ui, "user", id, 1)).rejects.toThrow("too long");
+    await expect(call("settings:reset", ui, "user", id)).rejects.toThrow("too long");
+  });
+
+  it("refuses a state patch over its cap, or one that isn't plain JSON", async () => {
+    await start([]);
+    await expect(
+      call("state:update", ui, { layout: { blob: "x".repeat(MAX_STATE_PATCH_BYTES) } }),
+    ).rejects.toThrow("KiB");
+    await expect(call("state:update", ui, { layout: { at: new Date(0) } })).rejects.toThrow(
+      "plain JSON",
+    );
+    await expect(call("state:update", ui, { layout: { n: BigInt(1) } })).rejects.toThrow(
+      "plain JSON",
+    );
+    expect(service.state.get().layout).toBeUndefined();
+  });
+});
+
+describe("bridge promises, pinned (review M6)", () => {
+  it("stores a __proto__ key in a value as data, and pollutes nothing", async () => {
+    await start([]);
+    const value = JSON.parse('{"__proto__": {"polluted": true}, "ok": 1}');
+    await call("settings:set", ui, "user", "acme.a.b", value);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+    const stored = (await call("settings:all", ui)) as { user: Record<string, unknown> };
+    expect(Object.hasOwn(stored.user["acme.a.b"] as object, "__proto__")).toBe(true);
+    expect(readJson("settings.json").values["acme.a.b"]).toEqual(value);
+  });
+
+  it("refuses __proto__ and constructor as an id or a state field", async () => {
+    await start([]);
+    for (const id of ["__proto__", "constructor", "acme.__proto__.x"])
+      await expect(call("settings:set", ui, "user", id, 1)).rejects.toThrow();
+    for (const key of ["__proto__", "constructor", "toString"])
+      await expect(
+        call("state:update", ui, JSON.parse(`{"${key}": {"recent": ["/x"]}}`)),
+      ).rejects.toThrow("unknown field");
+    expect(({} as Record<string, unknown>).recent).toBeUndefined();
+    expect(service.state.get().recent).toEqual([]);
+  });
+
+  it("refuses a subframe of the UI window", async () => {
+    await start([]);
+    const subframe = { sender: wc, senderFrame: {} };
+    await expect(
+      call("settings:set", subframe, "user", "kinetic.appearance.uiScale", 1.5),
+    ).rejects.toThrow("only available to the Kinetic window");
+    await expect(call("state:update", subframe, { recent: [] })).rejects.toThrow(
+      "only available to the Kinetic window",
+    );
+  });
+
+  it("refuses to reset a bare v1 key, and keeps it", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { futureThing: { a: 1 } } }),
+    );
+    await start([]);
+    await expect(call("settings:reset", ui, "user", "futureThing")).rejects.toThrow(
+      "<owner>.<section>.<name>",
+    );
+    expect(service.all().user).toEqual({ futureThing: { a: 1 } });
+  });
+
+  it("a failed save over IPC rejects, stores nothing and announces nothing", async () => {
+    const rename = vi.fn().mockRejectedValue(new Error("disk full"));
+    await start([], { rename });
+    await expect(
+      call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5),
+    ).rejects.toThrow("disk full");
+    expect(await call("settings:all", ui)).toEqual({ user: {}, machine: {} });
+    expect(changes()).toEqual([]);
   });
 });

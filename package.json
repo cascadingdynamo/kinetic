@@ -29,7 +29,7 @@
     "vitest": "^5.1.2"
   },
   "scripts": {
-    "typecheck": "tsc -b && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json && tsc -p scripts/tsconfig.json",
+    "typecheck": "tsc -b --force && tsc -p packages/engine/tsconfig.test.json && tsc -p packages/project/tsconfig.test.json && tsc -p scripts/tsconfig.json",
     "lint": "biome check .",
     "arch": "depcruise packages apps --config .dependency-cruiser.cjs",
     "test": "vitest run --project unit --project contract",

@@ -99,17 +99,43 @@ async function loadFiles(
 /** The scopes main keeps files for (project scopes come with the project, Task 9). */
 export type FileScope = "user" | "machine";
 
-/** Largest value an extension setting may store, as JSON. */
+/** Largest value an extension setting may store, as JSON (plan Task 6). */
 export const MAX_VALUE_BYTES = 64 * 1024;
+/** Largest value a core setting may store, as JSON: room for 50 layout presets. */
+export const MAX_CORE_VALUE_BYTES = 1024 * 1024;
+/** Longest setting id. */
+export const MAX_ID_LENGTH = 200;
+/** Largest state patch, as JSON: room for a dock layout many times over. */
+export const MAX_STATE_PATCH_BYTES = 1024 * 1024;
 
 const SCOPES: readonly FileScope[] = ["user", "machine"];
 
 /**
- * Checks a write from the UI before anything is stored; throws with the reason. A core id must be
- * in its own scope and, for `set`, pass its schema (a check's message is its strings key). An id
- * starting `kinetic.` that isn't core is refused. Any other id must be `<owner>.<section>.<name>`,
- * and its value plain JSON of at most 64 KiB. Ids already in a file under another shape (a bare v1
- * key such as `futureThing`) are never touched: they stay, unread and unwritten.
+ * Throws unless `value` is plain JSON (it comes back from JSON deep-equal: no undefined, NaN,
+ * Infinity, Date, BigInt, Map...) of at most `cap` bytes. So what is stored is what a restart
+ * reads, and a value that can't be written never reaches the file (nor uses up the once-a-session
+ * save-failed notice).
+ */
+export function checkPlainJson(value: unknown, cap: number, what: string): void {
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(value);
+  } catch {
+    json = undefined;
+  }
+  if (json === undefined || !isDeepStrictEqual(JSON.parse(json), value))
+    throw new Error(`${what}: the value must be plain JSON`);
+  if (Buffer.byteLength(json, "utf8") > cap)
+    throw new Error(`${what}: the value is over ${cap / 1024} KiB`);
+}
+
+/**
+ * Checks a write from the UI before anything is stored; throws with the reason. The id is at most
+ * 200 characters. A value is plain JSON within its cap (1 MiB for a core setting, 64 KiB for any
+ * other), checked first. A core id must then be in its own scope and pass its schema (a check's
+ * message is its strings key). An id starting `kinetic.` that isn't core is refused. Any other id
+ * must be `<owner>.<section>.<name>`. Ids already in a file under another shape (a bare v1 key
+ * such as `futureThing`) are never touched: they stay, unread and unwritten.
  */
 export function checkSettingWrite(
   scope: unknown,
@@ -119,7 +145,9 @@ export function checkSettingWrite(
   if (typeof scope !== "string" || !SCOPES.includes(scope as FileScope))
     throw new Error("the scope must be user or machine");
   if (typeof id !== "string") throw new Error("a setting id must be a string");
+  if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
   const def = CORE_SETTINGS.find((d) => d.id === id);
+  if (write) checkPlainJson(write.value, def ? MAX_CORE_VALUE_BYTES : MAX_VALUE_BYTES, id);
   if (def) {
     if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
     if (!write) return;
@@ -129,17 +157,6 @@ export function checkSettingWrite(
   }
   if (ownerOf(id) === "kinetic") throw new Error(`no Kinetic setting ${id}`);
   if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
-  if (!write) return;
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(write.value);
-  } catch {
-    json = undefined;
-  }
-  if (json === undefined || !isDeepStrictEqual(JSON.parse(json), write.value))
-    throw new Error(`${id}: the value must be plain JSON`);
-  if (Buffer.byteLength(json, "utf8") > MAX_VALUE_BYTES)
-    throw new Error(`${id}: the value is over 64 KiB`);
 }
 
 /**

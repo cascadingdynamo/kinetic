@@ -239,7 +239,7 @@ describe.each([
     const dir = tmpUserData();
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const a = await start(dir);
-    const NOTICE = `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes("Settings were unreadable"))`;
+    const NOTICE = `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes("Settings were damaged"))`;
     await until(a, `${NOTICE}.length === 1`);
     expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
   });

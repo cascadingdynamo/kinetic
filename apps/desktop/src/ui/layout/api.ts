@@ -401,6 +401,14 @@ function focusTab(el: HTMLElement, panelId: string, retry = true): void {
   tab.focus({ preventScroll: true });
 }
 
+/**
+ * Dockview's `toJSON()` holds fields set to `undefined`, which a JSON file drops. The saved form is
+ * plain JSON, so what is written is what comes back (main refuses anything else).
+ */
+export function plainLayout(l: SerializedLayout): SerializedLayout {
+  return JSON.parse(JSON.stringify(l)) as SerializedLayout;
+}
+
 export const layout = {
   /** Creates the dock in `el` (once). */
   mount(el: HTMLElement): void {
@@ -523,7 +531,7 @@ export const layout = {
   savePreset(name: string): boolean {
     const n = name.trim();
     if (!n || isBuiltInPreset(n)) return false;
-    const entry = { name: n, layout: need().api.toJSON() };
+    const entry = { name: n, layout: plainLayout(need().api.toJSON()) };
     const i = userPresets.findIndex((p) => p.name === n);
     userPresets = i < 0 ? [...userPresets, entry] : userPresets.with(i, entry);
     for (const cb of presetListeners) cb();
@@ -553,8 +561,9 @@ export const layout = {
     if (layout.applyPreset("Focus")) beforeFocus = was;
   },
 
+  /** The current layout as plain JSON: what the state file stores and gives back. */
   serialize(): SerializedLayout {
-    return need().api.toJSON();
+    return plainLayout(need().api.toJSON());
   },
 
   /** Restores a saved layout, or the Edit preset when there is none. Anything invalid also gets
