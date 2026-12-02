@@ -978,6 +978,29 @@ describe("format: user files", () => {
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
 
+  it("keeps a reason on one line with no direction controls, whatever the file's text holds", () => {
+    const sneaky = [
+      { ...tvFile(), ["bad\nkey\u202E"]: 1 },
+      {
+        ...tvFile(),
+        videoArea: { top: 600, bottom: 600 },
+        devices: [{ ...tvFile().devices[0], name: "T\u2028V" }],
+      },
+    ];
+    for (const json of sneaky)
+      expect(reasonOf(json)).not.toMatch(
+        /[\p{Cc}\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/u,
+      );
+  });
+
+  it("names are one line of plain text (no line breaks or direction controls)", () => {
+    for (const name of ["T\nV", "T\u202EV", "TV\u0000"])
+      expect(reasonOf({ ...tvFile(), name })).toBe('"name": must be one line of plain text');
+    expect(readZoneSetFile({ ...tvFile(), name: "Télé · 電視 👩‍💻" }, "user.tv", DEVICES).ok).toBe(
+      true,
+    );
+  });
+
   it("gives every reason in plain words on one line, never zod's own", () => {
     for (const [what, json] of cases) {
       const reason = reasonOf(json);
@@ -1086,6 +1109,39 @@ describe("core: any video size", () => {
     const set = PLATFORMS_AS_SET("reels");
     const shape = clearShape(set.regions, () => undefined, 0, { w: 1, h: 1 });
     expect(shape).toEqual({ d: "", area: 0, box: null });
+  });
+
+  it("a notch wider than the clear box stops at its left edge instead of folding back past it", () => {
+    const V = { w: 1920, h: 1080 };
+    const col = {
+      id: "col",
+      h: { edge: "right", near: 0, far: 1 },
+      v: { edge: "bottom", near: 0, far: 1 },
+    } as const;
+    const sticker = {
+      id: "st",
+      h: { edge: "right", near: 0, far: 1 },
+      v: { edge: "top", near: 0, far: 1 },
+    } as const;
+    const wideCol = clearShape(
+      [col],
+      () => ({ id: "col", x0: 10, y0: 780, x1: 1920, y1: 1080 }),
+      0,
+      V,
+    );
+    expect(wideCol.box?.xc).toBe(16);
+    expect(wideCol.area).toBe((1904 - 16) * (764 - 16));
+    const wideSticker = clearShape(
+      [sticker],
+      () => ({ id: "st", x0: 10, y0: 0, x1: 1920, y1: 300 }),
+      0,
+      V,
+    );
+    expect(wideSticker.box?.xt).toBe(16);
+    expect(wideSticker.area).toBe((1904 - 16) * (1064 - 316));
+    // a column over the whole height leaves nothing: drawn as nothing, not a zero-area path
+    const all = clearShape([col], () => ({ id: "col", x0: 0, y0: 0, x1: 1920, y1: 1080 }), 0, V);
+    expect(all).toEqual({ d: "", area: 0, box: null });
   });
 
   it("scales exactly with the video: 2160×3840 gives twice the 1080×1920 rects", () => {

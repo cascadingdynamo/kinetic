@@ -35,7 +35,14 @@ const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const id = z.string().max(LIMITS.id).regex(ID_RE, {
   message: "must be letters, digits, dots, dashes or underscores, starting with a letter or digit",
 });
-const name = z.string().trim().min(1).max(LIMITS.name);
+/** Line breaks, other control characters and text-direction controls (they could reorder a reason). */
+export const UNSAFE_TEXT = /[\p{Cc}\u2028\u2029\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu;
+const name = z
+  .string()
+  .trim()
+  .min(1)
+  .max(LIMITS.name)
+  .refine((s) => !s.match(UNSAFE_TEXT), { message: "must be one line of plain text" });
 const text = z.string().max(LIMITS.text);
 const points = z.number().min(0).max(LIMITS.points);
 const positivePoints = z.number().gt(0).max(LIMITS.points);
@@ -189,8 +196,11 @@ const typeWord: Record<string, string> = {
 
 /** One zod issue in plain words, with where it is in the file ("regions item 3 (caption), v.far: ..."). */
 export function describeIssue(issue: z.core.$ZodIssue, input: unknown): string {
-  return `${where(issue.path, input)}${what(issue, valueAt(issue.path, input))}`;
+  return oneLine(`${where(issue.path, input)}${what(issue, valueAt(issue.path, input))}`);
 }
+
+/** A reason quotes the file's own text (keys, ids): keep it on one line, in reading order. */
+export const oneLine = (s: string): string => s.replace(UNSAFE_TEXT, "?");
 
 /** The input's value at a path; only own properties, so "__proto__" reads as missing. */
 function valueAt(path: readonly PropertyKey[], input: unknown): unknown {

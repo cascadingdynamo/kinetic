@@ -9,6 +9,7 @@ import {
   type Axis,
   type Device,
   describeIssue,
+  oneLine,
   type Region,
   SAFE_ZONES_FORMAT,
   type VideoSize,
@@ -279,11 +280,14 @@ export function clearShape(
   // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so large,
   // that nothing is left, the shape is empty instead of a path that folds over itself.
   if (xr <= xl || y1 <= y0) return { d: "", area: 0, box: null };
-  const xc = Math.min(notchX - PAD, xr);
+  // Also not in the prototype: a notch wider than the box stops at its left edge (xl), so the path
+  // never folds back past it and the area stays true. The built-ins never reach this.
+  const xc = Math.max(xl, Math.min(notchX - PAD, xr));
   const yc = Math.max(y0, Math.min(notchY - PAD, y1));
-  const xt = Math.min(topX - PAD, xr);
+  const xt = Math.max(xl, Math.min(topX - PAD, xr));
   const yt = Math.min(Math.max(y0, topY + PAD), yc);
   const area = Math.max(0, (xr - xl) * (y1 - y0) - (xr - xc) * (y1 - yc) - (xr - xt) * (yt - y0));
+  if (area <= 0) return { d: "", area: 0, box: null };
   return {
     d: `M${xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}H${xl}Z`,
     area,
@@ -350,7 +354,7 @@ export function readZoneSetFile(
   id: string,
   builtins: readonly Device[],
 ): ReadResult {
-  const fail = (reason: string): ReadResult => ({ ok: false, reason });
+  const fail = (reason: string): ReadResult => ({ ok: false, reason: oneLine(reason) });
   if (json === null || typeof json !== "object" || Array.isArray(json))
     return fail("The file must hold one JSON object, in { }.");
   const version = (json as Record<string, unknown>).kineticSafeZones;

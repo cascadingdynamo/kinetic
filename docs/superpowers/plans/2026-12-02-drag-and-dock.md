@@ -556,13 +556,13 @@ Steps:
   - **Caps:** 64 regions, devices and screens, 32 sources, point values ≤ 100 000, ids ≤ 64 characters (`[A-Za-z0-9][A-Za-z0-9._-]*`), notes ≤ 4000 characters. Source and device URLs must be `http(s)://`.
   - **Regions:** `near` ≤ `far`, and a region may not be empty (near = far is allowed only at 0, the system-bar case). Region, screen and device ids are unique.
 - **Reading a user file:** `readZoneSetFile(json, id, builtinDevices)` returns `{ ok, set }` or `{ ok: false, reason }`. It never throws.
-  - **Reasons:** one line in plain words, ready for "Couldn't read safe zones from <file>: <reason>", for example `"regions" item 3 ("buttons"), "v", "far": must be 0 or more`. More problems add "(and N more problems)".
+  - **Reasons:** one line in plain words (review fix: text quoted from the file has line breaks, control and text-direction characters replaced by `?`; names, labels and viewers reject them), ready for "Couldn't read safe zones from <file>: <reason>", for example `"regions" item 3 ("buttons"), "v", "far": must be 0 or more`. More problems add "(and N more problems)".
   - **Checked after the schema:** the version (missing, newer, or not 1); a device id that is already a built-in phone; a screen nobody defines; a `videoArea` that leaves no room on one of the screens.
   - **The file and the set:** the file has no `id` (Task 13 passes `user.<stem>`). The returned set has no `kineticSafeZones`.
 - **Core:**
   - **Pure:** the video size and the crop toggle are parameters, and the video size must be positive and finite (else a plain `RangeError`). `screensOf(set, builtins)` resolves a set's own devices first. `shownSet(set, showOptional)` is the prototype's `shownPlatform`.
   - **`worstCase`** keys regions with a `Map`, so a `__proto__` id stays data.
-  - **`clearShape`** returns its `box`. It also returns an empty shape (`d: ""`) when nothing is left, rather than a self-crossing path; the prototype never hit that case at 1080×1920. The 16 px margin is kept in video pixels as in the prototype, so it is relatively smaller on 4K video; Task 14 or #8 may scale it.
+  - **`clearShape`** returns its `box`. It also returns an empty shape (`d: ""`) when nothing is left, rather than a self-crossing path; the prototype never hit that case at 1080×1920. Review fix: a notch wider than the box stops at the box's left edge (no fold), and a zero-area shape is empty too. The 16 px margin is kept in video pixels as in the prototype, so it is relatively smaller on 4K video; Task 14 or #8 may scale it.
 - **The built-ins** are deep-frozen. `PLATFORMS` keeps the prototype's keys, and `BUILTIN_SETS` adds the ids `tiktok`, `tiktok-ios`, `shorts`, `reels` and `reels-msg`.
 - **Tests** (`safe-zones-core.test.ts`):
   - all 99 spike checks, with their names and numbers;
