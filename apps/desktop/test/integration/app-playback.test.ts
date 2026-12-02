@@ -147,13 +147,38 @@ describe("playback", () => {
 
   it("Space on a focused transport button toggles once", async () => {
     const a = await open();
-    await a.ui("document.querySelector('[data-transport=toggle]').focus()");
+    const TOGGLE = "document.querySelector('[data-transport=toggle]')";
+    // On a focused button the shortcut stands aside and the button's own click (on keyUp) toggles.
+    // If this ever fails, the trail says which step went wrong: where each Space key went, where
+    // the focus was, the toggle's clicks, and every change of playing.
+    await a.ui(`(() => {
+      const trail = (window.__trail = []);
+      const name = (el) => !el ? "none" : el === ${TOGGLE} ? "toggle" : el.tagName.toLowerCase();
+      for (const type of ["keydown", "keyup"])
+        window.addEventListener(type, (e) => {
+          if (e.key === " ") trail.push(type + " to " + name(e.target) + ", focus on " + name(document.activeElement));
+        }, true);
+      ${TOGGLE}.addEventListener("click", () => trail.push("click on toggle"));
+      window.__kineticPreview.store.subscribe((s, p) => {
+        if (s.playback.playing !== p.playback.playing) trail.push("playing " + s.playback.playing);
+      });
+      return 0; })()`);
+    const trail = async () => `trail: ${JSON.stringify(await a.ui("window.__trail"))}`;
+    const waitPlaying = async (playing: boolean, label: string) => {
+      try {
+        await a.waitFor(`${STORE}.playback.playing === ${playing}`, { label });
+      } catch (e) {
+        throw new Error(`${(e as Error).message}\n${await trail()}`);
+      }
+    };
+    await a.ui(`${TOGGLE}.focus()`);
     press(a, "Space");
-    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    await waitPlaying(true, "the first Space started playback");
     await a.settle(); // the whole press (keyUp too) handled: a second toggle would show now
-    expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
+    expect(await a.ui(`document.activeElement === ${TOGGLE}`), await trail()).toBe(true);
+    expect(await a.ui(`${STORE}.playback.playing`), await trail()).toBe(true);
     press(a, "Space");
-    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
+    await waitPlaying(false, "the second Space paused");
   });
 
   /** A real mouse click at the centre of the element `selector` finds. */
