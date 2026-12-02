@@ -3,6 +3,7 @@
    docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { SerializedLayout } from "../../src/ui/layout/dock-tree.js";
 import {
   addTab,
   type DockLeaf,
@@ -23,8 +24,7 @@ import {
   toSerialized,
   wrapLeaves,
 } from "../../src/ui/layout/dock-tree.js";
-import { presetLayout } from "../../src/ui/layout/presets.js";
-import type { SerializedLayout } from "../../src/ui/layout/tree.js";
+import { presetLayout, presetTree } from "../../src/ui/layout/presets.js";
 import { migrateLayout, validateLayout } from "../../src/ui/layout/validate.js";
 
 const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
@@ -539,6 +539,48 @@ describe("converters: net → gross", () => {
 });
 
 describe("converters: built-in presets", () => {
+  it("presets are built as trees: Edit's shares, and a panel that isn't registered is taken out", () => {
+    const t = presetTree("Edit", BUILT_IN) as DockSplit;
+    expect(t.dir).toBe("col");
+    expect(t.sizes).toEqual([0.7, 0.3]);
+    expect((t.kids[0] as DockSplit).sizes.map((x) => Math.round(x * 100))).toEqual([20, 56, 24]);
+    expect(leavesOf(t).map((l) => [l.id, l.tabs])).toEqual([
+      ["2", ["checks"]],
+      ["1", ["preview"]],
+      ["3", ["inspector"]],
+      ["4", ["timeline"]],
+    ]);
+    const some = presetTree("Edit", ["preview", "timeline"]) as DockTree;
+    expect(leavesOf(some).flatMap((l) => l.tabs)).toEqual(["preview", "timeline"]);
+    expect(presetTree("Focus", BUILT_IN)).toEqual(leaf("1", ["preview"]));
+    expect(presetTree("Edit", [])).toBeNull();
+    expect(presetTree("Nope", BUILT_IN)).toBeNull();
+  });
+
+  it("a preset is serialised at the dock's size and gap, stamped from minOf, Preview's group active", () => {
+    const j = presetLayout("Edit", DOCK, BUILT_IN, title, GAP, () => ({
+      width: 60,
+      height: 60,
+    })) as SerializedLayout;
+    expect(j.activeGroup).toBe("1");
+    expect(j.grid).toMatchObject({ width: DOCK.width, height: DOCK.height });
+    expect(j.panels.preview).toMatchObject({ title: "Preview", minimumWidth: expect.any(Number) });
+    expect((j.panels.preview?.minimumWidth ?? 0) >= 60).toBe(true);
+    // the same JSON the converters write for its tree
+    const t = presetTree("Edit", BUILT_IN) as DockTree;
+    expect(allSizes(j)).toEqual(
+      allSizes(
+        toSerialized(
+          t,
+          DOCK,
+          GAP,
+          j.panels,
+          floorsFor(t, () => ({ width: 60, height: 60 }), GAP),
+        ),
+      ),
+    );
+  });
+
   for (const name of ["Edit", "Focus", "Compact"]) {
     it(`${name} round-trips with its ids, active tabs and sizes (net + share, ±1 px)`, () => {
       const preset = presetLayout(name, DOCK, BUILT_IN, title) as SerializedLayout;
@@ -983,7 +1025,7 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
   it("a group in a row of three gets the share on its floor width; a full-width one none", () => {
     // Edit with gap 4: Inspector is one of three in a row, Timeline spans the full width
     const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
-    const out = loadable(j, DOCK, GAP, () => ({ width: 240, height: 60 }), "net");
+    const out = loadable(j, DOCK, GAP, () => ({ width: 240, height: 60 }));
     expect(out.panels.inspector?.minimumWidth).toBeCloseTo(242 + 2 / 3, 9);
     expect(out.panels.timeline?.minimumWidth).toBe(240);
   });
@@ -991,7 +1033,7 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
   it("stamps both axes on every tab of a group with the group floor, the largest tab's", () => {
     // Compact: Live Checks (60) and Inspector (240) share g2, Live Checks active
     const j = savedByDockview(toSerialized(compact(), DOCK, GAP, panelsFor(compact()), FLOOR), GAP);
-    const out = loadable(j, DOCK, GAP, min240, "net");
+    const out = loadable(j, DOCK, GAP, min240);
     const floor = floorOf(compact(), "g2", min240, GAP);
     for (const id of ["problems", "inspector"])
       expect(out.panels[id]).toMatchObject({
@@ -1009,7 +1051,7 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
     const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
     for (const p of Object.values(j.panels))
       Object.assign(p, { minimumWidth: 999, minimumHeight: 1 });
-    const out = loadable(j, DOCK, GAP, min240, "net");
+    const out = loadable(j, DOCK, GAP, min240);
     const f = floorsFor(edit(), min240, GAP);
     expect(out.panels.problems).toMatchObject({ minimumWidth: 60 + 8 / 3, minimumHeight: 62 });
     expect(out.panels.inspector).toMatchObject(
@@ -1020,40 +1062,35 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
 
   it("reads Dockview's net sizes back to the same gross sizes, and keeps the active group", () => {
     const gross = toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR, "g3");
-    const out = loadable(savedByDockview(gross, GAP), DOCK, GAP, FLOOR, "net");
+    const out = loadable(savedByDockview(gross, GAP), DOCK, GAP, FLOOR);
     expect(allSizes(out)).toEqual(allSizes(gross));
     expect(out.activeGroup).toBe("g3");
-  });
-
-  it("reads gross sizes (preset JSON) as they are", () => {
-    const gross = toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR);
-    expect(allSizes(loadable(gross, DOCK, GAP, FLOOR, "gross"))).toEqual(allSizes(gross));
   });
 
   it("raises a group saved below its new minimum, the space taken from its siblings", () => {
     const t = edit();
     (t.kids[0] as DockSplit).sizes = [0.3, 0.6, 0.1];
     const j = savedByDockview(toSerialized(t, DOCK, GAP, panelsFor(t), FLOOR), GAP);
-    const out = loadable(j, DOCK, GAP, min240, "net");
+    const out = loadable(j, DOCK, GAP, min240);
     const r = layoutRects(fromSerialized(out, 0), AREA, GAP);
     expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240 - 1e-9);
   });
 
   it("a dock that measures 0 × 0 lays out at the saved grid's size; no size is ever 0", () => {
     const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
-    const out = loadable(j, { width: 0, height: 0 }, GAP, FLOOR, "net");
+    const out = loadable(j, { width: 0, height: 0 }, GAP, FLOOR);
     expect([out.grid.width, out.grid.height]).toEqual([DOCK.width, DOCK.height]);
-    expect(allSizes(out)).toEqual(allSizes(loadable(j, DOCK, GAP, FLOOR, "net")));
+    expect(allSizes(out)).toEqual(allSizes(loadable(j, DOCK, GAP, FLOOR)));
     // and with no size known at all, the layout is left as it is rather than zeroed
     const blank = { ...j, grid: { ...j.grid, width: 0, height: 0 } };
-    const kept = loadable(blank, { width: 0, height: 0 }, GAP, FLOOR, "net");
+    const kept = loadable(blank, { width: 0, height: 0 }, GAP, FLOOR);
     expect(allSizes(kept)).toEqual(allSizes(j));
     expect(allSizes(kept).every((n) => n > 0)).toBe(true);
   });
 
   it("lays out at the dock's size now, not the saved grid's", () => {
     const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
-    const out = loadable(j, { width: 2259, height: 1215 }, GAP, FLOOR, "net");
+    const out = loadable(j, { width: 2259, height: 1215 }, GAP, FLOOR);
     expect([out.grid.width, out.grid.height]).toEqual([2259, 1215]);
   });
 });
@@ -1061,11 +1098,11 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
 describe("dock-tree.ts imports", () => {
   const src = readFileSync(new URL("../../src/ui/layout/dock-tree.ts", import.meta.url), "utf8");
 
-  it("imports nothing but types from ./tree.js or dockview-core", () => {
+  it("imports nothing but types from dockview-core", () => {
     const imports = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?from\s+["']([^"']+)["']/gms)];
     for (const m of imports) {
       expect(m[0]).toMatch(/^\s*import\s+type\b/);
-      expect(["./tree.js", "dockview-core"]).toContain(m[1]);
+      expect(m[1]).toBe("dockview-core");
     }
     expect(src).not.toMatch(/^\s*import\s*["']/m); // a bare side-effect import
     expect(src).not.toMatch(/\brequire\(|\bimport\(/);

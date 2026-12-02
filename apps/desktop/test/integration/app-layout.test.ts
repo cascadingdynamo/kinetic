@@ -574,12 +574,14 @@ describe.each([
     expect(second).toEqual(
       expect.arrayContaining([
         "Stack with Preview",
-        "New column left",
         "New column right",
         "New row above",
         "New row below",
       ]),
     );
+    // Live Checks already is the column left of Preview: the planner calls that today's layout
+    // (a drag shows it as the dashed keep), so the menu leaves it out
+    expect(second).not.toContain("New column left");
     expect(new Set(second).size).toBe(second.length);
     await shot(a, `task-7-tab-menu-${width}x${height}.png`);
     // the hover hook fires as the chooser's items take focus (Task 8 draws the preview there)
@@ -667,8 +669,11 @@ describe.each([
     await clickMenuItem(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
     await clickMenuItem(a, "New column right");
-    await until(a, "document.activeElement?.closest('.k-tab')?.dataset.panel === 'checks'");
-    expect(await a.ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("checks");
+    const FOCUSED =
+      "document.activeElement?.closest('.dv-tab')?.querySelector('.k-tab')?.dataset.panel";
+    await until(a, `${FOCUSED} === 'checks'`);
+    // the tab cell itself, as Tab puts it there (its keys and its ring live on the cell)
+    expect(await a.ui("document.activeElement?.classList.contains('dv-tab')")).toBe(true);
   });
 
   it("a panel registered at run time appears in the Window menu, opens, and closes when unregistered", async () => {

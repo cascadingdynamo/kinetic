@@ -130,7 +130,6 @@
   --k-sr-size: 1px; /* the box of visually hidden text */
 
   /* Layers, lowest to highest (nothing else sets a z-index) */
-  --k-z-under: -1; /* behind its parent */
   --k-z-raise: 1; /* above siblings */
   --k-z-dock-overlay: 50; /* Dockview's drop overlay */
   --k-z-drag: 700; /* the panel drag's overlay: bands, tracks, slot, ghost */

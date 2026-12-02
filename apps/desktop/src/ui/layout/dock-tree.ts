@@ -11,7 +11,10 @@
      and rescales sizes that don't sum, and its `toJSON` writes NET sizes (the drawn lengths).
    So every load goes through these converters: `toSerialized(fromSerialized(j, gap), …)`. Never
    hand Dockview's own `toJSON` output back to `fromJSON` (it drifts up to ~1.8 px a round trip). */
-import type { SerializedLayout } from "./tree.js";
+import type { DockviewApi } from "dockview-core";
+
+/** Dockview's serialized layout (`toJSON()` / `fromJSON()`). */
+export type SerializedLayout = ReturnType<DockviewApi["toJSON"]>;
 
 export type DockLeaf = { t: "leaf"; id: string; tabs: string[]; active: string };
 /** `sizes` are fractions of the split's length that sum to 1. */
@@ -357,9 +360,9 @@ type JNode = JLeaf | JBranch;
 /** A tree from Dockview's JSON. `gap` says how to read its sizes:
     - the dock's real gap: the sizes are NET, as Dockview's `toJSON` writes them, so each child's
       share (gap·(n − 1)/n) is added back before the sizes become fractions;
-    - 0: the sizes are already GROSS and are used as they are. That is how `presets.ts` writes
-      the built-in presets, so preset JSON is read with 0 and never with the real gap (that
-      would bias every preset by 1–3 px, with no error).
+    - 0: the sizes are already GROSS and are used as they are (JSON `toSerialized` wrote, as the
+      tests read it). Never read Dockview's own output with 0, nor gross JSON with the real gap:
+      either biases every size by 1–3 px, with no error.
     Throws on an empty layout. */
 export function fromSerialized(j: SerializedLayout, gap: number): DockTree {
   const conv = (n: JNode, dir: "row" | "col"): DockTree | null => {
@@ -462,12 +465,10 @@ export function toSerialized(
   };
 }
 
-/** The layout to load for `j`: every load goes through here (never Dockview's own `toJSON`
-    output as it is), laid out at the dock's size now and stamped from `minOf` (`floorsFor`), so
-    the registry's minimums always win over stamps saved in `j`.
-    `sizes` says how `j`'s sizes are written: "net" for anything Dockview's `toJSON` wrote (saved
-    layouts, user presets), "gross" for JSON that already holds the gap share (the built-in
-    presets, until Task 10 builds them as trees). Reading one as the other biases every size.
+/** The layout to load for `j`, a layout Dockview's `toJSON` wrote (net sizes: saved layouts,
+    user presets, the live dock): every such load goes through here (never Dockview's own
+    `toJSON` output as it is), laid out at the dock's size now and stamped from `minOf`
+    (`floorsFor`), so the registry's minimums always win over stamps saved in `j`.
     A dock that measures 0 × 0 (not laid out yet) uses `j`'s own grid size instead; with no
     size known at all `j` is returned as it is, never with every size 0 (which an autosave would
     then keep). */
@@ -476,7 +477,6 @@ export function loadable(
   size: { width: number; height: number },
   gap: number,
   minOf: MinOf,
-  sizes: "net" | "gross",
 ): SerializedLayout {
   const sized = (z: { width: number; height: number }) => z.width >= 1 && z.height >= 1;
   const at = sized(size)
@@ -485,6 +485,6 @@ export function loadable(
       ? { width: j.grid.width, height: j.grid.height }
       : null;
   if (!at) return j;
-  const tree = fromSerialized(j, sizes === "net" ? gap : 0);
+  const tree = fromSerialized(j, gap);
   return toSerialized(tree, at, gap, j.panels, floorsFor(tree, minOf, gap), j.activeGroup);
 }

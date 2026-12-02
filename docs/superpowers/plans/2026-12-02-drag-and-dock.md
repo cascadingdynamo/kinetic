@@ -460,6 +460,15 @@ Steps:
 - [ ] **Step 4:** Pass, then the full `npm run check`. Then 10 runs of `app-drag.test.ts` under the stress mode (`scripts/test-integration-stress.mjs`) with zero failures. A failure is root-caused, not retried.
 - [ ] **Step 5:** Commit `feat(layout): drag and dock with the track grammar`.
 
+**As built (Task 10):**
+- **One geometry.** `begin` reads the live tree (`fromSerialized(toJSON(), gap)`) and the strips once at pick-up; a mid-drag read would see tabs moved by making room. A drop's boxes come from `layoutRects` with the same `floorsFor` closure `toSerialized` gets. `applyDrop(panel, drop)` stacks a tab drop at its index (plus `constrainGroups`), loads `toSerialized(plan)` for a split, then slides (a new group fades in, `k-fresh`), flies the ghost to the moved tab, focuses it and announces `describe(...)`. `previewDrop` returns the planned boxes; `pendingDrop()` turns the machine's target into a `Drop` (tests read the plan through it).
+- **No `KTab.setMakingRoom`.** The overlay's `makeRoom` acts on the strip's tab elements from `strips()`. These are the whole `.dv-tab` cells, not our `.k-tab`: shifting only the inner tab cut its label off at the cell's edge. While tabs make room, the strip's clipping box (`.dv-scrollable`) takes the strip's empty end (`flex-grow`), so a moved tab is drawn whole. Only empty space changes size.
+- **Focus after a drop or a menu move goes to the `.dv-tab` cell**, where Tab puts it, so the tab's keys and its inset ring apply. Before, it went to the inner `.k-tab`, whose default outline the strip clipped to two side bars.
+- **Interim until Task 11:** `previewChoice`/`applyChoice` and the menus map the old choices onto planner drops (`dropFor`, `spanGroups`, `MENU_CHOICES`, `menuView`). Choices with the same result are listed once, spans first, so the span's share wins; a span over the group alone is left out. "New column left" of Preview is no longer offered for Live Checks: that is today's layout. `targets` and `onDropHover` (the test hooks' list) are Task 11's.
+- `loadable` lost its `sizes` parameter (net only); presets are trees (`presetTree`, `presetLayout`), and `SerializedLayout` lives in `dock-tree.ts`. The twins' four `MEASURED` opt-outs and `--k-z-under` went with them.
+- **Harness fixes found by the tests:** the driver re-focuses the window after a reload (the reloaded hidden page had no keyboard focus, so menus never previewed); Dockview's strip scrollbar fade now follows `--k-dur` (a fixed 1 s ran under reduced motion).
+- **Test notes:** a point 3 px *above* a horizontal seam is used (just below lies the next strip, and strips win); the 4 px stub of a vertical band in the gutter above a strip is not a top-edge band; the property test picks only tabs whose press point is not under Dockview's overflow dropdown.
+
 ### Task 11: The keyboard path (tab menu and Move panel…)
 
 **Risk:** Medium. Keyboard path, accessibility-critical.

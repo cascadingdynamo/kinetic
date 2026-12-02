@@ -204,17 +204,24 @@ body.k-dragging .k-dockview .dv-sash {
   background: var(--k-panel);
 }
 
+/* Dockview fades a strip's scrollbar over a fixed 1 s; ours follows the motion tokens, so it is
+   instant under reduced motion like everything else. */
+.k-dockview .dv-scrollbar {
+  transition-duration: var(--k-dur);
+}
 /* Slide after a move (FLIP); --k-dur is 0 under reduced motion. */
 .k-sliding {
   transition: transform var(--k-dur) var(--k-ease);
 }
 
-/* The hidden twins: same size as the dock, never seen, never hit. */
-.k-dock-twin {
-  position: fixed;
-  visibility: hidden;
-  pointer-events: none;
-  z-index: var(--k-z-under);
+/* A group a drop made fades in where it lands (slideFrom; --k-dur is 0 under reduced motion). */
+.k-fresh {
+  animation: k-fade-in var(--k-dur) var(--k-ease);
+}
+@keyframes k-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
 /* The dock fills the shell's dock area, a gutter in from its edges (Dockview puts its gap only
@@ -405,6 +412,12 @@ body.k-dragging * {
 .k-dockview .is-making-room {
   transform: var(--k-room);
   transition: transform var(--k-dur-fast) var(--k-ease);
+}
+/* The tab cells sit in a clipping box only as wide as the tabs: while some make room, it takes
+   the strip's empty end too, so a tab moved over is drawn whole. Only empty space changes size;
+   no tab moves in the layout. */
+.k-dockview .dv-scrollable:has(.is-making-room) {
+  flex-grow: 1;
 }
 /* the ghost: the tab, lifted; it follows the pointer and fades over nothing */
 .k-drag-ghost {

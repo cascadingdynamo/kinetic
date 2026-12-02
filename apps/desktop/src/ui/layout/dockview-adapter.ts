@@ -1,15 +1,12 @@
 /* The Dockview side of the layout module (ported from spikes/docking-approach-c). Dockview does
    splits, tabs, sizing, maximise and toJSON/fromJSON; its own drag and drop and floating groups
-   are off. Our KTab is the tab of every group. Two hidden twins of the same size as the dock let
-   us know a result before it happens:
-   - shadow: a candidate layout is loaded into it and measured (plans, previews);
-   - lifted: the layout minus the panel being dragged (Task 8's overlay aims at it).
-   Group ids survive toJSON/fromJSON, so a box measured on a twin matches the real group. */
+   are off. Our KTab is the tab of every group. Where a drop will land is worked out on the pure
+   tree (dock-tree.ts, seams.ts), not measured here: this file gives the drag the live boxes it
+   needs (the area, the tab strips) and slides the groups after a change. */
 import {
   createDockview,
   type DockviewApi,
   type DockviewTheme,
-  type IContentRenderer,
   type ITabRenderer,
   type TabPartInitParameters,
 } from "dockview-core";
@@ -17,8 +14,10 @@ import type { ReactNode } from "react";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
 import { type DockTabContentProps, mountTabContent, type TabContent } from "./DockTabContent.js";
+import type { Rect } from "./dock-tree.js";
+import type { Strip } from "./drag.js";
 import { keepScroll } from "./keep-scroll.js";
-import { removePanel, type SerializedLayout } from "./tree.js";
+import type { StripTabs } from "./Overlay.js";
 
 /** Extra wait after the slide before it is finished by hand (a transition that never ends). */
 const SLIDE_GRACE_MS = 180;
@@ -97,28 +96,18 @@ export function tabName(el: Element): string | undefined {
 const inClose = (t: EventTarget | null): boolean =>
   !!(t as Element | null)?.closest?.(".k-tab-close");
 
-/** Our tab: one React root of kit parts (DockTabContent). The inert version (twins) draws the
-    same box with a plain title and no behaviour. */
+/** Our tab: one React root of kit parts (DockTabContent). */
 export class KTab implements ITabRenderer {
   readonly element = document.createElement("div");
   private offs: (() => void)[] = [];
   private content: TabContent | null = null;
-  constructor(
-    private readonly inert: boolean,
-    private readonly hooks?: TabHooks,
-  ) {
+  constructor(private readonly hooks?: TabHooks) {
     this.element.className = "k-tab";
-    if (inert) this.element.innerHTML = `<span class="k-tab-title"></span>`;
   }
 
   init(p: TabPartInitParameters): void {
     const id = p.api.id;
     this.element.dataset.panel = id;
-    if (this.inert) {
-      const title = this.element.firstElementChild;
-      if (title) title.textContent = p.title ?? id;
-      return;
-    }
     let title = p.title ?? id;
     let words = "";
     const name = () => {
@@ -211,42 +200,25 @@ export class KTab implements ITabRenderer {
   }
 }
 
-const inertContent = (): IContentRenderer => ({
-  element: document.createElement("div"),
-  init() {},
-});
-
-function twin(className: string): HTMLElement {
-  const el = document.createElement("div");
-  el.className = `k-dock-twin ${className}`;
-  el.setAttribute("aria-hidden", "true");
-  document.body.append(el);
-  return el;
-}
-
 const R = (el: Element) => el.getBoundingClientRect();
 
 export interface DockOptions {
   /** Renders panel `panelId` into `el`; returns the cleanup. */
   render(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void;
   tabs: TabHooks;
-  /** Makes a layout Dockview wrote (net sizes) ready to load: the caller's sizes and minimums.
-      Every twin load goes through it, so a preview is measured on what the dock would load. */
-  prepare(j: SerializedLayout): SerializedLayout;
 }
+
+/** A group's tab strip as the drag reads it at pick-up: its box, each tab's middle (the drag's
+    hit test) and each of our tabs with its box (the overlay's chip and the tabs making room). */
+export type StripBox = Strip & StripTabs;
 
 export class Dock {
   readonly api: DockviewApi;
-  private shadow: DockviewApi | null = null;
-  private lifted: DockviewApi | null = null;
-  private shadowEl: HTMLElement | null = null;
-  private liftedEl: HTMLElement | null = null;
 
   constructor(
     readonly el: HTMLElement,
     opts: DockOptions,
   ) {
-    this.prepare = opts.prepare;
     this.theme = { ...THEME, gap: dockGap(el) };
     this.api = createDockview(el, {
       disableDnd: true, // Dockview never runs a drag; we do (Task 8)
@@ -297,7 +269,7 @@ export class Dock {
           },
         };
       },
-      createTabComponent: () => new KTab(false, opts.tabs),
+      createTabComponent: () => new KTab(opts.tabs),
       defaultTabComponent: "k",
     });
     el.addEventListener("dblclick", this.onDoubleClick);
@@ -360,10 +332,8 @@ export class Dock {
 
   private readonly onMouseDown: (e: MouseEvent) => void;
 
-  /** THEME with the gap read from the token at construction; the twins use the same. */
+  /** THEME with the gap read from the token at construction. */
   private readonly theme: DockviewTheme;
-
-  private readonly prepare: (j: SerializedLayout) => SerializedLayout;
 
   private readonly onKey: (e: KeyboardEvent) => void;
 
@@ -385,10 +355,6 @@ export class Dock {
     this.el.removeEventListener("keydown", this.onDelete, true);
     this.el.removeEventListener("mousedown", this.onMouseDown);
     this.api.dispose();
-    this.shadow?.dispose();
-    this.lifted?.dispose();
-    this.shadowEl?.remove();
-    this.liftedEl?.remove();
   }
 
   /** The gap between groups, in px (`--k-dock-gap`, read when the dock was made). */
@@ -409,49 +375,15 @@ export class Dock {
     return { x: r.left, y: r.top, w: r.width, h: r.height };
   }
 
-  /** A twin placed exactly over the dock and laid out at its size. */
-  private twinApi(which: "shadow" | "lifted"): { api: DockviewApi; el: HTMLElement } {
-    let el = which === "shadow" ? this.shadowEl : this.liftedEl;
-    if (!el) {
-      el = twin(`k-dock-twin--${which}`);
-      if (which === "shadow") this.shadowEl = el;
-      else this.liftedEl = el;
-    }
-    const d = contentBox(this.el);
-    Object.assign(el.style, {
-      left: `${d.left}px`,
-      top: `${d.top}px`,
-      width: `${d.width}px`,
-      height: `${d.height}px`,
-    });
-    let api = which === "shadow" ? this.shadow : this.lifted;
-    if (!api) {
-      api = createDockview(el, {
-        disableDnd: true,
-        disableFloatingGroups: true,
-        theme: this.theme,
-        createComponent: inertContent,
-        createTabComponent: () => new KTab(true),
-        defaultTabComponent: "k",
-      });
-      if (which === "shadow") this.shadow = api;
-      else this.lifted = api;
-    }
-    api.layout(d.width, d.height, true);
-    return { api, el };
-  }
-
-  /** Boxes of every group of `api` (hosted in `host`), mapped onto the real dock. */
-  private boxesOf(api: DockviewApi, host: HTMLElement, moved?: string): Box[] {
-    const h = host === this.el ? contentBox(host) : R(host);
-    const d = contentBox(this.el);
-    return api.groups.map((g) => {
+  /** Every group's box, in window coordinates, with its panels in tab order. */
+  currentBoxes(moved?: string): Box[] {
+    return this.api.groups.map((g) => {
       const r = R(g.element);
       const panels = g.panels.map((p) => p.id);
       return {
         group: g.id,
-        x: r.left - h.left + d.left,
-        y: r.top - h.top + d.top,
+        x: r.left,
+        y: r.top,
         w: r.width,
         h: r.height,
         panels,
@@ -460,35 +392,22 @@ export class Dock {
     });
   }
 
-  currentBoxes(moved?: string): Box[] {
-    return this.boxesOf(this.api, this.el, moved);
-  }
-
-  /** Loads `j` (as Dockview wrote it; prepared here) into the shadow twin and measures it. */
-  measure(j: SerializedLayout, moved?: string): Box[] {
-    const { api, el } = this.twinApi("shadow");
-    api.fromJSON(this.prepare(j));
-    return this.boxesOf(api, el, moved);
-  }
-
-  /** Measures `snap` with `panelId` stacked into group `groupId` (at `index`, or last). */
-  measureStack(
-    snap: SerializedLayout,
-    panelId: string,
-    groupId: string,
-    index?: number,
-  ): Box[] | null {
-    const { api, el } = this.twinApi("shadow");
-    api.fromJSON(this.prepare(snap));
-    if (!stackInto(api, panelId, groupId, index)) return null;
-    return this.boxesOf(api, el, panelId);
-  }
-
-  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at). */
-  lift(panelId: string): Box[] {
-    const { api, el } = this.twinApi("lifted");
-    api.fromJSON(this.prepare(removePanel(this.api.toJSON(), panelId)));
-    return this.boxesOf(api, el);
+  /** Every group's tab strip, in window coordinates (read at a drag's pick-up). */
+  strips(): StripBox[] {
+    const out: StripBox[] = [];
+    for (const g of this.api.groups) {
+      const head = g.element.querySelector(":scope > .dv-tabs-and-actions-container");
+      if (!head) continue;
+      const rect = box(R(head));
+      const tabs: StripBox["tabs"] = [];
+      // the whole tab cell makes room (its underline and hover go with it); moving only our
+      // .k-tab inside it would cut the label off at the cell's edge
+      for (const dv of head.querySelectorAll<HTMLElement>(".dv-tab")) {
+        if (dv.querySelector(":scope > .k-tab")) tabs.push({ el: dv, rect: box(R(dv)) });
+      }
+      out.push({ group: g.id, rect, mids: tabs.map((t) => t.rect.x + t.rect.w / 2), tabs });
+    }
+    return out;
   }
 
   /** Stacks a panel of the real dock into a group (public API: panel.api.moveTo). */
@@ -505,10 +424,15 @@ export class Dock {
     return m;
   }
 
-  /** FLIP: after a change, slide every group from where its panels were (the --k-dur token). */
-  slideFrom(before: Map<string, DOMRect>, movedId: string): void {
+  /** FLIP: after a change, slide every group from where its panels were (the --k-dur token).
+      Group `fresh` (a group the change made) fades in where it is instead. */
+  slideFrom(before: Map<string, DOMRect>, movedId: string, fresh?: string): void {
     if (reducedMotion()) return;
     for (const g of this.api.groups) {
+      if (g.id === fresh) {
+        fadeIn(g.element);
+        continue;
+      }
       const ids = g.panels.map((p) => p.id);
       const key = ids.find((id) => id !== movedId) ?? ids[0];
       const o = key === undefined ? undefined : before.get(key);
@@ -555,6 +479,21 @@ export class Dock {
     const sash = (e.target as Element | null)?.closest?.(".dv-sash");
     if (sash instanceof HTMLElement) evenSash(sash);
   };
+}
+
+const box = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+
+/** A new group fades in (`k-fresh`, the --k-dur token); the class goes when it has. */
+function fadeIn(el: HTMLElement): void {
+  const done = (e: AnimationEvent) => {
+    if (e.target !== el) return;
+    el.removeEventListener("animationend", done);
+    el.classList.remove("k-fresh");
+  };
+  el.classList.remove("k-fresh");
+  void el.offsetWidth; // a fresh start if it was still fading
+  el.addEventListener("animationend", done);
+  el.classList.add("k-fresh");
 }
 
 function stackInto(api: DockviewApi, panelId: string, groupId: string, index?: number): boolean {

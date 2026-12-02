@@ -277,7 +277,7 @@ export function cut(a: Rect, b: Rect): Rect[] {
 }
 
 /** A group id no group of `tree` has, for a new group. */
-function freshId(tree: DockTree): string {
+export function freshId(tree: DockTree): string {
   const used = new Set(leavesOf(tree).map((l) => l.id));
   let n = 1;
   while (used.has(`n${n}`)) n++;

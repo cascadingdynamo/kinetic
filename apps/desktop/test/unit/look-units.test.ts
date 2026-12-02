@@ -23,16 +23,11 @@ import {
 } from "./look-scan.js";
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. A stale entry fails like a violation. */
-const MEASURED = "measured pixel geometry (a drag box or Dockview element), not a design value";
 const OPT_OUTS: Record<string, OptOut> = {
   "panels/preview/preview.css: @container (max-width: 460px) {":
     "container query conditions cannot read custom properties",
   "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
     "measured pixel geometry: the drag overlay's one boxStyle helper places every mark",
-  "layout/dockview-adapter.ts: left: `${d.left}px`,": MEASURED,
-  "layout/dockview-adapter.ts: top: `${d.top}px`,": MEASURED,
-  "layout/dockview-adapter.ts: width: `${d.width}px`,": MEASURED,
-  "layout/dockview-adapter.ts: height: `${d.height}px`,": MEASURED,
   "layout/dockview-adapter.ts: el.style.transform = `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})`;":
     "a FLIP animation between measured boxes, not a design value",
   'panels/preview/PreviewPanel.tsx: <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>':
@@ -104,8 +99,9 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
-    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
+    // 1 CSS (container queries cannot read custom properties) and 3 measured-geometry sites in TS
+    // (the hidden twins' placement went with the twins, Task 10)
+    expect(Object.keys(OPT_OUTS)).toHaveLength(4);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

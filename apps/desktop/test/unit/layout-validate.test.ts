@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import type { SerializedLayout } from "../../src/ui/layout/dock-tree.js";
 import { presetLayout } from "../../src/ui/layout/presets.js";
-import type { SerializedLayout } from "../../src/ui/layout/tree.js";
 import { migrateLayout, validateLayout } from "../../src/ui/layout/validate.js";
 
 const FIXTURE = new URL("../fixtures/layout/default-layout.json", import.meta.url);

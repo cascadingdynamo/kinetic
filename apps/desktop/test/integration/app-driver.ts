@@ -279,6 +279,11 @@ startWindowApp({
           const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
           wc.reload();
           await loaded;
+          // The new page starts without keyboard focus in the hidden off-screen window (a shown
+          // one keeps it from the OS): ask again, as at launch, or :focus, focus events and
+          // everything that follows them (a menu's hover preview) never happen on it.
+          app.window.focus();
+          wc.focus();
           return { ok: true };
         });
       }

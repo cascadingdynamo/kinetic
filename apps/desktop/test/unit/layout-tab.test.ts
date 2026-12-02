@@ -155,7 +155,7 @@ describe("DockTabContent", () => {
 
 describe("KTab", () => {
   it("renders DockTabContent with the panel's title, and follows a rename", () => {
-    const tab = new KTab(false, { menu: () => {} });
+    const tab = new KTab({ menu: () => {} });
     const { p, closed, rename } = params("preview", "Preview");
     tab.init(p as never);
     const el = tab.element as unknown as Fake;
@@ -173,7 +173,7 @@ describe("KTab", () => {
 
   it("leaves no root after dispose", async () => {
     const before = liveTabRoots();
-    const tab = new KTab(false, { menu: () => {} });
+    const tab = new KTab({ menu: () => {} });
     tab.init(params("preview", "Preview").p as never);
     expect(liveTabRoots()).toBe(before + 1);
     tab.dispose();
@@ -187,7 +187,7 @@ describe("KTab", () => {
   it("50 open and close cycles leave no root", async () => {
     const before = liveTabRoots();
     for (let i = 0; i < 50; i++) {
-      const tab = new KTab(false, { menu: () => {} });
+      const tab = new KTab({ menu: () => {} });
       tab.init(params(`p${i}`, `Panel ${i}`).p as never);
       tab.dispose();
     }
@@ -199,7 +199,7 @@ describe("KTab", () => {
 
   it("a second dispose does not unmount twice", async () => {
     const before = liveTabRoots();
-    const tab = new KTab(false, { menu: () => {} });
+    const tab = new KTab({ menu: () => {} });
     tab.init(params("preview", "Preview").p as never);
     tab.dispose();
     tab.dispose();
@@ -207,16 +207,9 @@ describe("KTab", () => {
     expect(liveTabRoots()).toBe(before);
   });
 
-  it("an inert tab (the hidden twins) mounts no root", () => {
-    const tab = new KTab(true);
-    tab.init(params("preview", "Preview").p as never);
-    expect(roots).toHaveLength(0);
-    tab.dispose();
-  });
-
   it("names Dockview's tab with the title and the badge's words, and keeps them on a rename", () => {
     const badge = createElement("i");
-    const tab = new KTab(false, {
+    const tab = new KTab({
       menu: () => {},
       slot: (id) => (id === "checks" ? badge : null),
     });
@@ -241,7 +234,7 @@ describe("KTab", () => {
   });
 
   it("a panel without a badge gets none, and its name is its title", () => {
-    const tab = new KTab(false, { menu: () => {}, slot: () => null });
+    const tab = new KTab({ menu: () => {}, slot: () => null });
     tab.init(params("preview", "Preview").p as never);
     expect(roots[0]?.rendered?.props.slot).toBeNull();
     expect(tabName(tab.element as never)).toBe("Preview");
@@ -251,7 +244,7 @@ describe("KTab", () => {
   it("re-reads the badge when the panel registry changes", () => {
     let current: unknown = createElement("i");
     let changed: (() => void) | null = null;
-    const tab = new KTab(false, {
+    const tab = new KTab({
       menu: () => {},
       slot: () => current as never,
       onSlotsChange: (cb) => {
