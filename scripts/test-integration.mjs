@@ -9,13 +9,15 @@ import {
   constants as fsConstants,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // Larger than the biggest test window (2259x1271).
@@ -31,26 +33,58 @@ const isExecutable = (p) => {
     return false;
   }
 };
+/** Only absolute PATH entries count: a relative one (`.`) would run whatever sits in the cwd. */
 export function findOnPath(name, env = process.env, exists = isExecutable) {
   for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (dir && exists(join(dir, name))) return join(dir, name);
+    if (dir && isAbsolute(dir) && exists(join(dir, name))) return join(dir, name);
   }
   return null;
 }
 
 /**
- * Pure choice of how to run. `tools` maps "kwin" / "xvfb" to a path or null.
+ * Is the runtime folder (`stat` of it, or null) the user's own and closed to everyone else? The
+ * reaper trusts the run records it finds there, so another user must not be able to plant one.
+ */
+export function runtimeIsPrivate(stat, uid) {
+  return !!stat && uid !== undefined && stat.uid === uid && (stat.mode & 0o077) === 0;
+}
+
+const statOrNull = (p) => {
+  try {
+    return p ? statSync(p) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Writes a run record by temp file and rename, so a reader never sees half of one. */
+export function writeState(
+  path,
+  state,
+  fs = { write: writeFileSync, rename: renameSync, pid: process.pid },
+) {
+  const tmp = `${path}.${fs.pid}.tmp`;
+  fs.write(tmp, JSON.stringify(state));
+  fs.rename(tmp, path);
+}
+
+/**
+ * Pure choice of how to run. `tools` maps "kwin" / "xvfb" to a path or null; `runtimePrivate`
+ * says whether XDG_RUNTIME_DIR is the user's own (`runtimeIsPrivate`).
  * Returns { mode: "kwin" | "xvfb" | "direct", notice? }.
  */
-export function chooseDisplay({ platform, env, tools }) {
+export function chooseDisplay({ platform, env, tools, runtimePrivate }) {
   if (platform !== "linux") return { mode: "direct" };
   if (env.CI || env.KINETIC_VDISPLAY === "0") return { mode: "direct" };
   if (env.KINETIC_VDISPLAY_ACTIVE) return { mode: "direct" };
-  if (tools.kwin && env.XDG_RUNTIME_DIR) return { mode: "kwin" };
+  const shared = tools.kwin && env.XDG_RUNTIME_DIR && !runtimePrivate;
+  if (tools.kwin && env.XDG_RUNTIME_DIR && runtimePrivate) return { mode: "kwin" };
   if (tools.xvfb) return { mode: "xvfb" };
   return {
     mode: "direct",
-    notice: "no virtual display tool (kwin_wayland, xvfb-run) found; test windows may flash",
+    notice: shared
+      ? "the runtime folder (XDG_RUNTIME_DIR) is not private to you, so no virtual display is made; test windows may flash"
+      : "no virtual display tool (kwin_wayland, xvfb-run) found; test windows may flash",
   };
 }
 
@@ -190,13 +224,12 @@ export function reapStale(runtime, d = realDeps()) {
     }
     if (d.start(w.pid) === w.start) continue; // its wrapper is still running: not stale
     if (same(r.kwin, socket, d)) d.kill(r.kwin.pid, "SIGKILL");
-    if (r.group) {
-      // the group leader must be the vitest we started, and lead its own group
-      if (same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
-        d.kill(-r.group.pid, "SIGKILL");
-      }
+    // the group leader must be the vitest we started, and lead its own group
+    if (r.group && same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
+      d.kill(-r.group.pid, "SIGKILL");
     } else {
-      // killed before the group was recorded: find the children by the private socket in their env
+      // no group recorded (killed first) or its leader is gone: find the children by the
+      // private socket in their environment
       for (const pid of d.byEnv(socket)) if (validPid(pid, d)) d.kill(pid, "SIGKILL");
     }
     for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
@@ -274,7 +307,7 @@ async function runKwin(kwin, extra) {
   });
   const record = (pid) => ({ pid, start: procStart(pid) });
   const state = { socket, wrapper: record(process.pid), kwin: record(comp.pid) };
-  writeFileSync(join(runtime, stateFile), JSON.stringify(state));
+  writeState(join(runtime, stateFile), state);
 
   let ready = false;
   for (let i = 0; i < 100 && !compDead; i++) {
@@ -311,7 +344,7 @@ async function runKwin(kwin, extra) {
   });
   if (child.pid) {
     // Written in the same tick as the spawn; a kill in between is still found by its env.
-    writeFileSync(join(runtime, stateFile), JSON.stringify({ ...state, group: record(child.pid) }));
+    writeState(join(runtime, stateFile), { ...state, group: record(child.pid) });
   }
   child.on("exit", (code, sig) => {
     cleanup();
@@ -343,6 +376,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       kwin: findOnPath("kwin_wayland"),
       xvfb: findOnPath("xvfb-run"),
     },
+    runtimePrivate: runtimeIsPrivate(statOrNull(process.env.XDG_RUNTIME_DIR), process.getuid?.()),
   });
   if (choice.notice) console.error(choice.notice);
   if (choice.mode === "kwin") await runKwin(findOnPath("kwin_wayland"), extra);
