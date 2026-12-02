@@ -26,6 +26,8 @@ export const BARRIER_INPUT = { keyCode: "Control", modifiers: ["control", "iskey
 
 /** What the input hooks record, for the integration harness (`window.__kineticTest.input`). */
 export interface TestInput {
+  /** This page's own token: a reload makes a new page, whose marker count starts again. */
+  readonly page: string;
   /** Where the page last saw the pointer (client px), or null before any pointer move. */
   readonly lastPointer: { x: number; y: number } | null;
   /**
@@ -37,7 +39,8 @@ export interface TestInput {
   readonly markers: number;
   /**
    * Resolves once `n` markers have been handled and two animation frames have run since (so the
-   * work the earlier input caused has rendered). Rejects after `timeoutMs`.
+   * work the earlier input caused has rendered). Rejects if the marker is not seen within
+   * `timeoutMs`, and again if, once it is, no frames come within another `timeoutMs`.
    */
   whenMarker(n: number, timeoutMs?: number): Promise<number>;
 }
@@ -62,6 +65,7 @@ export function installTestInput(target: InputTarget = window as never): TestInp
   let lastPointer: { x: number; y: number } | null = null;
   let pointerAtMarker: { x: number; y: number } | null = null;
   let markers = 0;
+  const page = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   const waiting: { n: number; done: () => void }[] = [];
 
   target.addEventListener(
@@ -90,10 +94,36 @@ export function installTestInput(target: InputTarget = window as never): TestInp
     target.addEventListener(type, swallow, true);
   }
 
-  const twoFrames = (resolve: (n: number) => void) =>
-    target.requestAnimationFrame(() => target.requestAnimationFrame(() => resolve(markers)));
+  // Its own bounded wait: a window that draws no frames (throttled, occluded) must fail here
+  // with a clear message, not hang until the test runner's own timeout.
+  const twoFrames = (
+    n: number,
+    timeoutMs: number,
+    resolve: (n: number) => void,
+    reject: (e: Error) => void,
+  ) => {
+    let done = false;
+    const timer = target.setTimeout(() => {
+      if (done) return;
+      done = true;
+      reject(
+        new Error(
+          `settle: barrier marker ${n} was handled but no frame was drawn within ${timeoutMs}ms`,
+        ),
+      );
+    }, timeoutMs);
+    target.requestAnimationFrame(() =>
+      target.requestAnimationFrame(() => {
+        if (done) return;
+        done = true;
+        target.clearTimeout(timer);
+        resolve(markers);
+      }),
+    );
+  };
 
   return {
+    page,
     get lastPointer() {
       return lastPointer;
     },
@@ -106,7 +136,7 @@ export function installTestInput(target: InputTarget = window as never): TestInp
     whenMarker(n, timeoutMs = 5000) {
       return new Promise<number>((resolve, reject) => {
         if (markers >= n) {
-          twoFrames(resolve);
+          twoFrames(n, timeoutMs, resolve, reject);
           return;
         }
         const timer = target.setTimeout(() => {
@@ -118,11 +148,33 @@ export function installTestInput(target: InputTarget = window as never): TestInp
           n,
           done: () => {
             target.clearTimeout(timer);
-            twoFrames(resolve);
+            twoFrames(n, timeoutMs, resolve, reject);
           },
         };
         waiting.push(entry);
       });
+    },
+  };
+}
+
+/**
+ * Picks the number of the marker each barrier waits for (the driver's side of `settle()`).
+ * Markers are handled in the order they were sent, so the k-th one sent on a page is the k-th
+ * one the page counts. Counting what was *sent* (not what the page has seen) means a marker that
+ * arrives late, after its own barrier timed out, can never satisfy a later barrier. A new page
+ * (a reload) starts its own count.
+ */
+export function barrierIds(): { next(page: { page: string; markers: number }): number } {
+  let page = "";
+  let sent = 0;
+  return {
+    next(p) {
+      if (p.page !== page) {
+        page = p.page;
+        sent = p.markers;
+      }
+      sent = Math.max(sent, p.markers) + 1;
+      return sent;
     },
   };
 }

@@ -41,6 +41,11 @@ export interface AppHarness {
    * Resolves once every input sent before the call has been handled by the page and a frame has
    * been drawn since. A marker key goes through the same input queue; the page's test hook
    * swallows it, so the app never sees it. Needs test hooks.
+   *
+   * Cost: about 40-70 ms off-screen. In `mode: "hidden"` the never-shown window draws about one
+   * frame a second, so each call takes about 2 s there. The frame wait is kept in that mode
+   * anyway: it is what makes "the effect has rendered" true, and a hidden-mode test that skipped
+   * it could read the DOM before a frame-driven update. Hidden-mode tests should settle rarely.
    */
   settle(): Promise<void>;
   /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
@@ -49,6 +54,9 @@ export interface AppHarness {
    * Waits for `js` to become true and fails if it already is. Call it *before* sending the input:
    * `const done = app.expectChange(js); app.input(...); await done;`. Input sent meanwhile is held
    * until the first check has answered, so the check always sees the state before the input.
+   * The first check also comes after every input sent before the call, handled (it settles first
+   * if any input went out since the last barrier), so it never passes on an earlier input's
+   * effect. Several may be in flight: each one's first check waits behind the input held before it.
    */
   expectChange(js: string, opts?: Omit<WaitOptions, "mustStartFalse">): Promise<void>;
   /** Presses at `from`, moves to `to` in `steps` moves, releases; returns after `settle()`. */
@@ -134,8 +142,15 @@ export async function launchApp(o: {
       if (held === next) held = null;
     });
   };
+  // Has input gone out since the last barrier was sent? (A barrier covers only what came before.)
+  let unsettled = false;
   const send = (ev: AppInput) => {
+    unsettled = true;
     driver.call({ cmd: "input", ev }).catch(() => {});
+  };
+  const barrier = () => {
+    unsettled = false;
+    return driver.call({ cmd: "barrier" });
   };
   const input = (ev: AppInput) => {
     if (held) after(() => send(ev));
@@ -144,14 +159,18 @@ export async function launchApp(o: {
   const evalUi = (js: string) => driver.call<unknown>({ cmd: "eval", js });
   const settle = async () => {
     while (held) await held;
-    await driver.call({ cmd: "barrier" });
+    await barrier();
   };
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? 5000;
     const label = opts.label ?? js;
     if (opts.mustStartFalse) {
-      // Sent now, before the caller's next input (which waits for this answer).
-      const first = evalUi(js);
+      // Behind any input already held (another expectChange's), and after every input sent so
+      // far has been handled; the caller's next input waits for this answer.
+      const first = (held ?? Promise.resolve()).then(async () => {
+        if (unsettled) await barrier();
+        return await evalUi(js);
+      });
       after(() => first);
       if (await first) throw new Error(`expectChange(${label}): already true before the input`);
     }

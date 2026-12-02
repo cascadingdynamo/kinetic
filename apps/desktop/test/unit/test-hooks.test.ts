@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { testHooksFromArgv } from "../../src/shared/test-hooks-arg.js";
-import { BARRIER_KEY, exposeForTests, installTestInput } from "../../src/ui/test-hooks.js";
+import {
+  BARRIER_KEY,
+  barrierIds,
+  exposeForTests,
+  installTestInput,
+} from "../../src/ui/test-hooks.js";
 
 describe("exposeForTests", () => {
   it("exposes nothing when testHooks is off", () => {
@@ -28,10 +33,12 @@ describe("testHooksFromArgv", () => {
 });
 
 /** A window stand-in: a real EventTarget, frames that run on the next timer tick. */
-function fakeWindow(testHooks: boolean) {
+function fakeWindow(testHooks: boolean, frames = true) {
   return Object.assign(new EventTarget(), {
     kinetic: { app: { testHooks } },
-    requestAnimationFrame: (cb: (t: number) => void) => setTimeout(() => cb(0), 0) as never,
+    // frames = false: a window that never draws (throttled or occluded)
+    requestAnimationFrame: (cb: (t: number) => void) =>
+      (frames ? setTimeout(() => cb(0), 0) : 0) as never,
     setTimeout: ((f: () => void, ms: number) => setTimeout(f, ms)) as never,
     clearTimeout: ((t: never) => clearTimeout(t)) as never,
   });
@@ -86,5 +93,44 @@ describe("installTestInput", () => {
     w.dispatchEvent(marker("keydown"));
     w.dispatchEvent(Object.assign(new Event("pointermove"), { clientX: 5, clientY: 6 }));
     expect(input?.pointerAtMarker).toEqual({ x: 3, y: 4 });
+  });
+});
+
+describe("the barrier's frame wait", () => {
+  it("fails loudly, naming settle, when no frame comes after the marker", async () => {
+    const w = fakeWindow(true, false);
+    const input = installTestInput(w as never);
+    w.dispatchEvent(marker("keydown"));
+    await expect(input?.whenMarker(1, 30)).rejects.toThrow(
+      /settle: barrier marker 1 was handled but no frame was drawn within 30ms/,
+    );
+    // and for a marker still to come
+    const later = input?.whenMarker(2, 30);
+    w.dispatchEvent(marker("keydown"));
+    await expect(later).rejects.toThrow(/settle: barrier marker 2 was handled but no frame/);
+  });
+});
+
+describe("barrierIds", () => {
+  it("numbers each barrier's marker by what was sent, not by what the page has seen", () => {
+    const ids = barrierIds();
+    expect(ids.next({ page: "a", markers: 0 })).toBe(1);
+    // Barrier 1 timed out: its marker has not been seen yet, and may still arrive. The next
+    // barrier must wait for its own marker (2), or the late one would satisfy it.
+    expect(ids.next({ page: "a", markers: 0 })).toBe(2);
+    expect(ids.next({ page: "a", markers: 2 })).toBe(3);
+  });
+  it("starts again on a new page (a reload), whose count starts at its own markers", () => {
+    const ids = barrierIds();
+    expect(ids.next({ page: "a", markers: 0 })).toBe(1);
+    expect(ids.next({ page: "a", markers: 0 })).toBe(2);
+    expect(ids.next({ page: "b", markers: 0 })).toBe(1);
+    expect(ids.next({ page: "c", markers: 4 })).toBe(5);
+  });
+  it("each page gets its own token", () => {
+    const a = installTestInput(fakeWindow(true) as never);
+    const b = installTestInput(fakeWindow(true) as never);
+    expect(a?.page).toBeTruthy();
+    expect(a?.page).not.toBe(b?.page);
   });
 });

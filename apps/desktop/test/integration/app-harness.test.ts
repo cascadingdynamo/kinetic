@@ -128,6 +128,39 @@ describe("app harness", () => {
     expect(await a.ui(PALETTE)).toBe(true);
   });
 
+  it("a second expectChange's first check sees the input held before it", async () => {
+    // a holds e1 until its first check answers; b is started meanwhile. b's first check must see
+    // the page after e1, or b would pass on e1's effect instead of e2's.
+    const a = await start();
+    const at = (x: number) => `window.__kineticTest.lastPointer?.x === ${x}`;
+    // (>= so it stays true once e2 has moved the pointer on)
+    const first = a.expectChange("window.__kineticTest.lastPointer?.x >= 101", {
+      label: "e1 lands",
+    });
+    a.input({ type: "mouseMove", x: 101, y: 101 });
+    const second = a.expectChange(`window.__kineticTest.lastPointer?.y === 101`, {
+      label: "e1's y, already true",
+    });
+    a.input({ type: "mouseMove", x: 202, y: 202 });
+    await expect(first).resolves.toBeUndefined();
+    await expect(second).rejects.toThrow(/expectChange\(e1's y, already true\): already true/);
+    // and the ordinary chained case still works
+    const third = a.expectChange(at(150), { label: "third", timeoutMs: 300 });
+    const fourth = a.expectChange(at(303), { label: "fourth" });
+    a.input({ type: "mouseMove", x: 303, y: 303 });
+    // third never comes true (the pointer skips 150), fourth does
+    await expect(fourth).resolves.toBeUndefined();
+    await expect(third).rejects.toThrow(/waitFor\(third\): still false/);
+  });
+
+  it("expectChange's first check sees input sent before it, even unsettled", async () => {
+    const a = await start();
+    a.input({ type: "mouseMove", x: 111, y: 111 });
+    await expect(
+      a.expectChange("window.__kineticTest.lastPointer?.x === 111", { label: "sent before" }),
+    ).rejects.toThrow(/already true before the input/);
+  });
+
   it("expectChange throws when already true", async () => {
     const a = await start();
     await expect(a.expectChange("true", { label: "y" })).rejects.toThrow(

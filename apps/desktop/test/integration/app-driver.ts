@@ -11,7 +11,7 @@ import {
   type MouseWheelInputEvent,
 } from "electron";
 import { startWindowApp } from "../../src/main/window-app.js";
-import { BARRIER_INPUT } from "../../src/ui/test-hooks.js";
+import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -70,20 +70,22 @@ startWindowApp({
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
-  // One barrier at a time: each counts on the marker it sends being the next one the page sees.
+  // One barrier at a time; each waits for its own marker by number (see barrierIds), so a marker
+  // that arrives after its barrier timed out cannot satisfy the next one.
   let barriers: Promise<unknown> = Promise.resolve();
+  const ids = barrierIds();
   const barrier = async () => {
-    const seen = (await wc.executeJavaScript(
-      "window.__kineticTest?.input?.markers ?? -1",
-    )) as number;
-    if (seen < 0)
-      throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
+    const state = (await wc.executeJavaScript(
+      "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
+    )) as { page: string; markers: number } | null;
+    if (!state) throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
+    const n = ids.next(state);
     // The marker goes through the same input queue as every event sent before it (see
     // installTestInput in src/ui/test-hooks.ts for why it cannot overtake them).
     const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
     wc.sendInputEvent({ type: "keyDown", ...marker });
     wc.sendInputEvent({ type: "keyUp", ...marker });
-    return await wc.executeJavaScript(`window.__kineticTest.input.whenMarker(${seen + 1})`);
+    return await wc.executeJavaScript(`window.__kineticTest.input.whenMarker(${n})`);
   };
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
