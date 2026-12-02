@@ -65,6 +65,28 @@ describe("stage.mjs run directly (stageArgs)", () => {
     expect(() => parse("--version")).toThrow("--version needs a value");
   });
 
+  it("refuses an unknown flag, so a typo never falls back to a default", () => {
+    let read = false;
+    const reading = () => {
+      read = true;
+      return tags;
+    };
+    expect(() => stageArgs(["--ouput", join(tmpdir(), "x")], reading, {})).toThrow(
+      'unknown flag "--ouput"',
+    );
+    expect(() => parse("--out", join(tmpdir(), "x"), "--targt", "win")).toThrow(
+      'unknown flag "--targt"',
+    );
+    expect(() => parse("--release=1")).toThrow('unknown flag "--release=1"');
+    // Refused before the tags are read.
+    expect(read).toBe(false);
+  });
+
+  it("takes every known flag together", () => {
+    const o = parse("--target", "win", "--out", join(tmpdir(), "x"), "--run", "2");
+    expect(o).toEqual({ target: "win", out: join(tmpdir(), "x"), version: "1.2.3-2" });
+  });
+
   it("refuses an unknown target", () => {
     expect(() => parse("--target", "mac")).toThrow('unknown target "mac"');
   });

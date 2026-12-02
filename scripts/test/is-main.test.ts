@@ -8,16 +8,22 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isMain } from "../is-main.mjs";
 
 const root = join(import.meta.dirname, "../..");
 const scratch = mkdtempSync(join(tmpdir(), "kinetic-is-main-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
+/**
+ * Links a folder. Made inside the describes, never at module load: on Windows without Developer
+ * Mode a "dir" symlink throws EPERM, which would fail the whole file. A junction needs no rights.
+ */
+const linkFolder = (target: string, path: string) =>
+  symlinkSync(target, path, process.platform === "win32" ? "junction" : "dir");
+
 /** A link to the repo's scripts folder: the route that used to make the scripts do nothing. */
 const linked = join(scratch, "linked-scripts");
-symlinkSync(join(root, "scripts"), linked, "dir");
 
 const node = (script: string, args: string[]) =>
   spawnSync(process.execPath, [join(linked, script), ...args], {
@@ -28,12 +34,14 @@ const node = (script: string, args: string[]) =>
 
 describe("isMain", () => {
   const real = join(scratch, "real");
-  mkdirSync(real);
   const file = join(real, "tool.mjs");
-  writeFileSync(file, "");
   const viaLink = join(scratch, "via-link");
-  symlinkSync(real, viaLink, "dir");
   const url = pathToFileURL(file).href;
+  beforeAll(() => {
+    mkdirSync(real);
+    writeFileSync(file, "");
+    linkFolder(real, viaLink);
+  });
 
   it("is true for the script itself, also through a linked folder", () => {
     expect(isMain(url, { argv1: file })).toBe(true);
@@ -77,6 +85,8 @@ describe.skipIf(process.platform === "win32")(
   "package scripts started through a link",
   { timeout: 60_000 },
   () => {
+    beforeAll(() => linkFolder(join(root, "scripts"), linked));
+
     it("verify.mjs with no arguments prints its usage and fails", () => {
       const r = node("package/verify.mjs", []);
       expect(r.status).not.toBe(0);

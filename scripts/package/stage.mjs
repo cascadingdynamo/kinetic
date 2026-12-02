@@ -171,15 +171,23 @@ export async function stage({ target, out, version, build = buildApp }) {
   );
 }
 
+/** The flags a direct stage.mjs run takes. */
+const STAGE_FLAGS = ["--target", "--out", "--release", "--run", "--version"];
+
 /**
  * The options of a direct `node scripts/package/stage.mjs` run: --target linux|win (default this
  * platform's), --out <dir> (default apps/desktop/release/app) and the version flags of
  * `npm run package` (--release, --run <N>, --version <v>), which choose and check the version
  * the same way (version.mjs). `versions` gives { next, latest } from the tags; it is read only
- * once every flag has been checked. A flag without a
- * value is refused, so a typo never falls back to a default folder or version.
+ * once every flag has been checked. An unknown flag (a typo such as --ouput) and a flag without a
+ * value are refused, so a typo never falls back to a default folder or version.
  */
 export function stageArgs(args, versions, env = process.env) {
+  // A flag's value never starts with "--" (refused below), so every "--" word must be a flag.
+  const unknown = args.find((a) => a.startsWith("--") && !STAGE_FLAGS.includes(a));
+  if (unknown !== undefined) {
+    throw new Error(`unknown flag "${unknown}" (known: ${STAGE_FLAGS.join(", ")})`);
+  }
   const value = (name, dflt) => {
     const i = args.indexOf(`--${name}`);
     if (i < 0) return dflt;

@@ -2,7 +2,7 @@
 // PR CI never packages (the owner's Actions minutes). Parses the YAML; it cannot run the jobs, but
 // it runs the smoke job's launch lines with smoke.sh stubbed out to check the per-OS sandbox.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -449,6 +449,27 @@ describe("release workflow", () => {
       for (const [scope] of write) expect(scope, name).toBe("contents");
       if (write.length > 0) expect(touchesRelease(j), name).toBe(true);
     }
+  });
+
+  it("gives contents: write to every job that sources release-tags.sh", () => {
+    // release_state lists the releases, and only a token with push access sees drafts: with a
+    // read-only token a draft would read "missing", and a second draft with that tag would follow.
+    const sourcesTags = (steps: Step[]) => steps.some((s) => (s.run ?? "").includes(RELEASE_TAGS));
+    const sourcing: string[] = [];
+    for (const file of readdirSync(join(root, ".github/workflows"))) {
+      if (!/\.ya?ml$/.test(file)) continue;
+      const wf = load(file);
+      for (const [name, j] of Object.entries(wf.jobs)) {
+        const viaAction = j.steps.some(
+          (s) => s.uses === BUILD_ACTION && sourcesTags(buildAction.runs.steps),
+        );
+        if (!sourcesTags(j.steps) && !viaAction) continue;
+        sourcing.push(`${file}:${name}`);
+        expect((j.permissions ?? wf.permissions)?.contents, `${file}:${name}`).toBe("write");
+      }
+    }
+    // The draft and package jobs source it; an empty list would make this test pass on nothing.
+    expect(sourcing).toEqual(expect.arrayContaining(["release.yml:draft", "release.yml:package"]));
   });
 
   it("lets set -e see every failing command substitution", () => {
