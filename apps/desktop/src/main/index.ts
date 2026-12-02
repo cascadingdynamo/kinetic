@@ -7,13 +7,13 @@
  */
 import { app } from "electron";
 import { runCli } from "./cli.js";
-import { parseLaunch, testHooksEnabled } from "./launch-args.js";
+import { parseLaunch, testHooksEnabled, userArgs } from "./launch-args.js";
 import "./render-host.js";
 import { startApp } from "./start.js";
 import { startWindowApp } from "./window-app.js";
 
 // Launched as `electron main.cjs <args>` the script path comes first; a packaged app has none.
-const args = process.argv.slice(process.defaultApp ? 2 : 1);
+const args = userArgs(process.argv.slice(process.defaultApp ? 2 : 1));
 const launch = parseLaunch(args);
 
 if (launch.mode === "window") {
