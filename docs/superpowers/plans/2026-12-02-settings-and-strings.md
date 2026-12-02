@@ -443,6 +443,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - **New owner-facing text:** `settings.notice.languageUnavailable` (toast): "Language “{language}” isn't available; using English" ({language} is the language's own name, e.g. "Deutsch"). "English" joined the lint's `PROPER_NOUNS`.
 - **What Task 9 must know:** nothing in `packages/project` changed. `isPlainJson` (`apps/desktop/src/shared/plain-json.ts`) is desktop-side; `packages/project` can't import it, so `setProjectPref`'s JSON check needs its own (or a move down into `project`).
 
+- **After review (Task 8):** m1 `loadLanguage` drops the keys `lintLocale` refuses (`unknown-key`, `empty`, `placeholders`) before `setLocale`, and logs them: a damaged or hand-edited file shows English for those keys, never a raw `{name}` (test: a tampered `de.json`). m3 one shared 3 s limit (`LANGUAGE_WAIT_MS`) covers both language calls, so a stalled main delays the first render by about 3 + 3 s, not 3 + 3 + 3 (fake-timer test). m2 (packaged read path) is on Task 21's list; n1 and n2 are notes on Task 16. Carry forward: when the first plural key lands in `en.ts` (E22 or E27), add a plural to `test/fixtures/locales/xx.json`.
+
 ### Task 9: Project prefs, the minimal JSON edit and `setProjectPref`
 
 **Risk:** High. Writes project files.
@@ -685,6 +687,9 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 **Review note (from Tasks 6 and 7, M3):** one failed save can show two toasts: E23 ("Couldn't save Interface Size.") from the dialog, and main's `settings.notice.saveFailed` for the same failure. Decide here, before following E23: for example, main's notice only for state writes and saves the page didn't ask for, with each caller reporting its own failed `setValue` (then the report viewer needs its own toast). Move `SettingsDialog.tsx` and Dock's presets onto the runtime (`ui/settings/registry.ts`); see Task 7, As built.
 
 **Review note (from Task 4):** the App tab's Layout section holds only `kinetic.layout.presets`, a `json` kind with no control, so it would show as an empty titled section. Decide here: a small custom control (the preset names, each with Delete) or hiding a section with no visible rows. Pin the choice with a test either way.
+**Review notes (from Task 8):**
+- n1: a stored language without a file is `isBad` on the page, and the start toast already says so. The language row must not add a second "unusable value" mark or message, and shows each option's `name` as is (never through `t`).
+- n2: decide the translation length cap (Task 8 left it out, optional) together with the dialog's fixed columns: long translations are the real risk to a fixed-size layout.
 ### Task 17: Settings search, filters and palette entries
 
 **Risk:** Medium. Search, filters and palette entries.
@@ -787,6 +792,7 @@ Rules for the sweep:
 - [ ] **Step 1:** `npm run docs:check` passes; `npm run docs:size` shows no hub over its size.
 - [ ] **Step 2:** One owner review page (artifact, laptop first): the dialog at both sizes, the migration result for the v1 fixture (before and after files side by side), the strings file's size and the two copy review pages linked.
 - [ ] **Step 3:** Issue sweep: close #21 and #22 through the PR; open `idea` issues, each with its dependency chain, for (a) agent access per category, after the MCP design and before the MCP server; (b) the CLI and MCP setting tools, with (a); (c) the safe-zone library location setting, with #8; (d) customizable shortcuts on top of the registry; (e) M3's `updateSettings` making the Video rows editable. Comment on #8 and #23 where this build touched them.
+- [ ] **Step 3b (from the Task 8 review, m2):** the packaged read path of language files (inside `app.asar`) is untested. When the first real `<code>.json` lands (or in this task's packaging pass), add it to the packaged smoke check: start the package with a profile set to that language and check one text.
 - [ ] **Step 4:** Full `npm run check`, then commit `docs(settings): guides for the settings registry and strings file`, push, and open the PR (`Closes #21`, `Closes #22`). The whole-branch review runs next.
 
 ---

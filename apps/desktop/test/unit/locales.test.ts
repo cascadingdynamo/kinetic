@@ -277,6 +277,68 @@ describe("loadLanguage (the page's start)", () => {
     expect(lang.takeLanguageNotice()).toBeNull();
   });
 
+  it("drops keys the lint refuses (a tampered file): English for those, the rest translated, logged", async () => {
+    const dir = temp();
+    writeFileSync(
+      join(dir, "de.json"),
+      JSON.stringify({
+        "settings.section.appearance": "Darstellung",
+        // wrong placeholder name: in the shipped app this would print a raw {nope}
+        "preview.frame.value": "Bild {nope}",
+        "settings.section.editing": "",
+        "acme.not.english": "x",
+      }),
+    );
+    win = fakeWindow({ [LANGUAGE]: "de" }, dir);
+    const sent: unknown[] = [];
+    vi.stubGlobal("window", {
+      kinetic: { ...win.kinetic, diagnostics: { send: (m: unknown) => sent.push(m) } },
+    });
+    vi.resetModules();
+    s = await import("../../src/shared/strings/index.js");
+    rt = await import("../../src/ui/settings/registry.js");
+    lang = await import("../../src/ui/settings/language.js");
+    await rt.loadSettings();
+    await lang.loadLanguage();
+    expect(s.currentLocale()).toBe("de");
+    expect(s.t("settings.section.appearance")).toBe("Darstellung");
+    expect(s.t("preview.frame.value", { frame: "12" })).toBe("Frame 12");
+    expect(s.t("settings.section.editing")).toBe("Editing");
+    expect(lang.takeLanguageNotice()).toBeNull();
+    const log = JSON.stringify(sent);
+    for (const key of ["preview.frame.value", "settings.section.editing", "acme.not.english"])
+      expect(log).toContain(key);
+    expect(log).not.toContain("settings.section.appearance");
+  });
+
+  it("waits at most one shared limit for both language calls", async () => {
+    vi.useFakeTimers();
+    win = fakeWindow({ [LANGUAGE]: "xx" }, FIXTURES);
+    win.kinetic.strings.locales = vi.fn(
+      () => new Promise<string[]>((r) => setTimeout(() => r(["en", "xx"]), 2000)),
+    );
+    win.kinetic.strings.load = vi.fn(() => new Promise<Record<string, string> | null>(() => {}));
+    vi.stubGlobal("window", win);
+    vi.resetModules();
+    s = await import("../../src/shared/strings/index.js");
+    rt = await import("../../src/ui/settings/registry.js");
+    lang = await import("../../src/ui/settings/language.js");
+    await rt.loadSettings();
+    let done = false;
+    const run = lang.loadLanguage(3000).then(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(win.kinetic.strings.load).toHaveBeenCalledWith("xx");
+    expect(done).toBe(false);
+    // the load gets only what is left of the 3 s, not 3 s of its own
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(done).toBe(true);
+    await run;
+    expect(s.currentLocale()).toBe("en");
+    vi.useRealTimers();
+  });
+
   it("never rejects when the bridge throws", async () => {
     win = fakeWindow({ [LANGUAGE]: "xx" }, FIXTURES);
     win.kinetic.strings.load = vi.fn(async () => {
