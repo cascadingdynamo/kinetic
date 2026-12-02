@@ -1,7 +1,7 @@
 /**
- * Release smoke hook (KINETIC_SMOKE=1): once the UI window has loaded, print one JSON line and
- * exit 0; if it has not loaded within 60 s, print a fail line and exit 1. The release workflow
- * runs every installed package this way. Without the variable nothing happens.
+ * Release smoke hook (KINETIC_SMOKE=1): once the UI shell has mounted (readyWhenShellMounts),
+ * print one JSON line and exit 0; if it has not within 60 s, print a fail line and exit 1. The
+ * release workflow runs every installed package this way. Without the variable nothing happens.
  */
 export const SMOKE_TIMEOUT_MS = 60_000;
 
@@ -25,12 +25,47 @@ export function installSmokeHook(o: SmokeOptions): { ready(): void } | undefined
     o.exit(code);
   };
   const timer = setTimeout(
-    () => finish({ smoke: "fail", reason: "the window was not ready within 60 s" }, 1),
+    () => finish({ smoke: "fail", reason: "the UI did not start within 60 s" }, 1),
     SMOKE_TIMEOUT_MS,
   );
   return {
     ready: () => finish({ smoke: "ok", userData: o.userData, sandbox: o.sandbox }, 0),
   };
+}
+
+/**
+ * The message that says the UI shell has mounted. App's mount effect (shell/App.tsx) connects
+ * the page to its project (connectProject), and the preload then sends this, so it arrives only
+ * after React has rendered the shell and run its start-up effects (commands, key handler,
+ * project connection). A page that loads but throws in a script, or fails to render, never
+ * sends it: unlike `did-finish-load`, which fires for any page that loaded. It is the message
+ * that already tells main the page is ready for a project, so packaged builds need no extra
+ * hook.
+ */
+export const SHELL_MOUNTED_CHANNEL = "project:listening";
+
+/** What readyWhenShellMounts needs from ipcMain. */
+export interface ShellMountedSource {
+  on(channel: string, listener: (e: { sender: unknown }) => void): unknown;
+  removeListener(channel: string, listener: (e: { sender: unknown }) => void): unknown;
+}
+
+/**
+ * Calls `hook.ready()` the first time the UI window's page (`ui`, its webContents) says its
+ * shell has mounted, then stops listening. Without a hook (no KINETIC_SMOKE) it does nothing.
+ */
+export function readyWhenShellMounts(
+  ipc: ShellMountedSource,
+  ui: unknown,
+  hook: { ready(): void } | undefined,
+): void {
+  if (!hook) return;
+  const listener = (e: { sender: unknown }) => {
+    if (e.sender !== ui) return;
+    ipc.removeListener(SHELL_MOUNTED_CHANNEL, listener);
+    hook.ready();
+  };
+  ipc.on(SHELL_MOUNTED_CHANNEL, listener);
 }
 
 export interface SmokeExitDeps {

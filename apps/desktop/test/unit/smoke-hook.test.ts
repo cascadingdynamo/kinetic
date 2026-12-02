@@ -1,9 +1,15 @@
+import { EventEmitter } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { lastSession, markCleanExit, markRunning } from "../../src/main/crash-marker.js";
-import { installSmokeHook, smokeExit } from "../../src/main/smoke.js";
+import {
+  installSmokeHook,
+  readyWhenShellMounts,
+  SHELL_MOUNTED_CHANNEL,
+  smokeExit,
+} from "../../src/main/smoke.js";
 
 function setup(env: Record<string, string | undefined>) {
   const lines: string[] = [];
@@ -50,6 +56,47 @@ describe("smoke hook", () => {
     vi.advanceTimersByTime(1);
     expect(JSON.parse(lines[0] ?? "")).toEqual({ smoke: "fail", reason: expect.any(String) });
     expect(exits).toEqual([1]);
+  });
+});
+
+describe("smoke ready signal", () => {
+  /** A stand-in for ipcMain: listeners get an event whose sender is the page that sent it. */
+  const fakeIpc = () => {
+    const bus = new EventEmitter();
+    return {
+      on: (ch: string, l: (e: { sender: unknown }) => void) => bus.on(ch, l),
+      removeListener: (ch: string, l: (e: { sender: unknown }) => void) =>
+        bus.removeListener(ch, l),
+      send: (ch: string, sender: unknown) => bus.emit(ch, { sender }),
+      count: (ch: string) => bus.listenerCount(ch),
+    };
+  };
+
+  it("is the message the shell sends once it has mounted, not the page load", () => {
+    // App's mount effect subscribes to project payloads; preload then sends this channel.
+    expect(SHELL_MOUNTED_CHANNEL).toBe("project:listening");
+  });
+
+  it("calls ready once the UI window's shell has mounted, and only then", () => {
+    const ipc = fakeIpc();
+    const ui = {};
+    const ready = vi.fn();
+    readyWhenShellMounts(ipc, ui, { ready });
+    ipc.send("did-finish-load", ui);
+    ipc.send(SHELL_MOUNTED_CHANNEL, {}); // another page (not the UI window)
+    expect(ready).not.toHaveBeenCalled();
+    ipc.send(SHELL_MOUNTED_CHANNEL, ui);
+    expect(ready).toHaveBeenCalledTimes(1);
+    // It stops listening: a reload sends the message again.
+    expect(ipc.count(SHELL_MOUNTED_CHANNEL)).toBe(0);
+    ipc.send(SHELL_MOUNTED_CHANNEL, ui);
+    expect(ready).toHaveBeenCalledTimes(1);
+  });
+
+  it("listens to nothing without a smoke hook (a normal launch)", () => {
+    const ipc = fakeIpc();
+    readyWhenShellMounts(ipc, {}, undefined);
+    expect(ipc.count(SHELL_MOUNTED_CHANNEL)).toBe(0);
   });
 });
 

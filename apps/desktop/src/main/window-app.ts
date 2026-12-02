@@ -2,7 +2,7 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
-import { app, type BrowserWindow, Menu, screen } from "electron";
+import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import {
@@ -16,7 +16,7 @@ import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsStore } from "./settings.js";
-import { installSmokeHook, smokeExit } from "./smoke.js";
+import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -141,7 +141,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         exit: (c) => app.exit(c),
       }),
   });
-  window.webContents.once("did-finish-load", () => smoke?.ready());
+  // Not did-finish-load: a page can load and still fail to start the UI.
+  readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;
