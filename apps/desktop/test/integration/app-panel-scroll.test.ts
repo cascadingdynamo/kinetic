@@ -118,6 +118,11 @@ describe("switching tabs keeps every panel's scroll position", () => {
           host.append(p);
         }
         return 0; })()`);
+      // The slide after a move (FLIP) scales a group while it runs, which changes its measured
+      // box; wait for the slides to end (the app clears them on a timer, so this cannot hang).
+      await until(
+        `![...document.querySelectorAll('[data-dock] .dv-groupview')].some(g => g.classList.contains('k-sliding') || g.style.transform)`,
+      );
       // The layout has settled when two looks a few frames apart agree.
       let before = await a.ui(SIG);
       for (let i = 0; i < 20; i++) {
@@ -146,6 +151,9 @@ describe("switching tabs keeps every panel's scroll position", () => {
       await a.ui("window.__grow()");
       await frames();
       const later = await a.ui("window.__sc.map(e => e.scrollTop)");
+      await until(
+        `![...document.querySelectorAll('[data-dock] .dv-groupview')].some(g => g.classList.contains('k-sliding') || g.style.transform)`,
+      );
       const after = await a.ui(SIG);
       const names = await a.ui(
         "window.__sc.map(e => e.dataset.scrollProbe !== undefined ? 'probe' : e.className)",
