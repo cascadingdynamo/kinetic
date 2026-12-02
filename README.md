@@ -1,6 +1,8 @@
 # Kinetic
 
-A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder. Early development (foundation milestone).
+Early development: not yet usable as an app.
+
+A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder.
 
 ## Run it
 - `npm ci` installs everything and activates the git hooks.
@@ -16,3 +18,6 @@ A code-first, Remotion-like desktop video app: videos are described as data and 
 - Rules for contributors and AI sessions: [CLAUDE.md](CLAUDE.md).
 - All other docs are indexed in [docs/README.md](docs/README.md).
 - Versions and releases: [docs/VERSIONING.md](docs/VERSIONING.md).
+
+## License
+Kinetic is free software, licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later); see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -12,6 +12,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -19,12 +20,14 @@ jobs:
       - run: npm ci
       - name: Preview the merge result
         # Preview what main would look like after a merge commit of this PR.
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           git config user.email ci@example.invalid
           git config user.name ci
-          git fetch origin main
+          # origin/main comes from the full-history checkout above (no credentials are kept for a re-fetch).
           git checkout -q origin/main
-          git merge --no-ff -q -m "ci: preview merge" "${{ github.event.pull_request.head.sha }}"
+          git merge --no-ff -q -m "ci: preview merge" "$HEAD_SHA"
           VERSION="$(bash scripts/next-version.sh)"
           {
             if [ "$VERSION" = "none" ]; then
@@ -45,6 +48,6 @@ jobs:
             echo
             npx --no -- tsx scripts/docs/size-report.ts --base origin/main
           } >> comment.md
-      - uses: marocchino/sticky-pull-request-comment@v3
+      - uses: marocchino/sticky-pull-request-comment@5770ad5eb8f42dd2c4f34da00c94c5381e49af88 # v3.0.5
         with:
           path: comment.md

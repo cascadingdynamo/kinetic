@@ -1,7 +1,7 @@
 # Safe-area redesign notes (owner agreed 2026-12-01)
 
 Current SafeArea.tsx uses Meta *ads* guidance for Reels (14/35/6/6) — too conservative and wrong shape.
-Owner screenshot (a real organic Reel, not committed: third-party content; local copy ~/Desktop/Claude/screenshots/image0.jpg, tall phone) measured as screen fractions:
+Owner screenshot (a real organic Reel, not committed: third-party content; kept outside the repo, tall phone) measured as screen fractions:
 - top: status bar only, ~5% (no Reels header)
 - right: button column ~12% wide, covering roughly y 47%–87% only (upper right is clear)
 - bottom: username/Follow/caption/progress/tab bar, ~20%

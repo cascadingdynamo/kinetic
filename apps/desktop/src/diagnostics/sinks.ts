@@ -16,7 +16,7 @@ export function redactPaths(text: string): string {
   let out = text;
   for (const v of variants) {
     const escaped = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    // not followed by a name character, so /home/deck2 stays intact but "/home/deck", ':' , ',' and newlines redact
+    // not followed by a name character, so /home/user2 stays intact but "/home/user", ':' , ',' and newlines redact
     out = out.replace(new RegExp(`${escaped}(?![\\w.-])`, "g"), "~");
   }
   return out;
