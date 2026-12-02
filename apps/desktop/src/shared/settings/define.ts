@@ -117,10 +117,6 @@ export function schemaOf(def: AnySettingDef): z.ZodType {
   });
 }
 
-/**
- * Checks a declaration and returns it. Throws on an id that isn't `<owner>.<section>.<name>`, a
- * `json` kind without a schema, and a default that fails its own kind or check.
- */
 /** Each option has a value of its own and either a `title` (a strings key) or a `name`. */
 function checkEnumKind(id: string, kind: EnumSetting["kind"]): void {
   const seen = new Set<string>();
@@ -136,6 +132,11 @@ function checkEnumKind(id: string, kind: EnumSetting["kind"]): void {
   }
 }
 
+/**
+ * Checks a declaration and returns it. Throws on an id that isn't `<owner>.<section>.<name>`, a
+ * `json` kind without a schema, an enum option that is there twice or has neither or both of
+ * `title` and `name`, and a default that fails its own kind or check.
+ */
 export function defineSetting(def: BooleanSetting): BooleanSetting;
 export function defineSetting(def: NumberSetting): NumberSetting;
 export function defineSetting(def: EnumSetting): EnumSetting;
