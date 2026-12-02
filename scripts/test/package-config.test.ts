@@ -13,6 +13,7 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
   win: { target: string[] };
   nsis: { oneClick: boolean; perMachine: boolean; artifactName: string };
   directories: { app: string; output: string };
+  publish?: { provider: string; owner: string; repo: string; releaseType?: string };
 };
 
 describe("electron-builder config", () => {
@@ -54,5 +55,15 @@ describe("electron-builder config", () => {
   it("packs the staged folder and writes outside it", () => {
     expect(config.directories.app).toBe("apps/desktop/release/app");
     expect(config.directories.output).toBe("apps/desktop/release/out");
+  });
+
+  it("writes latest.yml / latest-linux.yml for a future updater, pointing at this repo", () => {
+    // npm run package passes --publish never: the workflow uploads, electron-builder never does.
+    expect(config.publish).toEqual({
+      provider: "github",
+      owner: "cascadingdynamo",
+      repo: "kinetic",
+      releaseType: "release",
+    });
   });
 });

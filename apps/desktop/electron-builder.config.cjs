@@ -33,6 +33,15 @@ module.exports = {
     artifactName: "kinetic_${version}_amd64.deb",
     // The default after-install template stays: it installs the AppArmor profile.
   },
+  // Only so electron-builder writes latest.yml / latest-linux.yml (update metadata for a future
+  // updater, issue #27). It never publishes: `npm run package` passes --publish never and the
+  // release workflow uploads the files to its draft itself.
+  publish: {
+    provider: "github",
+    owner: "cascadingdynamo",
+    repo: "kinetic",
+    releaseType: "release",
+  },
   win: { target: ["nsis"] },
   nsis: {
     oneClick: false,
