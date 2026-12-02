@@ -548,6 +548,31 @@ Steps:
 - [ ] **Step 4:** Pass, then the full `npm run check`.
 - [ ] **Step 5:** Commit `feat(preview): safe-zone core and built-in sets`.
 
+**As built (Task 12):**
+- **Where it lives:** `schema.ts`, `core.ts` and `builtins.ts` live in `apps/desktop/src/shared/safe-zones/`, not `src/ui/safe-zones/`. The coordinator decided this on 2026-12-02, and spec §8.1 is updated to match.
+  - **Why:** they are zod-only data and logic, not UI. The colour look guard scans every script under `src/ui`, and it read the measurement notes' prose ("black on black", "black bars", "Red LIVE count bubble") as colour literals.
+  - **What was kept:** the notes stay word for word, and no opt-out was added. `library.ts` (Task 13) still goes in `src/ui/safe-zones/`.
+- **Strict schema:** an unknown field is an error, at every level. Files are written by hand, so ignoring a misspelt `sometimes` or `videoArea` would draw the wrong zones with no hint why. A later format bumps `kineticSafeZones`. Strict also rejects a `__proto__` key.
+  - **Caps:** 64 regions, devices and screens, 32 sources, point values ≤ 100 000, ids ≤ 64 characters (`[A-Za-z0-9][A-Za-z0-9._-]*`), notes ≤ 4000 characters. Source and device URLs must be `http(s)://`.
+  - **Regions:** `near` ≤ `far`, and a region may not be empty (near = far is allowed only at 0, the system-bar case). Region, screen and device ids are unique.
+- **Reading a user file:** `readZoneSetFile(json, id, builtinDevices)` returns `{ ok, set }` or `{ ok: false, reason }`. It never throws.
+  - **Reasons:** one line in plain words, ready for "Couldn't read safe zones from <file>: <reason>", for example `"regions" item 3 ("buttons"), "v", "far": must be 0 or more`. More problems add "(and N more problems)".
+  - **Checked after the schema:** the version (missing, newer, or not 1); a device id that is already a built-in phone; a screen nobody defines; a `videoArea` that leaves no room on one of the screens.
+  - **The file and the set:** the file has no `id` (Task 13 passes `user.<stem>`). The returned set has no `kineticSafeZones`.
+- **Core:**
+  - **Pure:** the video size and the crop toggle are parameters, and the video size must be positive and finite (else a plain `RangeError`). `screensOf(set, builtins)` resolves a set's own devices first. `shownSet(set, showOptional)` is the prototype's `shownPlatform`.
+  - **`worstCase`** keys regions with a `Map`, so a `__proto__` id stays data.
+  - **`clearShape`** returns its `box`. It also returns an empty shape (`d: ""`) when nothing is left, rather than a self-crossing path; the prototype never hit that case at 1080×1920. The 16 px margin is kept in video pixels as in the prototype, so it is relatively smaller on 4K video; Task 14 or #8 may scale it.
+- **The built-ins** are deep-frozen. `PLATFORMS` keeps the prototype's keys, and `BUILTIN_SETS` adds the ids `tiktok`, `tiktok-ios`, `shorts`, `reels` and `reels-msg`.
+- **Tests** (`safe-zones-core.test.ts`):
+  - all 99 spike checks, with their names and numbers;
+  - a test that the ported data equals the spike's `<safe-data>` values;
+  - parity with the prototype's own `clearShape` and `computeTiers`, run from `index.html`, for every set, phone, worst case, crop toggle and optional toggle;
+  - Safe ⊇ Safest by point sampling;
+  - hostile schema inputs and odd video sizes;
+  - an import check (zod and siblings only).
+- **Safe = Safest needs a qualifier:** with no optional regions they are equal on the all-phones view, or with crop marks off. On a single phone with crop marks on, Safest still keeps clear of the widest crop of any phone, as in the prototype.
+
 ### Task 13: The user library (read-only) and the remembered optional-areas toggle
 
 **Risk:** Medium. Reads the user library, read-only, plus a remembered toggle.

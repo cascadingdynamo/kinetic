@@ -1,0 +1,402 @@
+/**
+ * Safe-zone core: map a set's regions (screen points) onto a video (pixels), the worst case over
+ * several phones, and the Safe and Safest clear shapes. Ported from the prototype's <safe-core>
+ * (spikes/dock-option-a/index.html:627-689) and clearShape/computeTiers (1475-1503), made pure: the
+ * video size and the crop-marks toggle are parameters, not globals. Also reads a user's file.
+ * Imports only zod (through ./schema.js), so it can move to `packages/project` unchanged.
+ */
+import {
+  type Axis,
+  type Device,
+  describeIssue,
+  type Region,
+  SAFE_ZONES_FORMAT,
+  type VideoSize,
+  type ZoneSet,
+  ZoneSetFileSchema,
+} from "./schema.js";
+
+export interface Insets {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+/** What the mapping needs of a screen. */
+export interface Screen {
+  w: number;
+  h: number;
+  insets?: Insets | undefined;
+}
+/** What the mapping needs of a set. */
+export interface Mappable {
+  fit: ZoneSet["fit"];
+  videoArea?: ZoneSet["videoArea"];
+  regions: readonly Pick<Region, "id" | "h" | "v">[];
+}
+/** A region on the video, in video pixels. */
+export interface ZoneRect {
+  id: string;
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+/** One phone's view (`mapRegions`). */
+export interface MappedView {
+  scale: number;
+  /** The screen rectangle the video is fitted into, in points. */
+  area: Rect;
+  /** Video pixels cut off each side. */
+  crop: { x: number; y: number };
+  /** Screen points of empty bar each side inside the area. */
+  bars: { x: number; y: number };
+  rects: ZoneRect[];
+}
+/** The worst case over several phones (`worstCase`). */
+export interface WorstView {
+  scale: number;
+  crop: { x: number; y: number };
+  rects: ZoneRect[];
+}
+
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+
+/** Throws, in plain words, unless the video size is positive and finite. */
+function checkVideo(video: VideoSize): void {
+  const ok = (n: number) => Number.isFinite(n) && n > 0;
+  if (!ok(video.w) || !ok(video.h))
+    throw new RangeError(`The video size must be positive: got ${video.w} × ${video.h}.`);
+}
+
+/** Scale from video pixels to screen points for a fit mode. */
+export function fitScale(
+  fit: ZoneSet["fit"],
+  scr: { w: number; h: number },
+  video: VideoSize,
+): number {
+  const sw = scr.w / video.w;
+  const sh = scr.h / video.h;
+  if (fit === "width") return sw;
+  if (fit === "cover") return Math.max(sw, sh);
+  if (fit === "contain") return Math.min(sw, sh);
+  return sh; // 'height'
+}
+
+/** One axis of a region, in screen points: [start, end]. */
+export function axisSpan(
+  spec: Axis | null,
+  len: number,
+  insStart: number,
+  insEnd: number,
+): [number, number] {
+  if (!spec) return [0, len];
+  const lo = Math.max(0, Math.min(spec.near, spec.far));
+  const hi = Math.max(0, spec.near, spec.far);
+  const fromStart = spec.edge === "top" || spec.edge === "left";
+  const ins = fromStart ? insStart : insEnd;
+  const d0 = lo === 0 ? 0 : ins + lo;
+  const d1 = ins + hi;
+  return fromStart ? [d0, d1] : [len - d1, len - d0];
+}
+
+/** The screen rectangle the video is fitted into, in points (see `videoArea` in the data). */
+export function videoAreaRect(platform: Pick<Mappable, "videoArea">, device: Screen): Rect {
+  const I = device.insets ?? NO_INSETS;
+  const a = platform.videoArea ?? {};
+  const side = (v: number | undefined, ins: number) => (v == null ? 0 : ins + v);
+  const x0 = side(a.left, I.left);
+  const y0 = side(a.top, I.top);
+  return {
+    x: x0,
+    y: y0,
+    w: device.w - x0 - side(a.right, I.right),
+    h: device.h - y0 - side(a.bottom, I.bottom),
+  };
+}
+
+/**
+ * Map a set's regions on one screen into video pixel coordinates. The video is fitted into the set's
+ * video area (default: the whole screen). Rects are clipped to the video; regions fully off it are dropped.
+ */
+export function mapRegions(platform: Mappable, device: Screen, video: VideoSize): MappedView {
+  checkVideo(video);
+  const A = videoAreaRect(platform, device);
+  const s = fitScale(platform.fit, A, video);
+  const offX = A.x + (A.w - video.w * s) / 2;
+  const offY = A.y + (A.h - video.h * s) / 2;
+  const I = device.insets ?? NO_INSETS;
+  const clamp = (v: number, max: number) => Math.max(0, Math.min(max, v));
+  const rects: ZoneRect[] = [];
+  for (const r of platform.regions) {
+    const [sx0, sx1] = axisSpan(r.h, device.w, I.left, I.right);
+    const [sy0, sy1] = axisSpan(r.v, device.h, I.top, I.bottom);
+    const x0 = clamp((sx0 - offX) / s, video.w);
+    const x1 = clamp((sx1 - offX) / s, video.w);
+    const y0 = clamp((sy0 - offY) / s, video.h);
+    const y1 = clamp((sy1 - offY) / s, video.h);
+    if (x1 > x0 && y1 > y0) rects.push({ id: r.id, x0, y0, x1, y1 });
+  }
+  return {
+    scale: s,
+    area: A,
+    crop: { x: Math.max(0, A.x - offX) / s, y: Math.max(0, A.y - offY) / s },
+    bars: { x: Math.max(0, offX - A.x), y: Math.max(0, offY - A.y) },
+    rects,
+  };
+}
+
+/** Worst case over several screens: per region the bounding box of all its rects; largest crop. */
+export function worstCase(
+  platform: Mappable,
+  devices: readonly Screen[],
+  video: VideoSize,
+): WorstView {
+  checkVideo(video);
+  // A Map, not an object keyed by id: an id like "__proto__" stays data.
+  const by = new Map<string, ZoneRect>();
+  const crop = { x: 0, y: 0 };
+  let scale = 0;
+  for (const d of devices) {
+    const m = mapRegions(platform, d, video);
+    crop.x = Math.max(crop.x, m.crop.x);
+    crop.y = Math.max(crop.y, m.crop.y);
+    scale = Math.max(scale, m.scale);
+    for (const r of m.rects) {
+      const b = by.get(r.id);
+      by.set(
+        r.id,
+        b
+          ? {
+              id: r.id,
+              x0: Math.min(b.x0, r.x0),
+              y0: Math.min(b.y0, r.y0),
+              x1: Math.max(b.x1, r.x1),
+              y1: Math.max(b.y1, r.y1),
+            }
+          : { ...r },
+      );
+    }
+  }
+  const rects: ZoneRect[] = [];
+  for (const r of platform.regions) {
+    const rect = by.get(r.id);
+    if (rect) rects.push(rect);
+  }
+  return { scale, crop, rects };
+}
+
+/** The set as shown: without its `sometimes` regions when optional areas are off. */
+export function shownSet<T extends { regions: readonly Pick<Region, "sometimes">[] }>(
+  set: T,
+  showOptional: boolean,
+): T {
+  return showOptional ? set : { ...set, regions: set.regions.filter((r) => !r.sometimes) };
+}
+
+/** The set's screens, in its order: its own `devices` first, then the built-in ones. Unknown ids are skipped. */
+export function screensOf(
+  set: Pick<ZoneSet, "screens" | "devices">,
+  builtins: readonly Device[],
+): Device[] {
+  const out: Device[] = [];
+  for (const id of set.screens) {
+    const d = set.devices?.find((x) => x.id === id) ?? builtins.find((x) => x.id === id);
+    if (d) out.push(d);
+  }
+  return out;
+}
+
+/** The corners of a clear shape: its box, a bottom-right notch (xc, yc) and a top-right notch (xt, yt). */
+export interface ClearBox {
+  xl: number;
+  xr: number;
+  y0: number;
+  y1: number;
+  xc: number;
+  yc: number;
+  xt: number;
+  yt: number;
+}
+export interface ClearShape {
+  /** SVG path in video pixels; empty when nothing is clear. */
+  d: string;
+  area: number;
+  box: ClearBox | null;
+}
+
+/** Margin kept between the clear shape and the regions, in video pixels (as in the prototype). */
+const PAD = 16;
+
+/**
+ * The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
+ * a rectangle with a notch for a bottom-right column and one for a top-right sticker.
+ */
+export function clearShape(
+  regs: readonly Pick<Region, "id" | "h" | "v">[],
+  rectFor: (id: string) => ZoneRect | undefined,
+  cropX: number,
+  video: VideoSize,
+): ClearShape {
+  checkVideo(video);
+  const FW = video.w;
+  const FH = video.h;
+  let y0 = 0;
+  let y1 = FH;
+  let xl = cropX;
+  let xr = FW - cropX;
+  let notchX = Number.POSITIVE_INFINITY;
+  let notchY = FH;
+  let topX = Number.POSITIVE_INFINITY;
+  let topY = 0;
+  for (const reg of regs) {
+    const r = rectFor(reg.id);
+    if (!r) continue;
+    if (!reg.h && reg.v) {
+      if (reg.v.edge === "top") y0 = Math.max(y0, r.y1);
+      else y1 = Math.min(y1, r.y0);
+    } else if (!reg.v && reg.h) {
+      if (reg.h.edge === "left") xl = Math.max(xl, r.x1);
+      else xr = Math.min(xr, r.x0);
+    } else if (reg.h && reg.h.edge === "right" && reg.v && reg.v.edge === "top") {
+      topX = Math.min(topX, r.x0);
+      topY = Math.max(topY, r.y1);
+    } else if (reg.h && reg.h.edge === "right" && !reg.h.near) {
+      notchX = Math.min(notchX, r.x0);
+      notchY = Math.min(notchY, r.y0);
+    }
+  }
+  y0 += PAD;
+  y1 -= PAD;
+  xl += PAD;
+  xr -= PAD;
+  // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so large,
+  // that nothing is left, the shape is empty instead of a path that folds over itself.
+  if (xr <= xl || y1 <= y0) return { d: "", area: 0, box: null };
+  const xc = Math.min(notchX - PAD, xr);
+  const yc = Math.max(y0, Math.min(notchY - PAD, y1));
+  const xt = Math.min(topX - PAD, xr);
+  const yt = Math.min(Math.max(y0, topY + PAD), yc);
+  const area = Math.max(0, (xr - xl) * (y1 - y0) - (xr - xc) * (y1 - yc) - (xr - xt) * (yt - y0));
+  return {
+    d: `M${xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}H${xl}Z`,
+    area,
+    box: { xl, xr, y0, y1, xc, yc, xt, yt },
+  };
+}
+
+export interface Tier extends ClearShape {
+  crop: number;
+  rects: ZoneRect[];
+}
+export interface Tiers {
+  /** Clear of what always shows, at this view's side crop (crop marks on) or none. */
+  safe: Tier;
+  /** Also clear of the optional regions and of the widest crop of any of the set's phones. */
+  safest: Tier;
+  /** Whether some phone crops more than this view does (by more than half a pixel). */
+  widest: boolean;
+}
+
+/**
+ * The Safe and Safest shapes for one view (`computeTiers` in the prototype). `set` is the set as shown
+ * (see `shownSet`), `screens` its phones (see `screensOf`), `crop` the Crop marks toggle.
+ */
+export function tiers(
+  set: Pick<Mappable, "fit" | "videoArea"> & {
+    regions: readonly Pick<Region, "id" | "h" | "v" | "sometimes">[];
+  },
+  view: { crop: { x: number }; rects: readonly ZoneRect[] },
+  screens: readonly Screen[],
+  video: VideoSize,
+  crop: boolean,
+): Tiers {
+  const rectFor = (id: string) => view.rects.find((r) => r.id === id);
+  const always = set.regions.filter((g) => !g.sometimes);
+  const widest = Math.max(view.crop.x, worstCase(set, screens, video).crop.x);
+  const safeCrop = crop ? view.crop.x : 0;
+  const safestCrop = crop ? widest : 0;
+  const rectsOf = (regs: readonly { id: string }[]) =>
+    regs.map((g) => rectFor(g.id)).filter((r): r is ZoneRect => r !== undefined);
+  return {
+    safe: {
+      ...clearShape(always, rectFor, safeCrop, video),
+      crop: safeCrop,
+      rects: rectsOf(always),
+    },
+    safest: {
+      ...clearShape(set.regions, rectFor, safestCrop, video),
+      crop: safestCrop,
+      rects: rectsOf(set.regions.filter((g) => g.sometimes)),
+    },
+    widest: widest > view.crop.x + 0.5,
+  };
+}
+
+export type ReadResult = { ok: true; set: ZoneSet } | { ok: false; reason: string };
+
+/**
+ * Read a user's zone-set file (already parsed from JSON). `id` is the set's id, from the file name
+ * ("user.<stem>"). Never throws; a rejection carries one plain-words reason for Output.
+ */
+export function readZoneSetFile(
+  json: unknown,
+  id: string,
+  builtins: readonly Device[],
+): ReadResult {
+  const fail = (reason: string): ReadResult => ({ ok: false, reason });
+  if (json === null || typeof json !== "object" || Array.isArray(json))
+    return fail("The file must hold one JSON object, in { }.");
+  const version = (json as Record<string, unknown>).kineticSafeZones;
+  if (!Object.hasOwn(json, "kineticSafeZones"))
+    return fail(
+      `This isn't a Kinetic safe-zone file: it needs "kineticSafeZones": ${SAFE_ZONES_FORMAT} at the top.`,
+    );
+  if (typeof version === "number" && Number.isInteger(version) && version > SAFE_ZONES_FORMAT)
+    return fail(
+      `This file uses safe-zone format ${version}, made by a newer Kinetic. This version reads format ${SAFE_ZONES_FORMAT}.`,
+    );
+  if (version !== SAFE_ZONES_FORMAT)
+    return fail(`"kineticSafeZones" must be ${SAFE_ZONES_FORMAT}.`);
+
+  const parsed = ZoneSetFileSchema.safeParse(json);
+  if (!parsed.success) {
+    const [first, ...rest] = parsed.error.issues;
+    const more = rest.length
+      ? ` (and ${rest.length} more problem${rest.length === 1 ? "" : "s"})`
+      : "";
+    return fail(
+      `${first ? sentence(describeIssue(first, json)) : "The file isn't a valid safe-zone set."}${more}`,
+    );
+  }
+  const { kineticSafeZones: _v, ...fields } = parsed.data;
+  const set: ZoneSet = { id, ...fields };
+
+  // What the schema alone can't see: ids shared with the built-in phones, screens nobody defines,
+  // and a video area that leaves no room on one of the screens.
+  const builtinIds = new Set(builtins.map((d) => d.id));
+  const own = set.devices ?? [];
+  for (const [i, d] of own.entries())
+    if (builtinIds.has(d.id))
+      return fail(
+        `"devices" item ${i + 1} ("${d.id}"): "${d.id}" is a built-in phone already; give yours another id`,
+      );
+  for (const [i, s] of set.screens.entries())
+    if (!builtinIds.has(s) && !own.some((d) => d.id === s))
+      return fail(`"screens" item ${i + 1}: no phone has the id "${s}" (built-in or in "devices")`);
+  for (const d of screensOf(set, builtins)) {
+    const a = videoAreaRect(set, d);
+    if (!(a.w > 0 && a.h > 0))
+      return fail(`"videoArea": leaves no room for the video on ${d.name}`);
+  }
+  return { ok: true, set };
+}
+
+/** A reason about the whole file reads "The file has ...", not "has ...". */
+const sentence = (s: string) => (/^[a-z]/.test(s) ? `The file ${s}` : s);

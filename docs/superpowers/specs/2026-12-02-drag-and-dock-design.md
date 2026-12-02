@@ -268,12 +268,14 @@ The owner's decision (settings addendum, `docs/superpowers/specs/2026-12-01-sett
 
 ### 8.1 Where it lives
 
-- **Code:** `apps/desktop/src/ui/safe-zones/`.
-  - `schema.ts`: zod, the zone-set format below.
-  - `builtins.ts`: the prototype's `<safe-data>`, ported "as-is", per its own comment (`index.html:443`).
-  - `core.ts`: `fitScale`, `axisSpan`, `videoAreaRect`, `mapRegions`, `worstCase`, plus `clearShape` and `tiers` from `index.html:1475`–`1503`, made pure.
-  - `library.ts`: the zone registry, holding the built-ins plus the user's sets.
-- **Why the desktop app and not `packages/project`:** nothing outside the UI reads zones yet. When the MCP server or an edit-lint check needs them (M7), `core.ts` and `schema.ts` move down to `packages/project` unchanged. They import only zod.
+- **Code:**
+  - In `apps/desktop/src/shared/safe-zones/` (zod-only data and logic, not UI):
+    - `schema.ts`: zod, the zone-set format below.
+    - `builtins.ts`: the prototype's `<safe-data>`, ported "as-is", per its own comment (`index.html:443`).
+    - `core.ts`: `fitScale`, `axisSpan`, `videoAreaRect`, `mapRegions`, `worstCase`, plus `clearShape` and `tiers` from `index.html:1475`–`1503`, made pure. It also has `readZoneSetFile`, which validates a user's file.
+  - In `apps/desktop/src/ui/safe-zones/`: `library.ts`, the zone registry, holding the built-ins plus the user's sets.
+  - These three files moved from `src/ui/` to `src/shared/` during Task 12 (2026-12-02). They are not UI code. The UI look guards scan every script under `src/ui`, and the colour guard read the measurement notes' prose ("black bars", "Red LIVE count bubble") as colour literals.
+- **Why the desktop app and not `packages/project`:** nothing outside the desktop app reads zones yet. When the MCP server or an edit-lint check needs them (M7), `core.ts`, `schema.ts` and `builtins.ts` move down to `packages/project` unchanged. They import only zod.
 - **User sets:** one JSON file per set in the library folder, default `<userData>/library/safe-zones/`.
   - The main process lists and reads them (read-only in this build) through one narrow bridge call.
   - Names are confined to that folder: no `..`, no symlinks out, a size cap per file.
