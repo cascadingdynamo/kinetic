@@ -129,6 +129,8 @@ interface AppTree {
   asarFiles?: string[];
   /** File contents in the asar (path -> text; default: a production dist/ui.js). */
   asarContents?: Record<string, string>;
+  /** Bytes cut off the end of the asar (a truncated archive). */
+  asarCut?: number;
   /** Licence files left out of the app folder (default: all four are there). */
   without?: string[];
 }
@@ -146,7 +148,10 @@ function appTree(root: string, t: AppTree) {
   put(
     root,
     "resources/app.asar",
-    asar(t.asarFiles ?? ["dist/main.cjs", "package.json"], t.asarContents),
+    asar(t.asarFiles ?? ["dist/main.cjs", "package.json"], t.asarContents).subarray(
+      0,
+      t.asarCut ? -t.asarCut : undefined,
+    ),
   );
   const bin = t.esbuild === "win32-x64" ? "esbuild.exe" : "bin/esbuild";
   put(root, `resources/app.asar.unpacked/node_modules/@esbuild/${t.esbuild}/${bin}`);
@@ -301,6 +306,20 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     );
     expect(problems).toEqual([
       "kinetic_1.2.3_amd64.deb: dist/ui.js holds React's development build (react-stack-top-frame, .development.js); package builds must define NODE_ENV as production",
+    ]);
+  }, 60_000);
+
+  // A short read leaves the buffer's zero-filled tail, which holds no marker: fail closed.
+  it("catches an asar cut short inside dist/ui.js", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        deb: { esbuild: "linux-x64", asarContents: { "dist/ui.js": UI_DEVELOPMENT }, asarCut: 40 },
+      }),
+    );
+    const n = Buffer.byteLength(UI_DEVELOPMENT);
+    expect(problems).toEqual([
+      `kinetic_1.2.3_amd64.deb: app.asar is cut short in dist/ui.js (read ${n - 40} of ${n} bytes)`,
     ]);
   }, 60_000);
 

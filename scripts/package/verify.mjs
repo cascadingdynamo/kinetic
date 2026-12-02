@@ -107,10 +107,12 @@ function walk(root) {
  */
 async function asarHeader(fh) {
   const head = Buffer.alloc(16);
-  await fh.read(head, 0, 16, 0);
+  if ((await fh.read(head, 0, 16, 0)).bytesRead !== 16) throw new Error("app.asar is cut short");
   const len = head.readUInt32LE(12);
   const json = Buffer.alloc(len);
-  await fh.read(json, 0, len, 16);
+  if ((await fh.read(json, 0, len, 16)).bytesRead !== len) {
+    throw new Error("app.asar's header is cut short");
+  }
   return { tree: JSON.parse(json.toString("utf8")), dataStart: 8 + head.readUInt32LE(4) };
 }
 
@@ -134,7 +136,11 @@ async function asarFiles(file) {
   }
 }
 
-/** The text of `path` ("/" separated) inside an asar archive, or undefined if it is not packed in it. */
+/**
+ * The text of `path` ("/" separated) inside an asar archive, or undefined if it is not packed in
+ * it. Throws if the archive ends before the file does (a short read would leave a zero-filled
+ * tail, which no check could tell from real text).
+ */
 async function asarText(file, path) {
   const fh = await open(file, "r");
   try {
@@ -143,7 +149,10 @@ async function asarText(file, path) {
     for (const part of path.split("/")) node = node?.files?.[part];
     if (!node || node.files || node.unpacked || node.offset === undefined) return undefined;
     const buf = Buffer.alloc(node.size);
-    await fh.read(buf, 0, node.size, dataStart + Number(node.offset));
+    const { bytesRead } = await fh.read(buf, 0, node.size, dataStart + Number(node.offset));
+    if (bytesRead !== node.size) {
+      throw new Error(`app.asar is cut short in ${path} (read ${bytesRead} of ${node.size} bytes)`);
+    }
     return buf.toString("utf8");
   } finally {
     await fh.close();
@@ -159,7 +168,12 @@ const REACT_DEV_MARKERS = ["react-stack-top-frame", ".development.js"];
 
 /** Problems with the packaged UI bundle (dist/ui.js in the app.asar `file`). */
 async function checkUiBundle(file, label) {
-  const ui = await asarText(file, "dist/ui.js");
+  let ui;
+  try {
+    ui = await asarText(file, "dist/ui.js");
+  } catch (e) {
+    return [`${label}: ${e instanceof Error ? e.message : String(e)}`];
+  }
   if (ui === undefined) return [`${label}: app.asar has no dist/ui.js`];
   if (ui.length === 0) return [`${label}: app.asar has an empty dist/ui.js`];
   const found = REACT_DEV_MARKERS.filter((m) => ui.includes(m));
