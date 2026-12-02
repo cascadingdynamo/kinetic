@@ -29,7 +29,7 @@ Until milestone 3 there is no in-app editing. The only way the project changes i
 - **Packaging.** No AppImage or desktop entry (milestone 5).
 - **Performance tuning.** No adaptive preview resolution or performance settings (milestone 6). Milestone 2 only *shows* when playback can't keep up.
 - **AI.** No MCP server or AI panel (milestone 7).
-- **Not wanted:** popout or floating panels, a light theme, several videos per project, gamepad controls, customisable shortcuts (later).
+- **Not wanted:** popout or floating panels, a light theme, several videos per project, gamepad controls, customisable shortcuts (later). *The owner reversed the light theme on 2026-12-02: themes come before M4, see `ROADMAP.md`.*
 - **Out of scope:** the "should fix soon" items in the v0.1.0 handoff. They're triaged separately.
 
 ## 4. Anti-goals (failure even if it "works")
