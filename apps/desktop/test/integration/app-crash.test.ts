@@ -342,18 +342,23 @@ export default defineComponent<{ size: number; color: string }>({
     expect(await dialogOpen(second)).toBe(false);
   }, 90000);
 
-  it("SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog", async () => {
-    const userDataDir = temp();
-    const diagnosticsDir = temp();
-    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
-    await first.signal("SIGTERM");
-    const second = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(second)).toBe(false);
-    await second.kill();
-    const third = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
-  }, 90000);
+  // Windows has no SIGTERM to send: a kill there is always the hard kind.
+  it.skipIf(process.platform === "win32")(
+    "SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog",
+    async () => {
+      const userDataDir = temp();
+      const diagnosticsDir = temp();
+      const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+      await first.signal("SIGTERM");
+      const second = await launch({ userDataDir, diagnosticsDir });
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(await dialogOpen(second)).toBe(false);
+      await second.kill();
+      const third = await launch({ userDataDir, diagnosticsDir });
+      await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
+    },
+    90000,
+  );
 
   it("a CLI render with a throwing component between sessions → no dialog", async () => {
     const userDataDir = temp();

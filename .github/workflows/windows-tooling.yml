@@ -56,5 +56,14 @@ jobs:
           git config user.email "ci@users.noreply.github.com"
           git switch -c ci/windows-hook-smoke
           git commit --allow-empty -m "ci: windows hook smoke"
+      # The runner's screen is 1024x768, and Windows shrinks a window to fit the screen, so the
+      # tests' 2259x1271 and 1280x1600 windows came out 1024 wide. Linux runs them on a
+      # 2600x1700 virtual display (scripts/test-integration.mjs).
+      - name: A screen as big as the integration tests' windows
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 2560 -Height 1600 -Force
+          Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution
+      # Electron runs on the runner's own desktop session; there is no virtual display on Windows.
       - name: Integration tests
         run: npm run test:integration -- --silent=false

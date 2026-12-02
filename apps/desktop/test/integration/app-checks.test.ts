@@ -5,7 +5,6 @@
  * status bar.
  */
 import {
-  chmodSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -55,14 +54,16 @@ async function open(name: string): Promise<{ a: AppHarness; dir: string }> {
 describe("checks", () => {
   it("a component that throws shows a clip error row; clicking calls openInEditor with file and line", async () => {
     const { a } = await open("problems");
-    // The editor: a script that writes the arguments it got, one per line.
+    // The editor: node running a script that writes the arguments it got, one per line (a
+    // program, not a shell script, so it also starts on Windows).
     const log = join(temp(), "editor.log");
-    const script = join(temp(), "editor.sh");
-    writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n`);
-    chmodSync(script, 0o755);
-    await a.ui(
-      `window.kinetic.settings.update({ editorCommand: ${JSON.stringify(`"${script}" --at {line} {file}`)} })`,
+    const script = join(temp(), "editor.cjs");
+    writeFileSync(
+      script,
+      `require("node:fs").writeFileSync(${JSON.stringify(log)}, process.argv.slice(2).map((a) => a + "\\n").join(""));\n`,
     );
+    const editor = `"${process.execPath}" "${script}" --at {line} {file}`;
+    await a.ui(`window.kinetic.settings.update({ editorCommand: ${JSON.stringify(editor)} })`);
 
     const row = "[data-check-group=c1] [data-check=draw-threw] button";
     await vi.waitFor(
