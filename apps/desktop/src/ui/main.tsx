@@ -1,4 +1,6 @@
 /** The UI window's page: mounts the shell frame into #root. Styles come from ui.css (look/). */
+// First: the test input hooks must see input before any app module's listeners (test hooks only).
+import { testInput } from "./test-input.js";
 import "./look/index.css";
 import { createRoot } from "react-dom/client";
 import { setOverlay } from "./commands/overlays.js";
@@ -29,6 +31,12 @@ exposeForTests("__kineticTest", {
   panels: () =>
     getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
   api: createKineticApi("test"),
+  /** The input barrier's state (see installTestInput). */
+  input: testInput,
+  /** Where the page last saw the pointer. */
+  get lastPointer() {
+    return testInput?.lastPointer ?? null;
+  },
 });
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.

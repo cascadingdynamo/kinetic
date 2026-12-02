@@ -18,7 +18,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+} from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,11 +114,11 @@ describe("closed unexpectedly", () => {
     expect(await second.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
-      await new Promise((r) => setTimeout(r, 400));
+      await second.waitFor(ANIMATIONS_DONE, { label: "the dialog's open animation finished" });
       writeFileSync(join(SHOTS, "task-14-crash-dialog.png"), await second.capture());
     }
     expect(await clickButton(second, "Dismiss")).toBe(true);
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
     await second.quit();
 
     const third = await launch({ userDataDir, diagnosticsDir });
@@ -137,7 +143,7 @@ describe("closed unexpectedly", () => {
         ),
       { timeout: 15000 },
     );
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
   }, 90000);
 
   it("a window error, then the app killed → dialog with the report and the viewer", async () => {
@@ -145,7 +151,9 @@ describe("closed unexpectedly", () => {
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
     await first.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
-    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]));
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]), {
+      timeout: INPUT_WAIT_MS,
+    });
     await recorded(userDataDir, EXAMPLE_PROJECT);
     await first.kill();
 
@@ -158,10 +166,9 @@ describe("closed unexpectedly", () => {
       "Dismiss",
     ]);
     expect(await clickButton(second, "View report")).toBe(true);
-    await vi.waitFor(async () =>
-      expect(
-        await second.ui("document.querySelector('[data-report-viewer]')?.textContent"),
-      ).toContain("Test window error"),
+    await second.waitFor(
+      `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
+      { label: "the viewer shows the report" },
     );
     const headings = await second.ui(
       "[...document.querySelectorAll('[data-report-viewer] h3')].map((h) => h.textContent)",
@@ -194,9 +201,7 @@ describe("closed unexpectedly", () => {
     const sysBox = `${boxes}[1]`;
     const shape = `JSON.stringify([...document.querySelectorAll('dialog[open] footer button, dialog[open] footer label')].map((b) => { const r = b.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })) + JSON.stringify((() => { const r = document.querySelector('dialog[open]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })())`;
     // The dialog has finished opening when nothing animates.
-    await vi.waitFor(async () =>
-      expect(await second.ui("document.getAnimations().length")).toBe(0),
-    );
+    await second.waitFor(ANIMATIONS_DONE, { label: "the dialog's open animation finished" });
     const footerBefore = await second.ui(shape);
     await second.ui(`${box}.click()`);
     expect(await second.ui(`${box}.checked`)).toBe(false);
@@ -212,7 +217,7 @@ describe("closed unexpectedly", () => {
       await vi.waitFor(async () => {
         text = await second.clipboardText();
         expect(text.startsWith("copy-pending-")).toBe(false);
-      });
+      }, INPUT_WAIT_MS);
       return text;
     };
     const full = await copied();
@@ -229,14 +234,14 @@ describe("closed unexpectedly", () => {
     expect(await second.ui(`${sysBox}.checked`)).toBe(true);
     expect(await second.ui(shape)).toBe(footerBefore);
     if (SHOTS) {
-      await new Promise((r) => setTimeout(r, 400));
+      await second.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());
     }
     // Close goes back to the dialog; Dismiss ends it.
     expect(await clickButton(second, "Close")).toBe(true);
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true));
+    await second.waitFor(`!!${DIALOG}`, { label: "back to the dialog" });
     expect(await clickButton(second, "Dismiss")).toBe(true);
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
   }, 90000);
 
   it("a window error in a session that then quit cleanly → no dialog", async () => {
@@ -244,7 +249,9 @@ describe("closed unexpectedly", () => {
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
     await first.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
-    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]));
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]), {
+      timeout: INPUT_WAIT_MS,
+    });
     await first.quit();
     const second = await launch({ userDataDir, diagnosticsDir });
     await new Promise((r) => setTimeout(r, 1500));
@@ -289,14 +296,16 @@ describe("closed unexpectedly", () => {
     );
     // No dialog now: the page already says what happened.
     expect(await dialogOpen(first)).toBe(false);
-    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"));
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {
+      timeout: INPUT_WAIT_MS,
+    });
     await first.quit(); // a normal quit after the crash
 
     const second = await launch({ userDataDir, diagnosticsDir });
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
     expect(await buttons(second)).toContain("View report");
     expect(await clickButton(second, "Dismiss")).toBe(true);
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(false));
+    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
     await second.quit();
 
     const third = await launch({ userDataDir, diagnosticsDir });

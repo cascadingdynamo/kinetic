@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const example = join(desktopDir, "..", "..", "examples", "hello-short");
@@ -30,10 +30,9 @@ const temp = (): string => {
 const START = "!!document.querySelector('[data-start-screen]')";
 const DROP = "!!document.querySelector('[data-drop-overlay]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function shot(a: AppHarness, name: string) {
   if (!shots) return;
-  await sleep(600);
+  await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
   mkdirSync(shots, { recursive: true });
   writeFileSync(join(shots, name), await a.capture());
 }
@@ -202,24 +201,35 @@ describe("dropping a folder", () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
 
+    // What the page has drawn once it has handled a drag over it: a native drag is not in the
+    // barrier's input queue, so count the page's own dragover events, then wait two frames.
+    const a = app;
+    await a.ui(
+      "window.__drags = 0; addEventListener('dragover', () => window.__drags++, true); true",
+    );
+    const dragOver = async (files: string[]) => {
+      const seen = (await a.ui("window.__drags")) as number;
+      await a.dragFiles("dragEnter", files);
+      await a.dragFiles("dragOver", files);
+      await a.waitFor(`window.__drags > ${seen}`, { label: "the page handled the dragover" });
+      await a.ui(
+        "new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))",
+      );
+      return (await a.ui(DROP)) as boolean;
+    };
+
     const file = join(temp(), "notes.txt");
     writeFileSync(file, "hi");
-    await app.dragFiles("dragEnter", [file]);
-    await app.dragFiles("dragOver", [file]);
-    await sleep(200);
-    expect(await app.ui(DROP)).toBe(false);
+    expect(await dragOver([file])).toBe(false);
     await app.dragFiles("dragCancel", [file]);
 
     const two = [temp(), temp()];
-    await app.dragFiles("dragEnter", two);
-    await app.dragFiles("dragOver", two);
-    await sleep(200);
-    expect(await app.ui(DROP)).toBe(false);
+    expect(await dragOver(two)).toBe(false);
     await app.dragFiles("dragCancel", two);
 
-    await app.dragFiles("dragEnter", [example]);
-    await app.dragFiles("dragOver", [example]);
-    await until(app, DROP);
+    // The control: the same wait shows the overlay for one folder, so "false" above was read
+    // after the page had drawn what the drag made.
+    expect(await dragOver([example])).toBe(true);
     expect(await app.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
       "Open project",
     );

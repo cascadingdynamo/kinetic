@@ -5,7 +5,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -13,19 +13,12 @@ afterEach(async () => {
   app = undefined;
 });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
 }
-async function until(a: AppHarness, js: string) {
-  for (let i = 0; i < 50; i++) {
-    if (await a.ui(js)) return;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for: ${js}`);
-}
+const until = (a: AppHarness, js: string) => a.waitFor(js);
 const DIALOG = "!!document.querySelector('[data-settings]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
 
@@ -98,7 +91,7 @@ describe("settings dialog", () => {
     press(app, ",", ["control"]);
     await until(app, DIALOG);
     if (shots) {
-      await sleep(600); // let the open animation finish
+      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
       mkdirSync(shots, { recursive: true });
       writeFileSync(join(shots, "task-15-settings.png"), await app.capture());
     }

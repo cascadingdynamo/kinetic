@@ -6,7 +6,14 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  OPEN_WAIT_MS,
+  tabInto,
+} from "./app-harness.js";
 
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const SIZE: [number, number] = [1280, 800];
@@ -21,12 +28,12 @@ afterEach(async () => {
 
 async function start(args?: string[]): Promise<AppHarness> {
   app = await launchApp({ size: SIZE, folder: EXAMPLE_PROJECT, ...(args ? { args } : {}) });
-  const deadline = Date.now() + 20_000;
-  // The project is open once the check count has a number.
-  while (!(await app.ui(`!!document.querySelector('[data-status="checks"][data-count]')`))) {
-    if (Date.now() > deadline) throw new Error("the project did not open");
-    await new Promise((r) => setTimeout(r, 50));
-  }
+  // The project is open once the check count has a number. Opening the example project (first
+  // build and draw) takes longer than an input's effect, hence the project-open bound.
+  await app.waitFor(`!!document.querySelector('[data-status="checks"][data-count]')`, {
+    label: "the project opened",
+    timeoutMs: OPEN_WAIT_MS,
+  });
   return app;
 }
 
@@ -64,13 +71,12 @@ describe("sandbox badge", () => {
     expect(await a.ui("document.activeElement.matches(':focus-visible')")).toBe(true);
     expect(await a.ui("getComputedStyle(document.activeElement).outlineStyle")).not.toBe("none");
     const tip = async () => (await a.ui("document.querySelector('.k-tip')?.textContent")) as string;
-    const deadline = Date.now() + 5000;
-    while ((await tip()) !== LABEL && Date.now() < deadline) {
-      await new Promise((r) => setTimeout(r, 20));
-    }
+    await a.waitFor(`document.querySelector('.k-tip')?.textContent === ${JSON.stringify(LABEL)}`, {
+      label: "the badge's tooltip",
+    });
     expect(await tip()).toBe(LABEL);
     if (SHOTS) {
-      await new Promise((r) => setTimeout(r, 200)); // the tooltip's fade-in
+      await a.waitFor(ANIMATIONS_DONE, { label: "the tooltip's fade-in finished" });
       const png = await a.capture({ x: 0, y: SIZE[1] - 72, width: SIZE[0], height: 72 });
       writeFileSync(join(SHOTS, "sandbox-badge.png"), png);
     }
