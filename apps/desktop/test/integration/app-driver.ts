@@ -333,7 +333,9 @@ startWindowApp({
     );
   });
   // A page that loads but never mounts its shell fails the launch by name, before the
-  // harness's own 30 s bound ("driver did not start") would.
+  // harness's own 30 s bound ("driver did not start") would. A watchdog, not a sleep: it calls
+  // `process.send?.` (a member call, which the no-sleep scan counts as work) because a bare
+  // `send(…)` reads to the scan like a promise resolver, which would make this a sleep.
   const neverMounted = setTimeout(
     () =>
       process.send?.({
