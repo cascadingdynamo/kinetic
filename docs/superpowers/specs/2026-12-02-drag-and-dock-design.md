@@ -134,7 +134,7 @@ These stay:
 - **A panel-registry field, `minSize?: { width?: number; height?: number }`**, in CSS px at the current UI scale. The default is `DEFAULT_PANEL_MIN = { width: 60, height: 60 }`: a tab strip plus a little body. This is the prototype's 60 px (`index.html:873`). It is the M2 spec's `minSize?` (§8.4), now built.
 - A group's minimum is the largest of its tabs' minimums on each axis.
 - **The planner refuses** any drop that would leave a group below its minimum, unless today's layout already is (a small window). Refused drops draw no band (§2.6).
-- **Dockview enforces the same numbers on sashes.** `toSerialized` stamps every panel's `minimumWidth`/`minimumHeight` from the registry into the layout it loads (`dockview-core` `GroupviewPanelState`). A saved layout's stamps are ignored and re-stamped from the registry on every load, so the registry always wins.
+- **Dockview enforces the same numbers on sashes.** `toSerialized` stamps every panel's `minimumWidth`/`minimumHeight` from the registry into the layout it loads (`dockview-core` `GroupviewPanelState`). A saved layout's stamps are ignored and re-stamped from the registry on every load, so the registry always wins. Each tab of a group is stamped with the group's largest minimum plus its gap share, on both axes, because Dockview reads only the active tab's minimum, defaults to 100 px, and applies a minimum to the size including the gap (spike: `docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`; details in the plan's Task 4).
 - **The tab menu and Move panel… use the same planner,** so they refuse the same drops.
 - **Built-ins:** all panels keep the default for now. A panel that needs more, such as the M3 Timeline, sets its own.
 
@@ -148,7 +148,7 @@ These stay:
 
 - **`layout/dock-tree.ts`:** the prototype's tree. A `DockTree` is a leaf (group id, tabs, active) or a split (`dir: "row" | "col"`, children, fractional `sizes`). It also holds:
   - `normalize`, `removePanel`, `addTab`, `wrapLeaves`, `shape`, and `layoutRects(tree, area, gap)`;
-  - **`fromSerialized(json)`** and **`toSerialized(tree, { width, height }, panels, minSizes)`**, which convert to and from Dockview's JSON. Dockview stores no per-node orientation: it alternates with depth from `grid.orientation`. `normalize` keeps a child's `dir` different from its parent's, so the alternation always holds. Sizes become px by largest remainder, so siblings sum exactly to the parent. Group ids and active tabs survive the round trip.
+  - **`fromSerialized(json, gap)`** and **`toSerialized(tree, { width, height }, gap, panels, floorOf)`**, which convert to and from Dockview's JSON. Dockview stores no per-node orientation: it alternates with depth from `grid.orientation`. `normalize` keeps a child's `dir` different from its parent's, so the alternation always holds. Sizes become whole px by largest remainder, including the gap share, so siblings sum exactly to the parent; `toJSON` sizes are net of the gap, so `fromSerialized` adds the share back (plan, Task 2). Group ids and active tabs survive the round trip.
 - **`layout/seams.ts`:** `seamLines`, `slotShare`, `planSplit`, `planTab`, `bestSpan`, `reach`, `newSel`/`nextSel` and a `describe` function for the result words (§6). Minimum sizes come in as a function `minOf(groupId)`.
 
 Today's `tree.ts` (`createBeside`, `spanTarget`, `isDuplicateSpan`) and `regions.ts` (the compass) are deleted with their tests. `presets.ts` keeps its JSON output, and its `removePanel` import moves to the new tree through the converters.

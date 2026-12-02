@@ -94,23 +94,27 @@ git commit -m "docs(dock): dockview gap and size spike findings"
 - `type DockSplit = { t: "split"; dir: "row" | "col"; kids: DockTree[]; sizes: number[] }` (sizes are fractions that sum to 1)
 - `type DockTree = DockLeaf | DockSplit`
 - `normalize`, `removePanel(tree, pid) → { tree: DockTree | null; lone: string | null }`, `addTab(tree, gid, pid, index)`, `wrapLeaves(tree, W, side, leaf, share)`, `shape(tree)`, `leavesOf`, `groupOf`. These are ported from `index.html:692`–`774`, behaviour unchanged.
-- `layoutRects(tree, area: Rect, gap: number) → Map<string, Rect>` (group id → box), using the formula from Task 1.
-- `fromSerialized(j: SerializedLayout): DockTree`
-- `toSerialized(tree, size: { width; height }, panels: SerializedLayout["panels"], minOf: (panelId) => { width: number; height: number }) → SerializedLayout`
-  - Sizes become integer px by largest remainder.
-  - `minimumWidth`/`minimumHeight` are stamped into each `panels` entry.
+- `layoutRects(tree, area: Rect, gap: number) → Map<string, Rect>` (group id → box), using the formula from Task 1 (`docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`): in a split of n children, each child's drawn length is its gross px size − gap·(n − 1)/n, and child i starts at the sum of the gross sizes before it + i·gap/n. Gross px come from the same largest-remainder function as `toSerialized`, so the drawn slot and the loaded layout are one computation.
+- `fromSerialized(j: SerializedLayout, gap: number): DockTree`
+  - Dockview's `toJSON` sizes are **net** of the gap (siblings sum to parent − (n − 1)·gap). Add the share back before making fractions: `gross_i = size_i + gap·(n − 1)/n`, `fraction_i = gross_i / Σ gross`. Without it the fractions are biased by up to ~1.8 px at 1280 px.
+- `toSerialized(tree, size: { width; height }, gap: number, panels: SerializedLayout["panels"], floorOf: (groupId) => { width: number; height: number }) → SerializedLayout`
+  - Sizes are **gross** whole px (they include the gap share), by largest remainder, summing exactly to the split's length along its axis. That length is the parent's orthogonal drawn length, which can be fractional: round it before splitting. Dockview rounds fractional sizes itself, so floats would drift by up to 1 px.
+  - The root's `size` is the dock's orthogonal length; `grid.width`/`grid.height` are the dock's size.
+  - Every `panels` entry gets `minimumWidth` **and** `minimumHeight` from `floorOf` of its group (Task 4 supplies `floorOf`; until then tests pass a constant). Old stamps in the input are replaced.
   - `activeGroup` is kept when that group still exists.
+- **Always go through the converters.** Never load Dockview's own `toJSON` output back with `fromJSON` directly: the net sizes are rescaled and drift by up to ~1.8 px a round trip. Every load is `toSerialized(fromSerialized(j, gap), …)`.
 
 Steps:
 
 - [ ] **Step 1: failing tests.**
   - Port `test-tree.cjs` lines 194–198 (remove cases) and the tab-drop and normalize cases.
   - Converters:
-    - each built-in preset round-trips (`toSerialized(fromSerialized(j))` deep-equals `j` up to ±1 px sizes and the stamped minimums);
+    - each built-in preset round-trips (`toSerialized(fromSerialized(j, gap), …)` keeps the shape, ids and active tabs, and its sizes are the net sizes plus the share, ±1 px);
+    - net → gross: a row of three with net sizes 253.33, 714.33, 304.33 and gap 4 gives gross sizes summing to 1280;
     - a 200-case property test on random trees (depth ≤ 4, ≤ 8 groups, 1–3 tabs each) in both directions;
     - a root holding one leaf;
     - a layout saved before the rename (`problems`) still converts after `migrateLayout`.
-  - `layoutRects` of the Edit preset equals the boxes Task 1 measured.
+  - `layoutRects` of the Edit preset equals the boxes Task 1 measured (dock 1280×744, gap 4: Checks 0, 0, 253.33 × 519; Preview 257.33, 0, 714.33 × 519; Inspector 975.66, 0, 304.33 × 519; Timeline 0, 523, 1280 × 221), within 0.05 px.
   - An imports test: the file imports nothing but types from `./tree.js`/`dockview-core`, and no DOM globals.
 - [ ] **Step 2:** `npx vitest run apps/desktop/test/unit/layout-dock-tree.test.ts` → FAIL.
 - [ ] **Step 3:** Implement. `presets.ts` keeps producing JSON. Its `removePanel` stays the old one until Task 10 deletes `tree.ts`.
@@ -126,7 +130,7 @@ Steps:
 **Interfaces (produces):**
 - `seamLines(tree, area, gap) → Line[]` (`index.html:804`). Each `Line` has `{ o: "h" | "v"; pos; ticks: number[]; cands: Cand[] }`, and each `Cand` has `{ side; W: string[]; s; e; a; b }`.
 - `slotShare(base, W, cand, area, gap)` (`index.html:838`), with the 72 px slot clamp.
-- `planSplit(tree, pid, cand, newId, area, gap, minOf) → { plan; newId; dir } | { plan: null; noop?: true; off?: true }` (`index.html:853`). The 60 px rule becomes `minOf(groupId)` per axis: a group's min is the largest of its tabs' minimums. It is kept only when today's layout is not already tighter, as in the prototype.
+- `planSplit(tree, pid, cand, newId, area, gap, minOf) → { plan; newId; dir } | { plan: null; noop?: true; off?: true }` (`index.html:853`). The 60 px rule becomes `minOf(groupId)` per axis: a group's min is the largest of its tabs' minimums. **The rule is the same as Task 4's:** a plan is refused when a group's **drawn** box (`layoutRects`) would be below that min on either axis. Task 4 stamps min + gap share, so Dockview's sashes stop at exactly the same drawn size. It is kept only when today's layout is not already tighter, as in the prototype.
 - `planTab(tree, pid, gid, index)` (`index.html:877`).
 - `bestSpan(L, anchor, lo, hi, evalCand, side)`, `reach(L, anchor, evalCand)`, `newSel`, `nextSel` (`index.html:886`–`915`).
 - `describe(tree, drop, title) → string`, the result sentence (`index.html:1373`–`1387`):
@@ -162,7 +166,17 @@ Steps:
 
 **Files:**
 - Modify: `apps/desktop/src/ui/panels/registry.ts` (`minSize?: { width?: number; height?: number }`, `DEFAULT_PANEL_MIN`, `minOf(panelId)`)
-- Modify: `apps/desktop/src/ui/layout/api.ts` (every load goes through `toSerialized` with `minOf`, so registry minimums are stamped and stale stamps in saved layouts are replaced)
+- Modify: `apps/desktop/src/ui/layout/dock-tree.ts` (`floorOf(tree, groupId, minOf, gap) → { width; height }`)
+- Modify: `apps/desktop/src/ui/layout/api.ts` (every load goes through `toSerialized` with `floorOf`, so registry minimums are stamped and stale stamps in saved layouts are replaced) and `apps/desktop/src/ui/layout/dockview-adapter.ts` (after a tab drop, see below)
+
+What Dockview does (spike, `docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`), and what this task does about it:
+- **Dockview reads only the active tab's minimum** for a group, not the largest of its tabs.
+- **With nothing stamped, a group's minimum is 100 px**, not 60, on each axis separately. Stamp both width and height, always.
+- **A minimum bounds the gross size**, so a plain stamp of 240 lets the drawn box stop at 237.33.
+- **Decision: stamp, not group constraints.** `fromJSON` lays out and clamps inside the call, so only numbers already in the JSON prevent a wrong clamp at load; constraints set afterwards come too late. Every tab of a group is stamped with the same **group floor**, on both axes:
+  - `floor = (largest minimum of the group's tabs) + share`, where `share = gap·(n − 1)/n` for the nearest ancestor split along that axis (n = its children), or 0 when there is none;
+  - so the drawn box is at least the largest minimum, which is the rule Task 3's planner refuses by.
+- **A tab drop** is applied with `stack`, not a reload, so the moved panel would keep its old group's stamp. The adapter then sets the target group's floor with `group.api.setConstraints` (explicit group constraints win over the active tab's, spike Step 3). The next load recreates the groups, which clears it.
 - Test: `apps/desktop/test/unit/panel-registry.test.ts` (extend), `apps/desktop/test/integration/app-layout.test.ts` (one case)
 
 Steps:
@@ -172,8 +186,11 @@ Steps:
     - `minOf` falls back to 60 × 60;
     - a registered `minSize` wins per axis;
     - a group min is the largest of its tabs';
+    - `floorOf` adds the share: a group in a row of three, gap 4, min 240 → floor width 242.67; a full-width group → floor width 240;
+    - both axes are always stamped, on every tab of the group, with the group floor;
     - a saved layout stamped with other numbers is re-stamped on load.
-  - Integration, at 1280×800: register a test panel with `minSize: { width: 240 }` (test hook), show it, and drag its sash toward it with real mouse input. `settle()`, then its width is ≥ 240 − 1.
+  - Integration, at 1280×800: register a test panel with `minSize: { width: 240 }` (test hook), show it, and drag its sash toward it with real mouse input. `settle()`, then its drawn width is ≥ 240 (not 240 − 1: the stamp includes the share, so the drawn box stops at the minimum itself; a plain stamp would stop at 237.33 and must fail this test).
+  - Integration: drop the test panel as a tab into a group, drag that group's sash, and its drawn width still stops at ≥ 240 (the `setConstraints` path).
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement.
 - [ ] **Step 4:** Pass, then the full `npm run check`.
@@ -186,6 +203,7 @@ Steps:
   - base block: the warm neutrals for the whole app (design §3; Q1, decided by the owner).
   - new tokens: `--k-dock-gap` 4px, `--k-radius-dock` 2px, `--k-dock-ring`, `--k-tab-underline`, `--k-tab-underline-active`, `--k-sash-hover`, `--k-sash-active`
 - Modify: `apps/desktop/src/ui/layout/layout.css` (the Quiet rules, `index.html:221`–`230`), `apps/desktop/src/ui/layout/dockview-adapter.ts` (`THEME.gap` from the token, read once at mount)
+- **The outer gutter:** Dockview puts the gap only between groups; the dock edges are flush (spike Step 1). The 4 px gutter around the dock edge is **padding on the dock host** (`--k-dock-gap`), and the area for `layoutRects` and `toSerialized` is the host's **content box** (inset by the gap on every side), not its border box.
 - Test:
   - `apps/desktop/test/integration/app-look.test.ts` (extend);
   - the kit contrast tests (they recompute every pair);
@@ -336,7 +354,7 @@ Steps:
 
 **Files:**
 - Modify: `apps/desktop/src/ui/layout/api.ts`
-  - `dragDeps` builds the geometry from `fromSerialized(toJSON())`, `dock.strips()` and `minOf`;
+  - `dragDeps` builds the geometry from `fromSerialized(toJSON(), gap)`, `dock.strips()` and `minOf`;
   - `previewDrop`/`applyDrop` replace `previewChoice`/`applyChoice`: a tab drop uses `stack` with its index, a split loads `toSerialized(plan)`, then both slide, focus the moved tab and announce `describe(...)`.
 - Modify: `apps/desktop/src/ui/layout/dockview-adapter.ts`
   - add: `strips()`, `setMakingRoom` on `KTab`, and the fresh-group fade in `slideFrom`;
