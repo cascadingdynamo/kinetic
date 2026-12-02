@@ -106,6 +106,7 @@ function SizeSection({ initial }: { initial: number }) {
       </h3>
       <Slider
         label="Size"
+        name="Interface size"
         hint="Makes text and controls larger or smaller. Changes apply as you go."
         min={SIZE_MIN}
         max={SIZE_MAX}

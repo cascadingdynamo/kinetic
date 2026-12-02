@@ -4,6 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
+import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
@@ -58,5 +59,26 @@ describe("IconButton text", () => {
     expect(html).toContain('aria-label="Zoom: 100%"');
     expect(html).toMatch(/>100%<\/button>/);
     expect(/class="(k-iconbtn[^"]*)"/.exec(html)?.[1]).toBe("k-iconbtn k-iconbtn--text");
+  });
+});
+
+describe("Slider name", () => {
+  const slider = (name?: string) =>
+    renderToStaticMarkup(
+      h(Slider, {
+        label: "Size",
+        min: 1,
+        max: 3,
+        step: 1,
+        value: 2,
+        valueText: (v: number) => `${v}`,
+        onChange: () => {},
+        onCommit: () => {},
+        ...(name ? { name } : {}),
+      }),
+    );
+  it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
+    expect(slider("Interface size")).toContain('aria-label="Interface size"');
+    expect(slider()).not.toContain("aria-label");
   });
 });

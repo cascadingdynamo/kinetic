@@ -2,12 +2,14 @@
  * Slider: pick a number in a range by dragging. A native range input with a label above and an
  * optional hint below. `onChange` runs on every move (apply it live); `onCommit` runs once the
  * user lets go: pointer up, key up or leaving the slider (save it there). `valueText` is what a
- * screen reader says ("120 percent").
+ * screen reader says ("120 percent"). `name` is a fuller accessible name when the visible label
+ * leans on a heading ("Interface size" for "Size"); it must contain the label (WCAG 2.5.3).
  */
 import { useId } from "react";
 
 export interface SliderProps {
   label: string;
+  name?: string;
   hint?: string;
   min: number;
   max: number;
@@ -20,6 +22,7 @@ export interface SliderProps {
 
 export function Slider({
   label,
+  name,
   hint,
   min,
   max,
@@ -43,6 +46,7 @@ export function Slider({
         max={max}
         step={step}
         value={value}
+        aria-label={name}
         aria-describedby={hint ? `${id}-hint` : undefined}
         aria-valuetext={valueText(value)}
         onChange={(e) => onChange(Number(e.target.value))}
