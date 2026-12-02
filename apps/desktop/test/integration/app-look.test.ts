@@ -214,7 +214,7 @@ describe("menu highlight", () => {
     writeFileSync(join(dir, name), await a.capture());
   };
 
-  it("opened by click: focus moves in, but nothing is highlighted until hover", async () => {
+  it("opened by click: focus moves into the menu, nothing is selected until hover", async () => {
     const a = await open();
     const c =
       (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
@@ -234,8 +234,10 @@ describe("menu highlight", () => {
       button: "left",
       clickCount: 1,
     });
-    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));
-    expect(await a.ui(FIRST)).toEqual({ focused: true, bg: "rgba(0, 0, 0, 0)" });
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    );
+    expect(await a.ui(FIRST)).toEqual({ focused: false, bg: "rgba(0, 0, 0, 0)" });
     // The pointer is on the title, not an item: hovering an item still highlights it.
     await shot(a, "after-menu-click.png");
     const r =
@@ -245,6 +247,63 @@ describe("menu highlight", () => {
     await vi.waitFor(async () =>
       expect(await a.ui(FIRST)).not.toMatchObject({ bg: "rgba(0, 0, 0, 0)" }),
     );
+  });
+
+  const clickFile = async (a: AppHarness) => {
+    const c =
+      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const [x, y] = [c[0] as number, c[1] as number];
+    a.input({ type: "mouseMove", x, y });
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    );
+  };
+  const press = (a: AppHarness, keyCode: string) => {
+    a.input({ type: "keyDown", keyCode });
+    a.input({ type: "keyUp", keyCode });
+  };
+  const ACTIVE = "document.activeElement?.textContent";
+
+  it("opened by click, ArrowDown selects the first item and ArrowUp the last", async () => {
+    const a = await open();
+    await clickFile(a);
+    press(a, "Down");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open settings/));
+    expect(await a.ui(FIRST)).toMatchObject({ focused: true });
+  });
+
+  it("opened by click, ArrowUp selects the last item", async () => {
+    const a = await open();
+    await clickFile(a);
+    press(a, "Up");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open recent/));
+  });
+
+  it("opened by click, Enter and Space do nothing", async () => {
+    const a = await open();
+    await clickFile(a);
+    press(a, "Enter");
+    press(a, "Space");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
+    expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu");
+    expect(await a.ui("!!document.querySelector('[data-settings], .k-settings')")).toBe(false);
+  });
+
+  it("hover moves the selection; the arrow keys go on from the hovered item", async () => {
+    const a = await open();
+    await clickFile(a);
+    const p =
+      (await a.ui(`(() => { const b = document.querySelectorAll('[role=menu] [role=menuitem]')[2].getBoundingClientRect();
+      return [Math.round(b.left + 20), Math.round(b.top + b.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: (p[0] as number) + 1, y: p[1] as number });
+    a.input({ type: "mouseMove", x: p[0] as number, y: p[1] as number });
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open example project/));
+    press(a, "Down");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Close project/));
   });
 
   it("opened by keyboard: the first item is highlighted", async () => {

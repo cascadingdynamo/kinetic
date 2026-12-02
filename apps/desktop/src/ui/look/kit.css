@@ -306,6 +306,7 @@ textarea {
 .k-menu-item:hover .k-kbd {
   color: var(--k-text);
 }
+.k-menu:focus,
 .k-menu-item:focus {
   outline: none;
 }

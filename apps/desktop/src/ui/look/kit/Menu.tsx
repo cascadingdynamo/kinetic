@@ -63,6 +63,7 @@ export function Menu({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
   const [keys, setKeys] = useState(lastKeyboard);
+  const openedByKeys = useRef(keys);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -87,7 +88,11 @@ export function Menu({
     const el = ref.current;
     if (!placed || inline || !el) return;
     const opener = document.activeElement as HTMLElement | null;
-    enabledItems(el)[0]?.focus();
+    // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
+    // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
+    // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
+    if (openedByKeys.current) enabledItems(el)[0]?.focus();
+    else el.focus();
     return () => {
       if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
         opener.focus();
@@ -130,6 +135,11 @@ export function Menu({
         break;
       case "Escape":
         onClose();
+        break;
+      case "Enter":
+      case " ":
+        // Nothing selected yet: do nothing, and keep the key from reaching global shortcuts.
+        if (document.activeElement !== el) return;
         break;
       case "Tab":
         if (inline) return;
@@ -179,7 +189,8 @@ function MenuItem({
       className="k-menu-item"
       disabled={item.disabled}
       tabIndex={-1}
-      onPointerEnter={item.onHover}
+      // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
+      onPointerEnter={(e) => (item.disabled ? item.onHover?.() : e.currentTarget.focus())}
       onFocus={item.onHover}
       onClick={() => {
         onClose();
