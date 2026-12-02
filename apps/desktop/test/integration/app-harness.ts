@@ -31,6 +31,13 @@ export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEve
  */
 export const INPUT_WAIT_MS = 10_000;
 
+/**
+ * True once no animation or transition in the page is still running (infinite ones, such as a
+ * spinner, never finish and are not counted): what a screenshot waits for instead of a delay.
+ */
+export const ANIMATIONS_DONE = `document.getAnimations().every((x) => x.playState !== "running" ||
+  x.effect?.getComputedTiming().iterations === Infinity)`;
+
 export interface WaitOptions {
   /** How long to poll before failing (default INPUT_WAIT_MS). */
   timeoutMs?: number;
@@ -106,8 +113,6 @@ export interface AppHarness {
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function launchApp(o: {
   size: [number, number];
@@ -278,11 +283,12 @@ export async function launchApp(o: {
   };
   if (o.folder) {
     // The project opens a moment after the page loads; until then the start screen is up and
-    // the editor behind it ignores input.
-    for (let i = 0; i < 100; i++) {
-      if (await harness.ui("!document.querySelector('[data-start-screen]')")) break;
-      await sleep(100);
-    }
+    // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
+    // with its error.
+    await harness.waitFor(
+      "!document.querySelector('[data-start-screen]') || !!document.querySelector('[data-start-error]')",
+      { label: "the launch folder handled (project open, or the start screen's error)" },
+    );
   }
   return harness;
 }
@@ -302,19 +308,15 @@ export async function tabInto(
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
-  const moved = () => app.ui("document.activeElement !== window.__tabMark") as Promise<boolean>;
   let first = "";
   for (let i = 0; i < maxPresses; i++) {
     if (await inside()) return { presses: i, first };
     await mark();
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
-    // wait for the press to move the focus (a condition, not a delay)
-    const deadline = Date.now() + 5000;
-    while (!(await moved())) {
-      if (Date.now() > deadline) throw new Error(`Tab press ${i + 1} did not move the focus`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await app.waitFor("document.activeElement !== window.__tabMark", {
+      label: `Tab press ${i + 1} moves the focus`,
+    });
     if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
   }
   if (!(await inside())) throw new Error(`Tab never reached ${selector}`);

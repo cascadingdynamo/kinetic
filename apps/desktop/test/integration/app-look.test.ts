@@ -7,15 +7,19 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  tabInto,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
   await app?.quit();
   app = undefined;
 });
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describe("look", () => {
   it("tokens are defined", async () => {
@@ -223,9 +227,9 @@ describe("menu highlight", () => {
   const ITEMS = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => ({ text: b.textContent, disabled: b.disabled }))`;
   type Item = { text: string; disabled: boolean };
   const shot = async (a: AppHarness, name: string) => {
-    await new Promise((r) => setTimeout(r, 500));
     const dir = process.env.MENU_SHOTS;
     if (!dir) return;
+    await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, name), await a.capture());
   };
@@ -309,7 +313,7 @@ describe("menu highlight", () => {
     await clickFile(a);
     press(a, "Enter");
     press(a, "Space");
-    await new Promise((r) => setTimeout(r, 300));
+    await a.settle(); // both keys handled, and whatever they did has rendered
     expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
     expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu");
     expect(await a.ui("!!document.querySelector('[data-settings], .k-settings')")).toBe(false);
@@ -378,7 +382,7 @@ describe.skipIf(!shots).each([
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('[role=tooltip]')")).toBe(true),
       );
-      await sleep(400);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the tooltip's fade finished" });
       mkdirSync(shots as string, { recursive: true });
       writeFileSync(
         join(

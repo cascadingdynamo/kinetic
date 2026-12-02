@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -108,7 +108,7 @@ describe("closed unexpectedly", () => {
     expect(await second.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
-      await new Promise((r) => setTimeout(r, 400));
+      await second.waitFor(ANIMATIONS_DONE, { label: "the dialog's open animation finished" });
       writeFileSync(join(SHOTS, "task-14-crash-dialog.png"), await second.capture());
     }
     expect(await clickButton(second, "Dismiss")).toBe(true);
@@ -229,7 +229,7 @@ describe("closed unexpectedly", () => {
     expect(await second.ui(`${sysBox}.checked`)).toBe(true);
     expect(await second.ui(shape)).toBe(footerBefore);
     if (SHOTS) {
-      await new Promise((r) => setTimeout(r, 400));
+      await second.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());
     }
     // Close goes back to the dialog; Dismiss ends it.

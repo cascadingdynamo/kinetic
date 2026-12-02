@@ -6,7 +6,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -14,7 +14,6 @@ afterEach(async () => {
   app = undefined;
 });
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift" | "alt")[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
@@ -23,13 +22,7 @@ function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift" |
 function type(a: AppHarness, text: string) {
   for (const ch of text) press(a, ch);
 }
-async function until(a: AppHarness, js: string) {
-  for (let i = 0; i < 50; i++) {
-    if (await a.ui(js)) return;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for: ${js}`);
-}
+const until = (a: AppHarness, js: string) => a.waitFor(js);
 /** Two animation frames: a render, its layout effects and any queued scroll events have run. */
 const frames = (a: AppHarness) =>
   a.ui("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");
@@ -39,7 +32,7 @@ const SHORTCUTS = "!!document.querySelector('[data-shortcut-list]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
 async function shot(a: AppHarness, name: string) {
   if (!shots) return;
-  await sleep(500); // let the open animation finish
+  await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
   mkdirSync(shots, { recursive: true });
   writeFileSync(join(shots, name), await a.capture());
 }

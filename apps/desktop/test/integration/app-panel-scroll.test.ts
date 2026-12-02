@@ -20,16 +20,9 @@ import { type AppHarness, launchApp } from "./app-harness.js";
 const OK_PROJECT = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures", "ok");
 const L = "window.__kineticLayout";
 const T = "window.__kineticTest";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let a: AppHarness;
 
-async function until(js: string) {
-  for (let i = 0; i < 50; i++) {
-    if (await a.ui(js)) return;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for: ${js}`);
-}
+const until = (js: string) => a.waitFor(js);
 /** Two animation frames: layout, paint and any queued scroll events have run. */
 const frames = () =>
   a.ui("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r(0))))");

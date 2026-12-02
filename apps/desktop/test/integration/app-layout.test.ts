@@ -7,7 +7,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -17,13 +17,7 @@ afterEach(async () => {
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until(a: AppHarness, js: string, tries = 50) {
-  for (let i = 0; i < tries; i++) {
-    if (await a.ui(js)) return;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for: ${js}`);
-}
+const until = (a: AppHarness, js: string) => a.waitFor(js);
 function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
@@ -41,7 +35,7 @@ function dblclick(a: AppHarness, x: number, y: number) {
 const shots = process.env.KINETIC_LOOK_SHOTS;
 async function shot(a: AppHarness, name: string) {
   if (!shots) return;
-  await sleep(500);
+  await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
   mkdirSync(shots, { recursive: true });
   writeFileSync(join(shots, name), await a.capture());
 }
@@ -83,7 +77,7 @@ async function settledRect(a: AppHarness, id: string): Promise<Rect> {
       return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
     if (r !== "" && r === last) return JSON.parse(r) as Rect;
     last = r;
-    await sleep(50);
+    await new Promise((r) => setTimeout(r, 50)); // wait-loop
   }
   throw new Error(`the group of ${id} never settled`);
 }
@@ -292,8 +286,7 @@ describe.each([
     const [x2, y2] = (await a.ui(tabCentre("preview"))) as [number, number];
     dblclick(a, x2, y2);
     await until(a, `!${L}.isMaximized("preview")`);
-    await sleep(100);
-    expect(off((await a.ui(groupRect("preview"))) as Rect, before)).toBeLessThanOrEqual(1);
+    expect(off(await settledRect(a, "preview"), before)).toBeLessThanOrEqual(1);
   });
 
   it("tab menu: Live Checks → next to Preview offers the compass choices; they land where previewed (0–6 px)", async () => {
@@ -385,7 +378,7 @@ describe.each([
     )) as string[];
     expect(ids).toContain("checks");
     for (const id of ids) await a.ui(`${L}.closePanel(${JSON.stringify(id)})`);
-    await sleep(300);
+    await a.settle(); // the closes have rendered
     expect(
       await a.ui(
         "[...document.querySelectorAll('.dv-groupview')].filter((g) => !g.querySelector('.k-tab')).length",
@@ -444,14 +437,17 @@ describe.each([
   it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
     const a = await start(tmpUserData());
     const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
+    // The suggestion is decided as the saved layout is restored (Dock.tsx suggestCompactOnce),
+    // which start() has waited for; settle() lets a toast it raised render.
     if (width >= 1400) {
-      await sleep(800);
+      await a.settle();
       expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
       return;
     }
     await until(a, `${SUGGESTION}.length === 1`);
     await a.resize(1100, 700); // still narrow: no second suggestion
-    await sleep(300);
+    await until(a, "innerWidth <= 1100");
+    await a.settle(); // the page's resize handling has run and rendered
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(1);
     await a.ui(
       `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't ask again").click()`,
@@ -459,7 +455,7 @@ describe.each([
     await until(a, "window.kinetic.settings.get().then(s => s.dismissedCompactHint === true)");
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
     const b = await relaunch(a);
-    await sleep(800);
+    await b.settle();
     expect(await b.ui(`${SUGGESTION}.length`)).toBe(0);
   });
 
@@ -529,7 +525,7 @@ describe.each([
         a,
         `(() => { const a = ${groupRect(ids[l] as string)}, b = ${groupRect(ids[r] as string)}; return Math.abs(a.w - b.w) <= 2; })()`,
       );
-      await sleep(100);
+      await a.settle();
       const after = (await a.ui(groupRect(ids[other] as string))) as Rect;
       expect(Math.abs(after.w - (before[other] as Rect).w)).toBeLessThanOrEqual(1);
     });
@@ -620,7 +616,7 @@ describe.each([
     await a.ui("window.__crash = false");
     for (let i = 0; i < 40 && !(await a.ui(`document.activeElement === ${TRY_AGAIN}`)); i++) {
       press(a, "Tab");
-      await sleep(30);
+      await a.settle();
     }
     expect(await a.ui(`document.activeElement === ${TRY_AGAIN}`)).toBe(true);
     // a native button activates on the keypress that follows keyDown, so send the char too

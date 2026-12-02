@@ -7,7 +7,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -28,6 +28,10 @@ function type(a: AppHarness, text: string) {
   for (const ch of text) press(a, ch);
 }
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
+/** Waits until the page has drawn `n` more animation frames (playback advances on them). */
+const pageFrames = (a: AppHarness, n: number) =>
+  a.ui(`new Promise((r) => { let k = 0; const t = () => (++k >= ${n} ? r(0) : requestAnimationFrame(t));
+    requestAnimationFrame(t); })`);
 
 async function open(size: [number, number] = [1280, 800]): Promise<AppHarness> {
   const a = await launchApp({ size, folder: EXAMPLE_PROJECT });
@@ -51,12 +55,12 @@ describe("playback", () => {
     const a = await open();
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
-    await sleep(500);
+    await a.waitFor(`${STORE}.playback.frame > 5`, { label: "playback advanced past frame 5" });
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
     const f = await frame(a);
     expect(f).toBeGreaterThan(5);
-    await sleep(300);
+    await pageFrames(a, 10); // playing, ten page frames would move it on by about five
     expect(await frame(a)).toBe(f);
     // The canvas shows the paused frame.
     await vi.waitFor(async () =>
@@ -133,7 +137,6 @@ describe("playback", () => {
     const a = await open();
     await a.ui(`${STORE}.setFrame(40)`);
     press(a, "Space");
-    await sleep(400);
     await vi.waitFor(async () => expect(await frame(a)).toBeGreaterThan(41));
     press(a, "Enter");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
@@ -145,7 +148,7 @@ describe("playback", () => {
     await a.ui("document.querySelector('[data-transport=toggle]').focus()");
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
-    await sleep(200);
+    await a.settle(); // the whole press (keyUp too) handled: a second toggle would show now
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
@@ -158,7 +161,7 @@ describe("playback", () => {
     )) as [number, number];
     a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-    await sleep(100);
+    await a.settle();
   }
 
   it("after clicking a panel tab, Space still plays", async () => {
@@ -222,7 +225,7 @@ describe("playback", () => {
       ),
     );
     press(a, "Space");
-    await sleep(300);
+    await a.waitFor(`${STORE}.playback.frame > 60`, { label: "playback moved on from 60" });
     press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
     expect(await frame(a)).toBeGreaterThan(60);
@@ -274,7 +277,8 @@ describe.skipIf(!shots)("preview screenshots", () => {
         { timeout: 15000 },
       );
       const save = async (name: string) => {
-        await sleep(700);
+        await a.settle(); // the change before the shot has rendered
+        await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
         mkdirSync(shots as string, { recursive: true });
         writeFileSync(join(shots as string, `task-12-${name}-${size[0]}.png`), await a.capture());
       };

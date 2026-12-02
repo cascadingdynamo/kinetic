@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
@@ -322,10 +322,8 @@ describe("checks", () => {
       { timeout: 15000 },
     );
     const f1 = (await a.ui(`${STORE}.playback.frame`)) as number;
-    await sleep(600);
-    const f2 = (await a.ui(`${STORE}.playback.frame`)) as number;
+    await a.waitFor(`${STORE}.playback.frame > ${f1 + 5}`, { label: "playback moved on 5 frames" });
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
-    expect(f2).toBeGreaterThan(f1 + 5);
     // The canvas centre is the placeholder's red (#ff2d55).
     const px = await a.ui(`(() => {
       const src = document.querySelector('[data-preview-canvas]');
@@ -350,7 +348,7 @@ describe("checks", () => {
     const shoot = async (name: string) => {
       if (!shots) return;
       mkdirSync(shots, { recursive: true });
-      await sleep(300);
+      await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(shots, name), await a.capture());
     };
     const codes = async () => (await a.ui(`${STORE}.problems.map((p) => p.code)`)) as string[];
