@@ -24,6 +24,20 @@ export function uiFiles(ext: RegExp, dir: string = UI_DIR): string[] {
     });
 }
 
+/**
+ * The UI sources every guard scans: "script" is every `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`,
+ * `.mts` and `.cts` file (type declarations aside), "css" every `.css` file. One list for all
+ * guards, so a file type no guard reads cannot slip past one of them.
+ */
+export function uiSources(kind: "script" | "css"): string[] {
+  return kind === "css" ? uiFiles(/\.css$/) : uiFiles(/./).filter(isUiScript);
+}
+
+/** True for a script file name `uiSources("script")` reads (a type declaration is not one). */
+export function isUiScript(name: string): boolean {
+  return /\.(?:[mc]?[jt]s|[jt]sx)$/.test(name) && !/\.d\.[mc]?ts$/.test(name);
+}
+
 /** Path relative to UI_DIR, always with `/` (so findings and opt-out keys match on every OS). */
 export function rel(file: string): string {
   return relative(UI_DIR, file).split(sep).join("/");
@@ -159,20 +173,6 @@ export function cssDeclarations(css: string): CssDeclaration[] {
   return out;
 }
 
-/** Every class name used in the rule selectors (without the dot), in source order, once each. */
-export function classSelectors(css: string): string[] {
-  const text = stripComments(css, "css");
-  const names = new Set<string>();
-  const re = /([^{};]+)\{/g;
-  for (let m = re.exec(text); m; m = re.exec(text)) {
-    const prelude = (m[1] as string).trim();
-    if (prelude.startsWith("@")) continue;
-    const bare = prelude.replace(/"[^"]*"|'[^']*'|\[[^\]]*\]/g, "");
-    for (const c of bare.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) names.add(c[1] as string);
-  }
-  return [...names];
-}
-
 /** An opt-out: the reason, or the reason and how many identical findings it covers (default 1). */
 export type OptOut = string | { reason: string; count: number };
 
@@ -293,7 +293,10 @@ export function selectors(css: string): string[] {
   return out;
 }
 
-/** Every class a stylesheet selects (attribute values and strings aside), lower-case. */
+/**
+ * Every class a stylesheet selects (attribute values and strings aside), lower-case, CSS escapes
+ * read (`.k-\69 con` is `k-icon`), in source order, once each.
+ */
 export function selectedClasses(rawCss: string): string[] {
   const out = new Set<string>();
   for (const sel of selectors(decodeCss(rawCss))) {
@@ -310,16 +313,17 @@ export function classTokens(src: string): string[] {
 }
 
 /**
- * Every `k-*` class the kit writes in its markup: the string and template literals of
- * `look/kit/*.tsx` and `look/icons.tsx`, comments stripped, split names joined. A name built
- * from a template (`` `k-iconbtn--${size}` ``) counts as its base (`k-iconbtn`), and a modifier
- * counts too (`k-btn--primary`). Not read from `kit.css`, which still holds app styles.
+ * Every `k-*` class the kit writes in its markup: the string and template literals of every
+ * script under `look/kit/` (any depth, the same walk as the showcase check) and `look/icons.tsx`,
+ * comments stripped, split names joined. A name built from a template (`` `k-iconbtn--${size}` ``)
+ * counts as its base (`k-iconbtn`), and a modifier counts too (`k-btn--primary`). Read from the
+ * markup, not from `kit.css`, so a stylesheet rule cannot vouch for itself.
  */
 export function kitClasses(): Set<string> {
   const out = new Set<string>();
-  const files = uiFiles(/\.tsx$/).filter((f) => {
+  const files = uiSources("script").filter((f) => {
     const r = rel(f);
-    return r === "look/icons.tsx" || (r.startsWith("look/kit/") && !r.slice(9).includes("/"));
+    return r === "look/icons.tsx" || r.startsWith("look/kit/");
   });
   for (const f of files) {
     const text = joinStrings(decodeJs(stripComments(readFileSync(f, "utf8"), "ts")));

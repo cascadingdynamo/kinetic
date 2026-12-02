@@ -8,15 +8,16 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
-  classSelectors,
   cssDeclarations,
   finding,
   inKit,
+  isUiScript,
   type OptOut,
   rel,
+  selectedClasses,
   stripComments,
   UI_DIR,
-  uiFiles,
+  uiSources,
 } from "./look-scan.js";
 
 /** Opt-outs: `"<path>: <source line>"`: reason. A stale entry fails like a violation. */
@@ -29,7 +30,7 @@ const OPT_OUTS: Record<string, OptOut> = {
 
 const ICONS = join(UI_DIR, "look", "icons.tsx");
 const read = (f: string): string => readFileSync(f, "utf8");
-const srcFiles = (): string[] => uiFiles(/\.[cm]?[jt]sx?$/).filter((f) => !/\.d\.[cm]?ts$/.test(f));
+const srcFiles = (): string[] => uiSources("script");
 
 /** The source line holding `index`, as a finding. */
 function lineOf(file: string, code: string, index: number): [number, string] {
@@ -110,7 +111,7 @@ function restyleFindings(file: string, css: string): string[] {
   for (const m of code.matchAll(/([^{};]+)\{/g)) {
     const prelude = (m[1] as string).trim();
     if (prelude.startsWith("@")) continue;
-    const cls = classSelectors(`${prelude} {}`).some((c) => ICON_CLASS.test(c));
+    const cls = selectedClasses(`${prelude} {}`).some((c) => ICON_CLASS.test(c));
     const attr = /\[\s*class\s*[*^$~|]?=\s*["']?[^\]]*k-icon/i.test(prelude);
     const el = /(^|[\s>+~,(])(svg)(?![\w-])/i.test(
       prelude.replace(/\[[^\]]*\]|"[^"]*"|'[^']*'/g, ""),
@@ -174,7 +175,7 @@ describe("icon guard", () => {
       ...srcFiles()
         .filter((f) => f !== ICONS)
         .flatMap((f) => tsFindings(f, read(f))),
-      ...uiFiles(/\.css$/).flatMap((f) => cssDrawFindings(f, read(f))),
+      ...uiSources("css").flatMap((f) => cssDrawFindings(f, read(f))),
     ];
     expect(checkOptOuts(found, OPT_OUTS)).toEqual(none);
   });
@@ -254,7 +255,7 @@ describe("icon guard", () => {
 
 describe("icon sizes", () => {
   it("are props, not restyles", () => {
-    const found = uiFiles(/\.css$/).flatMap((f) => [
+    const found = uiSources("css").flatMap((f) => [
       ...restyleFindings(f, read(f)),
       ...tokenFindings(f, read(f)),
     ]);
@@ -360,15 +361,14 @@ describe("icon drift traps", () => {
       expect(tokenFindings("/x/ui/a.css", css), css).toHaveLength(1);
     expect(tokenFindings("/x/ui/a.css", ".a { width: var(--k-icon); }")).toEqual([]);
     expect(tokenFindings(kit, ":root { --k-icon: 16px; }")).toEqual([]);
-    const found = uiFiles(/\.css$/).flatMap((f) => tokenFindings(f, read(f)));
+    const found = uiSources("css").flatMap((f) => tokenFindings(f, read(f)));
     expect(found).toEqual([]);
   });
 
   it("the scan covers .js and .mts files too", () => {
-    const re = /\.[cm]?[jt]sx?$/;
-    for (const n of ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mts", "a.cts", "a.mjs"])
-      expect(re.test(n), n).toBe(true);
-    expect(re.test("a.css")).toBe(false);
+    for (const n of ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mts", "a.cts", "a.mjs", "a.cjs"])
+      expect(isUiScript(n), n).toBe(true);
+    for (const n of ["a.css", "a.d.ts", "a.d.mts", "a.json"]) expect(isUiScript(n), n).toBe(false);
   });
 
   it("the dock tab's CLOSE_SVG draws the same as CloseIcon", () => {

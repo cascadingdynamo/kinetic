@@ -17,7 +17,7 @@ import {
   rel,
   stripComments,
   UI_DIR,
-  uiFiles,
+  uiSources,
   withoutVars,
 } from "./look-scan.js";
 
@@ -42,7 +42,7 @@ const TIMERS: Record<string, string> = {
 };
 
 const read = (f: string): string => readFileSync(f, "utf8");
-const srcFiles = (): string[] => uiFiles(/\.tsx?$/).filter((f) => !/\.d\.ts$/.test(f));
+const srcFiles = (): string[] => uiSources("script");
 
 const MOTION_PROP =
   /^(transition|animation)(-|$)|^--.*(transition|animation|duration|delay|ease|easing)/;
@@ -151,7 +151,7 @@ function blockAfter(css: string, prelude: string): string {
 
 describe("motion guard", () => {
   it("transition and animation durations and easings come from tokens", () => {
-    const files = uiFiles(/\.css$/).filter((f) => f !== TOKENS);
+    const files = uiSources("css").filter((f) => f !== TOKENS);
     const found = files.flatMap((f) => cssFindings(f));
     expect(checkOptOuts(found, OPT_OUTS)).toEqual({ unlisted: [], stale: [], noReason: [] });
   });

@@ -1,24 +1,21 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures are source text that holds template literals
 /**
  * Badges and status colours come from the kit. Outside `look/` (the kit, its CSS and the tokens):
- *  - no CSS declaration (nor `@property`) reads or defines a status tone token (`--k-ok`,
- *    `--k-warn`, `--k-bad` and their `-fill`): fallbacks, color-mix, aliases, shorthands,
- *    `!important` and CSS escapes (`--k-\62 ad`) are all read;
+ *  - (CSS tone tokens, `--k-ok`/`--k-warn`/`--k-bad`, are guarded once, by "status tones" in
+ *    look-kit.test.ts);
  *  - no CSS rule selects a kit badge or status item (`.k-badge*`, `[data-badge]`,
  *    `[class*="badge"]`, `:is()`, `:where()`, escapes), so nothing re-colours or reshapes one;
  *  - no TS builds a badge by hand: no string that names one, no `data-badge`, no tone token in a
  *    style or in a class, with the name put together by `+`, template parts, `.concat()`,
  *    `[..].join()` or JS escapes (`\x62`, `\u0062`).
  * Known limits (not detected): a name built from a variable or a computed import
- * (`import("../look/kit/" + n)`), and files that are not `.css`, `.ts` or `.tsx` under `src/ui`
- * (`index.html` styles, `.js`, `.mts`). The way to show a count or a state is `BadgeGroup` /
+ * (`import("../look/kit/" + n)`), and files outside `uiSources()` (`index.html` styles). The way to show a count or a state is `BadgeGroup` /
  * `Badge` (docs/guide/look.md).
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
-  cssDeclarations,
   decodeCss,
   decodeJs,
   finding,
@@ -28,7 +25,7 @@ import {
   rel,
   selectors,
   stripComments,
-  uiFiles,
+  uiSources,
 } from "./look-scan.js";
 
 /**
@@ -41,15 +38,10 @@ const TONE = /--k-(?:ok|warn|bad)\b/i;
 /** What only the kit may name: a badge, a status item, the visually hidden class. */
 const KIT_NAME = /badge|k-status-item|visually-hidden/i;
 
-/** CSS findings in `css` (a file outside the kit). */
+/** CSS findings in `css` (a file outside the kit): rules that select a kit badge. */
 export function cssFindings(file: string, rawCss: string): string[] {
   const css = decodeCss(rawCss);
   const found: string[] = [];
-  for (const d of cssDeclarations(css)) {
-    // `@property --k-bad` is an at-rule whose value names the token
-    if (d.prop.startsWith("@") && d.prop !== "@property") continue;
-    if (TONE.test(d.prop) || TONE.test(d.value)) found.push(finding(file, d.line));
-  }
   for (const s of selectors(css)) if (KIT_NAME.test(s)) found.push(finding(file, s));
   return found;
 }
@@ -79,14 +71,14 @@ export function tsFindings(file: string, src: string): string[] {
 }
 
 const read = (f: string): string => readFileSync(f, "utf8");
-const outsideKit = (ext: RegExp): string[] =>
-  uiFiles(ext).filter((f) => !inKit(rel(f)) && !/\.d\.ts$/.test(f));
+const outsideKit = (kind: "script" | "css"): string[] =>
+  uiSources(kind).filter((f) => !inKit(rel(f)));
 
 describe("look badges", () => {
   it("badges and status colours only come from the kit", () => {
     const found = [
-      ...outsideKit(/\.css$/).flatMap((f) => cssFindings(f, read(f))),
-      ...outsideKit(/\.tsx?$/).flatMap((f) => tsFindings(f, read(f))),
+      ...outsideKit("css").flatMap((f) => cssFindings(f, read(f))),
+      ...outsideKit("script").flatMap((f) => tsFindings(f, read(f))),
     ];
     const { unlisted, stale, noReason } = checkOptOuts(found, OPT_OUTS);
     expect(unlisted).toEqual([]);
@@ -97,27 +89,10 @@ describe("look badges", () => {
   it("the CSS guard catches the ways around it", () => {
     const f = (css: string): string[] => cssFindings("x.css", css);
     for (const bad of [
-      "a { color: var(--k-bad); }",
-      "a { color: VAR( --K-BAD ) !important; }",
-      "a { color: var(\n    --k-warn\n  ); }",
-      "a { color: var(--k-warn, red); }",
-      "a { color: var(--nope, var(--k-ok)); }",
-      "a { border: 1px solid var(--k-bad); }",
-      "a { background: var(--k-bad-fill); }",
-      "a { background: color-mix(in oklab, var(--k-bad) 20%, transparent); }",
-      "a { --alert: var(--k-bad); color: var(--alert); }",
-      "a { box-shadow: 0 0 0 var(--k-warn); }",
-      "a { --k-bad: orchid; }",
-      ":root { --k-ok: orchid; }",
-      "a { outline-color: var(--k-warn); }",
-      "a{color:var(--k-\\62 ad)}",
       ".k-b\\61 dge { color: orchid; }",
       '[class*="ba\\64ge"] { color: orchid; }',
       ".k-status-it\\65m { color: orchid; }",
       ".k-visually-h\\69 dden { position: static; }",
-      "a { color: var(--k-\\62\\61 d); }",
-      "@property --k-bad { syntax: '<color>'; inherits: true; initial-value: orchid; }",
-      "@property --k-\\77 arn { syntax: '<color>'; inherits: true; initial-value: orchid; }",
       ".k-badge { color: orchid; }",
       ".k-badge--bad { color: orchid; }",
       ".k-badge-slot { width: 9ch; }",

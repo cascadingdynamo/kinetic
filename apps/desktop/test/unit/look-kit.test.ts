@@ -11,9 +11,8 @@
  *    their `-fill`), and no CSS rule styles a notice or a live region (`.k-notice*`,
  *    `[role=alert]`, `[aria-live]`; CSS escapes read).
  * Known limits (not detected): a role or class name held in a variable or built from one
- * (`const r = x + "ert"; <p role={r}>`), and files that are not scripts or `.css` under `src/ui`
- * (the HTML page). The way to say a status is `Notice`, `Announce` or `ToastStack`
- * (docs/guide/look.md).
+ * (`const r = x + "ert"; <p role={r}>`), and files outside `uiSources()` (the HTML page). The
+ * way to say a status is `Notice`, `Announce` or `ToastStack` (docs/guide/look.md).
  *
  * Controls come from the kit too (the "interactive elements" and "kit classes in markup" guards
  * below): outside `look/`, no raw `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>`,
@@ -37,7 +36,7 @@ import {
   selectedClasses,
   selectors,
   stripComments,
-  uiFiles,
+  uiSources,
 } from "./look-scan.js";
 
 const ROLES = "status|alert|log|timer|marquee";
@@ -108,7 +107,8 @@ export function tsFindings(file: string, src: string): string[] {
   // a polite Notice must be always mounted: one that comes and goes is `urgent` or `live={false}`
   const politeLines = new Set<string>();
   for (const m of text.matchAll(/<Notice\b(?:[^>{]|\{[^}]*\})*>/g))
-    if (!/\burgent\b|\blive=\{false\}/.test(m[0])) politeLines.add(lineAt(text, m.index));
+    if (!/\burgent(?!\s*=\s*\{\s*false\s*\})\b|\blive=\{false\}/.test(m[0]))
+      politeLines.add(lineAt(text, m.index));
   return [...roleLines, ...liveLines, ...outputLines, ...noticeLines, ...politeLines].map((l) =>
     finding(file, l),
   );
@@ -134,11 +134,10 @@ export function cssFindings(file: string, rawCss: string): string[] {
 }
 
 const read = (f: string): string => readFileSync(f, "utf8");
-const outsideKit = (ext: RegExp): string[] =>
-  uiFiles(ext).filter((f) => !inKit(rel(f)) && !/\.d\.ts$/.test(f));
-const SCRIPT = /\.(?:[mc]?[jt]s|[jt]sx)$/;
+const outsideKit = (kind: "script" | "css"): string[] =>
+  uiSources(kind).filter((f) => !inKit(rel(f)));
 
-/** Opt-outs: `"<path>: <source line>": "<reason>"`. None today. */
+/** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const LIVE_OPT_OUTS: Record<string, OptOut> = {
   'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note">':
     "the Output note is a polite region that is always on the page; its text comes and goes",
@@ -147,7 +146,7 @@ const TONE_OPT_OUTS: Record<string, OptOut> = {};
 
 describe("live regions", () => {
   it("no live region or status role outside the kit", () => {
-    const found = outsideKit(SCRIPT).flatMap((f) => tsFindings(f, read(f)));
+    const found = outsideKit("script").flatMap((f) => tsFindings(f, read(f)));
     const { unlisted, stale, noReason } = checkOptOuts(found, LIVE_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -233,6 +232,8 @@ describe("live regions", () => {
       'el.classList.add("k-n\\x6ftice");',
       '<Notice tone="bad">x</Notice>',
       '<Notice\n  tone="bad"\n  icon={<AlertIcon />}\n>\n  x\n</Notice>',
+      '<Notice tone="bad" urgent={false}>x</Notice>',
+      '<Notice tone="bad" urgent = { false }>x</Notice>',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -255,7 +256,7 @@ describe("live regions", () => {
       'const ariaLabel = "live";',
       '<Notice tone="bad" urgent>x</Notice>',
       "<Announce urgent>{text}</Announce>",
-      '<Notice tone="bad" urgent>x</Notice>',
+      '<Notice tone="bad" urgent={true}>x</Notice>',
       '<Notice tone="bad" live={false} icon={<AlertIcon />}>x</Notice>',
       "<Output />",
       '<Output name="x" />',
@@ -282,7 +283,7 @@ describe("live regions", () => {
 
 describe("status tones", () => {
   it("status tones only in the kit", () => {
-    const found = outsideKit(/\.css$/).flatMap((f) => cssFindings(f, read(f)));
+    const found = outsideKit("css").flatMap((f) => cssFindings(f, read(f)));
     const { unlisted, stale, noReason } = checkOptOuts(found, TONE_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -306,6 +307,15 @@ describe("status tones", () => {
       "a{color:var(--k-\\62 ad)}",
       "a { color: var(--k-w\\61 rn); }",
       "@property --k-ok { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      "a { color: var(\n    --k-warn\n  ); }",
+      "a { color: var(--k-warn, red); }",
+      "a { border: 1px solid var(--k-bad); }",
+      "a { box-shadow: 0 0 0 var(--k-warn); }",
+      ":root { --k-ok: orchid; }",
+      "a { outline-color: var(--k-warn); }",
+      "a { color: var(--k-\\62\\61 d); }",
+      "@property --k-bad { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      "@property --k-\\77 arn { syntax: '<color>'; inherits: true; initial-value: orchid; }",
       ".k-notice { color: orchid; }",
       ".k-notice--bad { color: orchid; }",
       ".row .k-notice { opacity: 0.5; }",
@@ -610,7 +620,7 @@ const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
 
 describe("interactive elements", () => {
   it("no raw interactive element outside the kit", () => {
-    const found = outsideKit(SCRIPT).flatMap((f) => interactiveFindings(f, read(f)));
+    const found = outsideKit("script").flatMap((f) => interactiveFindings(f, read(f)));
     const { unlisted, stale, noReason } = checkOptOuts(found, INTERACTIVE_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -846,7 +856,7 @@ describe("kit classes in markup", () => {
 
   it("kit class names are used only by the kit", () => {
     const kit = kitClasses();
-    const found = outsideKit(SCRIPT).flatMap((f) => kitClassFindings(f, read(f), kit));
+    const found = outsideKit("script").flatMap((f) => kitClassFindings(f, read(f), kit));
     const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CLASS_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -897,7 +907,7 @@ describe("kit classes in markup", () => {
 
   it("no stylesheet outside the kit selects a kit class", () => {
     const kit = kitClasses();
-    const found = outsideKit(/\.css$/).flatMap((f) => kitClassCssFindings(f, read(f), kit));
+    const found = outsideKit("css").flatMap((f) => kitClassCssFindings(f, read(f), kit));
     const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CSS_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -968,7 +978,7 @@ describe("kit classes in markup", () => {
 
   it("each class is styled by one stylesheet", () => {
     const owners = new Map<string, string[]>();
-    for (const f of outsideKit(/\.css$/))
+    for (const f of outsideKit("css"))
       for (const c of selectedClasses(read(f))) owners.set(c, [...(owners.get(c) ?? []), rel(f)]);
     const shared = [...owners]
       .filter(([, files]) => files.length > 1)
@@ -977,7 +987,7 @@ describe("kit classes in markup", () => {
   });
 
   it("an extension styles only its own namespace", () => {
-    const found = outsideKit(/\.css$/).flatMap((f) => {
+    const found = outsideKit("css").flatMap((f) => {
       const m = /^extensions\/([^/]+)\//.exec(rel(f));
       return m ? extensionCssFindings(m[1] as string, read(f)).map((c) => `${rel(f)}: .${c}`) : [];
     });
@@ -1114,9 +1124,9 @@ const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
 
 describe("a kit component's className places it, never restyles it", () => {
   it("callers' classes set only placement properties", () => {
-    const callers = new Set(outsideKit(SCRIPT).flatMap((f) => kitCallerClasses(read(f))));
+    const callers = new Set(outsideKit("script").flatMap((f) => kitCallerClasses(read(f))));
     expect(callers.size).toBeGreaterThan(3);
-    const found = outsideKit(/\.css$/).flatMap((f) => restyleFindings(f, read(f), callers));
+    const found = outsideKit("css").flatMap((f) => restyleFindings(f, read(f), callers));
     const { unlisted, stale, noReason } = checkOptOuts(found, RESTYLE_OPT_OUTS);
     expect(unlisted).toEqual([]);
     expect(stale).toEqual([]);
@@ -1196,7 +1206,7 @@ export function errorShapeFindings(file: string, src: string): string[] {
 
 describe("the error tone has one shape", () => {
   it("no error-toned component shows the warning triangle", () => {
-    const found = outsideKit(SCRIPT).flatMap((f) => errorShapeFindings(f, read(f)));
+    const found = outsideKit("script").flatMap((f) => errorShapeFindings(f, read(f)));
     expect(found).toEqual([]);
   });
 

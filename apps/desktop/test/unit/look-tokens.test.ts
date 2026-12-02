@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { finding, stripComments, UI_DIR, uiFiles } from "./look-scan.js";
+import { finding, stripComments, UI_DIR, uiFiles, uiSources } from "./look-scan.js";
 
 const tokensFile = join(UI_DIR, "look", "tokens.css");
 
@@ -47,11 +47,11 @@ function literals(text: string, kind: "css" | "ts" = "ts"): string[] {
 
 describe("look tokens", () => {
   it("no colour literal outside tokens.css under src/ui", () => {
-    const found = uiFiles(/\.(css|tsx?|html)$/)
+    const found = [...uiSources("css"), ...uiSources("script"), ...uiFiles(/\.html$/)]
       .filter((f) => f !== tokensFile)
       .flatMap((f) =>
-        literals(readFileSync(f, "utf8"), /\.tsx?$/.test(f) ? "ts" : "css").map((l) =>
-          finding(f, l),
+        literals(readFileSync(f, "utf8"), /\.(?:[mc]?[jt]s|[jt]sx)$/.test(f) ? "ts" : "css").map(
+          (l) => finding(f, l),
         ),
       );
     expect(found).toEqual([]);

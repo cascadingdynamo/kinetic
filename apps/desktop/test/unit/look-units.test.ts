@@ -10,15 +10,15 @@ import { describe, expect, it } from "vitest";
 import {
   type CssDeclaration,
   checkOptOuts,
-  classSelectors,
   cssDeclarations,
   finding,
   hasRawLength,
   type OptOut,
   rel,
+  selectedClasses,
   stripComments,
   UI_DIR,
-  uiFiles,
+  uiSources,
   withoutVars,
 } from "./look-scan.js";
 
@@ -43,7 +43,7 @@ const OPT_OUTS: Record<string, OptOut> = {
 };
 
 const TOKENS = join(UI_DIR, "look", "tokens.css");
-const cssFiles = (): string[] => uiFiles(/\.css$/).filter((f) => f !== TOKENS);
+const cssFiles = (): string[] => uiSources("css").filter((f) => f !== TOKENS);
 
 /** Declarations that hold a raw px, rem or em length (not 0) outside a var(), fallbacks included. */
 function pxFindings(file: string, decls: CssDeclaration[]): string[] {
@@ -92,7 +92,7 @@ describe("look units", () => {
   it("no raw px outside tokens.css", () => {
     const found = [
       ...cssFiles().flatMap((f) => pxFindings(f, cssDeclarations(readFileSync(f, "utf8")))),
-      ...uiFiles(/\.tsx?$/).flatMap((f) => tsLengthFindings(f, readFileSync(f, "utf8"))),
+      ...uiSources("script").flatMap((f) => tsLengthFindings(f, readFileSync(f, "utf8"))),
     ];
     const { unlisted, stale } = checkOptOuts(found, OPT_OUTS);
     expect(unlisted).toEqual([]);
@@ -164,10 +164,10 @@ describe("look units", () => {
     expect(stripComments("const u = 'http://x'; // gone", "ts")).not.toContain("gone");
   });
 
-  it("classSelectors lists each class once, skipping strings and attributes", () => {
+  it("selectedClasses lists each class once, skipping strings and attributes", () => {
     const css =
       '/* .nope */ .a, .b:hover > .c { top: 0 }\n@media (x) { .a.d[data-x=".e"] { top: 0 } }\n.f::before { content: ".g" }';
-    expect(classSelectors(css)).toEqual(["a", "b", "c", "d", "f"]);
+    expect(selectedClasses(css)).toEqual(["a", "b", "c", "d", "f"]);
   });
 
   it("findings and opt-out keys use / on every OS", () => {

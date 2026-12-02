@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { kitClasses, selectedClasses, stripComments, uiFiles } from "./look-scan.js";
+import { kitClasses, selectedClasses, stripComments, uiFiles, uiSources } from "./look-scan.js";
 
 const uiDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "ui");
 const read = (rel: string) => readFileSync(join(uiDir, rel), "utf8");
@@ -194,7 +194,7 @@ describe("look/ holds only the look system", () => {
   });
 
   it("only the shell imports the showcase", () => {
-    const importers = uiFiles(/\.(?:[mc]?[jt]s|[jt]sx)$/)
+    const importers = uiSources("script")
       .map((f) => relative(uiDir, f).split(sep).join("/"))
       .filter((p) => !p.startsWith("look/"))
       .filter((p) => /KitShowcase(?:\.js)?["']/.test(code(p)));
