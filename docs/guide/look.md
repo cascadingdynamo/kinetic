@@ -80,6 +80,9 @@ Unit tests under `apps/desktop/test/unit/` read the sources and fail on drift. T
 - The showcase shows every kit primitive and every icon, an open `Dialog` included: a unit test reads every export under `apps/desktop/src/ui/look/kit/` (any depth, `.ts` and `.tsx`, default and re-exports) and `apps/desktop/src/ui/look/icons.tsx`, and fails unless the showcase writes `<Name` in code (not in a comment or string). A kit change needs refreshed showcase snapshots.
 - Guards: `apps/desktop/test/unit/look-css-entry.test.ts` (kit.css, the stylesheet imports, the showcase) and `apps/desktop/test/unit/look-kit.test.ts` (kit classes, class fragments and kit tags in other stylesheets, one stylesheet per class, extension namespaces). `apps/desktop/src/ui/shell/shell.css` is imported by `apps/desktop/src/ui/shell/App.tsx`, the one entry the shell's modules hang from, not by each module.
 
+### Text
+- UI code shows no words of its own: every string comes from the strings file through `t`. The guard is `apps/desktop/test/unit/strings-literals.test.ts`, built on the same scanner (`jsxTexts`, `textLiterals`, `keyCalls`, `textBuilders`) with the same count-aware opt-outs; `apps/desktop/test/unit/strings-usage.test.ts` checks that every used key exists and every key is used. What they find, the exempt files and the list of files the sweep has yet to reach: [strings.md](strings.md#the-literal-text-guard).
+
 ### How to add a kit primitive
 1. Make `apps/desktop/src/ui/look/kit/<Name>.tsx`: a function component with a typed props object, a one-paragraph comment saying what it is for, when not to use it and what it does with the keyboard. It writes its own `k-*` classes (that is what makes them kit classes) and takes `className` only for placement.
 2. Style it in `apps/desktop/src/ui/look/kit.css` with tokens only (a section headed with its name). Give the class zero specificity with `:where()` when callers add their own layout classes.

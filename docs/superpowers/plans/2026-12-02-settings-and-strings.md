@@ -159,6 +159,7 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - `textBuilders(src: string): { line: string; what: string }[]`: code that builds or re-cases text instead of using one message: `.join(` with a literal separator (`" · "`, `", "`, `" "`), calls named `plural`, `pluralize` or `count` that return text, the `=== 1 ? "" : "s"` family, `.toUpperCase(` / `.toLocaleUpperCase(` on text, and in CSS under `src/ui` a `text-transform` other than `none`.
   - A literal "has text" when it contains a letter and is not key-shaped (the key regex in Global Constraints). Key-shaped literals are allowed in the props above (registry titles are keys).
 - Guard file constants: `ENFORCED: string[]` (folders under `src/ui`, starts as `["settings/", "strings/"]` plus any file Tasks 6–12 create), `EXEMPT_FILES: Record<string, string>` (file → reason; starts with `look/KitShowcase.tsx`: "demo text for the kit snapshots, dev only, wraps it in userText"), `OPT_OUTS: Record<string, OptOut>`.
+- **As built (Task 3):** `ENFORCED` became its inverse, `NOT_YET_SWEPT: Record<string, number>`: each file that still shows literals with its exact count of findings (201 in 38 files). Why: neither `src/ui/settings/` nor `src/ui/strings/` existed, so "ENFORCED paths exist" could not pass, and an allow-list leaves every unlisted file unguarded, while the count list guards every file from the start: new files (Tasks 6–12 included) are held to zero automatically, and a listed file can't gain a literal. Tasks 19 and 20 delete entries instead of adding to `ENFORCED`; Task 20 removes the list. Non-text findings (class lists joined with `" "`, the layout signature, shortcut forms) are `OPT_OUTS` with reasons. `UNUSED_OK` holds the 12 seeded keys until Task 4 declares them.
 
 - [ ] **Step 1: Write the failing tests.** Fixture sources as inline strings, each giving exactly one finding:
   - `<p>Save the file</p>`; `<p>{"Save"}</p>`; `` <p>{`Saved ${n}`}</p> ``; `<p>{count} clips</p>`; text split over two JSX lines; `aria-label={"Close"}`; `title="Open"`; `{ label: "Interface size" }`; `toast("Saved.")`; `api.toast("Hi")`; `"Open " + name` as a `title`.
@@ -607,7 +608,7 @@ UI and copy task: load the design skills and ux-writing.
 - Modify: `apps/desktop/src/ui/shell/*` (App, MenuBar, StartScreen, StatusBar, Toasts, CrashDialog, ReportViewer, FileDropOverlay, PlaybackStatus, Dock), `apps/desktop/src/ui/commands/*` (every command title), `apps/desktop/src/ui/commands/registry.ts` (`checked?: () => boolean` on a command, drawn by the menu bar and palette with Task 15's checked item; for E02), `apps/desktop/src/ui/project.ts`, `apps/desktop/src/ui/command-errors.ts`, `apps/desktop/src/ui/diagnostics.ts`
 - Exemplars applied here: E01, E02, E05, E06, E07, E15, E16, E17, E19, E20, E21, E22, E23, E24, E25, E26, E28, E29 (the Settings dialog's text already follows E23, E28 and E29 from Task 16; check it).
 - Modify: `apps/desktop/src/shared/strings/en.ts` (the keys, each with slot and note); `apps/desktop/src/shared/strings/lint.ts` (rule data the guide adds or tunes: banned phrases, caps, proper nouns, verbs)
-- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` gains `shell/`, `commands/` and the files above)
+- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` gains `shell/`, `commands/` and the files above; as built: their entries leave `NOT_YET_SWEPT`)
 - Test: the existing unit and integration tests that assert visible text (update their expected words to the new copy; the assertion stays)
 - Modify: `docs/guide/strings.md` (links to copy.md)
 
@@ -617,7 +618,7 @@ Rules for the sweep:
 - Strings not covered by an exemplar follow the guide's case, slot, ellipsis, unit and "unsaid" rules; the lint enforces the mechanical part, and the reviewer checks the rest (product name only where it is the subject, no toast for a visible change, no confirmation for undoable actions).
 - Every key gets a translator note (where it shows, what the placeholders are).
 - Joined text becomes one key with placeholders or a plural; numbers and names are placeholders.
-- [ ] **Step 1:** Extend `ENFORCED` → the guard FAILS, listing every literal in these areas.
+- [ ] **Step 1:** Extend `ENFORCED` (as built: delete these areas' `NOT_YET_SWEPT` entries) → the guard FAILS, listing every literal in these areas.
 - [ ] **Step 2:** Move each to a key; reword per the guide and exemplars; delete text the exemplars drop.
 - [ ] **Step 3:** The guard, the usage check and the lint pass with no new opt-outs (an opt-out needs a reason the reviewer accepts, e.g. a brand name in a picture).
 - [ ] **Step 4:** Full `npm run check`. Publish an owner review page (artifact) listing every changed string: old → new, its slot and where it shows.
@@ -630,10 +631,10 @@ Rules for the sweep:
 - Modify: `apps/desktop/src/ui/panels/**`, `apps/desktop/src/ui/layout/**` (drag-dock's tab content and menus included), `apps/desktop/src/ui/preview/**`, `apps/desktop/src/ui/safe-zones/**`, `apps/desktop/src/ui/checks/**`, `apps/desktop/src/ui/output/**`, `apps/desktop/src/ui/extensions/**`, the kit's own words
 - Modify: main-process messages that reach the UI as toasts, notices or dialogs (settings notices, project errors, save failures): main sends `{ key, values }` and the UI formats it (owner decision 3: translate only what appears in the app window); CLI output, Output log lines and copied crash reports stay English
 - Modify: `apps/desktop/src/ui/look/kit/text.ts` (**delete `LegacyText`**)
-- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` is removed: the guard covers all of `src/ui`)
+- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` is removed: the guard covers all of `src/ui`; as built: `NOT_YET_SWEPT` is removed)
 - Modify: `docs/guide/strings.md`, `docs/guide/look.md`
 
-- [ ] **Step 1:** Remove `ENFORCED` and delete `LegacyText` → the guard and `npm run typecheck` FAIL, listing what is left.
+- [ ] **Step 1:** Remove `ENFORCED` (as built: `NOT_YET_SWEPT`) and delete `LegacyText` → the guard and `npm run typecheck` FAIL, listing what is left.
 - [ ] **Step 2:** Move every remaining string; same rules as Task 19.
 - [ ] **Step 3:** Guard, usage check, lint and typecheck pass. The opt-out list is printed in the PR description with each reason.
 - [ ] **Step 4:** Full `npm run check`; `npm run kit:snapshots` (update only if the kit's words changed, and publish the report). Publish the second copy review page.
