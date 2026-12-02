@@ -339,6 +339,68 @@ describe("lintLocale", () => {
   });
 });
 
+describe("more of the guide", () => {
+  it("rejects an apology (Voice: never an apology)", () => {
+    expect(rules("errorWhat", "Sorry, that failed.")).toEqual(["avoid"]);
+    expect(rules("description", "We apologize for this.")).toEqual(["avoid"]);
+    expect(rules("description", "We apologise for this.")).toEqual(["avoid"]);
+  });
+
+  it('rejects "Toggle" in a menu item: name the state, checked when on (E02)', () => {
+    expect(rules("menu", "Toggle Full Screen")).toEqual(["avoid"]);
+    expect(lint("menu", "Full Screen")).toEqual([]);
+    expect(lint("tooltip", "Toggles the safe zones")).toEqual([]);
+  });
+
+  it('rejects "you" and "your" in names; sentences may use them', () => {
+    expect(rules("label", "Your Projects")).toEqual(["avoid"]);
+    expect(rules("title", "Projects for You")).toEqual(["avoid"]);
+    expect(rules("button", "Show Your Folder")).toEqual(["avoid"]);
+    expect(lint("description", "Runs when you open a project.")).toEqual([]);
+  });
+
+  it('rejects "coming soon"', () => {
+    expect(rules("emptyTitle", "Coming soon")).toEqual(["avoid"]);
+  });
+
+  it('rejects facts glued with " · "', () => {
+    expect(rules("status", "{errors} errors · {warnings} warnings")).toEqual(["avoid"]);
+  });
+
+  it("makes a confirmation ask: it ends with ?", () => {
+    expect(rules("confirm", "Replace layout “{name}”")).toEqual(["period"]);
+    expect(lint("confirm", "Replace layout “{name}”?")).toEqual([]);
+  });
+
+  it("puts no final period on names and empty titles", () => {
+    expect(rules("label", "Interface Size.")).toEqual(["period"]);
+    expect(rules("title", "Appearance.")).toEqual(["period"]);
+    expect(rules("aria", "Close.")).toEqual(["period"]);
+    expect(rules("button", "Save.")).toEqual(["period"]);
+    expect(rules("emptyTitle", "No project open.")).toEqual(["period"]);
+  });
+
+  it("rejects empty text, and only says that", () => {
+    expect(rules("label", "")).toEqual(["empty"]);
+    expect(rules("errorWhat", "  ")).toEqual(["empty"]);
+    expect(rules("emptyTitle", "")).toEqual(["empty"]);
+  });
+
+  it("asks for typographic quotes around names, once", () => {
+    expect(rules("toast", 'Layout "{name}" saved')).toEqual(["quotes"]);
+    expect(rules("toast", 'Layout "Review" saved')).toEqual(["quotes"]);
+    expect(lint("toast", "Layout “{name}” saved")).toEqual([]);
+    expect(lint("errorWhat", "Couldn't open {folder}.")).toEqual([]);
+  });
+
+  it("keeps a tooltip to one sentence", () => {
+    expect(lint("tooltip", "Frame size and aspect ratio")).toEqual([]);
+    expect(lint("tooltip", "Shows the frame size.")).toEqual([]);
+    expect(rules("tooltip", "Shows the frame size. Click to copy it.")).toEqual(["sentences"]);
+    expect(lint("tooltip", "Opens project.json in the editor.")).toEqual([]);
+  });
+});
+
 /** The 30 exemplars the owner approved (plan appendix), verbatim, with their slots. */
 const EXEMPLARS: [string, Slot, string][] = [
   ["E01", "menu", "Open Project…"],

@@ -21,7 +21,10 @@ export interface LintFinding {
     | "button-verb"
     | "note"
     | "placeholders"
-    | "unknown-key";
+    | "unknown-key"
+    | "empty"
+    | "quotes"
+    | "sentences";
   message: string;
 }
 
@@ -95,7 +98,26 @@ export const AVOID: { pattern: RegExp; why: string }[] = [
   { pattern: /click here/i, why: "name the action instead" },
   { pattern: /^error:/i, why: "the icon says it is an error" },
   { pattern: /will (show|appear) here/i, why: "say the state, not a promise" },
+  { pattern: /\bsorry\b/i, why: "never an apology: say what failed and what to do" },
+  { pattern: /\bapologi[sz]e/i, why: "never an apology: say what failed and what to do" },
+  { pattern: /coming soon/i, why: "no promises inside a working panel" },
+  {
+    pattern: / · /,
+    why: "one message per combination, or a list formatter, never words glued with ' · '",
+  },
 ];
+
+/** Avoided in some slots only. */
+export const SLOT_AVOID: Partial<Record<Slot, { pattern: RegExp; why: string }[]>> = {
+  menu: [
+    { pattern: /^toggle\b/i, why: 'name the state, checked when on ("Full Screen")' },
+    { pattern: /\byour?\b/i, why: "names don't address the user" },
+  ],
+  button: [{ pattern: /\byour?\b/i, why: "names don't address the user" }],
+  label: [{ pattern: /\byour?\b/i, why: "labels don't address the user" }],
+  title: [{ pattern: /\byour?\b/i, why: "names don't address the user" }],
+  aria: [{ pattern: /\byour?\b/i, why: "names don't address the user" }],
+};
 
 /** Not capitalised in Title Case unless first or last. */
 export const SMALL_WORDS: readonly string[] = [
@@ -191,8 +213,23 @@ const NEVER_BUTTONS = ["OK", "Yes", "Submit"];
  * title is the command without the ellipsis (copy.md, Ellipsis).
  */
 const ELLIPSIS_SLOTS: readonly Slot[] = ["menu", "button"];
-const NO_PERIOD_SLOTS: readonly Slot[] = ["toast", "status", "console", "menu"];
+/** Fragments and names: no final period. */
+const NO_PERIOD_SLOTS: readonly Slot[] = [
+  "toast",
+  "status",
+  "console",
+  "menu",
+  "button",
+  "label",
+  "title",
+  "aria",
+  "emptyTitle",
+];
 const PERIOD_SLOTS: readonly Slot[] = ["errorWhat", "errorFix"];
+/** Slots of one sentence at most. */
+const ONE_SENTENCE_SLOTS: readonly Slot[] = ["tooltip"];
+/** A sentence end: "." or "?" before a capital or the end of the text (not "project.json"). */
+const SENTENCE_END = /[.?](?=\s+\p{Lu}|\s*$)/gu;
 
 export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
 
@@ -218,12 +255,15 @@ export function namesOf(base: Record<string, StringEntry>): string[] {
 
 const LETTER = /\p{L}/u;
 const UPPER = /^\p{Lu}/u;
-/** A placeholder `{…}`, a quoted name `“…”`, or a run of anything else up to a space. */
-const TOKEN = /\{[^{}]*\}|“[^”]*”|[^\s{“]+/gu;
+/**
+ * A placeholder `{…}`, a quoted name (`“…”`, or `"…"`, which the quotes rule reports), or a run
+ * of anything else up to a space.
+ */
+const TOKEN = /\{[^{}]*\}|“[^”]*”|"[^"]*"|[^\s{“"]+/gu;
 /** A file name such as project.json: shown verbatim, so its case is never checked. */
 const FILE_NAME = /\p{L}\.\p{L}/u;
 
-const isSpan = (tok: string): boolean => tok.startsWith("{") || tok.startsWith("“");
+const isSpan = (tok: string): boolean => /^[{“"]/.test(tok);
 const isWord = (tok: string): boolean => isSpan(tok) || /[\p{L}\p{N}]/u.test(tok);
 /** Whether case rules look at this word: not a placeholder, quote, number or file name. */
 const hasCase = (tok: string): boolean => !isSpan(tok) && !FILE_NAME.test(tok) && LETTER.test(tok);
@@ -323,11 +363,20 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
   };
   const { text, slot, note } = entry;
 
+  if (text.trim() === "") {
+    add("empty", "no text: every entry shows something");
+    if (note.trim() === "")
+      add("note", "needs a translator note: where it appears, what each placeholder holds");
+    return out;
+  }
+
   if (note.trim() === "")
     add("note", "needs a translator note: where it appears, what each placeholder holds");
   for (const b of BANNED)
     if (b.pattern.test(text)) add("banned", `banned (${b.pattern}): ${b.why}`);
-  for (const a of AVOID) if (a.pattern.test(text)) add("avoid", `avoid (${a.pattern}): ${a.why}`);
+  for (const a of [...AVOID, ...(SLOT_AVOID[slot] ?? [])])
+    if (a.pattern.test(text)) add("avoid", `avoid (${a.pattern}): ${a.why}`);
+  if (text.includes('"')) add("quotes", "straight quotes: quote a name with “ and ”");
 
   if (text.includes("...")) add("ellipsis", 'three dots: use one "…" character');
   if (text.includes("…")) {
@@ -338,19 +387,23 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
 
   const end = text.trimEnd();
   if (NO_PERIOD_SLOTS.includes(slot) && end.endsWith(".") && !end.endsWith("..."))
-    add("period", `a ${slot} is a fragment: no final period`);
+    add("period", `${slot} text is a fragment or a name: no final period`);
+  if (slot === "confirm" && !end.endsWith("?"))
+    add("period", "a confirmation asks: it ends with ?");
+  if (ONE_SENTENCE_SLOTS.includes(slot) && (text.match(SENTENCE_END) ?? []).length > 1)
+    add("sentences", `${slot} text is one sentence at most`);
   if (PERIOD_SLOTS.includes(slot) && !end.endsWith("."))
-    add("period", `an error is two short sentences: ${slot} ends with a period`);
+    add("period", `an error is two short sentences: ${slot} text ends with a period`);
 
   if (slot === "button") {
-    const firstWord = (text.trim().split(/\s+/)[0] ?? "").replace(/…$/, "");
+    const words = text.trim().split(/\s+/);
+    const firstWord = (words[0] ?? "").replace(/[.…,:;?]+$/, "");
     if (NEVER_BUTTONS.includes(firstWord))
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
-    else if (text.trim() !== "Done" && !BUTTON_VERBS.includes(firstWord))
-      add(
-        "button-verb",
-        `"${firstWord}" is not a button verb (BUTTON_VERBS), and only "Done" may stand alone`,
-      );
+    else if (firstWord === "Done") {
+      if (words.length > 1) add("button-verb", `"Done" stands alone`);
+    } else if (!BUTTON_VERBS.includes(firstWord))
+      add("button-verb", `"${firstWord}" is not a button verb (BUTTON_VERBS)`);
   }
 
   let placeholders: string[];
@@ -368,16 +421,16 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
   for (const shown of shownVariants(text, placeholders)) {
     const length = [...shown].length;
     if (length > caps)
-      add("length", `"${shown}" has ${length} characters; a ${slot} has at most ${caps}`);
+      add("length", `"${shown}" has ${length} characters; ${slot} text has at most ${caps}`);
     const words = (shown.match(TOKEN) ?? []).filter(isWord).length;
     if (range && (words < range[0] || words > range[1]))
-      add("words", `"${shown}" has ${words} words; a ${slot} has ${range[0]} to ${range[1]}`);
+      add("words", `"${shown}" has ${words} words; ${slot} text has ${range[0]} to ${range[1]}`);
     if (TITLE_SLOTS.includes(slot)) {
       const want = titleCase(shown);
-      if (want !== shown) add("case", `a ${slot} is Title Case: "${want}"`);
+      if (want !== shown) add("case", `${slot} text is Title Case: "${want}"`);
     } else {
       const bad = sentenceCaseErrors(shown, [...PROPER_NOUNS, ...names]);
-      if (bad.length > 0) add("case", `a ${slot} is sentence case: ${bad.join("; ")}`);
+      if (bad.length > 0) add("case", `${slot} text is sentence case: ${bad.join("; ")}`);
     }
   }
   return out;
