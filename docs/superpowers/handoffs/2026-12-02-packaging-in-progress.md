@@ -8,7 +8,7 @@ Start here, then read `2026-12-02-after-v0.5.0.md` for the background and the or
 - **Local packages:** `npm run package` builds all three (Windows setup.exe through the Proton wine shim, AppImage, .deb) into `apps/desktop/release/out`. The owner launched the AppImage on the Deck: it runs.
 
 ## Remaining, in order
-1. **Task 4b: sandbox badge icon** (owner decisions, review page v2): shield-with-slash, icon only, palette command "Open sandbox guide". Add `ShieldOffIcon` to `apps/desktop/src/ui/look/icons.tsx` per `docs/guide/look.md` "Icons" (16×16, 1.5 stroke, currentColor; paths: shield `M8 1.75 13.25 3.75v4c0 3.1-2.2 5.4-5.25 6.5C4.95 13.15 2.75 10.85 2.75 7.75v-4z`, slash `M3 13 13 3`), use it in the sandbox status item; update kit showcase/snapshots only if the icon set is shown there. UI task: load the design skills.
+1. ~~Task 4b: sandbox badge icon~~ **Done** (99be5f1, ac55e68, both reviewed). The owner compared options and chose **F: `ShieldAlertIcon`, a shield with "!"** (no slash; stem and dot as in ErrorIcon), icon only. Don't bring back the slashed shield.
 2. **Task 6: docs**, as in the plan, plus:
    - **Licences:** do NOT write LICENSE or THIRD_PARTY_NOTICES here: PR #28 (below) adds both to main. After #28 merges, merge main into `packaging`, then wire both files into the package (electron-builder `extraFiles`/`extraResources`) and make `verify.mjs` check that they and Electron's `LICENSE` + `LICENSES.chromium.html` are in the Windows and Linux output.
    - Generalize the local paths (`/tmp/claude-1000/…`, `~/Desktop/Claude/…`) in `docs/superpowers/spikes/2026-12-02-packaging-spike.md` (that file is only on this branch, so #28 skipped it).
@@ -27,6 +27,7 @@ https://github.com/cascadingdynamo/kinetic/pull/28, branch `public-prep` from ma
 - Known: 2 kit snapshot tests (kit-rest, kit-focus) fail locally on main because the baseline shows the app version; Task 3b on `packaging` already fixes this ("pin the app version in kit snapshots"). Not a #28 problem.
 
 ## Owner decisions and notes from this session (2026-12-01 evening)
+- **Issue #29** (idea): click the transport's frame number to type a frame; G focuses it instead of opening the Go to frame dialog. Open questions listed there; best after or with the drag-and-dock build.
 - **No attribution lines** in commits or PR descriptions from now on.
 - **License: GPL-3.0-or-later**, copyright holder "cascadingdynamo" (never a real name).
 - **AppImage launcher** (a menu entry on the Deck): nice-to-have, not a priority; after real releases exist, pointing at a fixed name like `~/Applications/Kinetic.AppImage`.
