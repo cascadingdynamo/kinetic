@@ -145,3 +145,59 @@ describe("the showcase shows the whole kit", () => {
     expect(withoutStrings(code("look/KitShowcase.tsx"))).toMatch(/<Dialog\s+inline\s+open/);
   });
 });
+
+/** What may live in `look/` (every guard exempts the folder, so it holds only the look system). */
+const LOOK_ALLOWED =
+  /^look\/(?:index\.css|tokens\.css|kit\.css|icons\.tsx|motion\.ts|KitShowcase\.tsx|kit\/.+)$/;
+
+/** The `look/` files that are not on the allow-list. */
+export function lookIntruders(paths: string[]): string[] {
+  return paths.filter((p) => p.startsWith("look/") && !LOOK_ALLOWED.test(p));
+}
+
+/**
+ * Opt-outs: `"look/<path>": "<reason>"`. None today. A stale entry fails, so each goes when its
+ * file does.
+ */
+const LOOK_OPT_OUTS: Record<string, string> = {};
+
+describe("look/ holds only the look system", () => {
+  const all = uiFiles(/./).map((f) => relative(uiDir, f).split(sep).join("/"));
+
+  it("only the allowed files live in look/", () => {
+    const found = lookIntruders(all);
+    expect(found.filter((p) => !(p in LOOK_OPT_OUTS))).toEqual([]);
+    expect(Object.keys(LOOK_OPT_OUTS).filter((k) => !found.includes(k))).toEqual([]);
+    for (const [k, reason] of Object.entries(LOOK_OPT_OUTS)) expect(reason.trim(), k).not.toBe("");
+  });
+
+  it("the allow-list catches its samples", () => {
+    expect(
+      lookIntruders([
+        "look/Timeline.tsx",
+        "look/panels/x.tsx",
+        "look/kit.ts",
+        "look/icons.tsx.bak",
+        "look/sub/kit/Button.tsx",
+        "look/motion.tsx",
+      ]),
+    ).toHaveLength(6);
+    expect(
+      lookIntruders([
+        "look/kit/Button.tsx",
+        "look/kit/sub/Orb.ts",
+        "look/icons.tsx",
+        "look/KitShowcase.tsx",
+        "shell/App.tsx",
+      ]),
+    ).toEqual([]);
+  });
+
+  it("only the shell imports the showcase", () => {
+    const importers = uiFiles(/\.(?:[mc]?[jt]s|[jt]sx)$/)
+      .map((f) => relative(uiDir, f).split(sep).join("/"))
+      .filter((p) => !p.startsWith("look/"))
+      .filter((p) => /KitShowcase(?:\.js)?["']/.test(code(p)));
+    expect(importers).toEqual(["shell/App.tsx"]);
+  });
+});
