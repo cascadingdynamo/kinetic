@@ -230,3 +230,62 @@ describe("drag state machine", () => {
     expect(t.deps.choices).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("drag state machine: an error inside the drag ends it cleanly", () => {
+  const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
+
+  it("a throw in begin: the drag ends with a cancel, stops listening, and the next press works", () => {
+    const err = quiet();
+    const t = setup();
+    (t.deps.begin as ReturnType<typeof vi.fn>).mockImplementationOnce(() => {
+      throw new Error("boom");
+    });
+    t.press(10, 10);
+    expect(() => t.m.move(t.pt(30, 40))).not.toThrow();
+    expect(t.ends).toEqual([{ kind: "cancel", panelId: "a", reason: "error" }]);
+    expect(t.off).toHaveBeenCalled();
+    expect(t.m.state().kind).toBe("idle");
+    expect(err).toHaveBeenCalledTimes(1);
+    // later moves do nothing, and a new drag runs normally
+    t.m.move(t.pt(50, 50));
+    expect(t.ends).toHaveLength(1);
+    t.press(10, 10);
+    t.m.move(t.pt(30, 40));
+    expect(t.m.state().kind).toBe("home");
+    err.mockRestore();
+  });
+
+  it("a throw while aiming (render, choices) or on release ends it the same way", () => {
+    const err = quiet();
+    for (const where of ["render", "choices", "release"] as const) {
+      const t = setup();
+      t.press(10, 10);
+      t.m.move(t.pt(30, 40));
+      if (where === "render") {
+        t.deps.render = () => {
+          throw new Error("render");
+        };
+        expect(() => t.m.move(t.pt(150, 50))).not.toThrow();
+      } else if (where === "choices") {
+        (t.deps.choices as ReturnType<typeof vi.fn>).mockImplementation(() => {
+          throw new Error("changed in place");
+        });
+        t.m.move(t.pt(150, 50));
+        expect(() => vi.advanceTimersByTime(COMPASS_DELAY_MS * 2)).not.toThrow(); // the timer
+      } else {
+        t.m.move(t.pt(150, 50));
+        vi.advanceTimersByTime(COMPASS_DELAY_MS * 2);
+        t.deps.end = vi.fn((e: DragEnd) => {
+          if (e.kind === "apply") throw new Error("apply");
+          t.ends.push(e);
+        });
+        t.m.move(t.pt(190, 50)); // the right edge: New column right
+        expect(() => t.m.release(t.pt(190, 50))).not.toThrow();
+      }
+      expect(t.m.state().kind, where).toBe("idle");
+      expect(t.off, where).toHaveBeenCalled();
+      expect(t.ends.at(-1), where).toEqual({ kind: "cancel", panelId: "a", reason: "error" });
+    }
+    err.mockRestore();
+  });
+});

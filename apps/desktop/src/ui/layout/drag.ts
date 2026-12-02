@@ -75,7 +75,14 @@ export interface OverlayView {
   ghost: { title: string; hint: string; x: number; y: number } | null;
 }
 
-export type CancelReason = "no-choice" | "esc" | "blur" | "pointercancel" | "layout-changed";
+export type CancelReason =
+  | "no-choice"
+  | "esc"
+  | "blur"
+  | "pointercancel"
+  | "layout-changed"
+  /** something threw inside the drag (logged); it ends like any cancel, nothing half-done */
+  | "error";
 export type DragEnd =
   | { kind: "apply"; panelId: string; choice: AimedChoice }
   | { kind: "cancel"; panelId: string; reason: CancelReason };
@@ -119,6 +126,8 @@ interface Session {
   px: number;
   py: number;
   geo: DragGeometry | null;
+  /** `begin` was called (it marks the page), so the drag must end through `end` */
+  begun: boolean;
   state: DragState;
   /** group whose pause timer runs or whose compass shows */
   hoverGroup: string | null;
@@ -216,12 +225,15 @@ export function createDragMachine(deps: DragDeps) {
       x.compass = null;
       clearTimeout(x.timer);
       if (over) {
-        x.timer = setTimeout(() => {
-          if (s !== x || x.hoverGroup !== over.group) return;
-          const choices = plannedFor(x, over.group).map((p) => p.choice);
-          x.compass = buildCompass(over, geo.home, choices);
-          update(x);
-        }, COMPASS_DELAY_MS);
+        x.timer = setTimeout(
+          guard(() => {
+            if (s !== x || x.hoverGroup !== over.group) return;
+            const choices = plannedFor(x, over.group).map((p) => p.choice);
+            x.compass = buildCompass(over, geo.home, choices);
+            update(x);
+          }),
+          COMPASS_DELAY_MS,
+        );
       }
     }
     const hot = x.compass ? pickRegion(x.compass, x.px, x.py) : null;
@@ -268,19 +280,57 @@ export function createDragMachine(deps: DragDeps) {
     });
   }
 
+  /** The session whose `end` is running, so an error inside it can still end it as a cancel. */
+  let ending: Session | null = null;
   function finish(x: Session, e: DragEnd | null): void {
     clearTimeout(x.timer);
-    x.off();
     s = null;
-    if (x.geo && e) deps.end(e);
+    x.off();
+    if (!x.begun || !e) return;
+    ending = x; // left set if `end` throws, for `fail`
+    deps.end(e);
+    ending = null;
   }
+  /** The drag boundary: anything that throws inside the drag (a measure, a plan, the overlay,
+      applying the drop) is logged and ends the drag as a cancel, so no listener, cursor, lifted
+      tab or overlay is left behind and the next press starts fresh. */
+  function fail(err: unknown): void {
+    console.error("drag: ended after an error", err);
+    const x = s ?? ending;
+    ending = null;
+    if (!x) return;
+    clearTimeout(x.timer);
+    if (s === x) {
+      s = null;
+      try {
+        x.off();
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    if (!x.begun) return;
+    try {
+      deps.end({ kind: "cancel", panelId: x.panelId, reason: "error" });
+    } catch (e) {
+      console.error(e);
+    }
+  }
+  const guard =
+    <A extends unknown[]>(fn: (...a: A) => void) =>
+    (...a: A): void => {
+      try {
+        fn(...a);
+      } catch (err) {
+        fail(err);
+      }
+    };
 
   const machine = {
     state(): DragState {
       return s ? s.state : { kind: "idle" };
     },
 
-    press(e: Pointer, panelId: string, tabEl: HTMLElement): void {
+    press: guard((e: Pointer, panelId: string, tabEl: HTMLElement): void => {
       if (s) machine.cancel("pointercancel");
       const x: Session = {
         pointerId: e.pointerId,
@@ -291,6 +341,7 @@ export function createDragMachine(deps: DragDeps) {
         px: e.clientX,
         py: e.clientY,
         geo: null,
+        begun: false,
         state: { kind: "pressed" },
         hoverGroup: null,
         compass: null,
@@ -314,21 +365,22 @@ export function createDragMachine(deps: DragDeps) {
           if (s === x && x.geo) machine.cancel("layout-changed");
         },
       });
-    },
+    }),
 
-    move(e: Pointer): void {
+    move: guard((e: Pointer): void => {
       const x = s;
       if (!x || e.pointerId !== x.pointerId) return;
       x.px = e.clientX;
       x.py = e.clientY;
       if (!x.geo) {
         if (Math.hypot(x.px - x.x0, x.py - x.y0) < DRAG_THRESHOLD) return; // a click, not a drag
+        x.begun = true;
         x.geo = deps.begin(x.panelId, x.tabEl);
       }
       update(x);
-    },
+    }),
 
-    release(e: Pointer): void {
+    release: guard((e: Pointer): void => {
       const x = s;
       if (!x || e.pointerId !== x.pointerId) return;
       // a plain click: Dockview activates the tab itself
@@ -357,11 +409,11 @@ export function createDragMachine(deps: DragDeps) {
           group,
         },
       });
-    },
+    }),
 
-    cancel(reason: CancelReason): void {
+    cancel: guard((reason: CancelReason): void => {
       if (s) finish(s, { kind: "cancel", panelId: s.panelId, reason });
-    },
+    }),
   };
   return machine;
 }

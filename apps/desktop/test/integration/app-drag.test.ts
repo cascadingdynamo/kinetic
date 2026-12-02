@@ -750,6 +750,37 @@ describe.each([
     await until(`${SIG} === ${JSON.stringify(home)}`, "back from Focus");
   });
 
+  it("dragging the only panel (Focus) ends cleanly: cursor, selection and the tab come back", async () => {
+    const home = await ui<string>(SIG);
+    await a.ui(`${L}.toggleFocus(); true`);
+    await until(`${L}.openPanels().length === 1`, "Focus");
+    await a.settle();
+    const id = (await ui<string[]>(`${L}.openPanels()`))[0] as string;
+    const errorsBefore = (await a.errors()).length;
+    const TAB = `document.querySelector('[data-dock] .k-tab[data-panel="${id}"]')`;
+    /** What a drag marks while it runs; all of it must be back as it was after the release. */
+    const STATE = `({ dragging: document.body.classList.contains('k-dragging'),
+      lifted: !!document.querySelector('.is-lifted'),
+      cursor: getComputedStyle(document.body).cursor,
+      select: getComputedStyle(${TAB}).userSelect,
+      opacity: getComputedStyle(${TAB}).opacity })`;
+    const rest = await ui<Record<string, unknown>>(STATE);
+    const from = await ui<Pt>(tabPoint(id));
+    const d = await ui<Rect>(DOCK);
+    const to: Pt = [Math.round(d.x + d.w / 2), Math.round(d.y + d.h / 2)];
+    const drawn = change(AT(to), "the drag drew the pointer");
+    down(from);
+    moveTo(from, to);
+    await drawn;
+    up(to);
+    await settled();
+    expect(await ui(STATE)).toEqual(rest);
+    expect(rest).toMatchObject({ dragging: false, lifted: false, cursor: "auto", opacity: "1" });
+    expect((await a.errors()).slice(errorsBefore)).toEqual([]);
+    await a.ui(`${L}.toggleFocus(); true`);
+    await until(`${SIG} === ${JSON.stringify(home)}`, "back from Focus");
+  });
+
   it("no console errors", async () => {
     expect(await a.errors()).toEqual([]);
   });

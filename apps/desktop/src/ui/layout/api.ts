@@ -84,8 +84,19 @@ function signature(boxes: Box[]): string {
 /** `j` made ready to load: at the dock's size now, stamped with the registry's minimums
     (`loadable`). `sizes`: "net" for anything Dockview's `toJSON` wrote, "gross" for preset JSON. */
 function prepared(j: SerializedLayout, sizes: "net" | "gross"): SerializedLayout {
+  if (!holdsPanels(j)) return j; // nothing to stamp: the dock without its only panel (a drag)
   const d = need();
   return loadable(j, d.size(), d.gap(), minOf, sizes);
+}
+
+/** Does `j`'s grid hold at least one panel? */
+function holdsPanels(j: SerializedLayout): boolean {
+  type N = { type: string; data: unknown };
+  const any = (n: N): boolean =>
+    n.type === "leaf"
+      ? ((n.data as { views?: unknown[] }).views?.length ?? 0) > 0
+      : (n.data as N[]).some(any);
+  return any(j.grid.root as unknown as N);
 }
 
 /** Replaces the real layout with `j` (already validated, and from `prepared`). */
