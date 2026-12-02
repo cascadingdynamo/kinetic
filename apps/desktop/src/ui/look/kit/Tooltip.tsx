@@ -2,8 +2,11 @@
  * Tooltip: a short label for a control, shown on hover (after a short delay) and at once on
  * keyboard focus. With a shortcut it reads "Title (Shortcut)", e.g. "Play (Space)". Escape hides
  * it. Placed below the control, or above when there is no room, and kept inside the window.
+ * The bubble is rendered into `document.body` (a portal), so a transformed or clipping ancestor of
+ * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it.
  */
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 const HOVER_DELAY_MS = 450;
 const GAP = 6;
@@ -68,17 +71,21 @@ export function Tooltip({ title, shortcut, children }: TooltipProps) {
       }}
     >
       {children}
-      {open && (
-        <div
-          ref={tip}
-          id={id}
-          role="tooltip"
-          className="k-tip"
-          style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
-        >
-          {tooltipText(title, shortcut)}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={tip}
+            id={id}
+            role="tooltip"
+            className="k-tip"
+            style={
+              pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }
+            }
+          >
+            {tooltipText(title, shortcut)}
+          </div>,
+          document.body,
+        )}
     </span>
   );
 }

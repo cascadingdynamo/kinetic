@@ -6,6 +6,8 @@
  * "row" is a 24px square (WCAG 2.5.8) for a button inside a text row, such as a disclosure chevron.
  * `text` shows a short value instead of an icon ("Fit", "100%"), in mono figures; the accessible
  * name then holds it too ("Zoom: Fit", WCAG 2.5.3 Label in Name). Give `icon` or `text`, not both.
+ * `tooltip={false}` drops the tooltip for a control everyone already reads, the close X (owner,
+ * 2026-12-02); `label` stays required and stays the accessible name.
  * `className` is for placement only (margins, grid or flex placement); look-kit.test.ts checks it.
  */
 import type { ButtonHTMLAttributes, ReactNode } from "react";
@@ -19,6 +21,8 @@ interface IconButtonBase
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
+  /** false: no tooltip (a close X). The label is still the accessible name. */
+  tooltip?: boolean;
 }
 
 export type IconButtonProps = IconButtonBase &
@@ -32,6 +36,7 @@ export function IconButton({
   pressed,
   on,
   size = "md",
+  tooltip = true,
   className,
   ...rest
 }: IconButtonProps) {
@@ -44,19 +49,21 @@ export function IconButton({
   ]
     .filter(Boolean)
     .join(" ");
+  const button = (
+    <button
+      type="button"
+      className={cls}
+      aria-label={text === undefined ? label : `${label}: ${text}`}
+      {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+      {...rest}
+    >
+      {text ?? <IconSizeProvider size={size === "lg" ? "lg" : undefined}>{icon}</IconSizeProvider>}
+    </button>
+  );
+  if (!tooltip) return button;
   return (
     <Tooltip title={label} shortcut={shortcut}>
-      <button
-        type="button"
-        className={cls}
-        aria-label={text === undefined ? label : `${label}: ${text}`}
-        {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
-        {...rest}
-      >
-        {text ?? (
-          <IconSizeProvider size={size === "lg" ? "lg" : undefined}>{icon}</IconSizeProvider>
-        )}
-      </button>
+      {button}
     </Tooltip>
   );
 }

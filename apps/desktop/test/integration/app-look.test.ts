@@ -15,6 +15,40 @@ import {
   tabInto,
 } from "./app-harness.js";
 
+/** Where the open tooltip is drawn, against `control` (a page expression for the element it
+    labels): the gap under the control, whether it lies inside the window, whether it is visible,
+    and whether any ancestor could clip it or capture its fixed position (overflow or transform). */
+const TIP_PLACE = (control: string) => `(() => {
+  const tip = document.querySelector('[role=tooltip]'); const c = ${control};
+  if (!tip || !c) return null;
+  const t = tip.getBoundingClientRect(), r = c.getBoundingClientRect();
+  const clippers = [];
+  for (let e = tip.parentElement; e && e !== document.body; e = e.parentElement) {
+    const s = getComputedStyle(e);
+    if (s.overflow !== 'visible' || s.transform !== 'none' || s.willChange.includes('transform'))
+      clippers.push(e.className || e.tagName);
+  }
+  return { text: tip.textContent, gap: t.top - r.bottom, visible: getComputedStyle(tip).visibility,
+    inside: t.left >= 0 && t.top >= 0 && t.right <= innerWidth && t.bottom <= innerHeight && t.width > 0,
+    clippers };
+})()`;
+type TipPlace = {
+  text: string;
+  gap: number;
+  visible: string;
+  inside: boolean;
+  clippers: string[];
+};
+/** The kit Tooltip's gap under its control (Tooltip.tsx, GAP). */
+const TIP_GAP = 6;
+function expectTipUnder(t: TipPlace | null, text: string): void {
+  expect(t).not.toBeNull();
+  const p = t as TipPlace;
+  expect(p.text).toBe(text);
+  expect(Math.abs(p.gap - TIP_GAP)).toBeLessThanOrEqual(1);
+  expect(p).toMatchObject({ visible: "visible", inside: true, clippers: [] });
+}
+
 let app: AppHarness | undefined;
 const profiles: string[] = [];
 afterEach(async () => {
@@ -125,6 +159,14 @@ describe("look", () => {
           "Open project (Ctrl+O)",
         ),
       { timeout: 5000 },
+    );
+    await app.waitFor(
+      "getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
+      { label: "the tooltip is placed" },
+    );
+    expectTipUnder(
+      (await app.ui(TIP_PLACE("document.activeElement"))) as TipPlace | null,
+      "Open project (Ctrl+O)",
     );
   });
 });
@@ -658,6 +700,48 @@ describe.each([
     expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);
     await a.settle();
     expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
+  });
+
+  it("a kit tooltip inside a transformed, clipping container still shows under its control, whole", async () => {
+    const a = await start();
+    // Preview's panel host becomes what Dockview's tab strip is: transformed and clipping (a
+    // fixed-position child of it would be placed against it and cut off)
+    const PLAY = `document.querySelector('[data-dock] button[aria-label="Play"]')`;
+    await a.ui(`(() => { const h = ${PLAY}.closest('.k-panel-host');
+      h.style.transform = 'translate(0px, 0px)'; h.style.overflow = 'hidden'; return 0; })()`);
+    const [x, y] = (await a.ui(`(() => { const r = ${PLAY}.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    await a.waitFor(
+      "!!document.querySelector('[role=tooltip]') && getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
+      { label: "Play's tooltip is shown" },
+    );
+    const t = (await a.ui(TIP_PLACE(PLAY))) as TipPlace | null;
+    expectTipUnder(t, "Play (Space)");
+  });
+
+  it("hovering a tab's close button shows no tooltip (a close X needs none); it keeps its name", async () => {
+    const a = await start();
+    const BUTTON = `document.querySelector('[data-dock] .k-tab[data-panel="preview"] .k-tab-close button')`;
+    // record every tooltip that appears from now on
+    await a.ui(`(() => { window.__tips = [];
+      new MutationObserver(() => { for (const t of document.querySelectorAll('[role=tooltip]')) window.__tips.push(t.textContent); })
+        .observe(document.body, { childList: true, subtree: true }); return 0; })()`);
+    const [x, y] = (await a.ui(`(() => { const r = ${BUTTON}.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    await a.waitFor(`${BUTTON}.matches(':hover')`, { label: "the close button is hovered" });
+    await a.ui("window.__hoveredAt = performance.now(), 0");
+    // well past the kit's hover delay (450 ms), still hovered
+    await a.waitFor(`performance.now() - window.__hoveredAt > 900 && ${BUTTON}.matches(':hover')`, {
+      label: "the hover has lasted past the tooltip delay",
+    });
+    expect(await a.ui("window.__tips")).toEqual([]);
+    expect(
+      await a.ui(
+        `[${BUTTON}.getAttribute('aria-label'), !!${BUTTON}.closest('.k-tip-anchor'), ${BUTTON}.hasAttribute('title')]`,
+      ),
+    ).toEqual(["Close Preview", false, false]);
   });
 
   it("a mouse click on a tab leaves the focus where it was", async () => {

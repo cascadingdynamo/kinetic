@@ -104,6 +104,10 @@ describe("DockTabContent", () => {
     expect(button).toMatch(/tabindex="-1"/);
     expect(html).toMatch(/<svg[^>]*class="k-icon k-icon--sm"/);
   });
+
+  it("has no tooltip on the close button (a close X needs none; the owner's call)", () => {
+    expect(html).not.toMatch(/k-tip-anchor|role="tooltip"|title=/);
+  });
 });
 
 describe("KTab", () => {

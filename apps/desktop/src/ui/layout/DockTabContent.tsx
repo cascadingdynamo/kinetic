@@ -27,6 +27,7 @@ export function DockTabContent({ title, onClose }: DockTabContentProps) {
           size="sm"
           icon={<CloseIcon size="sm" />}
           label={`Close ${title}`}
+          tooltip={false}
           tabIndex={-1}
           // the press must not reach Dockview's tab (it would show the panel) or start a drag
           onPointerDown={(e) => e.stopPropagation()}
