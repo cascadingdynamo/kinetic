@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
 
-// biome-ignore lint/suspicious/noExplicitAny: the script is untyped JavaScript
 const {
   chooseDisplay,
   exitCodeFor,
@@ -13,7 +12,7 @@ const {
   runtimeIsPrivate,
   validPid,
   writeState,
-} = wrapper as any;
+} = wrapper;
 
 const tools = { kwin: "/usr/bin/kwin_wayland", xvfb: null };
 const base = {

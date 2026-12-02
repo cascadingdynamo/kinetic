@@ -300,20 +300,14 @@ textarea {
 }
 /* Hover lights an item. Focus does too, but only in a menu used from the keyboard (data-keys): one
    opened with the mouse moves focus in for assistive tech and highlights nothing until hovered. */
-.k-menu-item:hover,
-.k-menu[data-keys] .k-menu-item:focus {
+.k-menu-item:hover {
   background: var(--k-press);
 }
-.k-menu-item:hover .k-kbd,
-.k-menu[data-keys] .k-menu-item:focus .k-kbd {
+.k-menu-item:hover .k-kbd {
   color: var(--k-text);
 }
 .k-menu-item:focus {
   outline: none;
-}
-.k-menu[data-keys] .k-menu-item:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(-1 * var(--k-focus-offset));
 }
 .k-menu-item > span:first-child {
   flex: 1;
@@ -322,6 +316,16 @@ textarea {
   color: var(--k-faint);
   background: transparent;
   cursor: default;
+}
+.k-menu[data-keys] .k-menu-item:focus {
+  background: var(--k-press);
+}
+.k-menu[data-keys] .k-menu-item:focus .k-kbd {
+  color: var(--k-text);
+}
+.k-menu[data-keys] .k-menu-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(-1 * var(--k-focus-offset));
 }
 .k-menu-sep {
   border: 0;
