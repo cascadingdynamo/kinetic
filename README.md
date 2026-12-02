@@ -20,4 +20,4 @@ A code-first, Remotion-like desktop video app: videos are described as data and 
 - Versions and releases: [docs/VERSIONING.md](docs/VERSIONING.md).
 
 ## License
-Kinetic is free software, licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later); see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo.
+Kinetic is free software, licensed under the GNU General Public License v3.0 or later (GPL-3.0-or-later); see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo. Third-party components and their licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
