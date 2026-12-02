@@ -214,8 +214,8 @@ jobs:
         with:
           name: kinetic-packages
           path: ${{ runner.temp }}/pkg
-      # Only the Linux packages: the action expects one .deb and one AppImage in its folder.
-      - run: rm -f "$RUNNER_TEMP"/pkg/*.exe "$RUNNER_TEMP"/pkg/latest*.yml
+      # The artifact also holds the Windows installer and latest*.yml; the action looks only at
+      # the one .deb and one AppImage.
       - uses: ./.github/actions/smoke-packages
         with:
           dir: ${{ runner.temp }}/pkg
