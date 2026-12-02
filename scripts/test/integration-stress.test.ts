@@ -130,7 +130,7 @@ const alive = (pid: number) => {
 
 // Signals end a Windows process outright (no handler runs), so these tests are POSIX-only;
 // on Windows the runner relies on Ctrl-C reaching the whole console and on taskkill /T.
-const posixOnly = process.platform === "win32";
+const isWindows = process.platform === "win32";
 
 describe("the stress runner", () => {
   let dir = "";
@@ -197,7 +197,7 @@ describe("the stress runner", () => {
   });
 
   for (const sig of ["SIGTERM", "SIGINT"] as const) {
-    it.skipIf(posixOnly)(
+    it.skipIf(isWindows)(
       `on ${sig} mid-run, stops the loops and leaves no process of the test command behind`,
       async () => {
         dir = mkdtempSync(join(tmpdir(), "kstress-"));
@@ -237,7 +237,7 @@ describe("the stress runner", () => {
   // process group and records that group in a state file. This wrapper is wedged: it passes
   // SIGTERM on but never exits, and the tests ignore SIGTERM. Only the runner's SIGKILL
   // escalation can end them, and it must reach the recorded group, not just the wrapper's.
-  it.skipIf(posixOnly || !existsSync("/proc/self/stat"))(
+  it.skipIf(isWindows || !existsSync("/proc/self/stat"))(
     "SIGKILL escalation also ends the detached test group the wrapper recorded",
     async () => {
       dir = mkdtempSync(join(tmpdir(), "kstress-"));
