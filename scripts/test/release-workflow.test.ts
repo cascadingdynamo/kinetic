@@ -524,6 +524,16 @@ describe("PR workflows never package", () => {
     expect(load("ci.yml").on).toEqual({ push: { branches: ["main"] }, pull_request: null });
   });
 
+  it("ci.yml runs the integration tests through the script's xvfb mode (one Xvfb setup)", () => {
+    const job = load("ci.yml").jobs.integration;
+    expect(job).toBeDefined();
+    const runs = (job?.steps ?? []).map((s) => s.run ?? "");
+    // its own xvfb-run line would bypass XVFB_SERVER_ARGS (-noreset) in test-integration.mjs
+    for (const r of runs) expect(r).not.toContain("xvfb-run");
+    const step = job?.steps.find((s) => s.run?.includes("npm run test:integration"));
+    expect(step?.env?.KINETIC_VDISPLAY).toBe("xvfb");
+  });
+
   it("release-preview.yml keeps its triggers", () => {
     expect(load("release-preview.yml").on).toEqual({ pull_request: { branches: ["main"] } });
   });
