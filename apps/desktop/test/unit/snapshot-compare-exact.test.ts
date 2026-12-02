@@ -24,6 +24,22 @@ function png(rgb: [number, number, number], spot?: [number, number, number]): Bu
   return PNG.sync.write(p);
 }
 
+/**
+ * An 8x8 image, dark on the left half and light on the right, with pixel (3, 3), on the edge
+ * between the two, changed to `spot` when given. pixelmatch's anti-aliasing check classes a
+ * changed pixel on such an edge as anti-aliased, so it is counted only with `includeAA: true`.
+ */
+function edge(spot?: [number, number, number]): Buffer {
+  const p = new PNG({ width: 8, height: 8 });
+  for (let i = 0; i < 64; i++) {
+    const c = spot && i === 3 * 8 + 3 ? spot : i % 8 < 4 ? DARK : LIGHT;
+    p.data.set([...c, 255], i * 4);
+  }
+  return PNG.sync.write(p);
+}
+const DARK: [number, number, number] = [22, 24, 29];
+const LIGHT: [number, number, number] = [230, 228, 224];
+
 describe("kit snapshot comparison", () => {
   const base = (): string => {
     const d = mkdtempSync(join(tmpdir(), "kinetic-snap-"));
@@ -53,6 +69,15 @@ describe("kit snapshot comparison", () => {
     const next = png([26, 25, 23]);
     expect(compareShot("shot", next, d, { update: true, soft: false }).status).toBe("updated");
     expect(readFileSync(join(d, "shot.png")).equals(next)).toBe(true);
+  });
+
+  it("counts a one-unit change on an edge between two colours (where anti-aliasing lives)", () => {
+    const d = mkdtempSync(join(tmpdir(), "kinetic-snap-"));
+    dirs.push(d);
+    writeFileSync(join(d, "shot.png"), edge());
+    const r = compareShot("shot", edge([23, 24, 29]), d, { update: false, soft: false });
+    expect(r.status).toBe("changed");
+    expect(r.differing).toBe(1);
   });
 
   it("the same pixels match", () => {
