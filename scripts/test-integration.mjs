@@ -16,18 +16,19 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
-import { constants as osConstants, tmpdir } from "node:os";
+import { constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import {
   acquireHeavyLock,
-  availableMb,
   findOnPath,
+  GAVE_UP,
+  lockWithMemory,
   memoryFloorMb,
-  waitForMemory,
+  procStart,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 
-export { findOnPath };
+export { findOnPath, procStart };
 
 // Larger than the biggest test windows (2259x1271 wide, 1280x1600 tall), with room to spare:
 // with no window manager a window as tall as the screen has no margin at all.
@@ -124,16 +125,6 @@ function runDirect(extra, env = process.env) {
 export function exitCodeFor(code, sig) {
   if (code !== null && code !== undefined) return code;
   return sig ? 128 + (osConstants.signals[sig] ?? 2) : 1;
-}
-
-/** Start time of a process (clock ticks since boot, /proc field 22), or null if it is gone. */
-export function procStart(pid) {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19] ?? null;
-  } catch {
-    return null;
-  }
 }
 
 /** Process group id (/proc field 5), or null. */
@@ -357,27 +348,23 @@ export function reapProfiles(parent, d = realProfileDeps()) {
 
 /**
  * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
- * checkouts), then the memory floor, then removal of profiles that killed runs left behind.
+ * checkouts), then the memory floor (waited for without holding the lock).
  */
 async function prepareRun() {
-  await acquireHeavyLock();
-  if (process.env.CI) return;
-  let floorMb;
   try {
-    floorMb = memoryFloorMb();
+    if (process.env.CI) {
+      await acquireHeavyLock();
+      return;
+    }
+    const r = await lockWithMemory({ floorMb: memoryFloorMb() });
+    if (!r.ok) {
+      console.error(r.message);
+      process.exit(2);
+    }
   } catch (e) {
     console.error(e.message);
-    process.exit(2);
+    process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
   }
-  const mem = await waitForMemory({ floorMb, available: availableMb });
-  if (!mem.ok) {
-    console.error(mem.message);
-    process.exit(2);
-  }
-  try {
-    const n = reapProfiles(join(tmpdir(), PROFILES_DIR_NAME));
-    if (n) console.error(`removed ${n} leftover test profile folder(s)`);
-  } catch {}
 }
 
 function connects(path) {

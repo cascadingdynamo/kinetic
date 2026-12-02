@@ -17,7 +17,7 @@ import { availableParallelism, freemem, constants as osConstants } from "node:os
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { acquireHeavyLock } from "./heavy-lock.mjs";
+import { acquireHeavyLock, GAVE_UP, maxWaitS } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
@@ -198,7 +198,13 @@ if (isMain(import.meta.url)) {
 
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
-  await acquireHeavyLock();
+  // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
+  try {
+    await acquireHeavyLock({ maxWait: maxWaitS(process.env, 0) });
+  } catch (e) {
+    console.error(`stress: ${e.message}`);
+    process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
+  }
   const mem = memoryVerdict(freemem(), opts.minMemGb);
   if (!mem.ok) {
     console.error(`stress: ${mem.message}`);

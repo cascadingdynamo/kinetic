@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,7 +10,9 @@ import * as heavy from "../heavy-lock.mjs";
 const {
   CHECKOUT,
   DEFAULT_MIN_MEM_MB,
+  liveHolder,
   lockFile,
+  lockWithMemory,
   lockPlan,
   memAvailableMb,
   memoryFloorMb,
@@ -24,14 +26,22 @@ const dir = mkdtempSync(join(tmpdir(), "kinetic-heavy-test-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
 describe("lockFile", () => {
-  it("is one path for the whole machine, whatever the checkout or cwd", () => {
-    const env = { XDG_RUNTIME_DIR: "/run/user/1000" };
-    expect(lockFile(env, "/tmp")).toBe("/run/user/1000/kinetic-heavy.lock");
-    expect(lockFile({}, "/tmp")).toBe("/tmp/kinetic-heavy.lock");
-    expect(lockFile(env, "/tmp")).not.toContain(CHECKOUT);
+  const none = { uid: 1000, dirExists: () => false };
+  it("is one path for the whole machine, whatever the checkout, cwd or TMPDIR", () => {
+    const env = { XDG_RUNTIME_DIR: "/run/user/1000", TMPDIR: "/tmp/elsewhere" };
+    expect(lockFile(env, none)).toBe("/run/user/1000/kinetic-heavy.lock");
+    expect(lockFile(env, none)).not.toContain(CHECKOUT);
+  });
+  it("without XDG_RUNTIME_DIR uses the user's runtime folder if there is one", () => {
+    const run = { uid: 1000, dirExists: (d: string) => d === "/run/user/1000" };
+    expect(lockFile({ TMPDIR: "/tmp/x" }, run)).toBe("/run/user/1000/kinetic-heavy.lock");
+  });
+  it("else a fixed /tmp path with the uid in it, never TMPDIR", () => {
+    expect(lockFile({ TMPDIR: "/tmp/x" }, none)).toBe("/tmp/kinetic-heavy-1000.lock");
+    expect(lockFile({}, none, "kinetic-typecheck")).toBe("/tmp/kinetic-typecheck-1000.lock");
   });
   it("can be pointed elsewhere (tests of the lock itself)", () => {
-    expect(lockFile({ KINETIC_HEAVY_LOCK_FILE: "/x/l" }, "/tmp")).toBe("/x/l");
+    expect(lockFile({ KINETIC_HEAVY_LOCK_FILE: "/x/l" }, none)).toBe("/x/l");
   });
 });
 
@@ -62,6 +72,26 @@ describe("waitingLine", () => {
       "waiting for another Kinetic test run (pid 42, /w/a) to finish",
     );
     expect(waitingLine(null)).toBe("waiting for another Kinetic test run to finish");
+  });
+  it("says how long it has waited when it repeats", () => {
+    expect(waitingLine({ pid: 42, checkout: "/w/a" }, 90_000)).toBe(
+      "still waiting for another Kinetic test run (pid 42, /w/a) to finish (1 min 30 s so far)",
+    );
+    expect(waitingLine(null, 30_000)).toBe(
+      "still waiting for another Kinetic test run to finish (30 s so far)",
+    );
+  });
+});
+
+describe("liveHolder", () => {
+  const rec = { pid: 42, start: "100", checkout: "/w/a" };
+  it("keeps a holder whose process is the one recorded", () => {
+    expect(liveHolder(rec, { alive: () => true, start: () => "100" })).toEqual(rec);
+  });
+  it("drops a holder whose process is gone or was reused (stale record)", () => {
+    expect(liveHolder(rec, { alive: () => false, start: () => null })).toBeNull();
+    expect(liveHolder(rec, { alive: () => true, start: () => "999" })).toBeNull();
+    expect(liveHolder(null, { alive: () => true, start: () => "100" })).toBeNull();
   });
 });
 
@@ -128,15 +158,71 @@ describe("memory floor", () => {
   });
 });
 
-/** Starts the helper around a child that marks `name` and runs until its stdin closes. */
+describe("lockWithMemory (lock, then the memory floor, never waiting for memory while locked)", () => {
+  function world(mem: number[]) {
+    const log: string[] = [];
+    let now = 0;
+    const deps = {
+      acquire: async () => {
+        log.push("lock");
+        return {
+          release: async () => {
+            log.push("unlock");
+          },
+        };
+      },
+      available: () => {
+        const m = mem.length > 1 ? (mem.shift() as number) : (mem[0] as number);
+        log.push(`mem ${m}`);
+        return m;
+      },
+      now: () => now,
+      pause: async (ms: number) => {
+        log.push("pause");
+        now += ms;
+      },
+      log: () => {},
+    };
+    return { log, deps };
+  }
+  it("starts at once when there is memory enough", async () => {
+    const w = world([3000]);
+    const r = await lockWithMemory({ floorMb: 2400, ...w.deps });
+    expect(r.ok).toBe(true);
+    expect(w.log).toEqual(["lock", "mem 3000"]);
+  });
+  it("lets the lock go while it waits for memory, then takes it again", async () => {
+    const w = world([1000, 1000, 3000, 3000]);
+    const r = await lockWithMemory({ floorMb: 2400, ...w.deps });
+    expect(r.ok).toBe(true);
+    const i = w.log.indexOf("unlock");
+    expect(i).toBeGreaterThan(0);
+    expect(w.log.indexOf("pause")).toBeGreaterThan(i); // no pause while holding the lock
+    expect(w.log.slice(-2)).toEqual(["lock", "mem 3000"]);
+  });
+  it("refuses after the bound, without holding the lock", async () => {
+    const w = world([1000]);
+    const r = await lockWithMemory({ floorMb: 2400, timeoutMs: 20_000, ...w.deps });
+    expect(r.ok).toBe(false);
+    expect(r.message).toMatch(/KINETIC_MIN_MEM_MB/);
+    expect(w.log.filter((l) => l === "lock").length).toBe(
+      w.log.filter((l) => l === "unlock").length,
+    );
+  });
+});
+
+/**
+ * Starts the helper around a child that writes its pid to `name` and runs until its stdin
+ * closes.
+ */
 function contender(name: string, env: Record<string, string | undefined> = {}) {
   const marker = join(dir, name);
-  const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, ""); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
+  const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
   const base: Record<string, string | undefined> = { ...process.env };
   delete base.CI;
   delete base.KINETIC_HEAVY_LOCK_HELD;
   const child = spawn(process.execPath, [HELPER, process.execPath, "-e", script], {
-    env: { ...base, KINETIC_HEAVY_LOCK_FILE: join(dir, "heavy.lock"), ...env },
+    env: { ...base, KINETIC_HEAVY_LOCK_FILE: LOCK, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let err = "";
@@ -147,7 +233,16 @@ function contender(name: string, env: Record<string, string | undefined> = {}) {
   return { child, marker, err: () => err, exited };
 }
 
+const LOCK = join(dir, "heavy.lock");
 const end = (c: ChildProcess) => c.stdin?.end();
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 describe("heavy-lock CLI (flock)", () => {
   it.skipIf(process.platform === "win32")(
@@ -194,12 +289,86 @@ describe("heavy-lock CLI (flock)", () => {
       const a = contender("ci-a");
       await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
       const b = contender("ci-b", { CI: "true" });
+      // the holder lets the lock go once the command's group is gone (a moment after)
       await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
-      expect(b.err()).not.toMatch(/waiting/);
+      // the dead owner is never named as the one being waited for
+      expect(b.err()).not.toContain(`pid ${a.child.pid},`);
       end(b.child);
       end(a.child);
       expect(await b.exited).toBe(0);
       expect(await a.exited).toBe(0);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "repeats the waiting line, and gives up after the maximum wait without running",
+    async () => {
+      const a = contender("max-a");
+      await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+      const b = contender("max-b", {
+        KINETIC_HEAVY_LOCK_WAIT_S: "3",
+        KINETIC_HEAVY_LOCK_REPORT_S: "1",
+      });
+      const code = await b.exited;
+      expect(code).toBe(75);
+      expect(b.err()).toMatch(
+        /still waiting for another Kinetic test run \(pid \d+, .*\) to finish \(\d+ s so far\)/,
+      );
+      expect(b.err()).toMatch(/gave up after 3 s/);
+      expect(b.err()).not.toMatch(/no-verify/);
+      expect(existsSync(b.marker)).toBe(false);
+      end(a.child);
+      expect(await a.exited).toBe(0);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "removes its holder record on release",
+    async () => {
+      const a = contender("rel-a");
+      await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+      expect(JSON.parse(readFileSync(`${LOCK}.holder.json`, "utf8")).pid).toBe(a.child.pid);
+      end(a.child);
+      expect(await a.exited).toBe(0);
+      expect(existsSync(`${LOCK}.holder.json`)).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "when the lock owner is SIGKILLed, its command dies too and the lock is free",
+    async () => {
+      const a = contender("kill-a");
+      await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+      const commandPid = Number(readFileSync(a.marker, "utf8"));
+      expect(alive(commandPid)).toBe(true);
+      a.child.kill("SIGKILL");
+      await a.exited;
+      await vi.waitFor(() => expect(alive(commandPid)).toBe(false), { timeout: 15_000 });
+      const b = contender("kill-b");
+      // the holder lets the lock go once the command's group is gone (a moment after)
+      await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
+      // the dead owner is never named as the one being waited for
+      expect(b.err()).not.toContain(`pid ${a.child.pid},`);
+      end(b.child);
+      expect(await b.exited).toBe(0);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "refuses a lock path that is a symlink",
+    async () => {
+      const target = join(dir, "elsewhere");
+      writeFileSync(target, "");
+      const link = join(dir, "link.lock");
+      symlinkSync(target, link);
+      const c = contender("link-a", { KINETIC_HEAVY_LOCK_FILE: link });
+      expect(await c.exited).not.toBe(0);
+      expect(c.err()).toMatch(/symlink/);
+      expect(existsSync(c.marker)).toBe(false);
     },
     30_000,
   );
