@@ -72,6 +72,9 @@ ipcMain.on(SHELL_MOUNTED_CHANNEL, () => {
   mounts++;
   for (const w of [...mountWaiters]) w();
 });
+/** How long after the page has loaded the driver waits for the shell to mount. */
+const NEVER_MOUNTED_MS = 25_000;
+
 /**
  * Resolves once more than `seen` mounts have happened. Unbounded here: the harness gives up on a
  * launch that never says ready ("driver did not start", 30 s), and a reload runs in pageBound.
@@ -329,5 +332,17 @@ startWindowApp({
       (e: unknown) => send({ id: m.id, error: errInfo(e) }),
     );
   });
-  void mountedAfter(0).then(() => send({ ready: true }));
+  // A page that loads but never mounts its shell fails the launch by name, before the
+  // harness's own 30 s bound ("driver did not start") would.
+  const neverMounted = setTimeout(
+    () =>
+      process.send?.({
+        startError: "the page loaded but the shell never mounted (no project:listening)",
+      }),
+    NEVER_MOUNTED_MS,
+  );
+  void mountedAfter(0).then(() => {
+    clearTimeout(neverMounted);
+    send({ ready: true });
+  });
 });

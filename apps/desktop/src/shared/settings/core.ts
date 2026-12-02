@@ -88,7 +88,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     default: 10,
     title: "settings.output.runsKept.title",
     keywords: ["log", "history"],
-    applies: "live",
+    // read when a run starts (main/output-log.ts): from the next launch
+    applies: "restart",
     agent: "allowed",
     since: SINCE,
   }),
@@ -100,7 +101,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     default: 2,
     title: "settings.output.runSizeMb.title",
     keywords: ["log", "size"],
-    applies: "live",
+    // read when a run starts (main/output-log.ts): from the next launch
+    applies: "restart",
     agent: "allowed",
     since: SINCE,
   }),

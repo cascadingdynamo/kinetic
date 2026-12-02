@@ -236,7 +236,20 @@ describe("the settings runtime", () => {
     const a = rt.getValue("kinetic.layout.presets");
     expect(rt.getValue("kinetic.layout.presets")).toBe(a);
     await rt.setValue("kinetic.output.runsKept", 4);
-    expect(rt.getValue("kinetic.layout.presets")).toStrictEqual(a);
+    // main announces the change and the runtime reads every value again: an equal value keeps
+    // its object (review M2)
+    await flush();
+    expect(bridge.settings.all).toHaveBeenCalledTimes(2);
+    expect(rt.getValue("kinetic.layout.presets")).toBe(a);
+    // a real change gives a new one
+    await rt.setValue("kinetic.layout.presets", [{ name: "b", layout: {} }]);
+    await flush();
+    expect(rt.getValue("kinetic.layout.presets")).not.toBe(a);
+  });
+
+  it("refuses -0, as main does (JSON turns it into 0)", async () => {
+    await expect(rt.setValue("kinetic.output.runsKept", -0)).rejects.toThrow("plain JSON");
+    expect(bridge.settings.set).not.toHaveBeenCalled();
   });
 
   it("reads before loadSettings give defaults; a failed load leaves the defaults", async () => {
@@ -248,5 +261,58 @@ describe("the settings runtime", () => {
     expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
     await rt.loadSettings();
     expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+  });
+
+  describe("loadSettings never rejects, so the window always renders (review M4)", () => {
+    /** A fresh runtime on `settings`, with diagnostics captured. */
+    async function fresh(settings: Record<string, unknown>) {
+      const send = vi.fn();
+      vi.stubGlobal("window", { kinetic: { settings, diagnostics: { send } } });
+      vi.resetModules();
+      rt = await import("../../src/ui/settings/registry.js");
+      const logged = () =>
+        send.mock.calls.map(
+          (c) => (c[0] as { type: string; payload: { msg: string } }).payload.msg,
+        );
+      return { send, logged };
+    }
+
+    it("a bridge whose onChanged throws: resolves with the stored values, and logs it", async () => {
+      const b = fakeBridge({ user: { "kinetic.output.runsKept": 3 } });
+      const { logged } = await fresh({
+        ...b.settings,
+        onChanged: () => {
+          throw new Error("no preload");
+        },
+      });
+      await expect(rt.loadSettings()).resolves.toBeUndefined();
+      expect(rt.getValue("kinetic.output.runsKept")).toBe(3);
+      expect(logged()).toHaveLength(1);
+    });
+
+    it("no bridge at all: resolves with the defaults, and logs both failures", async () => {
+      const { logged } = await fresh(undefined as unknown as Record<string, unknown>);
+      await expect(rt.loadSettings()).resolves.toBeUndefined();
+      expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+      expect(logged()).toHaveLength(2);
+    });
+
+    it("all() that doesn't answer in time: resolves with the defaults, applies the answer later", async () => {
+      const b = fakeBridge({ user: { "kinetic.output.runsKept": 3 } });
+      let answer: (v: unknown) => void = () => {};
+      const { logged } = await fresh({
+        ...b.settings,
+        all: () => new Promise((r) => (answer = r)),
+      });
+      await expect(rt.loadSettings(5)).resolves.toBeUndefined();
+      expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+      expect(logged()).toHaveLength(1);
+      const heard = vi.fn();
+      rt.subscribeSettings(heard);
+      answer({ user: { "kinetic.output.runsKept": 3 }, machine: {} });
+      await flush();
+      expect(rt.getValue("kinetic.output.runsKept")).toBe(3);
+      expect(heard).toHaveBeenCalled();
+    });
   });
 });

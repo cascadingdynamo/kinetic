@@ -9,9 +9,11 @@
  * Project and project-local values come with the project (plan Task 10); until then they read
  * their defaults and a write rejects with "no project open".
  */
+import { isPlainJson } from "../../shared/plain-json.js";
 import { CORE_SECTIONS, CORE_SETTINGS } from "../../shared/settings/core.js";
 import { defineSetting, resolveValue, schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/settings/types.js";
+import { sendDiag } from "../diagnostics.js";
 
 export type Unregister = () => void;
 
@@ -138,20 +140,6 @@ export function isBad(id: string): boolean {
   return resolve(id)?.bad ?? false;
 }
 
-/** True when `v` comes back from JSON unchanged: no undefined, NaN, Infinity, Date, Map, class. */
-function isPlainJson(v: unknown): boolean {
-  if (v === null || typeof v === "string" || typeof v === "boolean") return true;
-  if (typeof v === "number") return Number.isFinite(v);
-  if (Array.isArray(v)) {
-    for (let i = 0; i < v.length; i++) if (!(i in v) || !isPlainJson(v[i])) return false;
-    return true;
-  }
-  if (typeof v !== "object") return false;
-  const proto = Object.getPrototypeOf(v);
-  if (proto !== Object.prototype && proto !== null) return false;
-  return Object.values(v).every(isPlainJson);
-}
-
 function settingOf(id: string): AnySettingDef {
   const def = settings.get(id);
   if (!def) throw new Error(`no setting ${id}`);
@@ -240,29 +228,82 @@ export function subscribeSettings(fn: () => void): Unregister {
 let reads = 0;
 let listening = false;
 
+/** Same JSON: plain JSON values from main, compared as text. */
+const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/**
+ * `next` with each value equal to the one in `prev` replaced by that one, so a setting's value
+ * keeps its object (and `getValue` its identity) until that setting really changes.
+ */
+function keepEqual(prev: Record<string, unknown>, next: Record<string, unknown>) {
+  const out: Record<string, unknown> = {};
+  for (const [id, v] of Object.entries(next))
+    out[id] = Object.hasOwn(prev, id) && sameJson(prev[id], v) ? prev[id] : v;
+  return out;
+}
+
 /** Reads every stored value from main; an older read that answers late is dropped. */
 async function readAll(): Promise<void> {
   const mine = ++reads;
   const all = await window.kinetic.settings.all();
   if (mine !== reads) return;
-  let next: Stored = { user: all.user, machine: all.machine };
+  let next: Stored = {
+    user: keepEqual(stored.user, all.user),
+    machine: keepEqual(stored.machine, all.machine),
+  };
   for (const p of pending.values()) next = withValue(next, p.scope, p.id, p.next);
   stored = next;
   announce();
 }
 
+/** A warning in the diagnostics log (the page's own lines, proc "ui"). */
+function warn(msg: string, error?: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      ...(error !== undefined ? { data: { error: String(error) } } : {}),
+    },
+  });
+}
+
+/** How long the first render waits for the stored values before it uses the defaults. */
+export const LOAD_WAIT_MS = 3000;
+
 /**
  * Loads the stored values and follows main's changes. Called once at start, before the first
- * render that reads a setting. Never rejects: if main can't answer, the defaults are in use.
+ * render. Never rejects: if main can't answer, or hasn't within `waitMs`, it resolves with the
+ * defaults in use (logged), and values that arrive later are applied then.
  */
-export async function loadSettings(): Promise<void> {
+export async function loadSettings(waitMs = LOAD_WAIT_MS): Promise<void> {
   if (!listening) {
     listening = true;
-    window.kinetic.settings.onChanged(() => {
-      void readAll().catch(() => {});
-    });
+    try {
+      window.kinetic.settings.onChanged(() => {
+        void readAll().catch((e) => warn("Settings: couldn't read them again", e));
+      });
+    } catch (e) {
+      warn("Settings: can't follow changes", e);
+    }
   }
-  await readAll().catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<"late">((resolve) => {
+    timer = setTimeout(() => resolve("late"), waitMs);
+  });
+  const read = readAll().then(
+    () => "read" as const,
+    (e: unknown) => {
+      warn("Settings: couldn't load them; using the defaults", e);
+      return "failed" as const;
+    },
+  );
+  const first = await Promise.race([read, late]);
+  clearTimeout(timer);
+  if (first === "late")
+    warn(`Settings: no answer within ${waitMs} ms; using the defaults until it comes`);
 }
 
 for (const s of CORE_SECTIONS) registerSettingsSection(s);

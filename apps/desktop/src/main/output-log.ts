@@ -79,10 +79,12 @@ export function startOutputRun(
   writeFileSync(path, "");
   writeFileSync(latest, "");
   // Names start with a sortable time, so the oldest sort first.
+  // The current run is never a candidate: a file dated later (a clock that was ahead, as
+  // Windows' local-time hardware clock gives a dual-boot Linux) would otherwise outrank it.
   const runs = readdirSync(out)
-    .filter((f) => f.startsWith("run-") && f.endsWith(".jsonl"))
+    .filter((f) => f.startsWith("run-") && f.endsWith(".jsonl") && join(out, f) !== path)
     .sort();
-  for (const old of runs.slice(0, Math.max(0, runs.length - keepRuns))) {
+  for (const old of runs.slice(0, Math.max(0, runs.length - (keepRuns - 1)))) {
     try {
       rmSync(join(out, old));
     } catch {

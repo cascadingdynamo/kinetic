@@ -76,7 +76,19 @@ export async function startDriver(
     }, 30000);
     child.on(
       "message",
-      (m: { ready?: boolean; id?: number; result?: unknown; error?: unknown }) => {
+      (m: {
+        ready?: boolean;
+        startError?: string;
+        id?: number;
+        result?: unknown;
+        error?: unknown;
+      }) => {
+        if (m.startError !== undefined && !started) {
+          clearTimeout(t);
+          child.kill("SIGKILL");
+          reject(new Error(`driver did not start: ${m.startError}\n${err}`));
+          return;
+        }
         if (m.ready) {
           started = true;
           clearTimeout(t);

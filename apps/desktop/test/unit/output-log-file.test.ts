@@ -148,6 +148,26 @@ describe("retention from the settings (kinetic.output.runsKept, runSizeMb)", () 
     ]);
   });
 
+  it("never prunes the current run, even when a run file is dated later (a clock that was ahead)", () => {
+    const dir = temp();
+    startOutputRun(dir, new Date(Date.UTC(2026, 11, 1, 20, 0)), 7, { keepRuns: 1 });
+    const now = startOutputRun(dir, new Date(Date.UTC(2026, 11, 1, 10, 0)), 8, { keepRuns: 1 });
+    expect(existsSync(now.path)).toBe(true);
+    const files = readdirSync(join(dir, "output")).filter((f) => f.startsWith("run-"));
+    expect(files).toEqual(["run-2026-12-01T10-00-00.000Z-8.jsonl"]);
+    // and with room for two, the newer-dated one stays beside it
+    const dir2 = temp();
+    startOutputRun(dir2, new Date(Date.UTC(2026, 11, 1, 20, 0)), 7, { keepRuns: 2 });
+    startOutputRun(dir2, new Date(Date.UTC(2026, 11, 1, 9, 0)), 6, { keepRuns: 2 });
+    const cur = startOutputRun(dir2, new Date(Date.UTC(2026, 11, 1, 10, 0)), 8, { keepRuns: 2 });
+    expect(existsSync(cur.path)).toBe(true);
+    expect(
+      readdirSync(join(dir2, "output"))
+        .filter((f) => f.startsWith("run-"))
+        .sort(),
+    ).toEqual(["run-2026-12-01T10-00-00.000Z-8.jsonl", "run-2026-12-01T20-00-00.000Z-7.jsonl"]);
+  });
+
   it("with runSizeMb 1, a run stops at 1 MB", async () => {
     const limits = outputLimits(await settingsWith({ "kinetic.output.runSizeMb": 1 }));
     expect(limits.maxBytes).toBe(1024 * 1024);

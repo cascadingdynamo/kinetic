@@ -4,8 +4,8 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
-import { isDeepStrictEqual } from "node:util";
 import { type Notice, sameNotice } from "../shared/notices.js";
+import { isPlainJson } from "../shared/plain-json.js";
 import { CORE_SETTINGS } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AnySettingDef, ValueOf } from "../shared/settings/types.js";
@@ -117,14 +117,8 @@ const SCOPES: readonly FileScope[] = ["user", "machine"];
  * save-failed notice).
  */
 export function checkPlainJson(value: unknown, cap: number, what: string): void {
-  let json: string | undefined;
-  try {
-    json = JSON.stringify(value);
-  } catch {
-    json = undefined;
-  }
-  if (json === undefined || !isDeepStrictEqual(JSON.parse(json), value))
-    throw new Error(`${what}: the value must be plain JSON`);
+  if (!isPlainJson(value)) throw new Error(`${what}: the value must be plain JSON`);
+  const json = JSON.stringify(value);
   if (Buffer.byteLength(json, "utf8") > cap)
     throw new Error(`${what}: the value is over ${cap / 1024} KiB`);
 }

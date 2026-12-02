@@ -204,8 +204,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 | `kinetic.appearance.language` | user | enum, options filled at run time from the locales (Task 8) | `"en"` | restart | allowed |
 | `kinetic.editing.editorCommand` | machine | string, max 400, check: empty or contains `{file}` | `""` | live | **blocked** |
 | `kinetic.layout.presets` | user | json (`[{ name, layout }]`, max 50) | `[]` | live | ask |
-| `kinetic.output.runsKept` | user | number 1–100 step 1 | 10 | live | allowed |
-| `kinetic.output.runSizeMb` | user | number 1–50 step 1, unit MB | 2 | live | allowed |
+| `kinetic.output.runsKept` | user | number 1–100 step 1 | 10 | restart (read when a run starts; Task 7 review M3) | allowed |
+| `kinetic.output.runSizeMb` | user | number 1–50 step 1, unit MB | 2 | restart (read when a run starts; Task 7 review M3) | allowed |
 | `kinetic.output.reportIncludeOutput` | user | boolean | true | live | ask |
 | `kinetic.output.reportIncludeSystem` | user | boolean | true | live | ask |
 
@@ -386,6 +386,7 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - **Output retention:** `outputLimits(settings)` in `main/output-log.ts`; `startOutputRun(dir, now, pid, limits)` takes `{ keepRuns, maxBytes }` (MB = 1024 × 1024, as the old 2 MB cap), read once at launch.
 - **Deviations:** the plan's "add `settings/` to `ENFORCED`" has nothing to do: Task 3 replaced `ENFORCED` with `NOT_YET_SWEPT`, which holds every new file to zero already. The output-log tests went into `test/unit/output-log-file.test.ts` (`output-log.test.ts` tests the UI's Output list, not the run file). The app-crash test extends the viewer test: untick, wait for settings.json to hold it, throw a second window error and kill the app (a clean quit ends the crash dialog, and a kill alone leaves no report to view), relaunch, View report → still unticked.
 - **Test driver (beyond the plan):** rendering after `loadSettings` moved the shell's mount after `did-finish-load`, so app-settings' first Ctrl+, was lost (3 of 4 failed). `app-driver.ts` now says ready, and ends `reload()`, only after the shell's mount signal (`project:listening`, as the smoke check); the harness's own 30 s start bound and `pageBound` cover a page that never mounts; app-shell.md, Tests, says why. Task 8 (the locale before the first render) relies on it.
+- **After review (Task 7):** M1 the current run is never pruned (a later-dated file can't outrank it; keep `runsKept − 1` others). M2 a re-read keeps a value's object when it is equal, so `getValue` keeps its identity until that setting changes (test uses `toBe`). M3 `runsKept` and `runSizeMb` are `applies: "restart"` (coordinator's call; table above updated). M4 `loadSettings` never rejects: the `onChanged` subscription is caught too, and after 3 s (`LOAD_WAIT_MS`) without an answer the page renders with the defaults and applies the values when they come; each failure goes to the diagnostics log. N1 one `isPlainJson` (`shared/plain-json.ts`) for page and main, refusing -0 and cycles; main's `checkPlainJson` uses it plus the size cap. N2 the driver reports "the page loaded but the shell never mounted (no project:listening)" 25 s after load, and the harness fails the launch with it.
 - **New owner-facing text:** none.
 
 ### Task 8: Locale files and the language setting

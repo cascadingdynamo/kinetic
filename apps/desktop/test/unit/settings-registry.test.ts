@@ -259,8 +259,8 @@ describe("the core settings", () => {
       ["kinetic.appearance.language", "user", "enum", "en", "restart", "allowed"],
       ["kinetic.editing.editorCommand", "machine", "string", "", "live", "blocked"],
       ["kinetic.layout.presets", "user", "json", [], "live", "ask"],
-      ["kinetic.output.runsKept", "user", "number", 10, "live", "allowed"],
-      ["kinetic.output.runSizeMb", "user", "number", 2, "live", "allowed"],
+      ["kinetic.output.runsKept", "user", "number", 10, "restart", "allowed"],
+      ["kinetic.output.runSizeMb", "user", "number", 2, "restart", "allowed"],
       ["kinetic.output.reportIncludeOutput", "user", "boolean", true, "live", "ask"],
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
     ]);
