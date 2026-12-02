@@ -327,21 +327,30 @@ describe("checks", () => {
         ]),
       { timeout: 15000 },
     );
-    // Playback keeps its speed: measured in the page over 40 of its own frames, so test-runner
-    // load cannot stretch it. The clock moves the frame (30 fps here), so it must advance by at
-    // least half what the page's clock allows, and by 5 or more (at 60 Hz, 40 page frames are
-    // about 20 frames of the project). A clip retried on every frame would crawl far below both.
-    const [moved, ms] = (await a.ui(`new Promise((done) => {
+    // Playback keeps going, measured in the page over about 600 ms of its own time (whatever the
+    // display's refresh rate), so test-runner load cannot stretch it. Two things are checked:
+    // - The clock still moves the frame (30 fps here): by at least half what the page's clock
+    //   allows, and by 5 or more. This catches playback paused, stopped or reset by the error.
+    // - The drawn frame (`dataset.shown`) keeps changing: at least 3 different frames are shown.
+    //   The clock moves `playback.frame` whatever the worker does, so only this catches the
+    //   picture freezing while the clock runs on (for example, frames that keep hanging after
+    //   the watchdog). A frozen picture fails here as "drew 1".
+    const [moved, ms, drawn] = (await a.ui(`new Promise((done) => {
       const s = () => ${STORE}.playback;
-      const f0 = s().frame, t0 = performance.now();
-      let k = 0;
-      const t = () => (++k >= 40 ? done([s().frame - f0, performance.now() - t0]) : requestAnimationFrame(t));
-      requestAnimationFrame(t); })`)) as [number, number];
+      const c = document.querySelector('[data-preview-canvas]');
+      const f0 = s().frame, t0 = performance.now(), seen = new Set([c.dataset.shown]);
+      const t = () => {
+        seen.add(c.dataset.shown);
+        const ms = performance.now() - t0;
+        if (ms >= 600) done([s().frame - f0, ms, seen.size]);
+        else requestAnimationFrame(t);
+      };
+      requestAnimationFrame(t); })`)) as [number, number, number];
     const fps = (await a.ui(`${STORE}.project.fps`)) as number;
-    expect(moved, `moved ${moved} frames in ${Math.round(ms)} ms`).toBeGreaterThanOrEqual(5);
-    expect(moved, `moved ${moved} frames in ${Math.round(ms)} ms`).toBeGreaterThanOrEqual(
-      Math.floor(((ms * fps) / 1000) * 0.5),
-    );
+    const said = `moved ${moved} frames and drew ${drawn} in ${Math.round(ms)} ms`;
+    expect(moved, said).toBeGreaterThanOrEqual(5);
+    expect(moved, said).toBeGreaterThanOrEqual(Math.floor(((ms * fps) / 1000) * 0.5));
+    expect(drawn, said).toBeGreaterThanOrEqual(3);
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
     // The canvas centre is the placeholder's red (#ff2d55).
     const px = await a.ui(`(() => {

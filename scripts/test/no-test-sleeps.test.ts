@@ -202,10 +202,44 @@ describe("findSleeps", () => {
       "  50,",
       ");",
       "setTimeout(function () { done = true; }, 9);",
-      "setTimeout(() => r(compute()), 5);",
       "const h = setInterval(() => { if (ready()) { clearInterval(h); r(); } }, 50);",
+      "setTimeout(() => { log('late'); throw new Error('late'); }, 5);",
+      "setTimeout(() => { note(); reject(new Error('late')); }, 5);",
+      "setTimeout(() => { for (const c of kids) c.kill(); done(); }, 5);",
+      "await new Promise((_, reject) => setTimeout(reject, 5)).catch((e) => report(e));",
     );
     expect(findSleeps(s)).toEqual([]);
+  });
+
+  it("counts a plain call in a timer callback as a sleep, whatever its arguments or neighbours", () => {
+    const s = src(
+      "await new Promise((r) => setTimeout(() => r(Date.now()), 2000));", // 1
+      "await new Promise((r) => setTimeout(() => { r(); void 0; }, 2000));", // 2
+      "await new Promise((r) => setTimeout(() => { console.log('wait'); r(); }, 2000));", // 3
+      "setTimeout(() => r(compute()), 5);", // 4
+      "setTimeout(() => r(x.y), 5);", // 5
+      "setTimeout(() => r(1 + 1), 5);", // 6
+      "setTimeout(() => r?.(), 5);", // 7
+      "setTimeout(function () { done = true; r(); }, 5);", // 8
+      "setTimeout(async () => { await r(); }, 5);", // 9
+    );
+    expect(findSleeps(s)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
+  it("counts a reject timer whose rejection is swallowed as a sleep", () => {
+    const s = src(
+      "await new Promise((_, reject) => setTimeout(reject, 2000)).catch(() => {});", // 1
+      "await new Promise((_, rej) => setTimeout(() => reject(new Error('x')), 50)).catch(() => undefined);", // 2
+      "const p = new Promise((_, reject) => {",
+      "  setTimeout(reject, 100);", // 4
+      "});",
+      "await p.catch(() => {});",
+      "await new Promise((_, reject) =>",
+      "  setTimeout(reject, 100),", // 8
+      ")",
+      "  .catch((_e) => {});",
+    );
+    expect(findSleeps(s)).toEqual([1, 2, 4, 8]);
   });
 
   it("is not fooled by quotes in a regex or a string", () => {

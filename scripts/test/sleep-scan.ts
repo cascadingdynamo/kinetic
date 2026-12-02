@@ -8,13 +8,18 @@
  *
  * 1. **Every timer is a sleep**: each call of `setTimeout(` or `setInterval(` (bare, or as a member:
  *    `window.`, `globalThis.`, a timers/promises namespace), and each `scheduler.wait(`.
- *    The one exemption is a timer that clearly does work. That means its first argument is a
- *    plain `reject`, or a function literal (arrow or `function`) whose body does work. A body
- *    does *no* work when every statement in it is empty or one call of a plain name (not a
- *    member, not `reject`) whose arguments are all literals or plain names, after dropping a
- *    leading `return`/`void`. So `r`, `r.bind(null)`, `() => r(0)`, `() => { r(); }` and
- *    `function () { r(); }` are sleeps. `() => reject(new Error("late"))`, `() => child.kill()`,
- *    `() => { throw … }`, a busy loop and `() => { if (ready()) … }` are work.
+ *    The one exemption is a timer that clearly does work: its first argument is a plain
+ *    `reject`, or a function literal (arrow or `function`) whose body does work. A body does
+ *    *no* work when it is empty, or when one of its top-level statements is a call of a plain
+ *    name other than `reject` (after a leading `return`/`void`/`await`), whatever that call's
+ *    arguments or the statements beside it, and the body neither throws, calls `reject(`, nor
+ *    branches (`if`, `for`, `while`, `do`, `switch`). So `r`, `r.bind(null)`, `() => r(0)`,
+ *    `() => r(Date.now())`, `() => { console.log("x"); r(); }` and `function () { r(); }` are
+ *    sleeps. `() => reject(new Error("late"))`, `() => child.kill()`, `() => { throw … }`, a
+ *    busy loop and `() => { if (ready()) … }` are work. A timer whose callback only rejects
+ *    (`reject`, or `reject(…)` calls alone) is still a sleep when that rejection is swallowed:
+ *    its `new Promise(…)` is followed by, or assigned to a name that later gets, a
+ *    `.catch(() => {})` that does nothing.
  * 2. **A reference to the `timers` or `timers/promises` module** (import, `require`, `import()`)
  *    is itself a sleep, whatever is then done with it. A name imported from it (`setTimeout as
  *    pause`) is a sleep helper, so its calls count too.
@@ -63,9 +68,6 @@ const TIMERS_MODULE = /(["'])(?:node:)?timers(?:\/promises)?\1/g;
 /** The start of a function value: `async (…) =>`, `x =>`, `(…): T =>`, `function (…)`. */
 const FN_START = new RegExp(
   `^\\s*(?:async\\s+)?(?:function\\b|(?:\\((?:[^()]|\\([^()]*\\))*\\)|${ID})\\s*(?::[^=;{]*?)?=>)`,
-);
-const INERT = new RegExp(
-  `^(?:-?\\d[\\w.]*|'[^']*'|"[^"]*"|\`[^\`$]*\`|true|false|null|undefined|${ID})?$`,
 );
 const CLOCK = /\b(?:Date|performance)\s*\.\s*now\s*\(\s*\)/g;
 
@@ -238,34 +240,92 @@ function splitTop(s: string, seps: string): string[] {
   return parts;
 }
 
-/** Whether one statement is a bare resolver call: `name(lit-or-name, …)`, nothing else. */
-function isBareResolve(stmt: string): boolean {
-  const st = stmt.trim().replace(/^(?:return|void)\s+/, "");
-  if (st === "") return true;
-  const m = new RegExp(`^(${ID})\\s*\\(`).exec(st);
-  if (!m || m[1] === "reject") return false;
-  const open = m[0].length - 1;
-  if (matchClose(st, open) !== st.length - 1) return false;
-  return splitTop(st.slice(open + 1, -1), ",").every((a) => INERT.test(a.trim()));
+/** Words that may open a statement with `word (` but are not calls. */
+const NOT_CALLS = new Set(["function", "typeof", "delete", "yield", "catch", "super"]);
+/** A body that throws, rejects or branches does work, whatever else it calls. */
+const BRANCHES = /\b(?:throw|if|for|while|do|switch)\b|\breject\s*\(/;
+const LEAD = /^(?:(?:return|void|await)\s+)+/;
+
+/** Whether a statement is a top-level call of a plain name other than `reject`: `r(…)`, `r?.(…)`. */
+function isPlainCall(stmt: string): boolean {
+  const m = new RegExp(`^(${ID})\\s*(?:\\?\\.\\s*)?\\(`).exec(stmt.trim().replace(LEAD, ""));
+  return m !== null && m[1] !== "reject" && !NOT_CALLS.has(m[1] as string);
 }
 
-/** Whether a timer's first argument (source text) is a callback that does work. */
+/** A function literal's body (block contents or expression), or null if `a` is not one. */
+function fnBody(a: string): string | null {
+  const fn = FN_START.exec(a);
+  if (!fn) return null;
+  if (/\bfunction\b/.test(fn[0])) {
+    const open = a.indexOf("{", fn[0].length);
+    return open < 0 ? "" : a.slice(open + 1, matchClose(a, open));
+  }
+  const body = a.slice(fn[0].length).trim();
+  return body.startsWith("{") ? body.slice(1, matchClose(body, 0)) : body;
+}
+
+const statements = (body: string) => splitTop(body, ";\n").filter((st) => st.trim() !== "");
+
+/**
+ * Whether a timer's first argument (source text, string contents masked) is a callback that
+ * does work. A plain `reject` does. A function literal does unless one of its top-level
+ * statements is a call of a plain name (a resolver, whatever its arguments or neighbours) and
+ * the body neither throws, rejects nor branches. An empty body does no work.
+ */
 function doesWork(arg: string): boolean {
   const a = arg.trim();
   if (a === "reject") return true;
-  const fn = FN_START.exec(a);
-  if (!fn) return false; // a resolver, `r.bind(…)`, a number (timers/promises): a sleep
-  let body: string;
-  if (/\bfunction\b/.test(fn[0])) {
-    const open = a.indexOf("{", fn[0].length);
-    if (open < 0) return true;
-    body = a.slice(open + 1, matchClose(a, open));
-  } else {
-    body = a.slice(fn[0].length).trim();
-    if (body.startsWith("{")) body = body.slice(1, matchClose(body, 0));
-    else return !isBareResolve(body);
+  const body = fnBody(a);
+  if (body === null) return false; // a resolver, `r.bind(…)`, a number (timers/promises): a sleep
+  const parts = statements(body);
+  if (parts.length === 0) return false;
+  if (BRANCHES.test(body)) return true;
+  return !parts.some(isPlainCall);
+}
+
+/** Whether a timer's callback only rejects: `reject`, or a body of `reject(…)` calls alone. */
+function onlyRejects(arg: string): boolean {
+  const a = arg.trim();
+  if (a === "reject") return true;
+  const parts = statements(fnBody(a) ?? "");
+  return parts.length > 0 && parts.every((st) => /^reject\s*\(/.test(st.trim().replace(LEAD, "")));
+}
+
+/** Whether `arg` (a `.catch(…)` argument) is a handler that does nothing. */
+function swallows(arg: string): boolean {
+  const body = fnBody(arg.trim());
+  return body !== null && /^(?:|undefined|null|void 0|\{\s*\})$/.test(body.trim());
+}
+
+/**
+ * Whether the rejection of the promise whose executor holds the timer at `p` is swallowed:
+ * the `new Promise(…)` is followed by `.catch(() => {})`, or is assigned to a name that later
+ * gets one. A timer that rejects into a swallowed promise is only a wait.
+ */
+function swallowedAt(m: string, p: number): boolean {
+  let open = -1;
+  let close = -1;
+  for (const np of m.slice(0, p).matchAll(/\bnew\s+Promise\s*\(/g)) {
+    const o = (np.index ?? 0) + np[0].length - 1;
+    const c = matchClose(m, o);
+    if (c > p) [open, close] = [np.index ?? 0, c];
   }
-  return !splitTop(body, ";\n").every(isBareResolve);
+  if (close < 0) return false;
+  const caught = (from: number, re: RegExp) => {
+    const c = re.exec(m.slice(from));
+    if (!c) return false;
+    const o = from + (c.index ?? 0) + c[0].length - 1;
+    const end = matchClose(m, o);
+    return end > 0 && swallows(m.slice(o + 1, end));
+  };
+  if (caught(close + 1, /^[\s)\]]*\.\s*catch\s*\(/)) return true;
+  const named = new RegExp(`\\b(?:const|let|var)\\s+(${ID})\\s*(?::[^=;]*)?=\\s*$`).exec(
+    m.slice(0, open),
+  );
+  return (
+    named !== null &&
+    caught(close + 1, new RegExp(`(?<![\\w$.])${named[1]}\\s*\\.\\s*catch\\s*\\(`))
+  );
 }
 
 /** A function declaration: its name and the span of its whole text. */
@@ -455,10 +515,11 @@ function scanFile(source: string, bare: Set<string>, methods: Set<string>): File
   const usedMarks = new Set<number>();
 
   const timer = (p: number, open: number) => {
-    const close = matchClose(stripped, open);
-    const args = close < 0 ? "" : stripped.slice(open + 1, close);
-    const first = splitTop(args, ",")[0] ?? "";
-    if (doesWork(first)) return;
+    // string contents masked, unless the timer itself sits in a quoted string (in-page code)
+    const text = m[open] === "(" ? m : stripped;
+    const close = matchClose(text, open);
+    const first = splitTop(close < 0 ? "" : text.slice(open + 1, close), ",")[0] ?? "";
+    if (doesWork(first) && !(onlyRejects(first) && swallowedAt(m, p))) return;
     const lines = [lineOf(p), lineOf(close < 0 ? p : close)];
     const mark = lines.find(isMarked);
     if (mark !== undefined) {
