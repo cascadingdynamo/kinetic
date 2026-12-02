@@ -1,8 +1,11 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
  * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs, Escape or
- * Tab closes; the first enabled item takes focus on open and focus returns to the opener on close.
+ * Tab closes; the first item takes focus on open and focus returns to the opener on close.
  * A click outside closes it.
+ * A disabled item stays in the arrow order and takes focus (`aria-disabled`), so a screen reader
+ * user learns it exists; choosing it does nothing. A label too long for the menu's width ends in
+ * an ellipsis: the full words stay its accessible name, and show as its hover text when cut.
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Kbd } from "./Kbd.js";
@@ -10,6 +13,8 @@ import { Kbd } from "./Kbd.js";
 export type MenuEntry =
   | {
       label: string;
+      /** a stable key when labels can repeat (default: the label) */
+      id?: string;
       shortcut?: string;
       disabled?: boolean;
       onSelect: () => void;
@@ -95,7 +100,7 @@ export function Menu({
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
-    if (openedByKeys.current) enabledItems(el)[0]?.focus();
+    if (openedByKeys.current) menuItems(el)[0]?.focus();
     else el.focus();
     return () => {
       if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
@@ -121,7 +126,7 @@ export function Menu({
     setKeys(true);
     const el = ref.current;
     if (!el) return;
-    const list = enabledItems(el);
+    const list = menuItems(el);
     const i = list.indexOf(document.activeElement as HTMLButtonElement);
     const go = (n: number) => list[(n + list.length) % list.length]?.focus();
     switch (e.key) {
@@ -172,7 +177,7 @@ export function Menu({
           // biome-ignore lint/suspicious/noArrayIndexKey: separators have no identity of their own
           <hr key={`sep-${i}`} className="k-menu-sep" />
         ) : (
-          <MenuItem key={item.label} item={item} onClose={onClose} />
+          <MenuItem key={item.id ?? item.label} item={item} onClose={onClose} />
         ),
       )}
     </div>
@@ -186,27 +191,44 @@ function MenuItem({
   item: Exclude<MenuEntry, { separator: true }>;
   onClose: () => void;
 }): ReactNode {
+  const text = useRef<HTMLSpanElement>(null);
+  // the full words as hover text, only when the label is cut (then it repeats no visible text)
+  const [cut, setCut] = useState(false);
+  const measure = () => {
+    const t = text.current;
+    setCut(!!t && t.scrollWidth > t.clientWidth);
+  };
   return (
     <button
       type="button"
       role="menuitem"
       className="k-menu-item"
-      disabled={item.disabled}
+      aria-disabled={item.disabled ? true : undefined}
+      title={cut ? item.label : undefined}
       tabIndex={-1}
       // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
-      onPointerEnter={(e) => (item.disabled ? item.onHover?.() : e.currentTarget.focus())}
-      onFocus={item.onHover}
+      onPointerEnter={(e) => {
+        measure();
+        e.currentTarget.focus();
+      }}
+      onFocus={() => {
+        measure();
+        item.onHover?.();
+      }}
       onClick={() => {
+        if (item.disabled) return;
         onClose();
         item.onSelect();
       }}
     >
-      <span>{item.label}</span>
+      <span ref={text} className="k-menu-label">
+        {item.label}
+      </span>
       {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
     </button>
   );
 }
 
-function enabledItems(el: HTMLElement): HTMLButtonElement[] {
-  return [...el.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)")];
+function menuItems(el: HTMLElement): HTMLButtonElement[] {
+  return [...el.querySelectorAll<HTMLButtonElement>("[role=menuitem]")];
 }

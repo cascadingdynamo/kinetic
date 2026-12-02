@@ -7,6 +7,8 @@
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 
 export interface TabMenuItem {
+  /** a stable key when labels can repeat */
+  id?: string;
   label: string;
   enabled: boolean;
   run: () => void;
@@ -28,6 +30,7 @@ export function TabMenu({ at, label, items, onClose }: TabMenuProps) {
       ? { separator: true }
       : {
           label: i.label,
+          ...(i.id ? { id: i.id } : {}),
           disabled: !i.enabled,
           onSelect: i.run,
           ...(i.shortcut ? { shortcut: i.shortcut } : {}),

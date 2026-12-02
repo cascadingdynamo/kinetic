@@ -106,8 +106,11 @@ function geometry(tree: DockTree): DragGeometry {
   };
 }
 
-/** Every layout shape the drag reaches for `pid`, found by moving the pointer. */
-function dragShapes(tree: DockTree, pid: string): Set<string> {
+/** What the drag reaches for `pid`, found by moving the pointer: each layout's shape, and each
+    layout with the groups it is placed by (`shape|groups`: a split's wrapped groups, the home
+    group left out when the panel was alone in it; a tab drop's group), which tells which
+    neighbour gives up the space. */
+function dragReach(tree: DockTree, pid: string): { shapes: Set<string>; placed: Set<string> } {
   const geo = geometry(tree);
   let view: OverlayView | null = null;
   let handlers: DragHandlers | null = null;
@@ -141,14 +144,23 @@ function dragShapes(tree: DockTree, pid: string): Set<string> {
   if (!handlers || !view) throw new Error("the drag did not start");
   const bands = (view as OverlayView).bands.map((b) => b.rect);
   const out = new Set<string>();
+  const placed = new Set<string>();
+  const lone = home.tabs.length === 1 ? home.id : null;
   const record = () => {
     const st = m.state();
     if (st.kind !== "dragging") return;
     const t = st.target;
-    if (t.k === "seam" && t.at === "split") out.add(shape(t.plan));
+    if (t.k === "seam" && t.at === "split") {
+      out.add(shape(t.plan));
+      const W = t.cand.W.filter((g) => g !== lone).sort();
+      placed.add(`${shape(t.plan)}|${W.join(",")}`);
+    }
     if (t.k === "tab") {
       const p = planTab(tree, pid, t.group, t.index);
-      if (p) out.add(shape(p));
+      if (p) {
+        out.add(shape(p));
+        placed.add(`${shape(p)}|${t.group}`);
+      }
     }
   };
   const away = () => m.move(pt(-100, -100)); // off the dock: the next band entered is a new entry
@@ -205,7 +217,14 @@ function dragShapes(tree: DockTree, pid: string): Set<string> {
     record();
   }
   m.cancel("esc");
-  return out;
+  return { shapes: out, placed };
+}
+
+/** Every drop `dropTargets` lists, with the groups it is placed by. */
+function targetPlaced(tree: DockTree, pid: string): Set<string> {
+  return new Set(
+    dropTargets(tree, pid, DEPS).map((t) => `${t.shape}|${[...t.groups].sort().join(",")}`),
+  );
 }
 
 /** Every layout shape listed across both steps of the chooser. */
@@ -270,9 +289,10 @@ describe("targets: the menus reach exactly what the drag reaches", () => {
     for (const tree of [edit(), compact()])
       for (const l of leavesOf(tree))
         for (const pid of l.tabs) {
-          const d = dragShapes(tree, pid);
-          expect(d.size).toBeGreaterThan(3);
-          expect(sorted(menuShapes(moveSteps(tree, pid, DEPS)))).toEqual(sorted(d));
+          const d = dragReach(tree, pid);
+          expect(d.shapes.size).toBeGreaterThan(3);
+          expect(sorted(menuShapes(moveSteps(tree, pid, DEPS)))).toEqual(sorted(d.shapes));
+          expect(sorted(targetPlaced(tree, pid))).toEqual(sorted(d.placed));
         }
   });
 
@@ -281,9 +301,13 @@ describe("targets: the menus reach exactly what the drag reaches", () => {
     for (const tree of randomTrees())
       for (const l of leavesOf(tree))
         for (const pid of l.tabs) {
-          const d = dragShapes(tree, pid);
+          const d = dragReach(tree, pid);
           const m = menuShapes(moveSteps(tree, pid, DEPS));
-          expect(sorted(m), `${shape(tree)} moving ${pid}`).toEqual(sorted(d));
+          expect(sorted(m), `${shape(tree)} moving ${pid}`).toEqual(sorted(d.shapes));
+          // the same layouts, placed by the same neighbours (which side of a seam gives up space)
+          expect(sorted(targetPlaced(tree, pid)), `${shape(tree)} moving ${pid}`).toEqual(
+            sorted(d.placed),
+          );
           compared++;
         }
     expect(compared).toBeGreaterThanOrEqual(400);
@@ -362,6 +386,47 @@ describe("targets: words and order", () => {
     const steps = moveSteps(compact(), "inspector", DEPS);
     expect(steps.some((s) => s.label === "Tab with Problems…")).toBe(false);
     expect(labels(steps, "Next to Problems…")).toContain("Right of Problems");
+  });
+
+  it("one Next to entry per group, named by all its tabs: step two names only what was picked", () => {
+    const steps = moveSteps(compact(), "timeline", DEPS);
+    expect(steps.map((s) => s.label)).toEqual([
+      "Tab with Problems and Inspector…",
+      "Tab with Preview…",
+      "Next to Problems and Inspector…",
+      "Next to Preview…",
+    ]);
+    // no list repeated under a second name
+    const lists = steps
+      .filter((s) => s.kind === "next")
+      .map((s) => s.items.map((i) => i.label).join("|"));
+    expect(new Set(lists).size).toBe(lists.length);
+  });
+
+  it("each step carries its id and its menu's words, apart for two panels of one title", () => {
+    const twins = split(
+      "row",
+      [leaf("a", ["x.one"]), leaf("b", ["x.two"]), leaf("c", ["preview"])],
+      [0.3, 0.3, 0.4],
+    );
+    const same = {
+      ...DEPS,
+      titleOf: (id: string) => (id.startsWith("x.") ? "Notes" : titleOf(id)),
+    };
+    const steps = moveSteps(twins, "preview", same);
+    expect(steps.map((s) => s.label)).toEqual([
+      "Tab with Notes…",
+      "Tab with Notes…",
+      "Next to Notes…",
+      "Next to Notes…",
+    ]);
+    expect(new Set(steps.map((s) => s.id)).size).toBe(4);
+    expect(steps.map((s) => s.place)).toEqual([
+      "to a tab with Notes",
+      "to a tab with Notes",
+      "next to Notes",
+      "next to Notes",
+    ]);
   });
 
   it("dropTargets: a panel not in the tree has none", () => {

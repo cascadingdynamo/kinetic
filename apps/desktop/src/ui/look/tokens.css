@@ -186,6 +186,7 @@
   --k-scrollbar: 10px;
   --k-tip-max-w: 320px;
   --k-menu-min-w: 220px;
+  --k-menu-max-w: 360px; /* a longer label ends in an ellipsis */
   --k-dialog-w: 480px;
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-toast-min-w: 240px;

@@ -24,7 +24,11 @@ import type { Rect } from "./dock-tree.js";
 import type { OverlayView, Track } from "./drag.js";
 
 /** What the overlay draws: the drag's view, or a menu's preview, which has no home outline. */
-export type DrawnView = Omit<OverlayView, "home"> & { home: OverlayView["home"] | null };
+export type DrawnView = Omit<OverlayView, "home"> & {
+  home: OverlayView["home"] | null;
+  /** a menu's preview: the marks jump from one item's drop to the next (no slide, no grow) */
+  still?: boolean;
+};
 type Slot = NonNullable<OverlayView["slot"]>;
 type Chip = NonNullable<OverlayView["chip"]>;
 
@@ -133,7 +137,7 @@ function TrackMarks({ t, reach }: { t: Track; reach: boolean }) {
 
 /** The planned group's box. A fresh slot is drawn first as a sliver on the bar's line, then (one
     synchronous re-render later, before paint) at full size with its transition on, so it grows. */
-function SlotMark({ slot }: { slot: Slot }) {
+function SlotMark({ slot, still = false }: { slot: Slot; still?: boolean }) {
   const seen = useRef<object | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
@@ -148,7 +152,7 @@ function SlotMark({ slot }: { slot: Slot }) {
   return (
     <div
       ref={ref}
-      className={cx("k-drag-mark k-drag-slot", !start && "is-live")}
+      className={cx("k-drag-mark k-drag-slot", !start && !still && "is-live")}
       data-edge={slot.edge}
       data-rect={rectAttr(slot)}
       style={boxStyle(start ? slotStart(slot) : slot)}
@@ -285,7 +289,7 @@ export function DragLayer({
               style={boxStyle(view.wash)}
             />
           )}
-          {view.slot && <SlotMark slot={view.slot} />}
+          {view.slot && <SlotMark slot={view.slot} still={!!view.still} />}
           {view.afters.map((a) => (
             <div
               key={`${a.o}${rectAttr(a)}`}
@@ -303,7 +307,9 @@ export function DragLayer({
               style={boxStyle(view.keep)}
             />
           )}
-          {view.bar && <BarMark bar={view.bar} live={!view.slot?.fresh} bump={bump} />}
+          {view.bar && (
+            <BarMark bar={view.bar} live={!view.still && !view.slot?.fresh} bump={bump} />
+          )}
           {view.chip && <ChipMark chip={view.chip} strip={strip} />}
           {view.ghost && (
             <div

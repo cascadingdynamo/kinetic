@@ -722,6 +722,161 @@ describe.each([
     }
   });
 
+  it("the chooser's preview jumps between items: the bar is never drawn at a size between two items'", async () => {
+    const a = await start();
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
+    );
+    press(a, "F10", ["shift"]);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Timeline tab"]')`);
+    await chooseByKeys(a, "Next to Preview…");
+    await until(
+      a,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline next to Preview"]')`,
+    );
+    const BAR = `(() => { const b = document.querySelector('.k-drag-overlay .k-drag-bar');
+      if (!b) return null; const r = b.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); })()`;
+    await focusByKeys(a, "Under Preview");
+    await until(a, `${BAR} !== null`);
+    const from = (await a.ui(BAR)) as string;
+    // every frame from the key press on: the bar's drawn size
+    await a.ui(`(() => { window.__bars = []; const tick = () => { window.__bars.push(${BAR});
+      if (window.__bars.length < 30) requestAnimationFrame(tick); }; requestAnimationFrame(tick); return 0; })()`);
+    press(a, "Down");
+    await until(a, "window.__bars.length >= 30");
+    const to = (await a.ui(BAR)) as string;
+    expect(to).not.toBe(from); // "Left of Preview": a vertical bar
+    const seen = new Set((await a.ui("window.__bars")) as string[]);
+    for (const size of seen) expect([from, to], `bar drawn at ${size}`).toContain(size);
+    expect(
+      await a.ui(
+        "document.querySelector('.k-drag-overlay').getAnimations({ subtree: true }).length",
+      ),
+    ).toBe(0);
+  });
+
+  it("while a panel is maximised, no move is offered: not in its tab menu, not as Move panel", async () => {
+    const a = await start();
+    await a.ui(`${L}.maximize("preview")`);
+    await until(a, `${L}.isMaximized("preview")`);
+    await rightClickTab(a, "preview");
+    const items = await menuLabels(a);
+    expect(items).toContain("Restore size");
+    expect(items.filter((l) => l.startsWith("Tab with") || l.startsWith("Next to"))).toEqual([]);
+    press(a, "Escape");
+    await until(a, "!document.querySelector('[role=menu]')");
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "move panel");
+    await a.settle();
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('[data-palette] [role=option]')].some((o) => o.textContent.includes('Move panel'))",
+      ),
+    ).toBe(false);
+    press(a, "Escape");
+    await until(a, "!document.querySelector('[data-palette]')");
+    await a.ui(`${L}.openMoveChooser("preview")`);
+    await a.settle();
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false);
+  });
+
+  it("Ctrl+K Move panel moves the panel whose tab has the keyboard, not the active one", async () => {
+    const a = await start();
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-tab').focus()`,
+    );
+    expect(await a.ui(`${L}.openPanels().length`)).toBeGreaterThan(1);
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette]')");
+    type(a, "move panel");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
+    press(a, "Enter");
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Inspector"]')`);
+  });
+
+  it("a disabled menu item takes focus and the arrows reach it; Enter on it does nothing", async () => {
+    const a = await start();
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
+    );
+    press(a, "F10", ["shift"]);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
+    const open = await a.ui(`${L}.openPanels().sort().join()`);
+    await focusByKeys(a, "Close others");
+    expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
+    a.input({ type: "keyDown", keyCode: "Return" });
+    a.input({ type: "char", keyCode: "Return" });
+    a.input({ type: "keyUp", keyCode: "Return" });
+    press(a, " ");
+    await a.settle();
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true);
+    expect(await a.ui(`${L}.openPanels().sort().join()`)).toBe(open);
+  });
+
+  it("a long menu label ends in an ellipsis: the menu keeps its width and row height, the words stay its name", async () => {
+    const a = await start();
+    const long = "A panel with a really quite long title for testing the menu";
+    await a.ui(
+      `void window.__kineticTest.registerPanel({ id: 't.long', title: ${JSON.stringify(long)}, component: () => null, defaultPlacement: 'centre' })`,
+    );
+    await a.ui(`${L}.showPanel("t.long")`);
+    await until(a, `${L}.openPanels().includes("t.long")`);
+    await a.settle();
+    await rightClickTab(a, "checks");
+    expect(await menuLabels(a)).toContain(`Tab with Preview and ${long}…`);
+    const item = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((b) => b.textContent.startsWith('Tab with Preview'))`;
+    const got = (await a.ui(`(() => { const b = ${item}; const t = b.querySelector('.k-menu-label');
+      const menu = b.closest('[role=menu]').getBoundingClientRect();
+      const tokens = getComputedStyle(document.documentElement);
+      return { text: b.textContent, h: b.getBoundingClientRect().height, control: parseFloat(tokens.getPropertyValue('--k-control-h')),
+        menuW: menu.width, maxW: parseFloat(tokens.getPropertyValue('--k-menu-max-w')), cut: t.scrollWidth > t.clientWidth }; })()`)) as {
+      text: string;
+      h: number;
+      control: number;
+      menuW: number;
+      maxW: number;
+      cut: boolean;
+    };
+    expect(got.text).toBe(`Tab with Preview and ${long}…`);
+    expect(got.cut).toBe(true);
+    expect(got.h).toBe(got.control);
+    expect(got.menuW).toBeLessThanOrEqual(got.maxW);
+    // the hover text gives the cut words (only when cut)
+    const [x, y] = (await a.ui(`(() => { const r = ${item}.getBoundingClientRect();
+      return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as [
+      number,
+      number,
+    ];
+    a.input({ type: "mouseMove", x, y });
+    await until(
+      a,
+      `${item}.getAttribute('title') === ${JSON.stringify(`Tab with Preview and ${long}…`)}`,
+    );
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((b) => b.firstChild.textContent === 'Close').hasAttribute('title')",
+      ),
+    ).toBe(false);
+  });
+
+  it("two panels with one title: each has its own entries", async () => {
+    const a = await start();
+    for (const id of ["t.n1", "t.n2"])
+      await a.ui(
+        `void window.__kineticTest.registerPanel({ id: '${id}', title: 'Notes', component: () => null, defaultPlacement: 'right' })`,
+      );
+    await a.ui(`${L}.showPanel("t.n1")`);
+    await a.ui(`${L}.showPanel("t.n2")`);
+    await until(a, `${L}.openPanels().includes("t.n2")`);
+    await a.settle();
+    expect(await a.ui(GROUP_OF("t.n1"))).not.toBe(await a.ui(GROUP_OF("t.n2")));
+    await rightClickTab(a, "preview");
+    const items = await menuLabels(a);
+    expect(items.filter((l) => l === "Tab with Notes…")).toHaveLength(2);
+    expect(items.filter((l) => l === "Next to Notes…")).toHaveLength(2);
+  });
+
   it("Ctrl+K Move panel, keyboard only: Timeline under Preview and Inspector; focus on its tab; the result is said", async () => {
     const a = await start();
     await a.ui(`${L}.showPanel("timeline")`);

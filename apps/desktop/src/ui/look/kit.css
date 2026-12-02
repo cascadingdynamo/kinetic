@@ -274,6 +274,7 @@ textarea {
   position: fixed;
   z-index: var(--k-z-menu);
   min-width: var(--k-menu-min-w);
+  max-width: var(--k-menu-max-w);
   padding: var(--k-space-1);
   border-radius: var(--k-radius);
   background: var(--k-raised);
@@ -298,6 +299,9 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
+.k-menu-item .k-kbd {
+  flex: none;
+}
 /* Hover lights an item. Focus does too, but only in a menu used from the keyboard (data-keys): one
    opened with the mouse moves focus in for assistive tech and highlights nothing until hovered. */
 .k-menu-item:hover {
@@ -310,10 +314,17 @@ textarea {
 .k-menu-item:focus {
   outline: none;
 }
-.k-menu-item > span:first-child {
+/* one line per row: a long label ends in an ellipsis, the row keeps its height */
+.k-menu-label {
   flex: 1;
+  overflow: hidden;
+  /* room for a glyph's edge that draws past its box, without moving the text */
+  padding-inline: var(--k-line-w);
+  margin-inline: calc(-1 * var(--k-line-w));
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.k-menu-item:disabled {
+.k-menu-item[aria-disabled="true"] {
   color: var(--k-faint);
   background: transparent;
   cursor: default;
@@ -329,10 +340,10 @@ textarea {
   outline-offset: calc(-1 * var(--k-focus-offset));
 }
 /* One item looks selected: the focused one, not one the pointer was left on. */
-.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) {
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) {
   background: transparent;
 }
-.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) .k-kbd {
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) .k-kbd {
   color: var(--k-dim);
 }
 .k-menu-sep {

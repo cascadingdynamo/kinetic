@@ -413,7 +413,8 @@ function previewHovered(panelId: string, drop: Drop | null): void {
     overlay?.render(null);
     return;
   }
-  ov().render({ ...EMPTY_VIEW, ...v });
+  // still: moving between items jumps the marks (no slide, no morphing bar)
+  ov().render({ ...EMPTY_VIEW, ...v, still: true });
 }
 
 /** The planner's inputs for the dock now. */
@@ -431,8 +432,11 @@ function stepsOf(panelId: string): MoveStep[] {
 /** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
     choosing one opens step two at the same place. An entry with nothing there is disabled. */
 function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
+  // a maximised group hides every other: nothing on screen to move next to, as the drag refuses
+  if (need().api.hasMaximizedGroup()) return [];
   const steps = stepsOf(panelId);
   const entry = (st: MoveStep): TabMenuItem => ({
+    id: st.id,
     label: st.label,
     enabled: st.items.length > 0,
     run: () => openChooser(panelId, st, at),
@@ -514,15 +518,15 @@ function openChooser(panelId: string, step: MoveStep, at: { x: number; y: number
     viewport: { w: innerWidth, h: innerHeight },
   };
   const items = step.items.map(
-    (t): TabMenuItem => ({
+    (t, i): TabMenuItem => ({
+      id: `${step.id}:${i}`,
       label: t.label,
       enabled: true,
       run: () => layout.applyDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer"),
       hover: () => hover(panelId, t.drop),
     }),
   );
-  const where = step.label.replace(/^Tab with/, "to a tab with").replace(/^Next to/, "next to");
-  showMenu(`Move ${titleOf(panelId)} ${where.replace(/…$/, "")}`, at, items, panelId);
+  showMenu(`Move ${titleOf(panelId)} ${step.place}`, at, items, panelId);
 }
 
 /** Adds a closed panel at its default place, sized like the presets' side panels. */
@@ -627,15 +631,36 @@ export const layout = {
     dock = null;
   },
 
-  /** Opens the move chooser for `panelId` (default: the active panel) below its tab. */
+  /** Opens the move chooser for `panelId` (default: the panel whose tab has the keyboard, else
+      the active one) below its tab; nothing while a group is maximised. */
   openMoveChooser(panelId?: string): void {
-    const d = need();
-    const id = panelId ?? d.api.activePanel?.id;
-    const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
-    if (!id || !tab) return;
-    const r = tab.getBoundingClientRect();
-    const at = { x: r.left, y: r.bottom };
-    showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    // run from the palette, the palette is still closing: wait for it to give focus back, so the
+    // tab the keyboard was on is the one moved
+    const go = (tries: number) => {
+      const d = dock;
+      if (!d) return;
+      if (document.querySelector("dialog:modal") && tries > 0) {
+        requestAnimationFrame(() => go(tries - 1));
+        return;
+      }
+      if (d.api.hasMaximizedGroup()) return; // nothing on screen to move next to
+      const focused = document.activeElement
+        ?.closest(".dv-tab")
+        ?.querySelector<HTMLElement>(".k-tab");
+      const fromFocus = focused && d.el.contains(focused) ? focused.dataset.panel : undefined;
+      const id = panelId ?? fromFocus ?? d.api.activePanel?.id;
+      const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
+      if (!id || !tab) return;
+      const r = tab.getBoundingClientRect();
+      const at = { x: r.left, y: r.bottom };
+      showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    };
+    go(30);
+  },
+
+  /** A group is maximised (the others are hidden): no move can be offered. */
+  hasMaximized(): boolean {
+    return !!dock?.api.hasMaximizedGroup();
   },
 
   /** Subscribes to the drops focused or hovered in the menus (the overlay draws them). */

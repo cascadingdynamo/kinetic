@@ -511,6 +511,17 @@ Steps:
 - **No reorder inside the own group:** as in the drag (the own strip is home), the own group gets no "Tab with" entry, so no reorder is needed or offered. Reordering tabs within a group is out of this plan's scope for both paths.
 - **For Task 12:** nothing in this task touches the Preview or `safe-zones/`. The test hook object is now `{ ...layout, ...layoutTestHooks }`; add any new layout test reader to `layoutTestHooks`, not to `layout`.
 
+**As built (Task 11 review fixes):**
+- **M1:** a menu preview is a still view (`DrawnView.still`): the slot and the bar get no `is-live`, so moving between items jumps them. A live test samples the bar's drawn size on every frame after Down and finds only the two items' sizes, with no running animation.
+- **M2:** while a group is maximised, the tab menu has no move entries, Move panel… is not offered in Ctrl+K (`when`) and `openMoveChooser` opens nothing (`layout.hasMaximized()`).
+- **M3:** one "Next to" entry per group, named by its tabs like "Tab with" (`moveSteps`). Owner-facing words: "Next to Live Checks and Inspector…".
+- **M4:** the property test also compares `shape|wrapped groups` (a tab drop: `shape|group`) between the drag and `dropTargets`. The one-side mutation now fails it (checked, reverted).
+- **L1:** Move panel… waits for the palette to close and give focus back, then moves the panel whose tab has the keyboard, else the active one.
+- **L2:** the kit menu has `--k-menu-max-w` (360 px). A longer label ends in an ellipsis on one line (the row keeps `--k-control-h`). Its words stay the accessible name and show as hover text only when cut.
+- **L3:** kit menu items are disabled with `aria-disabled`. They stay in the arrow order and take focus; Enter, Space and a click do nothing. The menu bar tests now expect Down/Up to reach the first and last items, disabled ones included.
+- **L4:** `MoveStep` carries `id` and `place` (the step-two menu name is "Move <panel> " + `place`). Menu items are keyed by `id` (default: the label).
+- Reordering tabs within a group is a gap in both paths: it goes to an issue at Task 15's sweep.
+
 ### Task 12: Safe-zone core, format and built-in sets
 
 **Risk:** High. A file format and built-in sets.

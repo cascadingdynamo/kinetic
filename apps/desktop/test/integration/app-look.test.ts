@@ -202,7 +202,14 @@ describe("kit behaviour", () => {
     key(a, "Down");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual sizeCtrl+1"));
     key(a, "Down");
-    key(a, "Down"); // skips the disabled "Reset layout" and wraps
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full screenF11"));
+    key(a, "Down"); // the disabled "Reset layout" takes focus too (aria-disabled), so it is heard
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset layout"));
+    expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
+    key(a, "Enter"); // does nothing: the menu stays open on it
+    await a.settle();
+    expect((await focused(a)).text).toBe("Reset layout");
+    key(a, "Down"); // wraps
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to fitShift+Z"));
     key(a, "Escape");
     await vi.waitFor(async () => expect((await focused(a)).text).toBe("View menu"));
@@ -305,7 +312,7 @@ describe("menu highlight", () => {
     return app;
   };
   /** The open menu's items, in order, as the user sees them. */
-  const ITEMS = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => ({ text: b.textContent, disabled: b.disabled }))`;
+  const ITEMS = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => ({ text: b.textContent, disabled: b.getAttribute('aria-disabled') === 'true' }))`;
   type Item = { text: string; disabled: boolean };
   const shot = async (a: AppHarness, name: string) => {
     const dir = process.env.MENU_SHOTS;
@@ -368,11 +375,11 @@ describe("menu highlight", () => {
   };
   const ACTIVE = "document.activeElement?.textContent";
 
-  it("opened by click, ArrowDown selects the first enabled item", async () => {
+  it("opened by click, ArrowDown selects the first item (a disabled one too: it takes focus)", async () => {
     const a = await open();
     await clickFile(a);
     const items = (await a.ui(ITEMS)) as Item[];
-    const first = items.find((i) => !i.disabled);
+    const first = items[0];
     expect(first).toBeDefined();
     press(a, "Down");
     await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(first?.text));
@@ -383,7 +390,7 @@ describe("menu highlight", () => {
     const a = await open();
     await clickFile(a);
     const items = (await a.ui(ITEMS)) as Item[];
-    const last = items.filter((i) => !i.disabled).at(-1);
+    const last = items.at(-1);
     expect(last).toBeDefined();
     press(a, "Up");
     await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(last?.text));

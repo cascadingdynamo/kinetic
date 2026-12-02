@@ -8,8 +8,8 @@
    the drag and the menus reach the same set of layouts (a unit test drives the drag machine to
    prove it).
 
-   Step one names a place: "Tab with <panels>…" for each other group, "Next to <panel>…" for each
-   other open panel. Step two lists the drops there: a group's tab slots ("First tab",
+   Step one names a place: "Tab with <panels>…" for each other group, "Next to <panels>…" for each
+   group holding another panel. Step two lists the drops there: a group's tab slots ("First tab",
    "After <tab>"), or every split that wraps the panel's group, narrowest first, with results
    already listed (same shape) left out. */
 import { type DockTree, groupOf, leavesOf, type MinOf, type Rect, shape } from "./dock-tree.js";
@@ -42,10 +42,16 @@ export interface DropTarget {
 
 /** A step-one entry and its step-two list (empty: nothing can be made there). */
 export interface MoveStep {
+  /** a stable key: the kind and the group */
+  id: string;
+  /** the step-one entry's words, "Tab with Preview…" */
   label: string;
-  /** "tab": a group's slots; "next": the splits beside a panel */
+  /** the words without the panel: "tab with Preview", "next to Preview" (the step-two menu is
+      named "Move <panel> " plus these) */
+  place: string;
+  /** "tab": a group's slots; "next": the splits beside a group */
   kind: "tab" | "next";
-  /** the panel ("next") or group ("tab") the entry names */
+  /** the group the entry names */
   target: string;
   items: DropTarget[];
 }
@@ -129,32 +135,39 @@ function uniqueShapes(list: DropTarget[]): DropTarget[] {
 }
 
 /** The chooser's two steps for `pid`: a "Tab with …" entry per other group (its slots), then a
-    "Next to …" entry per other open panel (the splits that wrap its group). */
+    "Next to …" entry per group holding another panel (the splits that wrap it). Both name a
+    group by its tabs, so step two never names a panel the user didn't pick: a group is one
+    place, named once. */
 export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveStep[] {
   const home = groupOf(tree, pid);
   if (!home) return [];
   const all = dropTargets(tree, pid, deps);
   const { titleOf } = deps;
+  const names = (tabs: string[]) => listNames(tabs.filter((p) => p !== pid).map(titleOf));
   const steps: MoveStep[] = [];
   for (const g of leavesOf(tree)) {
     if (g.id === home.id) continue;
+    const place = `to a tab with ${names(g.tabs)}`;
     steps.push({
-      label: `Tab with ${listNames(g.tabs.map(titleOf))}…`,
+      id: `tab:${g.id}`,
+      label: `Tab with ${names(g.tabs)}…`,
+      place,
       kind: "tab",
       target: g.id,
       items: all.filter((t) => t.drop.k === "tab" && t.drop.group === g.id),
     });
   }
   const splits = all.filter((t) => t.drop.k === "split");
-  for (const g of leavesOf(tree))
-    for (const p of g.tabs) {
-      if (p === pid) continue;
-      steps.push({
-        label: `Next to ${titleOf(p)}…`,
-        kind: "next",
-        target: p,
-        items: uniqueShapes(splits.filter((t) => t.groups.includes(g.id)).sort(byWidth)),
-      });
-    }
+  for (const g of leavesOf(tree)) {
+    if (!g.tabs.some((p) => p !== pid)) continue;
+    steps.push({
+      id: `next:${g.id}`,
+      label: `Next to ${names(g.tabs)}…`,
+      place: `next to ${names(g.tabs)}`,
+      kind: "next",
+      target: g.id,
+      items: uniqueShapes(splits.filter((t) => t.groups.includes(g.id)).sort(byWidth)),
+    });
+  }
   return steps;
 }

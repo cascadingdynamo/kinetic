@@ -315,6 +315,18 @@ describe("overlay: motion", () => {
     expect(has(t, "is-live")).toBe(true);
   });
 
+  it("a still view (a menu's preview) draws the slot and the bar without transitions: they jump", () => {
+    const v = V["seam-split"] as OverlayView;
+    const slot = v.slot as NonNullable<OverlayView["slot"]>;
+    const still = { ...v, home: null, slot: { ...slot, fresh: false }, still: true };
+    const els = tags(render(still));
+    const s = els.find((e) => has(e, "k-drag-slot")) as El;
+    const b = els.find((e) => has(e, "k-drag-bar")) as El;
+    expect(s.style).toContain(`translate(${slot.x}px, ${slot.y}px)`);
+    expect(has(s, "is-live")).toBe(false);
+    expect(has(b, "is-live")).toBe(false);
+  });
+
   it("the grow starts once per slot object: a ghost-only frame reuses the slot and doesn't restart it", () => {
     const v = V["seam-split"] as OverlayView;
     const slot = v.slot as NonNullable<OverlayView["slot"]>;
