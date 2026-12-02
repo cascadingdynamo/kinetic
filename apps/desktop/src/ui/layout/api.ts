@@ -151,9 +151,33 @@ function presetJson(name: string): SerializedLayout | null {
   }
 }
 
+/** Each open panel's content root (Dockview's content element), for focusing it. */
+const hosts = new Map<string, HTMLElement>();
+
+/** Puts the keyboard in panel `id`: its first `[data-autofocus]`, else its content root (made
+    focusable with tabIndex -1). Waits a few frames for a panel that is not drawn yet. The focus is
+    a script's, so a pointer-started show draws no focus ring (Chromium's :focus-visible rule). */
+function focusPanel(id: string, tries = 4): void {
+  const host = hosts.get(id);
+  const drawn =
+    !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
+  if (!host || !drawn) {
+    if (tries > 0) requestAnimationFrame(() => focusPanel(id, tries - 1));
+    return;
+  }
+  const target = host.querySelector<HTMLElement>("[data-autofocus]");
+  if (target) {
+    target.focus({ preventScroll: true });
+    return;
+  }
+  if (!host.hasAttribute("tabindex")) host.tabIndex = -1;
+  host.focus({ preventScroll: true });
+}
+
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
+  hosts.set(panelId, el);
   const root = createRoot(el);
   root.render(
     createElement(
@@ -166,7 +190,10 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
       ),
     ),
   );
-  return () => queueMicrotask(() => root.unmount());
+  return () => {
+    if (hosts.get(panelId) === el) hosts.delete(panelId);
+    queueMicrotask(() => root.unmount());
+  };
 }
 
 /** Called when a move choice in a menu is hovered or focused (null: the menu closed). */
@@ -468,6 +495,7 @@ export const layout = {
         menu: openTabMenu,
         press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
         slot: tabBadgeOf,
+        onSlotsChange: subscribePanels,
       },
     });
     drag = createDragMachine(dragDeps());
@@ -539,7 +567,8 @@ export const layout = {
     return dock ? dock.api.panels.map((p) => p.id) : [];
   },
 
-  /** Focuses the panel if it is open; otherwise adds it at its default place. */
+  /** Shows the panel (adding it at its default place when it is closed) and puts the keyboard in
+      it: its `[data-autofocus]`, else its content. `window.show.<id>` runs this. */
   showPanel(id: string): void {
     const d = need();
     if (!d.api.getPanel(id)) addAtDefault(id);
@@ -547,6 +576,7 @@ export const layout = {
     if (!p) return;
     if (d.api.hasMaximizedGroup() && !p.group.api.isMaximized()) d.api.exitMaximizedGroup();
     p.api.setActive();
+    focusPanel(id);
   },
 
   closePanel(id: string): void {

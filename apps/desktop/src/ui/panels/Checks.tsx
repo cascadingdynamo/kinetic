@@ -70,31 +70,6 @@ function summary(errors: number, warnings: number): string {
   return errors > 0 ? e : w;
 }
 
-/**
- * The Live Checks tab's badge (owner's choice, 2026-12-02): one fixed slot with the most severe
- * count, errors (octagon) else warnings (triangle), else empty. Both counts are its words.
- */
-export function ChecksTabFace({ errors, warnings }: { errors: number; warnings: number }) {
-  return (
-    <BadgeGroup
-      place="tab"
-      label={errors + warnings > 0 ? summary(errors, warnings) : ""}
-      badges={[
-        errors > 0 ? (
-          <Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={errors} />
-        ) : warnings > 0 ? (
-          <Badge key="warning" name="warning" tone="warn" icon={<AlertIcon />} count={warnings} />
-        ) : null,
-      ]}
-    />
-  );
-}
-
-export function ChecksTabBadge() {
-  const { errors, warnings } = useSyncExternalStore(subscribeChecks, checkCounts);
-  return <ChecksTabFace errors={errors} warnings={warnings} />;
-}
-
 /** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
 function arrange(list: readonly CheckEntry[]) {
   const ungrouped = list

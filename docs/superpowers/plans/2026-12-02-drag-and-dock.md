@@ -40,7 +40,7 @@
 - **Owner review is remote:** look changes go to the owner as a published artifact page (laptop browser first). Kit snapshot changes come with the `npm run kit:snapshots` report published.
 - **Owner decisions** (design §10, all decided 2026-12-02 by the owner):
   - Q1, the warm neutrals apply to the whole app → Task 5;
-  - Q2, one Live Checks tab badge with the most severe count, both counts in the tooltip and name → Task 7;
+  - Q2, one Live Checks tab badge with the most severe count, both counts in the tooltip and name → Task 7; **reversed by the owner's final call (2026-12-02): no built-in tab badges.** The status bar is the one always-visible place for the Live Checks and Output counts; clicking a count opens and focuses its panel. `tabBadge` stays for plugins (information shown nowhere else). Done in Task 7's fix round;
   - Q3, in-app editing of safe zones waits for #8; this build ships built-ins plus library files → Task 14;
   - Q4, "Show optional areas" is a chooser toggle remembered with the layout, not a setting (until #22 lands) → Tasks 13 and 14.
 

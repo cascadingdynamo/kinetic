@@ -8,15 +8,31 @@
  * The close button is out of the Tab order (keyboard users press Delete or use the tab menu), and
  * is shown only on hover, focus and the shown tab; it always holds its place, so nothing shifts.
  * It closes only on a click whose press began on it (or a keyboard or programmatic click).
+ *
+ * The slot of a panel that has a `tabBadge` is always one badge wide and clips what it holds,
+ * whatever the badge draws (nothing, or too much), so the tab never changes width and nothing
+ * covers the close button.
  */
-import { Component, type ReactNode, useRef } from "react";
+import {
+  Component,
+  type ErrorInfo,
+  isValidElement,
+  type ReactNode,
+  useEffect,
+  useRef,
+} from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { oneLine } from "../../shared/one-line.js";
+import { ipcMessage } from "../../shared/project-error.js";
+import { sendDiag } from "../diagnostics.js";
 import { CloseIcon } from "../look/icons.js";
 import { BadgeGroup, BadgeWordsProvider } from "../look/kit/BadgeGroup.js";
 import { IconButton } from "../look/kit/IconButton.js";
 
 export interface DockTabContentProps {
+  /** The panel's id (for the diagnostics log when its badge throws). */
+  panelId: string;
   title: string;
   onClose(): void;
   /** The panel's tab badge (its `tabBadge`), or null/undefined for none: the slot stays empty. */
@@ -25,12 +41,42 @@ export interface DockTabContentProps {
   onWords?: ((words: string) => void) | undefined;
 }
 
+interface BoundaryProps {
+  panelId: string;
+  /** The badge's component: a new one (a new registration) gets a fresh try. */
+  kind: unknown;
+  children: ReactNode;
+}
+interface BoundaryState {
+  failed: boolean;
+  kind: unknown;
+}
+
 /** A badge that throws keeps an empty slot of the same width, so the tab never changes width;
-    the title and close button stay. */
-class BadgeBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false };
-  static getDerivedStateFromError() {
+    the title and close button stay. The error goes to the diagnostics log, as a crashed panel's
+    does. It stays blank until the panel's badge component changes (or the tab is made again). */
+export class BadgeBoundary extends Component<BoundaryProps, BoundaryState> {
+  override state: BoundaryState = { failed: false, kind: this.props.kind };
+  static getDerivedStateFromError(): Partial<BoundaryState> {
     return { failed: true };
+  }
+  static getDerivedStateFromProps(
+    props: BoundaryProps,
+    state: BoundaryState,
+  ): Partial<BoundaryState> | null {
+    return props.kind === state.kind ? null : { failed: false, kind: props.kind };
+  }
+  override componentDidCatch(error: Error, _info: ErrorInfo): void {
+    sendDiag({
+      type: "log",
+      payload: {
+        t: new Date().toISOString(),
+        level: "error",
+        proc: "ui",
+        msg: "panel tab crashed", // its tabBadge threw
+        data: { panel: this.props.panelId, message: oneLine(ipcMessage(error), 200) },
+      },
+    });
   }
   override render() {
     return this.state.failed ? (
@@ -41,30 +87,42 @@ class BadgeBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
-export function DockTabContent({ title, onClose, slot, onWords }: DockTabContentProps) {
+export function DockTabContent({ panelId, title, onClose, slot, onWords }: DockTabContentProps) {
   // Whether a press began on the visible button: "down" while it is held, "up" once it lifted on
   // the button (its click comes next). A touch tap on a hidden tab's close spot shows the tab on
   // its press (Dockview), which reveals the button under the finger before the tap's click is
   // aimed: that click must not close a panel the user never saw a control for. The arm clears
   // when a held press leaves the button, lifts outside it or is cancelled, and after the click,
-  // so it never outlives its press. A touch pointer "leaves" right after it lifts, before its
+  // so it never outlives its press; any press that starts somewhere else clears it too (a lift on
+  // the button whose click never came). A touch pointer "leaves" right after it lifts, before its
   // click: that leave keeps the arm. The pointer id is not compared: a real tap's click may carry
   // another one.
   const armed = useRef<"off" | "down" | "up">("off");
   const disarm = () => {
     armed.current = "off";
   };
+  const close = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    const elsewhere = (e: PointerEvent) => {
+      if (!(e.target instanceof Node && close.current?.contains(e.target))) armed.current = "off";
+    };
+    document.addEventListener("pointerdown", elsewhere, true);
+    return () => document.removeEventListener("pointerdown", elsewhere, true);
+  }, []);
+  const hasSlot = slot !== null && slot !== undefined;
   return (
     <>
       <span className="k-tab-title">{title}</span>
-      <span className="k-tab-slot">
-        {slot !== null && slot !== undefined && (
+      <span className={hasSlot ? "k-tab-slot k-tab-slot--held" : "k-tab-slot"}>
+        {hasSlot && (
           <BadgeWordsProvider onWords={onWords ?? null}>
-            <BadgeBoundary>{slot}</BadgeBoundary>
+            <BadgeBoundary panelId={panelId} kind={isValidElement(slot) ? slot.type : slot}>
+              {slot}
+            </BadgeBoundary>
           </BadgeWordsProvider>
         )}
       </span>
-      <span className="k-tab-close">
+      <span className="k-tab-close" ref={close}>
         <IconButton
           size="sm"
           icon={<CloseIcon size="sm" />}

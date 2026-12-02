@@ -3,7 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -849,82 +849,142 @@ describe.each([
     const r = t.getBoundingClientRect(); return [t.querySelector('.k-tab')?.dataset.panel, r.left, r.top, r.width, r.height]; }))`;
   const dvTab = (id: string) =>
     `document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').closest('.dv-tab')`;
-  /** Replaces the test check source with `e` errors and `w` warnings. */
-  const setChecks = (a: AppHarness, e: number, w: number) =>
-    a.ui(`(() => { window.__off?.(); window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src',
-      get: () => [...Array.from({ length: ${e} }, () => ({ severity: 'error', message: 'e' })),
-        ...Array.from({ length: ${w} }, () => ({ severity: 'warning', message: 'w' }))], subscribe: () => () => {} });
-      return 0; })()`);
+  const BADGED = dvTab("test.badged");
+  /**
+   * A plugin panel ("Badged", on the left) whose tab badge draws what `window.__badge.n` says:
+   * n > 0 an error badge with n, 0 an empty slot, -1 nothing at all (null), -2 a far too wide
+   * span, -3 a throw. Shown docked beside Live Checks.
+   */
+  async function showBadged(a: AppHarness) {
+    await a.ui(`(() => { const { h, useSyncExternalStore, Badge, BadgeGroup, ErrorIcon } = window.__kineticTest.kit;
+      const s = window.__badge = { n: 0, ls: new Set(), set(n) { this.n = n; for (const l of this.ls) l(); } };
+      const sub = (l) => (s.ls.add(l), () => s.ls.delete(l));
+      window.__kineticTest.api.registerPanel({ id: 'test.badged', title: 'Badged', defaultPlacement: 'left',
+        component: () => null,
+        tabBadge: () => {
+          const n = useSyncExternalStore(sub, () => s.n);
+          if (n === -1) return null;
+          if (n === -2) return h('span', { 'data-wide': '' }, 'W'.repeat(40));
+          if (n === -3) throw new Error('badge on purpose');
+          return h(BadgeGroup, { place: 'tab', label: n > 0 ? n + (n === 1 ? ' error' : ' errors') : '',
+            badges: [n > 0 ? h(Badge, { name: 'error', tone: 'bad', icon: h(ErrorIcon), count: n }) : null] });
+        } });
+      window.__kineticLayout.showPanel('test.badged'); return 0; })()`);
+    await a.waitFor(`!!${BADGED}`, { label: "the badged panel has a tab" });
+    await a.settle();
+  }
+  const setBadge = (a: AppHarness, n: number) => a.ui(`window.__badge.set(${n}), 0`);
+  const FACE = `${BADGED}.querySelector('.k-tab-slot').textContent`;
 
-  it("the Live Checks tab keeps its width for 0, 3 and 120 checks; its name says the counts", async () => {
+  it("a plugin tab badge keeps its tab's width for 0, 3, 120 and nothing; the name says the count", async () => {
     const a = await start();
-    expect(await a.ui("window.__kineticTest.api.checks.counts()")).toEqual({
-      errors: 0,
-      warnings: 0,
-    });
-    const TAB = dvTab("checks");
-    const FACE = `${TAB}.querySelector('.k-tab-slot').textContent`;
+    await showBadged(a);
     const rest = await a.ui(TAB_BOXES);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks");
-    // the slot is there, empty, at 0
+    expect(await a.ui(`${BADGED}.getAttribute('aria-label')`)).toBe("Badged");
     expect(
-      await a.ui(`${TAB}.querySelector('.k-tab-slot').getBoundingClientRect().width > 0`),
+      await a.ui(`${BADGED}.querySelector('.k-tab-slot').getBoundingClientRect().width > 0`),
     ).toBe(true);
+    for (const [n, face, name] of [
+      [3, "3", "Badged, 3 errors"],
+      [120, "99+", "Badged, 120 errors"],
+      [-1, "", "Badged"], // the badge returns null: the slot keeps its room
+      [1, "1", "Badged, 1 error"],
+      [0, "", "Badged"],
+    ] as const) {
+      await setBadge(a, n);
+      await a.waitFor(
+        `${FACE} === '${face}' && ${BADGED}.getAttribute('aria-label') === '${name}'`,
+        {
+          label: `the tab shows "${face}", named "${name}"`,
+        },
+      );
+      await a.settle();
+      expect(await a.ui(TAB_BOXES), `n = ${n}`).toBe(rest);
+    }
+  });
 
-    await setChecks(a, 0, 3);
-    await a.waitFor(`${FACE} === '3'`, { label: "the tab shows 3" });
+  it("a plugin tab badge that draws too much is clipped to its slot, clear of the close button", async () => {
+    const a = await start();
+    await showBadged(a);
+    const rest = await a.ui(TAB_BOXES);
+    await setBadge(a, -2);
+    await a.waitFor(`!!${BADGED}.querySelector('[data-wide]')`, {
+      label: "the wide badge is drawn",
+    });
     await a.settle();
     expect(await a.ui(TAB_BOXES)).toBe(rest);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks, 3 warnings");
+    // what is under the gap after the slot, the close button and the space past it: never the badge
+    const hits =
+      (await a.ui(`(() => { const s = ${BADGED}.querySelector('.k-tab-slot').getBoundingClientRect();
+      const c = ${BADGED}.querySelector('.k-tab-close button').getBoundingClientRect(); const y = c.top + c.height / 2;
+      return [(s.right + c.left) / 2, c.left + c.width / 2, c.right + 2].map((x) => !!document.elementFromPoint(x, y)?.closest('[data-wide]')); })()`)) as boolean[];
+    expect(hits).toEqual([false, false, false]);
+    expect(
+      await a.ui(`(() => { const c = ${BADGED}.querySelector('.k-tab-close button').getBoundingClientRect();
+        return document.elementFromPoint(c.left + c.width / 2, c.top + c.height / 2)?.closest('button') === ${BADGED}.querySelector('.k-tab-close button'); })()`),
+    ).toBe(true);
+  });
 
-    await setChecks(a, 120, 3);
-    await a.waitFor(`${FACE} === '99+'`, { label: "the tab shows 99+" });
+  it("a plugin tab badge that throws keeps its slot and is logged; the tab and the dock go on", async () => {
+    const a = await start();
+    await showBadged(a);
+    await setBadge(a, 4);
+    await a.waitFor(`${FACE} === '4'`, { label: "the tab shows 4" });
+    await a.settle();
+    const rest = await a.ui(TAB_BOXES);
+    await setBadge(a, -3);
+    await a.waitFor(`${FACE} === ''`, { label: "the slot is blank" });
     await a.settle();
     expect(await a.ui(TAB_BOXES)).toBe(rest);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe(
-      "Live Checks, 120 errors, 3 warnings",
+    expect(await a.ui(`${BADGED}.getAttribute('aria-label')`)).toBe("Badged");
+    expect(await a.ui(`${BADGED}.querySelector('.k-tab-title').textContent`)).toBe("Badged");
+    const log = () =>
+      readdirSync(join(a.diagnosticsDir, "logs"))
+        .map((f) => readFileSync(join(a.diagnosticsDir, "logs", f), "utf8"))
+        .join("");
+    await vi.waitFor(
+      () => expect(log()).toMatch(/panel tab crashed.*test\.badged.*badge on purpose/),
+      {
+        timeout: 5000,
+      },
     );
-
-    await setChecks(a, 0, 0);
-    await a.waitFor(`${FACE} === ''`, { label: "the tab shows no count" });
-    await a.settle();
-    expect(await a.ui(TAB_BOXES)).toBe(rest);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Live Checks");
   });
 
   it("a tab's name keeps the badge's words when Dockview rebuilds the tab (a move)", async () => {
     const a = await start();
-    await setChecks(a, 2, 3);
-    await a.waitFor(
-      `${dvTab("checks")}.getAttribute('aria-label') === 'Live Checks, 2 errors, 3 warnings'`,
-      {
-        label: "the name has the words",
-      },
-    );
+    await showBadged(a);
+    await setBadge(a, 2);
+    await a.waitFor(`${BADGED}.getAttribute('aria-label') === 'Badged, 2 errors'`, {
+      label: "the name has the words",
+    });
     const group = (await a.ui(
       `(() => { const j = window.__kineticLayout.serialize(); const find = (n) => n.type === 'leaf' ? (n.data.views.includes('preview') ? n.data.id : null) : n.data.map(find).find(Boolean) ?? null; return find(j.grid.root); })()`,
     )) as string;
     expect(group).toBeTruthy();
     expect(
       await a.ui(
-        `window.__kineticLayout.applyChoice('checks', { k: 'stack', group: ${JSON.stringify(group)} })`,
+        `window.__kineticLayout.applyChoice('test.badged', { k: 'stack', group: ${JSON.stringify(group)} })`,
       ),
     ).toBe(true);
     await a.waitFor(
-      `${dvTab("checks")}?.closest('.dv-groupview')?.querySelector('.k-tab[data-panel="preview"]') != null`,
-      { label: "Live Checks is a tab beside Preview" },
+      `${BADGED}?.closest('.dv-groupview')?.querySelector('.k-tab[data-panel="preview"]') != null`,
+      { label: "Badged is a tab beside Preview" },
     );
     await a.settle();
-    expect(await a.ui(`${dvTab("checks")}.getAttribute('aria-label')`)).toBe(
-      "Live Checks, 2 errors, 3 warnings",
-    );
+    expect(await a.ui(`${BADGED}.getAttribute('aria-label')`)).toBe("Badged, 2 errors");
     expect(await a.ui(`${dvTab("preview")}.getAttribute('aria-label')`)).toBe("Preview");
+    // and it still follows the count afterwards
+    await setBadge(a, 5);
+    await a.waitFor(`${BADGED}.getAttribute('aria-label') === 'Badged, 5 errors'`, {
+      label: "the moved tab's name follows the count",
+    });
   });
 
   it("hovering a tab badge shows its words in a tooltip under it", async () => {
     const a = await start();
-    await setChecks(a, 2, 3);
-    const ANCHOR = `${dvTab("checks")}.querySelector('.k-tab-slot .k-tip-anchor')`;
+    await showBadged(a);
+    await setBadge(a, 2);
+    const ANCHOR = `${BADGED}.querySelector('.k-tab-slot .k-tip-anchor')`;
     await a.waitFor(`!!${ANCHOR}`, { label: "the badge has a tooltip" });
     const [x, y] = (await a.ui(`(() => { const r = ${ANCHOR}.getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
@@ -933,33 +993,18 @@ describe.each([
       "!!document.querySelector('[role=tooltip]') && getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
       { label: "the badge's tooltip is shown" },
     );
-    expectTipUnder((await a.ui(TIP_PLACE(ANCHOR))) as TipPlace | null, "2 errors, 3 warnings");
+    expectTipUnder((await a.ui(TIP_PLACE(ANCHOR))) as TipPlace | null, "2 errors");
   });
 
-  it("the Output tab keeps its width for 0 and 5 unseen errors; its name says them", async () => {
+  it("built-in tabs have no badge: Live Checks and Output leave their slot out", async () => {
     const a = await start();
-    // Output opens beside the Timeline; showing the Timeline again hides it, so errors stay unseen
     await a.ui("window.__kineticLayout.showPanel('output'), 0");
     await a.waitFor(`!!${dvTab("output")}`, { label: "Output has a tab" });
-    await a.ui("window.__kineticLayout.showPanel('timeline'), 0");
-    await a.waitFor(`!${dvTab("output")}.classList.contains('dv-active-tab')`, {
-      label: "Output is hidden",
-    });
-    await a.settle();
-    const TAB = dvTab("output");
-    const rest = await a.ui(TAB_BOXES);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Output");
-    await a.ui(
-      "window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Fail', category: 'View', run: () => { throw new Error('[project] on purpose'); } }), 0",
-    );
-    for (let i = 0; i < 5; i++)
-      await a.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
-    await a.waitFor(`${TAB}.querySelector('.k-tab-slot').textContent === '5'`, {
-      label: "the tab shows 5",
-    });
-    await a.settle();
-    expect(await a.ui(TAB_BOXES)).toBe(rest);
-    expect(await a.ui(`${TAB}.getAttribute('aria-label')`)).toBe("Output, 5 new errors");
+    expect(
+      await a.ui(
+        `[${dvTab("checks")}, ${dvTab("output")}].map((t) => getComputedStyle(t.querySelector('.k-tab-slot')).display)`,
+      ),
+    ).toEqual(["none", "none"]);
   });
 
   it("a mouse click on a tab leaves the focus where it was", async () => {
@@ -1014,28 +1059,6 @@ describe.skipIf(!shots)("look review screenshots", () => {
     app.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
     await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
     await save(app, "dialog.png");
-  });
-  it("tab badges: Live Checks with errors and warnings, Output with unseen errors, the tooltip", async () => {
-    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
-    await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
-    await app.ui(`(() => { window.__kineticTest.api.registerCheckSource({ id: 'test.src', subscribe: () => () => {},
-      get: () => [...Array.from({ length: 2 }, () => ({ severity: 'error', message: 'e' })),
-        ...Array.from({ length: 3 }, () => ({ severity: 'warning', message: 'w' }))] });
-      window.__kineticLayout.showPanel('output'); window.__kineticLayout.showPanel('timeline');
-      window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Fail', category: 'View', run: () => { throw new Error('[project] on purpose'); } });
-      return 0; })()`);
-    for (let i = 0; i < 4; i++)
-      await app.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
-    await app.settle();
-    await save(app, "tab-badges.png");
-    const [x, y] =
-      (await app.ui(`(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"] .k-tab-slot').getBoundingClientRect();
-      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
-    app.input({ type: "mouseMove", x: x as number, y: y as number });
-    await app.waitFor("!!document.querySelector('[role=tooltip]')", {
-      label: "the badge's tooltip",
-    });
-    await save(app, "tab-badge-tooltip.png");
   });
   it("the start screen", async () => {
     app = await launchApp({ size: [1280, 800] });

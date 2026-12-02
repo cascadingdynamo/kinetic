@@ -114,18 +114,21 @@
 .k-dockview .dv-tab:hover > .k-tab {
   color: var(--k-text);
 }
-/* The slot for a panel's tab badge: always one badge wide, so the tab never changes width with
-   the count; as tall as the tab. A panel without one leaves it empty: then it takes no room (and
-   no flex gap). */
+/* The slot for a panel's tab badge. A panel without one leaves it out (no room, no flex gap). A
+   panel with one (--held, set whenever the panel has a tabBadge) always gets one badge's width,
+   whatever the badge draws: nothing keeps the room, too much is clipped (the tooltip is
+   portalled out, so nothing is lost), so the tab never changes width and the close button is
+   never covered. As tall as the tab. */
 .k-tab-slot {
+  display: none;
+}
+.k-tab-slot--held {
   display: flex;
   flex: none;
   align-self: stretch;
   width: var(--k-badge-slot-w);
+  overflow: clip;
   font-size: var(--k-text-xs);
-}
-.k-tab-slot:empty {
-  display: none;
 }
 /* The close button (a kit IconButton) always holds its place; it shows on hover, on focus and
    on the shown tab, so the tab never changes width. Hidden, it is also `visibility: hidden`, so a

@@ -83,3 +83,61 @@ describe("Output run log", () => {
     expect(report.outputTail?.map((e) => e.text)).toEqual([expect.stringMatching(/^Opened /)]);
   }, 90000);
 });
+
+describe("the Output item in the status bar", () => {
+  const L = "window.__kineticLayout";
+  const STATUS = "document.querySelector('[data-status=output]')";
+  const LOG = "document.querySelector('.k-output-scroll')";
+  /** Two project errors nobody has seen, so the Output item is a button. */
+  async function withErrors(a: AppHarness) {
+    await a.ui(
+      "window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Fail', category: 'View', run: () => { throw new Error('[project] on purpose'); } }), 0",
+    );
+    for (let i = 0; i < 2; i++)
+      await a.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
+    await a.waitFor(`${STATUS}?.dataset.count === '2' && !!${STATUS}.querySelector('button')`, {
+      label: "the Output item counts 2",
+    });
+  }
+  /** Clicks the Output item with the mouse: Output is open, docked, shown, with the keyboard in its
+      log (a pointer-started move: no focus ring). */
+  async function clickOpens(a: AppHarness) {
+    const [x, y] =
+      (await a.ui(`(() => { const r = ${STATUS}.querySelector('button').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await a.waitFor(`!!${LOG} && document.activeElement === ${LOG}`, {
+      label: "Output is shown with the keyboard in its log",
+    });
+    expect(
+      await a.ui(`(() => { const tab = document.querySelector('[data-dock] .k-tab[data-panel="output"]').closest('.dv-tab');
+        return [!!${LOG}.closest('[data-dock]'), tab.classList.contains('dv-active-tab'),
+          document.activeElement.matches(':focus-visible')]; })()`),
+    ).toEqual([true, true, false]);
+  }
+
+  it("opens Output from closed, docked, with the keyboard in its log", async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    apps.push(a);
+    await a.waitFor("!!document.querySelector('[data-dock] .dv-groupview')", { label: "the dock" });
+    expect(await a.ui(`${L}.openPanels().includes('output')`)).toBe(false);
+    await withErrors(a);
+    await clickOpens(a);
+  }, 60000);
+
+  it("shows Output from behind the Timeline, with the keyboard in its log", async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    apps.push(a);
+    await a.waitFor("!!document.querySelector('[data-dock] .dv-groupview')", { label: "the dock" });
+    await a.ui(`${L}.showPanel('output'), 0`);
+    await a.ui(`${L}.showPanel('timeline'), 0`);
+    await a.waitFor(
+      `!document.querySelector('[data-dock] .k-tab[data-panel="output"]').closest('.dv-tab').classList.contains('dv-active-tab')`,
+      { label: "Output is behind the Timeline" },
+    );
+    await withErrors(a);
+    await clickOpens(a);
+  }, 60000);
+});

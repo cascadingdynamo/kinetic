@@ -77,8 +77,11 @@ export interface TabHooks {
   menu(panelId: string, x: number, y: number): void;
   /** Primary-button press on a tab: the only place a panel drag can start (Task 8). */
   press?(e: PointerEvent, panelId: string, tabEl: HTMLElement): void;
-  /** The panel's tab badge (registry `tabBadge`), or null for none. Read when the tab is made. */
+  /** The panel's tab badge (registry `tabBadge`), or null for none. Read when the tab is made,
+      and again on `onSlotsChange`. */
   slot?(panelId: string): ReactNode;
+  /** Calls `cb` when what `slot` returns may have changed (the panel registry changed). */
+  onSlotsChange?(cb: () => void): () => void;
 }
 
 /** The accessible name each of our tabs wants on Dockview's `.dv-tab`: its title, then its
@@ -88,16 +91,6 @@ const tabNames = new WeakMap<Element, string>();
 /** The name KTab `el` gives its tab (a test seam). */
 export function tabName(el: Element): string | undefined {
   return tabNames.get(el);
-}
-
-/** Puts the name of the KTab inside `dvTab` on it, if Dockview has set something else (Dockview
-    names a tab after its title when it makes the tab, which a move does, and on a rename). */
-function nameTab(dvTab: Element): void {
-  const k = [...dvTab.children].find((c) => c.classList.contains("k-tab"));
-  const name = k && tabNames.get(k);
-  if (name !== undefined && dvTab.getAttribute("aria-label") !== name) {
-    dvTab.setAttribute("aria-label", name);
-  }
 }
 
 /** True when `t` is inside a tab's close button: its press and double-click are its own. */
@@ -136,12 +129,36 @@ export class KTab implements ITabRenderer {
         dv.setAttribute("aria-label", n);
       }
     };
-    const slot = this.hooks?.slot?.(id) ?? null;
+    // Dockview names its `.dv-tab` after the title when it makes one (a load; a move wraps this
+    // tab in a new one) and on a rename. Watch only the `.dv-tab` holding this tab (its name, and
+    // this tab leaving it for another) and put the name back right after.
+    let watched: Element | null = null;
+    const names =
+      typeof MutationObserver === "undefined" ? null : new MutationObserver(() => watch());
+    this.offs.push(() => names?.disconnect());
+    const watch = () => {
+      const dv = this.element.parentElement;
+      if (dv !== watched) {
+        names?.disconnect();
+        watched = null;
+        if (dv?.classList.contains("dv-tab")) {
+          names?.observe(dv, {
+            attributes: true,
+            attributeFilter: ["aria-label"],
+            childList: true,
+          });
+          watched = dv;
+        }
+      }
+      name();
+    };
+    let slot = this.hooks?.slot?.(id) ?? null;
     const onWords = (w: string) => {
       words = w;
       name();
     };
     const props = (): DockTabContentProps => ({
+      panelId: id,
       title,
       onClose: () => p.api.close(),
       slot,
@@ -149,12 +166,19 @@ export class KTab implements ITabRenderer {
     });
     name();
     this.content = mountTabContent(this.element, props());
+    // Dockview puts the tab in its `.dv-tab` right after init
+    queueMicrotask(watch);
     const d = p.api.onDidTitleChange((e) => {
       title = e.title;
       this.content?.update(props());
       name();
     });
     this.offs.push(() => d.dispose());
+    const offSlots = this.hooks?.onSlotsChange?.(() => {
+      slot = this.hooks?.slot?.(id) ?? null;
+      this.content?.update(props());
+    });
+    if (offSlots) this.offs.push(offSlots);
     const on = <K extends keyof HTMLElementEventMap>(
       type: K,
       fn: (e: HTMLElementEventMap[K]) => void,
@@ -276,29 +300,6 @@ export class Dock {
       createTabComponent: () => new KTab(false, opts.tabs),
       defaultTabComponent: "k",
     });
-    // Dockview names a tab after its title when it makes it (on load, and on a move, which wraps
-    // our tab in a new one) and on a rename. Put each tab's own name (with its badge's words)
-    // back right after.
-    this.names = new MutationObserver((list) => {
-      for (const m of list) {
-        const t = m.target;
-        if (!(t instanceof Element)) continue;
-        if (t.classList.contains("dv-tab")) nameTab(t);
-        // a panel's own content never holds a tab
-        if (m.type !== "childList" || t.closest(".dv-content-container")) continue;
-        for (const n of m.addedNodes) {
-          if (!(n instanceof Element)) continue;
-          if (n.classList.contains("dv-tab")) nameTab(n);
-          else for (const dv of n.querySelectorAll(".dv-tab")) nameTab(dv);
-        }
-      }
-    });
-    this.names.observe(el, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      attributeFilter: ["aria-label"],
-    });
     el.addEventListener("dblclick", this.onDoubleClick);
     // Keyboard reach: the context-menu key or Shift+F10 on a focused tab opens its menu.
     this.onKey = (e: KeyboardEvent) => {
@@ -359,9 +360,6 @@ export class Dock {
 
   private readonly onMouseDown: (e: MouseEvent) => void;
 
-  /** Keeps every tab's name (see the constructor). */
-  private readonly names: MutationObserver;
-
   /** THEME with the gap read from the token at construction; the twins use the same. */
   private readonly theme: DockviewTheme;
 
@@ -382,7 +380,6 @@ export class Dock {
   }
 
   dispose(): void {
-    this.names.disconnect();
     this.el.removeEventListener("dblclick", this.onDoubleClick);
     this.el.removeEventListener("keydown", this.onKey);
     this.el.removeEventListener("keydown", this.onDelete, true);

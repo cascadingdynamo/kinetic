@@ -449,6 +449,57 @@ describe.each([
     expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
   });
 
+  it("a lift on a close button with no click after it is forgotten at the next press elsewhere", async () => {
+    const a = await start();
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.settle();
+    const [shown, other] = (await a.ui(`(() => {
+      const g = document.querySelector('[data-dock] .dv-tab:not(.dv-active-tab) .k-tab').closest('.dv-groupview');
+      return [g.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel,
+        g.querySelector('.dv-tab:not(.dv-active-tab) .k-tab').dataset.panel]; })()`)) as string[];
+    const tabOf = (id: string) =>
+      `document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').closest('.dv-tab')`;
+    const SHOWN = tabOf(shown as string);
+    // a touch press and lift on the shown tab's close button, and no click (a long press, say)
+    await a.ui(`(() => { const b = ${SHOWN}.querySelector('.k-tab-close button'); const r = b.getBoundingClientRect();
+      const t = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+        pointerType: 'touch', isPrimary: true, pointerId: 31, button: 0 };
+      b.dispatchEvent(new PointerEvent('pointerdown', { ...t, buttons: 1 }));
+      b.dispatchEvent(new PointerEvent('pointerup', { ...t, buttons: 0 }));
+      return 0; })()`);
+    expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
+    // show the other tab with a mouse click, so the first is hidden
+    const [ox, oy] =
+      (await a.ui(`(() => { const r = ${tabOf(other as string)}.querySelector('.k-tab-title').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseDown", x: ox as number, y: oy as number, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x: ox as number, y: oy as number, button: "left", clickCount: 1 });
+    a.input({ type: "mouseMove", x: 1, y: 1 });
+    const closeOf = `getComputedStyle(${SHOWN}.querySelector('.k-tab-close'))`;
+    await a.waitFor(
+      `!${SHOWN}.classList.contains('dv-active-tab') && ${closeOf}.opacity === '0' && ${closeOf}.visibility === 'hidden'`,
+      { label: "the first tab is hidden, its close button faded out" },
+    );
+    // a later tap on its hidden close spot: the press shows the tab, the click lands on the button
+    await a.ui(`(() => { const b = ${SHOWN}.querySelector('.k-tab-close button').getBoundingClientRect();
+      window.__spot = [b.left + b.width / 2, b.top + b.height / 2];
+      document.elementFromPoint(...window.__spot).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true,
+        cancelable: true, composed: true, pointerType: 'touch', isPrimary: true, pointerId: 32, button: 0, buttons: 1,
+        clientX: window.__spot[0], clientY: window.__spot[1] }));
+      return 0; })()`);
+    await a.waitFor(
+      `${SHOWN}.classList.contains('dv-active-tab') && ${closeOf}.visibility === 'visible'`,
+      { label: "the tap's press shows the tab and its close button" },
+    );
+    await a.ui(`(() => { const at = document.elementFromPoint(...window.__spot);
+      const o = { bubbles: true, cancelable: true, composed: true, clientX: window.__spot[0], clientY: window.__spot[1] };
+      at.dispatchEvent(new PointerEvent('pointerup', { ...o, pointerType: 'touch', isPrimary: true, pointerId: 32, button: 0 }));
+      at.dispatchEvent(new PointerEvent('click', { ...o, pointerType: 'touch', pointerId: 32, button: 0, detail: 1 }));
+      return 0; })()`);
+    await a.settle();
+    expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
+  });
+
   it("a touch tap on a visible close button closes its panel, whatever pointer id its click carries", async () => {
     const a = await start();
     const BUTTON = `document.querySelector('[data-dock] .k-tab[data-panel="preview"] .k-tab-close button')`;

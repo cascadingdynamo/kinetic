@@ -103,7 +103,9 @@ These come from `index.html:191`–`230` (the `quiet` rules), with the colours f
 - A mouse click still does not focus a tab. That keeps Space, Enter and the arrow keys for playback (`dockview-adapter.ts`, kept).
 - Today's rule exists but is not reliably visible: it is clipped and fights the tab's top shadow. The plan adds an integration test that tabs to a dock tab and checks that the ring is drawn inside the tab's box.
 
-### 3.2 Tab badges (Live Checks, Output)
+### 3.2 Tab badges (for plugins; no built-in panel has one)
+
+> **Reversed 2026-12-02 by the owner (final call), after Task 7 built them:** no built-in tab badges. The status bar is the one always-visible place for the Live Checks and Output counts; a second copy on the tab says the same thing twice. Clicking a status-bar count opens its panel and puts the keyboard in it (`window.show.<id>` focuses the panel). The `tabBadge` field and kineticApi 0.3.0 stay, for plugin information shown nowhere else. The Live Checks and Output lines below are history.
 
 - **A new panel-registry field, `tabBadge?: FC`.** It renders inside the tab, after the title, through the kit's `BadgeGroup` with a new `place="tab"` size (tab height, no padding of its own).
   - The badge is **not interactive**: a button inside a `role="tab"` is a nested control. It also does **not announce** (`announce={false}`), because the status bar's count already speaks (one voice per fact, `docs/guide/look.md`).
@@ -357,6 +359,6 @@ The overlay is drawn in video pixels over the picture, as today's `SafeArea.tsx`
 Approved things are not re-asked: the track grammar, the Quiet look, 60 px minimums, the safe-zone drawing and "guidance only".
 
 1. **Q1. Warm neutrals for the whole app?** **Decided 2026-12-02 (owner): the whole app.** The Quiet dock was shown in warm neutrals. Putting them in the base block changes every screen (start screen, dialogs, menus). Keeping them only in the dock would leave two greys side by side. *Recommended: the whole app.*
-2. **Q2. Live Checks tab badge: one slot or two?** **Decided 2026-12-02 (owner): one badge, showing the most severe count; both counts in the tooltip and the accessible name.** One slot shows the most severe count (errors, else warnings). Two slots match the status bar but make the tab wider at all times, because the space is reserved. *Recommended: one slot.* The tooltip and name still say both counts.
+2. **Q2. Live Checks tab badge: one slot or two?** **Decided 2026-12-02 (owner): one badge, showing the most severe count; both counts in the tooltip and the accessible name.** **Reversed later on 2026-12-02 (owner's final call): no built-in tab badges at all; the status bar is the one always-visible place for these counts, and clicking a count opens and focuses its panel (§3.2).** One slot shows the most severe count (errors, else warnings). Two slots match the status bar but make the tab wider at all times, because the space is reserved. *Recommended: one slot.* The tooltip and name still say both counts.
 3. **Q3. Editing safe zones in the app: now or with #8?** **Decided 2026-12-02 (owner): with #8. This build ships the built-in sets plus library files.** This build ships the built-in sets plus any set files in the library folder (an agent can write one). The prototype's "Adjust values" and Export were your measuring tool. *Recommended: with #8*, as a proper editor that saves a user copy of a built-in set.
 4. **Q4. Where does "Show optional areas" live?** (raised by the owner, not in the first draft) **Decided 2026-12-02 (owner): a toggle in the safe-zone chooser, remembered with the layout, not a setting.** It becomes a real setting when the settings registry (#22) lands. This removes the build's dependency on #22 (§8.1, §9).

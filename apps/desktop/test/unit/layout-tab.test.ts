@@ -31,7 +31,9 @@ vi.mock("react-dom/client", () => ({
   },
 }));
 
-const { DockTabContent, liveTabRoots } = await import("../../src/ui/layout/DockTabContent.js");
+const { BadgeBoundary, DockTabContent, liveTabRoots } = await import(
+  "../../src/ui/layout/DockTabContent.js"
+);
 
 /** A stand-in for the few element members KTab uses. */
 function fakeElement() {
@@ -94,11 +96,16 @@ function params(id: string, title: string) {
   return { p, closed, rename: (t: string) => titleListener?.({ title: t }) };
 }
 
+/** Badge components for the slot tests: one that draws nothing, and two distinct ones. */
+const Nothing = () => null;
+const A = () => null;
+const B = () => null;
+
 const flush = () => new Promise<void>((r) => queueMicrotask(r));
 
 describe("DockTabContent", () => {
   const html = renderToStaticMarkup(
-    createElement(DockTabContent, { title: "Preview", onClose: () => {} }),
+    createElement(DockTabContent, { panelId: "preview", title: "Preview", onClose: () => {} }),
   );
 
   it("shows the title where the look reads it", () => {
@@ -120,12 +127,25 @@ describe("DockTabContent", () => {
   it("puts a panel's badge in the slot", () => {
     const withBadge = renderToStaticMarkup(
       createElement(DockTabContent, {
-        title: "Live Checks",
+        panelId: "t.badged",
+        title: "Badged",
         onClose: () => {},
         slot: createElement("i", null, "B"),
       }),
     );
-    expect(withBadge).toMatch(/<span class="k-tab-slot"><i>B<\/i><\/span>/);
+    expect(withBadge).toMatch(/<span class="k-tab-slot k-tab-slot--held"><i>B<\/i><\/span>/);
+  });
+
+  it("holds the slot's room for a panel with a badge, even when the badge draws nothing", () => {
+    const html = renderToStaticMarkup(
+      createElement(DockTabContent, {
+        panelId: "t.badged",
+        title: "Badged",
+        onClose: () => {},
+        slot: createElement(Nothing),
+      }),
+    );
+    expect(html).toMatch(/<span class="k-tab-slot k-tab-slot--held"><\/span>/);
   });
 
   it("has no tooltip on the close button (a close X needs none; the owner's call)", () => {
@@ -226,5 +246,41 @@ describe("KTab", () => {
     expect(roots[0]?.rendered?.props.slot).toBeNull();
     expect(tabName(tab.element as never)).toBe("Preview");
     tab.dispose();
+  });
+
+  it("re-reads the badge when the panel registry changes", () => {
+    let current: unknown = createElement("i");
+    let changed: (() => void) | null = null;
+    const tab = new KTab(false, {
+      menu: () => {},
+      slot: () => current as never,
+      onSlotsChange: (cb) => {
+        changed = cb;
+        return () => (changed = null);
+      },
+    });
+    tab.init(params("t.badged", "Badged").p as never);
+    expect(roots[0]?.rendered?.props.slot).toBe(current);
+    current = createElement("b");
+    (changed as unknown as () => void)();
+    expect(roots[0]?.rendered?.props.slot).toBe(current);
+    tab.dispose();
+    expect(changed).toBeNull();
+  });
+});
+
+describe("BadgeBoundary", () => {
+  it("gives a new badge component a fresh try after one failed", () => {
+    const same = BadgeBoundary.getDerivedStateFromProps(
+      { panelId: "p", kind: A, children: null },
+      { failed: true, kind: A },
+    );
+    expect(same).toBeNull();
+    expect(
+      BadgeBoundary.getDerivedStateFromProps(
+        { panelId: "p", kind: B, children: null },
+        { failed: true, kind: A },
+      ),
+    ).toEqual({ failed: false, kind: B });
   });
 });
