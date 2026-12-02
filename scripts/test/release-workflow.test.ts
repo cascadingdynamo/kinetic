@@ -150,11 +150,17 @@ describe("release workflow", () => {
 
   describe(`drop_unpublished_tags (${RELEASE_TAGS})`, () => {
     /**
-     * Runs the script in a fresh scratch repo whose tags v0.5.0..v0.5.3 sit on four commits, with
-     * `gh release view` stubbed: `states` maps a tag to "published", "draft", "missing" or
-     * "error". Returns the exit status and the latest tag afterwards.
+     * Runs the script in a fresh scratch repo whose tags (default v0.5.0..v0.5.3) sit on one
+     * commit each, with gh stubbed. `gh api` lists the releases as `--jq` would print them:
+     * `states` maps a tag to "published" or "draft" (any other tag has no release). `fail`
+     * makes the call fail instead, with GitHub's message: "404" for a repo gh cannot see (wrong
+     * GH_REPO, or a token without access), "502" for a server error. Returns the exit status,
+     * the output and the latest tag afterwards.
      */
-    const prune = (states: Record<string, string>) => {
+    const prune = (
+      states: Record<string, "published" | "draft">,
+      { tags = ["v0.5.0", "v0.5.1", "v0.5.2", "v0.5.3"], fail = "" } = {},
+    ) => {
       const dir = mkdtempSync(join(tmpdir(), "kinetic-release-tags-"));
       try {
         const env = {
@@ -163,6 +169,7 @@ describe("release workflow", () => {
           GIT_CONFIG_GLOBAL: "/dev/null",
           GIT_CONFIG_NOSYSTEM: "1",
           RUNNER_TEMP: dir,
+          GH_REPO: "owner/kinetic",
         };
         const git = (...a: string[]) => {
           const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...a], {
@@ -180,25 +187,23 @@ describe("release workflow", () => {
           return r.stdout.trim();
         };
         git("init", "-q");
-        for (const t of ["v0.5.0", "v0.5.1", "v0.5.2", "v0.5.3"]) {
+        for (const t of tags) {
           git("commit", "-q", "--allow-empty", "-m", t);
           git("tag", t);
         }
-        const cases = Object.entries(states)
-          .map(([tag, state]) => `    ${tag}) state=${state} ;;`)
-          .join("\n");
+        const listing = Object.entries(states)
+          .map(([tag, state]) => `${tag}\\t${state === "draft"}`)
+          .join("\\n");
+        const failure =
+          fail === "404"
+            ? 'echo "gh: Not Found (HTTP 404)" >&2; return 1'
+            : fail
+              ? `echo "gh: HTTP ${fail}" >&2; return 1`
+              : "";
         const stub = `gh() {
-  [ "$1 $2" = "release view" ] || { echo "unexpected gh $*" >&2; return 2; }
-  local state=missing
-  case "$3" in
-${cases}
-  esac
-  case "$state" in
-    published) echo false ;;
-    draft) echo true ;;
-    missing) echo "release not found" >&2; return 1 ;;
-    *) echo "HTTP 502" >&2; return 1 ;;
-  esac
+  [ "$1" = api ] || { echo "unexpected gh $*" >&2; return 2; }
+  ${failure}
+  printf '${listing}${listing ? "\\n" : ""}'
 }
 `;
         const r = spawnSync(
@@ -214,6 +219,7 @@ ${cases}
         return {
           status: r.status,
           out: r.stdout,
+          err: r.stderr,
           latest: git("describe", "--tags", "--abbrev=0"),
         };
       } finally {
@@ -222,15 +228,12 @@ ${cases}
     };
 
     it("drops tags without a published release until a published one is latest", () => {
-      const r = prune({
-        "v0.5.0": "published",
-        "v0.5.1": "missing",
-        "v0.5.3": "draft",
-      });
+      const r = prune({ "v0.5.0": "published", "v0.5.3": "draft" });
       expect(r.status).toBe(0);
       expect(r.latest).toBe("v0.5.0");
       expect(r.out).toContain("v0.5.3 has no published release");
       expect(r.out).toContain("v0.5.2 has no published release");
+      expect(r.out).toContain("v0.5.1 has no published release");
     });
 
     it("keeps a published latest tag", () => {
@@ -239,10 +242,34 @@ ${cases}
       expect(r.latest).toBe("v0.5.3");
     });
 
-    it("stops on any other gh error instead of guessing", () => {
-      const r = prune({ "v0.5.3": "error" });
+    it("stops on a gh error instead of guessing", () => {
+      const r = prune({ "v0.5.3": "published" }, { fail: "502" });
       expect(r.status).not.toBe(0);
       expect(r.latest).toBe("v0.5.3");
+      expect(r.err).toContain("HTTP 502");
+    });
+
+    it("stops on an HTTP 404 for the repo: that is not a missing release", () => {
+      // gh release view says "release not found" for this too, which read as "no release".
+      const r = prune({ "v0.5.0": "published" }, { fail: "404" });
+      expect(r.status).not.toBe(0);
+      expect(r.latest).toBe("v0.5.3");
+      expect(r.err).toContain("HTTP 404");
+      expect(r.out).not.toContain("has no published release");
+    });
+
+    it("drops up to 5 unpublished tags", () => {
+      const tags = ["v0.4.0", "v0.5.0", "v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4"];
+      const r = prune({ "v0.4.0": "published" }, { tags });
+      expect(r.status).toBe(0);
+      expect(r.latest).toBe("v0.4.0");
+    });
+
+    it("fails loudly at a 6th unpublished tag instead of computing from it", () => {
+      const tags = ["v0.4.0", "v0.5.0", "v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4", "v0.5.5"];
+      const r = prune({ "v0.4.0": "published" }, { tags });
+      expect(r.status).not.toBe(0);
+      expect(r.err).toMatch(/more than 5 tags.*no published release.*v0\.5\.0/);
     });
   });
 

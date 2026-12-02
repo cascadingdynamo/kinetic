@@ -95,7 +95,7 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 A merge into `main` releases automatically (`.github/workflows/release.yml`). Versions come from the commit labels; see [VERSIONING.md](../VERSIONING.md).
 
 1. **Draft:** the workflow works out the version and creates a *draft* release with the changelog. A draft is invisible to the public, and GitHub doesn't create the version tag yet.
-2. **Package:** one Ubuntu machine first leaves out the same unpublished tags the draft did (`scripts/package/release-tags.sh`, shared by both jobs), then builds all three files (with wine for Windows) as a release (plain version, checked against `npm run version:next`), runs `scripts/package/verify.mjs --kind release`, and uploads them to the draft (`.github/actions/build-packages/`). This is the only job that builds a release.
+2. **Package:** one Ubuntu machine first leaves out the same unpublished tags the draft did (`scripts/package/release-tags.sh`, shared by both jobs; it stops if GitHub's release list can't be read, or if more than 5 tags in a row have no published release), then builds all three files (with wine for Windows) as a release (plain version, checked against `npm run version:next`), runs `scripts/package/verify.mjs --kind release`, and uploads them to the draft (`.github/actions/build-packages/`). This is the only job that builds a release.
 3. **Smoke test:** on fresh Ubuntu 22.04 and 24.04 machines it installs the `.deb`, starts it, renders a project, and does the same with the AppImage. It also checks the sandbox: on for the `.deb` everywhere, on for the AppImage on 22.04, off on 24.04.
 4. **Publish:** only when every check passes does the draft become a public release. GitHub creates the tag now.
 
