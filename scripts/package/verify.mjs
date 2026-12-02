@@ -8,7 +8,7 @@
 //
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
-// and no test-*.cjs ships. The AppImage's AppRun must turn the sandbox off only
+// and no test-*.cjs or .tsbuildinfo ships. The AppImage's AppRun must turn the sandbox off only
 // when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
 // .deb must say Name=Kinetic, Icon=kinetic and StartupWMClass=kinetic (the app's Wayland app_id /
 // X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
@@ -150,7 +150,8 @@ function missingLicences(files, base, label) {
   );
 }
 
-const isTestFile = (p) => /(^|\/)test-[^/]*\.cjs$/.test(p);
+/** Files that must never ship: test-only entries and TypeScript's build cache. */
+const isTestFile = (p) => /(^|\/)test-[^/]*\.cjs$/.test(p) || /(^|\/)\.tsbuildinfo$/.test(p);
 
 /** Checks one installed app folder (the one holding resources/app.asar). */
 async function checkApp(root, target, label) {

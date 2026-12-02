@@ -24,6 +24,22 @@ async function esbuildVersion() {
 /** The file stage() leaves in its folder, so a later stage knows the folder is its own. */
 export const STAGE_MARKER = ".kinetic-stage";
 
+/** Every name stage() writes into its folder: the only names it ever deletes there. */
+const STAGE_NAMES = [STAGE_MARKER, "dist", "node_modules", "package.json", "package-lock.json"];
+
+/**
+ * Whether `name` (a path under apps/desktop/dist) goes into the package: not the test-only
+ * entries, the test and source folders, or TypeScript's build cache (.tsbuildinfo).
+ */
+export function shipsFromDist(name) {
+  return !(
+    /^test-[^/\\]*\.cjs$/.test(name) ||
+    name === "test" ||
+    name === "src" ||
+    name === ".tsbuildinfo"
+  );
+}
+
 /**
  * `p` with every link resolved: its realpath, or for a path that does not exist yet the
  * realpath of its nearest existing parent plus the rest. So a linked route compares as the
@@ -57,6 +73,8 @@ export function within(child, parent, platform = process.platform) {
  * - inside the repo, a folder under apps/desktop/release, except the build output (out);
  * - outside it, a folder that does not exist yet, is empty, or holds an earlier stage (it has
  *   STAGE_MARKER). Never the filesystem root, the home or temp folder, or one holding them.
+ * Either way the folder may hold only names stage() writes (STAGE_NAMES): anything else is
+ * someone's file, and would end up in the package.
  * A typo like `--out .`, `--out apps/desktop` or `--out ~/Documents` would otherwise delete it.
  */
 export function assertSafeStageDir(dir, { platform = process.platform } = {}) {
@@ -68,40 +86,56 @@ export function assertSafeStageDir(dir, { platform = process.platform } = {}) {
   const refuse = (why) => {
     throw new Error(`refusing to stage into ${d}: ${why}`);
   };
-  if (has(d, root)) {
+  const inRepo = has(d, root);
+  if (inRepo) {
     if (has(release, d) || !has(d, release))
       refuse("inside the repo, only apps/desktop/release/<folder>");
     if (has(d, output)) refuse("that is the build output");
-    return;
+  } else {
+    if (has(root, d)) refuse("it holds the repo");
+    if (d === dirname(d)) refuse("the filesystem root");
+    if (has(realPath(homedir()), d)) refuse("it is or holds the home folder");
+    if (has(realPath(tmpdir()), d)) refuse("it is or holds the temp folder");
   }
-  if (has(root, d)) refuse("it holds the repo");
-  if (d === dirname(d)) refuse("the filesystem root");
-  if (has(realPath(homedir()), d)) refuse("it is or holds the home folder");
-  if (has(realPath(tmpdir()), d)) refuse("it is or holds the temp folder");
   if (!existsSync(d)) return;
   if (!lstatSync(d).isDirectory()) refuse("it is not a folder");
   const names = readdirSync(d);
-  if (names.length > 0 && !names.includes(STAGE_MARKER))
+  if (!inRepo && names.length > 0 && !names.includes(STAGE_MARKER))
     refuse(`it holds files and no ${STAGE_MARKER} from an earlier stage`);
+  const foreign = names.filter((n) => !STAGE_NAMES.includes(n));
+  if (foreign.length > 0) refuse(`it holds files stage did not write: ${foreign.join(", ")}`);
 }
 
-export async function stage({ target, out, version }) {
-  if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+/**
+ * Deletes what an earlier stage wrote into `out` (only STAGE_NAMES; the folder stays). Checks the
+ * folder again first, so nothing that changed since an earlier check is deleted.
+ */
+export async function clearStage(out) {
   assertSafeStageDir(out);
-  const desktop = join(repo, "apps/desktop");
+  for (const n of STAGE_NAMES) await rm(join(out, n), { recursive: true, force: true });
+}
+
+/** Builds the desktop app into apps/desktop/dist. */
+async function buildApp() {
   // shell:true is needed for npm.cmd on Windows; the arguments are fixed strings, no paths.
   await run(npm, ["run", "build", "-w", "@kinetic/desktop"], {
     cwd: repo,
     shell: process.platform === "win32",
   });
-  await rm(out, { recursive: true, force: true });
+}
+
+/** `build` replaces the app build (tests only). */
+export async function stage({ target, out, version, build = buildApp }) {
+  if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+  assertSafeStageDir(out);
+  const desktop = join(repo, "apps/desktop");
+  await build();
+  // The build takes a while: clearStage checks the folder again right before deleting.
+  await clearStage(out);
   await mkdir(out, { recursive: true });
   await cp(join(desktop, "dist"), join(out, "dist"), {
     recursive: true,
-    filter: (src) => {
-      const name = src.slice(join(desktop, "dist").length + 1);
-      return !(/^test-[^/\\]*\.cjs$/.test(name) || name === "test" || name === "src");
-    },
+    filter: (src) => shipsFromDist(src.slice(join(desktop, "dist").length + 1)),
   });
   const pkg = {
     name: "kinetic",

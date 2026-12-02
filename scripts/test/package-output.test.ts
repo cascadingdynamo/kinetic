@@ -25,9 +25,16 @@ type Target = "linux" | "win";
 const { clearOutput } = packager as {
   clearOutput: (dir: string, o?: { root?: string; targets?: Target[] }) => Promise<string[]>;
 };
-const { stage, assertSafeStageDir, STAGE_MARKER } = stager as {
-  stage: (o: { target: Target; out: string; version: string }) => Promise<void>;
+const { stage, assertSafeStageDir, clearStage, shipsFromDist, STAGE_MARKER } = stager as {
+  stage: (o: {
+    target: Target;
+    out: string;
+    version: string;
+    build?: () => Promise<void>;
+  }) => Promise<void>;
   assertSafeStageDir: (dir: string, o?: { platform?: NodeJS.Platform }) => void;
+  clearStage: (dir: string) => Promise<void>;
+  shipsFromDist: (name: string) => boolean;
   STAGE_MARKER: string;
 };
 
@@ -59,8 +66,10 @@ const BUILD_OUTPUT = [
   "win-unpacked/Kinetic.exe",
   "linux-unpacked/kinetic",
   ".icon-ico/icon.ico",
+  // electron-builder's log of the effective config: cleared with the outputs.
+  "builder-debug.yml",
 ];
-const NOT_OURS = ["notes.txt", "mine/keep.txt", "builder-debug.yml"];
+const NOT_OURS = ["notes.txt", "mine/keep.txt", "builder-debug.yml.bak"];
 
 const WIN_OUTPUT = [
   "Kinetic-0.5.0-windows-x64-setup.exe",
@@ -89,7 +98,7 @@ describe("clearOutput", () => {
     const { root, out } = fakeOutput([...BUILD_OUTPUT, ...NOT_OURS]);
     const removed = await clearOutput(out, { root });
     expect(removed.sort()).toEqual([...new Set(BUILD_OUTPUT.map((f) => f.split("/")[0]))].sort());
-    expect(readdirSync(out).sort()).toEqual(["builder-debug.yml", "mine", "notes.txt"]);
+    expect(readdirSync(out).sort()).toEqual(["builder-debug.yml.bak", "mine", "notes.txt"]);
     expect(existsSync(join(out, "mine/keep.txt"))).toBe(true);
   });
 
@@ -188,6 +197,54 @@ describe("stage folder guard", () => {
     expect(() => assertSafeStageDir(prev)).not.toThrow();
   });
 
+  it("refuses a previous stage holding files stage() never writes, and leaves them", async () => {
+    const prev = temp();
+    put(prev, STAGE_MARKER);
+    put(prev, "package.json");
+    put(prev, "photo.jpg");
+    expect(() => assertSafeStageDir(prev)).toThrow(/photo\.jpg/);
+    await expect(clearStage(prev)).rejects.toThrow(/refusing to stage into/);
+    await expect(stage({ target: "linux", out: prev, version: "1.2.3" })).rejects.toThrow(
+      /photo\.jpg/,
+    );
+    expect(readdirSync(prev).sort()).toEqual([STAGE_MARKER, "package.json", "photo.jpg"].sort());
+  }, 240_000);
+
+  it("clearStage deletes only the names stage() writes, not the folder", async () => {
+    const prev = temp();
+    for (const f of [
+      STAGE_MARKER,
+      "package.json",
+      "package-lock.json",
+      "dist/main.cjs",
+      "node_modules/esbuild/package.json",
+    ])
+      put(prev, f);
+    await clearStage(prev);
+    expect(existsSync(prev)).toBe(true);
+    expect(readdirSync(prev)).toEqual([]);
+  });
+
+  it("checks the folder again right before deleting (after the build)", async () => {
+    const prev = temp();
+    put(prev, STAGE_MARKER);
+    put(prev, "package.json");
+    // Someone drops a file into the folder while the app builds.
+    const build = async () => put(prev, "arrived-during-build.txt");
+    await expect(stage({ target: "linux", out: prev, version: "1.2.3", build })).rejects.toThrow(
+      /arrived-during-build\.txt/,
+    );
+    expect(existsSync(join(prev, "arrived-during-build.txt"))).toBe(true);
+    expect(existsSync(join(prev, "package.json"))).toBe(true);
+  });
+
+  it("copies only what the app runs from dist: no tests, sources or .tsbuildinfo", () => {
+    for (const name of ["main.cjs", "ui.js", "ui.css", "host.html"])
+      expect(shipsFromDist(name), name).toBe(true);
+    for (const name of [".tsbuildinfo", "test-driver.cjs", "test", "src"])
+      expect(shipsFromDist(name), name).toBe(false);
+  });
+
   it("refuses a folder with only a stage-like package.json", () => {
     const look = temp();
     writeFileSync(
@@ -258,4 +315,33 @@ describe("stage folder guard", () => {
     );
     expect(existsSync(missing)).toBe(false);
   }, 240_000);
+});
+
+describe("chooseTargets", () => {
+  const { chooseTargets } = packager as {
+    chooseTargets: (
+      args: string[],
+      o: { platform: string; hasWine: boolean },
+    ) => { targets: Target[]; skipped: string | null };
+  };
+  it("builds both by default, and skips Windows without wine with a note", () => {
+    expect(chooseTargets([], { platform: "linux", hasWine: true })).toEqual({
+      targets: ["linux", "win"],
+      skipped: null,
+    });
+    const r = chooseTargets([], { platform: "linux", hasWine: false });
+    expect(r.targets).toEqual(["linux"]);
+    expect(r.skipped).toMatch(/wine/);
+  });
+  it("refuses --win without wine instead of building nothing", () => {
+    expect(() => chooseTargets(["--win"], { platform: "linux", hasWine: false })).toThrow(
+      /--win needs wine/,
+    );
+    expect(chooseTargets(["--win"], { platform: "win32", hasWine: false }).targets).toEqual([
+      "win",
+    ]);
+    expect(chooseTargets(["--linux"], { platform: "linux", hasWine: false }).targets).toEqual([
+      "linux",
+    ]);
+  });
 });

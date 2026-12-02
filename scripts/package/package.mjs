@@ -5,8 +5,8 @@
 // release (--release, only the release workflow's package job) is the plain next version.
 // --version is checked against that rule, never trusted. After building, each package's version
 // is checked again (verify.mjs versionProblems).
-// Windows needs wine on PATH (electron-builder runs the NSIS uninstaller generator under it);
-// without wine it is skipped with one line saying why.
+// Windows needs wine on PATH (electron-builder runs the NSIS uninstaller generator under it).
+// Without wine, the default run skips it with one line saying why; `--win` fails.
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
@@ -39,11 +39,13 @@ const BUILD_OUTPUT = {
     /^\.icon-ico$/,
   ],
 };
+/** electron-builder's log of the effective config, rewritten by every build of any target. */
+const BUILD_LOG = /^builder-debug\.yml$/;
 
 /**
  * Deletes the previous build's packages, update metadata and unpacked trees for `targets` from
- * `dir`, so verify.mjs never sees an old version next to the new one. Another target's files
- * and anything else stay. `dir` must really be `root`'s apps/desktop/release/out (`root` is
+ * `dir` (and builder-debug.yml), so verify.mjs never sees an old version next to the new one.
+ * Another target's files and anything else stay. `dir` must really be `root`'s apps/desktop/release/out (`root` is
  * this repo unless a test passes its own): compared as real paths, so neither the folder nor
  * any folder between it and `root` may be a link. Returns the names it removed.
  */
@@ -57,7 +59,7 @@ export async function clearOutput(dir, { root = repo, targets = ["linux", "win"]
   if ((await lstat(resolve(dir))).isSymbolicLink()) {
     throw new Error(`refusing to clear ${resolve(dir)}: it is a link`);
   }
-  const kinds = targets.flatMap((t) => BUILD_OUTPUT[t] ?? []);
+  const kinds = [...targets.flatMap((t) => BUILD_OUTPUT[t] ?? []), BUILD_LOG];
   const removed = (await readdir(d)).filter((n) => kinds.some((p) => p.test(n)));
   for (const n of removed) await rm(join(d, n), { recursive: true, force: true });
   return removed;
@@ -97,6 +99,32 @@ export function builderEnv(env, target, version, platform = process.platform) {
   return out;
 }
 
+/**
+ * The targets to build. Both by default (Windows skipped, with a note, when wine is missing off
+ * Windows); `--linux` / `--win` for one. An explicit `--win` without wine is an error, not a
+ * run that builds nothing.
+ */
+export function chooseTargets(args, { platform = process.platform, hasWine }) {
+  const wantLinux = args.includes("--linux");
+  const wantWin = args.includes("--win");
+  const both = !wantLinux && !wantWin;
+  const targets = [];
+  let skipped = null;
+  if (both || wantLinux) targets.push("linux");
+  if (both || wantWin) {
+    if (platform === "win32" || hasWine) targets.push("win");
+    else if (wantWin) {
+      throw new Error(
+        "--win needs wine on PATH to build the Windows installer off Windows (install wine, or build on Windows)",
+      );
+    } else {
+      skipped =
+        "Skipping the Windows installer: wine is not on PATH (needed to build NSIS off Windows).";
+    }
+  }
+  return { targets, skipped };
+}
+
 async function build(target, version) {
   const env = builderEnv(process.env, target, version);
   // build.mjs (run by stage) bakes KINETIC_VERSION into the bundle.
@@ -130,20 +158,8 @@ async function main() {
   const { next, latest } = gitVersions(repo);
   const version = buildVersion({ kind, next, latest, run, given });
   console.log(`Packaging Kinetic ${version} (${kind})`);
-  const wantLinux = args.includes("--linux");
-  const wantWin = args.includes("--win");
-  const both = !wantLinux && !wantWin;
-  const targets = [];
-  if (both || wantLinux) targets.push("linux");
-  if (both || wantWin) {
-    if (process.platform !== "win32" && !onPath("wine")) {
-      console.log(
-        "Skipping the Windows installer: wine is not on PATH (needed to build NSIS off Windows).",
-      );
-    } else {
-      targets.push("win");
-    }
-  }
+  const { targets, skipped } = chooseTargets(args, { hasWine: onPath("wine") });
+  if (skipped) console.log(skipped);
   // Only the targets being built: a Linux-only build keeps an earlier Windows installer.
   const cleared = await clearOutput(output, { targets });
   if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);

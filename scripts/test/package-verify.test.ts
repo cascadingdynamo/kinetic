@@ -235,6 +235,18 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     expect(problems.join("\n")).toMatch(/setup\.exe.*test-driver\.cjs/);
   }, 60_000);
 
+  it("catches TypeScript's build cache in the asar", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        win: { esbuild: "win32-x64", asarFiles: ["dist/main.cjs", "dist/.tsbuildinfo"] },
+      }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-windows-x64-setup.exe: ships app.asar/dist/.tsbuildinfo",
+    ]);
+  }, 60_000);
+
   it("catches an asar without dist/main.cjs", async () => {
     const problems = await check(
       fakeOut({ ...GOOD, deb: { esbuild: "linux-x64", asarFiles: [] } }),
