@@ -46,6 +46,12 @@ import {
   MAX_STATE_PATCH_BYTES,
   type SettingsService,
 } from "./settings.js";
+import {
+  DEFAULT_EXPORT_NAME,
+  readImportFile,
+  SettingsTransfer,
+  writeExportFile,
+} from "./settings-transfer.js";
 
 export interface BridgeServices {
   settings: SettingsService;
@@ -64,6 +70,43 @@ export interface BridgeServices {
   onCrashSeen?: (() => void) | undefined;
   /** Where the language files are (`localesDirFor`); none means English only. */
   localesDir?: string | undefined;
+  /** Where settings export and import ask for their file; the system dialogs when left out. */
+  settingsFiles?: SettingsFileDialogs | undefined;
+  /** This build's version, written into an exported settings file. */
+  appVersion?: string | undefined;
+}
+
+/** The two file pickers of settings export and import: a path, or null when cancelled. */
+export interface SettingsFileDialogs {
+  /** Where to save; the dialog itself asks before replacing a file. */
+  chooseExport(win: BrowserWindow | undefined): Promise<string | null>;
+  chooseImport(win: BrowserWindow | undefined): Promise<string | null>;
+}
+
+/** The system's save and open dialogs, starting at `defaultPath` (a folder and the file name). */
+export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDialogs {
+  const filters = [{ name: "JSON", extensions: ["json"] }];
+  return {
+    async chooseExport(win) {
+      const options = {
+        defaultPath,
+        filters,
+        // Linux asks before replacing a file only when told to (Windows and macOS always do)
+        properties: ["showOverwriteConfirmation" as const, "createDirectory" as const],
+      };
+      const r = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
+      return r.canceled || !r.filePath ? null : r.filePath;
+    },
+    async chooseImport(win) {
+      const options = { defaultPath, filters, properties: ["openFile" as const] };
+      const r = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+  };
 }
 
 export interface BridgeHandlers {
@@ -85,6 +128,9 @@ const CHANNELS = [
   "settings:set",
   "settings:reset",
   "settings:notice",
+  "settings:exportTo",
+  "settings:importFrom",
+  "settings:restore",
   "state:get",
   "state:update",
   "strings:locales",
@@ -153,6 +199,38 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("settings:reset", (e, scope: unknown, id: unknown) => {
     requireUi(e, "settings:reset");
     return services.settings.reset(scope, id);
+  });
+  // ---- settings import and export (settings-transfer.ts) ----
+  // Both write (a file the user picks, and settings.json), so only our own window may call them.
+  const transfer = new SettingsTransfer(services.settings, services.appVersion ?? "0.0.0-dev");
+  const pickers = services.settingsFiles ?? systemSettingsFileDialogs(DEFAULT_EXPORT_NAME);
+  const winOf = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
+  ipcMain.handle("settings:exportTo", async (e) => {
+    requireUi(e, "settings:exportTo");
+    const path = await pickers.chooseExport(winOf(e));
+    if (!path) return { cancelled: true };
+    try {
+      await writeExportFile(path, transfer.exportText());
+      return { path };
+    } catch (err) {
+      services.diagnostics?.log("warn", "Settings weren't exported", { error: String(err) });
+      return { problem: { key: "settings.export.failed" } };
+    }
+  });
+  ipcMain.handle("settings:importFrom", async (e) => {
+    requireUi(e, "settings:importFrom");
+    const path = await pickers.chooseImport(winOf(e));
+    if (!path) return { cancelled: true };
+    const read = await readImportFile(path);
+    if ("problem" in read) return read;
+    const r = await transfer.importText(read.text);
+    if ("problem" in r)
+      services.diagnostics?.log("warn", "Settings weren't imported", { problem: r.problem.key });
+    return r;
+  });
+  ipcMain.handle("settings:restore", async (e, previous: unknown) => {
+    requireUi(e, "settings:restore");
+    await transfer.restore(previous);
   });
   const offChanged = services.settings.onChanged((scope, id) => {
     const wc = uiContents();

@@ -42,6 +42,11 @@ const TO_STATE = new Set([
   "safeZonesShowOptional",
 ]);
 
+/** True for a v1 key that has a new home (user, machine or state): its bare name is no setting. */
+export function isMovedV1Key(key: string): boolean {
+  return TO_USER.has(key) || TO_MACHINE.has(key) || TO_STATE.has(key);
+}
+
 /** Sets an own property, even one named `__proto__`, as JSON.parse would. */
 function put(target: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(target, key, {

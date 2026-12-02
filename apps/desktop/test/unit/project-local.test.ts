@@ -235,4 +235,22 @@ describe("ProjectLocalPrefs", () => {
       "test.view.new": 1,
     });
   });
+
+  it("the same project through a symlinked path shares the wait: both writes land", async () => {
+    const link = `${dir}-link`;
+    symlinkSync(dir, link, "dir");
+    try {
+      const first = await open(dir);
+      const old = first.set("test.view.old", 7);
+      const again = await open(link); // the same folder, another path to it
+      await again.set("test.view.new", 1);
+      await old;
+      expect(readJson(local("prefs.json")).values).toEqual({
+        "test.view.old": 7,
+        "test.view.new": 1,
+      });
+    } finally {
+      unlinkSync(link);
+    }
+  });
 });

@@ -2,6 +2,7 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
@@ -45,6 +46,23 @@ export function registerDefaultCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+,",
       run: () => openSettings(),
+    },
+    {
+      // Settings import and export (ui/settings/transfer.ts): user settings only, one file
+      id: "app.settings.export",
+      get title() {
+        return t("command.app.settings.export");
+      },
+      category: "File",
+      run: exportSettingsToFile,
+    },
+    {
+      id: "app.settings.import",
+      get title() {
+        return t("command.app.settings.import");
+      },
+      category: "File",
+      run: importSettingsFromFile,
     },
     {
       // Undo and Redo of project changes (ui/history.ts). In a text field the field's own undo

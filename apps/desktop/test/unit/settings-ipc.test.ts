@@ -2,7 +2,7 @@
  * The settings and state bridge calls (plan Task 6), main side: the handlers `ipc.ts` registers,
  * called with a fake event as the UI window would send it.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,9 +57,11 @@ const changes = () => sent.filter((m) => m[0] === "settings:changed");
 async function start(
   notices: Parameters<typeof registerBridgeHandlers>[0]["settingsNotices"],
   io: Parameters<typeof SettingsStores.load>[1] = {},
+  extra: Partial<Parameters<typeof registerBridgeHandlers>[0]> = {},
 ) {
   service = new SettingsService(await SettingsStores.load(dir, io));
   const h = registerBridgeHandlers({
+    ...extra,
     settings: service,
     settingsNotices: notices,
     getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
@@ -436,5 +438,93 @@ describe("the project calls (plan Task 10)", () => {
     await expect(
       call("project:applyOperation", ui, set("kinetic.appearance.uiScale", 1.5)),
     ).rejects.toThrow("user setting");
+  });
+});
+
+describe("settings import and export (plan Task 11)", () => {
+  const UI = "kinetic.appearance.uiScale";
+  const EDITOR = "kinetic.editing.editorCommand";
+  /** Pickers that answer `path` (null: cancelled) without a dialog. */
+  const pick = (path: string | null) => ({
+    settingsFiles: { chooseExport: async () => path, chooseImport: async () => path },
+    appVersion: "9.9.9",
+  });
+
+  it("export writes the file the picker chose; import of it applies, announces and undoes", async () => {
+    const out = join(dir, "out", "kinetic-settings.json");
+    mkdirSync(join(dir, "out"));
+    await start([], {}, pick(out));
+    await call("settings:set", ui, "user", UI, 1.25);
+    await call("settings:set", ui, "machine", EDITOR, "kate --line {line} {file}");
+    expect(await call("settings:exportTo", ui)).toEqual({ path: out });
+    const written = JSON.parse(readFileSync(out, "utf8"));
+    expect(written).toEqual({
+      kind: "kinetic-settings",
+      version: 1,
+      app: "9.9.9",
+      values: { [UI]: 1.25 },
+    });
+    await call("settings:reset", ui, "user", UI);
+    sent = [];
+    const r = (await call("settings:importFrom", ui)) as {
+      applied: string[];
+      previous: unknown[];
+    };
+    expect(r.applied).toEqual([UI]);
+    expect(readJson("settings.json").values[UI]).toBe(1.25);
+    expect(changes()).toEqual([["settings:changed", "user", UI]]);
+    sent = [];
+    await call("settings:restore", ui, r.previous);
+    expect(readJson("settings.json").values).toEqual({});
+    expect(changes()).toEqual([["settings:changed", "user", UI]]);
+    // once: the same undo again is refused
+    await expect(call("settings:restore", ui, r.previous)).rejects.toThrow("previous values");
+  });
+
+  it("restore refuses values the page made up", async () => {
+    const f = join(dir, "in.json");
+    writeFileSync(
+      f,
+      JSON.stringify({ kind: "kinetic-settings", version: 1, values: { [UI]: 1.5 } }),
+    );
+    await start([], {}, pick(f));
+    const r = (await call("settings:importFrom", ui)) as { previous: unknown[] };
+    const forged = [{ id: EDITOR, had: true, value: "evil {file}" }];
+    await expect(call("settings:restore", ui, forged)).rejects.toThrow("previous values");
+    await expect(call("settings:restore", ui, "nope")).rejects.toThrow("previous values");
+    expect(existsSync(join(dir, "machine.json"))).toBe(false);
+    expect(readJson("settings.json").values).toEqual({ [UI]: 1.5 });
+    await call("settings:restore", ui, r.previous);
+    expect(readJson("settings.json").values).toEqual({});
+  });
+
+  it("a cancelled picker changes nothing", async () => {
+    await start([], {}, pick(null));
+    expect(await call("settings:exportTo", ui)).toEqual({ cancelled: true });
+    expect(await call("settings:importFrom", ui)).toEqual({ cancelled: true });
+  });
+
+  it("a file that isn't a settings export gives its problem; nothing changes", async () => {
+    const f = join(dir, "in.json");
+    writeFileSync(f, "{ nope");
+    await start([], {}, pick(f));
+    expect(await call("settings:importFrom", ui)).toEqual({
+      problem: { key: "settings.import.notSettings" },
+    });
+    expect(changes()).toEqual([]);
+  });
+
+  it("an export that can't be written gives settings.export.failed", async () => {
+    await start([], {}, pick(join(dir, "missing-folder", "x.json")));
+    expect(await call("settings:exportTo", ui)).toEqual({
+      problem: { key: "settings.export.failed" },
+    });
+  });
+
+  it("only the app's own window may export, import or restore", async () => {
+    await start([], {}, pick(join(dir, "x.json")));
+    for (const ch of ["settings:exportTo", "settings:importFrom", "settings:restore"])
+      await expect(call(ch, other, [])).rejects.toThrow("only available to the Kinetic window");
+    expect(existsSync(join(dir, "x.json"))).toBe(false);
   });
 });

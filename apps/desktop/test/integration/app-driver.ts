@@ -103,6 +103,9 @@ startWindowApp({
   ...(process.env.KINETIC_TEST_LOCALES_DIR
     ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
     : {}),
+  ...(process.env.KINETIC_TEST_SETTINGS_FILE
+    ? { settingsFile: process.env.KINETIC_TEST_SETTINGS_FILE }
+    : {}),
 }).then((app) => {
   if (delayOpen) {
     // the path a later launch's folder takes (the first instance's second-instance event)

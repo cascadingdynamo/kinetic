@@ -9,6 +9,7 @@ import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { ProjectWriteProblem } from "./project-write.js";
+import type { ImportResult, PreviousValue, SettingsFileProblem } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -73,6 +74,16 @@ export interface KineticBridge {
     /** Calls `cb` with each notice main has for the user while the page runs (e.g. settings
         couldn't be saved); returns the unsubscribe function. */
     onNotice(cb: (notice: Notice) => void): () => void;
+    /** Asks where to save (the dialog asks before replacing a file), then writes the user's
+        non-default user-scope settings there (docs/guide/settings.md). Machine settings, state
+        and project prefs are never written. */
+    exportTo(): Promise<{ path: string } | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Asks for a file (at most 1 MiB) and imports the settings in it, each id checked on its
+        own: only ids in the file change, all in one write. Skipped ids come with their reason. */
+    importFrom(): Promise<ImportResult | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Undoes one import: `previous` must be that import's answer. Rejects otherwise, or if the
+        write fails. */
+    restore(previous: PreviousValue[]): Promise<void>;
   };
   /** The interface languages (docs/guide/strings.md): this build's language files. */
   strings: {

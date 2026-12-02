@@ -120,8 +120,9 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "command-errors.ts": 2,
   "commands/Palette.tsx": 6,
   "commands/ShortcutList.tsx": 3,
-  // +2 (plan Task 10): the "Edit" category of Undo and Redo; categories are swept in Task 19
-  "commands/defaults.ts": 12,
+  // +2 (plan Task 10): the "Edit" category of Undo and Redo; +2 (plan Task 11): the "File"
+  // category of Export Settings… and Import Settings…; categories are swept in Task 19
+  "commands/defaults.ts": 14,
   "commands/project.ts": 8,
   "extension-api/host.ts": 1,
   "extensions/check-count/CheckCount.tsx": 5,

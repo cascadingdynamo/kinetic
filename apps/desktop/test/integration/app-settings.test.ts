@@ -2,7 +2,8 @@
  * The Settings dialog in the real window (Ctrl+,). Set KINETIC_LOOK_SHOTS=<folder> to save a
  * screenshot of it.
  */
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
@@ -149,6 +150,74 @@ describe("the language (plan Task 8)", () => {
       await app?.quit();
       app = undefined;
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("settings import and export (plan Task 11)", () => {
+  // not Interface Size: it zooms the page, and the pointer clicks in window coordinates
+  const UI = "kinetic.output.runsKept";
+  const REPORT = "kinetic.output.reportIncludeOutput";
+  const EDITOR = "kinetic.editing.editorCommand";
+  const toastText = (words: string) =>
+    `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === ${JSON.stringify(words)})`;
+  const stored = (scope: "user" | "machine", id: string) =>
+    `window.kinetic.settings.all().then(s => JSON.stringify(s.${scope}[${JSON.stringify(id)}] ?? null))`;
+
+  it("Export Settings…, then Import Settings… of that file: 'Settings imported' with Undo, which restores", async () => {
+    const dir = newProfileDir();
+    const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
+    const file = join(out, "kinetic-settings.json");
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [UI]: 20, [REPORT]: false } }),
+    );
+    writeFileSync(
+      join(dir, "machine.json"),
+      JSON.stringify({ version: 2, values: { [EDITOR]: "kate --line {line} {file}" } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
+      await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
+      await until(app, toastText("Settings exported"));
+      const exported = JSON.parse(readFileSync(file, "utf8"));
+      expect(exported).toEqual({
+        kind: "kinetic-settings",
+        version: 1,
+        app: "0.0.0-test",
+        values: { [UI]: 20, [REPORT]: false },
+      });
+      // back to defaults, then import the file
+      await app.ui(
+        `Promise.all([window.kinetic.settings.reset("user", "${UI}"), window.kinetic.settings.reset("user", "${REPORT}")]).then(() => 0)`,
+      );
+      await until(app, `${stored("user", UI)}.then(v => v === "null")`);
+      await app.ui("window.__kineticTest.api.runCommand('app.settings.import').then(() => 0)");
+      await until(app, toastText("Settings imported"));
+      await until(app, `${stored("user", UI)}.then(v => v === "20")`);
+      // the page's settings follow at once (main announced each id)
+      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 20`);
+      await until(app, `window.__kineticTest.settings.getValue("${REPORT}") === false`);
+      expect(await app.ui(stored("machine", EDITOR))).toBe('"kate --line {line} {file}"');
+      // Undo on the toast puts back exactly what was there: nothing
+      // (another toast may offer actions too: the Compact layout hint)
+      await app.ui(`(() => {
+        const t = [...document.querySelectorAll('.k-toast')].find(
+          (x) => x.querySelector('.k-toast-text')?.textContent === "Settings imported",
+        );
+        t?.querySelector('.k-toast-actions button')?.setAttribute('data-test-undo', '');
+        return 0;
+      })()`);
+      await click(app, "[data-test-undo]");
+      await until(app, toastText("Import undone"));
+      await until(app, `${stored("user", UI)}.then(v => v === "null")`);
+      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 10`);
+      expect(await app.ui(stored("user", REPORT))).toBe("null");
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(out, { recursive: true, force: true });
     }
   });
 });

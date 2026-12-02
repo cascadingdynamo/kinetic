@@ -2,7 +2,7 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
@@ -16,11 +16,18 @@ import {
   markFatalCrash,
   markRunning,
 } from "./crash-marker.js";
-import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import {
+  type BridgeHandlers,
+  registerBridgeHandlers,
+  type SettingsFileDialogs,
+  systemSettingsFileDialogs,
+} from "./ipc.js";
+import { reportedAppVersion } from "./launch-args.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
+import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -40,6 +47,8 @@ export interface WindowAppOptions {
   onFolder?: (folder: string) => void;
   /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
   localesDir?: string;
+  /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
+  settingsFile?: string;
 }
 
 export interface WindowApp {
@@ -125,6 +134,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
+    settingsFiles: settingsFileDialogs(o),
+    // the version the window shows (pinned under the test hooks)
+    appVersion: reportedAppVersion(
+      typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+      process.env,
+      o.testHooks === true,
+      app.isPackaged,
+    ),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {
@@ -191,6 +208,22 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       app.exit(0);
     },
   };
+}
+
+declare const __APP_VERSION__: string | undefined;
+
+/** The file pickers of settings export and import: the system dialogs, starting in Documents; with
+    the test hooks, `settingsFile` instead of a dialog (tests never show one). */
+function settingsFileDialogs(o: WindowAppOptions): SettingsFileDialogs {
+  const file = o.testHooks === true ? o.settingsFile : undefined;
+  if (file) return { chooseExport: async () => file, chooseImport: async () => file };
+  let start = DEFAULT_EXPORT_NAME;
+  try {
+    start = join(app.getPath("documents"), DEFAULT_EXPORT_NAME);
+  } catch {
+    // no Documents folder known: the dialog's own starting folder
+  }
+  return systemSettingsFileDialogs(start);
 }
 
 const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };

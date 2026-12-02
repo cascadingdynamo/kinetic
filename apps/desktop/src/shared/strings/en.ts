@@ -268,4 +268,95 @@ export const en = {
     slot: "menu",
     note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
   },
+  // Settings import and export (plan Task 11; main/settings-transfer.ts, ui/settings/transfer.ts)
+  "command.app.settings.export": {
+    text: "Export Settings…",
+    slot: "menu",
+    note: "File menu item and command: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
+  },
+  "command.app.settings.import": {
+    text: "Import Settings…",
+    slot: "menu",
+    note: "File menu item and command: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
+  },
+  "settings.export.done": {
+    text: "Settings exported",
+    slot: "toast",
+    note: "Toast after the settings file was written.",
+  },
+  "settings.export.failed.what": {
+    text: "Couldn't export settings.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the settings file couldn't be written where the user chose. The next sentence says what to do.",
+  },
+  "settings.export.failed.fix": {
+    text: "Choose a folder you can write to, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't export settings.': the folder can't be written to, or the disk is full.",
+  },
+  "settings.import.done": {
+    text: "Settings imported",
+    slot: "toast",
+    note: "Toast after every setting in the chosen file was imported. It has an Undo button that puts the settings back as they were.",
+  },
+  "settings.import.partial": {
+    text: "Settings imported; the skipped ones are listed in Output",
+    slot: "toast",
+    note: "Toast after an import where some settings in the file were not used (set on each computer, or a value this version can't use); each skipped one and why is a line in the Output panel. It has an Undo button.",
+  },
+  "settings.import.none": {
+    text: "No settings imported; the reasons are in Output",
+    slot: "toast",
+    note: "Warning toast: the chosen file held no setting that could be imported; the Output panel says why for each.",
+  },
+  "settings.import.undo": {
+    text: "Undo",
+    slot: "button",
+    note: "Button on the 'Settings imported' toast: puts every setting the import changed back as it was.",
+  },
+  "settings.import.undone": {
+    text: "Import undone",
+    slot: "toast",
+    note: "Toast after Undo on 'Settings imported': the settings are back as they were before the import.",
+  },
+  "settings.import.tooLarge.what": {
+    text: "That file is too large to be a settings file.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import is over 1 MB, so it isn't read. Nothing changed.",
+  },
+  "settings.import.notSettings.what": {
+    text: "That file isn't a Kinetic settings file.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import isn't one Export Settings made (not JSON, another kind of file). Nothing changed.",
+  },
+  "settings.import.chooseExport": {
+    text: "Choose a file made by exporting settings from Kinetic.",
+    slot: "errorFix",
+    note: "Follows 'That file isn't a Kinetic settings file.' or 'That file is too large…': the user picks the file Export Settings wrote.",
+  },
+  "settings.import.unreadable.what": {
+    text: "Couldn't read that file.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import couldn't be opened (gone, no permission). Nothing changed.",
+  },
+  "settings.import.unreadable.fix": {
+    text: "Check that it still exists and you can open it.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't read that file.'.",
+  },
+  "settings.import.failed.what": {
+    text: "Couldn't save the imported settings, so nothing changed.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: Kinetic's own settings file couldn't be written, so no setting from the file was imported.",
+  },
+  "settings.import.restoreFailed.what": {
+    text: "Couldn't undo the import.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: Undo on 'Settings imported' couldn't write the old settings back; the imported ones stay.",
+  },
+  "settings.save.fix": {
+    text: "Check that the disk has space and isn't read-only.",
+    slot: "errorFix",
+    note: "Follows a failed write of Kinetic's own settings file (an import, or its undo).",
+  },
 } as const satisfies Record<string, StringEntry>;

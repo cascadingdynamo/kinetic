@@ -248,6 +248,17 @@ export class SettingsService {
     this.emit(scope, id as string);
   }
 
+  /** The user file and Kinetic's settings, for settings import and export (settings-transfer.ts),
+      which check every id themselves and then call `announce`. */
+  get userStore(): { user: KeyedFile; core: readonly AnySettingDef[] } {
+    return { user: this.stores.user, core: this.core };
+  }
+
+  /** Tells the listeners about ids written outside `set` and `reset` (an import, its undo). */
+  announce(scope: FileScope, ids: readonly string[]): void {
+    for (const id of ids) this.emit(scope, id);
+  }
+
   /** Calls `cb` after each accepted write; returns the unsubscribe function. */
   onChanged(cb: (scope: FileScope, id: string) => void): () => void {
     this.listeners.add(cb);

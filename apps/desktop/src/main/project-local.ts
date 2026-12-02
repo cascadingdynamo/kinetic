@@ -70,15 +70,28 @@ async function openFile(
 }
 
 /**
- * The last write queued for each folder (by resolved path), across instances: a project opened
- * again while the last session's write is still running reads the file only after that write,
- * so neither write is lost.
+ * The last write queued for each folder, across instances, keyed by the project folder's real
+ * path (links resolved), so one project opened through two paths still shares it: a project opened
+ * again while the last session's write is still running reads the file only after that write, so
+ * neither write is lost.
  */
 const lastWrite = new Map<string, Promise<unknown>>();
+
+/** The project folder's real path (its `.kinetic` may not exist yet); its resolved path if the
+    folder can't be resolved. */
+async function writeKey(projectDir: string): Promise<string> {
+  try {
+    return join(await fsp.realpath(projectDir), LOCAL_DIR);
+  } catch {
+    return resolve(projectDir, LOCAL_DIR);
+  }
+}
 
 export class ProjectLocalPrefs {
   private constructor(
     private readonly folder: string,
+    /** This folder's key in `lastWrite`. */
+    private readonly key: string,
     private file: KeyedFile,
     private readonly io: Partial<SettingsIo>,
   ) {}
@@ -95,9 +108,10 @@ export class ProjectLocalPrefs {
     io: Partial<SettingsIo> = {},
   ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
     const folder = resolve(projectDir, LOCAL_DIR);
-    await lastWrite.get(folder);
+    const key = await writeKey(projectDir);
+    await lastWrite.get(key);
     const r = await openFile(folder, io);
-    const prefs = new ProjectLocalPrefs(folder, r.file, io);
+    const prefs = new ProjectLocalPrefs(folder, key, r.file, io);
     return r.notice ? { prefs, notice: r.notice } : { prefs };
   }
 
@@ -114,9 +128,9 @@ export class ProjectLocalPrefs {
     const run = this.queue.then(() => this.setNow(id, value));
     const settled = run.catch(() => {});
     this.queue = settled;
-    lastWrite.set(this.folder, settled);
+    lastWrite.set(this.key, settled);
     void settled.then(() => {
-      if (lastWrite.get(this.folder) === settled) lastWrite.delete(this.folder);
+      if (lastWrite.get(this.key) === settled) lastWrite.delete(this.key);
     });
     return run;
   }

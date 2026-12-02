@@ -158,6 +158,8 @@ export async function launchApp(o: {
   openDelayMs?: number;
   /** The folder of `<code>.json` language files main reads instead of its own (test hooks only). */
   localesDir?: string;
+  /** The file settings export and import use instead of a dialog (test hooks only). */
+  settingsFile?: string;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
@@ -179,6 +181,7 @@ export async function launchApp(o: {
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
+      ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
     },
   }).catch((e: unknown) => {
     dropOwnDir();

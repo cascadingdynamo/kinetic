@@ -31,6 +31,9 @@ const bridge: KineticBridge = {
       return () => ipcRenderer.off("settings:changed", on);
     },
     notice: () => ipcRenderer.invoke("settings:notice"),
+    exportTo: () => ipcRenderer.invoke("settings:exportTo"),
+    importFrom: () => ipcRenderer.invoke("settings:importFrom"),
+    restore: (previous) => ipcRenderer.invoke("settings:restore", previous),
     onNotice(cb) {
       const on = (_e: unknown, notice: Notice) => cb(notice);
       ipcRenderer.on("app:notice", on);

@@ -183,7 +183,16 @@ export async function writeJsonAtomic(
   data: unknown,
   io: SettingsIo,
 ): Promise<void> {
-  let file = join(dir, name);
+  await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
+}
+
+/**
+ * Writes `text` to `path` atomically (temp file beside it, flushed, renamed over it, folder
+ * synced). A symlinked file is written through to its target and an existing file keeps its mode.
+ * On failure the temp file is removed and the old file stays whole.
+ */
+export async function writeTextAtomic(path: string, text: string, io: SettingsIo): Promise<void> {
+  let file = path;
   try {
     file = await fsp.realpath(file);
   } catch {
@@ -198,7 +207,7 @@ export async function writeJsonAtomic(
   // unique per write: two writes at once never share a temp file
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
-    await io.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    await io.writeFile(tmp, text);
     if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});
     await renameWithRetry(io, tmp, file);
   } catch (e) {
