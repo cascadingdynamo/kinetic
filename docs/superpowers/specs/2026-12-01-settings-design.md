@@ -1,6 +1,6 @@
 # Kinetic settings architecture: design proposal
 
-Status: research proposal (2026-12-01). No code was changed. Read with ADR 0005 (commands), ADR 0007 (extension API), the foundation spec (§7.1, §7.4, §7.5, §9, §12), issues #8, #15–#18, #20, #21, and the extensions investigation (`docs/superpowers/spikes/2026-12-01-extensions-investigation.md`, agent access levels).
+Status: research proposal (2026-12-01), updated 2026-12-02 with the owner's decisions on #21 and #22 (see the two addenda at the end; where they differ from the body, the addenda win). Plan: `docs/superpowers/plans/2026-12-02-settings-and-strings.md`. Read with ADR 0005 (commands), ADR 0007 (extension API), the foundation spec (§7.1, §7.4, §7.5, §9, §12), issues #8, #15–#18, #20, #21, and the extensions investigation (`docs/superpowers/spikes/2026-12-01-extensions-investigation.md`, agent access levels).
 
 **The proposal in one sentence:** one **settings registry**, a new extension point beside the command and operation registries. Each setting is declared once, with a schema, a default, a scope and an agent-access level. The Settings dialog, the CLI, the MCP tools, the generated docs and extensions all read that one declaration.
 
@@ -49,7 +49,7 @@ Four more principles follow from the codebase:
 | **user** | `<userData>/settings.json` | the user (export/import) | no; reset per setting instead | user, agent (gated) | taste and workflow: interface size, theme, shortcuts, agent access defaults, retention |
 | **machine** | `<userData>/machine.json` | nothing; never exported | no | user, probe | anything tied to this computer's hardware or paths: encoder choice, GPU, render threads, editor command |
 | **project** | `project.json`, a new top-level `prefs` block | the project folder (git, zip, another machine, the agent) | **yes, as an operation** | user, agent (gated) | anything that changes the output or what an agent should respect: safe-zone targets and optional areas, extension pins, Live Checks mutes, export preset, tighter agent access |
-| **project-local** | `<project>/.video-app/prefs.json` (git-ignored) | nothing; this machine and this project only | no | user | per-project view preferences that must not churn git: the last preview zoom, the panel layout for this project (if wanted later) |
+| **project-local** | `<project>/.kinetic/prefs.json` (git-ignored) | nothing; this machine and this project only | no | user | per-project view preferences that must not churn git: the last preview zoom, the panel layout for this project (if wanted later) |
 | *(extension)* | not a scope | — | — | — | An extension declares settings in any of the scopes above, ids prefixed `<owner>.` and stored under that key in the same files. One mechanism, not a fourth file. |
 
 **Supporting files (not settings):** `<userData>/state.json` holds window, recent, lastProject, layout and dismissed hints, moved out of `settings.json` by migration. Secrets, such as a future API key for an `AgentBackend` or a cloud provider, go in the OS keychain through Electron `safeStorage`. The registry knows such a setting exists (`type: "secret"`) and can say whether it is set, but it never stores the value in JSON and never returns it to an agent.
@@ -123,7 +123,7 @@ api.settings.get(id) / api.settings.subscribe(id, fn)   // read any setting, inc
 ```
 
 - Each call returns `Unregister`. Deactivating an extension hides its settings but **keeps the stored values**, so turning it back on restores them.
-- Contract tests go in `apps/desktop/test/contract/` as `describe("api.registerSetting")`, as ADR 0007 requires. Adding these bumps `KINETIC_API_VERSION` to 0.2.0.
+- Contract tests go in `apps/desktop/test/contract/` as `describe("api.registerSetting")`, as ADR 0007 requires. Adding these bumps `KINETIC_API_VERSION` one minor above main's (0.4.0 if the drag-and-dock build has taken 0.3.0).
 - Writing a setting from an extension goes through `runCommand("settings.set", ...)`, so it is gated and logged like any command.
 - An extension's commands and operations declare a **sensitivity** (`reversible | leaves-machine | destructive | costs-money`). That sets their default agent access (see 3.5). This joins the future manifest's `contributes.settings` (VS Code's pattern) when a plugin format exists (#18).
 
@@ -226,7 +226,7 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
 
 ## 6. Timing and dependency chain
 
-1. **ADR 0008: settings registry (now, design only).** Records the scopes, settings vs state, and agent access. It is cheap, and it stops this week's features from inventing ad-hoc storage. *Why first:* the dock-redesign plan is being written now and needs a place to put safe-zone choices.
+1. **ADR 0009: settings registry (now, design only; 0008 went to packaging).** Records the scopes, settings vs state, and agent access. It is cheap, and it stops this week's features from inventing ad-hoc storage. *Why first:* the dock-redesign plan is being written now and needs a place to put safe-zone choices.
 2. **Registry core, after #20 and alongside #21, before the dock-redesign build.**
    - The work:
      1. `shared/settings/` registry with per-key tolerant load (keep unknown keys, per-key fallback; fixes the two fragilities in §0);
@@ -309,3 +309,17 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
 - **Agent permissions are deferred** to the MCP design, and with them "Ask first" (open questions 3 and 4). The owner worries that per-action permissions would be too granular. The suggested direction is to set them per category (editing, exporting, publishing, files outside the project, spending money), with per-action overrides under "advanced". "Ask first" is shown as an inline card in the agent conversation, where the request is made, not as a badge, queue or pop-up (#23).
 - **Import/export exists from the start.** It is part of the first registry build (§6 step 2), not a later extra, so moving between Windows and an Arch-based Linux, or keeping a backup, works from day one. It covers user settings only; machine settings, state and secrets stay on the computer. This answers open question 5.
 - **Settings stays a fixed-size dialog with App and Project tabs.** The owner's reference is Unity: app and engine settings live in a dialog, while project work happens in panels. Settings is not a dockable panel. This answers open question 6.
+
+## Addendum 2: the first build (2026-12-02)
+
+The owner's comments on #21 and #22 and the drag-and-dock plan settle what the first registry build does. Where this differs from §2–§6, this wins.
+
+- **Scope of the first build.** The registry core, the four homes, settings split from state, import/export, the fixed-size dialog with App and Project tabs, the extension door and the generated doc ship together, in the release before M3 alongside the drag-and-dock build. The CLI `settings` command and the MCP tools wait for the MCP design, with agent access.
+- **Agent access: the field only.** Each setting declares `agent: "allowed" | "ask" | "blocked"`; omitted means `"ask"`. Nothing enforces it and nothing shows it in the dialog yet. The generated doc lists it. The per-category model (§8 Q3) is decided with the MCP design.
+- **Project scope goes live now, not in M3.** It needs the first operation, so this build adds a minimal operation registry in `packages/project` with `setProjectPref` (schema, validate, apply, invert) and a minimal history in the app: Undo and Redo commands take the reserved Ctrl+Z and Ctrl+Shift+Z, which were kept for exactly this. M3 grows that history; it does not replace it. Writing a pref changes only the `prefs` member of `project.json`: every other byte of the file stays as the user wrote it (a code-first app must not reformat a hand-written file). A project whose `project.json` has errors is not written; the user is told why.
+- **Video settings in the Project tab are read-only until M3**, which brings `updateSettings` (proposed; open question in the plan).
+- **File formats.** `settings.json` becomes `{ "version": 2, "values": { "<setting id>": value } }` (user scope), with `machine.json` the same shape and `state.json` for what the app remembers. Unknown ids and unknown top-level fields are kept on every write. A bad value falls back to its default alone and stays in the file until the user changes that setting. A file with a newer version is read per key and written back with its version kept, never reset. The v1 file is migrated once, kept as `settings.v1.json`, and no value is lost (test with a real v1 file).
+- **Safe zones.** Per the first addendum and the drag-and-dock plan's Q4: the zone sets are a user library, not settings. "Show optional areas" ships in the drag-and-dock build as a remembered field (`safeZonesShowOptional`) and becomes the user setting `kinetic.preview.safeZones.showOptional` here, with its value migrated. The set a project last showed is the project-local setting `kinetic.preview.safeZones.lastSet`. The library location setting waits for #8 (the library editor), since only built-ins and the default folder exist until then.
+- **Language (#21).** `kinetic.appearance.language` is a user setting in this build. Its options are the locale files present; only `en` ships. Changing it applies on restart.
+- **Titles are strings keys.** Every setting's `title` and `description` are keys in the strings file (#21), for core settings and extensions alike (extensions register their own strings under their owner prefix).
+- **API version.** The extension door (`registerSetting`, `registerSettingsSection`, `settings.get`/`subscribe`, plus `registerStrings` and `t` for #21) bumps `KINETIC_API_VERSION` to 0.4.0, after the drag-and-dock build's 0.3.0.

@@ -1,0 +1,690 @@
+# Settings registry (#22) and strings file (#21) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (the owner's standing choice) to implement this plan task by task. Each task gets a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks it against this plan, the spec and the issue comments before the next task starts. A whole-branch review runs at the end: the code-review plugin **plus a security pass** (Task 10 writes `project.json`, Task 11 reads a file the user picks, Task 8 reads locale files). UI tasks load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing), and the brief to every UI subagent says so. Copy tasks also load ux-writing. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** One settings registry (type, default, scope, validation, agent-access field) with four homes, settings split from state, import/export, a fixed-size Settings dialog with App and Project tabs, an extension door and a generated doc; and one strings file per locale with a copy lint, a literal-text guard, typed text slots in the kit and a sweep that moves all UI text into it.
+
+**Architecture:**
+- Pure declarations live in `apps/desktop/src/shared/`: the strings file and formatter (`shared/strings/`) and the setting declarations (`shared/settings/`). Main, UI, the doc generator and tests all read them.
+- Main owns the files: `settings.json` (user), `machine.json`, `state.json`, the project's `prefs` member and `<project>/.kinetic/prefs.json` (project-local). Every key is validated and loaded on its own; unknown keys are kept.
+- The UI runtime registry (`ui/settings/`) adds extension settings at run time and routes each write by scope. Project writes are the first operation (`setProjectPref`, in `packages/project`), applied through a minimal history with Undo and Redo.
+- The literal-text guard is a look-scan guard. The copy lint is a pure function, run as a unit test on the English file and at run time on extension strings.
+
+**Tech Stack:** Electron 45, React 19, zod 4, Vitest 5, TypeScript 7, Biome 2.6, esbuild, dependency-cruiser.
+
+**Spec:**
+- `docs/superpowers/specs/2026-12-01-settings-design.md`, especially **Addendum 2** (the first build). Where the body and the addenda differ, the addenda win.
+- Issues #22 and #21 **with their comments** (`gh issue view 22 --comments`, `gh issue view 21 --comments`): the owner's decisions.
+- The copy style guide `docs/guide/copy.md` (branch `docs/copy-guide`, commit 5ef60f3) and its 30 exemplars. **The owner kept all 30 as proposed (2026-12-02)**; they are copied verbatim in the appendix "Exemplars" at the end of this plan, and the sweep uses them word for word. The guide's rules are the lint's rules (Task 2) and the guard's rules (Task 3).
+- The drag-and-dock plan on `origin/drag-dock`, `docs/superpowers/plans/2026-12-02-drag-and-dock.md` (Tasks 7, 13 and 14 there collide with this plan; see Task 13 here).
+
+**Branch:** `settings-strings` from `origin/main` (e9243e1), in `kinetic-worktrees/settings-strings`. PR body: `Closes #22`, `Closes #21` (agent access stays open as its own follow-up; the CLI and MCP setting tools wait for the MCP design).
+
+**The copy guide merges before, or with, the strings work.** Before Task 1: if `origin/main` does not yet contain `docs/guide/copy.md`, merge `origin/docs/copy-guide` into this branch (a merge commit, `chore: merge the copy guide`), so the guide ships in this PR if it has not shipped already. Tasks 1–3 implement its rules.
+
+## The drag-and-dock boundary
+
+**Tasks 1–12 can be built now**, while the drag-and-dock build is in progress. They touch no dock UI, no kit styling, no kit snapshots and not the extension API.
+
+**Task 13 merges `main` after drag-dock has merged to main**, and **Tasks 14–21 come after it**: the extension API bump (0.4.0 on top of drag-dock's 0.3.0), the kit and dialog work (drag-dock changes tokens, `kit.css`, the showcase and the kit snapshots), the safe-zone setting (drag-dock adds the toggle), and the strings sweep of UI files (drag-dock adds and rewrites dock UI files). Do not start Task 13 before `origin/main` contains the drag-dock merge.
+
+## Global Constraints
+
+- **Node:** every Bash call that needs node starts with `export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"`.
+- **Tests first** in every task (hard rule 5). Integration tests use the test-reliability helpers (`settle()`, `waitFor()`, `expectChange()`); no sleeps; flaky means bug.
+- **Layers:** `apps/desktop/src/shared/` and `packages/project/src/` import no `node:*` and no `electron`. Only zod. `npm run arch` passes.
+- **Extensions** may import only the API file, their own folder, the kit, the icons and React. In-tree extension text therefore lives in the core strings file under the extension's owner prefix and is read through `api.t`.
+- **Setting ids:** `<owner>.<section>.<name>`, matching `/^[a-z][a-z0-9-]*(\.[a-zA-Z0-9-]+){2,}$/`. Kinetic's own owner is `kinetic`. Strings keys: dot-separated, matching `/^[a-z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)+$/`; an extension's keys start with its owner id.
+- **Agent access:** every setting has `agent: "allowed" | "ask" | "blocked"`; omitted means `"ask"`. Nothing enforces it in this build, and the dialog does not show it (deferred to the MCP design).
+- **Never lose a setting:** unknown ids and unknown top-level fields survive every write; a bad value falls back to its own default only and stays in the file; a newer file version is read per key and never reset.
+- **Never change project data silently:** project-scope writes are `setProjectPref` operations, undoable with Ctrl+Z. Writing a pref changes only the `prefs` member of `project.json`; all other bytes stay as they were.
+- **UI rules:** no content shifts (fixed dialog size, reserved slots for the changed dot, reset button, badges and error line; stable scrollbar gutters); no AI-default styling; states and counts as badges, words in the tooltip and accessible name; tokens and kit only; the look guards' opt-outs only shrink.
+- **Copy rules (#21, `docs/guide/copy.md`):**
+  - no literal user-facing text in UI code; every string is one ICU message with **named** placeholders; never `+`, template literals, `join(" · ")`, `count()`/`plural()` helpers or `=== 1 ? "" : "s"`; a brace meant as text is quoted (`'{file}'`); a translator note on every key;
+  - **Title Case names things** (menus, menu items, command names, panel names, dialog titles, buttons, field and checkbox labels, accessible names of controls); **sentence case says things** (tooltip descriptions, hints, empty states, errors, toasts, confirmations, status and console text). Strings are stored already cased: code never changes case (no `text-transform`, no `toUpperCase`);
+  - a command that needs more input ends in one `…` character, never `...`; a command that only shows a window has none;
+  - toasts and status/console lines are fragments with no final period; errors are `{what, fix}`, two short sentences; buttons are verb + object or the verb alone, never "OK", "Yes" or "Submit";
+  - banned: `!`, em dash `—`, emoji, "Oops", "Something went wrong", "Successfully", "seamless", "powerful", "Unlock", "Let's"; also rejected (the guide's "avoid" list): "please", "simply", "just", "easily", "Are you sure?", "Click here", an "Error:" prefix, "will show here". **"problem" is not banned** (owner, 2026-12-01);
+  - frames first, time second; numerals; "24 fps"; "1920 × 1080"; ranges with an en dash and no spaces (`0–239`).
+- **Owner review is remote:** the dialog and the swept copy go to the owner as published artifact pages (laptop browser first).
+- **Commits:** Conventional Commits, lowercase subjects, **no attribution lines**. The pre-commit `check:fast` is never skipped. Run the full `npm run check` before each task ends. Push after each task (backup).
+- **Docs:** each task that changes code updates its doc in the same commit (doc-touch rule). New guides: `docs/guide/settings.md` and `docs/guide/strings.md`, both added to `docs/doc-map.json` (desktop area) and linked from `docs/README.md`.
+
+## Review Focus
+
+1. **Migration losing something.** A real v0.6.0 `settings.json` (window on a second display, 10 recent folders, `lastProject`, `uiScale` 1.25, an editor command, a saved layout, two user presets, `dismissedCompactHint`, drag-dock's `safeZonesShowOptional: false`, and a key no build knows) must come out with every value in its new home. A crash between the new files and the final rename must leave a file that migrates again. Task 5 pins it with a fixture.
+2. **A shared file that runs code.** The editor command is a command line Kinetic runs. It is a machine setting with `agent: "blocked"`, it is never exported, and an imported file that carries it (from someone else, or crafted) is skipped with a reason. Task 11.
+3. **`project.json` writes.** Hand-written formatting (tabs, CRLF, key order, comments are not JSON so none) survives byte for byte outside `prefs`; a file with errors is refused with a reason; a hand edit between Kinetic's read and write is not lost; Undo after an outside edit sets the old value, not the old file. Tasks 9 and 10.
+4. **Content shifts in the dialog.** Switching App and Project, typing in search, an invalid value's error line, the changed dot appearing, the reset slot, and a section's badge count changing must leave every row's rect and the dialog's rect unchanged, at 1280×800 and 2259×1271. Tasks 16 and 17.
+5. **The guard missing text.** A template literal with words, `{"Save"}` as a JSX child, `aria-label={"x"}`, `"Open " + name`, text split over lines, text after a `{value}` in JSX, and a computed `t(key)` must each be found. Task 3.
+
+Also pinned (lower likelihood): Ctrl+Z inside a text field edits the text, not the project (Task 10); a language whose file was removed falls back to English with one notice (Task 8); an extension turned off keeps its stored values (Task 14).
+
+---
+
+## Before drag-dock merges
+
+### Task 1: The strings file and the message formatter
+
+**Files:**
+- Create: `apps/desktop/src/shared/strings/types.ts`, `apps/desktop/src/shared/strings/en.ts`, `apps/desktop/src/shared/strings/format.ts`, `apps/desktop/src/shared/strings/index.ts`
+- Create: `docs/guide/strings.md` (the file format, keys, slots, notes, placeholders and plurals, how to add a key; link from `docs/README.md`, add to the doc map)
+- Test: `apps/desktop/test/unit/strings-format.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `type Slot = "button" | "menu" | "label" | "title" | "aria" | "tooltip" | "placeholder" | "description" | "toast" | "emptyTitle" | "emptyHint" | "errorWhat" | "errorFix" | "confirm" | "notice" | "status" | "console"` (the guide's slots: `menu` = menu items and command names; `label` = field and checkbox labels; `title` = panel and dialog titles; `aria` = accessible names of controls; `tooltip` = a tooltip **description** (a command's tooltip is its name plus shortcut, built from the command); `description` = hints and setting descriptions; `confirm` = a confirmation's question; `status` = status-bar words, which live in tooltips and accessible names of badges)
+  - `interface StringEntry { text: string; slot: Slot; note: string }`
+  - `en` in `en.ts`: `export const en = { ... } as const satisfies Record<string, StringEntry>` (the only English source; keys flat and dotted). It starts with the keys Tasks 4–12 need.
+  - `type StringKey = keyof typeof en`; `type SlotOf<K extends StringKey> = (typeof en)[K]["slot"]`
+  - `type UiText<S extends Slot | "data" = Slot | "data"> = string & { readonly __uiText: S }`
+  - `type Values = Record<string, string | number>`
+  - `formatMessage(pattern: string, values: Values, locale: string): string` (throws `MessageError` on a missing value or bad syntax). Supports `{name}`, `{n, number}` (through `Intl.NumberFormat(locale)`), `{n, plural, =N {…} one {…} other {…}}` with `#`, and ICU apostrophe quoting: `'{file}'` prints `{file}`, `''` prints one `'`; a lone apostrophe in text (`Couldn't`) stays as is.
+  - `t<K extends StringKey>(key: K, values?: Values): UiText<SlotOf<K>>`
+  - `userText(s: string): UiText<"data">` (the user's own data: file, clip and project names; never translated)
+  - `setLocale(code: string, table: Partial<Record<string, string>> | null): void` (null means English); `currentLocale(): string`
+
+- [ ] **Step 1: Write the failing tests**
+  - `formatMessage("Open {name}", { name: "Intro" }, "en")` → `"Open Intro"`.
+  - `{count, plural, =0 {No clips} one {# clip} other {# clips}}` with 0, 1, 2 → `"No clips"`, `"1 clip"`, `"2 clips"`; plural categories come from `Intl.PluralRules(locale)`, so with locale `"pl"` and an `few` branch, 3 picks `few`.
+  - A missing value throws `MessageError` naming the placeholder; an unbalanced brace throws.
+  - Quoting: `"Kinetic fills in '{file}' and '{line}'."` with no values → `"Kinetic fills in {file} and {line}."` (exemplar E29); `"Couldn't open {folder}."` keeps its apostrophe; `"It''s"` → `"It's"`.
+  - `"Frame {frame, number}, {time}"` with `frame: 1200` and locale `en` → `"Frame 1,200, 0:50"`-style output from `Intl.NumberFormat` (exemplar E10; assert against `new Intl.NumberFormat("en").format(1200)`, not a hard-coded separator).
+  - `t` returns the English text; after `setLocale("xx", { "<a key>": "Xx" })` it returns `"Xx"` for that key and English for a key the table lacks; `setLocale("en", null)` restores.
+  - In production mode (`process.env.NODE_ENV === "production"` stubbed), a missing value renders `{name}` instead of throwing.
+  - Every `en` entry has a non-empty `note` (the lint in Task 2 checks the rest).
+- [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/strings-format.test.ts` → FAIL (modules missing).
+- [ ] **Step 3: Implement.** A small hand-written parser for the forms above; no new dependency. Nested plural inside plural is not supported (throw).
+- [ ] **Step 4: Run** the test → PASS; then the full `npm run check`.
+- [ ] **Step 5: Commit** `feat(strings): one strings file and an icu-style formatter`.
+
+### Task 2: The copy lint on the strings file
+
+**Files:**
+- Create: `apps/desktop/src/shared/strings/lint.ts`
+- Modify: `docs/guide/strings.md` (the rules and how to change a cap or a list)
+- Test: `apps/desktop/test/unit/strings-lint.test.ts`
+
+**Interfaces:**
+- Consumes: `StringEntry`, `Slot`, `en` (Task 1).
+- Produces:
+  - `interface LintFinding { key: string; rule: "banned" | "avoid" | "length" | "words" | "case" | "ellipsis" | "period" | "button-verb" | "note" | "placeholders" | "unknown-key"; message: string }`
+  - `lintEntry(key: string, entry: StringEntry): LintFinding[]`
+  - `lintLocale(code: string, table: Record<string, string>, base: Record<string, StringEntry>): LintFinding[]` (unknown keys; placeholder names must equal the English entry's; the case, ellipsis and English word rules are **not** run on other languages)
+  - `titleCase(text: string): string` (the guide's rule, for the check and for the lint's message)
+  - Exported data, the single place to change a rule: `TITLE_SLOTS`, `SENTENCE_SLOTS`, `SLOT_CAPS: Record<Slot, number>`, `WORD_RANGE: Partial<Record<Slot, [number, number]>>`, `BANNED: { pattern: RegExp; why: string }[]`, `AVOID: { pattern: RegExp; why: string }[]`, `SMALL_WORDS: string[]`, `PROPER_NOUNS: string[]`, `BUTTON_VERBS: string[]`, `LINT_OPT_OUTS: Record<string /* key */, { rule: LintFinding["rule"]; reason: string }>` (same count-free idea as the look guards: a stale entry fails).
+
+Values (from `docs/guide/copy.md`; caps are proposals the reviewer may tune):
+- `TITLE_SLOTS`: menu, button, label, title, aria. `SENTENCE_SLOTS`: tooltip, description, placeholder, emptyTitle, emptyHint, errorWhat, errorFix, toast, confirm, notice, status, console.
+- Title Case: every word capitalised except `SMALL_WORDS` (a, an, the, and, or, nor, but, to, of, in, on, at, by, for, as, via, with, from) when they are not first or last; placeholders (`{…}`) and quoted names (`“…”`) are skipped. `"Go to Frame…"`, `"Save Layout Preset…"`, `"Don't Ask Again"` pass; `"Open settings"` fails. Sentence case: first letter capital (or a placeholder or number first), and no other capitalised word except `PROPER_NOUNS`, setting and panel names quoted from a label (match against every `label`/`title` entry's text), and the first word after `. `.
+- `SLOT_CAPS` (characters): button 24, menu 32, label 32, title 40, aria 48, placeholder 40, emptyTitle 32, emptyHint 72, errorWhat 72, errorFix 72, toast 64, confirm 64, tooltip 80, status 80, description 120, notice 120, console 200. `WORD_RANGE`: menu [1, 4] and emptyTitle [2, 4] (placeholders count as one word; `…` is not a word).
+- `ellipsis`: `...` (three dots) fails in every slot; `…` is allowed only at the end of `menu`, `button` and `title` entries.
+- `period`: `toast`, `status`, `console` and `menu` entries must not end with `.`; `errorWhat` and `errorFix` must end with `.`.
+- `BANNED`: `!`, `—`, `\p{Extended_Pictographic}`, `/\boops\b/i`, `/something went wrong/i`, `/\bsuccessfully\b/i`, `/\bseamless(ly)?\b/i`, `/\bpowerful\b/i`, `/\blet['’]s\b/i`, `/\bunlock(s|ed|ing)?\b/i`. `AVOID`: `/\bplease\b/i`, `/\bsimply\b/i`, `/\bjust\b/i`, `/\beasily\b/i`, `/are you sure/i`, `/click here/i`, `/^error:/i`, `/will (show|appear) here/i`.
+- `PROPER_NOUNS`: Kinetic, Kate, VS Code, TikTok, Reels, Shorts, YouTube, Instagram, Live Checks, Output, Preview, Timeline, Inspector, Settings, Windows, Linux, JSON, MP4, ID.
+- `BUTTON_VERBS` (a button's first word): Open, Close, Save, Copy, Reset, Show, Hide, Choose, Export, Import, Undo, Redo, Try, Reload, Reopen, Replace, Remove, Keep, Add, Move, Rename, Delete, Render, Play, Pause, Stop, Clear, Report, Restore, Use, Apply, Locate, Go, Cancel; plus `Done` alone. "OK", "Yes" and "Submit" always fail.
+
+- [ ] **Step 1: Write the failing tests**
+  - Each `BANNED` and `AVOID` pattern fails with its rule and `why`; `"Fix the problem in project.json."` passes (**"problem" is allowed**).
+  - Case: menu `"Open settings"` fails `case`, `"Open Settings"` and `"Go to Frame…"` pass; label `"Interface Size"` passes, `"Interface size"` fails; toast `"Layout “{name}” saved"` passes, `"Layout Saved"` fails; empty title `"No project open"` passes; errorFix `"Check Editor Command in Settings."` passes (quoted label and proper noun).
+  - Length: a `button` of 25 characters fails; 24 passes; every slot has a cap. Words: menu `"Stop and Return to Start Point"` (6 words) fails `words`; emptyTitle `"Empty"` fails.
+  - Ellipsis: `"Open Project..."` fails; `"Open Project…"` passes as menu, fails as toast.
+  - Period: toast `"Layout saved."` fails; errorWhat `"Couldn't open {folder}"` fails; `"Couldn't open {folder}."` passes.
+  - Buttons: `"OK"` and `"Submit"` fail; `"Reopen {project}"`, `"Show Diagnostics Folder"`, `"Done"` pass.
+  - Empty `note` fails `note`. A stale `LINT_OPT_OUTS` entry fails.
+  - `lintLocale`: unknown key fails; `{name}` in English but `{nom}` in the locale fails `placeholders`; a quoted `'{file}'` is text, not a placeholder.
+  - **All 30 exemplars** (appendix) as entries with their slots pass the lint (a fixture table in the test, so a rule change that would reject the owner's own wording fails here first).
+  - **The real file:** `Object.entries(en).flatMap(([k, e]) => lintEntry(k, e))` equals `[]`.
+- [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/strings-lint.test.ts` → FAIL.
+- [ ] **Step 3: Implement** `lint.ts` with the data above.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(strings): copy lint from the copy style guide`.
+
+### Task 3: The literal-text guard and the key-usage check
+
+Built on the look-scan scanner, with the same count-aware listed opt-outs. Enforced, in this build, on an `ENFORCED` list of folders that grows with the sweep (Tasks 19–20 end with the whole of `src/ui`).
+
+**Files:**
+- Modify: `apps/desktop/test/unit/look-scan.ts` (add `jsxTexts`, `textLiterals`, `keyCalls`)
+- Create: `apps/desktop/test/unit/strings-literals.test.ts` (the guard, its `OPT_OUTS`, `EXEMPT_FILES` and `ENFORCED`)
+- Create: `apps/desktop/test/unit/strings-usage.test.ts` (every used key exists; no unused keys)
+- Modify: `docs/guide/look.md` (a short "Text" guard section linking to strings.md), `docs/guide/strings.md` (the guard, its opt-outs, the exempt files)
+
+**Interfaces:**
+- Consumes: `uiSources`, `stripComments`, `decodeJs`, `joinStrings`, `finding`, `checkOptOuts` (existing look-scan); `en` (Task 1).
+- Produces (look-scan):
+  - `jsxTexts(src: string): { line: string; text: string }[]`: text between JSX tags, and string or template literals that are JSX children (`{"Save"}`, `` {`Save ${n}`} ``).
+  - `textLiterals(src: string): { line: string; text: string }[]`: string/template literals passed as `title`, `aria-label`, `ariaLabel`, `placeholder`, `label`, `hint`, `tooltip`, `alt`, `legend` props or object keys `title:`, `label:`, `description:`, `message:`; and the first argument of `toast(` / `.toast(`. Literals joined with `+` or template parts are read whole (`joinStrings`).
+  - `keyCalls(src: string): { line: string; key: string | null }[]`: every `t(` / `api.t(` call; `key` is null when the argument is not a single string literal.
+  - `textBuilders(src: string): { line: string; what: string }[]`: code that builds or re-cases text instead of using one message: `.join(` with a literal separator (`" · "`, `", "`, `" "`), calls named `plural`, `pluralize` or `count` that return text, the `=== 1 ? "" : "s"` family, `.toUpperCase(` / `.toLocaleUpperCase(` on text, and in CSS under `src/ui` a `text-transform` other than `none`.
+  - A literal "has text" when it contains a letter and is not key-shaped (the key regex in Global Constraints). Key-shaped literals are allowed in the props above (registry titles are keys).
+- Guard file constants: `ENFORCED: string[]` (folders under `src/ui`, starts as `["settings/", "strings/"]` plus any file Tasks 6–12 create), `EXEMPT_FILES: Record<string, string>` (file → reason; starts with `look/KitShowcase.tsx`: "demo text for the kit snapshots, dev only, wraps it in userText"), `OPT_OUTS: Record<string, OptOut>`.
+
+- [ ] **Step 1: Write the failing tests.** Fixture sources as inline strings, each giving exactly one finding:
+  - `<p>Save the file</p>`; `<p>{"Save"}</p>`; `` <p>{`Saved ${n}`}</p> ``; `<p>{count} clips</p>`; text split over two JSX lines; `aria-label={"Close"}`; `title="Open"`; `{ label: "Interface size" }`; `toast("Saved.")`; `api.toast("Hi")`; `"Open " + name` as a `title`.
+  - No finding for: `title={t("app.open")}`, `title="kinetic.appearance.uiScale"` (key-shaped), `className="k-x"`, `<p>{name}</p>`, `aria-label={label}`.
+  - `<Kbd>Ctrl+K</Kbd>` is a finding (a shortcut shown in the UI comes from the command's definition, not a literal).
+  - `keyCalls`: `t(\`a.${b}\`)` and `t(key)` give `key: null` and fail the guard ("dynamic key") unless opted out.
+  - `textBuilders`: `parts.join(" · ")`, `` `${n} error${n === 1 ? "" : "s"}` ``, `count(errors, "error")`, `title.toUpperCase()` and `text-transform: uppercase` each give one finding; `ids.join(",")` inside a non-text context such as a cache key is a finding too and needs a listed opt-out with its reason (the scan cannot tell; keep such cases rare).
+  - Guard over the real tree: findings in `ENFORCED` folders against `OPT_OUTS` → `unlisted`, `stale`, `noReason` all `[]`; every `EXEMPT_FILES` path exists and has a reason; `ENFORCED` paths exist.
+  - Usage: every key from `keyCalls` and every key-shaped literal in the props above, across `src/ui` and `src/shared`, is a key of `en`; every key of `en` is used somewhere (or listed in `UNUSED_OK` with a reason, e.g. keys only a test locale uses: none expected).
+- [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/strings-literals.test.ts apps/desktop/test/unit/strings-usage.test.ts` → FAIL.
+- [ ] **Step 3: Implement** the three scanners (text-based, like the other guards; a small state machine for JSX: after an opening or closing tag's `>`, collect up to the next `<` or `{`) and the two tests.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `test(strings): guard against literal ui text and unused or missing keys`.
+
+### Task 4: The settings registry core
+
+**Files:**
+- Create: `apps/desktop/src/shared/settings/types.ts`, `apps/desktop/src/shared/settings/define.ts`, `apps/desktop/src/shared/settings/core.ts`
+- Create: `docs/decisions/0009-settings-registry.md` (copy the 0001 template: one registry; four homes; settings vs state; tolerant per-key files; project pref writes as an operation now; agent field only; `kind` as the serializable declaration; why before M3 and before drag-dock's safe-zone toggle becomes a setting)
+- Create: `docs/guide/settings.md` (scopes and files, how to add a setting, state vs settings); doc map and `docs/README.md`
+- Modify: `CLAUDE.md` extension-points table and "How to add one": **New setting → Settings registry** (`defineSetting` in `apps/desktop/src/shared/settings/core.ts`, or `api.registerSetting` in an extension; never a field in a schema or a hand-built dialog section; test default, invalid value rejected, reset, listed in the generated doc) and **New UI text → strings file** (a key in `apps/desktop/src/shared/strings/en.ts` with slot and note; never a literal)
+- Modify: `apps/desktop/src/shared/strings/en.ts` (titles and descriptions of the core settings and sections)
+- Test: `apps/desktop/test/unit/settings-registry.test.ts`
+
+**Interfaces:**
+- Consumes: `StringKey` (Task 1).
+- Produces (`types.ts`, `define.ts`):
+  - `type Scope = "user" | "machine" | "project" | "project-local"`; `type AgentAccess = "allowed" | "ask" | "blocked"`; `type Tab = "app" | "project"`
+  - `type SettingKind = { type: "boolean" } | { type: "number"; min: number; max: number; step: number; unit?: "%" | "MB" } | { type: "enum"; options: readonly { value: string; title: string }[] } | { type: "string"; maxLength: number } | { type: "json" }` (`json` has no control: shown nowhere, exported if user scope)
+  - `interface SettingDef<T = unknown> { id: string; section: string; scope: Scope; kind: SettingKind; default: T; title: string; description?: string; keywords?: readonly string[]; check?: (v: T) => string | undefined /* returns a strings key for the error line */; applies?: "live" | "restart"; agent?: AgentAccess; since: string; schema?: z.ZodType<T> /* only for json */ }`
+  - `interface SectionDef { id: string; title: string; tab: Tab; order: number }`
+  - `defineSetting<T>(def: SettingDef<T>): SettingDef<T>` (throws on a bad id, a default that fails its own schema or check, a `json` kind without a schema)
+  - `schemaOf(def: SettingDef): z.ZodType` (from `kind`, plus `check`)
+  - `resolveValue<T>(def: SettingDef<T>, raw: unknown, present: boolean): { value: T; bad: boolean }` (absent → default, not bad; invalid → default, bad)
+  - `agentAccessOf(def: SettingDef): AgentAccess` (`def.agent ?? "ask"`)
+  - `ownerOf(id: string): string`
+- Produces (`core.ts`): `CORE_SECTIONS: SectionDef[]` (`appearance`, `editing`, `output` on the App tab; `video` on the Project tab) and `CORE_SETTINGS: SettingDef[]`:
+
+| id | scope | kind | default | applies | agent |
+|---|---|---|---|---|---|
+| `kinetic.appearance.uiScale` | user | number 0.8–2, step 0.05, unit % | 1 | live | allowed |
+| `kinetic.appearance.language` | user | enum, options filled at run time from the locales (Task 8) | `"en"` | restart | allowed |
+| `kinetic.editing.editorCommand` | machine | string, max 400, check: empty or contains `{file}` | `""` | live | **blocked** |
+| `kinetic.layout.presets` | user | json (`[{ name, layout }]`, max 50) | `[]` | live | ask |
+| `kinetic.output.runsKept` | user | number 1–100 step 1 | 10 | live | allowed |
+| `kinetic.output.runSizeMb` | user | number 1–50 step 1, unit MB | 2 | live | allowed |
+| `kinetic.output.reportIncludeOutput` | user | boolean | true | live | ask |
+| `kinetic.output.reportIncludeSystem` | user | boolean | true | live | ask |
+
+- [ ] **Step 1: Write the failing tests**
+  - `defineSetting` throws for `id: "uiScale"`, `"Kinetic.a.b"`, a default 3 for uiScale, and a json kind with no schema.
+  - `resolveValue(uiScale, 1.25, true)` → `{ value: 1.25, bad: false }`; `(uiScale, "big", true)` → `{ value: 1, bad: true }`; `(uiScale, undefined, false)` → `{ value: 1, bad: false }`.
+  - Editor command `"code --goto"` resolves bad with `check` giving `"settings.editing.editorCommand.fileMissing"`; `""` and `"kate --line {line} {file}"` are fine.
+  - `agentAccessOf` → `"ask"` when omitted; editor command is `"blocked"`.
+  - Every core setting's `section` is a core section; every `title`/`description`/check key exists in `en`; ids are unique.
+- [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/settings-registry.test.ts` → FAIL.
+- [ ] **Step 3: Implement.** Add the new strings keys with slots `label` (setting titles, Title Case: "Interface Size", "Language", "Editor Command", "Runs Kept", "Run Size", "Include Output", "Include System Info"), `description` (sentence case), `errorWhat`/`errorFix` (check messages) and `title` (sections: "Appearance", "Editing", "Output", "Video"). The editor command's hint is exemplar E29 verbatim: `Kinetic fills in '{file}' and '{line}'.`
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): the settings registry core and adr 0009`.
+
+### Task 5: Settings files, the state split and the v1 migration (hard requirement)
+
+**Files:**
+- Create: `apps/desktop/src/shared/state-schema.ts` (`WindowStateSchema`, `Rect`, `StateSchema`, `AppState`, `DEFAULT_STATE`; moved from `settings-schema.ts`)
+- Modify: `apps/desktop/src/shared/settings-schema.ts` → the **v1 file format, read only by the migration** (`SettingsV1Schema`, a `looseObject`, every field optional)
+- Create: `apps/desktop/src/main/keyed-file.ts`, `apps/desktop/src/main/settings-migrate.ts`, `apps/desktop/src/main/state.ts`
+- Modify: `apps/desktop/src/main/settings.ts` (`SettingsStores`; `addRecent` and `clampBounds` stay, typed on `AppState`)
+- Create: `apps/desktop/test/fixtures/settings/v1-full.json` (a real v0.6.0 file, every field set, including `safeZonesShowOptional: false` as drag-dock writes it and an unknown key `"futureThing": {"a": 1}`)
+- Modify: `apps/desktop/test/unit/settings.test.ts`; Create: `apps/desktop/test/unit/settings-migrate.test.ts`
+- Modify: `docs/guide/settings.md` (the files and the migration)
+
+**Interfaces:**
+- Consumes: `CORE_SETTINGS`, `resolveValue` (Task 4).
+- Produces:
+  - File formats: `settings.json` and `machine.json` are `{ "version": 2, "values": { [id]: value } }`; `state.json` is `{ "version": 1, window, recent, lastProject?, layout?, dismissedCompactHint, ...unknown kept }`.
+  - `class KeyedFile { static load(dir: string, name: "settings.json" | "machine.json", io?: SettingsIo): Promise<{ file: KeyedFile; notice?: string }>; values(): Readonly<Record<string, unknown>>; set(id: string, value: unknown): Promise<void>; remove(id: string): Promise<void>; setMany(patch: Record<string, unknown>, removed?: string[]): Promise<void>; onSaveFailed?: (e: unknown) => void }` (atomic write as today; serialized queue; unknown ids and top-level fields kept; a file whose `version` is above 2 is read per key and written back with its own `version`)
+  - `class StateStore` with today's `SettingsStore` behaviour on `StateSchema` (`load`, `get(): AppState`, `update(patch: Partial<AppState>)`).
+  - `SettingsStores.load(dir: string, io?: SettingsIo): Promise<{ user: KeyedFile; machine: KeyedFile; state: StateStore; notice?: string; badIds: string[] }>` (`badIds` from `resolveValue` over core settings; one notice for all of them, the ids go to Output)
+  - `migrateV1(v1: unknown): { user: Record<string, unknown>; machine: Record<string, unknown>; state: Record<string, unknown> }` (pure) and `runMigrationIfNeeded(dir, io): Promise<"none" | "migrated">`
+  - Mapping: `uiScale` → `kinetic.appearance.uiScale`; `userPresets` → `kinetic.layout.presets`; `editorCommand` → machine `kinetic.editing.editorCommand`; `safeZonesShowOptional` → **state** `safeZonesShowOptional` (Task 18 promotes it); `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint` → state; any other key → user `values` under its own name (kept, unused).
+  - Write order: `settings.v1.json` (a byte copy of the original), then `machine.json`, then `state.json`, then `settings.json` last (atomic rename). Until that rename the old file is still v1, so a crash migrates again from scratch.
+
+- [ ] **Step 1: Write the failing tests** (temp folders, as `settings.test.ts` does)
+  - **Migration test with the old file:** load from `v1-full.json` → every value equals the fixture's in its new home (table above), `settings.v1.json` is byte-identical to the fixture, `futureThing` is in user `values`, and a second load does nothing (`"none"`).
+  - A crash before the final rename (the `rename` hook throws on `settings.json`) → the next load migrates again and gives the same result.
+  - A v1 file with a bad `uiScale` (5) keeps the other values; `kinetic.appearance.uiScale` resolves to 1 with `badIds` naming it, and the raw 5 is still in the file after another key is written.
+  - A v1 file whose JSON is corrupt keeps today's behaviour (`.bad` copy, defaults, notice).
+  - `version: 3` with an extra top-level field → values read per key, nothing reset, no `.bad`; after `set`, the file still says `version: 3` and keeps the extra field.
+  - Unknown id `acme.x.y` survives `set` of another id.
+  - Today's state tests (`addRecent`, `clampBounds`, atomic write, one save-failure report, concurrent updates) pass on `StateStore`.
+  - Replace the old "version 2 file → defaults" test (it pinned the fragility this task fixes).
+- [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/settings.test.ts apps/desktop/test/unit/settings-migrate.test.ts` → FAIL.
+- [ ] **Step 3: Implement.** Main keeps using the stores only through `SettingsStores` (callers move in Task 6).
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): split settings from state and migrate v1 files without loss`.
+
+### Task 6: The bridge, and every caller moved to settings or state
+
+**Files:**
+- Modify: `apps/desktop/src/shared/bridge.ts`, `apps/desktop/src/ui/preload.ts`, `apps/desktop/src/main/ipc.ts`, `apps/desktop/src/main/window-app.ts`
+- Modify callers: `apps/desktop/src/ui/shell/Dock.tsx` (layout, presets, compact hint), `apps/desktop/src/ui/project.ts` (recent), `apps/desktop/src/ui/checks/builtin-sources.ts`, `apps/desktop/src/ui/shell/SettingsDialog.tsx` (reads and writes through the new calls; no visual change; its text is swept later)
+- Test: `apps/desktop/test/unit/settings-ipc.test.ts` (new), `apps/desktop/test/integration/app-settings.test.ts` (keep passing), `apps/desktop/test/integration/app-layout.test.ts` (keep passing)
+- Modify: `docs/guide/settings.md`, `docs/guide/app-shell.md` (where the layout is remembered)
+
+**Interfaces:**
+- Consumes: `SettingsStores`, `KeyedFile`, `StateStore` (Task 5); `CORE_SETTINGS`, `schemaOf` (Task 4).
+- Produces (bridge, `window.kinetic`):
+  - `settings.all(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>`
+  - `settings.set(scope: "user" | "machine", id: string, value: unknown): Promise<void>` (rejects with a reason)
+  - `settings.reset(scope: "user" | "machine", id: string): Promise<void>`
+  - `settings.onChanged(cb: (scope: "user" | "machine", id: string) => void): () => void`
+  - `settings.notice()` and `settings.onNotice` unchanged
+  - `state.get(): Promise<AppState>`; `state.update(patch: Partial<AppState>): Promise<void>`
+- Main-side validation for `settings:set`: a core id must match its scope and pass `schemaOf`; an id starting `kinetic.` that is not core is refused; any other id must be owner-prefixed, JSON-serializable and at most 64 KiB. Only the UI page may call it (`requireUi`).
+
+- [ ] **Step 1: Write the failing tests**
+  - Unit (handlers called with a fake event, like the existing ipc tests): setting uiScale 1.5 in user scope persists; uiScale in machine scope rejects; `kinetic.nope.x` rejects; `acme.a.b` with 70 KiB rejects; editor command `"code"` rejects with the `fileMissing` key; `onChanged` fires once per accepted set.
+  - Integration: the existing Settings tests (150 % persists, Kate preset, `{file}` error, Escape) and the layout-restore tests pass unchanged; a relaunch keeps window bounds, recent projects and the layout (now from `state.json`).
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement**, removing `settings:get` / `settings:update`. Zoom at start reads `kinetic.appearance.uiScale`.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `refactor(settings): settings and state through separate bridge calls`.
+
+### Task 7: The UI settings runtime, and the first new settings
+
+**Files:**
+- Create: `apps/desktop/src/ui/settings/registry.ts`, `apps/desktop/src/ui/settings/use-setting.ts`
+- Modify: `apps/desktop/src/main/output-log.ts` (runs kept and run size from the settings, read when a run starts), `apps/desktop/src/ui/shell/ReportViewer.tsx` (the two checkboxes start from and write to `kinetic.output.reportInclude*`)
+- Modify: the strings guard's `ENFORCED` list (add `settings/`)
+- Test: `apps/desktop/test/unit/settings-runtime.test.ts`, `apps/desktop/test/unit/output-log.test.ts` (extend), `apps/desktop/test/integration/app-crash.test.ts` (extend: the choice is remembered)
+- Modify: `docs/guide/settings.md`, `docs/guide/diagnostics.md` (retention is a setting now)
+
+**Interfaces:**
+- Consumes: bridge calls (Task 6), `CORE_SETTINGS`, `CORE_SECTIONS`, `resolveValue`, `schemaOf` (Task 4).
+- Produces:
+  - `registerSetting(def: SettingDef): Unregister` (throws on a duplicate id; unregistering hides it and **keeps its stored value**)
+  - `registerSettingsSection(def: SectionDef): Unregister`
+  - `listSettings(): readonly SettingDef[]`; `listSections(tab?: Tab): readonly SectionDef[]`
+  - `getValue(id: string): unknown`; `isChanged(id: string): boolean`; `isBad(id: string): boolean`
+  - `setValue(id: string, value: unknown): Promise<void>` (validates with `schemaOf`, then routes by scope: user/machine → bridge; project and project-local → Task 10's routes, which throw "no project open" until then)
+  - `resetValue(id: string): Promise<void>`
+  - `subscribeSettings(fn: () => void): Unregister`; `useSetting<T>(id: string): T`
+  - `loadSettings(): Promise<void>` (called once at start, before the first render that reads a setting)
+
+- [ ] **Step 1: Write the failing tests**
+  - Runtime (bridge faked): core settings are listed at start; `setValue("kinetic.appearance.uiScale", 3)` rejects without calling the bridge; `setValue(…, 1.5)` calls `settings.set("user", …)`; `isChanged` flips; `resetValue` calls `settings.reset`; a stored bad value gives the default and `isBad` true; registering `acme.a.b`, unregistering, registering again gives back the stored value.
+  - Output log: with `runsKept` 3, a fourth run prunes the oldest; with `runSizeMb` 1, a run stops at 1 MB (same behaviour as today's caps, read from the setting).
+  - Integration: untick "include system info" in the report viewer, close, reopen the app → still unticked.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.** Main reads the two output settings from `SettingsStores` (it does not need the UI runtime).
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): settings runtime, output retention and report choices`.
+
+### Task 8: Locale files and the language setting
+
+"Adding a language = adding a file, no code changes" (owner, #21).
+
+**Files:**
+- Create: `apps/desktop/src/shared/strings/locales/` (holds `<code>.json` files: flat `{ key: text }`; empty in this build: English is `en.ts`)
+- Modify: `apps/desktop/build.mjs` (copy `src/shared/strings/locales/*.json` to `dist/locales/`), and check `apps/desktop/electron-builder.config.cjs` ships `dist/locales/` (it ships `dist/`; add a packaging test assertion if it does not already cover subfolders)
+- Create: `apps/desktop/src/main/locales.ts`; Modify: `apps/desktop/src/main/ipc.ts`, bridge, preload
+- Modify: `apps/desktop/src/ui/settings/registry.ts` (fills the language options), `apps/desktop/src/ui/main.tsx` (loads the chosen locale before the first render)
+- Create: `apps/desktop/test/fixtures/locales/xx.json` (a pseudo-locale for tests: a few keys, one with a plural)
+- Test: `apps/desktop/test/unit/locales.test.ts`, `apps/desktop/test/unit/strings-lint.test.ts` (extend: every file in the locales folder passes `lintLocale`)
+- Modify: `docs/guide/strings.md` (how to add a language)
+
+**Interfaces:**
+- Produces:
+  - `listLocales(dir: string): Promise<string[]>` (always includes `"en"`; codes match `/^[a-z]{2,3}(-[A-Z]{2})?$/`; other file names ignored)
+  - `loadLocale(dir: string, code: string): Promise<Record<string, string> | null>` (null for a bad code, a missing file, over 1 MiB, invalid JSON or a non-string value; never throws)
+  - Bridge: `strings.locales(): Promise<string[]>`; `strings.load(code: string): Promise<Record<string, string> | null>`
+  - Language options are `{ value: code, title: <the language's own name from Intl.DisplayNames(code)> }`.
+- [ ] **Step 1: Write the failing tests**
+  - `listLocales` on a temp folder with `xx.json`, `de-DE.json`, `../x.json`-style names and `notes.txt` → `["de-DE", "en", "xx"]`.
+  - `loadLocale` rejects `"../etc"`, a 2 MiB file, `{ "a": 1 }`; loads `xx.json`.
+  - With the stored language `xx` and the fixture folder, `t` returns the `xx` text after start; with a stored `zz` (no file) the app uses English and gives one notice; the setting keeps `zz` (not deleted).
+  - `lintLocale` passes for `xx.json`.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.** Tests point main at the fixture folder through the existing test-hooks mechanism (`apps/desktop/src/shared/test-hooks-arg.ts`), not a new env var.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(strings): locale files and the language setting`.
+
+### Task 9: Project prefs, the minimal JSON edit and `setProjectPref`
+
+**Files:**
+- Modify: `packages/project/src/schema.ts` (`prefs: z.record(z.string(), z.unknown()).optional()` on `projectSchema`; `Project.prefs?: Record<string, unknown>`), `packages/project/src/serialize.ts` (`prefs` after `tracks`, keys sorted)
+- Create: `packages/project/src/json-edit.ts`
+- Create: `packages/project/src/operations/types.ts`, `packages/project/src/operations/registry.ts`, `packages/project/src/operations/set-project-pref.ts`, `packages/project/src/operations/index.ts`
+- Modify: `packages/project/src/index.ts` (exports)
+- Test: `packages/project/test/json-edit.test.ts`, `packages/project/test/operations.test.ts` (match the package's existing test folder)
+- Modify: `docs/guide/project-format.md` (`prefs`), `CLAUDE.md` only if the "Edit operation" recipe needs the registry's file name
+
+**No `schemaVersion` bump** (see open question 1): `prefs` is optional and additive, and every v1 reader already keeps unknown members (`looseObject`). ADR 0009 records why.
+
+**Interfaces:**
+- Produces:
+  - `type ProjectDoc = Record<string, unknown>` (the parsed `project.json`)
+  - `interface OperationCall { type: string; payload: unknown }`
+  - `interface Operation<P> { type: string; schema: z.ZodType<P>; validate(doc: ProjectDoc, payload: P): string | null; apply(doc: ProjectDoc, payload: P): ProjectDoc; invert(before: ProjectDoc, payload: P): OperationCall }`
+  - `registerOperation<P>(op: Operation<P>): void`; `getOperation(type: string): Operation<unknown> | undefined`
+  - `applyOperation(doc: ProjectDoc, call: OperationCall): { doc: ProjectDoc; inverse: OperationCall } | { problem: string }`
+  - `setTopLevelMember(text: string, key: string, value: unknown | undefined): { text: string } | { problem: string }`: changes only that member (or adds it as the last member, or removes it when `value` is undefined), printed with the file's own indent and line ending; every other byte unchanged; refuses a duplicate top-level key or text that is not a JSON object.
+  - `applyOperationToText(text: string, call: OperationCall): { text: string; inverse: OperationCall } | { problem: string }`: parses, applies, then rewrites only the top-level members whose value changed, through `setTopLevelMember`.
+  - `setProjectPref`: `type: "setProjectPref"`, payload `{ id: string; value?: unknown }` (value omitted = remove); id matches the setting-id rule; value JSON-serializable, at most 64 KiB; inverse sets the old value, or removes it if there was none; removing the last pref removes `prefs`.
+- [ ] **Step 1: Write the failing tests**
+  - `setTopLevelMember`: on a 2-space LF file, a 4-space file, a tab-indented file and a CRLF file, adding then changing then removing `prefs` leaves every byte outside it identical to the original (compare the text with the member cut out); a file with two `prefs` keys is refused; `[]` is refused.
+  - `setProjectPref` apply → undo returns a doc deep-equal to the original, for: no `prefs`; `prefs` with another key; the same key with an old value. A bad id and a 70 KiB value are rejected by `validate` with a reason.
+  - `applyOperationToText` on a sample project leaves `settings`, `assets` and `tracks` text unchanged.
+  - Project parse: a file with `prefs` validates; one without still validates.
+- [ ] **Step 2: Run** `npx vitest run packages/project` → FAIL.
+- [ ] **Step 3: Implement.** The member scanner walks top-level JSON tokens (strings with escapes, nesting depth) to find the member's byte span; no regex over JSON.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(project): prefs block and the setprojectpref operation`.
+
+### Task 10: Project and project-local scopes in the app, and Undo/Redo
+
+**Files:**
+- Create: `apps/desktop/src/main/project-write.ts`, `apps/desktop/src/main/project-local.ts`
+- Modify: `apps/desktop/src/main/ipc.ts`, bridge, preload (`project.applyOperation`, `project.localPrefs`, `project.setLocalPref`)
+- Create: `apps/desktop/src/ui/history.ts`
+- Modify: `apps/desktop/src/ui/commands/registry.ts` (`RESERVED_SHORTCUTS` becomes `["S", "Delete"]`; `CommandCategory` and `CATEGORY_ORDER` gain `"Edit"` after `"File"`), `apps/desktop/src/ui/commands/defaults.ts` (`app.undo` Ctrl+Z, `app.redo` Ctrl+Shift+Z, both `when` there is something to undo or redo), `apps/desktop/src/ui/settings/registry.ts` (project routes), `apps/desktop/src/ui/project.ts` (history cleared on open and close; prefs read from the payload)
+- Test: `apps/desktop/test/unit/project-write.test.ts`, `apps/desktop/test/unit/history.test.ts`, `apps/desktop/test/integration/app-project-prefs.test.ts`
+- Modify: `docs/guide/settings.md`, `docs/guide/app-shell.md` (the Edit menu, Undo and Redo; reserved keys)
+
+**Interfaces:**
+- Consumes: `applyOperationToText`, `OperationCall` (Task 9); `parseProjectText`; `KeyedFile` (Task 5).
+- Produces:
+  - `applyProjectOperation(dir: string, call: OperationCall, io?: SettingsIo): Promise<{ inverse: OperationCall } | { problem: string }>`: reads `project.json` fresh at call time; refuses when it has error-severity problems (an `errorWhat`/`errorFix` pair, e.g. "Couldn't save to project.json." / "Fix its errors, then try again.", sent as keys); writes atomically; the watcher's reload follows as for any edit.
+  - Project-local: `<project>/.kinetic/prefs.json` in the `KeyedFile` format; creating the folder also writes `<project>/.kinetic/.gitignore` containing `*`, so it never reaches git whatever the project's own ignore file says.
+  - Bridge: `project.applyOperation(call: OperationCall): Promise<{ inverse: OperationCall } | { problem: { key: string } }>`; `project.localPrefs(): Promise<Record<string, unknown>>`; `project.setLocalPref(id: string, value: unknown): Promise<void>` (undefined removes)
+  - `history.ts`: `applyOp(call: OperationCall, by: "you" | "ai"): Promise<boolean>`; `undo(): Promise<void>`; `redo(): Promise<void>`; `canUndo(): boolean`; `canRedo(): boolean`; `clearHistory(): void`; `subscribeHistory(fn): Unregister`. A refused operation shows a `bad` toast with the problem's text and adds nothing to history.
+- [ ] **Step 1: Write the failing tests**
+  - `applyProjectOperation`: a broken `project.json` is refused and unchanged on disk; a file edited on disk after the UI loaded it keeps that edit and gains the pref; a failed rename leaves the old file whole.
+  - Project-local: `.kinetic/prefs.json` and `.kinetic/.gitignore` (`*`) are created on the first write; an unknown id survives.
+  - History: apply, undo, redo round trip; a new apply clears redo; undo after an outside edit of the same pref sets the value from before Kinetic's change.
+  - Integration (a test extension registers `test.prefs.flag`, project scope, boolean): set it → `project.json` gains `"prefs": { "test.prefs.flag": true }` and nothing else changes; Ctrl+Z removes it; Ctrl+Shift+Z puts it back; the Edit menu shows Undo and Redo; **Ctrl+Z with focus in the Settings editor-command field undoes the typing and leaves `project.json` alone**.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): project and project-local scopes, with undo and redo`.
+
+### Task 11: Settings import and export
+
+**Files:**
+- Create: `apps/desktop/src/main/settings-transfer.ts`
+- Modify: `apps/desktop/src/main/ipc.ts`, bridge, preload; `apps/desktop/src/ui/commands/defaults.ts` (`app.settings.export` "Export Settings…", `app.settings.import` "Import Settings…", category File)
+- Test: `apps/desktop/test/unit/settings-transfer.test.ts`, `apps/desktop/test/integration/app-settings.test.ts` (extend)
+- Modify: `docs/guide/settings.md`
+
+**Interfaces:**
+- Consumes: `SettingsStores`, `CORE_SETTINGS`, `schemaOf`.
+- Produces:
+  - Export file: `{ "kind": "kinetic-settings", "version": 1, "app": "<app version>", "values": { …non-default user-scope values } }`, UTF-8, LF, default name `kinetic-settings.json`. Machine settings, state and project prefs are never written.
+  - `exportSettings(stores: SettingsStores): string` (pure text) and `importSettings(stores, text: string): Promise<ImportResult>`
+  - `interface ImportResult { applied: string[]; kept: string[] /* unknown owner-prefixed ids, stored for an extension not installed yet */; skipped: { id: string; reason: string }[]; previous: { id: string; had: boolean; value?: unknown }[] }`
+  - Bridge: `settings.exportTo(): Promise<{ path: string } | { cancelled: true }>` (save dialog); `settings.importFrom(): Promise<ImportResult | { cancelled: true } | { problem: { key: string } }>` (open dialog; file at most 1 MiB); `settings.restore(previous: ImportResult["previous"]): Promise<void>`
+  - Import merges: only ids in the file change. After import, an `ok` toast with an **Undo** action (calls `restore`); skipped and kept ids are written to Output, one line each.
+- [ ] **Step 1: Write the failing tests**
+  - Round trip: change three user settings, export, reset all, import → the same values; `previous` restores the state before import.
+  - A file with an unknown core-looking id `kinetic.x.y`, a bad uiScale and `acme.a.b` → bad and unknown core ids skipped with reasons, `acme.a.b` kept, the rest applied.
+  - **A file carrying `kinetic.editing.editorCommand` → skipped ("set on each computer"), the machine value unchanged.**
+  - A file written on Windows (CRLF, UTF-8 BOM) imports the same as the LF one.
+  - Not JSON, `kind` missing, or over 1 MiB → nothing changes, `problem` returned.
+  - Export never contains machine values, state or values equal to their defaults.
+  - Integration: run "Export Settings…" with the dialog stubbed by the test hooks, then "Import Settings…" on the written file → `ok` toast ("Settings imported", no period) with Undo; Undo restores.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): import and export user settings`.
+
+### Task 12: The generated settings doc
+
+**Files:**
+- Modify: `scripts/docs/generate.ts` (a generator for `docs/generated/settings.md`)
+- Create: `docs/generated/settings.md` (by `npm run docs:gen`, never by hand); doc map (desktop area)
+- Test: `scripts/docs/test/` (follow the existing generator tests)
+- Modify: `docs/guide/settings.md` (links to the generated doc)
+
+**Interfaces:**
+- Consumes: `CORE_SECTIONS`, `CORE_SETTINGS`, `agentAccessOf`, `en`.
+- Output: one table per section (App tab first, then Project), columns: Setting (English title), Id, Scope, Type (from `kind`: range and unit, options, max length), Default, Applies, Agent. Language options read "the locale files present (English)".
+- [ ] **Step 1: Write the failing test**: the generated text contains a row for every core setting, the editor command shows scope `machine` and agent `blocked`, and adding a setting to `CORE_SETTINGS` without regenerating fails `docs:check`.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement**, then `npm run docs:gen`.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `docs(settings): generate the settings reference from the registry`.
+
+---
+
+## ▲ Boundary: everything below waits until drag-dock has merged to main ▲
+
+### Task 13: Merge main after drag-dock
+
+**Precondition:** `git log origin/main` contains the drag-dock merge. If it does not, stop and report; do not merge `origin/drag-dock` directly.
+
+**Files (expected conflicts and their resolution):**
+- `apps/desktop/src/shared/settings-schema.ts`: drag-dock adds `safeZonesShowOptional` to the v1 schema. Keep it in `SettingsV1Schema` (optional) and keep `StateSchema`'s `safeZonesShowOptional: z.boolean().default(true)` from Task 5; Task 5's mapping already moves it to state.
+- `apps/desktop/src/shared/bridge.ts`, `apps/desktop/src/ui/preload.ts`, `apps/desktop/src/main/ipc.ts`: keep both sides (drag-dock's `library.safeZones()`; this branch's settings, state, strings and project calls).
+- The drag-dock chooser writes `safeZonesShowOptional` through the old `window.kinetic.settings.update`: repoint it to `window.kinetic.state.update` (Task 18 turns it into a setting).
+- `apps/desktop/src/ui/commands/registry.ts`, `apps/desktop/src/ui/commands/defaults.ts`, `apps/desktop/src/ui/store.ts`: keep both.
+- `docs/doc-map.json`, `docs/README.md`, `docs/guide/app-shell.md`, `docs/guide/look.md`: keep both.
+- Test: the whole suite.
+
+- [ ] **Step 1:** `git fetch origin && git merge origin/main` (a merge commit; never rebase a pushed branch).
+- [ ] **Step 2:** Resolve as listed. Add a test case to `settings-migrate.test.ts`: a v1 file from a drag-dock build with `safeZonesShowOptional: false` → state keeps `false` (the fixture already has it; confirm it passes after the merge).
+- [ ] **Step 3:** The full `npm run check`, plus `npm run kit:snapshots` (must pass unchanged: no kit change on this branch yet).
+- [ ] **Step 4:** Commit the merge (`chore: merge main after drag-dock`), push.
+
+### Task 14: The extension API door (kineticApi 0.4.0)
+
+**Files:**
+- Modify: `apps/desktop/src/ui/extension-api/index.ts`, `apps/desktop/src/ui/extension-api/host.ts`; `npm run api:snapshot`
+- Modify: `apps/desktop/src/ui/extensions/check-count/`, `apps/desktop/src/ui/extensions/sandbox-status/` (their text through `api.t`; keys `check-count.*` and `sandbox-status.*` in the core `en.ts`)
+- Create: `apps/desktop/test/contract/settings.contract.test.ts`, `apps/desktop/test/contract/strings.contract.test.ts`; Modify: `apps/desktop/test/contract/toast-copy.contract.test.ts`
+- Modify: `docs/guide/app-shell.md` (extension recipe), `docs/guide/settings.md`, `docs/guide/strings.md`, `docs/decisions/0007-extension-api.md` addendum (what 0.4.0 added), CLAUDE.md "How to add one" (a setting and strings from an extension)
+
+**Interfaces:**
+- Consumes: the UI runtime (Task 7), `lintEntry` (Task 2), `formatMessage` (Task 1).
+- Produces (in the API file; no import but React's types):
+  - `KINETIC_API_VERSION = "0.4.0"` (one minor above main's; if main is not at 0.3.0, use main's minor + 1)
+  - `type ApiText = string & { readonly __uiText: unknown }` (structurally the kit's text type)
+  - `type ApiSettingKind` = the same union as `SettingKind` without `json`
+  - `interface ApiSettingsSection { id: string; title: string /* a strings key */; tab: "app" | "project"; order?: number }`
+  - `interface ApiSetting { id: string; section: string; scope: "user" | "machine" | "project" | "project-local"; kind: ApiSettingKind; default: unknown; title: string; description?: string; keywords?: readonly string[]; applies?: "live" | "restart"; agent?: "allowed" | "ask" | "blocked" }`
+  - `KineticApi` gains: `registerSettingsSection(s: ApiSettingsSection): Unregister`; `registerSetting(s: ApiSetting): Unregister`; `settings: { get(id: string): unknown; subscribe(id: string, onChange: () => void): Unregister; set(id: string, value: unknown): Promise<void> /* own ids only */ }`; `registerStrings(locale: string, entries: Record<string, { text: string; slot: string; note: string }>): Unregister` (keys must start with the owner; English must be registered before another locale; every English entry must pass `lintEntry`, or the call throws listing the findings); `t(key: string, values?: Record<string, string | number>): ApiText` (own keys only; core keys under the owner prefix count as own).
+  - `toast(text: ApiText, tone?)`, `ApiPanel.title: ApiText`, `ApiCommand.title: ApiText` (breaking; allowed in 0.x).
+- [ ] **Step 1: Write the failing contract tests**
+  - `api.registerSetting` with an id not starting `<owner>.` throws; a valid one appears in `listSettings()`; unregistering hides it and keeps its stored value; registering again restores it.
+  - A project-scope extension setting set through `api.settings.set` writes a `setProjectPref` operation that Ctrl+Z undoes.
+  - `api.settings.set` on another owner's id rejects; `api.settings.get("kinetic.appearance.uiScale")` reads.
+  - `api.registerStrings("en", { "ext.hi": { text: "Hello!", slot: "toast", note: "x" } })` throws naming `banned`; a clean entry registers; `api.t("ext.hi")` returns it; `api.t("kinetic.x")` from owner `ext` throws.
+  - The surface snapshot test passes after `npm run api:snapshot`, and the version test sees 0.4.0.
+- [ ] **Step 2: Run** `npm run test:contract` → FAIL.
+- [ ] **Step 3: Implement**; move the two in-tree extensions' text to keys.
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(api)!: settings and strings through the extension api (0.4.0)`.
+
+### Task 15: Kit: typed text slots and the segmented control
+
+**Files:**
+- Create: `apps/desktop/src/ui/look/kit/text.ts` (`Text<S>`), `apps/desktop/src/ui/look/kit/SegmentedControl.tsx`
+- Modify kit props: `Button.tsx` (`tooltip`), `IconButton.tsx` (`label`), `Dialog.tsx` (`title`; its close label from `t`), `EmptyState.tsx` (`title`, **`body` becomes `hint`**, `action`), `Toast.tsx` (`text`, action `label`), `Notice.tsx` (`text: Text<"notice">`, or `{ what: Text<"errorWhat">; fix?: Text<"errorFix"> }` for `tone="bad"`), `Tooltip.tsx` (`title`), `TextField.tsx`, `NumberField.tsx`, `Slider.tsx`, `Select.tsx`, `Checkbox.tsx`, `Toggle.tsx`, `Fieldset.tsx`, `Menu.tsx` (labels, hints, placeholders, errors)
+- Modify: `apps/desktop/src/ui/look/kit/Menu.tsx` (a checked item: `checked?: boolean` drawn as a check mark, `role="menuitemcheckbox"` with `aria-checked`), for exemplar E02 ("Full Screen", checked when on)
+- Modify: `apps/desktop/src/ui/look/kit.css`, `apps/desktop/src/ui/look/KitShowcase.tsx` (segmented control, a checked menu item; demo text through `userText`); kit snapshots
+- Test: `apps/desktop/test/unit/look-kit.test.ts`, `apps/desktop/test/unit/kit-controls.test.ts` (extend); `apps/desktop/test/unit/kit-text.test.ts` (new, type-level with `expectTypeOf`)
+- Modify: `docs/guide/look.md` (the slots, the new primitive, following "How to add a kit primitive")
+
+**Interfaces:**
+- Produces:
+  - `type Text<S extends Slot> = UiText<S> | UiText<"data"> | ApiText | LegacyText`, with `type LegacyText = string` **as a transitional member, deleted in Task 20** (its deletion is what proves the sweep is complete).
+  - Slot per prop: Button/IconButton/Toast action label → `button`; Dialog title, Fieldset legend → `title`; field labels → `label`; placeholders → `placeholder`; hints → `description`; field errors → `errorWhat`; Tooltip → `tooltip`; EmptyState → `emptyTitle` / `emptyHint`; Toast → `toast`; Notice → `notice` or `errorWhat`/`errorFix`.
+  - `SegmentedControl<V extends string>({ label: Text<"aria">; options: readonly { value: V; title: Text<"label">; disabled?: boolean; disabledReason?: Text<"tooltip"> }[]; value: V; onChange(v: V): void })`: a `radiogroup` with arrow-key movement; fixed segment widths (the widest option sets all), so a disabled or selected segment never changes size.
+- [ ] **Step 1: Write the failing tests**
+  - Type tests: once `LegacyText` is removed in a scratch type test (`// @ts-expect-error` on `EmptyState title="x"` against a version of `Text` without it), a literal is rejected and `t("…emptyTitle key")` is accepted; a `toast`-slot key is rejected for `EmptyState.title`.
+  - SegmentedControl: arrow keys move and select; a disabled segment is skipped and shows its reason as a tooltip; both segments have the same width.
+  - Menu: a checked item has `aria-checked="true"` and the check mark; toggling it does not change the item's width.
+  - The look guards pass with no new opt-out.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.** Update call sites of `EmptyState.body` to `hint`.
+- [ ] **Step 4: Run** → PASS. Then `npm run kit:snapshots -- --update`, look at the report, publish it for the owner (artifact), and the full `npm run check`.
+- [ ] **Step 5: Commit** `feat(look): typed text slots and a segmented control in the kit`.
+
+### Task 16: The Settings dialog: tabs, sections and rows
+
+UI task: load the design skills. The dialog replaces today's two bespoke sections.
+
+**Files:**
+- Rewrite: `apps/desktop/src/ui/shell/SettingsDialog.tsx`; Create: `apps/desktop/src/ui/settings/SettingRow.tsx`, `apps/desktop/src/ui/settings/controls.tsx`, `apps/desktop/src/ui/settings/settings.css`
+- Modify: `apps/desktop/src/ui/commands/overlays.ts` (`openSettings(target?: { tab?: Tab; settingId?: string })`; the old `SettingsSection` type goes), callers of `openSettings("editor")` (→ `{ settingId: "kinetic.editing.editorCommand" }`)
+- Modify: `apps/desktop/src/ui/look/kit/Dialog.tsx` only if a fixed-size variant is missing (`size="settings"`: fixed width and height from tokens, clamped to the window)
+- Test: `apps/desktop/test/integration/app-settings.test.ts` (rewrite), `apps/desktop/test/unit/settings-dialog.test.ts` (rewrite)
+- Modify: `docs/guide/settings.md`, `docs/guide/app-shell.md`
+
+**Behaviour (spec §4, Addendum 2):**
+- Fixed-size dialog. Header: App | Project `SegmentedControl` (Project disabled with its reason when no project is open). Left: the tab's sections, fixed width, each with a badge slot for its count of changed settings. Right: the section's rows in a fixed-height scroll pane with a stable gutter.
+- Row grid, fixed columns: changed dot (default value in its tooltip), label, control, badges (`restart`, `this computer` for machine scope, `history` for a changed project row, `extension` with the owner in the tooltip), reset button. The dot, badge and reset slots are always reserved; an error line has a reserved height under the control. `description` is the label's tooltip and accessible description, never a sentence on screen.
+- Controls derived from `kind` (spec §3.2): boolean → Toggle; enum with 2–4 options → SegmentedControl, 5+ → Select; number → Slider + NumberField (Interface size keeps its live preview while dragging); string → TextField saved on blur or Enter when valid; `json` → no row.
+- Project tab: Video (width × height, fps, duration, background) as read-only rows (open question 2), then project and project-local settings by section.
+- Live apply, no Save. Done closes. Reset applies at once with an Undo toast; a project reset is an operation (Ctrl+Z also works).
+- A dialog-level ⋯ menu: Reset All (Undo toast), Export Settings…, Import Settings… (the Task 11 commands).
+- The old hint sentences go (Interface size's live preview and the editor presets' buttons say it).
+- [ ] **Step 1: Write the failing tests** (integration at 1280×800 and 2259×1271)
+  - Interface size 150 % applies live and persists; Reset brings 100 % with an Undo toast that restores 150 %.
+  - Editor command without `{file}` shows the error in its reserved line and is not saved; the Kate preset fills it.
+  - **No shift:** the dialog's rect and every row's rect are identical before and after: switching App → Project → App, an error appearing and clearing, a setting becoming changed (dot and section badge), a reset.
+  - With no project open, Project is disabled and its tooltip names why; with one open, Video shows the project's values.
+  - "Choose an editor" opens the dialog on the editor command with focus in its field.
+  - Escape closes and focus returns.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.** Every word through `t` (the folder is in `ENFORCED`). The dialog's own text follows exemplars E23 (save-failure toast), E28 (Interface Size has no hint) and E29 (the Editor Command hint) verbatim; labels are Title Case ("Interface Size", "Editor Command").
+- [ ] **Step 4: Run** → PASS; full `npm run check`. Publish an owner review page (artifact, laptop first): screenshots of both tabs at both sizes, a changed row, an error, the ⋯ menu.
+- [ ] **Step 5: Commit** `feat(settings): the settings dialog built from the registry`.
+
+### Task 17: Settings search, filters and palette entries
+
+**Files:**
+- Modify: `apps/desktop/src/ui/shell/SettingsDialog.tsx`; Create: `apps/desktop/src/ui/settings/search.ts`
+- Modify: `apps/desktop/src/ui/commands/defaults.ts` (one palette entry per visible setting: "<title>" in category File, running `openSettings({ settingId })`)
+- Test: `apps/desktop/test/unit/settings-search.test.ts`, `apps/desktop/test/integration/app-settings.test.ts` (extend)
+- Modify: `docs/guide/settings.md`
+
+**Interfaces:**
+- Produces: `searchSettings(query: string, defs: readonly SettingDef[], state: { isChanged(id): boolean }): { ids: string[]; perSection: Record<string, number> }`. Matches English and current-locale titles, descriptions, keywords and ids, case-insensitive. Filters: `@changed`, `@ext:<owner>`, `@restart`. (`@agent` and `@unavailable` come with the MCP design and #17.)
+- Behaviour: Ctrl+F in the dialog focuses search; results replace the pane in place; the section list stays and each section shows its match count as a badge; no match gives a one-line kit `EmptyState` inside the same pane.
+- [ ] **Step 1: Write the failing tests**
+  - Unit: "size" finds Interface size; "@changed" lists only changed ids; "@ext:acme" only `acme.*`; counts per section are right.
+  - Integration: typing a query never moves the dialog, the section list or the search field (rects equal across keystrokes); the palette entry "Interface size" opens the dialog with that row focused.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(settings): search, filters and a palette entry per setting`.
+
+### Task 18: Safe-zone settings
+
+The drag-dock build remembers "Show optional areas" as `safeZonesShowOptional` in state (its Q4). It becomes a registered setting here, as that plan and #22's comment promise.
+
+**Files:**
+- Modify: `apps/desktop/src/shared/settings/core.ts` (a `preview` section on the App tab; `kinetic.preview.safeZones.showOptional`, user, boolean, default true, agent allowed; `kinetic.preview.safeZones.lastSet`, project-local, json `string | null`, default null)
+- Modify: `apps/desktop/src/main/settings-migrate.ts` (a one-time state → setting step: a state `safeZonesShowOptional` moves to the user setting and leaves state; also for v1 files that still hold it)
+- Modify: the Preview's safe-zone chooser and `apps/desktop/src/ui/store.ts` (drag-dock's files: read and write both through `useSetting` / `setValue`; the chosen set is remembered per project in `lastSet` and restored on open; a remembered set that no longer exists becomes none, as drag-dock's store does)
+- Modify: `apps/desktop/src/shared/state-schema.ts` (drop `safeZonesShowOptional` once migrated; unknown-key preservation keeps an older value harmless)
+- Test: `apps/desktop/test/unit/settings-migrate.test.ts` (extend), the drag-dock safe-zone integration test (extend)
+- Modify: `docs/guide/settings.md`, `docs/guide/app-shell.md` (safe zones), regenerate `docs/generated/settings.md`
+
+- [ ] **Step 1: Write the failing tests**
+  - A state file with `safeZonesShowOptional: false` → the user setting is false after load, state no longer has it, and a second load changes nothing; the v1 fixture ends the same way.
+  - Integration: toggling optional areas in the chooser changes the Settings row and back; relaunch keeps it; choose Reels in project A and nothing in project B, reopen each → each shows its own; `.kinetic/prefs.json` holds A's choice and `project.json` is untouched.
+- [ ] **Step 2: Run** → FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** → PASS; full `npm run check`.
+- [ ] **Step 5: Commit** `feat(preview): safe-zone choices as registered settings`.
+
+### Task 19: Strings sweep 1: shell, start screen, menus, commands and dialogs
+
+**Precondition:** this branch contains `docs/guide/copy.md` (from main, or from the merge before Task 1). The exemplars are in this plan's appendix, all kept by the owner.
+
+UI and copy task: load the design skills and ux-writing.
+
+**Files:**
+- Modify: `apps/desktop/src/ui/shell/*` (App, MenuBar, StartScreen, StatusBar, Toasts, CrashDialog, ReportViewer, FileDropOverlay, PlaybackStatus, Dock), `apps/desktop/src/ui/commands/*` (every command title), `apps/desktop/src/ui/commands/registry.ts` (`checked?: () => boolean` on a command, drawn by the menu bar and palette with Task 15's checked item; for E02), `apps/desktop/src/ui/project.ts`, `apps/desktop/src/ui/command-errors.ts`, `apps/desktop/src/ui/diagnostics.ts`
+- Exemplars applied here: E01, E02, E05, E06, E07, E15, E16, E17, E19, E20, E21, E22, E23, E24, E25, E26, E28, E29 (the Settings dialog's text already follows E23, E28 and E29 from Task 16; check it).
+- Modify: `apps/desktop/src/shared/strings/en.ts` (the keys, each with slot and note); `apps/desktop/src/shared/strings/lint.ts` (rule data the guide adds or tunes: banned phrases, caps, proper nouns, verbs)
+- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` gains `shell/`, `commands/` and the files above)
+- Test: the existing unit and integration tests that assert visible text (update their expected words to the new copy; the assertion stays)
+- Modify: `docs/guide/strings.md` (links to copy.md)
+
+Rules for the sweep:
+- Apply `docs/guide/copy.md`. Where an exemplar covers a string, use its **Final** text from the appendix **verbatim** (the owner kept all 30). "No hint", "No toast" and "No dialog" mean the text goes: the picture or Output carries it.
+- Behaviour changes the exemplars imply are part of the sweep, each with a test: E02 a checked "Full Screen" item replaces "Toggle full screen"; E22 the reload toast goes and Output gets the ICU line; E24 the Save Layout Preset dialog shows Replace and its hint only when the name matches a saved preset (the hint's slot is reserved, so nothing shifts); E26 "Dropping frames" becomes a warning badge whose tooltip and accessible name carry the words.
+- Strings not covered by an exemplar follow the guide's case, slot, ellipsis, unit and "unsaid" rules; the lint enforces the mechanical part, and the reviewer checks the rest (product name only where it is the subject, no toast for a visible change, no confirmation for undoable actions).
+- Every key gets a translator note (where it shows, what the placeholders are).
+- Joined text becomes one key with placeholders or a plural; numbers and names are placeholders.
+- [ ] **Step 1:** Extend `ENFORCED` → the guard FAILS, listing every literal in these areas.
+- [ ] **Step 2:** Move each to a key; reword per the guide and exemplars; delete text the exemplars drop.
+- [ ] **Step 3:** The guard, the usage check and the lint pass with no new opt-outs (an opt-out needs a reason the reviewer accepts, e.g. a brand name in a picture).
+- [ ] **Step 4:** Full `npm run check`. Publish an owner review page (artifact) listing every changed string: old → new, its slot and where it shows.
+- [ ] **Step 5: Commit** `refactor(strings): shell, menus and dialogs read their text from the strings file`.
+
+### Task 20: Strings sweep 2: panels, layout, preview, extensions and the kit; full enforcement
+
+**Files:**
+- Exemplars applied here: E03, E04, E08, E09 (drag-dock moved the dock tab's close label to `layout/DockTabContent.tsx`; apply it there), E10, E11, E12, E13, E14, E18 (main/editor.ts, through keys), E27, E30.
+- Modify: `apps/desktop/src/ui/panels/**`, `apps/desktop/src/ui/layout/**` (drag-dock's tab content and menus included), `apps/desktop/src/ui/preview/**`, `apps/desktop/src/ui/safe-zones/**`, `apps/desktop/src/ui/checks/**`, `apps/desktop/src/ui/output/**`, `apps/desktop/src/ui/extensions/**`, the kit's own words
+- Modify: main-process messages that reach the UI as toasts, notices or dialogs (settings notices, project errors, save failures): main sends `{ key, values }` and the UI formats it (open question 3); CLI output, Output log lines and crash reports stay English
+- Modify: `apps/desktop/src/ui/look/kit/text.ts` (**delete `LegacyText`**)
+- Modify: `apps/desktop/test/unit/strings-literals.test.ts` (`ENFORCED` is removed: the guard covers all of `src/ui`)
+- Modify: `docs/guide/strings.md`, `docs/guide/look.md`
+
+- [ ] **Step 1:** Remove `ENFORCED` and delete `LegacyText` → the guard and `npm run typecheck` FAIL, listing what is left.
+- [ ] **Step 2:** Move every remaining string; same rules as Task 19.
+- [ ] **Step 3:** Guard, usage check, lint and typecheck pass. The opt-out list is printed in the PR description with each reason.
+- [ ] **Step 4:** Full `npm run check`; `npm run kit:snapshots` (update only if the kit's words changed, and publish the report). Publish the second copy review page.
+- [ ] **Step 5: Commit** `refactor(strings): all ui text from the strings file, enforced everywhere`.
+
+### Task 21: Docs, owner review, issue sweep and the PR
+
+**Files:**
+- Modify: `docs/guide/settings.md`, `docs/guide/strings.md`, `docs/guide/look.md`, `docs/guide/app-shell.md`, `docs/README.md` (anything left, present tense); `docs/superpowers/specs/2026-12-01-settings-design.md` (status: built; anything that changed during the build)
+- Create: the next handoff in `docs/superpowers/handoffs/` if this closes the release's work
+
+- [ ] **Step 1:** `npm run docs:check` passes; `npm run docs:size` shows no hub over its size.
+- [ ] **Step 2:** One owner review page (artifact, laptop first): the dialog at both sizes, the migration result for the v1 fixture (before and after files side by side), the strings file's size and the two copy review pages linked.
+- [ ] **Step 3:** Issue sweep: close #21 and #22 through the PR; open `idea` issues, each with its dependency chain, for (a) agent access per category, after the MCP design and before the MCP server; (b) the CLI and MCP setting tools, with (a); (c) the safe-zone library location setting, with #8; (d) customizable shortcuts on top of the registry; (e) M3's `updateSettings` making the Video rows editable. Comment on #8 and #23 where this build touched them.
+- [ ] **Step 4:** Full `npm run check`, then commit `docs(settings): guides for the settings registry and strings file`, push, and open the PR (`Closes #21`, `Closes #22`). The whole-branch review runs next.
+
+---
+
+## Open questions for the owner
+
+1. **No `schemaVersion` bump for `prefs`.** CLAUDE.md says a format change bumps `schemaVersion`. Bumping here would make v0.6/v0.7 Kinetic refuse every project that has a pref set, while `prefs` is optional and every v1 reader already keeps it untouched. **Recommended:** no bump; ADR 0009 records the reason, and the rule stays for changes an older reader would get wrong.
+2. **Video settings in the Project tab.** **Recommended:** read-only rows until M3 brings `updateSettings` (changing fps or size has knock-on effects on clips that M3's operations handle).
+3. **Which text is translated.** **Recommended:** everything a person sees in the app window, including messages main sends to the UI (as keys), goes through the strings file. The CLI, Output log lines and copied crash reports stay English: they are console-like, agents parse them, and bug reports stay readable.
+
+## Appendix: Exemplars (owner kept all 30 as proposed, 2026-12-02)
+
+From the review page "Kinetic copy: review the examples" (artifact) for `docs/guide/copy.md`. **Final** is the text to ship, verbatim, as ICU in the strings file. Paths are where the string lived when the guide was written; drag-dock may have moved some (E09).
+
+| # | Slot | Where | Final |
+|---|---|---|---|
+| E01 | menu | File menu and palette, `commands/project.ts` | `Open Project…` |
+| E02 | menu | View menu, `commands/defaults.ts` | `Full Screen` (checked when on; replaces "Toggle full screen") |
+| E03 | menu | Preview transport, J key, `panels/preview/commands.ts` | `Play Reverse` |
+| E04 | menu | Preview transport, `panels/preview/commands.ts` | `Stop and Return` |
+| E05 | button | Crash dialog `shell/CrashDialog.tsx`, also the internal-error toast action | `Show Diagnostics Folder` |
+| E06 | button | Crash dialog, `shell/CrashDialog.tsx` | `Reopen {project}` |
+| E07 | tooltip | Status bar size item, `shell/PlaybackStatus.tsx` | `Frame size and aspect ratio` |
+| E08 | aria | Toast close button, `look/kit/Toast.tsx` | `Close` |
+| E09 | aria | Dock tab close button (was `layout/dockview-adapter.ts`) | `Close {panel}` |
+| E10 | aria | Playhead value, `panels/preview/Transport.tsx` | `Frame {frame, number}, {time}` |
+| E11 | emptyTitle / emptyHint | Preview with no project, `panels/preview/PreviewPanel.tsx` | `No project open` / `Open a project folder, or drop one here.` |
+| E12 | emptyTitle | Output panel, `output/OutputPanel.tsx` | `No output yet` (no hint) |
+| E13 | emptyTitle / emptyHint | Live Checks all clear, `panels/Checks.tsx` | `All checks pass` / `Checks project.json and every component.` |
+| E14 | emptyTitle | Timeline and Inspector placeholders, `panels/Placeholder.tsx` | `Arrives in milestone 3` (no hint) |
+| E15 | emptyTitle | Start screen, no recent projects, `shell/StartScreen.tsx` | `No recent projects` |
+| E16 | errorWhat / errorFix | Opening a folder without project.json (start screen) | `Couldn't open {folder}.` / `Pick a folder with a project.json file.` |
+| E17 | errorWhat / errorFix | Loading project.json, `store.ts` | `Project settings are invalid.` / `Set fps and durationFrames in project.json.` |
+| E18 | errorWhat / errorFix | Open in editor, `main/editor.ts` | `Couldn't start the editor ({command}).` / `Check Editor Command in Settings.` |
+| E19 | errorWhat / errorFix (+ button E05) | Any failed command, `command-errors.ts` | `Internal error.` / `Details are in Output.` with action `Show Diagnostics Folder` |
+| E20 | errorWhat / errorFix | Dropping a file on the window, `shell/FileDropOverlay.tsx` | `That's a file.` / `Drop the project folder instead.` (kept as is) |
+| E21 | toast | After saving a layout preset, `shell/Dock.tsx` | `Layout “{name}” saved` |
+| E22 | console | After a file changes on disk, `project.ts` | No toast. Output line: `{count, plural, one {# component rebuilt} other {# components rebuilt}}` |
+| E23 | errorWhat / errorFix (error toast) | Interface size not saved, Settings | `Couldn't save Interface Size.` / `It resets when Kinetic restarts.` |
+| E24 | button / description | Save Layout Preset over an existing name, `shell/Dock.tsx` | Only when the name matches: button `Replace`, hint `Replaces the saved “{name}” layout.` |
+| E25 | — | Close Project, `commands/project.ts` | No dialog (kept: nothing is lost on close) |
+| E26 | status | Status bar, `shell/PlaybackStatus.tsx` | Warning badge; tooltip and accessible name `Dropping frames` |
+| E27 | status | Check count, `extensions/check-count/CheckCount.tsx` | `{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}` |
+| E28 | description | Settings, Interface Size slider | No hint |
+| E29 | description | Settings, Editor Command | `Kinetic fills in '{file}' and '{line}'.` |
+| E30 | description | Go to Frame dialog, `panels/preview/GoToFrame.tsx` | `Frames {first}–{last} ({duration} at {fps} fps)` (shows as "Frames 0–239 (10:00 at 24 fps)") |
