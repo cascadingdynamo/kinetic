@@ -100,6 +100,56 @@ describe("HeartbeatMonitor", () => {
     expect(run(m, c, 500)).toBe(5000);
   });
 
+  // #37: the cold limit is a deadline from the first page's open, not a first-page flag. A first
+  // page that dies fast (a crash, or lost before its first frame) left the retry only 5 s while
+  // the GPU process could still be starting.
+  it("gives a retry after a fast first-page death the rest of the cold budget", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 2000); // page 1 dies 2 s in
+    c.advance(1000); // the 1 s backoff
+    m.newPage(); // opened 3 s after the first page: 27 s of the cold budget are left
+    expect(run(m, c, 26500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(27000);
+  });
+
+  it("never gives a retry less than the normal limit, however late in the cold window", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 28000);
+    m.newPage(); // 2 s of the cold budget left: the normal 5 s still applies
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
+  it("a retry after warm() gets the normal limit, even inside the cold window", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 2000);
+    m.warm(); // a frame was drawn: the GPU process is up
+    m.newPage();
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
   it("a resume during the first page keeps its cold limit", () => {
     const c = clock();
     const m = new HeartbeatMonitor({
