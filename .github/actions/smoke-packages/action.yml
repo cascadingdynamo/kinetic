@@ -1,0 +1,57 @@
+name: Smoke-test the Linux packages
+description: >-
+  Installs the one .deb in `dir` like a desktop install, then runs scripts/package/smoke.sh on it
+  and on the one AppImage there. Shared by the release's smoke job (packages from the draft) and
+  the dry run's (packages from the workflow artifact), so a dry run smokes what a release smokes.
+  Needs a checkout (smoke.sh and its test project).
+inputs:
+  dir:
+    description: The folder holding exactly one .deb and one AppImage.
+    required: true
+  os:
+    description: The runner image (matrix.os), which decides the AppImage's expected sandbox.
+    required: true
+runs:
+  using: composite
+  steps:
+    # Like a desktop install: apt pulls the .deb's dependencies; a desktop already has a display,
+    # ALSA, GBM and FUSE (the AppImage mounts itself). The AppArmor setting stays as shipped.
+    - name: Install the .deb
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: |
+        set -euo pipefail
+        shopt -s nullglob
+        debs=("$DIR"/*.deb)
+        apps=("$DIR"/*.AppImage)
+        [ "${#debs[@]}" -eq 1 ] && [ "${#apps[@]}" -eq 1 ] ||
+          { echo "expected one .deb and one AppImage in $DIR" >&2; ls -la "$DIR" >&2; exit 1; }
+        chmod +x "${apps[0]}"
+        sudo apt-get update
+        if apt-cache show libasound2t64 >/dev/null 2>&1; then ALSA=libasound2t64; else ALSA=libasound2; fi
+        extra=()
+        if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then extra+=(fuse3); fi
+        sudo apt-get install -y xvfb jq libgbm1 "$ALSA" "${extra[@]}" "${debs[0]}"
+        command -v kinetic
+    # The .deb's AppArmor profile keeps the sandbox on everywhere.
+    - name: Smoke the .deb
+      shell: bash
+      run: bash scripts/package/smoke.sh --sandbox true -- kinetic
+    # The AppImage's AppRun turns the sandbox off where unprivileged namespaces are blocked (24.04).
+    # On 24.04 that relies on GitHub's image keeping AppArmor's restriction on unprivileged user
+    # namespaces, as Ubuntu ships it (ci.yml has to turn it off for the integration tests).
+    - name: Smoke the AppImage
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+        MATRIX_OS: ${{ inputs.os }}
+      run: |
+        set -euo pipefail
+        if [ "$MATRIX_OS" = ubuntu-24.04 ]; then
+          WANT=false
+          export SMOKE_SANDBOX_HINT="The AppImage kept its sandbox on Ubuntu 24.04. Likely cause: GitHub's ubuntu-24.04 runner image no longer restricts unprivileged user namespaces (AppArmor), so the package is probably fine. Check that setting on the runner and update the 24.04 expectation in .github/actions/smoke-packages. A release's draft is left unpublished."
+        else
+          WANT=true
+        fi
+        bash scripts/package/smoke.sh --sandbox "$WANT" -- "$DIR"/*.AppImage

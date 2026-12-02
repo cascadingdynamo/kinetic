@@ -2,7 +2,7 @@
 // PR CI never packages (the owner's Actions minutes). Parses the YAML; it cannot run the jobs, but
 // it runs the smoke job's launch lines with smoke.sh stubbed out to check the per-OS sandbox.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,6 +45,13 @@ const buildAction = yaml.load(
   readFileSync(join(root, ".github/actions/build-packages/action.yml"), "utf8"),
 ) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
 const BUILD_ACTION = "./.github/actions/build-packages";
+/** The composite action both smoke jobs (release and dry run) test the Linux packages with. */
+const smokeAction = yaml.load(
+  readFileSync(join(root, ".github/actions/smoke-packages/action.yml"), "utf8"),
+) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
+const SMOKE_ACTION = "./.github/actions/smoke-packages";
+// A GitHub expression, written without "${" so the linter does not read it as a template.
+const expr = (e: string) => `$${"{{"} ${e} }}`;
 /** The shared tag pruning both the draft and the package job run before computing next. */
 const RELEASE_TAGS = "scripts/package/release-tags.sh";
 const releaseTags = readFileSync(join(root, RELEASE_TAGS), "utf8");
@@ -62,11 +69,13 @@ const jobs = {
   smoke: job("smoke"),
   publish: job("publish"),
   dryRun: job("package-dry-run"),
+  smokeDryRun: job("smoke-dry-run"),
 };
 const needs = (j: Job) => (j.needs === undefined ? [] : ([] as string[]).concat(j.needs));
 const allSteps = [
   ...Object.values(release.jobs).flatMap((j) => j.steps),
   ...buildAction.runs.steps,
+  ...smokeAction.runs.steps,
 ];
 const runOf = (steps: Step[]) => steps.map((s) => s.run ?? "").join("\n");
 const text = (s: Step) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
@@ -87,12 +96,14 @@ describe("release workflow", () => {
       "package-dry-run",
       "publish",
       "smoke",
+      "smoke-dry-run",
     ]);
     expect(needs(jobs.draft)).toEqual([]);
     expect(needs(jobs.dryRun)).toEqual([]);
     expect(needs(jobs.package)).toEqual(["draft"]);
     expect(needs(jobs.smoke)).toEqual(expect.arrayContaining(["draft", "package"]));
     expect(needs(jobs.publish)).toEqual(expect.arrayContaining(["draft", "smoke"]));
+    expect(needs(jobs.smokeDryRun)).toEqual(["package-dry-run"]);
   });
 
   it("never makes or pushes a tag itself", () => {
@@ -297,6 +308,14 @@ describe("release workflow", () => {
     expect(jobs.dryRun.permissions).toEqual({ contents: "read" });
     expect(touchesRelease(jobs.dryRun)).toBe(false);
     for (const s of jobs.dryRun.steps) expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
+    // The dry run smoke-tests what it built, read-only too, so a broken package fails before a
+    // release does (v0.6.0's export crash on 24.04 was first seen by the release itself).
+    expect(jobs.smokeDryRun.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(jobs.smokeDryRun.permissions).toEqual({ contents: "read" });
+    expect(touchesRelease(jobs.smokeDryRun)).toBe(false);
+    for (const s of jobs.smokeDryRun.steps) {
+      expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
+    }
     const artifact = jobs.dryRun.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
     expect(artifact?.with?.["if-no-files-found"]).toBe("error");
     expect(Number(artifact?.with?.["retention-days"])).toBeLessThanOrEqual(3);
@@ -307,8 +326,6 @@ describe("release workflow", () => {
   });
 
   it("only the package job builds a release; the dry run is a build numbered by the run", () => {
-    // GitHub expressions, written without "${" so the linter does not read them as templates.
-    const expr = (e: string) => `$${"{{"} ${e} }}`;
     const withOf = (j: Job) => j.steps.find((s) => s.uses === BUILD_ACTION)?.with;
     expect(withOf(jobs.package)).toEqual({
       kind: "release",
@@ -364,12 +381,26 @@ describe("release workflow", () => {
   });
 
   it("smoke-tests on exactly Ubuntu 22.04 and 24.04 without loosening AppArmor", () => {
-    expect(jobs.smoke.strategy?.matrix?.os).toEqual(["ubuntu-22.04", "ubuntu-24.04"]);
-    for (const s of jobs.smoke.steps) {
+    for (const j of [jobs.smoke, jobs.smokeDryRun]) {
+      expect(j.strategy?.matrix?.os).toEqual(["ubuntu-22.04", "ubuntu-24.04"]);
+      const uses = j.steps.find((s) => s.uses === SMOKE_ACTION);
+      expect(uses?.with?.os).toBe(expr("matrix.os"));
+      expect(uses?.with?.dir).toBe(`${expr("runner.temp")}/pkg`);
+    }
+    expect(smokeAction.runs.using).toBe("composite");
+    for (const s of [...jobs.smoke.steps, ...jobs.smokeDryRun.steps, ...smokeAction.runs.steps]) {
       expect(text(s)).not.toContain("apparmor_restrict_unprivileged_userns");
     }
-    const run = jobs.smoke.steps.map((s) => s.run ?? "").join("\n");
-    expect(run).toContain("scripts/package/smoke.sh");
+    expect(runOf(smokeAction.runs.steps)).toContain("scripts/package/smoke.sh");
+  });
+
+  it("smokes the artifact the dry run uploaded", () => {
+    const up = jobs.dryRun.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+    const down = jobs.smokeDryRun.steps.find((s) =>
+      s.uses?.startsWith("actions/download-artifact@"),
+    );
+    expect(down?.with?.name).toBe(up?.with?.name);
+    expect(down?.with?.path).toBe(`${expr("runner.temp")}/pkg`);
   });
 
   it("builds on Ubuntu 24.04 with wine, verifies, then uploads", () => {
@@ -395,9 +426,15 @@ describe("release workflow", () => {
   });
 
   it("expects the sandbox on everywhere except the AppImage on 24.04", () => {
+    const dir = mkdtempSync(join(tmpdir(), "kinetic-smoke-action-"));
+    const appImage = join(dir, "Kinetic-1.2.3-linux-x64.AppImage");
+    writeFileSync(appImage, "");
     const launches = (os: string) => {
       const out: string[] = [];
-      for (const s of jobs.smoke.steps.filter((s) => s.run?.includes("scripts/package/smoke.sh"))) {
+      const steps = smokeAction.runs.steps.filter((s) =>
+        s.run?.includes("scripts/package/smoke.sh"),
+      );
+      for (const s of steps) {
         const stub = 'smoke() { printf "%s|%s\\n" "$SMOKE_SANDBOX_HINT" "$*"; }\n';
         const script = stub + (s.run ?? "").replaceAll("bash scripts/package/smoke.sh", "smoke");
         const r = spawnSync("bash", ["-c", script], {
@@ -405,8 +442,7 @@ describe("release workflow", () => {
           env: {
             PATH: process.env.PATH,
             MATRIX_OS: os,
-            VERSION: "1.2.3",
-            RUNNER_TEMP: "/rt",
+            DIR: dir,
             SMOKE_SANDBOX_HINT: "",
           },
         });
@@ -415,7 +451,6 @@ describe("release workflow", () => {
       }
       return out;
     };
-    const appImage = "/rt/pkg/Kinetic-1.2.3-linux-x64.AppImage";
     const on22 = launches("ubuntu-22.04");
     expect(on22).toHaveLength(2);
     expect(on22.join("\n")).toMatch(/^\|--sandbox true -- kinetic$/m);
@@ -429,6 +464,7 @@ describe("release workflow", () => {
     expect(hint).toMatch(/unprivileged user namespaces/);
     expect(hint).toMatch(/AppArmor/);
     expect(hint).toMatch(/draft.*unpublished/);
+    rmSync(dir, { recursive: true, force: true });
   });
 
   it("keeps the default success gate: no always(), failure() or cancelled()", () => {
@@ -512,6 +548,9 @@ describe("release workflow", () => {
     for (const s of Object.values(ci.jobs).flatMap((j) => j.steps)) {
       if (s.uses) majors.set(s.uses.split("@")[0] ?? "", s.uses);
     }
+    // ci.yml only uploads; a download must match the upload's major (one artifact format).
+    const upload = majors.get("actions/upload-artifact") ?? "";
+    majors.set("actions/download-artifact", upload.replace("upload-artifact", "download-artifact"));
     for (const s of allSteps.filter((s) => s.uses && !s.uses.startsWith("./"))) {
       const name = s.uses?.split("@")[0] ?? "";
       expect(majors.get(name), s.uses).toBe(s.uses);

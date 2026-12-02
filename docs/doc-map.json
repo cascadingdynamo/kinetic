@@ -40,7 +40,8 @@
         "scripts/package/**",
         "apps/desktop/electron-builder.config.cjs",
         ".github/workflows/release.yml",
-        ".github/actions/build-packages/**"
+        ".github/actions/build-packages/**",
+        ".github/actions/smoke-packages/**"
       ],
       "docs": ["CLAUDE.md", "README.md", "docs/VERSIONING.md", "docs/guide/packaging.md"]
     },
