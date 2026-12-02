@@ -1060,6 +1060,56 @@ describe.skipIf(!shots)("look review screenshots", () => {
     await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
     await save(app, "dialog.png");
   });
+  it("the status bar counts, and a click on one opening its panel with the keyboard in it", async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
+    await app.ui(`(() => { window.__kineticTest.api.registerCheckSource({ id: 'test.src', subscribe: () => () => {},
+      get: () => [...Array.from({ length: 2 }, () => ({ severity: 'error', message: 'Title.tsx failed to build' })),
+        ...Array.from({ length: 3 }, () => ({ severity: 'warning', message: 'An image is larger than the video' }))] });
+      window.__kineticLayout.closePanel('checks');
+      window.__kineticTest.api.registerCommand({ id: 'test.fail', title: 'Render', category: 'View', run: () => { throw new Error('[project] Title.tsx: x is not defined'); } });
+      return 0; })()`);
+    for (let i = 0; i < 2; i++)
+      await app.ui("window.__kineticTest.api.runCommand('test.fail').then(() => 0)");
+    await app.settle();
+    await save(app, "status-counts.png");
+    const at = async (sel: string) =>
+      (await app?.ui(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect();
+        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const click = async (sel: string) => {
+      const [x, y] = await at(sel);
+      app?.input({ type: "mouseMove", x: x as number, y: y as number });
+      app?.input({
+        type: "mouseDown",
+        x: x as number,
+        y: y as number,
+        button: "left",
+        clickCount: 1,
+      });
+      app?.input({
+        type: "mouseUp",
+        x: x as number,
+        y: y as number,
+        button: "left",
+        clickCount: 1,
+      });
+    };
+    await click("[data-status=checks] button");
+    await app.waitFor(
+      "!!document.activeElement?.closest('.k-panel-host')?.querySelector('[data-panel-body=checks]')",
+      { label: "Live Checks has the keyboard" },
+    );
+    app.input({ type: "mouseMove", x: 640, y: 300 });
+    await app.settle();
+    await save(app, "status-opens-checks.png");
+    await click("[data-status=output] button");
+    await app.waitFor("document.activeElement?.classList.contains('k-output-scroll')", {
+      label: "Output's log has the keyboard",
+    });
+    app.input({ type: "mouseMove", x: 640, y: 300 });
+    await app.settle();
+    await save(app, "status-opens-output.png");
+  });
   it("the start screen", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.waitFor("!!document.querySelector('.k-start')", { label: "start screen" });
