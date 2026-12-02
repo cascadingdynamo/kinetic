@@ -1,8 +1,12 @@
 import { arg, git, isMain } from "./lib.ts";
 
 export const ROADMAP = "ROADMAP.md";
-/** GitHub's closing keywords, followed by an issue number. "Part of #N" does not count. */
-const CLOSES = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[ \t]*:?[ \t]+#\d+/i;
+/**
+ * GitHub's closing keywords before an issue: `#12`, `owner/repo#12` or an issue URL, with an
+ * optional colon (`Closes:#12`). "Part of #N" does not count.
+ */
+const CLOSES =
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*(?:(?:[\w.-]+\/[\w.-]+)?#\d+|https?:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/i;
 const TRAILER = /^Roadmap: unaffected[ \t]*[—–-][ \t]*(\S.*)$/m;
 const PLAN_DIRS = /^docs\/(?:superpowers\/plans|archive)\//;
 
