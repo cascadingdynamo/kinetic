@@ -748,6 +748,37 @@ describe.each([
     expectTipUnder(t, "Play (Space)");
   });
 
+  it("a kit tooltip for a control inside an open modal dialog draws on top of it", async () => {
+    const a = await start();
+    // A modal dialog sits in the browser's top layer. Put Play's button (with its tooltip anchor)
+    // in one, inside Preview's panel host: the panel's own React root, so its events still reach
+    // React.
+    await a.ui(`(() => { const anchor = document.querySelector('[data-dock] button[aria-label="Play"]').closest('.k-tip-anchor');
+      const d = document.createElement('dialog'); d.id = 'k-test-modal';
+      anchor.closest('.k-panel-host').append(d);
+      d.append(anchor); d.showModal(); return 0; })()`);
+    // Keyboard focus opens a kit tooltip at once. A key press makes the keyboard the last input,
+    // so the focus that follows counts as keyboard focus (:focus-visible).
+    a.input({ type: "keyDown", keyCode: "Shift" });
+    a.input({ type: "keyUp", keyCode: "Shift" });
+    await a.settle();
+    await a.ui(`document.querySelector('#k-test-modal button[aria-label="Play"]').focus(), 0`);
+    await a.waitFor(
+      "!!document.querySelector('[role=tooltip]') && getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
+      { label: "Play's tooltip is shown" },
+    );
+    expect(await a.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
+    // a tooltip takes no pointer events; let it, just to ask what is drawn on top at its centre
+    const top =
+      (await a.ui(`(() => { const t = document.querySelector('[role=tooltip]'); t.style.pointerEvents = 'auto';
+      const r = t.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      t.style.pointerEvents = ''; return { text: t.textContent, onTop: !!e && t.contains(e) }; })()`)) as {
+        text: string;
+        onTop: boolean;
+      };
+    expect(top).toEqual({ text: "Play (Space)", onTop: true });
+  });
+
   it("hovering a tab's close button shows no tooltip (a close X needs none); it keeps its name", async () => {
     const a = await start();
     const BUTTON = `document.querySelector('[data-dock] .k-tab[data-panel="preview"] .k-tab-close button')`;

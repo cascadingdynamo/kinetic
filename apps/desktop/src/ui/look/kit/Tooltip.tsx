@@ -3,7 +3,9 @@
  * keyboard focus. With a shortcut it reads "Title (Shortcut)", e.g. "Play (Space)". Escape hides
  * it. Placed below the control, or above when there is no room, and kept inside the window.
  * The bubble is rendered into `document.body` (a portal), so a transformed or clipping ancestor of
- * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it.
+ * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it. Inside an
+ * open modal dialog it goes into the dialog instead: the dialog is in the browser's top layer,
+ * above everything in `body`.
  */
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -84,7 +86,7 @@ export function Tooltip({ title, shortcut, children }: TooltipProps) {
           >
             {tooltipText(title, shortcut)}
           </div>,
-          document.body,
+          anchor.current?.closest("dialog[open]") ?? document.body,
         )}
     </span>
   );

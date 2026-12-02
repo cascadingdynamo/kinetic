@@ -17,15 +17,17 @@ import { Tooltip } from "./Tooltip.js";
 interface IconButtonBase
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "title"> {
   label: string;
-  shortcut?: string;
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
-  /** false: no tooltip (a close X). The label is still the accessible name. */
-  tooltip?: boolean;
 }
 
+/** A shortcut shows in the tooltip, so a button without a tooltip takes no shortcut. `false`:
+    no tooltip (a close X); the label is still the accessible name. */
+type IconButtonTip = { tooltip?: true; shortcut?: string } | { tooltip: false; shortcut?: never };
+
 export type IconButtonProps = IconButtonBase &
+  IconButtonTip &
   ({ icon: ReactNode; text?: never } | { text: string; icon?: never });
 
 export function IconButton({
