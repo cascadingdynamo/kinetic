@@ -197,14 +197,14 @@ export const en = {
     note: "Follows 'Couldn't read project.json.'.",
   },
   "project.write.changedOutside.what": {
-    text: "project.json changed again while saving.",
+    text: "Another program kept changing project.json.",
     slot: "errorWhat",
     note: "Error toast, first sentence: another program (an editor, a sync tool) kept rewriting project.json, so Kinetic didn't write over it and the change wasn't saved. project.json is a file name: keep it as is, lower case.",
   },
   "project.write.changedOutside.fix": {
     text: "Wait for the other program to finish, then try again.",
     slot: "errorFix",
-    note: "Follows 'project.json changed again while saving.'.",
+    note: "Follows 'Another program kept changing project.json.'.",
   },
   "project.write.undoImpossible.what": {
     text: "Couldn't change “{id}”: undo can't put its current value back.",
@@ -248,7 +248,7 @@ export const en = {
     note: "Follows 'Couldn't save this project's local setting.': the file is damaged or can't be read, so Kinetic doesn't write over it. .kinetic/prefs.json is a path: keep it as is.",
   },
   "project.local.notFolder.fix": {
-    text: "Make .kinetic in the project a plain folder, then try again.",
+    text: "Make .kinetic a plain folder with no links in it, then try again.",
     slot: "errorFix",
     note: "Follows 'Couldn't save this project's local setting.': .kinetic (or the prefs.json in it) is a link, or .kinetic is a file; Kinetic doesn't write through links. .kinetic is a folder name: keep it as is.",
   },
