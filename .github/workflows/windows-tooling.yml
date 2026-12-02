@@ -56,13 +56,49 @@ jobs:
           git config user.email "ci@users.noreply.github.com"
           git switch -c ci/windows-hook-smoke
           git commit --allow-empty -m "ci: windows hook smoke"
-      # The runner's screen is 1024x768, and Windows shrinks a window to fit the screen, so the
-      # tests' 2259x1271 and 1280x1600 windows came out 1024 wide. Linux runs them on a
-      # 2600x1700 virtual display (scripts/test-integration.mjs).
-      - name: A screen as big as the integration tests' windows
+      # Make the runner's desktop like a usual one before Electron runs on it:
+      # - animations on: the runner has them off, so Chromium reports prefers-reduced-motion and
+      #   the app skips the panel slides that the drag tests check
+      # - the largest screen mode the display offers: the runner starts at 1024x768, and Windows
+      #   shrinks a larger window to fit, while the tests open 1280x800 and 2259x1271 windows
+      #   (Linux runs them on a 2600x1700 virtual display, scripts/test-integration.mjs)
+      - name: Prepare the desktop for the integration tests
         shell: pwsh
         run: |
-          Set-DisplayResolution -Width 2560 -Height 1600 -Force
+          Add-Type -TypeDefinition @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Desk {
+            [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+            public struct DEVMODE {
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+              public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+              public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+              public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+              [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+              public short dmLogPixels;
+              public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+              public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+            }
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool EnumDisplaySettings(string dev, int mode, ref DEVMODE dm);
+            [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int ChangeDisplaySettings(ref DEVMODE dm, int flags);
+            [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, IntPtr pv, uint flags);
+            [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref bool pv, uint flags);
+          }
+          "@
+          # SPI_SETCLIENTAREAANIMATION (pvParam is the BOOL itself), saved and broadcast
+          [void][Desk]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
+          $on = $false; [void][Desk]::SystemParametersInfo(0x1042, 0, [ref]$on, 0)
+          "client area animations: $on"
+          $dm = New-Object Desk+DEVMODE; $dm.dmSize = [Runtime.InteropServices.Marshal]::SizeOf($dm)
+          $best = $null; $i = 0
+          while ([Desk]::EnumDisplaySettings($null, $i, [ref]$dm)) {
+            if (-not $best -or $dm.dmPelsWidth * $dm.dmPelsHeight -gt $best.dmPelsWidth * $best.dmPelsHeight) { $best = $dm }
+            $i++
+          }
+          "largest mode: $($best.dmPelsWidth)x$($best.dmPelsHeight) of $i"
+          $best.dmFields = 0x180000 # DM_PELSWIDTH | DM_PELSHEIGHT
+          "change: $([Desk]::ChangeDisplaySettings([ref]$best, 0))"
           Get-CimInstance Win32_VideoController | Select-Object Name, CurrentHorizontalResolution, CurrentVerticalResolution
       # Electron runs on the runner's own desktop session; there is no virtual display on Windows.
       - name: Integration tests
