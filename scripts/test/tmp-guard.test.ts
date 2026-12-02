@@ -7,7 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { basename, join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { byPrefix, reapRuns, startRun, strays } from "./tmp-guard.ts";
@@ -30,6 +30,10 @@ describe("strays (what a test run left in its temp folder)", () => {
     ];
     expect(strays(names, () => true)).toEqual([]);
     expect(strays(["kinetic-test-profiles"], () => false)).toEqual(["kinetic-test-profiles"]);
+  });
+  it("ignores tsx's cache on Windows too, where it is named after the user, not the uid", () => {
+    expect(strays([`tsx-${userInfo().username}`], () => true)).toEqual([]);
+    expect(strays(["tsx-someone-else"], () => true)).toEqual(["tsx-someone-else"]);
   });
 });
 

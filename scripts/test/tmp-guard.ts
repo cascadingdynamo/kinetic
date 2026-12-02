@@ -10,18 +10,27 @@
  * Folders of runs that were killed (no teardown) are removed by a later run once proven stale.
  */
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 // @ts-expect-error plain .mjs script
 import { liveRefs, procStart } from "../test-integration.mjs";
 
 export const RUNS_DIR_NAME = "kinetic-test-runs";
+/** tsx names its cache tsx-<uid>, or tsx-<user name> where there are no uids (Windows). */
+const tsxUser = (() => {
+  try {
+    return userInfo().username;
+  } catch {
+    return null;
+  }
+})();
 /** Left by tools, not our code (Chromium, the tsx and Node compile caches); go with the folder. */
 const THIRD_PARTY = [
   /^scoped_dir/,
   /^\.org\.chromium\./,
   /^\.com\.google\.Chrome/,
   /^tsx-\d+$/,
+  ...(tsxUser ? [new RegExp(`^tsx-${tsxUser.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)] : []),
   /^node-compile-cache$/,
 ];
 
