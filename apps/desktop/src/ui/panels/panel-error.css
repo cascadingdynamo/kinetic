@@ -5,11 +5,3 @@
   overflow: auto;
   scrollbar-gutter: stable;
 }
-.k-panel-error .k-empty {
-  min-height: 100%;
-  height: auto;
-  box-sizing: border-box;
-}
-.k-panel-error .k-empty-body {
-  overflow-wrap: anywhere;
-}

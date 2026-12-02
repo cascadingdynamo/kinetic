@@ -33,6 +33,7 @@ import {
   kitClasses,
   type OptOut,
   rel,
+  selectedClasses,
   selectors,
   stripComments,
   uiFiles,
@@ -431,17 +432,20 @@ export function interactiveFindings(file: string, src: string): string[] {
       setsLiveRole(tag.slice(tag.search(/role\s*=/i) + 5), WIDGET_TOKEN)
     )
       continue;
-    const focusable = /(?<![\w-])tabIndex\b/i.test(tag) && CONTROL_HANDLER.test(tag);
+    const focusable =
+      /(?<![\w-])tabIndex\b(?!\s*[=:]\s*\{?\s*-1\b)/i.test(tag) && CONTROL_HANDLER.test(tag);
     if (focusable || PRESS_HANDLER.test(tag)) add(index);
   }
   // React.createElement("div", { tabIndex: 0, onClick: go }) and the like
-  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*:/g)) {
+  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*:(?!\s*-1\b)/g)) {
     const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
     if (new RegExp(`${CONTROL_HANDLER.source}\\s*:`).test(around)) add(m.index);
   }
   // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
   if (DOM_PRESS_EVENT.test(text))
-    for (const m of text.matchAll(/\.tabIndex\s*=(?!=)|setAttribute\(\s*["'`]tabindex["'`]/gi))
+    for (const m of text.matchAll(
+      /\.tabIndex\s*=(?!=)(?!\s*-1\b)|setAttribute\(\s*["'`]tabindex["'`](?!\s*,\s*["'`]?-1\b)/gi,
+    ))
       add(m.index);
   const all = text.split("\n");
   return [...lines].sort((a, b) => a - b).map((n) => finding(file, all[n] ?? ""));
@@ -481,7 +485,43 @@ export function kitClassFindings(file: string, src: string, kit: Set<string>): s
   return found;
 }
 
-/** The CSS rules outside the kit whose selector names a kit class (`.k-iconbtn`, `[class*="k-btn"]`). */
+/**
+ * Tags the kit's controls are made of. A rule outside the kit that names one reaches into a kit
+ * component (`.k-output-row button`), whatever class it hangs on.
+ */
+const KIT_TAGS = new Set([
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "option",
+  "label",
+  "fieldset",
+  "legend",
+  "svg",
+  "path",
+  "kbd",
+  "dialog",
+  "summary",
+]);
+
+/** The element types a selector names (`button.k-x`, `.k-row > svg`), attribute values and pseudo-classes aside. */
+function selectorTags(sel: string): string[] {
+  const bare = sel
+    .replace(/"[^"]*"|'[^']*'/g, "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/::?[\w-]+/g, " ")
+    .replace(/[.#][-\w]+/g, " ");
+  return [...bare.matchAll(/(?<![\w-])([a-z][a-z0-9]*)(?![\w-])/gi)].map((m) =>
+    (m[1] as string).toLowerCase(),
+  );
+}
+
+/**
+ * The CSS rules outside the kit that reach into the kit: a selector that names a kit class
+ * (`.k-iconbtn`, `[class*="k-btn"]`), a piece of one (`[class*="iconbtn"]`, `[class^=k-ic]`), or an
+ * element a kit control is made of (`.k-output-row button`, `svg`).
+ */
 export function kitClassCssFindings(file: string, rawCss: string, kit: Set<string>): string[] {
   const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
   const found: string[] = [];
@@ -490,21 +530,31 @@ export function kitClassCssFindings(file: string, rawCss: string, kit: Set<strin
     const named = [...bare.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].some((m) =>
       isKit((m[1] as string).toLowerCase()),
     );
-    const inAttr = [...sel.matchAll(/\[\s*class[^\]]*\]/gi)].some((m) =>
-      [...m[0].matchAll(/(?<![\w-])k-[a-z0-9][\w-]*/gi)].some((t) => isKit(t[0].toLowerCase())),
-    );
-    if (named || inAttr) found.push(finding(file, sel));
+    // [class*=x], [class^="x"], [class~=x], [class$=x], [class=x], [class|=x]: x is a kit class or
+    // part of one (an empty or one-letter value matches everything and is read as a piece too)
+    const inAttr = [
+      ...sel.matchAll(
+        /\[\s*class\s*([*^$~|]?)=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]*))\s*[is]?\s*\]/gi,
+      ),
+    ].some((m) => {
+      const v = ((m[2] ?? m[3] ?? m[4]) as string).toLowerCase();
+      return [...kit].some((k) => k.includes(v) || (v.length > 0 && v.includes(k)));
+    });
+    const tags = selectorTags(sel).some((t) => KIT_TAGS.has(t));
+    if (named || inAttr || tags) found.push(finding(file, sel));
   }
   return found;
+}
+
+/** The classes an extension's stylesheet selects that are not in its own namespace `k-<name>`. */
+export function extensionCssFindings(name: string, css: string): string[] {
+  const own = `k-${name}`;
+  return selectedClasses(css).filter((c) => c !== own && !c.startsWith(`${own}-`));
 }
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
   'layout/dockview-adapter.ts: const x = document.createElement("button");':
-    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
-  'layout/api.ts: if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;':
-    "dock tabs are plain DOM from the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
-  "layout/dockview-adapter.ts: x.tabIndex = -1;":
     "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
   "panels/preview/GoToFrame.tsx: <form":
     "a form is how Enter reaches the dialog; it wraps one kit NumberField; becomes a kit Form if a second one appears",
@@ -527,10 +577,6 @@ const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "output/output.css: .k-output-row > .k-tip-anchor":
     "places the chevron's tooltip anchor in the row (top-aligned, negative margin); becomes a placement prop on IconButton when a second row needs it",
-  "panels/panel-error.css: .k-panel-error .k-empty":
-    "a crashed panel sizes the kit EmptyState to its panel; becomes an EmptyState prop when another panel needs it",
-  "panels/panel-error.css: .k-panel-error .k-empty-body":
-    "a crashed panel sizes the kit EmptyState to its panel; becomes an EmptyState prop when another panel needs it",
 };
 
 describe("interactive elements", () => {
@@ -697,6 +743,11 @@ describe("interactive elements", () => {
       "<audio />",
       "<a>no link</a>",
       'el.tabIndex = 0;\nel.addEventListener("focus", go);',
+      // a -1 tabIndex is focus by script only, not a control
+      'el.tabIndex = -1;\nel.addEventListener("click", go);',
+      'el.setAttribute("tabindex", "-1");\nel.addEventListener("click", go);',
+      'React.createElement("div", { tabIndex: -1, onKeyDown: go });',
+      "<div tabIndex={-1} onKeyDown={go} />",
       'el.addEventListener("click", go);',
       'const t = React.createElement("div", { tabIndex: 0 });',
       "if (el.isContentEditable) x();",
@@ -729,9 +780,7 @@ describe("interactive elements", () => {
       [
         'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
-        'layout/api.ts: if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;',
         'layout/dockview-adapter.ts: const x = document.createElement("button");',
-        "layout/dockview-adapter.ts: x.tabIndex = -1;",
         "panels/preview/GoToFrame.tsx: <form",
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
@@ -761,7 +810,7 @@ describe("kit classes in markup", () => {
     // new primitives
     for (const c of ["k-rowbtn", "k-checkbox", "k-slider", "k-fieldset"])
       expect(kit.has(c), c).toBe(true);
-    // app styles that live in kit.css until Task 8 are not kit classes
+    // app classes are not kit classes
     for (const c of ["k-palette-list", "k-start-recent-item", "k-check-row", "k-transport"])
       expect(kit.has(c), c).toBe(false);
   });
@@ -843,6 +892,18 @@ describe("kit classes in markup", () => {
       '[class*="k-iconbtn"] { top: 0; }',
       "[class~=k-iconbtn] { top: 0; }",
       "[class^='k-tip-anchor'] { top: 0; }",
+      // a piece of a kit class
+      '[class*="iconbtn"] { top: 0; }',
+      "[class^=k-ic] { top: 0; }",
+      '[class$="btn" i] { top: 0; }',
+      '[class*=""] { top: 0; }',
+      // an element a kit control is made of
+      ".k-output-row button { top: 0; }",
+      ".k-output-row > svg { top: 0; }",
+      "button.k-row { top: 0; }",
+      "input[type=text] { top: 0; }",
+      ".row label:hover { top: 0; }",
+      "a, select { top: 0; }",
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -850,10 +911,40 @@ describe("kit classes in markup", () => {
       ".k-iconbtn-like { top: 0; }",
       "[data-k-iconbtn] { top: 0; }",
       '[class*="output"] { top: 0; }',
+      '[class*="k-output"] { top: 0; }',
+      ".k-output-row div, .k-output-row > p, dd { top: 0; }",
+      '.k-row[data-kind="button"] { top: 0; }',
+      ".k-row:not(.k-on) { top: 0; }",
+      "body.k-dragging, body.k-dragging * { top: 0; }",
       "/* .k-iconbtn */ a { top: 0; }",
       "a { content: '.k-iconbtn'; }",
     ])
       expect(f(ok), ok).toEqual([]);
+  });
+
+  it("each class is styled by one stylesheet", () => {
+    const owners = new Map<string, string[]>();
+    for (const f of outsideKit(/\.css$/))
+      for (const c of selectedClasses(read(f))) owners.set(c, [...(owners.get(c) ?? []), rel(f)]);
+    const shared = [...owners]
+      .filter(([, files]) => files.length > 1)
+      .map(([c, f]) => `${c}: ${f}`);
+    expect(shared).toEqual([]);
+  });
+
+  it("an extension styles only its own namespace", () => {
+    const found = outsideKit(/\.css$/).flatMap((f) => {
+      const m = /^extensions\/([^/]+)\//.exec(rel(f));
+      return m ? extensionCssFindings(m[1] as string, read(f)).map((c) => `${rel(f)}: .${c}`) : [];
+    });
+    expect(found).toEqual([]);
+    expect(
+      extensionCssFindings("check-count", ".k-check-count { } .k-check-count-n:hover { }"),
+    ).toEqual([]);
+    expect(
+      extensionCssFindings("check-count", ".k-check-counter { } .k-badge .k-check-count { }"),
+    ).toEqual(["k-check-counter", "k-badge"]);
+    expect(extensionCssFindings("a", '.k-a [class*="k-b"], .k-b-c { }')).toEqual(["k-b-c"]);
   });
 
   it("a second identical line is a second finding", () => {

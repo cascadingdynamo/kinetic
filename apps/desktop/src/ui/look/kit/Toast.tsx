@@ -47,21 +47,26 @@ export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
   );
 }
 
-/** The polite live region that holds the toasts, bottom right above the status bar. */
+/**
+ * The polite live region that holds the toasts, bottom right above the status bar. `inline` lays
+ * the stack out where it is written and drops the live region (the showcase's samples).
+ */
 export function ToastStack({
   children,
+  inline = false,
   onPointerEnter,
   onPointerLeave,
 }: {
   children: ReactNode;
+  inline?: boolean;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
 }) {
   return (
     <section
-      className="k-toasts"
-      aria-label="Notifications"
-      aria-live="polite"
+      className={inline ? "k-toasts k-toasts--inline" : "k-toasts"}
+      aria-label={inline ? "Sample notifications" : "Notifications"}
+      aria-live={inline ? "off" : "polite"}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}
     >

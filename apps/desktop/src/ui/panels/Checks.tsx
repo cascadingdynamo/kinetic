@@ -52,7 +52,7 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
     <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
         <RowButton
-          className="k-check-row"
+          className="k-check-row k-check-row--press"
           onClick={onOpen}
           label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
         >

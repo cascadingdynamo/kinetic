@@ -103,6 +103,7 @@ export class PanelErrorBoundary extends Component<Props, State> {
           icon={<AlertIcon />}
           title={view.title}
           tone="bad"
+          fill
           body={
             <Notice tone="bad" urgent as="span">
               {view.body}

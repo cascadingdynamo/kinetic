@@ -3,6 +3,7 @@ import { useMemo, useSyncExternalStore } from "react";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { Kbd } from "../look/kit/Kbd.js";
+import "./commands.css";
 import { formatShortcut } from "./keys.js";
 import { setOverlay } from "./overlays.js";
 import {

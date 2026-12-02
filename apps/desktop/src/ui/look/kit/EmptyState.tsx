@@ -10,11 +10,23 @@ export interface EmptyStateProps {
   actions?: ReactNode;
   /** "bad": the icon in the error tone (a crashed panel). */
   tone?: "default" | "bad";
+  /** Fill the area it is in (at least its height), wrapping long words: a crashed panel. */
+  fill?: boolean;
 }
 
-export function EmptyState({ icon, title, body, actions, tone = "default" }: EmptyStateProps) {
+export function EmptyState({
+  icon,
+  title,
+  body,
+  actions,
+  tone = "default",
+  fill = false,
+}: EmptyStateProps) {
+  const cls = ["k-empty", tone === "bad" && "k-empty--bad", fill && "k-empty--fill"]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <div className={tone === "bad" ? "k-empty k-empty--bad" : "k-empty"}>
+    <div className={cls}>
       {icon && (
         <div className="k-empty-icon" aria-hidden="true">
           <IconSizeProvider size="lg">{icon}</IconSizeProvider>

@@ -43,7 +43,7 @@
   text-align: left;
   user-select: text;
 }
-button.k-check-row {
+.k-check-row--press {
   user-select: none;
 }
 /* The severity column: as wide as the word was, the badge centred on the first line. */

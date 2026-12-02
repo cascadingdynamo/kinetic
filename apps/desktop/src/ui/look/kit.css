@@ -227,6 +227,9 @@ textarea {
 .k-tip-anchor {
   display: inline-flex;
 }
+.k-tip-anchor--stretch {
+  align-items: stretch;
+}
 .k-tip {
   position: fixed;
   z-index: var(--k-z-tip);
@@ -269,6 +272,10 @@ textarea {
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
   animation: k-fade var(--k-dur-fast) var(--k-ease);
+}
+.k-menu--inline {
+  position: static;
+  animation: none;
 }
 .k-menu-item {
   display: flex;
@@ -362,6 +369,9 @@ textarea {
   padding: var(--k-space-3) var(--k-space-4);
   border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
+}
+.k-foot-wrap {
+  flex-wrap: wrap;
 }
 
 /* ---------- RowButton ---------- */
@@ -625,6 +635,25 @@ textarea {
   min-width: 0;
 }
 
+/* The stack the toasts sit in: bottom right, above the status bar. */
+.k-toasts {
+  position: fixed;
+  right: var(--k-space-4);
+  bottom: calc(var(--k-status-h) + var(--k-space-4));
+  z-index: var(--k-z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--k-space-2);
+  pointer-events: none;
+}
+
+.k-toasts--inline {
+  position: static;
+  align-items: flex-start;
+  pointer-events: auto;
+}
+
 /* ---------- EmptyState ---------- */
 
 .k-empty {
@@ -660,6 +689,13 @@ textarea {
 .k-empty-body {
   margin: 0;
   max-width: 44ch;
+}
+.k-empty--fill {
+  min-height: 100%;
+  height: auto;
+}
+.k-empty--fill .k-empty-body {
+  overflow-wrap: anywhere;
 }
 .k-empty-actions {
   display: flex;
@@ -799,89 +835,6 @@ button.k-status-item:hover {
   white-space: nowrap;
 }
 
-/* ---------- Shell frame ---------- */
-
-.k-app {
-  display: grid;
-  grid-template-rows: var(--k-bar-h) minmax(0, 1fr) var(--k-status-h);
-  height: 100%;
-}
-.k-menubar {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  padding: 0 var(--k-space-2);
-  border-bottom: var(--k-line-w) solid var(--k-line);
-  background: var(--k-panel);
-}
-.k-mark {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
-  padding: 0 var(--k-space-2) 0 var(--k-space-1);
-  color: var(--k-text);
-  font-weight: var(--k-weight-strong);
-  letter-spacing: var(--k-tracking-tight);
-}
-.k-menubar-slot {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  min-width: 0;
-  flex: 1;
-}
-.k-dock {
-  position: relative;
-  min-height: 0;
-  background: var(--k-bg);
-  overflow: hidden;
-}
-.k-statusbar {
-  display: flex;
-  align-items: stretch;
-  padding: 0 var(--k-space-1);
-  border-top: var(--k-line-w) solid var(--k-line);
-  background: var(--k-panel);
-}
-.k-statusbar-left,
-.k-statusbar-right {
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
-}
-.k-statusbar-left {
-  flex: 1;
-}
-/* One registered status item: it keeps its place (and, after a crash, its width). */
-.k-status-slot {
-  display: flex;
-  align-items: stretch;
-  flex: none; /* an item never shrinks into its neighbour */
-}
-.k-status-slot > * {
-  display: flex;
-  align-items: stretch;
-}
-.k-toasts {
-  position: fixed;
-  right: var(--k-space-4);
-  bottom: calc(var(--k-status-h) + var(--k-space-4));
-  z-index: var(--k-z-toast);
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--k-space-2);
-  pointer-events: none;
-}
-.k-menubar .k-tip-anchor,
-.k-statusbar .k-tip-anchor {
-  align-items: stretch;
-}
-.k-menu--inline {
-  position: static;
-  animation: none;
-}
-
 /* ---------- Kit showcase (#kit) ---------- */
 
 .k-kit {
@@ -945,341 +898,25 @@ button.k-status-item:hover {
 .k-kit-menu {
   align-self: flex-start;
 }
-
-/* ---------- Menu bar buttons, command palette, shortcut list ---------- */
-
-.k-menubar-items {
+.k-kit-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
+  gap: var(--k-space-3);
+}
+.k-kit-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: var(--k-space-1);
-}
-.k-menubar-btn {
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border: 0;
+  margin: 0;
+  padding: var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
-  background: transparent;
   color: var(--k-text);
-  cursor: pointer;
-}
-.k-menubar-btn:hover,
-.k-menubar-btn[aria-expanded="true"] {
-  background: var(--k-press);
-}
-.k-menubar-btn:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(-1 * var(--k-focus-offset));
-}
-.k-palette {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-3);
-}
-.k-palette-list {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(8 * var(--k-control-h));
-  overflow: auto;
-}
-.k-palette-item {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
-  flex: none;
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  cursor: pointer;
-}
-.k-palette-item--active {
-  background: var(--k-press);
-}
-.k-palette-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-palette-cat {
-  color: var(--k-faint);
   font-size: var(--k-text-xs);
 }
-.k-palette-kbd {
-  min-width: var(--k-space-6);
-  text-align: right;
-}
-.k-palette-empty {
-  margin: 0;
-  color: var(--k-dim);
-}
-.k-keylist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-4);
-}
-.k-keylist-head {
-  margin: 0 0 var(--k-space-1);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-keylist-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.k-keylist-row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--k-space-4);
-  padding: var(--k-space-1) 0;
-}
-
-/* ---------- Start screen and file drop ---------- */
-
-.k-dock-layer {
-  position: absolute;
-  inset: 0;
-  isolation: isolate;
-}
-.k-start {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  z-index: var(--k-z-raise);
-  overflow: auto;
-  padding: var(--k-space-6);
-  background: var(--k-bg);
-  color: var(--k-dim);
-}
-.k-start-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--k-space-2);
-  width: min(100%, var(--k-dialog-w));
-  text-align: center;
-}
-.k-start-icon {
-  display: grid;
-  place-items: center;
-  width: var(--k-empty-icon);
-  height: var(--k-empty-icon);
-  margin-bottom: var(--k-space-1);
-  border: var(--k-line-w) solid var(--k-line);
-  border-radius: var(--k-radius-lg);
-  color: var(--k-faint);
-}
-.k-start-title {
-  margin: 0;
-  color: var(--k-text);
-  font-size: var(--k-text-xl);
-  font-weight: var(--k-weight-strong);
-}
-.k-start-body {
-  margin: 0;
-  max-width: 44ch;
-}
-.k-start-actions {
-  position: relative;
+.k-kit-tile-icons {
   display: flex;
   gap: var(--k-space-2);
-  margin-top: var(--k-space-3);
-}
-/* A failed open, said where the user acted. Under the actions it floats in the gap above Recent
-   (one line, the whole message in the tooltip); in a recent row it takes the path's place. */
-.k-start-actions > .k-start-notice {
-  position: absolute;
-  top: calc(100% + var(--k-space-1));
-  left: 50%;
-  width: max-content;
-  max-width: var(--k-dialog-w);
-  translate: -50% 0;
-}
-.k-start-recent-item .k-start-notice {
-  align-self: center;
-}
-.k-start-recent {
-  align-self: stretch;
-  margin-top: var(--k-space-5);
-  text-align: left;
-}
-.k-start-recent-title {
-  margin: 0 0 var(--k-space-2);
-  padding: 0 var(--k-space-2);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-start-recent-empty {
-  margin: 0;
-  padding: 0 var(--k-space-2);
-  color: var(--k-faint);
-}
-.k-start-recent-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.k-start-recent-item {
-  align-items: baseline;
-  gap: var(--k-space-3);
-  min-height: var(--k-control-h);
-  padding: var(--k-space-1) var(--k-space-2);
-  border-radius: var(--k-radius);
-}
-.k-start-recent-name {
-  flex: none;
-  font-weight: var(--k-weight-strong);
-}
-.k-start-recent-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--k-faint);
-  font-size: var(--k-text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-drop {
-  position: fixed;
-  inset: 0;
-  z-index: var(--k-z-drop);
-  display: grid;
-  place-items: center;
-  padding: var(--k-space-4);
-  background: var(--k-scrim);
-  pointer-events: none;
-}
-.k-drop-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--k-space-1);
-  width: 100%;
-  height: 100%;
-  justify-content: center;
-  border: var(--k-line-w-strong) dashed var(--k-accent);
-  border-radius: var(--k-radius-lg);
-  background: var(--k-accent-fill);
-  text-align: center;
-}
-.k-drop-title {
-  margin: 0;
-  color: var(--k-text);
-  font-size: var(--k-text-xl);
-  font-weight: var(--k-weight-strong);
-}
-.k-drop-body {
-  margin: 0;
-  color: var(--k-dim);
-}
-
-/* ---- crash dialog and report viewer (shell/CrashDialog.tsx, shell/ReportViewer.tsx) ---- */
-.k-crash-text {
-  margin: 0;
-  color: var(--k-text);
-  line-height: var(--k-leading);
-}
-.k-crash-note {
-  margin: 0;
-  color: var(--k-dim);
-  line-height: var(--k-leading);
-}
-.k-foot-wrap {
-  flex-wrap: wrap;
-}
-.k-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-4);
-}
-.k-report-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-2);
-}
-.k-report-head {
-  margin: 0;
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-report-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--k-space-1) var(--k-space-3);
-  margin: 0;
-}
-.k-report-facts dt {
-  color: var(--k-dim);
-}
-.k-report-facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.k-report-pre {
-  margin: 0;
-  padding: var(--k-space-2) var(--k-space-3);
-  max-height: var(--k-report-pre-max-h);
-  overflow: auto;
-  border: var(--k-line-w) solid var(--k-line);
-  border-radius: var(--k-radius);
-  background: var(--k-panel);
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-sm);
-  line-height: var(--k-leading-tight);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.k-report-pre:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: var(--k-focus-offset);
-}
-/* In the dialog footer, pushed to the left edge; the box and its label never change size. */
-.k-report-options {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--k-space-2);
-  margin-right: auto;
-}
-.k-report-empty {
-  margin: 0;
-  color: var(--k-faint);
-}
-.k-report-fact {
-  display: contents;
-}
-
-/* ---------- Settings dialog ---------- */
-
-.k-settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-5);
-}
-.k-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-2);
-}
-.k-settings-head {
-  margin: 0;
-  font-size: var(--k-text-md);
-  font-weight: var(--k-weight-strong);
-}
-.k-settings-size {
-  display: grid;
-  grid-template-columns: minmax(0, var(--k-settings-size-w)) max-content;
-  justify-content: start;
-  align-items: end;
-  gap: var(--k-space-3);
-}
-.k-settings-section > p {
-  margin: 0;
+  min-height: var(--k-icon-lg);
 }

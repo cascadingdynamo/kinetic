@@ -206,8 +206,3 @@
     display: none;
   }
 }
-
-/* The status bar's playback items are wrapped only to be found by tests and tools. */
-.k-statusbar [data-status] {
-  display: contents;
-}

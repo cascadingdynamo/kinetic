@@ -293,6 +293,17 @@ export function selectors(css: string): string[] {
   return out;
 }
 
+/** Every class a stylesheet selects (attribute values and strings aside), lower-case. */
+export function selectedClasses(rawCss: string): string[] {
+  const out = new Set<string>();
+  for (const sel of selectors(decodeCss(rawCss))) {
+    const bare = sel.replace(/"[^"]*"|'[^']*'|\[[^\]]*\]/g, " ");
+    for (const m of bare.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g))
+      out.add((m[1] as string).toLowerCase());
+  }
+  return [...out];
+}
+
 /** `k-*` class names in script source: whole words, so `data-k-x` and `--k-x` are not read as one. */
 export function classTokens(src: string): string[] {
   return [...src.matchAll(/(?<![\w-])k-[a-z0-9][\w-]*/gi)].map((m) => m[0].toLowerCase());

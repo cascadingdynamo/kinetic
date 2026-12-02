@@ -7,6 +7,7 @@ import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } fro
 import { Dialog } from "../look/kit/Dialog.js";
 import { Kbd } from "../look/kit/Kbd.js";
 import { TextField } from "../look/kit/TextField.js";
+import "./commands.css";
 import { formatShortcut } from "./keys.js";
 import { setOverlay } from "./overlays.js";
 import { getCommandsVersion, runCommand, searchCommands, subscribeCommands } from "./registry.js";
