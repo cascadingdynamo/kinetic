@@ -45,9 +45,13 @@ const MOVED = `(() => { const b = document.querySelector('.k-drag-box[data-kind=
   return { x, y, w, h, label: b.textContent }; })()`;
 const OVERLAY = `!!document.querySelector('.k-drag-scrim, .k-drag-box, .k-compass-btn, .k-drag-ghost')`;
 /** The dock's own slide (layout/dockview-adapter.ts slideFrom): a group is sliding from the moment
-    the drop sets its start transform until the slide ends and clears its class. The one
-    definition of "sliding", in the page: `IS_SLIDING(g)` for a group element. */
-const IS_SLIDING = `((g) => g.classList.contains('k-sliding') || g.style.transform !== '')`;
+    the drop sets its start transform until its transform transition has run out. The class
+    alone can't say that: removing it doesn't stop a running transition, so a slide whose
+    bookkeeping ends early keeps moving with no class and no inline transform. Hence the
+    element's own running animations. The one definition of "sliding", in the page:
+    `IS_SLIDING(g)` for a group element. */
+const IS_SLIDING = `((g) => g.classList.contains('k-sliding') || g.style.transform !== '' ||
+  g.getAnimations().length > 0)`;
 const SLIDING = `[...document.querySelectorAll('[data-dock] .dv-groupview')].some(${IS_SLIDING})`;
 /** The overlay has drawn the pointer at `p` (its ghost follows the pointer, offset). */
 const AT = (p: Pt) =>
@@ -560,6 +564,56 @@ describe.each([
     // ~220 ms by design (spec 8.3); generous so parallel Electron instances can't flake it
     expect(r.ms).toBeLessThanOrEqual(1000);
     expect(off(r.rect, moved as Rect)).toBeLessThanOrEqual(6);
+  });
+
+  /** Drops the inspector on preview's "bottom" choice. In the page, once the inspector's group
+      has started its slide (k-sliding set), runs `poke(g, groups)` (that group, every group),
+      then reads what `settled()` reads, in the same task. Returns that sample and the outline that was shown. */
+  type MidSlide = { sliding: boolean; kSliding: boolean; rect: Rect };
+  async function pokeMidSlide(poke: string) {
+    const from = await ui<Pt>(tabPoint("inspector"));
+    const o = await ui<Rect>(groupRect("preview"));
+    const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
+    const aiming = change(`${AT(c)} && (${HOT}) === "bottom"`, "bottom lit with the pointer at c");
+    down(from);
+    moveTo(from, c);
+    await aiming;
+    const moved = await ui<Rect | null>(MOVED);
+    expect(moved).not.toBeNull();
+    await a.ui(`window.__poked = new Promise((res) => {
+      const off = ${L}.onChange(() => {
+        off();
+        const t0 = performance.now();
+        const tick = () => {
+          const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]')?.closest('.dv-groupview');
+          if (g && g.classList.contains('k-sliding')) {
+            g.getBoundingClientRect(); // a style pass: the transform's transition is running
+            (${poke})(g, [...document.querySelectorAll('[data-dock] .dv-groupview')]);
+            const r = g.getBoundingClientRect();
+            res({ sliding: ${SLIDING}, kSliding: g.classList.contains('k-sliding'),
+              rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
+          } else if (performance.now() - t0 > 2000) res(null);
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      });
+    }); true`);
+    up(c);
+    const s = await ui<MidSlide | null>("window.__poked");
+    expect(s, "the inspector's group started its slide").not.toBeNull();
+    return { s: s as MidSlide, moved: moved as Rect };
+  }
+
+  it("settled is false while a group still moves, even once its slide's bookkeeping has ended", async () => {
+    // What the slides' fallback timers do when they fire before slow frames finish the
+    // transforms (CI): every group's `done` runs with its transform still under way.
+    const { s, moved } = await pokeMidSlide(`(g, all) => all.forEach((x) => x.dispatchEvent(
+      new TransitionEvent('transitionend', { propertyName: 'transform', bubbles: true })))`);
+    expect(s.kSliding, "done ran early (class gone)").toBe(false);
+    expect(off(s.rect, moved), "the group is still on its way").toBeGreaterThan(6);
+    expect(s.sliding, `settled must not hold mid-slide: ${JSON.stringify(s)}`).toBe(true);
+    await settled();
+    expect(off(await ui<Rect>(groupRect("inspector")), moved)).toBeLessThanOrEqual(6);
   });
 
   it("hovering a choice in the move chooser shows its preview", async () => {
