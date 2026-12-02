@@ -608,6 +608,29 @@ describe.each([
     expect(await dragDivider(a, "checks", "right", 10)).toBeGreaterThanOrEqual(240);
   });
 
+  it("a split lands where its preview drew it, with a narrow panel added by Show panel", async () => {
+    const a = await start();
+    // added without a load, so its own entry carries no minimum; narrower than Dockview's
+    // 100 px default, which a preview loading unstamped JSON would apply
+    await a.ui(
+      "void window.__kineticTest.registerPanel({ id: 't.thin', title: 'Thin', component: () => null, defaultPlacement: 'right' })",
+    );
+    await a.ui(`${L}.showPanel("t.thin")`);
+    await until(a, `!!${groupRect("t.thin")}`);
+    await a.settle();
+    expect(await dragDivider(a, "t.thin", "left", width - 70)).toBeLessThan(100);
+    const group = (await a.ui(GROUP_OF("preview"))) as string;
+    const choice = `{ k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(group)} }`;
+    const planned = (await a.ui(`${L}.previewChoice("checks", ${choice}).boxes`)) as (Rect & {
+      panels: string[];
+    })[];
+    expect(await a.ui(`${L}.applyChoice("checks", ${choice})`)).toBe(true);
+    for (const b of planned) {
+      const got = await settledRect(a, b.panels[0] as string);
+      expect(off(got, b), b.panels.join("+")).toBeLessThanOrEqual(1);
+    }
+  });
+
   const CRASH = `document.querySelector('[data-panel-error="test.crash"]')`;
   const TRY_AGAIN = `${CRASH}?.querySelector('button')`;
   async function showCrashy(a: AppHarness, crashes: boolean) {

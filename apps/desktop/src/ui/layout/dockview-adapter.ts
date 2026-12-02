@@ -142,6 +142,9 @@ export interface DockOptions {
   /** Renders panel `panelId` into `el`; returns the cleanup. */
   render(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void;
   tabs: TabHooks;
+  /** Makes a layout Dockview wrote (net sizes) ready to load: the caller's sizes and minimums.
+      Every twin load goes through it, so a preview is measured on what the dock would load. */
+  prepare(j: SerializedLayout): SerializedLayout;
 }
 
 export class Dock {
@@ -155,6 +158,7 @@ export class Dock {
     readonly el: HTMLElement,
     opts: DockOptions,
   ) {
+    this.prepare = opts.prepare;
     this.api = createDockview(el, {
       disableDnd: true, // Dockview never runs a drag; we do (Task 8)
       disableFloatingGroups: true, // and its Shift-drag-to-float must never fire
@@ -229,6 +233,8 @@ export class Dock {
   }
 
   private readonly onMouseDown: (e: MouseEvent) => void;
+
+  private readonly prepare: (j: SerializedLayout) => SerializedLayout;
 
   private readonly onKey: (e: KeyboardEvent) => void;
 
@@ -308,10 +314,10 @@ export class Dock {
     return this.boxesOf(this.api, this.el, moved);
   }
 
-  /** Loads `j` into the shadow twin and measures it. */
+  /** Loads `j` (as Dockview wrote it; prepared here) into the shadow twin and measures it. */
   measure(j: SerializedLayout, moved?: string): Box[] {
     const { api, el } = this.twinApi("shadow");
-    api.fromJSON(j);
+    api.fromJSON(this.prepare(j));
     return this.boxesOf(api, el, moved);
   }
 
@@ -323,16 +329,15 @@ export class Dock {
     index?: number,
   ): Box[] | null {
     const { api, el } = this.twinApi("shadow");
-    api.fromJSON(snap);
+    api.fromJSON(this.prepare(snap));
     if (!stackInto(api, panelId, groupId, index)) return null;
     return this.boxesOf(api, el, panelId);
   }
 
-  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at).
-      `prepare` makes that layout ready to load (the caller's minimums). */
-  lift(panelId: string, prepare: (j: SerializedLayout) => SerializedLayout = (j) => j): Box[] {
+  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at). */
+  lift(panelId: string): Box[] {
     const { api, el } = this.twinApi("lifted");
-    api.fromJSON(prepare(removePanel(this.api.toJSON(), panelId)));
+    api.fromJSON(this.prepare(removePanel(this.api.toJSON(), panelId)));
     return this.boxesOf(api, el);
   }
 

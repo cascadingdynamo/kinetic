@@ -261,7 +261,7 @@ function dragDeps(): DragDeps {
       return {
         dock: dockRect(),
         current,
-        lifted: lone ? d.lift(panelId, (j) => prepared(j, "net")) : current,
+        lifted: lone ? d.lift(panelId) : current,
         home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
       };
     },
@@ -454,6 +454,7 @@ export const layout = {
     if (dock) return;
     dock = new Dock(el, {
       render: renderPanel,
+      prepare: (j) => prepared(j, "net"),
       tabs: {
         menu: openTabMenu,
         press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
@@ -655,12 +656,12 @@ export const layout = {
     let json: SerializedLayout | undefined;
     if (choice.k === "stack") {
       if (group === panel.group.id && choice.index === undefined) return null;
-      boxes = d.measureStack(prepared(snap, "net"), panelId, group, choice.index);
+      boxes = d.measureStack(snap, panelId, group, choice.index);
     } else {
       if (!choice.side || !choice.scope) return null;
       const j = createBeside(snap, panelId, group, choice.side, choice.scope);
       if (!j) return null;
-      json = prepared(j, "net");
+      json = prepared(j, "net"); // what the dock loads; the twin prepares `j` the same way
       boxes = d.measure(j, panelId);
     }
     if (!boxes) return null;
