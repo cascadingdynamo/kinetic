@@ -21,7 +21,7 @@ Each value is read alone. An absent value is the default. A bad value is the def
 
 ## The files on disk
 - **settings.json** and **machine.json**: `{ "version": 2, "values": { "<setting id>": value } }`, read and written by `apps/desktop/src/main/keyed-file.ts`. Values are stored as they are and checked when read (`resolveValue`). Unknown ids, unknown top-level fields and a newer `version` are kept on every write: a file from a newer Kinetic is read per key, never reset.
-- **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint, safeZonesShowOptional }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Fields it doesn't know are kept.
+- **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint, safeZonesShowOptional }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Each field is read on its own: a bad one falls back to its own default and its raw value stays in the file until that field is written. Fields it doesn't know are kept.
 - A file that isn't valid JSON, or not the right shape, is kept as `<name>.bad` and replaced by defaults, with a notice. A file that can't be read at all gives defaults for the session and is never written. One notice covers every core setting with a bad value; their ids go to the diagnostics log.
 - `SettingsStores.load` in `apps/desktop/src/main/settings.ts` runs the migration, loads the three files and lists the bad ids.
 

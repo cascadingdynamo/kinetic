@@ -146,6 +146,23 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.37);
   });
 
+  it("a v1 file with one odd state field keeps every other value (I2)", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ ...v1, recent: "oops", window: { ...v1.window, width: 0 } }),
+    );
+    const r = await SettingsStores.load(dir);
+    expect(r.notice).toBeUndefined();
+    expect(r.state.get()).toMatchObject({
+      lastProject: v1.lastProject,
+      layout: v1.layout,
+      dismissedCompactHint: true,
+      safeZonesShowOptional: false,
+      recent: [],
+    });
+    expect(readJson("state.json").recent).toBe("oops");
+  });
+
   it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);

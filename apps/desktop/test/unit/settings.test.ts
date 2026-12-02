@@ -132,6 +132,55 @@ describe("StateStore.load", () => {
   });
 });
 
+describe("StateStore: one bad field costs only itself (I2)", () => {
+  const good = {
+    version: 1,
+    window: { x: 10, y: 20, width: 900, height: 700, maximized: false },
+    recent: ["/a", "/b"],
+    lastProject: "/a",
+    layout: { grid: 1 },
+    dismissedCompactHint: true,
+    safeZonesShowOptional: false,
+    extra: "kept",
+  };
+  const cases: [string, unknown][] = [
+    ["window", { ...good.window, width: 0 }],
+    ["recent", "oops"],
+    ["dismissedCompactHint", "yes"],
+    ["lastProject", 5],
+    ["safeZonesShowOptional", null],
+  ];
+  for (const [field, bad] of cases) {
+    it(`a bad ${field} falls back alone, and stays in the file until it is written`, async () => {
+      writeFileSync(join(dir, "state.json"), JSON.stringify({ ...good, [field]: bad }));
+      const { store, notice } = await StateStore.load(dir);
+      expect(notice).toBeUndefined();
+      expect(readdirSync(dir)).not.toContain("state.json.bad");
+      const { version: _v, extra: _e, ...known } = good;
+      const expected: Record<string, unknown> = { ...known, extra: "kept" };
+      if (field === "lastProject") delete expected.lastProject;
+      else expected[field] = (DEFAULT_STATE as Record<string, unknown>)[field];
+      expect(store.get()).toMatchObject(expected);
+      // another field written: the bad raw value is still there
+      const other = field === "layout" ? "recent" : "layout";
+      await store.update({ [other]: other === "recent" ? ["/c"] : { grid: 2 } });
+      expect(readJson("state.json")[field]).toEqual(bad);
+      expect(readJson("state.json").extra).toBe("kept");
+      // the field itself written: the new value replaces it
+      const fresh = (DEFAULT_STATE as Record<string, unknown>)[field] ?? "/new";
+      await store.update({ [field]: fresh });
+      expect(readJson("state.json")[field]).toEqual(fresh);
+    });
+  }
+
+  it("a top level that isn't an object is still broken: kept as .bad", async () => {
+    writeFileSync(join(dir, "state.json"), "[1, 2]");
+    const { notice } = await StateStore.load(dir);
+    expect(notice).toBe("Settings were unreadable and were reset");
+    expect(readdirSync(dir)).toContain("state.json.bad");
+  });
+});
+
 describe("StateStore.update", () => {
   it("persists a patch and reloads it", async () => {
     const { store } = await StateStore.load(dir);
