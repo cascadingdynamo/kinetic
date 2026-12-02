@@ -119,6 +119,9 @@ export const SMALL_WORDS: readonly string[] = [
   "from",
 ];
 
+/** Units, always lower case, Title Case included ("Export at 24 fps", copy.md Numbers and units). */
+export const UNITS: readonly string[] = ["fps", "px", "ms"];
+
 /** Capitalised inside sentence case too. */
 export const PROPER_NOUNS: readonly string[] = [
   "Kinetic",
@@ -183,8 +186,11 @@ export const BUTTON_VERBS: readonly string[] = [
 /** Words a button never is, whatever follows. */
 const NEVER_BUTTONS = ["OK", "Yes", "Submit"];
 
-/** Slots whose text may end in one "…" (a command that needs more input). */
-const ELLIPSIS_SLOTS: readonly Slot[] = ["menu", "button", "title"];
+/**
+ * Slots whose text may end in one "…" (a command that needs more input). Not titles: a dialog's
+ * title is the command without the ellipsis (copy.md, Ellipsis).
+ */
+const ELLIPSIS_SLOTS: readonly Slot[] = ["menu", "button"];
 const NO_PERIOD_SLOTS: readonly Slot[] = ["toast", "status", "console", "menu"];
 const PERIOD_SLOTS: readonly Slot[] = ["errorWhat", "errorFix"];
 
@@ -231,8 +237,9 @@ function setFirstLetter(tok: string, upper: boolean): string {
 
 /**
  * The guide's Title Case for shown text: every word's first letter capitalised except
- * SMALL_WORDS that are neither first nor last. Placeholders, quoted names, numbers and file
- * names stay as they are; so do the other letters of each word ("MP4", "Don't").
+ * SMALL_WORDS that are neither first nor last, and UNITS, which are always lower case.
+ * Placeholders, quoted names, numbers and file names stay as they are; so do the other letters of
+ * each word ("MP4", "Don't").
  */
 export function titleCase(text: string): string {
   const words = (text.match(TOKEN) ?? []).filter(isWord);
@@ -242,6 +249,7 @@ export function titleCase(text: string): string {
     i += 1;
     if (!hasCase(tok)) return tok;
     const core = tok.replace(/[^\p{L}'’]/gu, "").toLowerCase();
+    if (UNITS.includes(core)) return setFirstLetter(tok, false);
     const middle = i > 0 && i < words.length - 1;
     return setFirstLetter(tok, !(middle && SMALL_WORDS.includes(core)));
   });
@@ -324,10 +332,7 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
   if (text.includes("...")) add("ellipsis", 'three dots: use one "…" character');
   if (text.includes("…")) {
     if (!ELLIPSIS_SLOTS.includes(slot))
-      add(
-        "ellipsis",
-        `"…" is only for menu items, buttons and titles that need more input, not ${slot}`,
-      );
+      add("ellipsis", `"…" is only for menu items and buttons that need more input, not ${slot}`);
     else if (text.indexOf("…") !== text.length - 1) add("ellipsis", '"…" goes only at the end');
   }
 

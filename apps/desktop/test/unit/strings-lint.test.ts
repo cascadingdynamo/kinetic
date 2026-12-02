@@ -15,6 +15,7 @@ import {
   SMALL_WORDS,
   TITLE_SLOTS,
   titleCase,
+  UNITS,
   WORD_RANGE,
 } from "../../src/shared/strings/lint.js";
 
@@ -171,6 +172,16 @@ describe("case", () => {
     expect(titleCase("close {panel}")).toBe("Close {panel}");
     expect(titleCase("open project.json")).toBe("Open project.json");
   });
+
+  it('keeps units lower case in Title Case (copy.md: "24 fps")', () => {
+    expect(UNITS).toContain("fps");
+    expect(titleCase("export at 24 fps")).toBe("Export at 24 fps");
+    expect(titleCase("frame rate (fps)")).toBe("Frame Rate (fps)");
+    expect(lint("menu", "Export at 24 fps")).toEqual([]);
+    expect(lint("label", "Frame Rate (fps)")).toEqual([]);
+    expect(rules("label", "Frame Rate (Fps)")).toEqual(["case"]);
+    expect(rules("description", "Plays at 24 Fps.")).toEqual(["case"]);
+  });
 });
 
 describe("length and words", () => {
@@ -198,11 +209,16 @@ describe("ellipsis and periods", () => {
     expect(rules("menu", "Open Project...")).toEqual(["ellipsis"]);
   });
 
-  it("allows … only at the end of a menu item, button or title", () => {
+  it("allows … only at the end of a menu item or button", () => {
     expect(lint("menu", "Open Project…")).toEqual([]);
     expect(lint("button", "Choose Folder…")).toEqual([]);
     expect(rules("toast", "Opening project…")).toEqual(["ellipsis"]);
     expect(rules("menu", "Open… Project")).toEqual(["ellipsis"]);
+  });
+
+  it("never ends a title in …: the dialog title is the command without it (copy.md)", () => {
+    expect(lint("title", "Save Layout Preset")).toEqual([]);
+    expect(rules("title", "Save Layout Preset…")).toEqual(["ellipsis"]);
   });
 
   it("needs no final period on toasts, status, console and menus", () => {
@@ -261,6 +277,16 @@ describe("opt-outs", () => {
         optOuts: { "a.b": { rule: "button-verb", reason: "test" } },
       }),
     ).toEqual([]);
+  });
+
+  it("silences only its own rule: another rule on the same key still fires", () => {
+    const optOuts = { "a.b": { rule: "button-verb" as const, reason: "test" } };
+    expect(lintEntry("a.b", entry("button", "OK!"), { optOuts }).map((f) => f.rule)).toEqual([
+      "banned",
+    ]);
+    expect(lintEntry("a.c", entry("button", "OK"), { optOuts }).map((f) => f.rule)).toEqual([
+      "button-verb",
+    ]);
   });
 
   it("fails a stale opt-out (no such key, or the rule no longer fires) and one without a reason", () => {
