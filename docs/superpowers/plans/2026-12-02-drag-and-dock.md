@@ -1,0 +1,505 @@
+# Drag and dock (option A, the Quiet look, safe-zone library) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (the owner's choice) to implement this plan task by task. Each task gets a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks it against this plan and the design doc before the next task starts. At the end, a whole-branch review runs: the code-review plugin **plus a security pass**, because Task 13 adds a bridge call that reads user files. UI tasks load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing), and the brief to every subagent says so. Steps use checkbox (`- [ ]`) syntax.
+
+**Goal:** Build the owner-approved dock prototype (`spikes/dock-option-a/`, option A, round 4) in the app:
+- the track grammar for dragging panels;
+- the Quiet look;
+- per-panel minimum sizes;
+- a visible focus ring on tabs, and tab badges for Live Checks and Output;
+- tabs built from the kit, so the dock-tab opt-outs leave the look guards;
+- the safe zones, ported as a user library.
+
+**Architecture:**
+- A pure tree (`layout/dock-tree.ts`) with converters to and from Dockview's JSON, and a pure planner (`layout/seams.ts`) ported from the prototype's `<tree-core>`.
+- `drag.ts` stays a state machine with injected geometry. `Overlay.tsx` draws its view.
+- Dockview stays behind the adapter and loses its hidden twins. Pure geometry replaces them, held to the real dock by a property test.
+- Safe zones are a zone registry in `apps/desktop/src/ui/safe-zones/` (built-ins plus the user's library folder), drawn over the Preview. They are guidance only.
+
+**Tech Stack:** Electron 45, React, dockview-core 8.11.0 (pinned), zod 4, Vitest 5, TypeScript 7, Biome.
+
+**Spec:** `docs/superpowers/specs/2026-12-02-drag-and-dock-design.md` (the design; section numbers below refer to it), `docs/superpowers/specs/2026-11-30-m2-app-shell-design.md` §8.3–8.4, and the addendum of `docs/decisions/0004-docking-drag-model.md`. Behavioural truth: `spikes/dock-option-a/index.html` and its tests.
+
+**Branch:** `drag-dock` from `origin/main`, in `kinetic-worktrees/drag-dock`. Its first commit holds the design and this plan. Before Task 2, merge `main` once it has PR #34 (test reliability) and the settings registry (#22, needed from Task 13). PR body: `Closes` the dock-redesign issue if one exists, and `Part of #8` (safe zones; editing comes later).
+
+## Global Constraints
+- **The prototype is the truth.** Each task cites the prototype lines it ports. A behaviour the prototype shows and this plan doesn't mention is ported as shown, not reinvented. A deliberate difference is listed in the design doc with its reason.
+- **Layering:** only `apps/desktop/src/ui/layout/` imports `dockview-core`. `dock-tree.ts` and `seams.ts` import nothing from Dockview or the DOM. `npm run arch` enforces the package layers, and a unit test checks these two files' imports.
+- **UI rules** (CLAUDE.md):
+  - no content shifts: reserve badge slots; a tab making room uses a transform; toasts hide with `visibility`;
+  - no AI-default styling;
+  - counts are badges, words go in tooltips and names;
+  - tokens only.
+- **Look guards:** opt-outs only shrink. The new overlay has at most **one** measured-geometry line (a single `boxStyle(rect)` helper). The three dock-tab opt-outs are deleted in Task 6, and the "lists the opt-outs" tests are updated to match.
+- **Tests:** test first in every task.
+  - Integration tests use the test-reliability helpers (`settle()`, `waitFor()`, `expectChange()`, `INPUT_WAIT_MS`). There are no sleeps, and the no-sleep guard stays green.
+  - "Flaky means bug": root-cause, never retry or loosen.
+  - Drag geometry is asserted at both 1280×800 and 2259×1271, as today.
+- **Commits:** Conventional Commits with lowercase subjects and no attribution lines. The pre-commit `check:fast` is never skipped. Run the full `npm run check` before each task ends.
+- **Shell:** node needs `export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"` in every Bash call.
+- **Owner review is remote:** look changes go to the owner as a published artifact page (laptop browser first). Kit snapshot changes come with the `npm run kit:snapshots` report published.
+- **Open questions** (design §10) default to the recommended answer. If the owner answers otherwise before the affected task, that task follows the answer:
+  - Q1 → Task 5;
+  - Q2 → Task 7;
+  - Q3 → Task 14.
+
+## Review Focus
+1. **The drawn slot versus where the panel lands.** The pure geometry must match Dockview's real layout: gap, rounding, sash width and minimum constraints. The bound is 2 px. Task 1 measures it, and Task 10's property test holds it at both sizes.
+2. **Converter round trips.** Group ids, active tabs, sizes, every preset and old saved layouts (the `problems` → `checks` rename) must survive `fromSerialized` → `toSerialized`. Task 2.
+3. **The drag and the menus reaching different results.** One planner feeds both. Task 11 proves the two sets are equal.
+4. **Content shifts:**
+   - tab width while badge counts change;
+   - tabs making room for the chip;
+   - toasts during a drag;
+   - the Preview toolbar while switching safe zones.
+
+   Each has a measured test.
+5. **The bridge call that reads the library folder (Task 13):** path confinement, symlinks, size cap, schema validation, and no write path.
+6. **Guards weakened instead of met:** look at every changed `OPT_OUTS`, `TIMERS` and `MEASURED` entry in the diff.
+
+---
+
+### Task 1: Spike: how Dockview 8.11 lays out a gap and honours sizes (no product code)
+
+**Files:**
+- Create: `docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`
+- Scratch only, not committed: a throwaway page or integration file under the scratchpad
+
+Answer each question with evidence (code read in `node_modules/dockview-core` plus a measurement in a launched app at 1280×800):
+
+- [ ] **Step 1:** With `theme.gap = 4`:
+  - Is the gap only between groups, or also at the dock edges?
+  - Are the sizes in `toJSON()` with or without the gap?
+  - Record the formula that turns a node's JSON `size` into its group element's box.
+- [ ] **Step 2:** Does `fromJSON` of a tree whose sizes sum exactly to the parent give each group exactly that size, or does it rescale? Measure for 2, 3 and 5 siblings, nested 3 deep.
+- [ ] **Step 3:** Are `minimumWidth`/`minimumHeight` in the `panels` entries of a loaded layout honoured by sash drags, and by `fromJSON` when the sizes violate them? Record what Dockview does in that case: clamps, rescales siblings, or ignores.
+- [ ] **Step 4:** Does `panel.api.moveTo({ group, position: "center", index })` put the tab at `index`?
+- [ ] **Step 5:** Port the prototype's `layout()`/`boxOf()` (`index.html:777`, `:951`) with the formula from Step 1, and compare its boxes with Dockview's for the Edit and Compact presets and 20 random trees. Record the largest difference.
+- [ ] **Step 6:** Commit the findings. **If the largest difference is over 2 px, or Step 3 shows Dockview ignores constraints on load, stop and report** before Task 2. The design's fallback (one shadow twin measuring only the hovered plan) then needs the owner's go-ahead in the plan.
+
+```bash
+git add docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md
+git commit -m "docs(dock): dockview gap and size spike findings"
+```
+
+### Task 2: The pure dock tree and the Dockview converters
+
+**Files:**
+- Create: `apps/desktop/src/ui/layout/dock-tree.ts`
+- Test: `apps/desktop/test/unit/layout-dock-tree.test.ts`
+
+**Interfaces (produces):**
+- `type DockLeaf = { t: "leaf"; id: string; tabs: string[]; active: string }`
+- `type DockSplit = { t: "split"; dir: "row" | "col"; kids: DockTree[]; sizes: number[] }` (sizes are fractions that sum to 1)
+- `type DockTree = DockLeaf | DockSplit`
+- `normalize`, `removePanel(tree, pid) → { tree: DockTree | null; lone: string | null }`, `addTab(tree, gid, pid, index)`, `wrapLeaves(tree, W, side, leaf, share)`, `shape(tree)`, `leavesOf`, `groupOf`. These are ported from `index.html:692`–`774`, behaviour unchanged.
+- `layoutRects(tree, area: Rect, gap: number) → Map<string, Rect>` (group id → box), using the formula from Task 1.
+- `fromSerialized(j: SerializedLayout): DockTree`
+- `toSerialized(tree, size: { width; height }, panels: SerializedLayout["panels"], minOf: (panelId) => { width: number; height: number }) → SerializedLayout`
+  - Sizes become integer px by largest remainder.
+  - `minimumWidth`/`minimumHeight` are stamped into each `panels` entry.
+  - `activeGroup` is kept when that group still exists.
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Port `test-tree.cjs` lines 194–198 (remove cases) and the tab-drop and normalize cases.
+  - Converters:
+    - each built-in preset round-trips (`toSerialized(fromSerialized(j))` deep-equals `j` up to ±1 px sizes and the stamped minimums);
+    - a 200-case property test on random trees (depth ≤ 4, ≤ 8 groups, 1–3 tabs each) in both directions;
+    - a root holding one leaf;
+    - a layout saved before the rename (`problems`) still converts after `migrateLayout`.
+  - `layoutRects` of the Edit preset equals the boxes Task 1 measured.
+  - An imports test: the file imports nothing but types from `./tree.js`/`dockview-core`, and no DOM globals.
+- [ ] **Step 2:** `npx vitest run apps/desktop/test/unit/layout-dock-tree.test.ts` → FAIL.
+- [ ] **Step 3:** Implement. `presets.ts` keeps producing JSON. Its `removePanel` stays the old one until Task 10 deletes `tree.ts`.
+- [ ] **Step 4:** The tests pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(layout): pure dock tree with dockview converters`.
+
+### Task 3: The seam planner
+
+**Files:**
+- Create: `apps/desktop/src/ui/layout/seams.ts`
+- Test: `apps/desktop/test/unit/layout-seams.test.ts`
+
+**Interfaces (produces):**
+- `seamLines(tree, area, gap) → Line[]` (`index.html:804`). Each `Line` has `{ o: "h" | "v"; pos; ticks: number[]; cands: Cand[] }`, and each `Cand` has `{ side; W: string[]; s; e; a; b }`.
+- `slotShare(base, W, cand, area, gap)` (`index.html:838`), with the 72 px slot clamp.
+- `planSplit(tree, pid, cand, newId, area, gap, minOf) → { plan; newId; dir } | { plan: null; noop?: true; off?: true }` (`index.html:853`). The 60 px rule becomes `minOf(groupId)` per axis: a group's min is the largest of its tabs' minimums. It is kept only when today's layout is not already tighter, as in the prototype.
+- `planTab(tree, pid, gid, index)` (`index.html:877`).
+- `bestSpan(L, anchor, lo, hi, evalCand, side)`, `reach(L, anchor, evalCand)`, `newSel`, `nextSel` (`index.html:886`–`915`).
+- `describe(tree, drop, title) → string`, the result sentence (`index.html:1373`–`1387`):
+  - "Timeline is now a tab with Preview"
+  - "Timeline now sits under Preview and Inspector"
+  - "Problems is now a full-height column on the right"
+  - "Timeline now spans the full width at the bottom"
+- `menuLabel(tree, drop, title) → string`, the shortened menu form: "Under Preview and Inspector", "Full width at the bottom", "Full-height column on the right", "Left of Preview".
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Port every `check(...)` in `spikes/dock-option-a/test-tree.cjs`, with the same names and expected shapes:
+    - the selection cases;
+    - Timeline under Preview and the slides;
+    - the bStart cases;
+    - slot edges on the seam;
+    - right-edge cases;
+    - the Compact tab drop;
+    - no-ops;
+    - the pointer-side cases;
+    - "slots off their seam: 0" and "track mismatches: 0" over the same random layouts (seeded).
+  - Add:
+    - the minimum-size refusal with a 200 px `minOf` for one panel (a drop that would squeeze it is `off`, and one that doesn't is offered);
+    - `describe`/`menuLabel` for each case above;
+    - a benchmark: 12 groups, all candidates evaluated in under 16 ms on this machine (logged; asserted under 50 ms so a slow CI runner doesn't flake).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Port. Keep the prototype's comments; they are the rationale.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(layout): seam planner from the dock prototype`.
+
+### Task 4: Per-panel minimum sizes
+
+**Files:**
+- Modify: `apps/desktop/src/ui/panels/registry.ts` (`minSize?: { width?: number; height?: number }`, `DEFAULT_PANEL_MIN`, `minOf(panelId)`)
+- Modify: `apps/desktop/src/ui/layout/api.ts` (every load goes through `toSerialized` with `minOf`, so registry minimums are stamped and stale stamps in saved layouts are replaced)
+- Test: `apps/desktop/test/unit/panel-registry.test.ts` (extend), `apps/desktop/test/integration/app-layout.test.ts` (one case)
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Unit:
+    - `minOf` falls back to 60 × 60;
+    - a registered `minSize` wins per axis;
+    - a group min is the largest of its tabs';
+    - a saved layout stamped with other numbers is re-stamped on load.
+  - Integration, at 1280×800: register a test panel with `minSize: { width: 240 }` (test hook), show it, and drag its sash toward it with real mouse input. `settle()`, then its width is ≥ 240 − 1.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(panels): per-panel minimum sizes`.
+
+### Task 5: The Quiet look and the tab focus ring
+
+**Files:**
+- Modify: `apps/desktop/src/ui/look/tokens.css`
+  - base block: the warm neutrals (design §3; Q1). If the owner chose dock-only, define them as dock tokens used only by `.k-dockview` instead.
+  - new tokens: `--k-dock-gap` 4px, `--k-radius-dock` 2px, `--k-dock-ring`, `--k-tab-underline`, `--k-tab-underline-active`, `--k-sash-hover`, `--k-sash-active`
+- Modify: `apps/desktop/src/ui/layout/layout.css` (the Quiet rules, `index.html:221`–`230`), `apps/desktop/src/ui/layout/dockview-adapter.ts` (`THEME.gap` from the token, read once at mount)
+- Test:
+  - `apps/desktop/test/integration/app-look.test.ts` (extend);
+  - the kit contrast tests (they recompute every pair);
+  - kit snapshots rebaselined.
+
+Steps:
+
+- [ ] **Step 1: failing tests** (computed styles, at both sizes):
+  - the gap between two adjacent groups equals `--k-dock-gap`, and so does the gap at each dock edge;
+  - each group has the 2 px radius and the inset ring;
+  - the strip background equals the panel's;
+  - inactive tab text is faint;
+  - the active tab has the 30 % underline, and only the focused group's active tab has the accent underline;
+  - no tab has the old top accent shadow;
+  - **focus ring:** Tab from the menu bar into the dock, and the first dock tab is focused with `:focus-visible`. Its outline is solid, at least 2 px, accent, and its outline box (the rect inset by the offset) lies inside the tab's rect, so the strip can't clip it. A mouse click on a tab still leaves focus where it was.
+  - every text pair in the kit contrast test still passes AA.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. No raw px outside `tokens.css`.
+- [ ] **Step 4:**
+  - Pass. Then `npm run kit:snapshots -- --update`, look at the report, and publish it for the owner (artifact).
+  - With `KINETIC_LOOK_SHOTS`, save the dock at both sizes beside the prototype's Quiet look and add them to the same page.
+  - Then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(look): quiet dock look and a visible tab focus ring`.
+
+### Task 6: Tabs built from the kit (the dock-tab opt-outs go)
+
+**Files:**
+- Modify: `apps/desktop/src/ui/layout/dockview-adapter.ts`
+  - `KTab` mounts one React root rendering `DockTabContent`: the title, an empty badge slot, and a kit `IconButton size="sm"` with `CloseIcon` and the label "Close <panel>";
+  - `CLOSE_SVG` and `createElement("button")` are deleted;
+  - the root unmounts on `dispose` (microtask).
+- Create: `apps/desktop/src/ui/layout/DockTabContent.tsx`
+- Modify: `apps/desktop/test/unit/look-kit.test.ts` and `apps/desktop/test/unit/look-icons.test.ts` (delete the three dock-tab entries; update the "lists the opt-outs" expectations)
+- Test: `apps/desktop/test/unit/layout-tab.test.ts` (new)
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Guard tests: delete the three dock-tab entries and shorten the "lists the opt-outs" expectations first. The guards now fail, because the adapter still has those lines and they are no longer listed.
+  - Unit (jsdom):
+    - a `KTab` renders the title, the kit icon button with the label, and the badge slot;
+    - after `dispose` no React root is left (counted through a test seam);
+    - 50 open/close cycles leave none.
+  - Integration (existing tests stay green): the close button closes, right-click opens the tab menu, Shift+F10 on a focused tab opens it, and a double-click maximises.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `refactor(layout): dock tabs from kit parts, without the guard opt-outs`.
+
+### Task 7: Tab badges, and both registry fields in the extension API
+
+**Files:**
+- Modify: `apps/desktop/src/ui/look/kit/BadgeGroup.tsx` and `apps/desktop/src/ui/look/kit.css` (`place="tab"`), `apps/desktop/src/ui/look/KitShowcase.tsx` (show it)
+- Modify: `apps/desktop/src/ui/panels/registry.ts` (`tabBadge?: FC`), `apps/desktop/src/ui/layout/DockTabContent.tsx` (renders it in the slot)
+- Modify: `apps/desktop/src/ui/panels/builtins.tsx`
+  - Live Checks: one slot holding the most severe non-zero count (Q2);
+  - Output: the unseen errors.
+- Modify: `apps/desktop/src/ui/extension-api/index.ts` (`ApiPanel.minSize`, `ApiPanel.tabBadge: FC<{ api }>`; `KINETIC_API_VERSION` 0.3.0), `npm run api:snapshot`
+- Test:
+  - `apps/desktop/test/contract/` (a panel with both fields);
+  - `apps/desktop/test/unit/` (the badge component's counts and words);
+  - `apps/desktop/test/integration/app-look.test.ts` (tab width).
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Unit: 0 errors and 0 warnings gives an empty slot; 3 warnings gives the warning badge "3"; 2 errors and 3 warnings gives the error badge "2"; 120 gives "99+". The tooltip and accessible words say both counts ("2 errors, 3 warnings"). There is no live region and no button.
+  - Integration: the Live Checks tab's rect is identical with 0, 3 and 120 checks (a fixture project with broken clips, through the existing check fixtures), and so is Output's with 0 and 5 unseen errors. The tab's accessible name includes the words.
+  - Contract: an extension panel's `tabBadge` renders with `api`, and its `minSize` reaches `minOf`. The API surface test fails until the snapshot and the version move.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Update `docs/guide/app-shell.md` (panel fields; API members) in the same commit.
+- [ ] **Step 4:** Pass. Then `npm run kit:snapshots -- --update`, publish the report, and the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(panels): tab badges for live checks and output`.
+
+### Task 8: The drag state machine (track grammar)
+
+**Files:**
+- Rewrite: `apps/desktop/src/ui/layout/drag.ts`
+- Test: `apps/desktop/test/unit/layout-drag.test.ts` (rewrite; fake geometry as today)
+
+**Interfaces (produces):**
+- `DragDeps.begin(panelId, tabEl) → DragGeometry`, where `DragGeometry` is `{ dock: Rect; tree: DockTree; gap; strips: { group; rect; mids: number[] }[]; touch: boolean; minOf }`.
+- `DragDeps.render(view: OverlayView | null)`.
+- `OverlayView` holds:
+  - `{ scrims: Rect[]; bands: { rect; on }[]; tracks: Track[]; reach: Track[] | null; home: Rect & { on: boolean } }`;
+  - `{ wash: Rect | null; slot: (Rect & { edge: Side; fresh: boolean }) | null; afters: Line[]; keep: Rect | null; bar: (Rect & { bump: -1 | 0 | 1 }) | null }`;
+  - `{ chip: { group; index; title } | null; ghost: { title; x; y; void: boolean } | null }`.
+- `DragEnd` is `{ kind: "apply"; panelId; drop: Drop } | { kind: "cancel"; panelId; reason }`, where `Drop` is `{ k: "tab"; group; index } | { k: "split"; plan: DockTree; newId }`.
+- Exported constants: `DRAG_THRESHOLD = { mouse: 4, touch: 6 }`, `BAND_HALF = { mouse: 9, touch: 14 }`, `HOME_HYSTERESIS = 8`, `GHOST_OFFSET`, `GHOST_OFFSET_TOUCH`. They are listed in the motion guard's `TIMERS` only if one is a time, and none is.
+
+Steps:
+
+- [ ] **Step 1: failing tests** (fake geometry, the Edit and Compact trees from the prototype):
+  - threshold per pointer type;
+  - a tab press in a maximised group never drags;
+  - hit order (`index.html:1190`): outside the dock, own strip = home, another strip with an index from the midpoints, band, home with 8 px of hysteresis, body = last tab, none;
+  - bands never overlap a strip or the gutter beside it, and the top edge has no band;
+  - crossing bands: the seam being slid along wins, also through a strip notch;
+  - pointer-side hysteresis;
+  - slide selection, with no memory past the anchor;
+  - dashed `keep` exactly when the span is today's layout;
+  - `pending` on a band with nothing openable;
+  - the bump direction;
+  - an unchanged frame does not call `render` again;
+  - Esc, blur, pointercancel, `changed()` and a release on none all end in cancel;
+  - a release on a seam applies that plan;
+  - a release on a strip applies the tab drop at that index.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Nothing about the compass is left in this file.
+- [ ] **Step 4:** Pass, then the full `npm run check`. Integration drag tests are expected to fail until Task 10, so mark the old compass tests `it.skip` with `// replaced in task 10`, and Task 10 deletes them.
+- [ ] **Step 5:** Commit `feat(layout): drag state machine for the track grammar`.
+
+### Task 9: The overlay (and the compass goes)
+
+**Files:**
+- Rewrite: `apps/desktop/src/ui/layout/Overlay.tsx` (the layers of design §5.5; one `boxStyle(rect)` helper; `data-rect` on each element; the ghost keeps `data-at`; it hosts the kit `Announce` for the result sentence)
+- Modify: `apps/desktop/src/ui/layout/layout.css` (the overlay rules from `index.html:142`–`172` and `:228`–`240`, all tokens)
+- Modify: `apps/desktop/src/ui/look/tokens.css`
+  - add: `--k-seam-band`, `--k-seam-band-on`, `--k-track`, `--k-track-tick`, `--k-track-cap`, `--k-reach`, `--k-reach-tick`, `--k-reach-cap`, `--k-keep`, `--k-after`, `--k-drag-scrim`, `--k-slot-fill`, `--k-slot-line`, `--k-drag-wash`, and the sizes `--k-track-tick-len`, `--k-track-cap`, `--k-drag-bar`;
+  - delete: `--k-compass-*`.
+- Modify: `apps/desktop/src/ui/look/kit.css` (`body.k-dragging .k-toast-stack { visibility: hidden }`; the kit owns its class)
+- Delete: `apps/desktop/src/ui/layout/regions.ts` and its tests; `DockSideIcon`/`DockStackIcon` in `apps/desktop/src/ui/look/icons.tsx` and the showcase
+- Modify: `apps/desktop/test/unit/look-units.test.ts` (the `MEASURED` entries become the one `boxStyle` line)
+- Test: `apps/desktop/test/unit/layout-overlay.test.ts` (new, jsdom render)
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Render each `OverlayView` from Task 8's fixtures and assert:
+    - the classes, `data-rect` values and layer order;
+    - the slot's `data-edge`;
+    - `is-on` on the hovered band;
+    - caps only on reach tracks;
+    - a dashed `keep` and no slot when keeping;
+    - the ghost's `is-void`;
+    - the tabs after the chip index get `is-making-room` and their layout boxes don't change (a transform only).
+  - Under `reducedMotion()` (stubbed):
+    - no `is-bump` class;
+    - the slot is rendered at full size on its first frame (no `fresh` start box);
+    - `snapBack` hides at once.
+  - Guards: no `--k-compass` token, no `regions.ts`, `MEASURED` has exactly one overlay line, and the showcase test still passes without the two icons.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Refresh the kit snapshots (the icons left the showcase) and publish the report.
+- [ ] **Step 4:** Pass, then the full `npm run check` (integration drag tests still skipped).
+- [ ] **Step 5:** Commit `feat(layout): track overlay; remove the compass`.
+
+### Task 10: Wire it in; drag integration tests
+
+**Files:**
+- Modify: `apps/desktop/src/ui/layout/api.ts`
+  - `dragDeps` builds the geometry from `fromSerialized(toJSON())`, `dock.strips()` and `minOf`;
+  - `previewDrop`/`applyDrop` replace `previewChoice`/`applyChoice`: a tab drop uses `stack` with its index, a split loads `toSerialized(plan)`, then both slide, focus the moved tab and announce `describe(...)`.
+- Modify: `apps/desktop/src/ui/layout/dockview-adapter.ts`
+  - add: `strips()`, `setMakingRoom` on `KTab`, and the fresh-group fade in `slideFrom`;
+  - delete: `measure`, `measureStack`, `lift`, the twins and the inert tab.
+- Delete: `apps/desktop/src/ui/layout/tree.ts` and its tests. Move `presets.ts` onto `dock-tree.ts` through the converters, so presets are built as trees and serialised.
+- Rewrite: `apps/desktop/test/integration/app-drag.test.ts`
+- Modify: `apps/desktop/src/ui/test-hooks.ts` (layout hook: `targets`, `previewDrop`, `onDropHover`)
+
+Steps:
+
+- [ ] **Step 1: failing tests** in `app-drag.test.ts`, at both sizes.
+  - Use `expectChange` before each input, `settle()` after each release, and `waitFor` on named conditions only.
+  - For each drop, read the drawn slot's `data-rect`, release, then every group's box is within **2 px** of the planned boxes. Cover:
+    - Inspector onto Preview's strip as a tab, at index 1 (the chip is drawn in the strip, and the tabs after it make room);
+    - Timeline onto Preview's bottom seam, then slide right: the bar covers Preview and then Preview + Inspector, the slot keeps its top edge on the seam, and it lands under both;
+    - Live Checks to the right dock edge: a full-height column;
+    - Compact: Timeline into the Live Checks strip.
+  - **Property:** 30 seeded random drops (a random panel, a random drawn band segment, random slide) at each size; every one lands within 2 px of its slot.
+  - At pick-up, bands exist on the left, right and bottom edges, none on the top edge, and none overlapping any strip.
+  - A slide to today's layout draws `keep` and no slot, and the release changes nothing (the signature is equal).
+  - Lone pick-up then release on home: no change.
+  - Esc mid-drag: no change, and the overlay is gone.
+  - A drop that would squeeze a 240 px-minimum test panel draws no band there.
+  - Kept from today's file:
+    - text selection shows no overlay;
+    - a clip-like pointer drag inside a panel shows no overlay;
+    - a native file drag shows no overlay;
+    - after a drop that rebuilds the dock, focus is on the moved tab.
+  - A toast shown before the drag has `visibility: hidden` during it and its box unchanged.
+  - With reduced motion emulated, after a drop the next frame has no running animations.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Delete the `it.skip` compass tests.
+- [ ] **Step 4:** Pass, then the full `npm run check`. Then 10 runs of `app-drag.test.ts` under the stress mode (`scripts/test-integration-stress.mjs`) with zero failures. A failure is root-caused, not retried.
+- [ ] **Step 5:** Commit `feat(layout): drag and dock with the track grammar`.
+
+### Task 11: The keyboard path (tab menu and Move panel…)
+
+**Files:**
+- Modify: `apps/desktop/src/ui/layout/api.ts`
+  - `targets(panelId)`;
+  - step one: "Tab with <panel>…" and "Next to <panel>…";
+  - step two: `menuLabel`, narrowest first, duplicates by `shape` dropped;
+  - tab slots: "First tab", "After <tab>";
+  - focus or hover previews the drop (slot, hairlines, bar; no bands);
+  - choosing applies it with the same slide, focus and announcement.
+- Modify: `apps/desktop/test/integration/app-layout.test.ts` (the tab-menu, Ctrl+K and focus-after tests get the new labels)
+- Test: `apps/desktop/test/unit/layout-targets.test.ts` (new)
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Unit property: for the Edit, Compact and 100 seeded random trees, the set of plan shapes reachable by the drag (every candidate the drag would draw, every strip index, every body) **equals** the set listed by `targets` across both menu steps.
+  - Labels for the prototype's four "Try these" cases.
+  - Integration, at both sizes:
+    - right-click the Live Checks tab, then "Next to Preview…", lists "Above Preview", "Under Preview", "Left of Preview" and "Right of Preview" with no duplicates;
+    - focusing "Under Preview" draws a slot whose `data-rect` equals `previewDrop(...)`, and choosing it lands within 2 px;
+    - Ctrl+K "Move panel" then the keyboard only (arrows, Enter) moves Timeline under Preview and Inspector, focus ends on Timeline's tab, and the announcement text is the `describe` sentence.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Update `docs/guide/app-shell.md` ("Layout module and the drag model") in the same commit.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(layout): keyboard and menu path for every drop`.
+
+### Task 12: Safe-zone core, format and built-in sets
+
+**Files:**
+- Create: `apps/desktop/src/ui/safe-zones/schema.ts` (zod, design §8.2), `apps/desktop/src/ui/safe-zones/builtins.ts` (`<safe-data>`, `index.html:443`–`625`, ported as-is), `apps/desktop/src/ui/safe-zones/core.ts` (`index.html:627`–`689` plus `clearShape`/`computeTiers`, `index.html:1475`–`1503`, made pure: the video size and crop toggle are parameters)
+- Test: `apps/desktop/test/unit/safe-zones-core.test.ts`
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Port every check in `spikes/dock-option-a/test-safe.cjs`, with the same names and numbers:
+    - Reels, Shorts and TikTok (both viewers) reproduce the measured screen fractions on the measured phones;
+    - "worst case is at least as big as any single phone";
+    - the 4:3 tablet and 16:9 landscape cases.
+  - Add:
+    - every built-in parses with the schema;
+    - a user set with its own `devices` parses;
+    - one without `kineticSafeZones: 1` is rejected with a readable reason;
+    - `tiers` gives Safe ⊇ Safest, and equal when there are no `sometimes` regions;
+    - core and schema import only zod (they are ready to move to `packages/project`).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(preview): safe-zone core and built-in sets`.
+
+### Task 13: The user library (read-only) and its settings
+
+Needs the settings registry (#22) on `main`, merged in.
+
+**Files:**
+- Create: `apps/desktop/src/main/library.ts` (`listSafeZoneSets(dir)`, read-only)
+  - only `*.json` directly in `<userData>/library/safe-zones/`;
+  - `realpath` must stay inside the folder (no symlinks out);
+  - 256 KiB cap per file and 200 files at most;
+  - returns `{ file, json }[]` or `{ file, error }`.
+- Modify: the preload bridge and its types (one call, `library.safeZones()`)
+- Create: `apps/desktop/src/ui/safe-zones/library.ts` (the registry: built-ins plus validated user sets with ids `user.<file stem>`; bad files reported once each to Output: "Couldn't read safe zones from <file>: <reason>")
+- Settings: register `kinetic.preview.safeZones.showOptional` (user scope, default true) in the settings registry.
+- Test: `apps/desktop/test/unit/library-main.test.ts`, `apps/desktop/test/unit/safe-zones-library.test.ts`
+
+Steps:
+
+- [ ] **Step 1: failing tests.** In a temp folder:
+  - a valid file loads;
+  - a file over the cap, a symlink pointing outside, a `../` name, a directory named `x.json`, invalid JSON and a schema failure are each skipped with their reason;
+  - nothing is ever written;
+  - a missing folder gives an empty list (it is not created);
+  - Output gets one line per bad file, not repeated on a reload;
+  - the setting is registered with its scope and default.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Update `docs/guide/app-shell.md` (where the library lives) in the same commit.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(preview): read safe-zone sets from the user library`.
+
+### Task 14: The safe-zone overlay and chooser in the Preview
+
+**Files:**
+- Replace: `apps/desktop/src/ui/panels/preview/SafeArea.tsx` with `SafeZones.tsx` (the drawing, design §8.3, `index.html:1504`–`1563`: veil, hatch pattern, ghosts, Safe and Safest outlines, crop marks; no words, no phone frame). The icon-guard opt-out key moves with the file, and its reason stays "a drawing of the safe area in video pixels, not an icon".
+- Modify: `apps/desktop/src/ui/store.ts`
+  - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; device: string | "all"; crop: boolean }`;
+  - a saved choice that no longer exists becomes none.
+- Modify: `apps/desktop/src/ui/panels/preview/commands.ts` and the Preview toolbar menu
+  - commands for each library set, viewer, phone, "Crop marks" and "Show optional areas" (the last writes the setting);
+  - the toolbar button and menu have fixed widths.
+- Test:
+  - `apps/desktop/test/unit/safe-zones-draw.test.ts`;
+  - `apps/desktop/test/integration/app-playback.test.ts` or a new `app-safe-zones.test.ts`.
+
+Steps:
+
+- [ ] **Step 1: failing tests.**
+  - Unit: for Reels on the iPhone 17 Pro Max, the drawn paths equal `core.ts`'s rects (veil count, hatched count with optional on, zero with it off), the Safe and Safest paths, and two crop lines on a taller phone. There is no `<text>`, and no warning colour token.
+  - Integration, at both sizes:
+    - choosing Reels from the menu draws the overlay over the picture;
+    - toggling optional areas adds and removes hatched shapes;
+    - the Preview toolbar's and the picture's rects are identical across None, TikTok, Shorts, Reels, every phone and both toggles (no content shift);
+    - no Live Check appears (guidance only);
+    - a user set file in the test's library folder appears in the menu.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. If Q3 was answered "now", stop and re-plan the editor as its own task rather than growing this one.
+- [ ] **Step 4:** Pass, then the full `npm run check`.
+- [ ] **Step 5:** Commit `feat(preview): safe zones from the library`.
+
+### Task 15: Docs, owner review and the issue sweep
+
+**Files:**
+- Modify: `docs/guide/app-shell.md` (anything left: the drag model in present tense, the Quiet look, safe zones), `docs/guide/look.md` (the opt-outs today: the dock-tab lines are gone, the `SafeZones.tsx` key, the new tokens' roles), `docs/doc-map.json` (new code globs if a folder was added: `apps/desktop/src/ui/safe-zones/**`)
+- Modify: the ADR 0004 addendum status if anything changed during the build.
+
+Steps:
+
+- [ ] **Step 1:** `npm run docs:check` passes. `npm run docs:size` shows no hub over its size.
+- [ ] **Step 2:** Publish one owner review page (artifact, laptop first) with screenshots at 1280×800 and 2259×1271:
+  - resting dock;
+  - pick-up tracks;
+  - hovered track with caps;
+  - the bar and slot;
+  - a "stays" dash;
+  - the tab chip;
+  - keyboard focus on a tab;
+  - the Live Checks and Output badges;
+  - Reels safe zones with and without optional areas.
+
+  Each one sits beside the matching prototype state. Include the kit snapshot report.
+- [ ] **Step 3:** Issue sweep. Comment on #8 (what shipped, what's left: the editor and fit vs cover) and on #24 if a guard changed. Open `idea` issues for tab reordering inside a strip and for moving `safe-zones/core.ts` to `packages/project` for the MCP server, each with its dependency chain.
+- [ ] **Step 4:** The full `npm run check`, then commit `docs(dock): guides for the drag-and-dock build`, push, and open the PR (`Part of #8`). The whole-branch review runs next.

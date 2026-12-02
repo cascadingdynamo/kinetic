@@ -155,31 +155,30 @@ hidden render host window (unchanged: CLI render-frame/export, later the export 
 
 - **Ownership.** `layout/` is the only code that imports Dockview. It exposes our own functions: create, add or close panel, move (to a group side, a window edge or a tab slot), maximise, presets, serialise, restore and reset. Dockview 8.11.0 is **pinned to an exact version**.
 - **Drag source.** Our tab component (`createTabComponent`) is the **only** drag source. It uses pointer events, so mouse, trackpad and touch share one path.
-  - A move threshold of 5 px separates a click from a drag.
-  - Our ghost follows the pointer, and the cursor shows "grabbing".
+  - A move of 4 px (mouse) or 6 px (touch, pen) separates a click from a drag.
+  - Our ghost, a chip shaped like the tab, follows the pointer (above the finger for touch), and the cursor shows "grabbing".
   - Text selection is suppressed during the drag.
   - Dockview's own drag-and-drop and its Shift-drag-to-float are both off (`disableDnd`, `disableFloatingGroups`).
-- **Drag model** (owner-approved after four spike rounds; spike note §"Rounds 2–5"). There are no modifier keys and no hidden pixel zones.
-  1. **Pick-up shows an overlay.** The real panels dim, and outlines of the layout appear. **Nothing real moves until drop.**
-  2. **The home spot is neutral.** A panel that is alone in its area keeps its spot outlined in dashes ("stays here · release to keep"). Releasing there changes nothing. Once the pointer leaves the home spot, the outlines close the gap the panel leaves, and that "lifted" layout is what the pointer aims at.
-  3. **The whole hovered panel is the target, in big regions:**
-     - **centre:** stack as a tab
-     - **halfway out:** a new column or row beside this panel
-     - **near an edge:** the spanning version (a new column or row across the whole row or column that edge belongs to, up to the full window)
-  4. **A contextual compass marks the regions.** It appears only on the hovered panel, after a 110 ms pause. Its icons sit inside the regions they stand for, and the active icon lights up while the others dim.
-     - An option that would change nothing is hidden.
-     - An option that would duplicate another is hidden (for example, "span" on a panel that already spans).
-  5. **Hovering shows the whole result:** outlines of every panel's future place, with the moving panel highlighted.
-  6. **Drop applies exactly that result,** then panels slide from old to new places (FLIP, about 220 ms, off with reduced motion).
+  - A tab in a maximised group does not start a drag.
+- **Drag model: option A, the track grammar** (owner-approved in round 4 of `spikes/dock-option-a/`). Full decisions: `docs/superpowers/specs/2026-12-02-drag-and-dock-design.md`; why it replaced the compass: ADR 0004's addendum. There are no modifier keys and no hidden pixel zones.
+  1. **Targets are on the current layout. Nothing moves until drop.** Panel bodies dim; tab strips stay clear.
+  2. **Faint ticked tracks at pick-up.** Every seam between panels, and the left, right and bottom dock edges, shows a thin track with a tick at each panel boundary, only where a drop can do something. Each track has a hit band around it that is exactly what can be hit. Tab strips are cut out of the bands, and the top edge is not a target.
+  3. **The hovered track** brightens and gets **caps** at the ends of what a slide from the entry point can reach.
+  4. **A solid accent bar** covers the selected panels along the seam. Sliding along the seam widens or narrows the selection from the entry point, like selecting text. Past what can be made, the bar bumps and stays.
+  5. **The slot grows out of the bar:** the moving panel's exact future box, with its seam edge on the bar. A solid hairline marks each neighbour's new edge.
+  6. **Dashed means only "stays":** a selection that equals today's layout shows a dashed bar and lights the dashed home outline. Releasing changes nothing.
+  7. **Tab strips are tab targets:** a chip slides into the real strip at the drop index. A panel body adds the panel as its last tab. The panel's own strip and group are home.
+  8. **Refused drops are not drawn:** a no-op, a slot the reflow would carry off its seam, or a drop that leaves any panel below its minimum size (§8.4).
+  9. **Drop applies exactly what was drawn,** then panels slide from old to new places and a new group fades in (FLIP, off with reduced motion). Focus goes to the moved tab, and the result is announced to screen readers in one sentence.
 - **How results are computed.**
-  - Stacking uses public API (`panel.api.moveTo`).
-  - Creating a column or row edits the serialized layout (Dockview's public `toJSON`/`fromJSON` format). The edit removes the panel, normalises the tree without flipping orientation, and inserts a new leaf beside the target node or into a matching-orientation branch.
-  - Every preview is measured on a hidden same-size Dockview twin, so it matches the result exactly.
-  - These tree edits are the riskiest code in the layout module. They get thorough unit tests on pure JSON, covering every insert, collapse and orientation case.
-- **Cancel.** Esc, window blur, pointercancel and release with no active choice all cancel: the ghost snaps back (about 180 ms) and nothing changes.
-- **Non-drag twins.** The tab's right-click menu offers the same choices as the compass ("Stack with…", "New column left/right", "New row above/below", "Span full width/height"). Each previews in the same overlay on hover. They are commands, so they also appear in Ctrl+K.
-- **Tunable later.** The drag model lives in its own part of `layout/`: the target rules, the tree edits, the overlay and the drag state machine. It can be iterated without touching panels or the rest of the shell.
-- **Known UI issue for check-in 2:** the preview's sentence labels are hard to read ("tab 3 of 3, with Preview, Assets", "New row above Preview, Timeline"). Show them visually instead: stacked outlines get a mini tab row, and creates get a short label plus the outlines.
+  - A pure tree (`layout/dock-tree.ts`) with converters to and from Dockview's public `toJSON`/`fromJSON` format, and a pure planner (`layout/seams.ts`) ported from the prototype's `<tree-core>`.
+  - Stacking uses public API (`panel.api.moveTo`). A split loads the planned tree's JSON.
+  - The drawn slot is the pure layout of the planned tree, and the drop loads that same tree, so preview and apply share one function. An integration property test holds them within 2 px. The hidden Dockview twins are gone.
+  - The planner and converters are the riskiest code in the layout module. They get unit tests ported from the prototype plus property tests on random trees.
+- **Cancel.** Esc, window blur, pointercancel, a resize or a layout change all cancel: the ghost flies back to its tab and nothing changes. Releasing on no target changes nothing.
+- **Non-drag twins.** The tab menu and the **Move panel…** command list the same planner's drops, in two steps ("Next to Preview…" → "Under Preview", "Under Preview and Inspector", "Full width at the bottom"; "Tab with Preview…" → the slot). Each previews in the overlay on focus or hover, and each is a command, so it also appears in Ctrl+K. A unit test proves the drag and the menus reach the same set of results (WCAG 2.5.7).
+- **Look (Quiet).** 4 px gutters, 2 px group radius, text tabs on the panel surface with an underline. Only the focused group's active tab has the accent underline. Keyboard focus on a tab shows the inset focus ring. Live Checks and Output tabs show a badge (§8.4).
+- **Tunable later.** The drag model lives in its own part of `layout/`: the planner, the tree, the overlay and the drag state machine. It can be iterated without touching panels or the rest of the shell.
 - **Persistence.**
   - The current layout autosaves (debounced) to the settings file on every change.
   - On launch it is validated against our own schema before `fromJSON`: known panel ids, plus Dockview's structure. Dockview's own check is shallow, and it clears the layout on failure.
@@ -189,6 +188,8 @@ hidden render host window (unchanged: CLI render-frame/export, later the export 
 ### 8.4 Panel registry
 
 - A panel is one module: `{ id, title, component, defaultPlacement, minSize? }`. Registering it makes it appear in the Window menu, Ctrl+K ("Show Problems"), presets and layout validation.
+- **`minSize?: { width?, height? }`** (CSS px; default 60 × 60, a tab strip plus a little body). The drag planner refuses drops that would leave a panel below it, and Dockview's sashes stop at it (stamped into every loaded layout from the registry). A group's minimum is its largest tab's.
+- **`tabBadge?`**: a component drawn in the panel's tab after the title, a kit badge in a fixed slot (`place="tab"`, not interactive, not announced). Its words join the tab's name. Live Checks shows its most severe count, and Output its unseen errors. Extensions get both fields through `kineticApi.registerPanel` (API 0.3.0).
 - Panels in milestone 2: **Preview**, **Problems**, plus a **placeholder** panel type. Placeholders reserve the Timeline and Inspector spots in the Edit preset with a short "arrives in milestone 3" empty state, so the default layout already looks like the finished app.
 
 ### 8.5 Commands
