@@ -360,6 +360,37 @@ describe.each([
     expect(await a.ui(OPEN)).toEqual(before.filter((p) => p !== "timeline"));
   });
 
+  it("a touch tap on a hidden tab's close spot shows the tab and closes nothing", async () => {
+    const a = await start();
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.settle();
+    const hidden = (await a.ui(
+      "document.querySelector('[data-dock] .dv-tab:not(.dv-active-tab) .k-tab')?.dataset.panel",
+    )) as string;
+    expect(hidden).toBeTruthy();
+    const TAB = `document.querySelector('[data-dock] .k-tab[data-panel="${hidden}"]').closest('.dv-tab')`;
+    // the tap's press: Dockview shows the tab on pointerdown, which reveals the close button
+    await a.ui(`(() => { const b = ${TAB}.querySelector('.k-tab-close button').getBoundingClientRect();
+      window.__spot = [b.left + b.width / 2, b.top + b.height / 2];
+      const at = document.elementFromPoint(...window.__spot);
+      at.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, composed: true,
+        pointerType: 'touch', isPrimary: true, pointerId: 7, button: 0, buttons: 1,
+        clientX: window.__spot[0], clientY: window.__spot[1] }));
+      return 0; })()`);
+    await until(
+      a,
+      `${TAB}.classList.contains('dv-active-tab') && getComputedStyle(${TAB}.querySelector('.k-tab-close')).visibility === 'visible'`,
+    );
+    // the tap's release and click are aimed afterwards, at whatever is now under the finger
+    await a.ui(`(() => { const at = document.elementFromPoint(...window.__spot);
+      const o = { bubbles: true, cancelable: true, composed: true, clientX: window.__spot[0], clientY: window.__spot[1] };
+      at.dispatchEvent(new PointerEvent('pointerup', { ...o, pointerType: 'touch', isPrimary: true, pointerId: 7, button: 0 }));
+      at.dispatchEvent(new MouseEvent('click', { ...o, button: 0, detail: 1 }));
+      return 0; })()`);
+    await a.settle();
+    expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(hidden)})`)).toBe(true);
+  });
+
   it("Delete on a group's last tab: focus goes to the nearest group's shown tab, never to the page", async () => {
     const a = await start();
     // the group nearest Preview's, measured centre to centre before the close

@@ -4,9 +4,11 @@
  * (`.dv-tab`: role, focus, the underline); KTab in dockview-adapter.ts mounts one React root per
  * tab through `mountTabContent`, and disposes it when Dockview disposes the tab.
  *
- * The close button is out of the Tab order (keyboard users close from the tab menu), and is
- * shown only on hover, focus and the shown tab; it always holds its place, so nothing shifts.
+ * The close button is out of the Tab order (keyboard users press Delete or use the tab menu), and
+ * is shown only on hover, focus and the shown tab; it always holds its place, so nothing shifts.
+ * It closes only on a click whose press began on it (or a keyboard or programmatic click).
  */
+import { useRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { CloseIcon } from "../look/icons.js";
@@ -18,6 +20,10 @@ export interface DockTabContentProps {
 }
 
 export function DockTabContent({ title, onClose }: DockTabContentProps) {
+  // The pointer whose press began on the visible button. A touch tap on a hidden tab's close spot
+  // shows the tab on its press (Dockview), which reveals the button under the finger before the
+  // tap's click is aimed: that click must not close a panel the user never saw a control for.
+  const armed = useRef<number | null>(null);
   return (
     <>
       <span className="k-tab-title">{title}</span>
@@ -30,10 +36,18 @@ export function DockTabContent({ title, onClose }: DockTabContentProps) {
           tooltip={false}
           tabIndex={-1}
           // the press must not reach Dockview's tab (it would show the panel) or start a drag
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            armed.current = e.pointerId;
+          }}
           onClick={(e) => {
             e.stopPropagation();
-            onClose();
+            const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
+            const ok =
+              e.detail === 0 || // keyboard or programmatic
+              (armed.current !== null && (id === undefined || id === armed.current));
+            armed.current = null;
+            if (ok) onClose();
           }}
         />
       </span>
