@@ -34,10 +34,15 @@ import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
+import { ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
+import { applyProjectOperation } from "./project-write.js";
 import {
   addRecent,
   checkPlainJson,
+  checkScopedWrite,
+  MAX_CORE_VALUE_BYTES,
+  MAX_ID_LENGTH,
   MAX_STATE_PATCH_BYTES,
   type SettingsService,
 } from "./settings.js";
@@ -95,6 +100,9 @@ const CHANNELS = [
   "project:revealFolder",
   "project:openInEditor",
   "project:locateClip",
+  "project:applyOperation",
+  "project:localPrefs",
+  "project:setLocalPref",
   "diagnostics:lastSession",
   "diagnostics:dismissLastSession",
   "diagnostics:listReports",
@@ -277,6 +285,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 
   // ---- project ----
   let session: ProjectSession | undefined;
+  /** The open project's `.kinetic/prefs.json`, loaded when it opens. */
+  let local: Promise<ProjectLocalPrefs> | undefined;
+  /** Project writes run one at a time, each reading the file the last one left. */
+  let projectWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
@@ -335,6 +347,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
     session?.close();
     session = next;
+    local = ProjectLocalPrefs.load(next.dir);
     lastPayload = payload;
     wc.send("project:payload", payload);
     await services.settings.state
@@ -397,6 +410,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     latest++;
     session?.close();
     session = undefined;
+    local = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
@@ -434,6 +448,53 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return null;
     }
     return findClipSource(session.dir, { clipId: c.clipId, component: c.component, kind: c.kind });
+  });
+
+  // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.
+  ipcMain.handle("project:applyOperation", (e, call: unknown) => {
+    requireUi(e, "project:applyOperation");
+    const c = call as { type?: unknown; payload?: unknown } | null;
+    if (typeof c?.type !== "string" || c.type.length > MAX_ID_LENGTH)
+      throw new Error("project:applyOperation expects { type, payload }");
+    checkPlainJson(c.payload ?? null, MAX_CORE_VALUE_BYTES, "project:applyOperation");
+    const op = { type: c.type, payload: c.payload };
+    // a core project setting's value must pass its own schema, as settings:set checks
+    const pref = op.payload as { id?: unknown; value?: unknown } | null;
+    if (op.type === "setProjectPref" && typeof pref?.id === "string")
+      checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+    const dir = session?.dir;
+    const run = projectWrites.then(async () => {
+      if (!dir || session?.dir !== dir)
+        return { problem: { key: "project.write.noProject" as const } };
+      const r = await applyProjectOperation(dir, op);
+      if ("inverse" in r) return { inverse: r.inverse };
+      services.diagnostics?.log("warn", "A project change wasn't saved", {
+        type: op.type,
+        reason: r.reason,
+      });
+      return { problem: r.problem, reason: r.reason };
+    });
+    projectWrites = run.catch(() => {});
+    return run;
+  });
+  ipcMain.handle("project:localPrefs", async () => {
+    if (!local) return {};
+    return { ...(await local).values() };
+  });
+  ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
+    requireUi(e, "project:setLocalPref");
+    if (!local) throw new Error("Open a project first");
+    checkScopedWrite("project-local", id, value === undefined ? undefined : { value });
+    const prefs = await local;
+    try {
+      await prefs.set(id as string, value);
+    } catch (err) {
+      services.diagnostics?.log("warn", "A project-local setting wasn't saved", {
+        id,
+        error: String(err),
+      });
+      throw err;
+    }
   });
 
   return {

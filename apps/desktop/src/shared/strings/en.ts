@@ -149,4 +149,92 @@ export const en = {
     slot: "errorFix",
     note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
   },
+  // An error shown as a toast: what failed, then what to do (copy.md, Error)
+  "app.error.toast": {
+    text: "{what} {fix}",
+    slot: "toast",
+    note: "An error toast: {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated. Keep the order unless your language needs another.",
+  },
+  // Saving a change to the open project's project.json (shared/project-write.ts)
+  "project.write.save.what": {
+    text: "Couldn't save the change to project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a project setting (or its Undo or Redo) couldn't be written to the project's file project.json. The next sentence says why and what to do.",
+  },
+  "project.write.hasErrors.fix": {
+    text: "Fix its errors, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file has errors (listed in Live Checks), so Kinetic doesn't write it.",
+  },
+  "project.write.readOnly.fix": {
+    text: "It's read-only. Make it writable, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file is marked read-only.",
+  },
+  "project.write.failed.fix": {
+    text: "Check that its folder can be written to and the disk has space.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the write failed (no permission for the folder, a full disk). The exact cause goes to the diagnostics log.",
+  },
+  "project.write.prefsNotObject.fix": {
+    text: "Make “prefs” in it an object, such as '{}'.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file's \"prefs\" member isn't an object. “prefs” is the name in the file and '{}' the empty object, both shown as is: don't translate them.",
+  },
+  "project.write.refused.fix": {
+    text: "Details are in Output.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
+  },
+  "project.write.unreadable.what": {
+    text: "Couldn't read project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: saving a project setting needs the file read first, and it couldn't be (missing, no permission, not text).",
+  },
+  "project.write.unreadable.fix": {
+    text: "Check that it exists and is a text file, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't read project.json.'.",
+  },
+  "project.write.changedOutside.what": {
+    text: "project.json kept changing while Kinetic saved.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: another program (an editor, a sync tool) kept rewriting project.json, so Kinetic didn't write over it and the change wasn't saved. project.json is a file name: keep it as is, lower case.",
+  },
+  "project.write.changedOutside.fix": {
+    text: "Wait for the other program to finish, then try again.",
+    slot: "errorFix",
+    note: "Follows 'project.json kept changing while Kinetic saved.'.",
+  },
+  "project.write.undoImpossible.what": {
+    text: "Couldn't change “{id}”: undo couldn't restore its current value.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the change was refused because Kinetic couldn't write the setting's current, hand-written value back on Undo (a number too large, say). {id} is the setting's id as written in project.json, such as acme.export.preset.",
+  },
+  "project.write.undoImpossible.fix": {
+    text: "Fix the value in project.json.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't change “{id}”: …': the user edits that setting in the file by hand.",
+  },
+  "project.write.noProject.what": {
+    text: "Couldn't save the change.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a project setting changed after its project was closed.",
+  },
+  "project.write.noProject.fix": {
+    text: "Open the project, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change.'.",
+  },
+  // The Edit menu (plan Task 10)
+  "command.app.undo": {
+    text: "Undo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Z): takes back the last change to the project.",
+  },
+  "command.app.redo": {
+    text: "Redo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
+  },
 } as const satisfies Record<string, StringEntry>;

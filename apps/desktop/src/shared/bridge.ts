@@ -3,11 +3,12 @@
  * namespace per feature; main implements each, the UI only calls. Shared by main, preload and UI,
  * so it holds types only (no Node, no electron).
  */
-import type { Problem } from "@kinetic/project";
+import type { OperationCall, Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
+import type { ProjectWriteProblem } from "./project-write.js";
 import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -19,6 +20,10 @@ export interface ProjectPayload {
   problems: Problem[];
   changed: string[];
   reason: "open" | "reload" | "gone";
+  /** The project prefs (`prefs` in project.json, unknown ids kept), when project.json could be
+      read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
+      keeps the prefs it has, as it keeps the last good project. */
+  prefs?: Record<string, unknown>;
 }
 
 /**
@@ -151,6 +156,21 @@ export interface KineticBridge {
     }): Promise<{ file: string; line: number } | null>;
     /** The path of a file or folder the user dropped on the window ("" if it has none). */
     pathForFile(file: File): string;
+    /**
+     * Runs an operation on the open project's project.json (an undoable change, hard rule 3) and
+     * gives the call that undoes it. Refused with a problem to show (`projectWriteText`) when no
+     * project is open, project.json has errors or can't be written, or the operation refuses;
+     * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
+     * Rejects (nothing written) for a malformed call. Docs: docs/guide/settings.md.
+     */
+    applyOperation(
+      call: OperationCall,
+    ): Promise<{ inverse: OperationCall } | { problem: ProjectWriteProblem; reason?: string }>;
+    /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
+    localPrefs(): Promise<Record<string, unknown>>;
+    /** Stores one project-local pref (undefined removes it). Rejects, storing nothing, when no
+        project is open, the id or value is refused (as for `settings.set`), or the write fails. */
+    setLocalPref(id: string, value: unknown): Promise<void>;
   };
 }
 

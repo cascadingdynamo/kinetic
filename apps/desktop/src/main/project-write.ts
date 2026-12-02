@@ -1,0 +1,160 @@
+/**
+ * Writes an operation to the open project's project.json (plan Task 10; hard rules 2 and 3).
+ *
+ * The file is read fresh at every call, never taken from what the app loaded. A file with errors
+ * (invalid JSON, a failing schema, bytes that aren't UTF-8) is refused and never written.
+ * `applyOperationToText` changes only what the operation changed; every other byte stays.
+ *
+ * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
+ * while Windows reports the file busy). Just before the rename the file is read again: if another
+ * program saved it meanwhile, the operation runs again on the new text, so an outside edit is never
+ * written over; after `ATTEMPTS` tries the change is refused. A symlinked project.json is written
+ * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
+ * The watcher's reload follows as for any edit.
+ */
+import { constants } from "node:fs";
+import * as fsp from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import {
+  applyOperationToText,
+  type OperationCall,
+  parseProjectText,
+  validateProject,
+} from "@kinetic/project";
+import type { ProjectWriteProblem } from "../shared/project-write.js";
+import { ioOf, reasonOf, renameWithRetry, type SettingsIo, syncFolder } from "./keyed-file.js";
+
+/** How many times a change is tried when project.json keeps changing on disk under it. */
+export const ATTEMPTS = 3;
+
+export type ProjectWriteResult =
+  | { inverse: OperationCall }
+  /** `reason`: plain English for the log and Output, never shown as the toast. */
+  | { problem: ProjectWriteProblem; reason: string };
+
+const refuse = (problem: ProjectWriteProblem, reason: string): ProjectWriteResult => ({
+  problem,
+  reason,
+});
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const UTF8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/**
+ * Why `text` must not be written, or null. Main checks project.json alone: it doesn't build the
+ * project's own components, so a clip naming one of them ("unknown-component") is left to the
+ * render worker, which knows them; every other error refuses.
+ */
+function checkProject(text: string, call: OperationCall): ProjectWriteResult | null {
+  const parsed = parseProjectText(text, "project.json");
+  if ("problem" in parsed)
+    return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
+  const errors = validateProject(parsed.json, BUILTIN_COMPONENTS).problems.filter(
+    (p) => p.severity === "error" && p.code !== "unknown-component",
+  );
+  const first = errors[0];
+  if (first)
+    return refuse(
+      { key: "project.write.hasErrors" },
+      `project.json has errors: ${first.message} (at ${first.path.join(".") || "the top"})`,
+    );
+  const prefs = isObject(parsed.json) ? parsed.json.prefs : undefined;
+  if (call.type === "setProjectPref" && prefs !== undefined && !isObject(prefs))
+    return refuse(
+      { key: "project.write.prefsNotObject" },
+      '"prefs" in project.json is not an object',
+    );
+  return null;
+}
+
+/** The pref id a call names, for the "can't be undone" message. */
+function prefIdOf(call: OperationCall): string {
+  const id = (call.payload as { id?: unknown } | null)?.id;
+  return typeof id === "string" ? id : "";
+}
+
+/**
+ * Runs `call` on `<dir>/project.json` and writes the result. Never throws: every failure is a
+ * problem (a strings key for the toast) plus a plain reason for the log.
+ */
+export async function applyProjectOperation(
+  dir: string,
+  call: OperationCall,
+  ioPart: Partial<SettingsIo> = {},
+): Promise<ProjectWriteResult> {
+  const io = ioOf(ioPart);
+  let file = join(dir, "project.json");
+  try {
+    file = await fsp.realpath(file);
+  } catch {
+    // missing (or a dangling link): the read below says so
+  }
+  for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+    let bytes: Buffer;
+    let text: string;
+    try {
+      bytes = await fsp.readFile(file);
+      text = UTF8.decode(bytes);
+    } catch (e) {
+      const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
+      return refuse({ key: "project.write.unreadable" }, `Couldn't read project.json: ${why}`);
+    }
+    const refusal = checkProject(text, call);
+    if (refusal) return refusal;
+    const r = applyOperationToText(text, call);
+    if ("problem" in r) {
+      if (r.kind === "undo-impossible")
+        return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);
+      return refuse({ key: "project.write.refused" }, r.problem);
+    }
+    const written = await replaceIfUnchanged(file, bytes, r.text, io);
+    if (written === "written") return { inverse: r.inverse };
+    if (written !== "changed") return written;
+  }
+  return refuse(
+    { key: "project.write.changedOutside" },
+    `project.json changed on disk during each of ${ATTEMPTS} tries; nothing was written`,
+  );
+}
+
+/**
+ * Replaces `file` with `text` atomically, unless its bytes are no longer `before` (another program
+ * saved it): then nothing is written and the answer is "changed".
+ */
+async function replaceIfUnchanged(
+  file: string,
+  before: Buffer,
+  text: string,
+  io: ReturnType<typeof ioOf>,
+): Promise<"written" | "changed" | ProjectWriteResult> {
+  let mode: number;
+  try {
+    mode = (await fsp.stat(file)).mode & 0o777;
+    await fsp.access(file, constants.W_OK);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM")
+      return refuse({ key: "project.write.readOnly" }, "project.json is read-only");
+    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+  }
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  try {
+    await io.writeFile(tmp, text);
+    await fsp.chmod(tmp, mode).catch(() => {});
+    // the last look: an editor that saved meanwhile wins, and the operation runs again on its text
+    const now = await fsp.readFile(file);
+    if (!now.equals(before)) {
+      await fsp.rm(tmp, { force: true });
+      return "changed";
+    }
+    await renameWithRetry(io, tmp, file);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true }).catch(() => {});
+    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+  }
+  await syncFolder(dirname(file));
+  return "written";
+}

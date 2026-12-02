@@ -316,3 +316,90 @@ describe("the settings runtime", () => {
     });
   });
 });
+
+describe("the project scopes (plan Task 10)", () => {
+  /** Adds a fake `window.kinetic.project` that answers like main: a refusal, or the inverse. */
+  function stubProject(answer: (call: { type: string; payload: unknown }) => unknown) {
+    const project = {
+      applyOperation: vi.fn(async (call: { type: string; payload: unknown }) => answer(call)),
+      setLocalPref: vi.fn(async () => {}),
+    };
+    vi.stubGlobal("window", {
+      kinetic: { settings: bridge.settings, project, output: { append: async () => {} } },
+    });
+    return project;
+  }
+  const FLAG = { ...ACME, id: "test.prefs.flag", scope: "project" as const };
+  const LOCAL = { ...ACME, id: "test.view.zoom", scope: "project-local" as const };
+
+  it("reads project values from the payload's prefs, and defaults again once closed", () => {
+    rt.registerSetting(FLAG);
+    rt.setProjectValues({ "test.prefs.flag": 7 });
+    expect(rt.getValue("test.prefs.flag")).toBe(7);
+    expect(rt.storedValue("test.prefs.flag")).toBe(7);
+    rt.setProjectValues({ "test.prefs.flag": "bad" });
+    expect(rt.getValue("test.prefs.flag")).toBe(2);
+    expect(rt.isBad("test.prefs.flag")).toBe(true);
+    rt.clearProjectValues();
+    expect(rt.getValue("test.prefs.flag")).toBe(2);
+    expect(rt.isBad("test.prefs.flag")).toBe(false);
+  });
+
+  it("a project write is a setProjectPref operation, in use at once", async () => {
+    rt.registerSetting(FLAG);
+    rt.setProjectValues({});
+    const project = stubProject(() => ({
+      inverse: { type: "setProjectPref", payload: { id: "test.prefs.flag" } },
+    }));
+    const p = rt.setValue("test.prefs.flag", 5);
+    expect(rt.getValue("test.prefs.flag")).toBe(5);
+    await p;
+    expect(project.applyOperation).toHaveBeenCalledWith({
+      type: "setProjectPref",
+      payload: { id: "test.prefs.flag", value: 5 },
+    });
+    await rt.resetValue("test.prefs.flag");
+    expect(project.applyOperation).toHaveBeenLastCalledWith({
+      type: "setProjectPref",
+      payload: { id: "test.prefs.flag" },
+    });
+    expect(rt.getValue("test.prefs.flag")).toBe(2);
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+  });
+
+  it("a refused project write puts the old value back and rejects", async () => {
+    rt.registerSetting(FLAG);
+    rt.setProjectValues({ "test.prefs.flag": 3 });
+    stubProject(() => ({ problem: { key: "project.write.hasErrors" } }));
+    await expect(rt.setValue("test.prefs.flag", 5)).rejects.toThrow();
+    expect(rt.getValue("test.prefs.flag")).toBe(3);
+  });
+
+  it("a reload that lands while a project write is in flight keeps the new value", async () => {
+    rt.registerSetting(FLAG);
+    rt.setProjectValues({ "test.prefs.flag": 3 });
+    let answer: (v: unknown) => void = () => {};
+    stubProject(() => new Promise((r) => (answer = r)));
+    const p = rt.setValue("test.prefs.flag", 5);
+    await flush();
+    rt.setProjectValues({ "test.prefs.flag": 3 });
+    expect(rt.getValue("test.prefs.flag")).toBe(5);
+    answer({ inverse: { type: "setProjectPref", payload: { id: "test.prefs.flag", value: 3 } } });
+    await p;
+  });
+
+  it("project-local values come from setLocalValues and write through setLocalPref", async () => {
+    rt.registerSetting(LOCAL);
+    const project = stubProject(() => null);
+    await expect(rt.setValue("test.view.zoom", 4)).rejects.toThrow("no project open");
+    rt.setProjectValues({});
+    rt.setLocalValues({ "test.view.zoom": 3 });
+    expect(rt.getValue("test.view.zoom")).toBe(3);
+    await rt.setValue("test.view.zoom", 4);
+    expect(project.setLocalPref).toHaveBeenCalledWith("test.view.zoom", 4);
+    expect(rt.getValue("test.view.zoom")).toBe(4);
+    await rt.resetValue("test.view.zoom");
+    expect(project.setLocalPref).toHaveBeenLastCalledWith("test.view.zoom", undefined);
+    expect(project.applyOperation).not.toHaveBeenCalled();
+  });
+});

@@ -6,7 +6,7 @@
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
-export type CommandCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
+export type CommandCategory = "File" | "Edit" | "View" | "Window" | "Playback" | "Help" | "Layout";
 
 export interface Command {
   id: string;
@@ -21,13 +21,15 @@ export interface Command {
   run: () => void | Promise<void>;
 }
 
-/** Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them. */
-export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "S", "Delete"] as const;
+/** Keys the editor keeps for itself (split, delete). No command may bind them. Ctrl+Z and
+    Ctrl+Shift+Z were kept the same way until Undo and Redo took them (`app.undo`, `app.redo`). */
+export const RESERVED_SHORTCUTS = ["S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
 
 /** Menu order; categories with no available command are left out of the menu bar. */
 export const CATEGORY_ORDER: CommandCategory[] = [
   "File",
+  "Edit",
   "View",
   "Playback",
   "Layout",

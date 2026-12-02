@@ -7,8 +7,10 @@ import { useSyncExternalStore } from "react";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { reportFailure } from "./command-errors.js";
+import { clearHistory } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
+import { clearProjectValues, setLocalValues, setProjectValues } from "./settings/registry.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -142,6 +144,8 @@ export async function chooseAndOpenProject(): Promise<void> {
 
 export async function closeProject(): Promise<void> {
   await window.kinetic.project.close();
+  clearHistory();
+  clearProjectValues();
   useStore.getState().closeProject();
   void refreshRecent();
 }
@@ -172,11 +176,29 @@ export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone
   return parts.length > 0 ? { text: parts.join(" · ") } : { text: "Project reloaded" };
 }
 
+/** Reads the open project's `.kinetic/prefs.json` (none: no values). */
+async function loadLocalPrefs(dir: string): Promise<void> {
+  try {
+    const values = await window.kinetic.project.localPrefs();
+    // a project opened meanwhile has its own
+    if (useStore.getState().project?.dir === dir) setLocalValues(values);
+  } catch {
+    // the defaults stay in use; a write will say what is wrong
+  }
+}
+
 /** Connects the page to main: payloads into the store, failed opens on their route, the title in step. */
 export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
   const offError = bridge.onError(failOpenRequest);
   const offPayload = bridge.onPayload((p) => {
+    // a newly opened project starts with an empty history and its own project-local prefs
+    if (p.reason === "open") {
+      clearHistory();
+      clearProjectValues();
+      void loadLocalPrefs(p.dir);
+    }
+    if (p.prefs) setProjectValues(p.prefs);
     useStore.getState().applyPayload(p);
     if (p.reason === "open") clearStartFailure();
     // Marks where a project began within this run (clearing the panel doesn't touch the run file).

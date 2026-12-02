@@ -4,10 +4,15 @@
  * Settings dialog, `useSetting` and the extension door read and write only through here.
  *
  * Values: user and machine values come from main (`window.kinetic.settings`), loaded once by
- * `loadSettings` and read again after each change main announces. Each is used through
+ * `loadSettings` and read again after each change main announces. Project values come with each
+ * project payload (`setProjectValues`, the `prefs` of project.json) and project-local ones from
+ * `project.localPrefs` when a project opens (`setLocalValues`). Each is used through
  * `resolveValue`, so a bad stored value gives the default and `isBad`, and stays in its file.
- * Project and project-local values come with the project (plan Task 10); until then they read
- * their defaults and a write rejects with "no project open".
+ * With no project open the project scopes read their defaults and a write rejects.
+ *
+ * Writes by scope: user and machine to `settings.set`; project-local to `project.setLocalPref`;
+ * project as a `setProjectPref` operation through the history (`ui/history.ts`), so Ctrl+Z takes it
+ * back (hard rule 3).
  */
 import { isPlainJson } from "@kinetic/project";
 import {
@@ -19,18 +24,23 @@ import {
 import { defineSetting, resolveValue, schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/settings/types.js";
 import { sendDiag } from "../diagnostics.js";
+import { applyOp, onOperationApplied } from "../history.js";
 
 export type Unregister = () => void;
 
 type FileScope = "user" | "machine";
-type Stored = Record<FileScope, Record<string, unknown>>;
+/** The scopes a write goes to directly (the project scope goes through the history). */
+type DirectScope = FileScope | "project-local";
+type Stored = Record<Scope, Record<string, unknown>>;
 
 const settings = new Map<string, AnySettingDef>();
 const sections = new Map<string, SectionDef>();
 /** Each registration's token: an old unregister function never removes a newer registration. */
 const tokens = new Map<string, object>();
 /** As main stores them: unknown ids (an extension not registered yet) included. */
-let stored: Stored = { user: {}, machine: {} };
+let stored: Stored = { user: {}, machine: {}, project: {}, "project-local": {} };
+/** True while a project is open: the project scopes can be written. */
+let projectOpen = false;
 /** Resolved values by id, kept while the declaration and the raw value are the same objects, so
     a reader (`useSyncExternalStore`) gets the same value until that setting changes. */
 const resolved = new Map<
@@ -119,15 +129,10 @@ export function listSections(tab?: Tab): readonly SectionDef[] {
   return list;
 }
 
-function fileScope(scope: Scope): FileScope | undefined {
-  return scope === "user" || scope === "machine" ? scope : undefined;
-}
-
 function resolve(id: string): { value: unknown; bad: boolean } | undefined {
   const def = settings.get(id);
   if (!def) return undefined;
-  const scope = fileScope(def.scope);
-  const values: Record<string, unknown> = scope ? stored[scope] : {};
+  const values: Record<string, unknown> = stored[def.scope];
   const present = Object.hasOwn(values, id);
   const raw = values[id];
   const cached = resolved.get(id);
@@ -152,15 +157,14 @@ export function isChanged(id: string): boolean {
 }
 
 /**
- * The value as stored (in the user or machine file), whether or not the setting can use it;
- * undefined when none is. For a reader that must tell "nothing stored" from "stored but unusable"
- * (the language: a code whose file is gone). Never write it back as is.
+ * The value as stored (in its scope's file), whether or not the setting can use it; undefined
+ * when none is. For a reader that must tell "nothing stored" from "stored but unusable" (the
+ * language: a code whose file is gone). Never write it back as is.
  */
 export function storedValue(id: string): unknown {
   const def = settings.get(id);
-  const scope = def ? fileScope(def.scope) : undefined;
-  if (!scope || !Object.hasOwn(stored[scope], id)) return undefined;
-  return stored[scope][id];
+  if (!def || !Object.hasOwn(stored[def.scope], id)) return undefined;
+  return stored[def.scope][id];
 }
 
 /** True when a value is stored that its setting can't use, so the default is in use. */
@@ -174,7 +178,6 @@ function settingOf(id: string): AnySettingDef {
   return def;
 }
 
-/** The project scopes' writes arrive with project prefs (plan Task 10). */
 function noProject(): never {
   throw new Error("no project open");
 }
@@ -190,29 +193,100 @@ export async function setValue(id: string, value: unknown): Promise<void> {
   if (!isPlainJson(value)) throw new Error(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
   if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
-  const scope = fileScope(def.scope);
-  if (!scope) noProject();
-  await write(scope, id, { value });
+  await writeTo(def.scope, id, { value });
 }
 
-/** Removes the stored value, so the default applies. */
+/** Removes the stored value, so the default applies (in the project: an undoable operation). */
 export async function resetValue(id: string): Promise<void> {
   const def = settingOf(id);
-  const scope = fileScope(def.scope);
-  if (!scope) noProject();
-  await write(scope, id, undefined);
+  await writeTo(def.scope, id, undefined);
 }
+
+async function writeTo(scope: Scope, id: string, next: { value: unknown } | undefined) {
+  if (scope === "project") return writeProject(id, next);
+  if (scope === "project-local" && !projectOpen) noProject();
+  await write(scope, id, next);
+}
+
+/**
+ * A project pref: a `setProjectPref` operation through the history. In use at once; put back if
+ * main refuses it (the history's toast says why), and this rejects.
+ */
+async function writeProject(id: string, next: { value: unknown } | undefined): Promise<void> {
+  if (!projectOpen) noProject();
+  const key = `project ${id}`;
+  const had = Object.hasOwn(stored.project, id);
+  const before = stored.project[id];
+  const entry = { scope: "project" as const, id, next };
+  pending.set(key, entry);
+  stored = withValue(stored, "project", id, next);
+  announce();
+  let ok = false;
+  try {
+    ok = await applyOp(
+      { type: "setProjectPref", payload: next ? { id, value: next.value } : { id } },
+      "you",
+    );
+  } finally {
+    if (pending.get(key) === entry) {
+      pending.delete(key);
+      if (!ok) {
+        stored = withValue(stored, "project", id, had ? { value: before } : undefined);
+        announce();
+      }
+    }
+  }
+  if (!ok) throw new Error(`${id}: the change wasn't saved to project.json`);
+}
+
+/** The project's prefs, from a project payload (an open, or a reload after any edit). */
+export function setProjectValues(prefs: Record<string, unknown>): void {
+  projectOpen = true;
+  let next: Stored = { ...stored, project: keepEqual(stored.project, prefs) };
+  for (const p of pending.values())
+    if (p.scope === "project") next = withValue(next, p.scope, p.id, p.next);
+  stored = next;
+  announce();
+}
+
+/** The project's project-local prefs (`.kinetic/prefs.json`), read when it opens. */
+export function setLocalValues(values: Record<string, unknown>): void {
+  let next: Stored = { ...stored, "project-local": keepEqual(stored["project-local"], values) };
+  for (const p of pending.values())
+    if (p.scope === "project-local") next = withValue(next, p.scope, p.id, p.next);
+  stored = next;
+  announce();
+}
+
+/** No project open: both project scopes read their defaults, and writes reject. */
+export function clearProjectValues(): void {
+  projectOpen = false;
+  for (const [key, p] of pending)
+    if (p.scope === "project" || p.scope === "project-local") pending.delete(key);
+  stored = { ...stored, project: {}, "project-local": {} };
+  announce();
+}
+
+// An undo or redo of a pref shows its value at once; the watcher's reload confirms it.
+onOperationApplied((call) => {
+  if (call.type !== "setProjectPref" || !projectOpen) return;
+  const p = call.payload as { id?: unknown; value?: unknown };
+  if (typeof p?.id !== "string") return;
+  const next = Object.hasOwn(p, "value") ? { value: p.value } : undefined;
+  stored = withValue(stored, "project", p.id, next);
+  announce();
+});
 
 /** Writes main hasn't answered yet: a read of every value that lands meanwhile keeps them. */
 const pending = new Map<
   string,
-  { scope: FileScope; id: string; next: { value: unknown } | undefined }
+  { scope: Scope; id: string; next: { value: unknown } | undefined }
 >();
 
 /** `base` with one value put in (`next`) or taken out (undefined). */
 function withValue(
   base: Stored,
-  scope: FileScope,
+  scope: Scope,
   id: string,
   next: { value: unknown } | undefined,
 ): Stored {
@@ -223,7 +297,7 @@ function withValue(
 }
 
 /** Puts the change in place, asks main to store it, and puts the old value back if main can't. */
-async function write(scope: FileScope, id: string, next: { value: unknown } | undefined) {
+async function write(scope: DirectScope, id: string, next: { value: unknown } | undefined) {
   const key = `${scope} ${id}`;
   const had = Object.hasOwn(stored[scope], id);
   const before = stored[scope][id];
@@ -232,7 +306,9 @@ async function write(scope: FileScope, id: string, next: { value: unknown } | un
   stored = withValue(stored, scope, id, next);
   announce();
   try {
-    if (next) await window.kinetic.settings.set(scope, id, next.value);
+    if (scope === "project-local")
+      await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
+    else if (next) await window.kinetic.settings.set(scope, id, next.value);
     else await window.kinetic.settings.reset(scope, id);
   } catch (e) {
     // a later write to the same setting owns its value now
@@ -276,10 +352,12 @@ async function readAll(): Promise<void> {
   const all = await window.kinetic.settings.all();
   if (mine !== reads) return;
   let next: Stored = {
+    ...stored,
     user: keepEqual(stored.user, all.user),
     machine: keepEqual(stored.machine, all.machine),
   };
-  for (const p of pending.values()) next = withValue(next, p.scope, p.id, p.next);
+  for (const p of pending.values())
+    if (p.scope === "user" || p.scope === "machine") next = withValue(next, p.scope, p.id, p.next);
   stored = next;
   announce();
 }

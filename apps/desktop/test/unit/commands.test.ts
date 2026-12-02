@@ -56,11 +56,12 @@ describe("command registry", () => {
   });
 
   it("reserved shortcut throws", () => {
-    expect(RESERVED_SHORTCUTS).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "S", "Delete"]);
+    // Ctrl+Z and Ctrl+Shift+Z are Undo and Redo now (commands/defaults.ts, plan Task 10)
+    expect(RESERVED_SHORTCUTS).toEqual(["S", "Delete"]);
     for (const s of RESERVED_SHORTCUTS) {
       expect(() => registerCommand(cmd(`r.${s}`, { shortcut: s }))).toThrow(/reserved/);
     }
-    expect(() => registerCommand(cmd("r.shift", { shortcut: "Shift+Ctrl+Z" }))).toThrow(/reserved/);
+    expect(() => registerCommand(cmd("r.undo", { shortcut: "Ctrl+Z" }))).not.toThrow();
   });
 
   it("unregister frees the id and the shortcut", () => {

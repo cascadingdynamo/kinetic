@@ -1,0 +1,151 @@
+/**
+ * The minimal history of project changes (plan Task 10; hard rules 2 and 3): every change to the
+ * project is an operation that main applies to project.json (`project.applyOperation`), and main
+ * answers with the call that undoes it. Undo runs that call through the same write path, and its
+ * own inverse is what Redo runs. Undo after an outside edit therefore sets the old value and keeps
+ * the edit; it never puts back an old copy of the file, and Redo then takes back exactly what Undo
+ * did (a hand-written value Undo replaced comes back). Milestone 3 grows this history; it does not
+ * replace it.
+ *
+ * Changes run one at a time, in the order asked. A refused change shows one `bad` toast with the
+ * problem (its English cause goes to Output) and changes nothing here: a refused Undo or Redo stays
+ * on its stack, so it can be tried again. The history lasts while the project is open
+ * (`clearHistory` on open and close); it is not kept across a relaunch.
+ */
+import type { OperationCall } from "@kinetic/project";
+import { projectWriteText } from "../shared/project-write.js";
+import { appendOutput } from "./output/log.js";
+import { useStore } from "./store.js";
+
+export type Unregister = () => void;
+
+/** Who made a change: the user, or an agent (M3 shows it in the history). */
+export type ChangeBy = "you" | "ai";
+
+interface Entry {
+  /** The call to run: the inverse on the Undo stack, the change again on the Redo stack. */
+  call: OperationCall;
+  by: ChangeBy;
+}
+
+let undoStack: Entry[] = [];
+let redoStack: Entry[] = [];
+/** Bumped by `clearHistory`: a change still in flight from before doesn't land in the new history. */
+let era = 0;
+let queue: Promise<unknown> = Promise.resolve();
+const listeners = new Set<() => void>();
+const appliedListeners = new Set<(call: OperationCall) => void>();
+
+function changed(): void {
+  for (const l of [...listeners]) l();
+}
+
+/** Runs `job` after every change asked for before it. */
+function enqueue<T>(job: () => Promise<T>): Promise<T> {
+  const run = queue.then(job);
+  queue = run.catch(() => {});
+  return run;
+}
+
+/** Applies `call` through main. The inverse, or null when refused (toast and Output said why). */
+async function apply(call: OperationCall): Promise<OperationCall | null> {
+  let r: Awaited<ReturnType<typeof window.kinetic.project.applyOperation>>;
+  try {
+    r = await window.kinetic.project.applyOperation(call);
+  } catch (e) {
+    // a malformed call (a bug, not the user's file): the command error route reports it
+    throw e instanceof Error ? e : new Error(String(e));
+  }
+  if ("problem" in r) {
+    useStore.getState().toast(projectWriteText(r.problem), "bad");
+    if (r.reason)
+      appendOutput({ level: "warn", source: "Project", text: `Change not saved: ${r.reason}` });
+    return null;
+  }
+  for (const l of [...appliedListeners]) l(call);
+  return r.inverse;
+}
+
+/** Applies a change and records it for Undo. Resolves false when it was refused. */
+export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
+  return enqueue(async () => {
+    const mine = era;
+    const inverse = await apply(call);
+    if (!inverse) return false;
+    if (mine === era) {
+      undoStack.push({ call: inverse, by });
+      redoStack = [];
+      changed();
+    }
+    return true;
+  });
+}
+
+/** Takes back the last change. A refused undo stays, so it can be tried again. */
+export function undo(): Promise<void> {
+  return enqueue(async () => {
+    const mine = era;
+    const entry = undoStack.pop();
+    if (!entry) return;
+    changed();
+    const inverse = await apply(entry.call).catch((e: unknown) => {
+      if (mine === era) undoStack.push(entry);
+      changed();
+      throw e;
+    });
+    if (mine !== era) return;
+    if (inverse) redoStack.push({ call: inverse, by: entry.by });
+    else undoStack.push(entry);
+    changed();
+  });
+}
+
+/** Makes the last undone change again. A refused redo stays, so it can be tried again. */
+export function redo(): Promise<void> {
+  return enqueue(async () => {
+    const mine = era;
+    const entry = redoStack.pop();
+    if (!entry) return;
+    changed();
+    const inverse = await apply(entry.call).catch((e: unknown) => {
+      if (mine === era) redoStack.push(entry);
+      changed();
+      throw e;
+    });
+    if (mine !== era) return;
+    if (inverse) undoStack.push({ call: inverse, by: entry.by });
+    else redoStack.push(entry);
+    changed();
+  });
+}
+
+export function canUndo(): boolean {
+  return undoStack.length > 0;
+}
+
+export function canRedo(): boolean {
+  return redoStack.length > 0;
+}
+
+/** Forgets every change (a project opened or closed). */
+export function clearHistory(): void {
+  era++;
+  undoStack = [];
+  redoStack = [];
+  changed();
+}
+
+/** Calls `fn` when Undo or Redo becomes possible or impossible; returns the unsubscribe function. */
+export function subscribeHistory(fn: () => void): Unregister {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
+/**
+ * Calls `fn` with each call main has just written (a change, an undo or a redo), before the file
+ * watcher's reload arrives: the settings runtime shows a pref's new value at once.
+ */
+export function onOperationApplied(fn: (call: OperationCall) => void): Unregister {
+  appliedListeners.add(fn);
+  return () => appliedListeners.delete(fn);
+}

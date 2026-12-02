@@ -397,3 +397,44 @@ describe("the language setting and the locale files (plan Task 8)", () => {
     expect(loaded.notices).toEqual([{ key: "settings.notice.badValues" }]);
   });
 });
+
+describe("the project calls (plan Task 10)", () => {
+  // Opening a project bundles its components (esbuild through electron's app): the writes of an
+  // open project are pinned by project-write.test.ts and app-project-prefs.test.ts.
+  const set = (id: string, value?: unknown) => ({
+    type: "setProjectPref",
+    payload: value === undefined ? { id } : { id, value },
+  });
+
+  it("with no project open: applyOperation answers noProject, setLocalPref rejects", async () => {
+    await start([]);
+    expect(await call("project:applyOperation", ui, set("test.prefs.flag", true))).toEqual({
+      problem: { key: "project.write.noProject" },
+    });
+    expect(await call("project:localPrefs", ui)).toEqual({});
+    await expect(call("project:setLocalPref", ui, "test.view.zoom", 1)).rejects.toThrow(
+      "Open a project first",
+    );
+  });
+
+  it("only the app's own window may write", async () => {
+    await start([]);
+    await expect(
+      call("project:applyOperation", other, set("test.prefs.flag", true)),
+    ).rejects.toThrow("only available");
+    await expect(call("project:setLocalPref", other, "test.view.zoom", 1)).rejects.toThrow(
+      "only available",
+    );
+  });
+
+  it("refuses a malformed call, a value that isn't plain JSON, and a core id of another scope", async () => {
+    await start([]);
+    await expect(call("project:applyOperation", ui, { payload: {} })).rejects.toThrow();
+    await expect(
+      call("project:applyOperation", ui, set("test.prefs.flag", Number.NaN)),
+    ).rejects.toThrow("plain JSON");
+    await expect(
+      call("project:applyOperation", ui, set("kinetic.appearance.uiScale", 1.5)),
+    ).rejects.toThrow("user setting");
+  });
+});

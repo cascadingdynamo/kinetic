@@ -34,6 +34,9 @@ export function MenuBar() {
     void version;
     void hasProject;
     const live = new Set(availableCommands().map((c) => c.category));
+    // Edit stays while a project is open, its items greyed when there is nothing to undo or
+    // redo: a menu title that came and went with each change would shift the menus after it.
+    if (hasProject) live.add("Edit");
     return CATEGORY_ORDER.filter((c) => live.has(c));
   }, [version, hasProject]);
 

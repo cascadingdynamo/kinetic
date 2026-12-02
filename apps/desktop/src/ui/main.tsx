@@ -9,7 +9,7 @@ import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadLanguage } from "./settings/language.js";
-import { loadSettings } from "./settings/registry.js";
+import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { useStore } from "./store.js";
@@ -31,6 +31,8 @@ exposeForTests("__kineticTest", {
   panels: () =>
     getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
   api: createKineticApi("test"),
+  /** The settings runtime, for a test setting (the extension door arrives with kineticApi 0.4.0). */
+  settings: { registerSetting, setValue, getValue },
   /** The input barrier's state (see installTestInput). */
   input: testInput,
   /** Where the page last saw the pointer. */

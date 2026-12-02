@@ -1,5 +1,7 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
+import { t } from "../../shared/strings/index.js";
+import { canRedo, canUndo, redo, undo } from "../history.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
@@ -43,6 +45,24 @@ export function registerDefaultCommands(): () => void {
       category: "File",
       shortcut: "Ctrl+,",
       run: () => openSettings(),
+    },
+    {
+      // Undo and Redo of project changes (ui/history.ts). In a text field the field's own undo
+      // runs instead: the key handler leaves typing keys to it.
+      id: "app.undo",
+      title: t("command.app.undo"),
+      category: "Edit",
+      shortcut: "Ctrl+Z",
+      when: canUndo,
+      run: undo,
+    },
+    {
+      id: "app.redo",
+      title: t("command.app.redo"),
+      category: "Edit",
+      shortcut: "Ctrl+Shift+Z",
+      when: canRedo,
+      run: redo,
     },
   ];
   const offs = defs.map(registerCommand);

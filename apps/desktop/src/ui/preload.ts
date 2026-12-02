@@ -92,6 +92,9 @@ const bridge: KineticBridge = {
     locateClip: (clip) => ipcRenderer.invoke("project:locateClip", clip),
     // Only the path of a file the user dropped; the page never gets other file access.
     pathForFile: (file) => webUtils.getPathForFile(file),
+    applyOperation: (call) => ipcRenderer.invoke("project:applyOperation", call),
+    localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
+    setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

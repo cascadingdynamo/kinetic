@@ -27,7 +27,12 @@ import {
 // Contract checks at compile time: the public copies must stay equal to the internal types.
 // If the app adds or drops one, typecheck fails here, not inside a feature built on the API.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const sameCategory: Same<ApiCategory, CommandCategory> = true;
+type Within<A, B> = [A] extends [B] ? true : never;
+// Every API category is a command category. The app's own "Edit" (Undo, Redo; plan Task 10) is
+// not in the API yet: whether extensions may add to it is decided with kineticApi 0.4.0 (Task 14).
+const sameCategory: Within<ApiCategory, CommandCategory> = true;
+const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit"> = true;
+void onlyEditIsAppOwn;
 const samePlacement: Same<ApiPlacement, Placement> = true;
 const sameTone: Same<ApiTone, ToastTone> = true;
 void sameCategory;

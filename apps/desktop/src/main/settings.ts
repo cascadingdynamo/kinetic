@@ -8,7 +8,7 @@ import { isPlainJson } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
-import type { AnySettingDef, ValueOf } from "../shared/settings/types.js";
+import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
 import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
@@ -148,6 +148,20 @@ export function checkSettingWrite(
 ): asserts scope is FileScope {
   if (typeof scope !== "string" || !SCOPES.includes(scope as FileScope))
     throw new Error("the scope must be user or machine");
+  checkScopedWrite(scope as FileScope, id, write, core);
+}
+
+/**
+ * `checkSettingWrite`'s checks for a write to a known scope (the project scopes come here from
+ * the project calls): id, plain JSON within its cap, a core id in its own scope and passing its
+ * schema, no unknown `kinetic.` id, and the `<owner>.<section>.<name>` shape.
+ */
+export function checkScopedWrite(
+  scope: Scope,
+  id: unknown,
+  write: { value: unknown } | undefined,
+  core: readonly AnySettingDef[] = CORE_SETTINGS,
+): asserts id is string {
   if (typeof id !== "string") throw new Error("a setting id must be a string");
   if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
   const def = core.find((d) => d.id === id);

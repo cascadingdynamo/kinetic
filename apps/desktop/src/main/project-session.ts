@@ -62,6 +62,15 @@ export const RELOAD_DEBOUNCE_MS = 150;
 /** Pauses before each retry of a failed folder watch; after the last one watching stays off. */
 const WATCH_RETRY_MS = [200, 800, 2000];
 
+/** The prefs the page gets (see `ProjectPayload.prefs`): undefined when project.json couldn't be read. */
+export function prefsOf(json: unknown): Record<string, unknown> | undefined {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return undefined;
+  const prefs = (json as { prefs?: unknown }).prefs;
+  return typeof prefs === "object" && prefs !== null && !Array.isArray(prefs)
+    ? { ...(prefs as Record<string, unknown>) }
+    : {};
+}
+
 /** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
 function assetPaths(json: unknown): string[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
@@ -73,6 +82,11 @@ function assetPaths(json: unknown): string[] {
   }
   return out;
 }
+
+const withPrefs = (json: unknown): { prefs?: Record<string, unknown> } => {
+  const prefs = prefsOf(json);
+  return prefs ? { prefs } : {};
+};
 
 export class ProjectSession {
   private closed = false;
@@ -227,6 +241,7 @@ export class ProjectSession {
         problems: loaded.problems,
         changed,
         reason: "reload",
+        ...withPrefs(loaded.json),
       });
     } catch (e) {
       // A reload that throws is reported and NOT retried: the next file change tries again.
@@ -264,6 +279,7 @@ export class ProjectSession {
       problems: loaded.problems,
       changed: [],
       reason: "open",
+      ...withPrefs(loaded.json),
     });
     return session;
   }

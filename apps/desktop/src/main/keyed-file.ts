@@ -77,11 +77,13 @@ export async function readJsonFile<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
+  /** False: a missing folder is a missing file, never created by a read (project-local prefs). */
+  createDir = true,
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
   let bytes: Buffer;
   try {
-    await fsp.mkdir(dir, { recursive: true });
+    if (createDir) await fsp.mkdir(dir, { recursive: true });
     bytes = await fsp.readFile(file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
@@ -140,7 +142,7 @@ export async function renameWithRetry(io: SettingsIo, from: string, to: string):
 }
 
 /** Flushes a folder's entries (the rename) to the disk. POSIX only; best effort. */
-async function syncFolder(dir: string): Promise<void> {
+export async function syncFolder(dir: string): Promise<void> {
   if (process.platform === "win32") return;
   try {
     const fh = await fsp.open(dir, "r");
@@ -236,7 +238,8 @@ export function parseKeyed(json: unknown): KeyedContent | undefined {
   return { version, values: { ...values }, rest };
 }
 
-export type KeyedFileName = "settings.json" | "machine.json";
+/** The user and machine files, and a project's `.kinetic/prefs.json` (project-local scope). */
+export type KeyedFileName = "settings.json" | "machine.json" | "prefs.json";
 
 export class KeyedFile {
   private readonly writes = new WriteQueue();
@@ -255,9 +258,11 @@ export class KeyedFile {
     dir: string,
     name: KeyedFileName,
     ioPart: Partial<SettingsIo> = {},
+    /** False: a missing `dir` is not created by loading (see `readJsonFile`). */
+    createDir = true,
   ): Promise<{ file: KeyedFile; notice?: Notice }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, name, parseKeyed);
+    const read = await readJsonFile(dir, name, parseKeyed, createDir);
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
       case "ok":
