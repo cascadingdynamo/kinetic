@@ -1,6 +1,6 @@
 # Kinetic settings architecture: design proposal
 
-Status: research proposal (2026-12-01). No code was changed. Read with ADR 0005 (commands), ADR 0007 (extension API), the foundation spec (§7.1, §7.4, §7.5, §9, §12), issues #8, #15–#18, #20, #21, and the extensions investigation (agent access levels).
+Status: research proposal (2026-12-01). No code was changed. Read with ADR 0005 (commands), ADR 0007 (extension API), the foundation spec (§7.1, §7.4, §7.5, §9, §12), issues #8, #15–#18, #20, #21, and the extensions investigation (`docs/superpowers/spikes/2026-12-01-extensions-investigation.md`, agent access levels).
 
 **The proposal in one sentence:** one **settings registry**, a new extension point beside the command and operation registries. Each setting is declared once, with a schema, a default, a scope and an agent-access level. The Settings dialog, the CLI, the MCP tools, the generated docs and extensions all read that one declaration.
 
