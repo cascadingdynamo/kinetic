@@ -285,6 +285,9 @@ Steps:
 - [ ] **Step 4:** Pass. Then `npm run kit:snapshots -- --update`, publish the report, and the full `npm run check`.
 - [ ] **Step 5:** Commit `feat(panels): tab badges for live checks and output`.
 
+**As built (Task 7):**
+- Merge note, for when settings-strings merges: Replace `focusPanel`'s local `isTyping` (`layout/api.ts`) with the shared text-entry check from `commands/registry.ts` (`isTextEntry`; export it or move it to a shared module), which counts date and time inputs as text, excludes range and checkbox, and leaves a `<select>`'s type-ahead alone; delete the local copy.
+
 ### Task 8: The drag state machine (track grammar)
 
 **Files:**
@@ -322,6 +325,27 @@ Steps:
 - [ ] **Step 3:** Implement. Nothing about the compass is left in this file.
 - [ ] **Step 4:** Pass, then the full `npm run check`. Integration drag tests are expected to fail until Task 10, so mark the old compass tests `it.skip` with `// replaced in task 10`, and Task 10 deletes them.
 - [ ] **Step 5:** Commit `feat(layout): drag state machine for the track grammar`.
+
+**As built (Task 8):**
+- Additions to the interfaces above:
+  - `DragGeometry.tab` (the pressed tab's size, which the ghost takes) and `DragGeometry.viewport` (the window size it is clamped to);
+  - `DragDeps.isMaximized()`: a press in a maximised dock never becomes a drag;
+  - `Pointer.pointerType`: the threshold is decided before `begin`, so the press carries the type. `geo.touch` drives the bands, bar and ghost; `api.ts` records it from the same press.
+- `Drop` is `seams.ts`'s: a split carries its `cand` too (the words follow it). `Target` is exported; the state is `dragging(target)`, a seam target being `split`, `keep` or `pending`. The cancel reasons are `no-target` (none, or a pending band), `home` (home, or a keep), `esc`, `blur`, `pointercancel`, `layout-changed` and `error`.
+- Coordinates are the window's. `dock` is the content box. The whole dock is `dock` grown by `gap` (the host's padding, Task 5). Edge bands start at the host's edge, as in the prototype. Edge tracks, bars and keeps are drawn in the middle of the outer gutter. A seam's ends come from `seamLines`' half-px grid, so they are within 0.5 px of the panel edges.
+- View details:
+  - `keep` carries `o`;
+  - `afters` are 1 px rects with `o` (`AfterLine`; `Line` is taken by `seams.ts`);
+  - `bar.bumps` counts the drag's bumps, so the overlay can restart the nudge when a new bump looks like the last one. A move that keeps the selection keeps `bump`; a selection back within reach clears it;
+  - the ghost's `x`/`y` are its final top-left. `GHOST_OFFSET` is now `{ x: 14, y: 18 }` (the prototype's), and `GHOST_OFFSET_TOUCH = { above: 48 }`;
+  - scrims, tracks and each line's band list keep their identity between frames, and `render` runs only when something changed.
+- **Hand-off to Task 9:** the marks' sizes are `MARKS` in `drag.ts` (track 1, tick 7, cap 5, keep 2, bar at least 4 or 5 for touch, home inset 2, hairline 1); the machine emits every mark as a rect. The planned size tokens `--k-track-tick-len`, `--k-track-cap` and `--k-drag-bar` would duplicate them. Either read the tokens into the geometry at `begin`, or drop those tokens. The overlay restarts the bump animation on a new `bumps` value and adds no `is-bump` under reduced motion.
+- **Interim until Tasks 9 and 10:**
+  - `Overlay.tsx` still draws the compass-era view (`CompassView`; `planView` moved there) for the tab menu's hover preview. `api.ts` maps a drag's view to its ghost and slot.
+  - `api.ts`' `applyDragDrop` (a tab drop by `stack`, a split loaded through `toSerialized` with `floorsFor(plan)`) stands in for Task 10's `applyDrop`.
+  - `strips` is `[]` until the adapter's `strips()` (Task 10). So in the app no strip is a target yet, and a drop on a body adds the panel as the last tab.
+  - The 19 compass tests of `app-drag.test.ts` are `it.skip` with `// replaced in task 10`.
+- The bump test uses its own tree (Problems beside a column of three, Timeline under both). No bump exists in the Edit, Compact or bStart presets with the default minimums.
 
 ### Task 9: The overlay (and the compass goes)
 

@@ -8,16 +8,10 @@ import { createRoot, type Root } from "react-dom/client";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
-import { floorsFor, fromSerialized, leavesOf, loadable } from "./dock-tree.js";
+import { floorsFor, fromSerialized, leavesOf, loadable, toSerialized } from "./dock-tree.js";
 import { type Box, Dock } from "./dockview-adapter.js";
-import {
-  createDragMachine,
-  type DragDeps,
-  type DragMachine,
-  type PlannedChoice,
-  planView,
-} from "./drag.js";
-import { createOverlay, type Overlay } from "./Overlay.js";
+import { createDragMachine, type DragDeps, type DragMachine, type OverlayView } from "./drag.js";
+import { type CompassView, createOverlay, type Overlay, planView } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
@@ -44,6 +38,13 @@ export interface Plan {
   signature: string;
 }
 
+/** A compass choice with its measured result and words (the tab menu's, until Task 11). */
+interface PlannedChoice {
+  choice: Choice;
+  plan: Plan;
+  label: string;
+}
+
 export interface UserPreset {
   name: string;
   layout: unknown;
@@ -59,6 +60,8 @@ const ov = (): Overlay => {
   return overlay;
 };
 let drag: DragMachine | null = null;
+/** The last tab press came from touch or a pen (the drag's bands, bar and ghost follow it). */
+let pressTouch = false;
 let menuHost: { el: HTMLElement; root: Root } | null = null;
 let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
@@ -303,35 +306,92 @@ function dockRect() {
   return { x: r.left, y: r.top, w: r.width, h: r.height };
 }
 
+/** Interim (Task 8 → Task 9): the compass-era overlay draws the new view's ghost and slot. */
+function compassViewOf(v: OverlayView): CompassView {
+  return {
+    scrim: null,
+    boxes: v.slot
+      ? [
+          {
+            key: "moved",
+            x: v.slot.x,
+            y: v.slot.y,
+            w: v.slot.w,
+            h: v.slot.h,
+            kind: "moved",
+            label: "",
+          },
+        ]
+      : [],
+    compass: null,
+    ghost: v.ghost ? { title: v.ghost.title, hint: "", x: v.ghost.x, y: v.ghost.y } : null,
+  };
+}
+
+/** Interim (Task 8 → Task 10, which replaces it with `applyDrop`): does what the drag drew. A
+    tab drop stacks the panel at its index; a split loads the plan through `toSerialized`, with
+    the same floors the slot was drawn with. Then the panels slide and its tab gets the focus. */
+function applyDragDrop(e: Extract<Parameters<DragDeps["end"]>[0], { kind: "apply" }>): boolean {
+  const d = need();
+  const { panelId, drop } = e;
+  if (!d.api.getPanel(panelId)) return false;
+  const before = d.rectsByPanel();
+  if (drop.k === "tab") {
+    if (!d.stack(panelId, drop.group, drop.index)) return false;
+    constrainGroups();
+  } else {
+    const gap = d.gap();
+    const j = d.api.toJSON();
+    load(
+      toSerialized(
+        drop.plan,
+        d.size(),
+        gap,
+        j.panels,
+        floorsFor(drop.plan, minOf, gap),
+        drop.newId,
+      ),
+    );
+  }
+  d.api.getPanel(panelId)?.api.setActive();
+  d.slideFrom(before, panelId);
+  focusTab(d.el, panelId);
+  return true;
+}
+
 /** The drag's window: geometry and effects for drag.ts's state machine. */
 function dragDeps(): DragDeps {
   let lifted: HTMLElement | null = null;
   return {
-    begin(panelId, tabEl) {
+    begin(_panelId, tabEl) {
       const d = need();
       menuHost?.root.render(null);
       document.body.classList.add("k-dragging");
       tabEl.classList.add("is-lifted");
       lifted = tabEl;
-      const current = d.currentBoxes();
-      const own = current.find((b) => b.panels.includes(panelId));
-      const lone = !!own && own.panels.length === 1;
+      const gap = d.gap();
+      const tab = tabEl.getBoundingClientRect();
       return {
-        dock: dockRect(),
-        current,
-        lifted: lone ? d.lift(panelId) : current,
-        home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
+        dock: d.area(),
+        tree: fromSerialized(d.api.toJSON(), gap),
+        gap,
+        // Task 10 reads the strips from the adapter (`strips()`); until then no strip is a target
+        strips: [],
+        touch: pressTouch,
+        minOf,
+        tab: { w: tab.width, h: tab.height },
+        viewport: { w: innerWidth, h: innerHeight },
       };
     },
     title: titleOf,
-    choices: (panelId, group) => plannedChoices(panelId, group, groupTitle(group)),
-    render: (v) => ov().render(v),
+    isMaximized: () => need().api.hasMaximizedGroup(),
+    render: (v) => ov().render(v ? compassViewOf(v) : null),
     end(e) {
       document.body.classList.remove("k-dragging");
       lifted?.classList.remove("is-lifted");
       lifted = null;
-      // on apply, what was shown is done; if it can no longer be done, snap back instead
-      if (e.kind === "apply" && layout.applyChoice(e.panelId, e.choice)) {
+      // on apply, what was drawn is done; if it can no longer be done, snap back instead
+      if (e.kind === "apply" && applyDragDrop(e)) {
         ov().render(null);
         return;
       }
@@ -377,13 +437,7 @@ function previewHovered(panelId: string, choice: LayoutChoice | null): void {
   }
   const group = choice.group ?? need().api.getPanel(panelId)?.group.id ?? "";
   ov().render(
-    planView(
-      { title: titleOf },
-      panelId,
-      plan,
-      choiceLabel(choice, plan, groupTitle(group)),
-      dockRect(),
-    ),
+    planView(titleOf, panelId, plan, choiceLabel(choice, plan, groupTitle(group)), dockRect()),
   );
 }
 
@@ -515,7 +569,10 @@ export const layout = {
       prepare: (j) => prepared(j, "net"),
       tabs: {
         menu: openTabMenu,
-        press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
+        press: (e, panelId, tabEl) => {
+          pressTouch = e.pointerType !== "mouse";
+          drag?.press(e, panelId, tabEl);
+        },
         slot: tabBadgeOf,
         onSlotsChange: subscribePanels,
       },

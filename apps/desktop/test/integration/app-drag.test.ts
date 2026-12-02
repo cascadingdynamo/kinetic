@@ -225,7 +225,8 @@ describe.each([
     );
   });
 
-  it("compass on the hovered panel only, nothing moves during the drag; stack lands where shown", async () => {
+  // replaced in task 10
+  it.skip("compass on the hovered panel only, nothing moves during the drag; stack lands where shown", async () => {
     const pv = await ui<string>(GROUP_OF("preview"));
     const r = await compassDrop("timeline", "preview", "stack");
     if (r.missing) throw new Error(show(r));
@@ -246,7 +247,8 @@ describe.each([
     expect(await ui(GROUP_OF("timeline"))).toBe(pv);
   });
 
-  it("↓: a new row below this panel only, lands where shown", async () => {
+  // replaced in task 10
+  it.skip("↓: a new row below this panel only, lands where shown", async () => {
     const r = await compassDrop("inspector", "preview", "bottom");
     expect(landed(r), show(r)).toBe(true);
     if (r.missing) return;
@@ -257,7 +259,8 @@ describe.each([
     expect(r.after.y).toBeGreaterThanOrEqual(pv.y + pv.h - 2);
   });
 
-  it("⤓: a full-width row (spans the row above), lands where shown", async () => {
+  // replaced in task 10
+  it.skip("⤓: a full-width row (spans the row above), lands where shown", async () => {
     const dock = await ui<Rect>(DOCK);
     const r = await compassDrop("inspector", "preview", "bottom-span", {
       shot: "task-8-span-1280x800.png",
@@ -269,7 +272,8 @@ describe.each([
     expect(r.after.y).toBeLessThan(tl.y);
   });
 
-  it("⇤ on the left column: a full-height column, lands where shown", async () => {
+  // replaced in task 10
+  it.skip("⇤ on the left column: a full-height column, lands where shown", async () => {
     const dock = await ui<Rect>(DOCK);
     const r = await compassDrop("inspector", "checks", "left-span");
     expect(landed(r), show(r)).toBe(true);
@@ -278,7 +282,8 @@ describe.each([
     expect(r.after.h).toBeGreaterThanOrEqual(dock.h - 3);
   });
 
-  it("Timeline goes full width with one choice", async () => {
+  // replaced in task 10
+  it.skip("Timeline goes full width with one choice", async () => {
     const pv = await ui<string>(GROUP_OF("preview"));
     expect(
       await a.ui(
@@ -294,7 +299,8 @@ describe.each([
     expect(r.after.w).toBeGreaterThan(dock.w - 20);
   });
 
-  it("after a drop that rebuilds the dock, focus is on the moved panel's tab", async () => {
+  // replaced in task 10
+  it.skip("after a drop that rebuilds the dock, focus is on the moved panel's tab", async () => {
     const r = await compassDrop("inspector", "preview", "bottom");
     expect(landed(r), show(r)).toBe(true);
     await until(
@@ -304,7 +310,8 @@ describe.each([
     expect(await ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("inspector");
   });
 
-  it("the centre-region wait is not already true", async () => {
+  // replaced in task 10
+  it.skip("the centre-region wait is not already true", async () => {
     // compassDrop's first leg: the pointer rests at c (a "bottom" spot) and the compass shows.
     const target = await ui<string>(GROUP_OF("preview"));
     const from = await ui<Pt>(tabPoint("inspector"));
@@ -325,7 +332,8 @@ describe.each([
     await settled();
   });
 
-  it("region: the centre of a panel stacks", async () => {
+  // replaced in task 10
+  it.skip("region: the centre of a panel stacks", async () => {
     const r = await compassDrop("inspector", "preview", null, {
       point: (b) => [Math.round(b.x + b.w / 2), Math.round(b.y + b.h / 2)],
     });
@@ -334,7 +342,8 @@ describe.each([
     expect(await ui(GROUP_OF("inspector"))).toBe(await ui(GROUP_OF("preview")));
   });
 
-  it("region: lower middle is a new row below this panel", async () => {
+  // replaced in task 10
+  it.skip("region: lower middle is a new row below this panel", async () => {
     // Start in the upper part of the panel, so "bottom" can only come from the move to the point.
     const r = await compassDrop("inspector", "preview", null, {
       start: (o) => [Math.round(o.x + o.w * 0.5), Math.round(o.y + o.h * 0.25)],
@@ -346,7 +355,8 @@ describe.each([
     expect(landed(r), show(r)).toBe(true);
   });
 
-  it("region: near the bottom edge is the full-width row", async () => {
+  // replaced in task 10
+  it.skip("region: near the bottom edge is the full-width row", async () => {
     const dock = await ui<Rect>(DOCK);
     const r = await compassDrop("inspector", "preview", null, {
       point: (b) => [Math.round(b.x + b.w * 0.4), Math.round(b.y + b.h - 20)],
@@ -356,7 +366,8 @@ describe.each([
     if (!r.missing) expect(r.after.w).toBeGreaterThan(dock.w - 20);
   });
 
-  it("Esc on a choice changes nothing, and the overlay goes away", async () => {
+  // replaced in task 10
+  it.skip("Esc on a choice changes nothing, and the overlay goes away", async () => {
     const r = await compassDrop("inspector", "preview", "bottom", { esc: true });
     if (r.missing) throw new Error(show(r));
     expect(r.hot).toBe("bottom");
@@ -364,7 +375,8 @@ describe.each([
     expect(r.overlay).toBe(false);
   });
 
-  it("duplicates are hidden (Timeline already spans the full width)", async () => {
+  // replaced in task 10
+  it.skip("duplicates are hidden (Timeline already spans the full width)", async () => {
     const r = await compassDrop("inspector", "timeline", null, { esc: true });
     if (r.missing) throw new Error(show(r));
     expect(r.btns.length, show(r)).toBeGreaterThan(0);
@@ -374,7 +386,8 @@ describe.each([
     expect(r.changed).toBe(false);
   });
 
-  it("a compass shown on a panel passed on the way is not the one waited for", async () => {
+  // replaced in task 10
+  it.skip("a compass shown on a panel passed on the way is not the one waited for", async () => {
     // Under load the pointer can rest long enough on a panel it only crosses for that panel's
     // compass to show; the wait in compassDrop must not take it for the target's.
     const pv = await ui<string>(GROUP_OF("preview"));
@@ -399,7 +412,8 @@ describe.each([
     expect(onPreview).toBe(true);
   });
 
-  it("lone pick-up: home spot, no compass, release gives no change", async () => {
+  // replaced in task 10
+  it.skip("lone pick-up: home spot, no compass, release gives no change", async () => {
     const before = await ui<string>(SIG);
     const from = await ui<Pt>(tabPoint("timeline"));
     const to: Pt = [from[0] + 40, from[1] + 40];
@@ -522,7 +536,8 @@ describe.each([
     expect(await ui(SIG)).toBe(before);
   });
 
-  it("slide animation completes (design ~220 ms; bounded at 1 s for load) and ends at the outline (0–6 px)", async () => {
+  // replaced in task 10
+  it.skip("slide animation completes (design ~220 ms; bounded at 1 s for load) and ends at the outline (0–6 px)", async () => {
     const from = await ui<Pt>(tabPoint("inspector"));
     const o = await ui<Rect>(groupRect("preview"));
     const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
@@ -606,7 +621,8 @@ describe.each([
     return { s: s as MidSlide, moved: moved as Rect };
   }
 
-  it("settled is false while a group still moves, even once its slide's bookkeeping has ended", async () => {
+  // replaced in task 10
+  it.skip("settled is false while a group still moves, even once its slide's bookkeeping has ended", async () => {
     // What the slides' fallback timers do when they fire before slow frames finish the
     // transforms (CI): every group's `done` runs with its transform still under way.
     const { s, moved } = await pokeMidSlide(`(g, all) => all.forEach((x) => x.dispatchEvent(
@@ -618,7 +634,8 @@ describe.each([
     expect(off(await ui<Rect>(groupRect("inspector")), moved)).toBeLessThanOrEqual(6);
   });
 
-  it("a panel's own transition ending does not end its group's slide", async () => {
+  // replaced in task 10
+  it.skip("a panel's own transition ending does not end its group's slide", async () => {
     // transitionend bubbles: a tab's close button fading in ends long before the slide
     const { s } = await pokeMidSlide(`(g) => g.querySelector('.k-tab-close').dispatchEvent(
       new TransitionEvent('transitionend', { propertyName: 'opacity', bubbles: true }))`);
@@ -704,7 +721,8 @@ describe.each([
     await until(`!document.querySelector('[role=menu]') && !(${OVERLAY})`, "menu and preview gone");
   });
 
-  it("reload restores the dragged layout", async () => {
+  // replaced in task 10
+  it.skip("reload restores the dragged layout", async () => {
     const r = await compassDrop("inspector", "preview", "bottom");
     expect(landed(r), show(r)).toBe(true);
     await until(
@@ -723,7 +741,8 @@ describe.each([
     expect(await ui(SIG)).toBe(before);
   });
 
-  it("a layout change mid-drag cancels it: overlay gone, the drop changes nothing more", async () => {
+  // replaced in task 10
+  it.skip("a layout change mid-drag cancels it: overlay gone, the drop changes nothing more", async () => {
     const from = await ui<Pt>(tabPoint("inspector"));
     const o = await ui<Rect>(groupRect("preview"));
     const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];

@@ -8,9 +8,54 @@ import { useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { DockSideIcon, DockStackIcon } from "../look/icons.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
-import type { OverlayView } from "./drag.js";
-import type { ChoiceKey } from "./regions.js";
+import type { Box } from "./dockview-adapter.js";
+import type { Button, ChoiceKey, Rect } from "./regions.js";
 import type { Side } from "./tree.js";
+
+/* Interim (Task 8 → Task 9): the drag machine draws the track grammar now (drag.ts, its
+   `OverlayView`), and Task 9 rewrites this overlay to draw it. Until then this overlay keeps
+   drawing the compass-era view, which the tab menu's hover preview still uses, and a drag shows
+   its ghost and planned slot in it (api.ts maps the new view). */
+export type OverlayBoxKind = "plain" | "hover" | "home" | "moved";
+export interface OverlayBox extends Rect {
+  /** stable per group (the moved panel's box: "moved"), so outlines animate between views */
+  key: string;
+  label: string;
+  kind: OverlayBoxKind;
+}
+export interface CompassView {
+  scrim: Rect | null;
+  boxes: OverlayBox[];
+  /** the hovered panel's compass; `box` is the region it divides */
+  compass: { group: string; box: Rect; buttons: Button[]; hot: ChoiceKey | null } | null;
+  ghost: { title: string; hint: string; x: number; y: number } | null;
+}
+type OverlayView = CompassView;
+
+/** The overlay for a planned result: every group's future outline, the moved one labelled. */
+export function planView(
+  title: (panelId: string) => string,
+  panelId: string,
+  plan: { boxes: Box[] },
+  label: string,
+  dock: Rect | null,
+): CompassView {
+  const titles = (b: Box) => b.panels.map((p) => title(p)).join(" · ");
+  return {
+    scrim: dock,
+    boxes: plan.boxes.map((b) => ({
+      key: b.moved ? "moved" : b.group,
+      x: b.x,
+      y: b.y,
+      w: b.w,
+      h: b.h,
+      kind: b.moved ? "moved" : "plain",
+      label: b.moved ? `${title(panelId)} · ${label}` : titles(b),
+    })),
+    compass: null,
+    ghost: null,
+  };
+}
 
 /** Extra wait after the snap-back transition before the ghost is removed. */
 const SNAP_GRACE_MS = 10;
