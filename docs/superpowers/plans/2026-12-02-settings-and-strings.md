@@ -223,9 +223,14 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 **As built (Task 4):**
 - `kinetic.layout.presets` needs a section, so `CORE_SECTIONS` has a fifth, `layout` (App tab, title "Layout"); sections are ordered per tab.
 - The run size title stays "Run Size Limit", as Task 1 seeded and approved it (the plan said "Run Size").
-- No descriptions for Runs Kept and Run Size Limit (copy.md: no hint when the control is clear); the only description is E29. New keys: `settings.section.layout`, `settings.layout.presets.title`, `settings.appearance.language.en` ("English", the enum option's title) and `settings.editing.editorCommand.fileMissing` (`errorFix`: "Add '{file}' so Kinetic knows where the file goes.").
+- No descriptions for Runs Kept and Run Size Limit (copy.md: no hint when the control is clear); the only description is E29. New keys: `settings.section.layout`, `settings.layout.presets.title`, `settings.appearance.language.en` ("English", the enum option's title) and `settings.editing.editorCommand.fileMissing` (`errorFix`: "Add '{file}' where the file name goes.", after review: no product name, and says what the token marks).
 - The check returns its key from a `message:` object value (`FILE_MISSING.message`) so the key-usage check sees it; `UNUSED_OK` is now empty.
-- `agentAccessOf` is generic (`SettingDef<T>`), because `check` makes `SettingDef<string>` not assignable to `SettingDef<unknown>`. `CORE_SETTINGS` is cast to `SettingDef[]` for the same reason; Task 5 may want a `AnySettingDef` alias.
+- **`SettingDef<T>` is replaced by `AnySettingDef`** (review I1): a union keyed by kind (`BooleanSetting`, `NumberSetting`, `EnumSetting`, `StringSetting`, `JsonSetting<T>`), each with a typed `default` and `check`, and no `check` on json (it refines in its schema). `CORE_SETTINGS: AnySettingDef[]` has no cast. `def.kind.type` alone doesn't narrow `def`, so `isKind(def, "number")` is the type guard. `defineSetting` has one overload per kind; `schemaOf` and `resolveValue` return `ValueOf<D>`. Later tasks **must** use `AnySettingDef` wherever this plan says `SettingDef` (Tasks 5, 9, 14, 17): `registerSetting(def: AnySettingDef)`, `listSettings(): readonly AnySettingDef[]`, `searchSettings(…, defs: readonly AnySettingDef[], …)`. Never call `check` directly; `resolveValue` is the only way a stored value reaches it.
+- `number` kinds are checked on their step, counted from `min`, float-safe (review I2). uiScale's `unit: "%"` is a fraction shown ×100: the generated doc (Task 12) and the control (Task 16) multiply by 100.
+- `PresetsSchema` is `z.looseObject` with `name.min(1)` (review I3): fields a newer build adds survive a resolve and a write-back. Any later json setting's schema should be loose the same way.
+- **New text for owner review** (show it on the final review page, Tasks 19–20, marked as new):
+  - `settings.editing.editorCommand.fileMissing`: "Add '{file}' where the file name goes."
+  - `settings.section.layout`: "Layout"; `settings.layout.presets.title`: "Layout Presets"; `settings.appearance.language.en`: "English"
 
 ### Task 5: Settings files, the state split and the v1 migration (hard requirement)
 
@@ -355,6 +360,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `feat(strings): locale files and the language setting`.
 
+
+**Review note (from Task 4):** language names are autonyms ("English", "Deutsch") and are not translatable. `settings.appearance.language.en` is a key today, so a German file could carry "Englisch". When the options are filled at run time, take each option's title from its own locale file (each locale names itself), or keep the keys and mark their notes "do not translate" and have the lint or the locale loader refuse a translation. Decide here and pin it with a test.
 ### Task 9: Project prefs, the minimal JSON edit and `setProjectPref`
 
 **Files:**
@@ -566,6 +573,8 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 - [ ] **Step 4: Run** → PASS; full `npm run check`. Publish an owner review page (artifact, laptop first): screenshots of both tabs at both sizes, a changed row, an error, the ⋯ menu.
 - [ ] **Step 5: Commit** `feat(settings): the settings dialog built from the registry`.
 
+
+**Review note (from Task 4):** the App tab's Layout section holds only `kinetic.layout.presets`, a `json` kind with no control, so it would show as an empty titled section. Decide here: a small custom control (the preset names, each with Delete) or hiding a section with no visible rows. Pin the choice with a test either way.
 ### Task 17: Settings search, filters and palette entries
 
 **Files:**

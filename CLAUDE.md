@@ -70,7 +70,7 @@ Adding to one of these must not need edits elsewhere.
 - **Clip source:** implement the clip source interface in the engine (how to say what a frame looks like at frame N). Register it by `type`. Add resolve tests and a golden frame.
 - **AI backend:** implement `AgentBackend` in its own file. Select it in settings. Never call a specific AI from the UI directly.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
-- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. (Exception: the optional `prefs` member of project.json, ADR 0009.)
+- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. (Exception: the optional `prefs` member of project.json needs no bump, ADR 0009.)
 - **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts` (an extension will use `api.registerSetting`). Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
 - **New UI text:** a key in `apps/desktop/src/shared/strings/en.ts` with its slot and translator note; never a literal. Guide: `docs/guide/strings.md`.
 

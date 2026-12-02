@@ -270,6 +270,9 @@ describe("the core settings", () => {
     expect(en["settings.editing.editorCommand.description"].text).toBe(
       "Kinetic fills in '{file}' and '{line}'.",
     );
+    expect(en["settings.editing.editorCommand.fileMissing"].text).toBe(
+      "Add '{file}' where the file name goes.",
+    );
   });
 
   it("are each accepted by defineSetting", () => {

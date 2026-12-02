@@ -58,7 +58,7 @@ export const en = {
     note: "Hint under Editor Command. {file} and {line} are shown literally: they are the tokens the user types into the command, not placeholders.",
   },
   "settings.editing.editorCommand.fileMissing": {
-    text: "Add '{file}' so Kinetic knows where the file goes.",
+    text: "Add '{file}' where the file name goes.",
     slot: "errorFix",
     note: "Error line under Editor Command when the command has no {file} token. '{file}' is shown literally: the token the user types, not a placeholder.",
   },

@@ -37,10 +37,11 @@ defineSetting<number>({
 });
 ```
 - **id:** `<owner>.<section>.<name>`, owner in lower case (`kinetic`, or an extension's owner id). `defineSetting` throws on any other shape.
-- **kind:** what it holds, as data: `boolean`, `number` (min, max, step, optional unit `%` or `MB`), `enum` (options, each with a title key), `string` (maxLength) or `json` (needs `schema`; it has no control and shows nowhere in the dialog). The control and the validation come from it.
+- **kind:** what it holds, as data: `boolean`, `number` (min, max, step counted from min, optional unit `%` or `MB`; a `%` value is a fraction shown ×100, so `uiScale` 1.25 shows as 125%), `enum` (options, each with a title key), `string` (maxLength) or `json` (needs `schema`; it has no control and shows nowhere in the dialog). The control and the validation come from it.
 - **default:** must pass the kind and the check, or `defineSetting` throws.
 - **title, description, option titles:** strings keys in `apps/desktop/src/shared/strings/en.ts` (docs/guide/strings.md). A title is a `label` key in Title Case; a description is a `description` key, and often there is none (copy.md: no hint when the control is clear).
-- **check:** returns a strings key for the error line when a value is wrong, or `undefined`. Write the key as a `message:` value (`const FILE_MISSING = { message: "…" }`) so the key-usage check sees it.
+- **check:** returns a strings key for the error line when a value is wrong, or `undefined`. It only ever gets a value its kind already accepted: never call `check` directly; use `resolveValue`. Write the key as a `message:` value (`const FILE_MISSING = { message: "…" }`) so the key-usage check sees it.
+- **Types:** `AnySettingDef` is a union keyed by kind (`BooleanSetting`, `NumberSetting`, `EnumSetting`, `StringSetting`, `JsonSetting`). `def.kind.type` alone doesn't narrow `def`; `isKind(def, "number")` does, and gives the typed `default` and `check`. A `json` setting has no `check`: it refines in its `schema`, which should be loose (`z.looseObject`) so fields a newer build adds survive a write-back.
 - **agent:** declared only for now. Nothing enforces or shows it yet; the generated doc lists it.
 
 ## How to add a setting
