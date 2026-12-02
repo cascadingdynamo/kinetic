@@ -20,6 +20,8 @@ The owner is learning as they build. They're very particular about UI/UX, prefer
 6. **Cross-platform.** Linux (Steam Deck / SteamOS) first. Windows and macOS from the same codebase.
 7. **Launchable without a terminal** (app icon / AppImage, addable to Steam).
 
+*As built (v0.6.0):* releases ship for x64 Windows and Linux only; macOS was dropped ([ADR 0008](../../decisions/0008-packaging-and-release.md)). Linux is named by family (Ubuntu-based, Arch-based), not as the Steam Deck or SteamOS. Adding the app to Steam is not a priority for the owner (2026-12-01).
+
 ## 3. Non-goals (for this foundation)
 
 - Calling the Anthropic API directly, or API-key management. The in-app AI uses the owner's installed Claude Code instead (see §7.5). An API-key backend may be added later behind the same interface.
@@ -195,7 +197,7 @@ All changes, from timeline, inspector, CLI or AI, go through **edit operations**
 ### 7.5 Outside agents (AI first-class)
 
 - **File watching.** The app watches `project.json` and `components/`. External edits are validated. A valid change is applied as one history entry, so it can be undone in the UI. An invalid one is shown as a clear error banner while the last good state keeps running. The app never overwrites a newer external edit with stale in-memory state (detect the conflict, then reload).
-- **CLI** (`video-app` command, from `packages/project` + engine) for agents and scripts. As built (v0.1.0), the CLI lives in `apps/desktop`, because validation needs the render worker:
+- **CLI** (`video-app` command, now `kinetic`; from `packages/project` + engine) for agents and scripts. As built (v0.1.0), the CLI lives in `apps/desktop`, because validation needs the render worker:
   - `validate <project>`: full check with precise error paths.
   - `apply <project> <ops.json>`: apply edit operations exactly as the UI would.
   - `render-frame <project> --frame N --out f.png`: lets an agent *look* at its work.
