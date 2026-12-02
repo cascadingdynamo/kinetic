@@ -354,19 +354,28 @@ export function createDragMachine(deps: DragDeps) {
         off: () => {},
       };
       s = x;
+      // Every handler acts only for its own drag: if `off` failed partway, the ones it left
+      // attached must not move, release or cancel a later drag.
+      const mine = () => s === x;
       x.off = deps.listen({
-        move: (ev) => machine.move(ev),
-        up: (ev) => machine.release(ev),
+        move: (ev) => {
+          if (mine()) machine.move(ev);
+        },
+        up: (ev) => {
+          if (mine()) machine.release(ev);
+        },
         cancel: (ev) => {
-          if (s === x && ev.pointerId === x.pointerId) machine.cancel("pointercancel");
+          if (mine() && ev.pointerId === x.pointerId) machine.cancel("pointercancel");
         },
         key: (ev) => {
-          if (ev.key === "Escape") machine.cancel("esc");
+          if (mine() && ev.key === "Escape") machine.cancel("esc");
         },
-        blur: () => machine.cancel("blur"),
+        blur: () => {
+          if (mine()) machine.cancel("blur");
+        },
         changed: () => {
           // before the threshold nothing is measured yet (and a tab press may activate it)
-          if (s === x && x.geo) machine.cancel("layout-changed");
+          if (mine() && x.geo) machine.cancel("layout-changed");
         },
       });
     }),

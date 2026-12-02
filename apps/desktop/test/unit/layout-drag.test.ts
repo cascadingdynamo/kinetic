@@ -289,6 +289,32 @@ describe("drag state machine: an error inside the drag ends it cleanly", () => {
     err.mockRestore();
   });
 
+  it("handlers a failed detach left behind do nothing to a later drag", () => {
+    const err = quiet();
+    const t = setup();
+    t.press(10, 10);
+    t.m.move(t.pt(30, 40));
+    const stale = t.h();
+    t.off.mockImplementationOnce(() => {
+      throw new Error("off");
+    });
+    t.m.cancel("esc");
+    const ended = t.ends.length;
+    // the next drag
+    t.press(10, 10);
+    t.m.move(t.pt(30, 40));
+    expect(t.m.state().kind).toBe("home");
+    stale.key({ key: "Escape" } as KeyboardEvent);
+    stale.blur();
+    stale.cancel(t.pt(30, 40));
+    stale.changed();
+    stale.move(t.pt(150, 50));
+    stale.up(t.pt(150, 50));
+    expect(t.m.state().kind).toBe("home");
+    expect(t.ends).toHaveLength(ended);
+    err.mockRestore();
+  });
+
   it("a throw while the listeners detach still ends the drag", () => {
     const err = quiet();
     const t = setup();
