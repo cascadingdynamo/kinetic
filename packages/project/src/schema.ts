@@ -57,6 +57,15 @@ export const projectSchema = z.looseObject({
   settings: settingsSchema,
   assets: z.array(assetSchema),
   tracks: z.array(z.discriminatedUnion("kind", [visualTrackSchema, audioTrackSchema])),
+  // Project prefs (ADR 0009): optional and additive, so no schemaVersion bump. Values are checked
+  // per setting by the app's registry, not here; unknown ids are kept. A custom check, not
+  // z.record: zod rebuilds a record and drops an own "__proto__" key, and prefs keep every key.
+  prefs: z
+    .custom<Record<string, unknown>>(
+      (v) => typeof v === "object" && v !== null && !Array.isArray(v),
+      "prefs must be an object",
+    )
+    .optional(),
 });
 
 export interface Settings {
@@ -112,4 +121,6 @@ export interface Project {
   settings: Settings;
   assets: Asset[];
   tracks: Track[];
+  /** Project prefs by setting id (`setProjectPref`); absent when there are none. */
+  prefs?: Record<string, unknown>;
 }

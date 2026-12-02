@@ -1,0 +1,330 @@
+/**
+ * The operation registry and `setProjectPref`: apply, reject, and undo (undo gives back the
+ * original), on the parsed document and on the file's text.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  applyOperation,
+  applyOperationToText,
+  getOperation,
+  isSettingId,
+  type OperationCall,
+  type ProjectDoc,
+  registerOperation,
+  setProjectPref,
+  setTopLevelMember,
+} from "../src/index.js";
+import { minimal } from "./fixtures.js";
+
+const set = (id: string, value?: unknown): OperationCall =>
+  value === undefined
+    ? { type: "setProjectPref", payload: { id } }
+    : { type: "setProjectPref", payload: { id, value } };
+
+function applied(doc: ProjectDoc, call: OperationCall) {
+  const r = applyOperation(doc, call);
+  if ("problem" in r) throw new Error(`unexpected problem: ${r.problem}`);
+  return r;
+}
+
+function text(r: { text: string } | { problem: string }): string {
+  if ("problem" in r) throw new Error(`unexpected problem: ${r.problem}`);
+  return r.text;
+}
+
+function problem(r: object): string {
+  if (!("problem" in r)) throw new Error("expected a problem");
+  return (r as { problem: string }).problem;
+}
+
+describe("the operation registry", () => {
+  it("knows setProjectPref", () => {
+    expect(getOperation("setProjectPref")).toBe(setProjectPref);
+    expect(getOperation("nope")).toBeUndefined();
+  });
+
+  it("refuses a second operation with the same type", () => {
+    expect(() => registerOperation(setProjectPref)).toThrow(/setProjectPref/);
+  });
+
+  it("refuses an unknown operation and a payload of the wrong shape", () => {
+    expect(problem(applyOperation(minimal(), { type: "nope", payload: {} }))).toMatch(/nope/);
+    expect(problem(applyOperation(minimal(), { type: "setProjectPref", payload: 5 }))).toBeTruthy();
+    expect(
+      problem(applyOperation(minimal(), { type: "setProjectPref", payload: { value: 1 } })),
+    ).toBeTruthy();
+  });
+});
+
+describe("setProjectPref", () => {
+  const cases: [string, ProjectDoc][] = [
+    ["no prefs", minimal()],
+    ["prefs with another key", { ...minimal(), prefs: { "acme.other.key": [1, { a: 2 }] } }],
+    ["the same key with an old value", { ...minimal(), prefs: { "acme.a.b": "old" } }],
+  ];
+
+  for (const [name, doc] of cases) {
+    it(`apply then undo gives back the original (${name})`, () => {
+      const before = structuredClone(doc);
+      const r = applied(doc, set("acme.a.b", { on: true }));
+      expect((r.doc.prefs as Record<string, unknown>)["acme.a.b"]).toEqual({ on: true });
+      expect(doc).toEqual(before); // the input is never changed
+      const back = applied(r.doc, r.inverse);
+      expect(back.doc).toEqual(before);
+      // and redo (the inverse of the undo) sets it again
+      expect(applied(back.doc, back.inverse).doc).toEqual(r.doc);
+    });
+  }
+
+  it("removes a pref when the value is left out, and removes prefs with the last one", () => {
+    const doc = { ...minimal(), prefs: { "acme.a.b": 1, "acme.a.c": 2 } };
+    const one = applied(doc, set("acme.a.b")).doc;
+    expect(one.prefs).toEqual({ "acme.a.c": 2 });
+    const none = applied(one, set("acme.a.c")).doc;
+    expect("prefs" in none).toBe(false);
+    expect(applied(minimal(), set("acme.a.b")).doc).toEqual(minimal());
+  });
+
+  it("does not share the value it was given", () => {
+    const value = { list: [1] };
+    const r = applied(minimal(), set("acme.a.b", value));
+    value.list.push(2);
+    expect((r.doc.prefs as Record<string, unknown>)["acme.a.b"]).toEqual({ list: [1] });
+  });
+
+  it("rejects a bad id with a reason", () => {
+    for (const id of ["acme", "acme.b", "Acme.a.b", "acme..b", "__proto__", "acme.a.b ", ""])
+      expect(problem(applyOperation(minimal(), set(id, 1)))).toMatch(/id/);
+  });
+
+  it("rejects a value over 64 KiB, counted in UTF-8 bytes", () => {
+    expect(problem(applyOperation(minimal(), set("acme.a.b", "x".repeat(70 * 1024))))).toMatch(
+      /64 KiB/,
+    );
+    expect(problem(applyOperation(minimal(), set("acme.a.b", "é".repeat(33 * 1024))))).toMatch(
+      /64 KiB/,
+    );
+    expect("doc" in applyOperation(minimal(), set("acme.a.b", "x".repeat(60 * 1024)))).toBe(true);
+  });
+
+  it("rejects a value that is not plain JSON", () => {
+    const holey = [1, 2, 3];
+    delete holey[1];
+    for (const v of [Number.NaN, new Date(0), { a: undefined }, holey, -0])
+      expect(problem(applyOperation(minimal(), set("acme.a.b", v)))).toMatch(/JSON/);
+  });
+
+  it("rejects a value nested deeper than 100 levels, without throwing", () => {
+    const nest = (n: number): unknown => {
+      let v: unknown = 1;
+      for (let i = 0; i < n; i++) v = [v];
+      return v;
+    };
+    expect(problem(applyOperation(minimal(), set("acme.a.b", nest(20000))))).toMatch(/deep/);
+    expect(problem(applyOperation(minimal(), set("acme.a.b", nest(101))))).toMatch(/deep/);
+    expect("doc" in applyOperation(minimal(), set("acme.a.b", nest(99)))).toBe(true);
+  });
+
+  it("refuses when prefs in the file is not an object", () => {
+    for (const prefs of [5, [1], null, "x"])
+      expect(problem(applyOperation({ ...minimal(), prefs }, set("acme.a.b", 1)))).toMatch(/prefs/);
+  });
+
+  it("uses the setting-id rule", () => {
+    expect(isSettingId("kinetic.preview.safeZones.lastSet")).toBe(true);
+    expect(isSettingId("acme.a")).toBe(false);
+  });
+});
+
+/** A hand-written project: tabs, CRLF, its own key order and spacing. */
+const HAND = [
+  "{",
+  '\t"tracks" : [ { "id": "t1", "name": "Main", "kind": "visual", "clips": [] } ],',
+  '\t"settings" : { "width": 1920, "height": 1080, "fps": 30, "durationFrames": 450, "background": "#000000" },',
+  '\t"schemaVersion" : 1,',
+  '\t"assets" : [],',
+  '\t"x-notes" : "keep me"',
+  "}",
+  "",
+].join("\r\n");
+
+describe("applyOperationToText", () => {
+  it("adds prefs and leaves settings, assets, tracks and every other byte alone", () => {
+    const out = text(applyOperationToText(HAND, set("acme.a.b", true)));
+    expect(out).toBe(
+      HAND.replace(
+        '"keep me"\r\n}',
+        '"keep me",\r\n\t"prefs" : {\r\n\t\t"acme.a.b": true\r\n\t}\r\n}',
+      ),
+    );
+  });
+
+  it("set then undo gives back the file byte for byte", () => {
+    const withPrefs = HAND.replace(
+      '"keep me"\r\n}',
+      '"keep me",\r\n\t"prefs" : { "acme.z.z": 1.0, "acme.big.n": 12345678901234567890 }\r\n}',
+    );
+    const calls = [set("acme.a.b", { deep: [1, "two"] }), set("acme.z.z", 2), set("acme.z.z")];
+    for (const call of calls) {
+      const r = applyOperationToText(HAND, call);
+      if ("problem" in r) throw new Error(r.problem);
+      expect(text(applyOperationToText(r.text, r.inverse))).toBe(HAND);
+    }
+    const r = applyOperationToText(withPrefs, set("acme.a.b", { deep: [1, "two"] }));
+    if ("problem" in r) throw new Error(r.problem);
+    expect(r.text).toContain(
+      '"acme.big.n": 12345678901234567890, "acme.a.b": {"deep": [1, "two"]} }',
+    );
+    expect(text(applyOperationToText(r.text, r.inverse))).toBe(withPrefs);
+    // a changed or removed pref comes back as the same value (1.0 is written 1)
+    for (const call of calls.slice(1)) {
+      const c = applyOperationToText(withPrefs, call);
+      if ("problem" in c) throw new Error(c.problem);
+      const undone = text(applyOperationToText(c.text, c.inverse));
+      expect(JSON.parse(undone)).toEqual(JSON.parse(withPrefs));
+      expect(undone).toContain("12345678901234567890");
+    }
+  });
+
+  it("changes one pref without touching the others' text", () => {
+    const start =
+      '{\n  "schemaVersion": 1,\n  "prefs": {\n    "acme.big.n": 12345678901234567890,\n    "acme.z.z" : 1.0\n  }\n}\n';
+    expect(text(applyOperationToText(start, set("acme.z.z", 2)))).toBe(
+      start.replace('"acme.z.z" : 1.0', '"acme.z.z" : 2'),
+    );
+    expect(text(applyOperationToText(start, set("acme.a.b", "new")))).toBe(
+      start.replace("1.0\n", '1.0,\n    "acme.a.b" : "new"\n'),
+    );
+    expect(text(applyOperationToText(start, set("acme.z.z")))).toBe(
+      start.replace(',\n    "acme.z.z" : 1.0', ""),
+    );
+  });
+
+  it("changes only the keys inside a pref's object value that changed", () => {
+    const start = '{"prefs": {"acme.a.b": {"keep": 1.50, "x": 1}}}';
+    expect(text(applyOperationToText(start, set("acme.a.b", { keep: 1.5, x: 2 })))).toBe(
+      '{"prefs": {"acme.a.b": {"keep": 1.50, "x": 2}}}',
+    );
+  });
+
+  it("keeps an outside edit made since Kinetic last read the file", () => {
+    const first = applyOperationToText(HAND, set("acme.a.b", 1));
+    if ("problem" in first) throw new Error(first.problem);
+    // the user's editor saves the file: a new track name and another pref of theirs
+    const edited = first.text
+      .replace('"name": "Main"', '"name": "Intro"')
+      .replace('"acme.a.b": 1', '"acme.a.b": 1,\r\n\t\t"acme.mine.x": "hand"');
+    const undone = text(applyOperationToText(edited, first.inverse));
+    const doc = JSON.parse(undone);
+    expect(doc.tracks[0].name).toBe("Intro");
+    expect(doc.prefs).toEqual({ "acme.mine.x": "hand" });
+  });
+
+  it("undo after an outside change to the same pref sets the old value", () => {
+    const start = '{"prefs": {"acme.a.b": "mine"}}';
+    const r = applyOperationToText(start, set("acme.a.b", "kinetic"));
+    if ("problem" in r) throw new Error(r.problem);
+    const edited = r.text.replace('"kinetic"', '"hand-edit"');
+    expect(text(applyOperationToText(edited, r.inverse))).toBe(start);
+  });
+
+  it("keeps a BOM and a missing final newline", () => {
+    const start = '﻿{\n  "schemaVersion": 1\n}';
+    const out = text(applyOperationToText(start, set("acme.a.b", 1)));
+    expect(out).toBe('﻿{\n  "schemaVersion": 1,\n  "prefs": {\n    "acme.a.b": 1\n  }\n}');
+  });
+
+  it("refuses a damaged file, a file with prefs twice and a non-object", () => {
+    expect(problem(applyOperationToText('{"schemaVersion": 1,', set("acme.a.b", 1)))).toBeTruthy();
+    expect(problem(applyOperationToText('{"prefs": {}, "prefs": {}}', set("acme.a.b", 1)))).toMatch(
+      /twice/,
+    );
+    expect(
+      problem(
+        applyOperationToText('{"prefs": {"acme.a.b": 1, "acme.a.b": 2}}', set("acme.a.b", 3)),
+      ),
+    ).toMatch(/twice/);
+    expect(problem(applyOperationToText("[]", set("acme.a.b", 1)))).toBeTruthy();
+  });
+
+  it("passes an operation's own refusal through", () => {
+    expect(problem(applyOperationToText("{}", set("bad", 1)))).toMatch(/id/);
+  });
+
+  it("keeps unknown members and own __proto__ keys", () => {
+    const start = '{"__proto__": 1, "prefs": {"__proto__": {"a": 1}}, "zz": [true]}';
+    const r = applyOperationToText(start, set("acme.a.b", 2));
+    if ("problem" in r) throw new Error(r.problem);
+    expect(r.text).toBe(
+      '{"__proto__": 1, "prefs": {"__proto__": {"a": 1}, "acme.a.b": 2}, "zz": [true]}',
+    );
+    expect(text(applyOperationToText(r.text, r.inverse))).toBe(start);
+  });
+});
+
+describe("applyOperationToText on many hand-written layouts (seeded)", () => {
+  /** mulberry32: a small seeded generator, so a failure repeats. */
+  function rng(seed: number): () => number {
+    let a = seed;
+    return () => {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  /** Writes `v` with random (valid) whitespace: the layout a person might type. */
+  function write(v: unknown, r: () => number, eol: string, depth = 0): string {
+    const ws = (): string =>
+      [" ", "", "  ", eol, `${eol}\t`, `${eol}${"  ".repeat(depth + 1)}`][Math.floor(r() * 6)] ??
+      "";
+    if (v === null || typeof v !== "object") {
+      if (typeof v === "number" && r() < 0.3 && Number.isInteger(v)) return `${v}.0`;
+      return JSON.stringify(v);
+    }
+    if (Array.isArray(v))
+      return `[${ws()}${v.map((x) => write(x, r, eol, depth + 1)).join(`,${ws()}`)}${ws()}]`;
+    const parts = Object.entries(v).map(
+      ([k, x]) => `${JSON.stringify(k)}${r() < 0.5 ? ":" : " : "}${write(x, r, eol, depth + 1)}`,
+    );
+    return `{${ws()}${parts.join(`,${ws()}`)}${ws()}}`;
+  }
+
+  const values = [true, 0, 12, 'a "q" }{', null, [1, [2]], { x: { y: [] } }, {}];
+
+  it("keeps the file around the edit and undoes a new pref byte for byte", () => {
+    const r = rng(9);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)] as T;
+    for (let n = 0; n < 400; n++) {
+      const doc: ProjectDoc = { ...minimal(), "x-extra": pick(values) };
+      if (r() < 0.6) {
+        const prefs: Record<string, unknown> = {};
+        for (let i = 0; i <= Math.floor(r() * 4); i++) prefs[`acme.p.k${i}`] = pick(values);
+        doc.prefs = prefs;
+      }
+      // the user's own key order
+      const shuffled = Object.fromEntries(Object.entries(doc).sort(() => r() - 0.5));
+      const eol = r() < 0.5 ? "\r\n" : "\n";
+      const bom = r() < 0.2 ? "\uFEFF" : "";
+      const start = bom + write(shuffled, r, eol) + (r() < 0.5 ? eol : "");
+      const parse = (t: string): ProjectDoc => JSON.parse(t.replace(/^\uFEFF/, ""));
+      const id = `acme.p.k${Math.floor(r() * 5)}`;
+      const call = r() < 0.25 ? set(id) : set(id, pick(values));
+
+      const res = applyOperationToText(start, call);
+      if ("problem" in res) throw new Error(`${res.problem}\n${start}`);
+      const expected = applied(parse(start), call);
+      expect(parse(res.text)).toEqual(expected.doc);
+      // every byte outside prefs is the same
+      const withoutPrefs = (t: string): string => text(setTopLevelMember(t, "prefs", undefined));
+      expect(withoutPrefs(res.text)).toBe(withoutPrefs(start));
+      expect(res.text.startsWith(bom)).toBe(true);
+
+      const back = text(applyOperationToText(res.text, res.inverse));
+      const before = parse(start).prefs as Record<string, unknown> | undefined;
+      if (before && Object.hasOwn(before, id)) expect(parse(back)).toEqual(parse(start));
+      else expect(back).toBe(start);
+    }
+  });
+});

@@ -4,8 +4,8 @@
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 
+import { isPlainJson } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
-import { isPlainJson } from "../shared/plain-json.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AnySettingDef, ValueOf } from "../shared/settings/types.js";

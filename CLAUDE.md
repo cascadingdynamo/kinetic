@@ -65,12 +65,12 @@ Adding to one of these must not need edits elsewhere.
 - **Check source** (feeds Live Checks): in an extension, call `api.registerCheckSource({ id, get, subscribe })` with an id starting `<owner>.`. Add a contract test. Guide: `docs/guide/app-shell.md`.
 - **Status item:** in an extension, call `api.registerStatusItem({ id, side, order, component })`. The model is `apps/desktop/src/ui/extensions/check-count/`. Guide: `docs/guide/app-shell.md`.
 - **Component or effect:** add a file defining its props schema and render function. Register it in the component registry. Add a golden-frame test. Do not touch the renderer.
-- **Edit operation:** define `{ schema, validate, apply, invert }` in one file and register it in the operation registry. Test apply, reject, and undo (undo gives back the original).
+- **Edit operation:** define `{ schema, validate, apply, invert }` in one file in `packages/project/src/operations/` and add it to the operation registry (`packages/project/src/operations/registry.ts`). Test apply, reject, and undo (undo gives back the original).
 - **Encoder:** implement the Encoder interface in its own file (feed frames and audio in, get a file out). Register it by format name. Test with a short fixture and check duration, size, fps.
 - **Clip source:** implement the clip source interface in the engine (how to say what a frame looks like at frame N). Register it by `type`. Add resolve tests and a golden frame.
 - **AI backend:** implement `AgentBackend` in its own file. Select it in settings. Never call a specific AI from the UI directly.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
-- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. (Exception: the optional `prefs` member of project.json needs no bump, ADR 0009.)
+- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump; see `docs/decisions/0009-settings-registry.md`.
 - **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts` (an extension will use `api.registerSetting`). Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
 - **New UI text:** a key in `apps/desktop/src/shared/strings/en.ts` with its slot and translator note; never a literal. Guide: `docs/guide/strings.md`.
 

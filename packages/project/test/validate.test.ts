@@ -16,6 +16,22 @@ describe("validateProject", () => {
     expect(hasErrors(r.problems)).toBe(false);
   });
 
+  it("accepts a project with prefs, and keeps them", () => {
+    const j = { ...minimal(), prefs: { "acme.a.b": { any: ["json"] } } };
+    const r = validateProject(j, registry);
+    expect(r.problems).toEqual([]);
+    expect(r.project?.prefs).toEqual({ "acme.a.b": { any: ["json"] } });
+    expect(validateProject(minimal(), registry).project?.prefs).toBeUndefined();
+  });
+
+  it("rejects prefs that are not an object", () => {
+    for (const prefs of [5, [1], null]) {
+      const r = validateProject({ ...minimal(), prefs }, registry);
+      expect(r.project).toBeNull();
+      expect(r.problems[0]).toMatchObject({ code: "schema", path: ["prefs"] });
+    }
+  });
+
   it("warns on an odd width or height, naming the fix", () => {
     const j = minimal();
     (j.settings as Json).width = 1081;

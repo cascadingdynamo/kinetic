@@ -11,6 +11,7 @@ project.json holds a video's timing, settings and keyframes. Components (the dra
 - `from` and `duration` are whole frames; clips on one track must not overlap (touching is fine).
 - `transform` keys: `x, y, scale, rotation, opacity, anchorX, anchorY`, each a number or `{ "keyframes": [...] }`.
 - A keyframed value is `{ "keyframes": [{ "frame": 0, "value": 1, "easing": "linear" }] }`. Frames must strictly increase.
+- `prefs` (optional): project settings by setting id, `{ "<owner>.<section>.<name>": value }` ([settings](settings.md)). `@kinetic/project` checks only that it is an object and keeps every key; the app's settings registry checks each value. It is absent when there are none. Adding it needed no `schemaVersion` bump: it is optional and additive, and older readers keep it untouched (ADR 0009).
 
 ## Problems
 Validation returns problems with a code, a `path` into the JSON, and a severity. Errors need fixing; warnings (`clip-out-of-range`, `unknown-prop`, `odd-size`) do not block. Unknown keys are kept in the file, never dropped.
@@ -18,8 +19,16 @@ Validation returns problems with a code, a `path` into the JSON, and a severity.
 - An unknown key inside a keyframe (only `frame`, `value`, `easing`) or next to `keyframes` is an `invalid-prop` error, with a hint for a close match: `Unknown keyframe key "ease" (did you mean "easing"?)`. A typo there would otherwise silently drop the animation.
 - `project` is `null` only for `json-syntax`, `schema` and `unsupported-version`.
 
+## Edits: operations and the minimal JSON edit
+Every change to the project is an operation (`packages/project/src/operations/`): a payload schema, `validate` (a reason, or null), `apply` (a new document; the one given is never changed) and `invert` (the call that undoes it). Built-in operations are listed in `packages/project/src/operations/registry.ts`; `registerOperation` adds one and refuses a type that is taken. `applyOperation(doc, call)` runs one on a parsed document and returns the new document and its inverse, or the reason it was refused.
+- `setProjectPref { id, value? }` sets one pref, or removes it when `value` is left out; removing the last pref removes `prefs`. The id must be `<owner>.<section>.<name>`; the value must be plain JSON (`isPlainJson`), at most 64 KiB as UTF-8 JSON and at most 100 levels deep. The inverse sets the old value, or removes the pref if there was none.
+- `applyOperationToText(text, call)` runs an operation on the file's text and rewrites only what changed: inside `prefs`, only the one pref's member, down to the keys of an object value that changed. Every other byte stays as the user wrote it: indent (spaces or tabs), line endings (LF or CRLF), key order, spacing, a BOM and the final newline. A new member copies the layout of the member written last in its object. The result must parse to exactly the operation's document, or nothing is returned but the reason.
+- It refuses text that is not valid JSON (comments included), not an object, or that has a key twice in an object the edit goes through. The reasons are plain English for the log; the app shows its own text.
+- `setTopLevelMember(text, key, value)` is the same edit for one top-level member.
+- A pref that the edit rewrites is written as JSON prints it (`1.0` becomes `1`, a number beyond double precision loses digits); prefs it doesn't touch keep their text.
+
 ## Saved form
-`serializeProject` writes a fixed key order, sorted `props` and `transform` keys, 2-space indent and a trailing newline, so diffs stay small and a load/save round trip is byte-identical.
+`serializeProject` writes a fixed key order (`prefs` last, its keys sorted), sorted `props` and `transform` keys, 2-space indent and a trailing newline, so diffs stay small and a load/save round trip is byte-identical.
 
 ## Syntax errors
 A `json-syntax` problem carries a 1-based `line` and `column` found by scanning the text (not from the JSON engine's message). Columns count UTF-16 code units, so an emoji counts as 2. A leading BOM is ignored.

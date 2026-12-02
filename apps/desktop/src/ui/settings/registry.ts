@@ -9,7 +9,7 @@
  * Project and project-local values come with the project (plan Task 10); until then they read
  * their defaults and a write rejects with "no project open".
  */
-import { isPlainJson } from "../../shared/plain-json.js";
+import { isPlainJson } from "@kinetic/project";
 import {
   CORE_SECTIONS,
   CORE_SETTINGS,

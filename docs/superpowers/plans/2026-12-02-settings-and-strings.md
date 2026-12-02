@@ -479,6 +479,22 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `feat(project): prefs block and the setprojectpref operation`.
 
+**As built (Task 9):**
+- **`isPlainJson` moved down** to `packages/project/src/plain-json.ts` (exported from `@kinetic/project`); main's `settings.ts` and the page's `ui/settings/registry.ts` import it from there; its test moved to `packages/project/test/plain-json.test.ts`. One rule for page, main and project.
+- **Setting-id rule:** `packages/project` has its own `isSettingId` (shared/ may import only zod, so `define.ts` keeps its copy); a test in `settings-registry.test.ts` pins both to the same answers.
+- **The minimal edit goes below the top level** (beyond the plan): `applyOperationToText` diffs the old and new documents and edits only the members that changed, down through objects, so setting one pref rewrites only that pref's member, not the whole `prefs` block. Other prefs keep their bytes (`1.0`, a 20-digit number, the user's spacing). `setTopLevelMember` is the one-level case of the internal `setMemberAt(text, path, value)`. A new member copies the layout of the member written last in its object (indent, line ending, colon spacing, one-line separator); an empty object in an indented file opens onto lines. The result is checked: it must parse to exactly the operation's document, or nothing is returned but the reason.
+- **Refusals:** not valid JSON (comments included), not an object, a key twice in any object on the edit's path (always including the top level), a value that is not plain JSON. `setProjectPref` also refuses a value over 64 KiB **as UTF-8** JSON, one nested over 100 levels (`MAX_PREF_DEPTH`, beyond the plan: the printer and differ recurse), and `prefs` that is not an object. Nothing throws: every failure is `{ problem }` in plain English, for logs; Task 10 maps them to its own keys.
+- **Schema:** `prefs` is a `z.custom` object check, not `z.record` (deviation): zod rebuilds a record and drops an own `__proto__` key, and prefs keep every key. `serializeProject` writes `prefs` after `tracks`, keys sorted, and its `ordered` helper now keeps an own `__proto__` key (defineProperty, not assignment).
+- **Registry:** `registerOperation` throws on a taken type; `setProjectPref` is in the map from the start (no import side effect). `applyOperation` never changes the document it is given and catches anything an operation throws.
+- **Known limits (documented in project-format.md):** a pref the edit rewrites is printed as JSON prints it (undo of a change to `1.0` writes `1`; an undone removal comes back as the last member); a hand-written `"prefs": {}` disappears after set-then-undo (the inverse can't tell "absent" from "empty").
+- **Tests:** `packages/project/test/json-edit.test.ts`, `operations.test.ts` (with a seeded 400-layout fuzz: random whitespace, key order, CRLF/LF, BOM, final newline; checked once at 20 000), `validate.test.ts`, `serialize.test.ts` (prefs), `apps/desktop/test/unit/settings-registry.test.ts` (id-rule parity).
+- **New owner-facing text:** none (the problem strings are log text).
+- **What Task 10 must know:**
+  - Task 9 is pure text in, text out. The write is Task 10's: read `project.json` fresh, run `applyOperationToText`, and before the rename **read the file again and compare with the text the edit started from**; if it changed (the user's editor saved meanwhile), run the operation again on the new text (or refuse), so an outside edit is never overwritten. Then temp + fsync + rename, retry EPERM/EBUSY/EACCES, write through a symlink, keep the mode: reuse `writeJsonAtomic` ideas from `main/keyed-file.ts` (it serializes JSON; the project write needs the raw text).
+  - Refuse before the edit when `parseProjectText` + `validateProject` give error-severity problems (a damaged file is never written); `applyOperationToText` refuses only what it can't edit safely, not schema errors.
+  - The inverse is an `OperationCall`; undo after an outside edit sets the old value and keeps the outside edit (pinned in `operations.test.ts`).
+  - `validateProject(...).project.prefs` is the parsed prefs (unknown ids kept) for the UI payload.
+
 ### Task 10: Project and project-local scopes in the app, and Undo/Redo
 
 **Risk:** High. Project scopes, undo and redo.

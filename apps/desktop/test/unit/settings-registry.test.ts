@@ -1,3 +1,4 @@
+import { isSettingId as isPrefId } from "@kinetic/project";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
@@ -5,6 +6,7 @@ import {
   agentAccessOf,
   defineSetting,
   isKind,
+  isSettingId,
   ownerOf,
   resolveValue,
   schemaOf,
@@ -395,5 +397,27 @@ describe("the setting types", () => {
       const n: number = def.default;
       expect(n).toBe(1);
     }
+  });
+});
+
+describe("the setting-id rule", () => {
+  it("is the same in the registry and in setProjectPref (packages/project has its own copy)", () => {
+    const ids = [
+      "kinetic.appearance.uiScale",
+      "acme.a.b",
+      "acme-co.a-b.C9",
+      "acme.a.b.c.d",
+      "acme.a",
+      "Acme.a.b",
+      "9acme.a.b",
+      "acme..b",
+      "acme.a.b.",
+      "acme.a_b.c",
+      "acme.a.b ",
+      "__proto__",
+      "",
+      ...CORE_SETTINGS.map((s) => s.id),
+    ];
+    for (const id of ids) expect(isPrefId(id), id).toBe(isSettingId(id));
   });
 });

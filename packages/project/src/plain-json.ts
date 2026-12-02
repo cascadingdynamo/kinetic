@@ -4,7 +4,8 @@
  * objects whose prototype is Object's (or null) with string keys only, all the way down, no
  * cycles. Everything else is refused: undefined, NaN, Infinity, BigInt, functions, symbols, Date,
  * Map, class instances. Main checks every settings and state write with it (`checkPlainJson`),
- * and the page checks before it sends (`setValue`), so the two never disagree.
+ * and the page checks before it sends (`setValue`), so the two never disagree; `setProjectPref`
+ * and the minimal JSON edit use it too. It lives here so the app and the project share one rule.
  */
 export function isPlainJson(v: unknown): boolean {
   return plain(v, new Set());

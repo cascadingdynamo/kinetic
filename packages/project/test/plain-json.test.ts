@@ -1,6 +1,6 @@
 /** `isPlainJson`: one rule for the page and main, so the page never sends what main refuses. */
 import { describe, expect, it } from "vitest";
-import { isPlainJson } from "../../src/shared/plain-json.js";
+import { isPlainJson } from "../src/index.js";
 
 describe("isPlainJson", () => {
   it("accepts what JSON gives back unchanged", () => {
