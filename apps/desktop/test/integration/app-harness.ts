@@ -23,14 +23,39 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
+export interface WaitOptions {
+  /** How long to poll before failing (default 5000 ms). */
+  timeoutMs?: number;
+  /** Fail at once if `js` is already true: the wait must be for the effect of what comes next. */
+  mustStartFalse?: boolean;
+  /** Names the effect in the error message. */
+  label?: string;
+}
+
 export interface AppHarness {
   /** Evaluates JS in the UI window (a promise result is awaited). */
   ui(js: string): Promise<unknown>;
+  /** Sends one input event without waiting for it (events stay in order; see `settle`). */
   input(ev: AppInput): void;
+  /**
+   * Resolves once every input sent before the call has been handled by the page and a frame has
+   * been drawn since. A marker key goes through the same input queue; the page's test hook
+   * swallows it, so the app never sees it. Needs test hooks.
+   */
+  settle(): Promise<void>;
+  /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
+  waitFor(js: string, opts?: WaitOptions): Promise<void>;
+  /**
+   * Waits for `js` to become true and fails if it already is. Call it *before* sending the input:
+   * `const done = app.expectChange(js); app.input(...); await done;`. Input sent meanwhile is held
+   * until the first check has answered, so the check always sees the state before the input.
+   */
+  expectChange(js: string, opts?: Omit<WaitOptions, "mustStartFalse">): Promise<void>;
+  /** Presses at `from`, moves to `to` in `steps` moves, releases; returns after `settle()`. */
   drag(
     from: [number, number],
     to: [number, number],
-    opts?: { steps?: number; esc?: boolean; holdMs?: number },
+    opts?: { steps?: number; esc?: boolean },
   ): Promise<void>;
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
@@ -96,11 +121,51 @@ export async function launchApp(o: {
     },
   });
 
-  const input = (ev: AppInput) => {
-    // Messages to the driver are ordered, so fire-and-forget keeps events in sequence.
+  // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
+  // `expectChange` makes its first check, input is queued behind it (in order) instead.
+  let held: Promise<void> | null = null;
+  const after = (step: () => unknown) => {
+    const next = (held ?? Promise.resolve()).then(step).then(
+      () => {},
+      () => {},
+    );
+    held = next;
+    void next.then(() => {
+      if (held === next) held = null;
+    });
+  };
+  const send = (ev: AppInput) => {
     driver.call({ cmd: "input", ev }).catch(() => {});
   };
-  const moveTo = async (
+  const input = (ev: AppInput) => {
+    if (held) after(() => send(ev));
+    else send(ev);
+  };
+  const evalUi = (js: string) => driver.call<unknown>({ cmd: "eval", js });
+  const settle = async () => {
+    while (held) await held;
+    await driver.call({ cmd: "barrier" });
+  };
+  const waitFor = async (js: string, opts: WaitOptions = {}) => {
+    const timeoutMs = opts.timeoutMs ?? 5000;
+    const label = opts.label ?? js;
+    if (opts.mustStartFalse) {
+      // Sent now, before the caller's next input (which waits for this answer).
+      const first = evalUi(js);
+      after(() => first);
+      if (await first) throw new Error(`expectChange(${label}): already true before the input`);
+    }
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (await evalUi(js)) return;
+      if (Date.now() > deadline) {
+        throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
+      }
+      await new Promise((r) => setTimeout(r, 10)); // wait-loop
+    }
+  };
+  // The steps model a real pointer path; the page may coalesce them (as it would a real pointer's).
+  const moveTo = (
     from: [number, number],
     to: [number, number],
     steps: number,
@@ -113,7 +178,6 @@ export async function launchApp(o: {
         y: Math.round(from[1] + ((to[1] - from[1]) * i) / steps),
         modifiers,
       });
-      await sleep(20);
     }
   };
 
@@ -121,19 +185,23 @@ export async function launchApp(o: {
     userDataDir,
     diagnosticsDir: driver.diagDir,
     input,
+    settle,
+    waitFor,
+    expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
     async ui(js) {
-      return await driver.call<unknown>({ cmd: "eval", js });
+      // after any held input has gone out, so an eval never overtakes input sent before it
+      while (held) await held;
+      return await evalUi(js);
     },
     async drag(from, to, opts = {}) {
       input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
-      await moveTo(from, to, opts.steps ?? 10);
-      if (opts.holdMs) await sleep(opts.holdMs);
+      moveTo(from, to, opts.steps ?? 10);
       if (opts.esc) {
         input({ type: "keyDown", keyCode: "Escape" });
-        await sleep(80);
+        await settle();
       }
       input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
-      await sleep(50);
+      await settle();
     },
     async errors() {
       return await driver.call<string[]>({ cmd: "errors" });
