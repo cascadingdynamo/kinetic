@@ -45,7 +45,14 @@ const HOT = `document.querySelector('.k-compass-btn.is-hot')?.dataset.k ?? null`
 const MOVED = `(() => { const b = document.querySelector('.k-drag-box[data-kind=moved]'); if (!b) return null;
   const [x, y, w, h] = b.dataset.rect.split(',').map(Number);
   return { x, y, w, h, label: b.textContent }; })()`;
-const OVERLAY = `!!document.querySelector('.k-drag-scrim, .k-drag-box, .k-compass-btn, .k-drag-ghost')`;
+const OVERLAY = `!!document.querySelector('.k-drag-overlay')`;
+/** A mark the track overlay drew, by its class: its planned box (data-rect), or null. */
+const MARK = (cls: string) => `(() => { const e = document.querySelector('.k-drag-overlay .${cls}');
+  if (!e) return null; const [x, y, w, h] = e.dataset.rect.split(',').map(Number); return { x, y, w, h }; })()`;
+const MARKS = (
+  cls: string,
+) => `[...document.querySelectorAll('.k-drag-overlay .${cls}')].map((e) => {
+  const [x, y, w, h] = e.dataset.rect.split(',').map(Number); return { x, y, w, h }; })`;
 /** The dock's own slide (layout/dockview-adapter.ts slideFrom): a group is sliding from the moment
     the drop sets its start transform until its transform transition has run out. The class
     alone can't say that: removing it doesn't stop a running transition, so a slide whose
@@ -707,16 +714,22 @@ describe.each([
       await ui<Pt>(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
       .find(b => b.firstChild.textContent === 'New row below'); const r = b.getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
-    // (the menu focuses its first choice on open, which previews too)
-    const previewed = change(
-      "document.querySelector('.k-drag-box[data-kind=moved]')?.textContent.includes('New row below')",
-      "New row below previewed",
+    const pv = await ui<string>(GROUP_OF("preview"));
+    const below = await ui<Rect>(
+      `${L}.previewChoice("inspector", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} }).moved`,
     );
+    // (the menu focuses its first choice on open, which previews too: as a wash, not this slot)
+    const near = (r: Rect) =>
+      `((s) => !!s && Math.abs(s.x - ${r.x}) <= 1 && Math.abs(s.y - ${r.y}) <= 1 && Math.abs(s.w - ${r.w}) <= 1 && Math.abs(s.h - ${r.h}) <= 1)(${MARK("k-drag-slot")})`;
+    const previewed = change(near(below), "New row below previewed as its slot");
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await previewed;
-    expect(await ui<{ label: string } | null>(MOVED)).toMatchObject({
-      label: expect.stringContaining("New row below"),
-    });
+    // the slot's edge on the seam is its top; the menu preview draws no bands, tracks or home
+    expect(
+      await ui(`({ edge: document.querySelector('.k-drag-slot').dataset.edge,
+        bands: document.querySelectorAll('.k-seam-band').length,
+        home: !!document.querySelector('.k-drag-home') })`),
+    ).toEqual({ edge: "top", bands: 0, home: false });
     esc();
     await until(`!document.querySelector('[role=menu]') && !(${OVERLAY})`, "menu and preview gone");
   });
@@ -769,6 +782,152 @@ describe.each([
     expect(await ui(OVERLAY)).toBe(false);
     await a.ui(`${L}.toggleFocus(); true`); // back from Focus, for the tests after this one
     await until(`${SIG} === ${JSON.stringify(home)}`, "back from Focus");
+  });
+
+  /** Picks up `panel` by its tab and drags it until the overlay is drawn. */
+  async function pickUp(panel: string): Promise<Pt> {
+    const from = await ui<Pt>(tabPoint(panel));
+    const to: Pt = [from[0] + 12, from[1]];
+    const drawn = change(
+      `${AT(to)} && document.querySelectorAll('.k-seam-band').length > 0`,
+      "picked up",
+    );
+    down(from);
+    moveTo(from, to, 3);
+    await drawn;
+    return to;
+  }
+  /** The middle of the band whose box holds the point (x, y), on a vertical seam when `v`. */
+  const bandAt = (v: boolean, x: number, y: number) =>
+    `${MARKS("k-seam-band")}.find((b) => (${v} ? b.h > b.w : b.w > b.h) &&
+      ${x} >= b.x && ${x} <= b.x + b.w && ${y} >= b.y && ${y} <= b.y + b.h) ?? null`;
+
+  it("at pick-up: scrims, bands and faint tracks on the seams and the side and bottom edges, the dashed home; Esc clears it all", async () => {
+    const before = await ui<string>(SIG);
+    // Inspector: Timeline alone can't use the bottom edge (that is today's layout), Inspector can
+    const p = await pickUp("inspector");
+    const d = await ui<Rect>(DOCK);
+    const drawn = await ui<{ scrims: Rect[]; bands: Rect[]; lines: number; home: Rect | null }>(
+      `({ scrims: ${MARKS("k-drag-scrim")}, bands: ${MARKS("k-seam-band")},
+        lines: document.querySelectorAll('.k-seam-track .k-seam-line').length, home: ${MARK("k-drag-home")} })`,
+    );
+    expect(drawn.scrims).toHaveLength(4);
+    expect(drawn.lines).toBeGreaterThan(0);
+    expect(drawn.home).not.toBeNull();
+    // no band on the top dock edge (the tab strips sit on it); bands on the left, right and bottom
+    expect(drawn.bands.some((b) => b.w > b.h && b.y + b.h <= d.y + 2)).toBe(false);
+    expect(drawn.bands.some((b) => b.h > b.w && b.x <= d.x)).toBe(true);
+    expect(drawn.bands.some((b) => b.h > b.w && b.x + b.w >= d.x + d.w)).toBe(true);
+    expect(drawn.bands.some((b) => b.w > b.h && b.y + b.h >= d.y + d.h)).toBe(true);
+    // shapes only: the overlay has no words but the ghost's title
+    expect(await ui("document.querySelector('.k-drag-overlay').textContent")).toBe("Inspector");
+    await shot("task-9-pickup.png");
+    esc();
+    await a.settle();
+    up(p);
+    await settled();
+    expect(await ui(SIG)).toBe(before);
+  });
+
+  it("on a seam: the bar on it, the slot touching the bar grows once, and moving within the same slot doesn't restart the grow", async () => {
+    const before = await ui<string>(SIG);
+    const p = await pickUp("timeline");
+    // the seam between Live Checks and Preview, halfway down
+    const g = await ui<Rect>(groupRect("checks"));
+    const x = Math.round(g.x + g.w + 2);
+    const y = Math.round(g.y + g.h / 2);
+    const band = await ui<Rect>(bandAt(true, x, y));
+    expect(band).not.toBeNull();
+    const at: Pt = [Math.round(band.x + band.w / 2), y];
+    const lit = change(
+      `${AT(at)} && !!document.querySelector('.k-drag-slot.is-live') && !!document.querySelector('.k-seam-band.is-on')`,
+      "the slot drawn and settled",
+    );
+    moveTo(p, at, 6);
+    await lit;
+    const r = await ui<{ bar: Rect; slot: Rect; edge: string; caps: number }>(
+      `({ bar: ${MARK("k-drag-bar")}, slot: ${MARK("k-drag-slot")},
+        edge: document.querySelector('.k-drag-slot').dataset.edge,
+        caps: document.querySelectorAll('.k-seam-reach .k-seam-cap').length })`,
+    );
+    expect(r.caps).toBeGreaterThan(0);
+    // the slot's edge on the seam touches the bar (the bar is as thick as the gutter)
+    const touch =
+      r.edge === "left"
+        ? Math.abs(r.slot.x - (r.bar.x + r.bar.w))
+        : Math.abs(r.slot.x + r.slot.w - r.bar.x);
+    expect(["left", "right"]).toContain(r.edge);
+    expect(touch).toBeLessThanOrEqual(1);
+    await shot("task-9-seam.png");
+    // a move within the same segment: the ghost moves, the slot is not touched at all
+    await a.ui(`(() => { window.__slotMuts = 0; const s = document.querySelector('.k-drag-slot');
+      window.__slotObs = new MutationObserver((m) => { window.__slotMuts += m.length; });
+      window.__slotObs.observe(s, { attributes: true }); return 0; })()`);
+    const next: Pt = [at[0], at[1] + 3];
+    const moved = change(AT(next), "the ghost followed");
+    move(next);
+    await moved;
+    await a.settle();
+    expect(
+      await ui(`(() => { window.__slotObs.disconnect(); return { muts: window.__slotMuts,
+        same: !!document.querySelector('.k-drag-slot.is-live') }; })()`),
+    ).toEqual({ muts: 0, same: true });
+    esc();
+    await a.settle();
+    up(next);
+    await settled();
+    expect(await ui(SIG)).toBe(before);
+  });
+
+  it("a slide past what the tree can make bumps the bar (is-bump, along the seam) and keeps it at the widest span", async () => {
+    // Live Checks beside a column of Preview, Inspector and Output, Timeline under both: on the
+    // right dock edge, Inspector + Output make a column, Inspector to Timeline doesn't
+    const pv = await ui<string>(GROUP_OF("preview"));
+    await a.ui(
+      `${L}.applyChoice("inspector", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} }); true`,
+    );
+    await a.settle();
+    await a.ui(`${L}.showPanel("output"); true`);
+    await a.settle();
+    const ins = await ui<string>(GROUP_OF("inspector"));
+    await a.ui(
+      `${L}.applyChoice("output", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(ins)} }); true`,
+    );
+    await settled();
+    const before = await ui<string>(SIG);
+    const p = await pickUp("checks");
+    const d = await ui<Rect>(DOCK);
+    const gi = await ui<Rect>(groupRect("inspector"));
+    const go = await ui<Rect>(groupRect("output"));
+    const gt = await ui<Rect>(groupRect("timeline"));
+    const x = Math.round(d.x + d.w + 1);
+    const besideIns: Pt = [x, Math.round(gi.y + gi.h / 2)];
+    // (the ghost is clamped to the window here, so the waits read the bar, not the ghost)
+    const BAR = MARK("k-drag-bar");
+    const barOver = (top: number, bottom: number) =>
+      `((b) => !!b && Math.abs(b.y - ${top}) <= 1 && Math.abs(b.y + b.h - ${bottom}) <= 1)(${BAR})`;
+    const onBar = change(barOver(gi.y, gi.y + gi.h), "bar beside Inspector");
+    moveTo(p, besideIns, 6);
+    await onBar;
+    const besideOut: Pt = [x, Math.round(go.y + go.h / 2)];
+    const two = change(barOver(gi.y, go.y + go.h), "bar beside Inspector and Output");
+    moveTo(besideIns, besideOut, 3);
+    await two;
+    const widest = await ui<Rect>(BAR);
+    const besideTl: Pt = [x, Math.round(gt.y + gt.h / 2)];
+    const bumped = change(
+      `!!document.querySelector('.k-drag-bar.is-bump[data-o="v"][data-bump="1"]')`,
+      "the bar bumps down",
+    );
+    moveTo(besideOut, besideTl, 3);
+    await bumped;
+    await shot("task-9-bump.png");
+    expect(await ui<Rect>(MARK("k-drag-bar"))).toEqual(widest);
+    esc();
+    await a.settle();
+    up(besideTl);
+    await settled();
+    expect(await ui(SIG)).toBe(before);
   });
 
   it("dragging the only panel (Focus) ends cleanly: cursor, selection and the tab come back", async () => {

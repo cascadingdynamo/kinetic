@@ -150,6 +150,11 @@
   visibility: visible;
 }
 
+/* Sashes are hidden for the length of the drag, so a divider can't light up under it. */
+body.k-dragging .k-dockview .dv-sash {
+  visibility: hidden;
+}
+
 /* Dividers: Dockview's 4px sash fills the gutter between two groups; widen its grab area to
    --k-sash-hit around the same centre (4px is Dockview's fixed sash width). Hovered, the gutter
    fills with the line colour; while it is dragged, a brighter fill. */
@@ -235,135 +240,187 @@ body.k-dragging * {
   opacity: 0.4;
 }
 
-/* Above the dock, below menus (900) so a menu's hover preview shows under the menu. */
+/* The drag overlay (Overlay.tsx), above the dock and below menus, so a menu's hover preview
+   shows under the menu. Every mark is placed in window coordinates by a transform and sized
+   (boxStyle), so a moving mark never changes layout. Shapes only, from the tokens: drag-and-dock
+   design §2.2–§2.5 (the prototype's overlay rules, index.html:142–172 and 228–240). */
 .k-drag-overlay {
   position: fixed;
   inset: 0;
   z-index: var(--k-z-drag);
   pointer-events: none;
 }
-.k-drag-scrim {
-  position: fixed;
-  background: var(--k-scrim-strong);
-}
-
-/* One outline per group, at the group's exact box; the outline is inset from it. */
-.k-drag-box {
-  position: fixed;
-  box-sizing: border-box;
-  padding: calc(var(--k-space-1) - var(--k-line-w));
-  transition:
-    left var(--k-dur-snap) var(--k-ease),
-    top var(--k-dur-snap) var(--k-ease),
-    width var(--k-dur-snap) var(--k-ease),
-    height var(--k-dur-snap) var(--k-ease);
-}
-.k-drag-outline {
-  display: flex;
-  align-items: flex-start;
-  height: 100%;
-  overflow: hidden;
-  border: var(--k-line-w-mid) solid var(--k-outline);
-  border-radius: var(--k-radius);
-}
-.k-drag-label {
-  margin: var(--k-space-2);
-  overflow: hidden;
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.k-drag-box[data-kind="hover"] .k-drag-outline {
-  border-color: var(--k-outline-strong);
-}
-.k-drag-box[data-kind="home"] .k-drag-outline {
-  border: var(--k-line-w-strong) dashed var(--k-outline-strong);
-  background: var(--k-hover);
-}
-.k-drag-box[data-kind="home"] .k-drag-label {
-  color: var(--k-text);
-}
-.k-drag-box[data-kind="moved"] .k-drag-outline {
-  border: var(--k-line-w-strong) solid var(--k-accent);
-  background: var(--k-accent-fill);
-}
-.k-drag-box[data-kind="moved"] .k-drag-label {
-  padding: calc(var(--k-space-1) / 2) var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  background: var(--k-accent);
-  color: var(--k-on-accent);
-}
-
-/* The compass: only on the hovered panel; the active icon lit, the others at 40 %. */
-.k-compass {
-  position: fixed;
-  inset: 0;
-  animation: k-compass-in var(--k-dur-fast) var(--k-ease);
-}
-@keyframes k-compass-in {
-  from {
-    opacity: 0;
-  }
-}
-.k-compass-btn {
-  position: fixed;
-  display: grid;
-  place-items: center;
-  width: var(--k-compass-btn);
-  height: var(--k-compass-btn);
-  margin: calc(var(--k-compass-btn) / -2) 0 0 calc(var(--k-compass-btn) / -2);
-  border: var(--k-line-w) solid var(--k-outline);
-  border-radius: var(--k-radius-lg);
-  background: var(--k-raised);
-  color: var(--k-text);
-  box-shadow: var(--k-shadow);
-  transition:
-    background var(--k-dur-fast) var(--k-ease),
-    border-color var(--k-dur-fast) var(--k-ease),
-    opacity var(--k-dur-fast) var(--k-ease),
-    transform var(--k-dur-fast) var(--k-ease);
-}
-.k-compass-btn.is-outer {
-  width: var(--k-compass-btn-outer);
-  height: var(--k-compass-btn-outer);
-  margin: calc(var(--k-compass-btn-outer) / -2) 0 0 calc(var(--k-compass-btn-outer) / -2);
-  border-style: dashed;
-  background: var(--k-panel-2);
-}
-.k-compass-btn.is-hot {
-  border-color: var(--k-accent);
-  background: var(--k-accent);
-  color: var(--k-on-accent);
-  transform: scale(1.08);
-}
-.k-compass.has-hot .k-compass-btn:not(.is-hot) {
-  opacity: 0.4;
-}
-
-/* The ghost follows the pointer; on cancel it flies back to its tab. */
-.k-drag-ghost {
+.k-drag-mark {
   position: fixed;
   left: 0;
   top: 0;
-  padding: var(--k-space-1) var(--k-space-3);
-  border: var(--k-line-w) solid var(--k-accent);
-  border-radius: var(--k-radius);
-  background: var(--k-panel-2);
+  box-sizing: border-box;
+}
+/* each panel's body, dimmed (its tab strip stays clear: strips are targets) */
+.k-drag-scrim {
+  background: var(--k-drag-scrim);
+}
+/* a band is exactly what can be hit; the hovered seam's brightens */
+.k-seam-band {
+  background: var(--k-seam-band);
+  transition: background-color var(--k-dur-fast) var(--k-ease);
+}
+.k-seam-band.is-on {
+  background: var(--k-seam-band-on);
+}
+/* a faint track over each segment a drop can use, a tick at each panel boundary */
+.k-seam-line {
+  background: var(--k-track);
+}
+.k-seam-tick {
+  background: var(--k-track-tick);
+}
+/* the hovered seam's reach from its entry: brighter, a square cap at each end (the limit) */
+.k-seam-reach .k-seam-line {
+  background: var(--k-reach);
+}
+.k-seam-reach .k-seam-tick {
+  background: var(--k-reach-tick);
+}
+.k-seam-cap {
+  background: var(--k-reach-cap);
+}
+/* the dragged panel's own group, dashed; lit when the drop changes nothing */
+.k-drag-home {
+  border: var(--k-line-w-strong) dashed var(--k-drag-home);
+  border-radius: var(--k-radius-sm);
+  transition:
+    border-color var(--k-dur-fast) var(--k-ease),
+    background-color var(--k-dur-fast) var(--k-ease);
+}
+.k-drag-home.is-on {
+  border-color: var(--k-keep);
+  background: var(--k-drag-home-fill);
+}
+/* a tab target's body */
+.k-drag-wash {
+  background: var(--k-drag-wash);
+}
+/* the planned group's exact box. Its side on the seam has no border and square corners: the bar
+   (as thick as the gutter) is that edge, so the slot reads as growing out of it. (The prototype
+   adds a 2px accent line there; a left or right one would be an accent side stripe.) */
+.k-drag-slot {
+  border: var(--k-line-w) solid var(--k-slot-line);
+  border-radius: var(--k-radius-dock);
+  background: var(--k-slot-fill);
+}
+.k-drag-slot[data-edge="top"] {
+  border-width: 0 var(--k-line-w) var(--k-line-w);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.k-drag-slot[data-edge="bottom"] {
+  border-width: var(--k-line-w) var(--k-line-w) 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.k-drag-slot[data-edge="left"] {
+  border-width: var(--k-line-w) var(--k-line-w) var(--k-line-w) 0;
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.k-drag-slot[data-edge="right"] {
+  border-width: var(--k-line-w) 0 var(--k-line-w) var(--k-line-w);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* a neighbour's new edge */
+.k-drag-after {
+  background: var(--k-after);
+}
+/* the selected span is today's layout: dashed, and nothing else in the grammar is */
+.k-drag-keep {
+  border: 0 dashed var(--k-keep);
+}
+.k-drag-keep[data-o="h"] {
+  border-top-width: var(--k-line-w-strong);
+}
+.k-drag-keep[data-o="v"] {
+  border-width: 0 0 0 var(--k-line-w-strong);
+}
+/* the selected segments, as thick as the gutter, so the slot's edge touches it */
+.k-drag-bar {
+  border-radius: var(--k-radius-dock);
+  background: var(--k-accent);
+}
+/* while sliding along a seam, the bar and the slot move */
+.k-drag-slot.is-live,
+.k-drag-bar.is-live {
+  transition:
+    transform var(--k-dur-fast) var(--k-ease),
+    width var(--k-dur-fast) var(--k-ease),
+    height var(--k-dur-fast) var(--k-ease);
+}
+/* a slide past what can be made: the bar nudges that way and comes back (never under reduced
+   motion: Overlay.tsx adds no is-bump, and the duration token is 0) */
+.k-drag-bar.is-bump {
+  animation: k-drag-bump var(--k-dur-snap) var(--k-ease);
+}
+.k-drag-bar[data-o="h"][data-bump="1"] {
+  --k-bump-x: var(--k-drag-bump);
+}
+.k-drag-bar[data-o="h"][data-bump="-1"] {
+  --k-bump-x: calc(var(--k-drag-bump) * -1);
+}
+.k-drag-bar[data-o="v"][data-bump="1"] {
+  --k-bump-y: var(--k-drag-bump);
+}
+.k-drag-bar[data-o="v"][data-bump="-1"] {
+  --k-bump-y: calc(var(--k-drag-bump) * -1);
+}
+@keyframes k-drag-bump {
+  45% {
+    translate: var(--k-bump-x, 0) var(--k-bump-y, 0);
+  }
+}
+/* the panel's chip in the target strip, as wide as its tab; it opens as the tabs after it make room */
+.k-drag-chip {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--k-tab-pad);
+  overflow: hidden;
+  background: var(--k-accent-fill);
+  box-shadow: var(--k-shadow-tab-underline-active);
   color: var(--k-text);
-  box-shadow: var(--k-shadow);
   white-space: nowrap;
+  animation: k-drag-chip-in var(--k-dur-fast) var(--k-ease);
 }
-.k-drag-ghost-title {
-  display: block;
-  font-weight: var(--k-weight-strong);
+.k-drag-chip.is-unplaced {
+  visibility: hidden;
 }
-.k-drag-ghost-hint {
-  display: block;
-  color: var(--k-dim);
-  font-size: var(--k-text-xs);
+@keyframes k-drag-chip-in {
+  from {
+    width: 0;
+    padding: 0;
+    opacity: 0.3;
+  }
 }
+.k-dockview .is-making-room {
+  transform: var(--k-room);
+  transition: transform var(--k-dur-fast) var(--k-ease);
+}
+/* the ghost: the tab, lifted; it follows the pointer and fades over nothing */
+.k-drag-ghost {
+  display: flex;
+  align-items: center;
+  height: var(--k-tab-h);
+  padding: 0 var(--k-tab-pad);
+  border-radius: var(--k-radius-dock);
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow-drag-ghost);
+  color: var(--k-text);
+  white-space: nowrap;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.k-drag-ghost.is-void {
+  opacity: 0.5;
+}
+/* on cancel it flies back to its tab */
 .k-drag-ghost.is-returning {
   opacity: 0.2;
   transition:

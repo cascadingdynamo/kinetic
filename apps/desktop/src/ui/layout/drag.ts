@@ -88,7 +88,9 @@ export interface DragGeometry {
   /** the gutter between groups, and around the dock's edge */
   gap: number;
   strips: Strip[];
-  /** the press came from touch or a pen: wider bands, a thicker bar, the ghost above the finger */
+  /** the press came from touch or a pen: wider bands, a thicker bar, the ghost above the finger.
+      The machine decides it from the press (one source for the threshold and the drawing), so
+      `begin` doesn't give it (`PickUp`) */
   touch: boolean;
   /** the panel registry's minimum sizes; one function for the whole drag (the planner caches on it) */
   minOf: MinOf;
@@ -97,6 +99,9 @@ export interface DragGeometry {
   /** the window's size: the ghost stays inside it */
   viewport: { w: number; h: number };
 }
+
+/** What `begin` measures: the geometry without `touch`, which the machine adds from the press. */
+export type PickUp = Omit<DragGeometry, "touch">;
 
 /** A track along a seam: its line, a tick at each panel boundary, and on the hovered seam's
     reach a square cap at each end. */
@@ -132,11 +137,13 @@ export interface OverlayView {
   /** the dashed bar: the selected span is today's layout */
   keep: (Rect & { o: "h" | "v" }) | null;
   /** the solid bar over the selected segments. `bump`: the selection runs past what the tree can
-      make, on that side (−1 before, +1 after); `bumps` counts this drag's bumps, so a new one is
-      a new frame even when it looks like the last */
-  bar: (Rect & { bump: -1 | 0 | 1; bumps: number }) | null;
-  /** the panel's chip in a target strip: the strip's tabs from `index` on make room */
-  chip: { group: string; index: number; title: string } | null;
+      make, on that side (−1 before, +1 after), along `o` (the seam's orientation: "h" nudges
+      left or right); `bumps` counts this drag's bumps, so a new one is a new frame even when it
+      looks like the last */
+  bar: (Rect & { o: "h" | "v"; bump: -1 | 0 | 1; bumps: number }) | null;
+  /** the panel's chip in a target strip, as wide as the dragged tab (`w`, the ghost's width
+      too): the strip's tabs from `index` on make room for it */
+  chip: { group: string; index: number; title: string; w: number } | null;
   /** the ghost following the pointer; `void` over nothing */
   ghost: { title: string; x: number; y: number; void: boolean } | null;
 }
@@ -181,7 +188,7 @@ export interface DragHandlers {
 
 export interface DragDeps {
   /** The drag has started (threshold crossed): mark it and measure what it aims at. */
-  begin(panelId: string, tabEl: HTMLElement): DragGeometry;
+  begin(panelId: string, tabEl: HTMLElement): PickUp;
   title(panelId: string): string;
   /** A group is maximised: no targets are on screen, so a press never becomes a drag. */
   isMaximized(): boolean;
@@ -573,7 +580,7 @@ function targetPart(
       const top = s ? s.y + s.h : b.y;
       out.wash = { x: b.x, y: top, w: b.w, h: b.y + b.h - top };
     }
-    out.chip = { group: t.group, index: t.index, title };
+    out.chip = { group: t.group, index: t.index, title, w: f.geo.tab.w };
     return { value: out, barLine: null };
   }
   if (t.k !== "seam") return { value: out, barLine: null };
@@ -601,19 +608,29 @@ function targetPart(
     fresh,
   };
   const [a, b] = along(f, L, t.cand.s, t.cand.e);
-  out.bar = { ...onLine(f, L, a, b, th), bump: f.bump, bumps: f.bumps };
-  const n1 = MARKS.after;
-  for (const [id, n] of P) {
-    const o = f.R.get(id);
-    if (!o || id === t.newId) continue;
-    if (n.y > o.y + 1) out.afters.push({ x: n.x, y: n.y, w: n.w, h: n1, o: "h" });
-    if (n.y + n.h < o.y + o.h - 1)
-      out.afters.push({ x: n.x, y: n.y + n.h - n1, w: n.w, h: n1, o: "h" });
-    if (n.x > o.x + 1) out.afters.push({ x: n.x, y: n.y, w: n1, h: n.h, o: "v" });
-    if (n.x + n.w < o.x + o.w - 1)
-      out.afters.push({ x: n.x + n.w - n1, y: n.y, w: n1, h: n.h, o: "v" });
-  }
+  out.bar = { ...onLine(f, L, a, b, th), o: L.o, bump: f.bump, bumps: f.bumps };
+  out.afters = aftersOf(f.R, P, t.newId);
   return { value: out, barLine: L };
+}
+
+/** A hairline at each new edge of every group whose box changes from `now` to `next` (but
+    `skip`, the slot itself), so the neighbours show where they will end (index.html:1326–1334). */
+export function aftersOf(
+  now: ReadonlyMap<string, Rect>,
+  next: ReadonlyMap<string, Rect>,
+  skip: string,
+): AfterLine[] {
+  const out: AfterLine[] = [];
+  const n1 = MARKS.after;
+  for (const [id, n] of next) {
+    const o = now.get(id);
+    if (!o || id === skip) continue;
+    if (n.y > o.y + 1) out.push({ x: n.x, y: n.y, w: n.w, h: n1, o: "h" });
+    if (n.y + n.h < o.y + o.h - 1) out.push({ x: n.x, y: n.y + n.h - n1, w: n.w, h: n1, o: "h" });
+    if (n.x > o.x + 1) out.push({ x: n.x, y: n.y, w: n1, h: n.h, o: "v" });
+    if (n.x + n.w < o.x + o.w - 1) out.push({ x: n.x + n.w - n1, y: n.y, w: n1, h: n.h, o: "v" });
+  }
+  return out;
 }
 
 function ghostOf(
@@ -749,6 +766,10 @@ export function createDragMachine(deps: DragDeps) {
     },
 
     press: guard((e: Pointer, panelId: string, tabEl: HTMLElement): void => {
+      // A press while a drag is live (a second finger, another pointer) is ignored, as in the
+      // prototype (index.html:1074): it must not end the drag under the first. Before the
+      // threshold nothing is drawn yet, so the new press replaces the old one quietly.
+      if (s?.f) return;
       if (s) machine.cancel("pointercancel");
       // a maximised group: there is nothing on screen to drop on, so a press stays a click
       if (deps.isMaximized()) return;
@@ -803,7 +824,7 @@ export function createDragMachine(deps: DragDeps) {
         const need = x.touch ? DRAG_THRESHOLD.touch : DRAG_THRESHOLD.mouse;
         if (Math.hypot(x.px - x.x0, x.py - x.y0) < need) return; // a click, not a drag
         x.begun = true;
-        x.f = pickUp(deps.begin(x.panelId, x.tabEl), x.panelId);
+        x.f = pickUp({ ...deps.begin(x.panelId, x.tabEl), touch: x.touch }, x.panelId);
       }
       update(x);
     }),

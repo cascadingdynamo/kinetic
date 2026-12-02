@@ -1,163 +1,349 @@
 /**
- * The drag overlay (ported from the docking spike): a scrim over the dock, outlines of the layout
- * keyed by group (so they slide between views), the dashed home spot, the hovered panel's
- * compass and the ghost that follows the pointer. It only draws what drag.ts decides. It lives in
- * its own React root on top of the dock and below menus, so a menu's hover preview shows too.
+ * The drag overlay (design §5.5): draws the track grammar's view (drag.ts's `OverlayView`) and
+ * nothing else. Bottom to top: the body scrims, the bands, the faint tracks, the hovered seam's
+ * reach with its caps, the home outline, the tab wash, the slot, the neighbours' hairlines, the
+ * dashed keep, the bar, the chip in the target strip and the ghost. Shapes only, no words: the
+ * result reaches assistive tech through the announcement (the kit's `Announce`, outside the
+ * hidden overlay) and the tab menu.
+ *
+ * It lives in its own React root on top of the dock and below menus, so a menu's hover preview
+ * shows too. Each drawn box carries `data-rect` (its planned box) for the integration tests; the
+ * ghost carries `data-at`.
  */
-import { useSyncExternalStore } from "react";
+import {
+  type CSSProperties,
+  useLayoutEffect,
+  useReducer,
+  useRef,
+  useSyncExternalStore,
+} from "react";
 import { createRoot } from "react-dom/client";
-import { DockSideIcon, DockStackIcon } from "../look/icons.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
-import type { Box } from "./dockview-adapter.js";
-import type { Button, ChoiceKey, Rect } from "./regions.js";
-import type { Side } from "./tree.js";
+import type { Rect } from "./dock-tree.js";
+import type { OverlayView, Track } from "./drag.js";
 
-/* Interim (Task 8 → Task 9): the drag machine draws the track grammar now (drag.ts, its
-   `OverlayView`), and Task 9 rewrites this overlay to draw it. Until then this overlay keeps
-   drawing the compass-era view, which the tab menu's hover preview still uses, and a drag shows
-   its ghost and planned slot in it (api.ts maps the new view). */
-export type OverlayBoxKind = "plain" | "hover" | "home" | "moved";
-export interface OverlayBox extends Rect {
-  /** stable per group (the moved panel's box: "moved"), so outlines animate between views */
-  key: string;
-  label: string;
-  kind: OverlayBoxKind;
-}
-export interface CompassView {
-  scrim: Rect | null;
-  boxes: OverlayBox[];
-  /** the hovered panel's compass; `box` is the region it divides */
-  compass: { group: string; box: Rect; buttons: Button[]; hot: ChoiceKey | null } | null;
-  ghost: { title: string; hint: string; x: number; y: number } | null;
-}
-type OverlayView = CompassView;
+/** What the overlay draws: the drag's view, or a menu's preview, which has no home outline. */
+export type DrawnView = Omit<OverlayView, "home"> & { home: OverlayView["home"] | null };
+type Slot = NonNullable<OverlayView["slot"]>;
+type Chip = NonNullable<OverlayView["chip"]>;
 
-/** The overlay for a planned result: every group's future outline, the moved one labelled. */
-export function planView(
-  title: (panelId: string) => string,
-  panelId: string,
-  plan: { boxes: Box[] },
-  label: string,
-  dock: Rect | null,
-): CompassView {
-  const titles = (b: Box) => b.panels.map((p) => title(p)).join(" · ");
-  return {
-    scrim: dock,
-    boxes: plan.boxes.map((b) => ({
-      key: b.moved ? "moved" : b.group,
-      x: b.x,
-      y: b.y,
-      w: b.w,
-      h: b.h,
-      kind: b.moved ? "moved" : "plain",
-      label: b.moved ? `${title(panelId)} · ${label}` : titles(b),
-    })),
-    compass: null,
-    ghost: null,
-  };
-}
+/** Nothing drawn but what the caller adds. */
+export const EMPTY_VIEW: DrawnView = {
+  scrims: [],
+  bands: [],
+  tracks: [],
+  reach: null,
+  home: null,
+  wash: null,
+  slot: null,
+  afters: [],
+  keep: null,
+  bar: null,
+  chip: null,
+  ghost: null,
+};
+
+/** The one place a measured box becomes a style: every mark is placed by a transform and sized. */
+export const boxStyle = (r: { x: number; y: number; w?: number; h?: number }): CSSProperties => ({
+  transform: `translate(${r.x}px, ${r.y}px)`,
+  width: r.w,
+  height: r.h,
+});
+
+const rectAttr = (r: Rect) => `${r.x},${r.y},${r.w},${r.h}`;
+const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");
 
 /** Extra wait after the snap-back transition before the ghost is removed. */
 const SNAP_GRACE_MS = 10;
 
-interface OverlayState {
-  view: OverlayView | null;
-  /** the ghost is flying back to its tab */
-  returning: boolean;
+/** Where a fresh slot starts: a sliver on its edge on the seam, so it grows out of the bar. */
+export function slotStart(s: Slot): Rect {
+  if (s.edge === "top") return { x: s.x, y: s.y, w: s.w, h: 0 };
+  if (s.edge === "bottom") return { x: s.x, y: s.y + s.h, w: s.w, h: 0 };
+  if (s.edge === "left") return { x: s.x, y: s.y, w: 0, h: s.h };
+  return { x: s.x + s.w, y: s.y, w: 0, h: s.h };
 }
 
-/** The compass shape for one choice: `stack`, a side, or a side that spans the whole edge. */
-function CompassIcon({ k, size }: { k: ChoiceKey; size: "md" | "lg" }) {
-  if (k === "stack") return <DockStackIcon size={size} />;
-  const span = k.endsWith("-span");
-  return <DockSideIcon side={k.replace("-span", "") as Side} span={span} size={size} />;
+/** Does this slot start its grow? Only a fresh slot, once per slot object: the machine reuses the
+    same object, `fresh` still true, on every frame that only moves the ghost, and those must not
+    restart it. Never under reduced motion (it appears at full size). */
+export function growStart(seen: { current: object | null }, slot: Slot): boolean {
+  return slot !== seen.current && slot.fresh && !reducedMotion();
 }
 
-function DragOverlay({ get, subscribe }: { get: () => OverlayState; subscribe: Sub }) {
-  const { view, returning } = useSyncExternalStore(subscribe, get);
-  if (!view) return null;
-  const { scrim, boxes, compass, ghost } = view;
+/** A tab that makes room: only its class and one custom property are touched. */
+export interface RoomTab {
+  classList: Pick<DOMTokenList, "add" | "remove">;
+  style: Pick<CSSStyleDeclaration, "setProperty" | "removeProperty">;
+}
+/** Shifts `tabs` right by `w` with a transform (no layout change, so nothing else moves);
+    returns the undo. */
+export function makeRoom(tabs: RoomTab[], w: number): () => void {
+  const shift = boxStyle({ x: w, y: 0 }).transform as string;
+  for (const t of tabs) {
+    t.classList.add("is-making-room");
+    t.style.setProperty("--k-room", shift);
+  }
+  return () => {
+    for (const t of tabs) {
+      t.classList.remove("is-making-room");
+      t.style.removeProperty("--k-room");
+    }
+  };
+}
+
+/** A group's tab strip as the dock shows it: its box, and each tab with its box. */
+export interface StripTabs {
+  rect: Rect;
+  tabs: { el: RoomTab; rect: Rect }[];
+}
+export interface OverlayDeps {
+  /** the strip of `group`, read when a chip is drawn in it; null when it can't be found */
+  strip(group: string): StripTabs | null;
+}
+
+function TrackMarks({ t, reach }: { t: Track; reach: boolean }) {
   return (
-    <div className="k-drag-overlay" aria-hidden="true">
-      {scrim && (
+    <div className={reach ? "k-seam-reach" : "k-seam-track"} data-o={t.o}>
+      <div
+        className="k-drag-mark k-seam-line"
+        data-rect={rectAttr(t.line)}
+        style={boxStyle(t.line)}
+      />
+      {t.ticks.map((k) => (
         <div
-          className="k-drag-scrim"
-          style={{ left: scrim.x, top: scrim.y, width: scrim.w, height: scrim.h }}
+          key={rectAttr(k)}
+          className="k-drag-mark k-seam-tick"
+          data-rect={rectAttr(k)}
+          style={boxStyle(k)}
         />
-      )}
-      {boxes.map((b) => (
-        <div
-          key={b.key}
-          className="k-drag-box"
-          data-k={b.key}
-          data-kind={b.kind}
-          data-rect={`${b.x},${b.y},${b.w},${b.h}`}
-          style={{ left: b.x, top: b.y, width: b.w, height: b.h }}
-        >
-          <div className="k-drag-outline">
-            <span className="k-drag-label">{b.label}</span>
-          </div>
-        </div>
       ))}
-      {compass && (
+      {t.caps.map((k) => (
         <div
-          key={compass.group}
-          className={`k-compass${compass.hot ? " has-hot" : ""}`}
-          data-group={compass.group}
-          data-box={`${compass.box.x},${compass.box.y},${compass.box.w},${compass.box.h}`}
-        >
-          {compass.buttons.map((b) => (
-            <div
-              key={b.k}
-              className={`k-compass-btn${b.outer ? " is-outer" : ""}${compass.hot === b.k ? " is-hot" : ""}`}
-              data-k={b.k}
-              style={{ left: b.x, top: b.y }}
-            >
-              <CompassIcon k={b.k} size={b.outer ? "md" : "lg"} />
-            </div>
-          ))}
-        </div>
-      )}
-      {ghost && (
-        <div
-          className={`k-drag-ghost${returning ? " is-returning" : ""}`}
-          data-at={`${ghost.x},${ghost.y}`}
-          style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)` }}
-        >
-          <span className="k-drag-ghost-title">{ghost.title}</span>
-          {ghost.hint && <small className="k-drag-ghost-hint">{ghost.hint}</small>}
-        </div>
-      )}
+          key={rectAttr(k)}
+          className="k-drag-mark k-seam-cap"
+          data-rect={rectAttr(k)}
+          style={boxStyle(k)}
+        />
+      ))}
     </div>
   );
 }
 
+/** The planned group's box. A fresh slot is drawn first as a sliver on the bar's line, then (one
+    synchronous re-render later, before paint) at full size with its transition on, so it grows. */
+function SlotMark({ slot }: { slot: Slot }) {
+  const seen = useRef<object | null>(null);
+  const ref = useRef<HTMLDivElement>(null);
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const start = growStart(seen, slot);
+  useLayoutEffect(() => {
+    if (seen.current === slot) return;
+    seen.current = slot;
+    if (!start) return;
+    void ref.current?.offsetWidth; // the start box is laid out before the full one replaces it
+    redraw();
+  }, [slot, start]);
+  return (
+    <div
+      ref={ref}
+      className={cx("k-drag-mark k-drag-slot", !start && "is-live")}
+      data-edge={slot.edge}
+      data-rect={rectAttr(slot)}
+      style={boxStyle(start ? slotStart(slot) : slot)}
+    />
+  );
+}
+
+/** The chip in the target strip, as wide as the dragged tab; the tabs from its index on make
+    room for it. Placed after the first render, once the strip has been read. */
+function ChipMark({ chip, strip }: { chip: Chip; strip: OverlayDeps["strip"] }) {
+  const [at, setAt] = useReducer((_: Rect | null, r: Rect | null) => r, null as Rect | null);
+  useLayoutEffect(() => {
+    const s = strip(chip.group);
+    if (!s) {
+      setAt(null);
+      return;
+    }
+    const next = s.tabs[chip.index];
+    const last = s.tabs.at(-1);
+    const x = next ? next.rect.x : last ? last.rect.x + last.rect.w : s.rect.x;
+    setAt({ x, y: s.rect.y, w: chip.w, h: s.rect.h });
+    return makeRoom(
+      s.tabs.slice(chip.index).map((t) => t.el),
+      chip.w,
+    );
+  }, [chip, strip]);
+  return (
+    <div
+      className={cx("k-drag-mark k-drag-chip", !at && "is-unplaced")}
+      data-group={chip.group}
+      data-index={chip.index}
+      {...(at ? { "data-rect": rectAttr(at), style: boxStyle(at) } : {})}
+    >
+      {chip.title}
+    </div>
+  );
+}
+
+const noStrip: OverlayDeps["strip"] = () => null;
+
+/** The overlay's markup for one view (exported for the tests, which render it on the server). */
+export function DragLayer({
+  view,
+  returning,
+  said,
+  strip = noStrip,
+}: {
+  view: DrawnView | null;
+  returning: boolean;
+  said: string;
+  strip?: OverlayDeps["strip"];
+}) {
+  const bump = !!view?.bar && view.bar.bump !== 0 && !reducedMotion();
+  return (
+    <>
+      {view && (
+        <div className="k-drag-overlay" aria-hidden="true">
+          {view.scrims.map((r) => (
+            <div
+              key={rectAttr(r)}
+              className="k-drag-mark k-drag-scrim"
+              data-rect={rectAttr(r)}
+              style={boxStyle(r)}
+            />
+          ))}
+          {view.bands.map((b) => (
+            <div
+              key={rectAttr(b.rect)}
+              className={cx("k-drag-mark k-seam-band", b.on && "is-on")}
+              data-rect={rectAttr(b.rect)}
+              style={boxStyle(b.rect)}
+            />
+          ))}
+          {view.tracks.map((t) => (
+            <TrackMarks key={rectAttr(t.line)} t={t} reach={false} />
+          ))}
+          {view.reach?.map((t) => (
+            <TrackMarks key={rectAttr(t.line)} t={t} reach />
+          ))}
+          {view.home && (
+            <div
+              className={cx("k-drag-mark k-drag-home", view.home.on && "is-on")}
+              data-rect={rectAttr(view.home)}
+              style={boxStyle(view.home)}
+            />
+          )}
+          {view.wash && (
+            <div
+              className="k-drag-mark k-drag-wash"
+              data-rect={rectAttr(view.wash)}
+              style={boxStyle(view.wash)}
+            />
+          )}
+          {view.slot && <SlotMark slot={view.slot} />}
+          {view.afters.map((a) => (
+            <div
+              key={`${a.o}${rectAttr(a)}`}
+              className="k-drag-mark k-drag-after"
+              data-o={a.o}
+              data-rect={rectAttr(a)}
+              style={boxStyle(a)}
+            />
+          ))}
+          {view.keep && (
+            <div
+              className="k-drag-mark k-drag-keep"
+              data-o={view.keep.o}
+              data-rect={rectAttr(view.keep)}
+              style={boxStyle(view.keep)}
+            />
+          )}
+          {view.bar && (
+            <div
+              // a new bump is a new element, so its nudge plays again even when it looks the same
+              key={bump ? `bump${view.bar.bumps}` : "bar"}
+              className={cx(
+                "k-drag-mark k-drag-bar",
+                !view.slot?.fresh && "is-live",
+                bump && "is-bump",
+              )}
+              data-o={view.bar.o}
+              data-bump={view.bar.bump}
+              data-rect={rectAttr(view.bar)}
+              style={boxStyle(view.bar)}
+            />
+          )}
+          {view.chip && <ChipMark chip={view.chip} strip={strip} />}
+          {view.ghost && (
+            <div
+              className={cx(
+                "k-drag-mark k-drag-ghost",
+                view.ghost.void && "is-void",
+                returning && "is-returning",
+              )}
+              data-at={`${view.ghost.x},${view.ghost.y}`}
+              style={boxStyle(view.ghost)}
+            >
+              {view.ghost.title}
+            </div>
+          )}
+        </div>
+      )}
+      <Announce>{said}</Announce>
+    </>
+  );
+}
+
+interface OverlayState {
+  view: DrawnView | null;
+  /** the ghost is flying back to its tab */
+  returning: boolean;
+  /** the last result sentence, for screen readers */
+  said: string;
+}
 type Sub = (cb: () => void) => () => void;
 
+function Root({
+  get,
+  subscribe,
+  strip,
+}: {
+  get: () => OverlayState;
+  subscribe: Sub;
+  strip: OverlayDeps["strip"];
+}) {
+  const { view, returning, said } = useSyncExternalStore(subscribe, get);
+  return <DragLayer view={view} returning={returning} said={said} strip={strip} />;
+}
+
 export interface Overlay {
-  render(view: OverlayView | null): void;
+  render(view: DrawnView | null): void;
   /** Flies the ghost back to `to` (its tab) and hides everything (the drag was cancelled). */
   snapBack(to: { x: number; y: number } | null): void;
+  /** Says what a drop or a move did, politely, to screen readers. Nothing is shown. */
+  announce(sentence: string): void;
   dispose(): void;
 }
 
-export function createOverlay(): Overlay {
+export function createOverlay(deps: OverlayDeps = { strip: noStrip }): Overlay {
   const host = document.createElement("div");
   host.className = "k-drag-layer";
   document.body.append(host);
   const root = createRoot(host);
-  let state: OverlayState = { view: null, returning: false };
+  let state: OverlayState = { view: null, returning: false, said: "" };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
-  const set = (s: OverlayState) => {
-    state = s;
+  const set = (s: Partial<OverlayState>) => {
+    state = { ...state, ...s };
     for (const cb of listeners) cb();
   };
   const subscribe: Sub = (cb) => {
     listeners.add(cb);
     return () => listeners.delete(cb);
   };
-  root.render(<DragOverlay get={() => state} subscribe={subscribe} />);
+  root.render(<Root get={() => state} subscribe={subscribe} strip={deps.strip} />);
   return {
     render(view) {
       clearTimeout(timer);
@@ -170,11 +356,11 @@ export function createOverlay(): Overlay {
       // Read the duration first: a missing token throws here, before the ghost is marked as
       // returning, so it can never be left stuck on screen.
       const wait = motionMs("--k-dur-snap") + SNAP_GRACE_MS;
-      set({
-        view: { scrim: null, boxes: [], compass: null, ghost: { ...ghost, ...to, hint: "" } },
-        returning: true,
-      });
+      set({ view: { ...EMPTY_VIEW, ghost: { ...ghost, ...to, void: false } }, returning: true });
       timer = setTimeout(() => set({ view: null, returning: false }), wait);
+    },
+    announce(sentence) {
+      set({ said: sentence });
     },
     dispose() {
       clearTimeout(timer);

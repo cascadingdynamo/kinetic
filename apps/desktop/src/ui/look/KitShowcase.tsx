@@ -9,8 +9,6 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CollapseIcon,
-  DockSideIcon,
-  DockStackIcon,
   ErrorIcon,
   ExpandIcon,
   FolderIcon,
@@ -400,13 +398,6 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </Tile>
           <Tile name="ChevronDownIcon">
             <ChevronDownIcon />
-          </Tile>
-          <Tile name="DockStackIcon">
-            <DockStackIcon />
-          </Tile>
-          <Tile name="DockSideIcon">
-            <DockSideIcon side="left" />
-            <DockSideIcon side="top" span />
           </Tile>
         </div>
       </section>

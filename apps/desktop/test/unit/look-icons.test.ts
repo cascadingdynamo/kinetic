@@ -288,8 +288,7 @@ describe("icon sizes", () => {
     const names = [...source.matchAll(/^export function (\w*(?:Icon|KineticMark))\(/gm)].map(
       (m) => m[1],
     );
-    for (const n of ["KineticMark", "PlayIcon", "DockStackIcon", "DockSideIcon", "ChevronDownIcon"])
-      expect(names, n).toContain(n);
+    for (const n of ["KineticMark", "PlayIcon", "ChevronDownIcon"]) expect(names, n).toContain(n);
     expect(sizeFindings(source)).toEqual([]);
   });
 

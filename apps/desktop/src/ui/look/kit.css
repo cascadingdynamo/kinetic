@@ -686,6 +686,12 @@ textarea {
   pointer-events: none;
 }
 
+/* While a panel is dragged (the page marks the body `data-dragging`), the stack is hidden with
+   visibility only: no layout change, and the drag's targets stay clear (drag-and-dock §2.2). */
+body[data-dragging] .k-toasts:not(.k-toasts--inline) {
+  visibility: hidden;
+}
+
 .k-toasts--inline {
   position: static;
   align-items: flex-start;

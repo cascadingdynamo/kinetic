@@ -25,9 +25,9 @@ A panel is a React component that reads and writes only the store. Registering i
 Every action (menu item, shortcut, palette entry, drag twin) is a command with an id, title, category and optional `shortcut`, `when`, `repeat`. Shortcuts are written only in the command definition, never in components. A few keys are reserved for editing (Ctrl+Z, Ctrl+Shift+Z, S, Delete) and cannot be bound. Ctrl+K opens the palette; the Help menu lists every shortcut.
 
 ## Layout module and the drag model
-`apps/desktop/src/ui/layout/index.ts` is the public API; everything Dockview-specific stays inside. Pure logic (tree, regions, validation, presets) is separate from the adapter and unit tested.
-- **Dragging a panel:** no hidden pixel zones. While you drag, an overlay shows a compass on the panel under the pointer plus edge regions; the drop target is outlined and previewed with the real resulting size. Release outside any target and the panel slides back to its home spot.
-- **Non-drag twins:** every drag result is also reachable from the tab menu and the command **Move panel...** (pick a panel, then pick what to do). Both use the same choices as the compass.
+`apps/desktop/src/ui/layout/index.ts` is the public API; everything Dockview-specific stays inside. Pure logic (the dock tree, the seam planner, the drag state machine, validation, presets) is separate from the adapter and unit tested.
+- **Dragging a panel:** no hidden pixel zones, and nothing moves until the drop. While you drag a tab, the seams between panels and the dock's left, right and bottom edges show faint tracks (`apps/desktop/src/ui/layout/drag.ts` decides, `apps/desktop/src/ui/layout/Overlay.tsx` draws). Hovering a seam draws the slot the panel will take, at its real size; sliding along the seam widens it panel by panel. A dashed mark means the drop changes nothing. Release anywhere else and the ghost flies back to its tab.
+- **Non-drag twins:** every drag result is also reachable from the tab menu and the command **Move panel...** (pick a panel, then pick what to do). They offer the same kinds of moves.
 - **Persistence:** the layout is saved in settings, validated on load, and falls back to a preset with a notice if it is broken. Presets live in `apps/desktop/src/ui/layout/presets.ts`.
 - Why: [decision 0004](../decisions/0004-docking-drag-model.md).
 

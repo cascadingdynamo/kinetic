@@ -10,18 +10,62 @@ import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../pane
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import { floorsFor, fromSerialized, leavesOf, loadable, toSerialized } from "./dock-tree.js";
 import { type Box, Dock } from "./dockview-adapter.js";
-import { createDragMachine, type DragDeps, type DragMachine, type OverlayView } from "./drag.js";
-import { type CompassView, createOverlay, type Overlay, planView } from "./Overlay.js";
+import {
+  aftersOf,
+  createDragMachine,
+  type DragDeps,
+  type DragMachine,
+  type SlotEdge,
+} from "./drag.js";
+import { createOverlay, type DrawnView, EMPTY_VIEW, type Overlay } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
-import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
-import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
+import {
+  createBeside,
+  isDuplicateSpan,
+  type Scope,
+  type SerializedLayout,
+  type Side,
+} from "./tree.js";
 import { migrateLayout, validateLayout } from "./validate.js";
 
 export type { SerializedLayout } from "./tree.js";
 export { BUILT_IN_PRESETS, validateLayout };
 
-/** Where to put a panel: a compass choice, aimed at a group (default: the panel's own group).
+/* The tab menu's choices (until Task 11 builds the menus from the seam planner): stack with a
+   panel, a new column or row beside it, or one spanning that whole edge. */
+type ChoiceKey = "stack" | Side | `${Side}-span`;
+interface Choice {
+  k: ChoiceKey;
+  side?: Side;
+  scope?: Scope;
+}
+const MENU_CHOICES: readonly Choice[] = [
+  { k: "stack" },
+  { k: "left", side: "left", scope: "panel" },
+  { k: "right", side: "right", scope: "panel" },
+  { k: "top", side: "top", scope: "panel" },
+  { k: "bottom", side: "bottom", scope: "panel" },
+  { k: "left-span", side: "left", scope: "span" },
+  { k: "right-span", side: "right", scope: "span" },
+  { k: "top-span", side: "top", scope: "span" },
+  { k: "bottom-span", side: "bottom", scope: "span" },
+];
+
+/** Keep only choices that change something, and only the first of any with the same result.
+    `signature` describes the planned layout; null means the drop would change nothing. */
+function dedupeChoices(plans: { choice: Choice; signature: string | null }[]): Choice[] {
+  const seen = new Set<string>();
+  const out: Choice[] = [];
+  for (const { choice, signature } of plans) {
+    if (signature === null || seen.has(signature)) continue;
+    seen.add(signature);
+    out.push(choice);
+  }
+  return out;
+}
+
+/** Where to put a panel: a menu choice, aimed at a group (default: the panel's own group).
     For "stack", `index` is the tab slot (default: last). */
 export type LayoutChoice = Pick<Choice, "k" | "side" | "scope"> & {
   group?: string;
@@ -60,8 +104,6 @@ const ov = (): Overlay => {
   return overlay;
 };
 let drag: DragMachine | null = null;
-/** The last tab press came from touch or a pen (the drag's bands, bar and ghost follow it). */
-let pressTouch = false;
 let menuHost: { el: HTMLElement; root: Root } | null = null;
 let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
@@ -255,7 +297,7 @@ function plannedChoices(panelId: string, group: string, targetTitle: string): Pl
   const d = need();
   const snap = d.api.toJSON();
   const plans = new Map<ChoiceKey, Plan>();
-  const candidates = COMPASS_CHOICES.filter(
+  const candidates = MENU_CHOICES.filter(
     (c) => !(c.scope === "span" && c.side && isDuplicateSpan(snap, group, c.side)),
   ).map((c) => {
     const plan = layout.previewChoice(panelId, aim(c, group));
@@ -279,14 +321,7 @@ function choiceLabel(c: Pick<Choice, "k" | "side" | "scope">, plan: Plan, target
   return SPAN_LABEL[c.side][full ? 0 : 1];
 }
 
-/** The title of the panel a group shows. */
-function groupTitle(group: string): string {
-  const g = need().api.groups.find((x) => x.id === group);
-  const p = g?.activePanel ?? g?.panels[0];
-  return p ? titleOf(p.id) : "";
-}
-
-/** The choices the compass would offer for moving `panelId` over `targetId`'s panel. */
+/** The choices the tab menu offers for moving `panelId` over `targetId`'s panel. */
 export function choicesOver(
   panelId: string,
   targetId: string,
@@ -299,33 +334,6 @@ export function choicesOver(
     label: p.label,
     choice: aim(p.choice, group),
   }));
-}
-
-function dockRect() {
-  const r = need().el.getBoundingClientRect();
-  return { x: r.left, y: r.top, w: r.width, h: r.height };
-}
-
-/** Interim (Task 8 → Task 9): the compass-era overlay draws the new view's ghost and slot. */
-function compassViewOf(v: OverlayView): CompassView {
-  return {
-    scrim: null,
-    boxes: v.slot
-      ? [
-          {
-            key: "moved",
-            x: v.slot.x,
-            y: v.slot.y,
-            w: v.slot.w,
-            h: v.slot.h,
-            kind: "moved",
-            label: "",
-          },
-        ]
-      : [],
-    compass: null,
-    ghost: v.ghost ? { title: v.ghost.title, hint: "", x: v.ghost.x, y: v.ghost.y } : null,
-  };
 }
 
 /** Interim (Task 8 → Task 10, which replaces it with `applyDrop`): does what the drag drew. A
@@ -367,6 +375,8 @@ function dragDeps(): DragDeps {
       const d = need();
       menuHost?.root.render(null);
       document.body.classList.add("k-dragging");
+      // the kit hides the toasts for the length of the drag (visibility only, kit.css)
+      document.body.toggleAttribute("data-dragging", true);
       tabEl.classList.add("is-lifted");
       lifted = tabEl;
       const gap = d.gap();
@@ -377,7 +387,6 @@ function dragDeps(): DragDeps {
         gap,
         // Task 10 reads the strips from the adapter (`strips()`); until then no strip is a target
         strips: [],
-        touch: pressTouch,
         minOf,
         tab: { w: tab.width, h: tab.height },
         viewport: { w: innerWidth, h: innerHeight },
@@ -385,9 +394,10 @@ function dragDeps(): DragDeps {
     },
     title: titleOf,
     isMaximized: () => need().api.hasMaximizedGroup(),
-    render: (v) => ov().render(v ? compassViewOf(v) : null),
+    render: (v) => ov().render(v),
     end(e) {
       document.body.classList.remove("k-dragging");
+      document.body.toggleAttribute("data-dragging", false);
       lifted?.classList.remove("is-lifted");
       lifted = null;
       // on apply, what was drawn is done; if it can no longer be done, snap back instead
@@ -435,10 +445,31 @@ function previewHovered(panelId: string, choice: LayoutChoice | null): void {
     overlay?.render(null);
     return;
   }
-  const group = choice.group ?? need().api.getPanel(panelId)?.group.id ?? "";
-  ov().render(
-    planView(titleOf, panelId, plan, choiceLabel(choice, plan, groupTitle(group)), dockRect()),
-  );
+  ov().render(menuView(choice, plan));
+}
+
+/** The slot's edge on the seam for a new group on `side` of its target: the edge facing it. */
+const FACING: Record<Side, SlotEdge> = {
+  left: "right",
+  right: "left",
+  top: "bottom",
+  bottom: "top",
+};
+
+/** Interim until Task 11 (which previews the planner's drop, with its bar): a menu choice drawn
+    as a drop is, without bands or tracks. The slot (or, for a tab, the target's wash) and a
+    hairline at each neighbour's new edge. */
+function menuView(choice: LayoutChoice, plan: Plan): DrawnView {
+  const rects = (bs: Box[]) =>
+    new Map(bs.filter((b) => !b.moved).map((b) => [b.group, { x: b.x, y: b.y, w: b.w, h: b.h }]));
+  const { x, y, w, h } = plan.moved;
+  const afters = aftersOf(rects(need().currentBoxes()), rects(plan.boxes), "");
+  if (choice.k === "stack" || !choice.side) return { ...EMPTY_VIEW, wash: { x, y, w, h }, afters };
+  return {
+    ...EMPTY_VIEW,
+    slot: { x, y, w, h, edge: FACING[choice.side], fresh: false },
+    afters,
+  };
 }
 
 /** Step one: one entry per other open panel; choosing it opens step two at the same place. */
@@ -569,10 +600,7 @@ export const layout = {
       prepare: (j) => prepared(j, "net"),
       tabs: {
         menu: openTabMenu,
-        press: (e, panelId, tabEl) => {
-          pressTouch = e.pointerType !== "mouse";
-          drag?.press(e, panelId, tabEl);
-        },
+        press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
         slot: tabBadgeOf,
         onSlotsChange: subscribePanels,
       },

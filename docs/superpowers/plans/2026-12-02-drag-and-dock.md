@@ -20,6 +20,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-02-drag-and-dock-design.md` (the design; section numbers below refer to it), `docs/superpowers/specs/2026-11-30-m2-app-shell-design.md` §8.3–8.4, and the addendum of `docs/decisions/0004-docking-drag-model.md`. Behavioural truth: `spikes/dock-option-a/index.html` and its tests.
 
+**Risk tiers (owner, 2026-12-02):** High = full adversarial review until clean; Medium = full review plus one re-review; Low = grouped review gate. Reviewers fix trivial items directly.
+
 **Branch:** `drag-dock` from `origin/main`, in `kinetic-worktrees/drag-dock`. Its first commit holds the design and this plan. Before Task 2, merge `main` once it has PR #34 (test reliability). That is the only merge-order constraint: no task waits for the settings registry (#22), because of the owner's Q4 answer. PR body: `Closes` the dock-redesign issue if one exists, and `Part of #8` (safe zones; editing comes later).
 
 ## Global Constraints
@@ -351,6 +353,8 @@ Steps:
 
 ### Task 9: The overlay (and the compass goes)
 
+**Risk:** Medium. Shared docking UI, motion and accessibility.
+
 **Files:**
 - Rewrite: `apps/desktop/src/ui/layout/Overlay.tsx` (the layers of design §5.5; one `boxStyle(rect)` helper; `data-rect` on each element; the ghost keeps `data-at`; it hosts the kit `Announce` for the result sentence)
 - Modify: `apps/desktop/src/ui/layout/layout.css` (the overlay rules from `index.html:142`–`172` and `:228`–`240`, all tokens)
@@ -383,7 +387,28 @@ Steps:
 - [ ] **Step 4:** Pass, then the full `npm run check` (integration drag tests still skipped).
 - [ ] **Step 5:** Commit `feat(layout): track overlay; remove the compass`.
 
+**As built (Task 9):**
+- **Size tokens dropped.** `--k-track-tick-len`, `--k-track-cap` and `--k-drag-bar` were not added: the machine emits every mark as a rect from `MARKS` (`drag.ts`), the one place those numbers live (Task 8 hand-off and review). The colour `--k-track-cap` was not added either: faint tracks never have caps, only the reach (`--k-reach-cap`). Added beyond the plan's list: `--k-drag-home`, `--k-drag-home-fill` (the home outline and its lit fill), `--k-shadow-drag-ghost`, and `--k-drag-bump` (the bar's 2 px nudge, a CSS distance). Removed with the compass: `--k-compass-btn*`, `--k-outline`, `--k-line-w-mid`.
+- **One measured line.** `boxStyle(rect)` places every mark with `transform: translate(x, y)` plus a width and height (the ghost too); its template line is the overlay's single `MEASURED` opt-out. The tabs' making-room shift reuses it.
+- **The slot's seam edge has no 2 px accent line.** The prototype draws one; on a vertical seam that is a left or right accent border, which the accent-side-stripe guard forbids (owner rule). The bar is as thick as the gutter and flush with the slot, so it is that edge: the slot has no border on its seam side, the same on all four sides. Shown to the owner on the Task 9 review page; easy to revisit.
+- **The dashed keep** is a dashed border (`border-width` on the one side), not the prototype's repeating gradient.
+- **Motion.** The slot grows once per slot object (H1): `growStart` compares the slot with the one last drawn, so a ghost-only frame (same object, `fresh` still true) never restarts it. The grow is a two-pass render: the sliver, then (a synchronous re-render in a layout effect) the full box with `is-live`. A new bump remounts the bar (keyed by `bumps`), so its nudge replays; `data-o` and `data-bump` give the direction (F2). Under `reducedMotion()` no start box and no `is-bump`; all durations are tokens.
+- **Toasts** hide while `body[data-dragging]` is set (`api.ts` sets it with `k-dragging`). The rule lives in `kit.css` on the kit's own class; the plan's `body.k-dragging` would be a non-kit class in the kit sheet, which the look guard refuses.
+- **The chip** (`OverlayView.chip` gained `w`, the dragged tab's width) is drawn in the overlay over the strip at the index, once `OverlayDeps.strip(group)` gives the strip's tab boxes; the tabs from the index on get `is-making-room` and a `--k-room` transform (`makeRoom`). `api.ts` passes no `strip` yet, so no chip shows in the app until Task 10.
+- **F1:** a press while a drag is live is ignored (the prototype's rule); before the threshold a new press still replaces the old one. **F3:** `begin` returns `PickUp` (the geometry without `touch`); the machine adds `touch` from the press, the one source. `api.ts`' `pressTouch` is gone.
+- **Menu preview (interim until Task 11):** `previewHovered` draws `menuView(choice, plan)`: the slot (or, for a stack, the target's wash) and the neighbours' hairlines (`aftersOf`, now exported from `drag.ts`), no bands, tracks, home or bar. `DrawnView` is `OverlayView` with a nullable `home` for it.
+- `regions.ts` is deleted; the menu's choices (`MENU_CHOICES`, `dedupeChoices`) moved into `api.ts` until Task 11 replaces them. `CompassView`, `planView` and `compassViewOf` are gone.
+- Sashes are hidden during a drag (`body.k-dragging … .dv-sash { visibility: hidden }`, design §2.2).
+- Unit tests render the overlay with the server renderer and test the effects' helpers on fakes (no DOM library in the repo; the plan said jsdom). The real DOM is covered in `app-drag.test.ts` by three new live tests at both sizes: pick-up marks, a seam (slot touching the bar, the grow not restarted by a ghost-only move, checked with a MutationObserver), and a bump (`is-bump`, `data-o="v"`, the bar kept at the widest span). The menu-preview test now reads the slot.
+- **Hand-off to Task 10:**
+  - pass `createOverlay({ strip })` from the adapter's strips (tab elements and boxes), so the chip and the making-room show; `KTab.setMakingRoom` can call `makeRoom`;
+  - call `overlay.announce(describe(...))` after a drop (the live region is already on the page);
+  - the toast hide is wired (`data-dragging`); its test is Task 10's;
+  - the tests' `MARK`/`MARKS` helpers in `app-drag.test.ts` read any mark's `data-rect`.
+
 ### Task 10: Wire it in; drag integration tests
+
+**Risk:** Medium. Wires the drag into the live dock; drag integration tests.
 
 **Files:**
 - Modify: `apps/desktop/src/ui/layout/api.ts`
@@ -434,6 +459,8 @@ Steps:
 
 ### Task 11: The keyboard path (tab menu and Move panel…)
 
+**Risk:** Medium. Keyboard path, accessibility-critical.
+
 **Files:**
 - Modify: `apps/desktop/src/ui/layout/api.ts`
   - `targets(panelId)`;
@@ -461,6 +488,8 @@ Steps:
 
 ### Task 12: Safe-zone core, format and built-in sets
 
+**Risk:** High. A file format and built-in sets.
+
 **Files:**
 - Create: `apps/desktop/src/ui/safe-zones/schema.ts` (zod, design §8.2), `apps/desktop/src/ui/safe-zones/builtins.ts` (`<safe-data>`, `index.html:443`–`625`, ported as-is), `apps/desktop/src/ui/safe-zones/core.ts` (`index.html:627`–`689` plus `clearShape`/`computeTiers`, `index.html:1475`–`1503`, made pure: the video size and crop toggle are parameters)
 - Test: `apps/desktop/test/unit/safe-zones-core.test.ts`
@@ -484,6 +513,8 @@ Steps:
 - [ ] **Step 5:** Commit `feat(preview): safe-zone core and built-in sets`.
 
 ### Task 13: The user library (read-only) and the remembered optional-areas toggle
+
+**Risk:** Medium. Reads the user library, read-only, plus a remembered toggle.
 
 Does not need the settings registry (#22). Per the owner's Q4, "Show optional areas" is not a setting in this build: it is remembered per user with the layout.
 
@@ -514,6 +545,8 @@ Steps:
 
 ### Task 14: The safe-zone overlay and chooser in the Preview
 
+**Risk:** Medium. Visible chooser; the owner sees a look page before it's built.
+
 **Files:**
 - Replace: `apps/desktop/src/ui/panels/preview/SafeArea.tsx` with `SafeZones.tsx` (the drawing, design §8.3, `index.html:1504`–`1563`: veil, hatch pattern, ghosts, Safe and Safest outlines, crop marks; no words, no phone frame). The icon-guard opt-out key moves with the file, and its reason stays "a drawing of the safe area in video pixels, not an icon".
 - Modify: `apps/desktop/src/ui/store.ts`
@@ -542,6 +575,8 @@ Steps:
 - [ ] **Step 5:** Commit `feat(preview): safe zones from the library`.
 
 ### Task 15: Docs, owner review and the issue sweep
+
+**Risk:** Low. Docs, owner review, sweep. It also adds a Plans rule to CLAUDE.md: every new task gets a `**Risk:**` tier with a reason, decided at creation; review depth follows. And it adds a docs check that every `### Task` in plans dated after 2026-12-02 has a `**Risk:**` line.
 
 **Files:**
 - Modify: `docs/guide/app-shell.md` (anything left: the drag model in present tense, the Quiet look, safe zones), `docs/guide/look.md` (the opt-outs today: the dock-tab lines are gone, the `SafeZones.tsx` key, the new tokens' roles), `docs/doc-map.json` (new code globs if a folder was added: `apps/desktop/src/ui/safe-zones/**`)

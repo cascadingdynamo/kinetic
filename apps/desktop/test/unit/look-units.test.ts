@@ -27,11 +27,8 @@ const MEASURED = "measured pixel geometry (a drag box or Dockview element), not 
 const OPT_OUTS: Record<string, OptOut> = {
   "panels/preview/preview.css: @container (max-width: 460px) {":
     "container query conditions cannot read custom properties",
-  "layout/Overlay.tsx: style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)` }}": MEASURED,
-  "layout/Overlay.tsx: style={{ left: scrim.x, top: scrim.y, width: scrim.w, height: scrim.h }}":
-    MEASURED,
-  "layout/Overlay.tsx: style={{ left: b.x, top: b.y, width: b.w, height: b.h }}": MEASURED,
-  "layout/Overlay.tsx: style={{ left: b.x, top: b.y }}": MEASURED,
+  "layout/Overlay.tsx: transform: `translate(${r.x}px, ${r.y}px)`,":
+    "measured pixel geometry: the drag overlay's one boxStyle helper places every mark",
   "layout/dockview-adapter.ts: left: `${d.left}px`,": MEASURED,
   "layout/dockview-adapter.ts: top: `${d.top}px`,": MEASURED,
   "layout/dockview-adapter.ts: width: `${d.width}px`,": MEASURED,
@@ -107,8 +104,8 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 10 measured-geometry sites in TS
-    expect(Object.keys(OPT_OUTS)).toHaveLength(11);
+    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
+    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );

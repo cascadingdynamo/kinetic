@@ -64,9 +64,30 @@
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
   --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
   --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* panels dimmed mid-drag */
-  /* outlines of the layout drawn over the scrim while a panel is dragged */
-  --k-outline: color-mix(in oklab, var(--k-text) 35%, transparent);
-  --k-outline-strong: color-mix(in oklab, var(--k-text) 70%, transparent);
+  --k-outline-strong: color-mix(
+    in oklab,
+    var(--k-text) 70%,
+    transparent
+  ); /* the safe-area outline */
+  /* The panel drag's track grammar (drag-and-dock design §2, Overlay.tsx). Shapes only: each
+     panel's body dimmed, a band (the hit lane) around each faint track, the hovered seam's reach
+     brighter with caps, the dashed home and keep (dashed means only "stays"), the accent slot,
+     the neighbours' hairlines and the wash over a tab target's body. */
+  --k-drag-scrim: color-mix(in oklab, var(--k-bg) 36%, transparent);
+  --k-seam-band: color-mix(in oklab, var(--k-text) 4.5%, transparent);
+  --k-seam-band-on: color-mix(in oklab, var(--k-text) 8%, transparent);
+  --k-track: color-mix(in oklab, var(--k-text) 34%, transparent);
+  --k-track-tick: color-mix(in oklab, var(--k-text) 40%, transparent);
+  --k-reach: color-mix(in oklab, var(--k-text) 55%, transparent);
+  --k-reach-tick: color-mix(in oklab, var(--k-text) 70%, transparent);
+  --k-reach-cap: color-mix(in oklab, var(--k-text) 80%, transparent);
+  --k-keep: color-mix(in oklab, var(--k-text) 85%, transparent);
+  --k-drag-home: color-mix(in oklab, var(--k-text) 38%, transparent);
+  --k-drag-home-fill: color-mix(in oklab, var(--k-bg) 25%, transparent);
+  --k-after: color-mix(in oklab, var(--k-text) 30%, transparent);
+  --k-slot-fill: color-mix(in oklab, var(--k-accent) 15%, transparent);
+  --k-slot-line: color-mix(in oklab, var(--k-accent) 50%, transparent);
+  --k-drag-wash: color-mix(in oklab, var(--k-accent) 9%, transparent);
   /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
   --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
   /* the preview's safe-area overlay: a light veil over the covered bands (reads on dark video) */
@@ -87,11 +108,12 @@
   --k-shadow-tab-underline: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-tab-underline);
   --k-shadow-tab-underline-active: inset 0 calc(var(--k-line-w-strong) * -1) 0
     var(--k-tab-underline-active);
+  /* the drag's ghost: a tab lifted off its strip, with the focused tab's accent underline */
+  --k-shadow-drag-ghost: var(--k-shadow-tab-underline-active), var(--k-shadow);
   --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
 
   /* Line widths */
   --k-line-w: 1px; /* borders, dividers, rings */
-  --k-line-w-mid: 1.5px; /* the drag outlines */
   --k-line-w-strong: 2px; /* dashed drop zones, the active tab's underline */
   --k-sr-size: 1px; /* the box of visually hidden text */
 
@@ -99,7 +121,7 @@
   --k-z-under: -1; /* behind its parent */
   --k-z-raise: 1; /* above siblings */
   --k-z-dock-overlay: 50; /* Dockview's drop overlay */
-  --k-z-drag: 700; /* the layout outlines drawn while a panel is dragged */
+  --k-z-drag: 700; /* the panel drag's overlay: bands, tracks, slot, ghost */
   --k-z-preview-full: 750; /* the full-window preview; menus, tips and toasts stay above */
   --k-z-toast: 800;
   --k-z-menu: 900;
@@ -161,8 +183,7 @@
   --k-toggle-h: 16px;
   --k-toggle-inset: 2px;
   --k-empty-icon: 40px;
-  --k-compass-btn: 44px; /* drag compass: a region's icon */
-  --k-compass-btn-outer: 36px; /* drag compass: a spanning region's icon */
+  --k-drag-bump: 2px; /* how far the drag's bar nudges when a slide runs past what can be made */
   --k-scrub-hit: 20px; /* preview scrub bar: grab height */
   --k-scrub-track: 4px; /* preview scrub bar: the line itself */
   --k-playhead: 12px; /* preview scrub bar: the playhead knob */

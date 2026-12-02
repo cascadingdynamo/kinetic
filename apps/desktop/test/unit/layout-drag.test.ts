@@ -300,6 +300,24 @@ describe("drag: what is drawn at pick-up", () => {
     expect(t.target()).toEqual({ k: "none" });
   });
 
+  it("touch comes from the press alone, whatever the measured geometry says", () => {
+    // the geometry is measured for a mouse; the press is a pen: the bands are the touch ones
+    const t = setup(edit(), { touch: false });
+    const g = t.box("g4");
+    const y = g.y + STRIP_H / 2;
+    t.m.press(
+      { pointerId: 1, pointerType: "pen", clientX: g.x + 20, clientY: y },
+      "timeline",
+      {} as HTMLElement,
+    );
+    t.m.move({ pointerId: 1, pointerType: "pen", clientX: g.x + 30, clientY: y });
+    const x = xSeam(edit());
+    const b = (t.view() as OverlayView).bands.find(
+      (p) => p.rect.w < p.rect.h && inside(p.rect, x, 300),
+    );
+    expect(b?.rect.w).toBe(2 * BAND_HALF.touch);
+  });
+
   it("bands are ±9 px for a mouse and ±14 px for touch", () => {
     expect(BAND_HALF).toEqual({ mouse: 9, touch: 14 });
     for (const touch of [false, true]) {
@@ -362,7 +380,7 @@ describe("drag: hit order", () => {
     t.m.move(t.pt(g2.x + 200, g2.y + 10));
     expect(t.target()).toEqual({ k: "tab", group: "g2", index: 2 });
     const v = t.view() as OverlayView;
-    expect(v.chip).toEqual({ group: "g2", index: 2, title: "Timeline" });
+    expect(v.chip).toEqual({ group: "g2", index: 2, title: "Timeline", w: TAB_W });
     expect(v.wash).toEqual({ x: g2.x, y: g2.y + STRIP_H, w: g2.w, h: g2.h - STRIP_H });
     expect(v.slot).toBeNull();
     expect(v.bar).toBeNull();
@@ -383,7 +401,7 @@ describe("drag: hit order", () => {
     t.pick("timeline");
     t.m.move(t.pt(640, 300)); // the middle of Preview
     expect(t.target()).toEqual({ k: "tab", group: "g1", index: 1 });
-    expect(t.view()?.chip).toEqual({ group: "g1", index: 1, title: "Timeline" });
+    expect(t.view()?.chip).toEqual({ group: "g1", index: 1, title: "Timeline", w: TAB_W });
   });
 
   it("the own body is home, with 8 px of hysteresis before it is left", () => {
@@ -509,7 +527,7 @@ describe("drag: seams", () => {
     const g1 = t.box("g1");
     // (seams sit on a half-px grid, so the bar's ends are within half a px of the panel's edges)
     const bar = v.bar as NonNullable<OverlayView["bar"]>;
-    expect(bar).toMatchObject({ y: yTop - 2, h: 4, bump: 0, bumps: 0 });
+    expect(bar).toMatchObject({ y: yTop - 2, h: 4, o: "h", bump: 0, bumps: 0 });
     expect(Math.abs(bar.x - g1.x)).toBeLessThanOrEqual(0.5);
     expect(Math.abs(bar.x + bar.w - (g1.x + g1.w))).toBeLessThanOrEqual(0.5);
     expect(v.keep).toBeNull();
@@ -617,7 +635,8 @@ describe("drag: bump", () => {
     const b = t.target();
     expect(b.k === "seam" && b.at === "split" && b.over).toBe(1);
     const v = t.view() as OverlayView;
-    expect(v.bar).toMatchObject({ bump: 1, bumps: 1 });
+    // the right dock edge is a vertical seam: the nudge runs down it (the overlay's direction)
+    expect(v.bar).toMatchObject({ o: "v", bump: 1, bumps: 1 });
     // the bar stays on the widest makeable span: Inspector + Output
     expect(Math.abs((v.bar?.y ?? 0) - g3.y)).toBeLessThanOrEqual(0.5);
     expect(Math.abs((v.bar?.y ?? 0) + (v.bar?.h ?? 0) - (g4.y + g4.h))).toBeLessThanOrEqual(0.5);
@@ -628,6 +647,38 @@ describe("drag: bump", () => {
     expect(t.view()?.bar).toMatchObject({ bump: 0 });
     t.m.move(t.pt(x, g5.y + g5.h / 2));
     expect(t.view()?.bar).toMatchObject({ bump: 1, bumps: 2 });
+  });
+});
+
+describe("drag: a second press", () => {
+  it("is ignored while a drag is live (the prototype's rule); the first drag goes on and drops", () => {
+    const t = setup();
+    t.pick("timeline");
+    const x = xSeam(edit());
+    t.m.move(t.pt(x, 300));
+    const before = t.target();
+    expect(before.k).toBe("seam");
+    // a second finger on another tab
+    t.m.press(t.pt(700, 50, 2), "inspector", {} as HTMLElement);
+    expect(t.ends).toEqual([]);
+    expect(t.m.state()).toEqual({ kind: "dragging", target: before });
+    // the second pointer's moves and release do nothing
+    t.m.move(t.pt(900, 400, 2));
+    t.m.release(t.pt(900, 400, 2));
+    expect(t.ends).toEqual([]);
+    t.m.release(t.pt(x, 300));
+    expect(t.ends).toHaveLength(1);
+    expect(t.ends[0]).toMatchObject({ kind: "apply", panelId: "timeline" });
+  });
+
+  it("before the threshold, replaces the first press quietly", () => {
+    const t = setup();
+    t.m.press(t.pt(100, 50), "problems", {} as HTMLElement);
+    t.m.press(t.pt(700, 50, 2), "inspector", {} as HTMLElement);
+    expect(t.ends).toEqual([]);
+    t.m.move(t.pt(720, 50, 2));
+    expect(t.m.state().kind).toBe("dragging");
+    expect(t.deps.begin).toHaveBeenCalledWith("inspector", expect.anything());
   });
 });
 
