@@ -1,0 +1,238 @@
+// Runs the integration tests several times while every core is busy, to shake out races that
+// only show under load (issue #26). Local only; CI never runs it.
+// Usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G]
+//   --load N        busy loops to run (default: one per core); 0 runs without load
+//   --runs R        how many times to run the tests (default 3); every run is reported
+//   --min-mem-gb G  refuse to start, or to start another run, with less memory available
+//                   (default 2.5); 0 turns the check off
+//   --self-test     also print the busy-loop and thread counts (for the runner's own tests)
+// The busy loops are worker threads inside this process, so they end with it, even on SIGKILL.
+// Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash.
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { availableParallelism, freemem, constants as osConstants } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const GB = 2 ** 30;
+const USAGE =
+  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G]";
+
+/** Reads the command line. Throws a message naming the bad option. */
+export function parseArgs(argv, { cpus }) {
+  const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, selfTest: false };
+  const number = (name, raw, { min, integer }) => {
+    const n = Number(raw);
+    if (
+      raw === undefined ||
+      raw === "" ||
+      !Number.isFinite(n) ||
+      n < min ||
+      (integer && !Number.isInteger(n))
+    )
+      throw new Error(
+        `${name} needs ${integer ? "a whole number" : "a number"} of at least ${min}, got ${raw ?? "nothing"}`,
+      );
+    return n;
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--self-test") {
+      opts.selfTest = true;
+      continue;
+    }
+    if (!arg.startsWith("--")) {
+      opts.files.push(arg);
+      continue;
+    }
+    const eq = arg.indexOf("=");
+    const name = eq < 0 ? arg : arg.slice(0, eq);
+    const raw = eq < 0 ? argv[++i] : arg.slice(eq + 1);
+    if (name === "--load") opts.load = number(name, raw, { min: 0, integer: true });
+    else if (name === "--runs") opts.runs = number(name, raw, { min: 1, integer: true });
+    else if (name === "--min-mem-gb") opts.minMemGb = number(name, raw, { min: 0, integer: false });
+    else throw new Error(`unknown option ${name}`);
+  }
+  return opts;
+}
+
+/**
+ * Whether there is memory enough for a run. The runner refuses rather than warns: each run
+ * starts several Electron windows, and below the floor the out-of-memory killer ends test
+ * processes (or other work on the machine), so a failed run would say nothing about races.
+ */
+export function memoryVerdict(availableBytes, minGb) {
+  const have = (availableBytes / GB).toFixed(1);
+  if (minGb <= 0 || availableBytes >= minGb * GB)
+    return { ok: true, message: `${have} GB available` };
+  return {
+    ok: false,
+    message:
+      `not enough free memory: ${have} GB available, the floor is ${minGb} GB. Each run starts ` +
+      "Electron windows; with less, the out-of-memory killer ends processes and the failures " +
+      "say nothing about races. Free some memory, or pass --min-mem-gb G (0 turns this off).",
+  };
+}
+
+/** The process's OS thread count, where the platform says (Linux), else null. */
+function threadCount() {
+  try {
+    const m = /^Threads:\s+(\d+)/m.exec(readFileSync("/proc/self/status", "utf8"));
+    return m ? Number(m[1]) : null;
+  } catch {
+    return null;
+  }
+}
+
+const isWindows = process.platform === "win32";
+
+/** Signals a run's whole process group (its whole tree on Windows). Never throws. */
+function killGroup(pid, sig) {
+  if (isWindows) {
+    spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+    return;
+  }
+  try {
+    process.kill(-pid, sig);
+  } catch {
+    // already gone
+  }
+}
+
+function groupAlive(pid) {
+  if (isWindows) return false; // taskkill /T /F has ended the tree
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Resolves true once `test()` holds, false if `ms` pass first. */
+async function until(test, ms) {
+  const end = Date.now() + ms;
+  while (!test()) {
+    if (Date.now() >= end) return false;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return true;
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  let opts;
+  try {
+    opts = parseArgs(process.argv.slice(2), { cpus: availableParallelism() });
+  } catch (e) {
+    console.error(`${e.message}\n${USAGE}`);
+    process.exit(2);
+  }
+  const command = process.env.KINETIC_STRESS_COMMAND || join(HERE, "test-integration.mjs");
+  const workers = new Set();
+  let child = null;
+  let stopping = false;
+  let baseThreads = null;
+
+  const report = (phase) => {
+    if (opts.selfTest)
+      console.log(
+        `stress-self-test ${JSON.stringify({ phase, workers: workers.size, threads: threadCount() })}`,
+      );
+  };
+  const stopLoad = async () => {
+    await Promise.all([...workers].map((w) => w.terminate()));
+    await until(() => workers.size === 0, 2000);
+    // A worker's exit event comes a few ms before its OS thread is gone: wait for the thread.
+    await until(() => baseThreads === null || (threadCount() ?? 0) <= baseThreads, 2000);
+  };
+  /** Ends the current run's process group: SIGTERM, then SIGKILL after a grace period. */
+  const stopRun = async (sig = "SIGTERM") => {
+    const c = child;
+    if (!c?.pid) return;
+    killGroup(c.pid, sig);
+    // test-integration.mjs gives its own tests 3 s to stop before it kills them
+    const done = await until(() => c.exitCode !== null || c.signalCode !== null, 5000);
+    if (!(await until(() => !groupAlive(c.pid), done ? 2000 : 0))) killGroup(c.pid, "SIGKILL");
+    await until(() => !groupAlive(c.pid), 2000);
+  };
+
+  const mem = memoryVerdict(freemem(), opts.minMemGb);
+  if (!mem.ok) {
+    console.error(`stress: ${mem.message}`);
+    process.exit(2);
+  }
+
+  // A crash or a plain exit still ends the run's group; the threads end with the process.
+  process.on("exit", () => {
+    if (child?.pid && child.exitCode === null && child.signalCode === null)
+      killGroup(child.pid, "SIGKILL");
+  });
+  process.on("uncaughtException", (e) => {
+    console.error(`stress: ${e?.stack ?? e}`);
+    process.exit(1);
+  });
+  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+    process.on(sig, async () => {
+      if (stopping) return;
+      stopping = true;
+      console.error(`stress: ${sig}, stopping the run and the busy loops`);
+      await stopRun("SIGTERM");
+      await stopLoad();
+      report("stopped");
+      process.exit(128 + osConstants.signals[sig]);
+    });
+  }
+
+  baseThreads = threadCount();
+  report("before");
+  for (let i = 0; i < opts.load; i++) {
+    const w = new Worker("for (;;) {}", { eval: true });
+    workers.add(w);
+    w.on("exit", () => workers.delete(w));
+  }
+  report("started");
+  console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s), ${mem.message}`);
+
+  let passed = 0;
+  let code = 0;
+  for (let i = 1; i <= opts.runs && !stopping; i++) {
+    if (i > 1) {
+      const m = memoryVerdict(freemem(), opts.minMemGb);
+      if (!m.ok) {
+        console.error(`stress: stopped before run ${i}: ${m.message}`);
+        code = 2;
+        break;
+      }
+    }
+    const t0 = Date.now();
+    child = spawn(process.execPath, [command, ...opts.files], {
+      stdio: "inherit",
+      // its own process group, so a stop reaches vitest and Electron too
+      detached: !isWindows,
+    });
+    const result = await new Promise((resolve) => {
+      child.on("error", (e) => resolve({ code: null, sig: null, error: e }));
+      child.on("exit", (c, s) => resolve({ code: c, sig: s }));
+    });
+    if (stopping) break;
+    // anything the run left behind goes with it
+    if (child.pid && groupAlive(child.pid)) await stopRun("SIGTERM");
+    child = null;
+    const secs = ((Date.now() - t0) / 1000).toFixed(1);
+    const ok = result.code === 0;
+    if (ok) passed++;
+    const how = result.error
+      ? `could not start: ${result.error.message}`
+      : result.sig
+        ? `signal ${result.sig}`
+        : `exit ${result.code}`;
+    console.log(`stress: run ${i}/${opts.runs}: ${ok ? "pass" : "fail"} (${how}, ${secs} s)`);
+  }
+  if (stopping) await new Promise(() => {}); // the signal handler finishes and exits
+  await stopLoad();
+  report("stopped");
+  console.log(`stress: ${passed}/${opts.runs} runs passed`);
+  process.exit(code || (passed === opts.runs ? 0 : 1));
+}
