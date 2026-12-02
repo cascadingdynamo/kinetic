@@ -91,10 +91,13 @@ export async function loadZoneLibrary(
   const taken = new Set<string>(BUILTIN_SETS.map((s) => s.id));
   const next: ZoneSet[] = [];
   for (const f of files) {
+    // Every file takes its id, readable or not, so a set's id doesn't move when another file
+    // whose name cleans up the same way breaks or is fixed.
+    const id = userSetId(f.file, taken);
     let reason: string;
     if ("error" in f) reason = f.error;
     else {
-      const r = readZoneSetFile(f.json, userSetId(f.file, taken), DEVICES);
+      const r = readZoneSetFile(f.json, id, DEVICES);
       if (r.ok) {
         next.push(r.set);
         continue;

@@ -125,6 +125,17 @@ describe("the zone registry", () => {
     expect(listOutput()).toHaveLength(2);
   });
 
+  it("a set's id doesn't move when another file with the same cleaned name breaks", async () => {
+    await loadZoneLibrary(
+      read([
+        { file: "my set.json", error: "The file is empty." },
+        { file: "my-set.json", json: TV },
+      ]),
+    );
+    expect(zoneSet("user.my-set-2")).toMatchObject({ name: "TV" });
+    expect(zoneSet("user.my-set")).toBeUndefined();
+  });
+
   it("a reload replaces the user sets (a removed file's set goes)", async () => {
     await loadZoneLibrary(read([{ file: "tv.json", json: TV }]));
     await loadZoneLibrary(read([]));
