@@ -37,6 +37,8 @@ describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
     expect(existsSync(join(out, "dist/test"))).toBe(false);
     expect(existsSync(join(out, "dist/src"))).toBe(false);
     expect(existsSync(join(out, "dist/main.cjs"))).toBe(true);
+    // The marker that lets the next stage() recreate this folder.
+    expect(existsSync(join(out, ".kinetic-stage"))).toBe(true);
     const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
     expect(pkg).toMatchObject({
       name: "kinetic",

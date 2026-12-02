@@ -14,6 +14,8 @@ module.exports = {
     // Outside the staged folder, or electron-builder would pack its own output.
     output: "apps/desktop/release/out",
   },
+  // Everything staged except stage.mjs's marker file, which only matters to the next stage.
+  files: ["**/*", "!.kinetic-stage"],
   asar: true,
   // esbuild runs as a child process, so its binary cannot stay inside the asar.
   asarUnpack: ["node_modules/esbuild/**", "node_modules/@esbuild/**"],

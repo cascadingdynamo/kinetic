@@ -2,7 +2,16 @@
  * The folders `npm run package` deletes: the build output it clears before each build, and the
  * staging folder stage.mjs recreates. Neither may ever reach outside its own folder.
  */
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,16 +21,21 @@ import * as packager from "../package/package.mjs";
 // @ts-expect-error -- plain .mjs script without type declarations
 import * as stager from "../package/stage.mjs";
 
-const { clearOutput } = packager as { clearOutput: (dir: string) => Promise<string[]> };
-const { stage, assertSafeStageDir } = stager as {
-  stage: (o: { target: "linux" | "win"; out: string; version: string }) => Promise<void>;
-  assertSafeStageDir: (dir: string) => void;
+type Target = "linux" | "win";
+const { clearOutput } = packager as {
+  clearOutput: (dir: string, o?: { root?: string; targets?: Target[] }) => Promise<string[]>;
+};
+const { stage, assertSafeStageDir, STAGE_MARKER } = stager as {
+  stage: (o: { target: Target; out: string; version: string }) => Promise<void>;
+  assertSafeStageDir: (dir: string, o?: { platform?: NodeJS.Platform }) => void;
+  STAGE_MARKER: string;
 };
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const dirs: string[] = [];
+// Every folder these tests may delete is a fresh one under the temp folder, never a real path.
 const temp = () => {
-  const d = mkdtempSync(join(tmpdir(), "kinetic-output-"));
+  const d = realpathSync(mkdtempSync(join(tmpdir(), "kinetic-output-")));
   dirs.push(d);
   return d;
 };
@@ -48,30 +62,95 @@ const BUILD_OUTPUT = [
 ];
 const NOT_OURS = ["notes.txt", "mine/keep.txt", "builder-debug.yml"];
 
+const WIN_OUTPUT = [
+  "Kinetic-0.5.0-windows-x64-setup.exe",
+  "Kinetic-0.5.0-windows-x64-setup.exe.blockmap",
+  "latest.yml",
+  "win-unpacked",
+  ".icon-ico",
+];
+const LINUX_OUTPUT = [
+  "Kinetic-0.5.0-linux-x64.AppImage",
+  "kinetic_0.5.0_amd64.deb",
+  "latest-linux.yml",
+  "linux-unpacked",
+];
+
+/** A throwaway repo root holding apps/desktop/release/out, and that out folder. */
+function fakeOutput(files: string[]): { root: string; out: string } {
+  const root = temp();
+  const out = join(root, "apps/desktop/release/out");
+  for (const f of files) put(out, f);
+  return { root, out };
+}
+
 describe("clearOutput", () => {
   it("removes old packages, update metadata and unpacked trees, nothing else", async () => {
-    const out = join(temp(), "apps/desktop/release/out");
-    for (const f of [...BUILD_OUTPUT, ...NOT_OURS]) put(out, f);
-    const removed = await clearOutput(out);
+    const { root, out } = fakeOutput([...BUILD_OUTPUT, ...NOT_OURS]);
+    const removed = await clearOutput(out, { root });
     expect(removed.sort()).toEqual([...new Set(BUILD_OUTPUT.map((f) => f.split("/")[0]))].sort());
     expect(readdirSync(out).sort()).toEqual(["builder-debug.yml", "mine", "notes.txt"]);
     expect(existsSync(join(out, "mine/keep.txt"))).toBe(true);
   });
 
   it("is fine when the folder does not exist yet", async () => {
-    expect(await clearOutput(join(temp(), "apps/desktop/release/out"))).toEqual([]);
+    const root = temp();
+    expect(await clearOutput(join(root, "apps/desktop/release/out"), { root })).toEqual([]);
   });
 
-  it("refuses any folder that is not apps/desktop/release/out", async () => {
+  it("refuses any folder that is not apps/desktop/release/out of its root", async () => {
     const root = temp();
     const desktop = join(root, "apps/desktop");
     put(desktop, "Kinetic-0.5.0-linux-x64.AppImage");
     put(desktop, "latest.yml");
     // Only throwaway folders here: the test must be harmless even against an unguarded clear.
     for (const dir of [desktop, root, join(root, "apps/desktop/release")]) {
-      await expect(clearOutput(dir)).rejects.toThrow(/refusing to clear/);
+      await expect(clearOutput(dir, { root })).rejects.toThrow(/refusing to clear/);
     }
     expect(readdirSync(desktop).sort()).toEqual(["Kinetic-0.5.0-linux-x64.AppImage", "latest.yml"]);
+  });
+
+  it("refuses a folder that only has the right name, outside the repo", async () => {
+    const { out } = fakeOutput(["latest.yml", "keep/user-data.txt"]);
+    await expect(clearOutput(out)).rejects.toThrow(/refusing to clear/);
+    expect(readdirSync(out).sort()).toEqual(["keep", "latest.yml"]);
+  });
+
+  it("refuses an out folder reached through a linked parent", async () => {
+    const elsewhere = temp();
+    put(elsewhere, "out/latest.yml");
+    put(elsewhere, "out/user-data.txt");
+    const root = temp();
+    mkdirSync(join(root, "apps/desktop"), { recursive: true });
+    symlinkSync(elsewhere, join(root, "apps/desktop/release"), "dir");
+    await expect(clearOutput(join(root, "apps/desktop/release/out"), { root })).rejects.toThrow(
+      /refusing to clear/,
+    );
+    expect(readdirSync(join(elsewhere, "out")).sort()).toEqual(["latest.yml", "user-data.txt"]);
+  });
+
+  it("removes only the unpacked folders electron-builder makes", async () => {
+    const ours = ["linux-arm64-unpacked", "win-ia32-unpacked"];
+    const mine = ["photos-unpacked", "my-unpacked", "linux-x-unpacked"];
+    const { root, out } = fakeOutput([...ours, ...mine].map((d) => `${d}/f`));
+    expect((await clearOutput(out, { root })).sort()).toEqual(ours.sort());
+    expect(readdirSync(out).sort()).toEqual(mine.sort());
+  });
+
+  it("a Linux-only build leaves the Windows installer and its metadata alone", async () => {
+    const { root, out } = fakeOutput([...WIN_OUTPUT, ...LINUX_OUTPUT].map((f) => `${f}/f`));
+    expect((await clearOutput(out, { root, targets: ["linux"] })).sort()).toEqual(
+      [...LINUX_OUTPUT].sort(),
+    );
+    expect(readdirSync(out).sort()).toEqual([...WIN_OUTPUT].sort());
+  });
+
+  it("a Windows-only build leaves the Linux packages and their metadata alone", async () => {
+    const { root, out } = fakeOutput([...WIN_OUTPUT, ...LINUX_OUTPUT].map((f) => `${f}/f`));
+    expect((await clearOutput(out, { root, targets: ["win"] })).sort()).toEqual(
+      [...WIN_OUTPUT].sort(),
+    );
+    expect(readdirSync(out).sort()).toEqual([...LINUX_OUTPUT].sort());
   });
 });
 
@@ -95,6 +174,80 @@ describe("stage folder guard", () => {
   it("allows the default staging folder and a fresh temp folder", () => {
     expect(() => assertSafeStageDir(join(repo, "apps/desktop/release/app"))).not.toThrow();
     expect(() => assertSafeStageDir(join(temp(), "stage"))).not.toThrow();
+  });
+
+  it("allows an empty folder", () => {
+    expect(() => assertSafeStageDir(temp())).not.toThrow();
+  });
+
+  it("allows a folder holding a previous stage", () => {
+    const prev = temp();
+    put(prev, STAGE_MARKER);
+    put(prev, "package.json");
+    put(prev, "dist/main.cjs");
+    expect(() => assertSafeStageDir(prev)).not.toThrow();
+  });
+
+  it("refuses a folder with only a stage-like package.json", () => {
+    const look = temp();
+    writeFileSync(
+      join(look, "package.json"),
+      JSON.stringify({ name: "kinetic", main: "dist/main.cjs", desktopName: "kinetic.desktop" }),
+    );
+    expect(() => assertSafeStageDir(look)).toThrow(/refusing to stage into/);
+  });
+
+  it("refuses a file", () => {
+    const file = join(temp(), "a-file");
+    writeFileSync(file, "x");
+    expect(() => assertSafeStageDir(file)).toThrow(/refusing to stage into/);
+  });
+
+  it("stage() refuses a folder with someone's files in it and leaves them", async () => {
+    const theirs = temp();
+    put(theirs, "user-data.txt");
+    await expect(stage({ target: "linux", out: theirs, version: "1.2.3" })).rejects.toThrow(
+      /refusing to stage into/,
+    );
+    expect(existsSync(join(theirs, "user-data.txt"))).toBe(true);
+  }, 240_000);
+
+  it("refuses a linked route into the repo", () => {
+    // Only the pure check runs against the link: it points at the real repo.
+    const link = join(temp(), "repo-link");
+    symlinkSync(repo, link, "dir");
+    expect(() => assertSafeStageDir(join(link, "apps"))).toThrow(/refusing to stage into/);
+    expect(() => assertSafeStageDir(join(link, "apps/desktop/release/out/x"))).toThrow(
+      /build output/,
+    );
+  });
+
+  it("on Windows, compares paths without case", () => {
+    const outCase = join(repo, "apps/desktop/release/OUT");
+    expect(() => assertSafeStageDir(outCase, { platform: "win32" })).toThrow(/build output/);
+    expect(() =>
+      assertSafeStageDir(join(repo, "Apps/Desktop/Release"), { platform: "win32" }),
+    ).toThrow(/refusing to stage into/);
+  });
+
+  it("refuses every folder that holds the temp folder", () => {
+    // A fake temp folder whose parent is empty: only the temp rule can refuse the parent.
+    const parent = join(temp(), "parent");
+    mkdirSync(parent);
+    const saved = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP };
+    const fake = join(parent, "temp");
+    Object.assign(process.env, { TMPDIR: fake, TEMP: fake, TMP: fake });
+    try {
+      expect(tmpdir()).toBe(fake);
+      expect(() => assertSafeStageDir(fake)).toThrow(/temp folder/);
+      expect(() => assertSafeStageDir(parent)).toThrow(/temp folder/);
+      expect(() => assertSafeStageDir(join(fake, "stage"))).not.toThrow();
+    } finally {
+      for (const [k, v] of Object.entries(saved)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
   });
 
   it("stage() refuses before building or deleting anything", async () => {

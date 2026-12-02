@@ -15,6 +15,7 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
   directories: { app: string; output: string };
   publish?: { provider: string; owner: string; repo: string; releaseType?: string };
   extraFiles?: { from: string; to: string }[];
+  files?: string[];
 };
 
 describe("electron-builder config", () => {
@@ -51,6 +52,10 @@ describe("electron-builder config", () => {
     expect(config.nsis.artifactName).toBe("Kinetic-${version}-windows-x64-setup.exe");
     expect(config.appImage.artifactName).toBe("Kinetic-${version}-linux-x64.AppImage");
     expect(config.deb.artifactName).toBe("kinetic_${version}_amd64.deb");
+  });
+
+  it("leaves the staging marker out of the package", () => {
+    expect(config.files).toEqual(["**/*", "!.kinetic-stage"]);
   });
 
   it("packs the staged folder and writes outside it", () => {

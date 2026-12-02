@@ -7,37 +7,53 @@
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
-import { delimiter, dirname, join, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { stage } from "./stage.mjs";
+import { realPath, stage, within } from "./stage.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const staged = join(repo, "apps/desktop/release/app");
 const output = join(repo, "apps/desktop/release/out");
 
-/** What electron-builder writes into the output folder: the packages, update metadata, scratch. */
-const BUILD_OUTPUT = [
-  /^Kinetic-.+-windows-x64-setup\.exe(\.blockmap)?$/,
-  /^Kinetic-.+-linux-x64\.AppImage$/,
-  /^kinetic_.+_amd64\.deb$/,
-  /^latest.*\.yml$/,
-  /^[^.].*-unpacked$/,
-  /^\.icon-ico$/,
-];
+// electron-builder's unpacked trees: x64 has no arch in the name, other arches add theirs.
+const unpacked = (os) => new RegExp(`^${os}(-(ia32|arm64|armv7l|universal))?-unpacked$`);
+
+/** What electron-builder writes into the output folder for each target. */
+const BUILD_OUTPUT = {
+  linux: [
+    /^Kinetic-.+-linux-x64\.AppImage$/,
+    /^kinetic_.+_amd64\.deb$/,
+    /^latest-linux(-[a-z0-9]+)?\.yml$/,
+    unpacked("linux"),
+  ],
+  win: [
+    /^Kinetic-.+-windows-x64-setup\.exe(\.blockmap)?$/,
+    /^latest\.yml$/,
+    unpacked("win"),
+    // electron-builder's scratch folder for the converted Windows icon.
+    /^\.icon-ico$/,
+  ],
+};
 
 /**
- * Deletes the previous build's packages, update metadata and unpacked trees from `dir`, so
- * verify.mjs never sees an old version next to the new one. Anything else stays. Refuses any
- * folder that is not an apps/desktop/release/out (or is a link). Returns the names it removed.
+ * Deletes the previous build's packages, update metadata and unpacked trees for `targets` from
+ * `dir`, so verify.mjs never sees an old version next to the new one. Another target's files
+ * and anything else stay. `dir` must really be `root`'s apps/desktop/release/out (`root` is
+ * this repo unless a test passes its own): compared as real paths, so neither the folder nor
+ * any folder between it and `root` may be a link. Returns the names it removed.
  */
-export async function clearOutput(dir) {
-  const d = resolve(dir);
-  if (!d.endsWith(`${sep}${join("apps", "desktop", "release", "out")}`)) {
-    throw new Error(`refusing to clear ${d}: only apps/desktop/release/out`);
+export async function clearOutput(dir, { root = repo, targets = ["linux", "win"] } = {}) {
+  const d = realPath(dir);
+  const expected = join(realPath(root), "apps", "desktop", "release", "out");
+  if (!(within(d, expected) && within(expected, d))) {
+    throw new Error(`refusing to clear ${resolve(dir)}: only ${expected}`);
   }
   if (!existsSync(d)) return [];
-  if ((await lstat(d)).isSymbolicLink()) throw new Error(`refusing to clear ${d}: it is a link`);
-  const removed = (await readdir(d)).filter((n) => BUILD_OUTPUT.some((p) => p.test(n)));
+  if ((await lstat(resolve(dir))).isSymbolicLink()) {
+    throw new Error(`refusing to clear ${resolve(dir)}: it is a link`);
+  }
+  const kinds = targets.flatMap((t) => BUILD_OUTPUT[t] ?? []);
+  const removed = (await readdir(d)).filter((n) => kinds.some((p) => p.test(n)));
   for (const n of removed) await rm(join(d, n), { recursive: true, force: true });
   return removed;
 }
@@ -114,19 +130,21 @@ async function main() {
   const both = !wantLinux && !wantWin;
   const version = packageVersion(args, process.env, gitDescribe);
   console.log(`Packaging Kinetic ${version}`);
-  const cleared = await clearOutput(output);
-  if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
-
-  if (both || wantLinux) await build("linux", version);
+  const targets = [];
+  if (both || wantLinux) targets.push("linux");
   if (both || wantWin) {
     if (process.platform !== "win32" && !onPath("wine")) {
       console.log(
         "Skipping the Windows installer: wine is not on PATH (needed to build NSIS off Windows).",
       );
     } else {
-      await build("win", version);
+      targets.push("win");
     }
   }
+  // Only the targets being built: a Linux-only build keeps an earlier Windows installer.
+  const cleared = await clearOutput(output, { targets });
+  if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
+  for (const target of targets) await build(target, version);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

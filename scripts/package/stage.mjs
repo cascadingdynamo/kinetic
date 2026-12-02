@@ -2,9 +2,10 @@
 // (without test-only files) and production node_modules for ONE target platform.
 // Usage: node scripts/package/stage.mjs --target linux|win [--out <dir>] [--version <semver>]
 import { execFile } from "node:child_process";
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -20,34 +21,68 @@ async function esbuildVersion() {
   return v;
 }
 
-/** True when `child` is `parent` itself or inside it. */
-const within = (child, parent) => {
-  const rel = relative(parent, child);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-};
+/** The file stage() leaves in its folder, so a later stage knows the folder is its own. */
+export const STAGE_MARKER = ".kinetic-stage";
 
 /**
- * Throws unless `dir` is safe to delete and recreate as the staging folder: inside the repo only
- * a folder under apps/desktop/release (not the build output), outside it never the filesystem
- * root, the home or temp folder, or a folder that holds the repo. A typo like `--out .` or
- * `--out apps/desktop` would otherwise delete the source tree.
+ * `p` with every link resolved: its realpath, or for a path that does not exist yet the
+ * realpath of its nearest existing parent plus the rest. So a linked route compares as the
+ * folder it really reaches.
  */
-export function assertSafeStageDir(dir) {
-  const d = resolve(dir);
-  const release = join(repo, "apps/desktop/release");
+export function realPath(p) {
+  let head = resolve(p);
+  const rest = [];
+  while (!existsSync(head)) {
+    const up = dirname(head);
+    if (up === head) break;
+    rest.unshift(basename(head));
+    head = up;
+  }
+  return join(realpathSync(head), ...rest);
+}
+
+/**
+ * True when `child` is `parent` itself or inside it. On Windows paths compare without case,
+ * like the file system does.
+ */
+export function within(child, parent, platform = process.platform) {
+  const fold = (p) => (platform === "win32" ? p.toLowerCase() : p);
+  const rel = relative(fold(parent), fold(child));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+/**
+ * Throws unless `dir` is safe to delete and recreate as the staging folder. Paths compare as
+ * real paths, so a link cannot route around the check. Allowed are only:
+ * - inside the repo, a folder under apps/desktop/release, except the build output (out);
+ * - outside it, a folder that does not exist yet, is empty, or holds an earlier stage (it has
+ *   STAGE_MARKER). Never the filesystem root, the home or temp folder, or one holding them.
+ * A typo like `--out .`, `--out apps/desktop` or `--out ~/Documents` would otherwise delete it.
+ */
+export function assertSafeStageDir(dir, { platform = process.platform } = {}) {
+  const d = realPath(dir);
+  const root = realpathSync(repo);
+  const release = join(root, "apps/desktop/release");
   const output = join(release, "out");
+  const has = (child, parent) => within(child, parent, platform);
   const refuse = (why) => {
     throw new Error(`refusing to stage into ${d}: ${why}`);
   };
-  if (within(d, repo)) {
-    if (d === release || !within(d, release))
+  if (has(d, root)) {
+    if (has(release, d) || !has(d, release))
       refuse("inside the repo, only apps/desktop/release/<folder>");
-    if (within(d, output)) refuse("that is the build output");
+    if (has(d, output)) refuse("that is the build output");
     return;
   }
-  if (within(repo, d)) refuse("it holds the repo");
+  if (has(root, d)) refuse("it holds the repo");
   if (d === dirname(d)) refuse("the filesystem root");
-  if (within(homedir(), d) || d === resolve(tmpdir())) refuse("the home or temp folder");
+  if (has(realPath(homedir()), d)) refuse("it is or holds the home folder");
+  if (has(realPath(tmpdir()), d)) refuse("it is or holds the temp folder");
+  if (!existsSync(d)) return;
+  if (!lstatSync(d).isDirectory()) refuse("it is not a folder");
+  const names = readdirSync(d);
+  if (names.length > 0 && !names.includes(STAGE_MARKER))
+    refuse(`it holds files and no ${STAGE_MARKER} from an earlier stage`);
 }
 
 export async function stage({ target, out, version }) {
@@ -78,6 +113,8 @@ export async function stage({ target, out, version }) {
     dependencies: { esbuild: await esbuildVersion() },
   };
   await writeFile(join(out, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
+  // Marks the folder as a stage, so the next stage() may delete it (assertSafeStageDir).
+  await writeFile(join(out, STAGE_MARKER), "Kinetic staging folder, recreated by stage.mjs\n");
   await run(
     npm,
     ["install", "--omit=dev", "--no-audit", "--no-fund", `--os=${OS[target]}`, "--cpu=x64"],
