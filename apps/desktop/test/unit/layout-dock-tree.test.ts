@@ -8,7 +8,10 @@ import {
   type DockLeaf,
   type DockSplit,
   type DockTree,
+  floorOf,
+  floorsFor,
   fromSerialized,
+  groupMin,
   groupOf,
   layoutRects,
   leavesOf,
@@ -904,6 +907,54 @@ describe("converters: 200 random trees", () => {
       const j = toSerialized(t, size, GAP, panelsFor(t), FLOOR);
       nearRects(rectsOf(t, area, GAP), dockviewLayout(j, GAP).boxes, 1e-6, `case ${i}`);
     }
+  });
+});
+
+describe("group floors (the rule the planner refuses by and the stamp Task 4 writes)", () => {
+  const minOf = (pid: string) =>
+    pid === "inspector" ? { width: 240, height: 60 } : { width: 60, height: 60 };
+
+  it("a group's minimum is the largest of its tabs', per axis", () => {
+    const g = leaf("g", ["a", "b"]);
+    const m = (pid: string) =>
+      pid === "a" ? { width: 200, height: 10 } : { width: 20, height: 90 };
+    expect(groupMin(g, m)).toEqual({ width: 200, height: 90 });
+  });
+
+  it("adds the gap share of the nearest split along each axis", () => {
+    // Edit: Inspector is one of three in a row (share 4·2/3) inside a col of two (share 2)
+    const f = floorOf(edit(), "g3", minOf, GAP);
+    expect(f.width).toBeCloseTo(240 + 8 / 3, 9);
+    expect(f.height).toBeCloseTo(62, 9);
+    // Timeline spans the full width: no split along its width, so no share
+    expect(floorOf(edit(), "g4", minOf, GAP)).toEqual({ width: 60, height: 62 });
+  });
+
+  it("finds the nearest split along an axis through a split across it", () => {
+    // row[a, col[b, c]]: b's width share is the row's, its height share the col's
+    const t = split("row", [leaf("a", ["a"]), split("col", [leaf("b", ["b"]), leaf("c", ["c"])])]);
+    expect(floorOf(t, "b", () => ({ width: 100, height: 100 }), GAP)).toEqual({
+      width: 102,
+      height: 102,
+    });
+  });
+
+  it("a root holding one group has no share", () => {
+    expect(floorOf(leaf("g", ["inspector"]), "g", minOf, GAP)).toEqual({ width: 240, height: 60 });
+  });
+
+  it("floorsFor is floorOf as one closure over the tree, and zero for an unknown group", () => {
+    const f = floorsFor(edit(), minOf, GAP);
+    expect(f("g3")).toEqual(floorOf(edit(), "g3", minOf, GAP));
+    expect(f("nope")).toEqual({ width: 0, height: 0 });
+  });
+
+  it("holds a group at its minimum in layoutRects", () => {
+    // Inspector squeezed to 10 % of 1280: raised to its floor, so drawn at 240 at least
+    const t = edit();
+    (t.kids[0] as DockSplit).sizes = [0.3, 0.6, 0.1];
+    const r = layoutRects(t, { x: 0, y: 0, w: 1280, h: 744 }, GAP, floorsFor(t, minOf, GAP));
+    expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240);
   });
 });
 

@@ -28,7 +28,12 @@ const mkSplit = (dir: "row" | "col", kids: DockTree[], sizes?: number[]): DockSp
   kids,
   sizes: sizes ?? kids.map(() => 1 / kids.length),
 });
-const clone = <T>(n: T): T => structuredClone(n);
+/** A deep copy. By hand, not `structuredClone`: the planner clones a tree per drop candidate, and
+    this is about ten times faster on a dock-sized tree. */
+const clone = <T extends DockTree>(n: T): T =>
+  (n.t === "leaf"
+    ? { ...n, tabs: [...n.tabs] }
+    : { ...n, kids: n.kids.map(clone), sizes: [...n.sizes] }) as T;
 
 export const leavesOf = (n: DockTree): DockLeaf[] =>
   n.t === "leaf" ? [n] : n.kids.flatMap(leavesOf);
@@ -254,6 +259,53 @@ function splitPx(
   const drawn = gross.map((g) => g - share);
   drawn[drawn.length - 1] = (drawn[drawn.length - 1] as number) + (length - total);
   return { gross, drawn };
+}
+
+/** A panel's minimum drawn size, per axis (the panel registry's `minOf`, Task 4). */
+export type MinOf = (panelId: string) => Floor;
+
+/** A group's minimum drawn size: the largest of its tabs' minimums, per axis. */
+export function groupMin(l: DockLeaf, minOf: MinOf): Floor {
+  let width = 0;
+  let height = 0;
+  for (const pid of l.tabs) {
+    const m = minOf(pid);
+    width = Math.max(width, m.width);
+    height = Math.max(height, m.height);
+  }
+  return { width, height };
+}
+
+/** Every group's floor in `tree`, keyed by group id: its minimum (`groupMin`) plus, per axis,
+    the gap share gap·(n − 1)/n of the nearest split along that axis (n = its children), or 0
+    when there is none. A floor bounds the GROSS size (Dockview applies a minimum to the size
+    including the gap; spike, Step 3), so a group at its floor is drawn at its minimum. This is
+    the stamp Task 4 writes and the floor `layoutRects` and `toSerialized` keep. */
+function floorMap(tree: DockTree, minOf: MinOf, gap: number): Map<string, Floor> {
+  const out = new Map<string, Floor>();
+  const rec = (n: DockTree, w: number, h: number): void => {
+    if (n.t === "leaf") {
+      const m = groupMin(n, minOf);
+      out.set(n.id, { width: m.width + w, height: m.height + h });
+      return;
+    }
+    const share = shareOf(gap, n.kids.length);
+    for (const k of n.kids) rec(k, n.dir === "row" ? share : w, n.dir === "col" ? share : h);
+  };
+  rec(normalize(tree), 0, 0);
+  return out;
+}
+
+/** The floor of group `groupId` in `tree` (see `floorsFor`); zero for a group not in the tree. */
+export function floorOf(tree: DockTree, groupId: string, minOf: MinOf, gap: number): Floor {
+  return floorMap(tree, minOf, gap).get(groupId) ?? { width: 0, height: 0 };
+}
+
+/** `floorOf` for every group of `tree`, as the one closure to hand both `layoutRects` and
+    `toSerialized` for that tree, so the drawn slot and the loaded layout keep the same floors. */
+export function floorsFor(tree: DockTree, minOf: MinOf, gap: number): (groupId: string) => Floor {
+  const m = floorMap(tree, minOf, gap);
+  return (g) => m.get(g) ?? { width: 0, height: 0 };
 }
 
 /** Every group's drawn box in `area` (the dock's content box), keyed by group id. The root is
