@@ -982,4 +982,66 @@ describe.each([
     a.input({ type: "keyUp", keyCode: "Enter" });
     await until(a, `!${CRASH}`);
   });
+
+  describe("showing a panel puts the keyboard in it, only when the user asked", () => {
+    const CHECKS_HOST =
+      "document.querySelector('[data-panel-body=checks]')?.closest('.k-panel-host')";
+    /** Waits n frames in the page. */
+    const frames = (a: AppHarness, n: number) =>
+      a.ui(
+        `new Promise((r) => { let k = ${n}; const f = () => (--k <= 0 ? r(0) : requestAnimationFrame(f)); requestAnimationFrame(f); })`,
+      );
+    /** A panel that draws nothing for its first few frames, like a slow one. */
+    const SLOW = `window.__kineticTest.api.registerPanel({ id: 'test.slow', title: 'Slow', defaultPlacement: 'right',
+      component: () => { const { h, useSyncExternalStore } = window.__kineticTest.kit;
+        const ready = useSyncExternalStore((l) => { let k = 6; const f = () => (--k <= 0 ? (window.__slowReady = true, l()) : requestAnimationFrame(f)); requestAnimationFrame(f); return () => {}; }, () => !!window.__slowReady);
+        return ready ? h('div', null, 'slow') : null; } })`;
+
+    it("from the palette, Show Live Checks with Live Checks already open", async () => {
+      const a = await start();
+      await until(a, `!!${CHECKS_HOST}`);
+      press(a, "K", ["control"]);
+      await until(a, "!!document.querySelector('[data-palette]')");
+      type(a, "show live checks");
+      await until(
+        a,
+        "document.querySelector('[data-palette] [role=option]')?.textContent.includes('Live Checks')",
+      );
+      press(a, "Enter");
+      await until(a, "!document.querySelector('dialog[open]')");
+      await frames(a, 10);
+      expect(await a.ui(`${CHECKS_HOST}.contains(document.activeElement)`)).toBe(true);
+    });
+
+    it("leaves the focus where the user moved it before the panel drew; a later show wins", async () => {
+      const a = await start();
+      await a.ui(`(${SLOW}, 0)`);
+      await a.ui(`(() => { const b = document.createElement('button'); b.id = 'elsewhere'; b.textContent = 'x';
+        document.querySelector('[data-status]').append(b);
+        ${L}.showPanel('test.slow'); requestAnimationFrame(() => b.focus()); return 0; })()`);
+      await until(a, "!!window.__slowReady");
+      await frames(a, 10);
+      expect(await a.ui("document.activeElement?.id")).toBe("elsewhere");
+      // two quick shows: the second one gets the keyboard, never the first
+      await a.ui(
+        `(() => { window.__slowReady = false; ${L}.closePanel('test.slow'); document.body.focus(); return 0; })()`,
+      );
+      await a.ui("document.activeElement.blur(), 0");
+      await a.ui(`(${L}.showPanel('test.slow'), ${L}.showPanel('checks'), 0)`);
+      await until(a, "!!window.__slowReady");
+      await frames(a, 10);
+      expect(await a.ui(`${CHECKS_HOST}.contains(document.activeElement)`)).toBe(true);
+    });
+
+    it("an extension's window.show.* leaves a focused text field alone", async () => {
+      const a = await start();
+      await a.ui(`(() => { ${L}.closePanel('checks'); const i = document.createElement('input'); i.id = 'field';
+        document.querySelector('[data-status]').append(i); i.focus(); return 0; })()`);
+      expect(await a.ui("document.activeElement?.id")).toBe("field");
+      await a.ui("window.__kineticTest.api.runCommand('window.show.checks').then(() => 0)");
+      await until(a, `!!${CHECKS_HOST}`);
+      await frames(a, 10);
+      expect(await a.ui("document.activeElement?.id")).toBe("field");
+    });
+  });
 });

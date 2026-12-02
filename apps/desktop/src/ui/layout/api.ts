@@ -154,24 +154,46 @@ function presetJson(name: string): SerializedLayout | null {
 /** Each open panel's content root (Dockview's content element), for focusing it. */
 const hosts = new Map<string, HTMLElement>();
 
+/** A text field or editable text: a show from code must not pull the keyboard out of it. (The
+    same test as the command registry's shortcut guard.) */
+function isTyping(el: Element | null): boolean {
+  return (
+    !!el &&
+    (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable)
+  );
+}
+/** The newest show; an older show's pending focus gives up when a newer one starts. */
+let showToken = 0;
+
 /** Puts the keyboard in panel `id`: its first `[data-autofocus]`, else its content root (made
-    focusable with tabIndex -1). Waits a few frames for a panel that is not drawn yet. The focus is
-    a script's, so a pointer-started show draws no focus ring (Chromium's :focus-visible rule). */
-function focusPanel(id: string, tries = 4): void {
-  const host = hosts.get(id);
-  const drawn =
-    !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
-  if (!host || !drawn) {
-    if (tries > 0) requestAnimationFrame(() => focusPanel(id, tries - 1));
-    return;
-  }
-  const target = host.querySelector<HTMLElement>("[data-autofocus]");
-  if (target) {
-    target.focus({ preventScroll: true });
-    return;
-  }
-  if (!host.hasAttribute("tabindex")) host.tabIndex = -1;
-  host.focus({ preventScroll: true });
+    focusable with tabIndex -1). Only for a show the user asked for: not while they type in a field
+    or the window is in the background, and never over a focus they moved since. Waits (up to about
+    half a second) for the panel to draw and for a modal dialog, such as the palette that ran the
+    show, to close. The focus is a script's, so a pointer-started show draws no focus ring
+    (Chromium's :focus-visible rule). */
+function focusPanel(id: string): void {
+  const token = ++showToken;
+  const modal = () => document.querySelector("dialog:modal");
+  // the palette's own field doesn't count: the dialog is closing and gives focus back
+  let from: Element | null = modal() ? null : document.activeElement;
+  if (!document.hasFocus() || isTyping(from)) return;
+  const attempt = (tries: number) => {
+    if (token !== showToken) return;
+    const host = hosts.get(id);
+    const drawn =
+      !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
+    if (from === null && !modal()) from = document.activeElement; // where the dialog put it back
+    const now = document.activeElement;
+    if (from !== null && now !== from && now !== document.body && !host?.contains(now)) return;
+    if (host && drawn && !modal()) {
+      const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
+      if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
+    if (tries > 0) requestAnimationFrame(() => attempt(tries - 1));
+  };
+  attempt(30);
 }
 
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
