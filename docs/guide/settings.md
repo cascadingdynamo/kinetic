@@ -19,6 +19,25 @@ All three are in the shared folder: no Node, no Electron, so main, the UI and th
 
 Each value is read alone. An absent value is the default. A bad value is the default too, `bad` is set, and the stored value stays in the file until the user changes that setting. A setting is never lost.
 
+## The files on disk
+- **settings.json** and **machine.json**: `{ "version": 2, "values": { "<setting id>": value } }`, read and written by `apps/desktop/src/main/keyed-file.ts`. Values are stored as they are and checked when read (`resolveValue`). Unknown ids, unknown top-level fields and a newer `version` are kept on every write: a file from a newer Kinetic is read per key, never reset.
+- **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint, safeZonesShowOptional }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Fields it doesn't know are kept.
+- A file that isn't valid JSON, or not the right shape, is kept as `<name>.bad` and replaced by defaults, with a notice. A file that can't be read at all gives defaults for the session and is never written. One notice covers every core setting with a bad value; their ids go to the diagnostics log.
+- `SettingsStores.load` in `apps/desktop/src/main/settings.ts` runs the migration, loads the three files and lists the bad ids.
+
+## The v1 migration
+Kinetic 0.6 and earlier kept everything in one v1 settings.json. On the first start of a newer build, `apps/desktop/src/main/settings-migrate.ts` moves each key to its new home, once:
+
+| v1 key | New home |
+|---|---|
+| `uiScale` | user `kinetic.appearance.uiScale` |
+| `userPresets` | user `kinetic.layout.presets` |
+| `editorCommand` | machine `kinetic.editing.editorCommand` |
+| `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint`, `safeZonesShowOptional` | state, same name |
+| anything else | user values, under its own name (kept, unused) |
+
+Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. The test with a real 0.6 file is `apps/desktop/test/unit/settings-migrate.test.ts`.
+
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.
 

@@ -268,6 +268,15 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `feat(settings): split settings from state and migrate v1 files without loss`.
 
+**As built (Task 5):**
+- **A bridge seam until Task 6:** `LegacySettingsView` in `main/settings.ts` serves the old `Settings` shape (`settings:get` / `settings:update`) over the new stores, so the app works between Task 5 and Task 6. `settings-schema.ts` keeps the old `SettingsSchema`/`Settings`/`DEFAULT_SETTINGS` for it, next to `SettingsV1Schema`. Task 6 deletes the view and the old schema with the old channels. The view checks registry values with `schemaOf` (so an off-step uiScale or an editor command without `{file}` now rejects), stores an empty editor command as "absent", and reports a failed save once across the three files.
+- **Shared file code** lives in `main/keyed-file.ts`: `readJsonFile` (missing / unreadable / reset with `.bad`), `writeJsonAtomic`, `WriteQueue` (serialized writes, one save-failure report) and `parseKeyed`. `StateStore` uses the same pieces.
+- **A migration that can't write** (beyond the plan): `SettingsStores.load` runs the session on the migrated values in memory (`KeyedFile.inMemory`, `StateStore.inMemory`), leaves every file as it was, and gives a notice. The next start tries again.
+- **Retry merges:** a `machine.json` or `state.json` left by a crashed migration is merged into, not replaced (its unknown ids and fields kept; migrated values win).
+- **`state.json`** is a `looseObject` whose `version` is any integer ≥ 1, kept as read, so a newer build's state isn't reset. `safeZonesShowOptional` defaults to true.
+- **Notices:** one string; file notices first (each once), then "Some settings had values Kinetic can't use, so their defaults are in use." when `badIds` is non-empty. `window-app.ts` logs the bad ids to the diagnostics log. They are still English main-side text: the keys come with the bridge work.
+- **Integration tests** that waited for `recent`/`lastProject` in settings.json now read state.json (`app-look`, `app-crash`).
+
 ### Task 6: The bridge, and every caller moved to settings or state
 
 **Files:**

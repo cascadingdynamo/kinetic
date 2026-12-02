@@ -217,7 +217,7 @@ describe("menu highlight", () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
     await vi.waitFor(
       () => {
-        const file = join(userDataDir, "settings.json");
+        const file = join(userDataDir, "state.json");
         expect(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).recent).toEqual([
           EXAMPLE_PROJECT,
         ]);

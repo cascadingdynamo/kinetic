@@ -68,7 +68,7 @@ function reportProcs(diagnosticsDir: string): string[] {
 /** Main has recorded `dir` as the open project. It saves that a moment after the page shows the
     project, and a kill in between (likelier on a loaded machine) leaves nothing to reopen. */
 async function recorded(userDataDir: string, dir: string) {
-  const file = join(userDataDir, "settings.json");
+  const file = join(userDataDir, "state.json");
   await vi.waitFor(
     () =>
       expect(

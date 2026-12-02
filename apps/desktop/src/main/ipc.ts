@@ -31,10 +31,10 @@ import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
-import { addRecent, type SettingsStore } from "./settings.js";
+import { addRecent, type LegacySettingsView } from "./settings.js";
 
 export interface BridgeServices {
-  settings: SettingsStore;
+  settings: LegacySettingsView;
   /** The notice from loading settings; handed to the UI once (it shows it as a toast). Later
       notices (`queueNotice`) use the same one-shot slot. */
   settingsNotice?: string | undefined;

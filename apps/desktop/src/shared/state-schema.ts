@@ -1,0 +1,45 @@
+/**
+ * What the app remembers on its own (`<userData>/state.json`): window bounds, recent projects, the
+ * dock layout, dismissed hints. Not settings: no row, no reset, no export (ADR 0009). Shared by
+ * main, preload and UI: no Node, no electron.
+ */
+import { z } from "zod";
+
+export const WindowStateSchema = z.object({
+  x: z.number().optional(),
+  y: z.number().optional(),
+  width: z.number().min(1),
+  height: z.number().min(1),
+  maximized: z.boolean(),
+  displayId: z.number().optional(),
+});
+
+/** Loose: a field a newer build adds is kept on every write, and so is a newer `version`. */
+export const StateSchema = z.looseObject({
+  version: z.number().int().min(1).default(1),
+  window: WindowStateSchema.default({ width: 1280, height: 800, maximized: false }),
+  /** Recently opened project folders, newest first (at most 10; a longer list is cut, not
+      treated as a broken file). */
+  recent: z
+    .array(z.string())
+    .transform((a) => a.slice(0, 10))
+    .default([]),
+  lastProject: z.string().optional(),
+  /** Docking layout; validated by the layout module, not here. */
+  layout: z.unknown().optional(),
+  dismissedCompactHint: z.boolean().default(false),
+  /** Whether the safe-zone overlay shows optional areas; the setting it becomes comes later. */
+  safeZonesShowOptional: z.boolean().default(true),
+});
+
+export type AppState = z.infer<typeof StateSchema>;
+export type WindowState = AppState["window"];
+
+export interface Rect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const DEFAULT_STATE: AppState = StateSchema.parse({});

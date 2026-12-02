@@ -1,136 +1,185 @@
 /**
- * The settings store: `<userData>/settings.json`, read once at start and written atomically
- * (temp file, then rename) so a crash never leaves a half-written file. A corrupt or
- * future-version file is kept as `settings.json.bad` and replaced by defaults. A file that
- * can't be read at all gives defaults for the session only. Loading never stops the app.
+ * The settings stores (ADR 0009): `settings.json` (user scope) and `machine.json` (machine scope),
+ * keyed by setting id, and `state.json`, what the app remembers on its own. A v1 `settings.json`
+ * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
 import * as fsp from "node:fs/promises";
-import { join } from "node:path";
-import {
-  DEFAULT_SETTINGS,
-  type Rect,
-  type Settings,
-  SettingsSchema,
-} from "../shared/settings-schema.js";
+import { CORE_SETTINGS } from "../shared/settings/core.js";
+import { resolveValue, schemaOf } from "../shared/settings/define.js";
+import type { AnySettingDef } from "../shared/settings/types.js";
+import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import type { AppState, Rect } from "../shared/state-schema.js";
+import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
+import { migrateV1, readV1, runMigrationIfNeeded } from "./settings-migrate.js";
+import { StateStore } from "./state.js";
 
-export { DEFAULT_SETTINGS };
+export type { SettingsIo };
 
-const RESET_NOTICE = "Settings were unreadable and were reset";
 const MAX_RECENT = 10;
+const BAD_VALUES_NOTICE =
+  "Some settings had values Kinetic can't use, so their defaults are in use.";
 
-/** A short, plain reason for a failed read ("permission denied"), for the notice. */
-function reasonOf(e: unknown): string {
-  const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (code === "EACCES" || code === "EPERM") return "permission denied";
-  if (code === "EISDIR") return "it is a folder";
-  if (code === "ENOTDIR") return "its folder can't be used";
-  return code ? `error ${code}` : "unknown error";
+export interface LoadedStores {
+  user: KeyedFile;
+  machine: KeyedFile;
+  state: StateStore;
+  /** One notice for everything that went wrong; the details go to Output. */
+  notice?: string;
+  /** Core settings whose stored value is bad (they use their default). */
+  badIds: string[];
 }
 
-/** File operations the store uses; tests replace `rename` to simulate a crash mid-write. */
-export interface SettingsIo {
-  rename(from: string, to: string): Promise<void>;
+/** The keyed file a core setting of user or machine scope lives in. */
+function fileOf(stores: { user: KeyedFile; machine: KeyedFile }, def: AnySettingDef) {
+  if (def.scope === "user") return stores.user;
+  if (def.scope === "machine") return stores.machine;
+  return undefined;
 }
 
-export class SettingsStore {
-  private current: Settings;
-  private queue: Promise<unknown> = Promise.resolve();
+export const SettingsStores = {
+  /**
+   * Migrates a v1 file if there is one, then loads the three files. Never throws. If the
+   * migration can't write, this session runs on the migrated values in memory and the files stay
+   * as they were, so the next start tries again.
+   */
+  async load(dir: string, io: SettingsIo = fsp): Promise<LoadedStores> {
+    const { stores, notices } = await loadFiles(dir, io);
+    const badIds = CORE_SETTINGS.filter((def) => {
+      const values = fileOf(stores, def)?.values();
+      return (
+        values !== undefined && resolveValue(def, values[def.id], Object.hasOwn(values, def.id)).bad
+      );
+    })
+      .map((def) => def.id)
+      .sort();
+    if (badIds.length > 0) notices.push(BAD_VALUES_NOTICE);
+    return { ...stores, ...(notices.length > 0 ? { notice: notices.join(" ") } : {}), badIds };
+  },
+};
+
+/** The three files, after the migration; their notices, each once. */
+async function loadFiles(
+  dir: string,
+  io: SettingsIo,
+): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: string[] }> {
+  try {
+    await runMigrationIfNeeded(dir, io);
+  } catch (e) {
+    const v1 = migrateV1((await readV1(dir))?.v1);
+    return {
+      stores: {
+        user: KeyedFile.inMemory(dir, "settings.json", v1.user),
+        machine: KeyedFile.inMemory(dir, "machine.json", v1.machine),
+        state: StateStore.inMemory(dir, v1.state),
+      },
+      notices: [
+        `Settings couldn't be updated to the new format (${reasonOf(e)}). Changes are kept for this session only.`,
+      ],
+    };
+  }
+  const user = await KeyedFile.load(dir, "settings.json", io);
+  const machine = await KeyedFile.load(dir, "machine.json", io);
+  const state = await StateStore.load(dir, io);
+  const notices: string[] = [];
+  for (const n of [user.notice, machine.notice, state.notice])
+    if (n !== undefined && !notices.includes(n)) notices.push(n);
+  return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
+}
+
+const coreDef = (id: string): AnySettingDef => {
+  const def = CORE_SETTINGS.find((d) => d.id === id);
+  if (!def) throw new Error(`no core setting ${id}`);
+  return def;
+};
+const UI_SCALE = coreDef("kinetic.appearance.uiScale");
+const EDITOR = coreDef("kinetic.editing.editorCommand");
+const PRESETS = coreDef("kinetic.layout.presets");
+/** The old bridge fields that live in state. */
+const STATE_KEYS = ["window", "recent", "lastProject", "layout", "dismissedCompactHint"] as const;
+
+/**
+ * The old bridge shape (`settings:get`, `settings:update`) over the new stores, so the bridge and
+ * its callers keep working until they move to settings and state (plan Task 6 deletes this).
+ */
+export class LegacySettingsView {
   private saveFailed = false;
-  /** Called the first time a save fails (once per session), so the user can be told once. */
-  onSaveFailed: ((e: unknown) => void) | undefined;
+  private failedCb: ((e: unknown) => void) | undefined;
 
-  private constructor(
-    private readonly dir: string,
-    initial: Settings,
-    private readonly io: SettingsIo,
-    /** True when the file couldn't be read: changes are kept in memory, never written. */
-    private readonly memoryOnly = false,
-  ) {
-    this.current = initial;
+  constructor(private readonly stores: Pick<LoadedStores, "user" | "machine" | "state">) {
+    const once = (e: unknown) => {
+      if (this.saveFailed) return;
+      this.saveFailed = true;
+      this.failedCb?.(e);
+    };
+    stores.user.onSaveFailed = once;
+    stores.machine.onSaveFailed = once;
+    stores.state.onSaveFailed = once;
   }
 
-  /**
-   * Never throws: whatever goes wrong, the app starts. A file that can't be read, or a broken
-   * file that can't be set aside, gives in-memory defaults for this session and a notice; the
-   * file on disk is then never written, so nothing the user had is overwritten.
-   */
-  static async load(
-    dir: string,
-    io: SettingsIo = fsp,
-  ): Promise<{ store: SettingsStore; notice?: string }> {
-    const file = join(dir, "settings.json");
-    const defaults = () => structuredClone(DEFAULT_SETTINGS);
-    const memoryOnly = (e: unknown) => ({
-      store: new SettingsStore(dir, defaults(), io, true),
-      notice: `Settings couldn't be read (${reasonOf(e)}). Using defaults for this session.`,
-    });
-    let text: string;
-    try {
-      await fsp.mkdir(dir, { recursive: true });
-      text = await fsp.readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        return { store: new SettingsStore(dir, defaults(), io) };
-      }
-      return memoryOnly(e);
-    }
-    let parsed: Settings | undefined;
-    try {
-      const r = SettingsSchema.safeParse(JSON.parse(text));
-      if (r.success) parsed = r.data;
-    } catch {
-      // corrupt JSON: handled below
-    }
-    if (parsed) return { store: new SettingsStore(dir, parsed, io) };
-    try {
-      await fsp.writeFile(`${file}.bad`, text);
-      await fsp.rm(file, { force: true });
-    } catch {
-      // Couldn't set the broken file aside: keep it as it is and save nothing this session.
-      return { store: new SettingsStore(dir, defaults(), io, true), notice: RESET_NOTICE };
-    }
-    return { store: new SettingsStore(dir, defaults(), io), notice: RESET_NOTICE };
+  /** Called the first time any of the three files fails to save (once per session). */
+  set onSaveFailed(cb: ((e: unknown) => void) | undefined) {
+    this.failedCb = cb;
+  }
+
+  get onSaveFailed(): ((e: unknown) => void) | undefined {
+    return this.failedCb;
+  }
+
+  private value(def: AnySettingDef): unknown {
+    const values = (def.scope === "machine" ? this.stores.machine : this.stores.user).values();
+    return resolveValue(def, values[def.id], Object.hasOwn(values, def.id)).value;
   }
 
   get(): Settings {
-    return this.current;
+    const s = this.stores.state.get();
+    const editor = this.value(EDITOR);
+    return {
+      version: 1,
+      window: s.window,
+      recent: s.recent,
+      ...(s.lastProject !== undefined ? { lastProject: s.lastProject } : {}),
+      ...(s.layout !== undefined ? { layout: s.layout } : {}),
+      dismissedCompactHint: s.dismissedCompactHint,
+      uiScale: this.value(UI_SCALE) as number,
+      ...(typeof editor === "string" && editor !== "" ? { editorCommand: editor } : {}),
+      userPresets: this.value(PRESETS) as Settings["userPresets"],
+    };
   }
 
-  /** Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or a failed write. */
-  update(patch: Partial<Settings>): Promise<void> {
-    const run = this.queue.then(async () => {
-      const next = SettingsSchema.parse({ ...this.current, ...patch });
-      if (!this.memoryOnly) {
-        try {
-          await this.write(next);
-        } catch (e) {
-          if (!this.saveFailed) {
-            this.saveFailed = true;
-            try {
-              this.onSaveFailed?.(e);
-            } catch {
-              // telling the user must not change the result
-            }
-          }
-          throw e;
-        }
-      }
-      this.current = next;
-    });
-    this.queue = run.catch(() => {});
-    return run;
-  }
-
-  private async write(s: Settings): Promise<void> {
-    const file = join(this.dir, "settings.json");
-    const tmp = `${file}.${process.pid}.tmp`;
-    try {
-      await fsp.writeFile(tmp, `${JSON.stringify(s, null, 2)}\n`);
-      await this.io.rename(tmp, file);
-    } catch (e) {
-      await fsp.rm(tmp, { force: true });
-      throw e;
+  /** Checks the whole patch first, then writes each part to its home. Rejects on a bad value. */
+  async update(patch: Partial<Settings>): Promise<void> {
+    SettingsSchema.parse({ ...this.get(), ...patch });
+    const has = (k: keyof Settings) => Object.hasOwn(patch, k);
+    const check = (def: AnySettingDef, v: unknown) => {
+      const r = schemaOf(def).safeParse(v);
+      if (!r.success) throw new Error(`${def.id}: ${r.error.issues[0]?.message ?? "bad value"}`);
+    };
+    const user: Record<string, unknown> = {};
+    if (has("uiScale")) {
+      check(UI_SCALE, patch.uiScale);
+      user[UI_SCALE.id] = patch.uiScale;
     }
+    if (has("userPresets")) {
+      check(PRESETS, patch.userPresets);
+      user[PRESETS.id] = patch.userPresets;
+    }
+    const editor = patch.editorCommand;
+    if (has("editorCommand") && editor !== undefined && editor !== "") check(EDITOR, editor);
+    const statePatch: Partial<AppState> = {};
+    for (const k of STATE_KEYS) if (has(k)) Object.assign(statePatch, { [k]: patch[k] });
+    const jobs: Promise<void>[] = [];
+    if (Object.keys(user).length > 0) jobs.push(this.stores.user.setMany(user));
+    if (has("editorCommand")) {
+      jobs.push(
+        editor === undefined || editor === ""
+          ? this.stores.machine.remove(EDITOR.id)
+          : this.stores.machine.set(EDITOR.id, editor),
+      );
+    }
+    if (Object.keys(statePatch).length > 0) jobs.push(this.stores.state.update(statePatch));
+    const results = await Promise.allSettled(jobs);
+    const failed = results.find((r) => r.status === "rejected");
+    if (failed) throw failed.reason;
   }
 }
 
@@ -152,10 +201,10 @@ function overlap(a: Rect, b: Rect): number {
  * Bounds with no saved position keep no position (the OS places them); only the size is capped.
  */
 export function clampBounds(
-  b: Settings["window"],
+  b: AppState["window"],
   displays: { id: number; workArea: Rect }[],
   primaryId: number,
-): Settings["window"] {
+): AppState["window"] {
   const primary = displays.find((d) => d.id === primaryId) ?? displays[0];
   if (!primary) return b;
   if (b.x === undefined || b.y === undefined) {

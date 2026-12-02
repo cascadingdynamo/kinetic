@@ -1,0 +1,150 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rename as realRename } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { LegacySettingsView, SettingsStores } from "../../src/main/settings.js";
+import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
+
+const FIXTURE = join(__dirname, "../fixtures/settings/v1-full.json");
+const fixtureText = readFileSync(FIXTURE, "utf8");
+const v1 = JSON.parse(fixtureText);
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "kinetic-migrate-"));
+});
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
+
+/** Every value of the fixture, in the home the migration gives it. */
+function expectEveryValueInItsHome(): void {
+  expect(readJson("settings.json")).toEqual({
+    version: 2,
+    values: {
+      "kinetic.appearance.uiScale": v1.uiScale,
+      "kinetic.layout.presets": v1.userPresets,
+      futureThing: v1.futureThing,
+    },
+  });
+  expect(readJson("machine.json")).toEqual({
+    version: 2,
+    values: { "kinetic.editing.editorCommand": v1.editorCommand },
+  });
+  expect(readJson("state.json")).toEqual({
+    version: 1,
+    window: v1.window,
+    recent: v1.recent,
+    lastProject: v1.lastProject,
+    layout: v1.layout,
+    dismissedCompactHint: v1.dismissedCompactHint,
+    safeZonesShowOptional: v1.safeZonesShowOptional,
+  });
+  expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(fixtureText);
+}
+
+describe("migrateV1", () => {
+  it("gives every v1 key its new home, unknown keys kept in user values", () => {
+    expect(migrateV1(v1)).toEqual({
+      user: {
+        "kinetic.appearance.uiScale": 1.25,
+        "kinetic.layout.presets": v1.userPresets,
+        futureThing: { a: 1 },
+      },
+      machine: { "kinetic.editing.editorCommand": "kate --line {line} {file}" },
+      state: {
+        window: v1.window,
+        recent: v1.recent,
+        lastProject: v1.lastProject,
+        layout: v1.layout,
+        dismissedCompactHint: true,
+        safeZonesShowOptional: false,
+      },
+    });
+  });
+
+  it("moves only the keys that are there, and copies values as they are", () => {
+    expect(migrateV1({ version: 1, uiScale: 5 })).toEqual({
+      user: { "kinetic.appearance.uiScale": 5 },
+      machine: {},
+      state: {},
+    });
+  });
+});
+
+describe("the v1 migration, with a real v0.6.0 file", () => {
+  it("loses nothing, keeps a byte copy, and runs once", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const r = await SettingsStores.load(dir);
+    expect(r.notice).toBeUndefined();
+    expect(r.badIds).toEqual([]);
+    expectEveryValueInItsHome();
+    expect(r.user.values().futureThing).toEqual({ a: 1 });
+    expect(r.state.get()).toMatchObject({
+      window: v1.window,
+      recent: v1.recent,
+      lastProject: v1.lastProject,
+      safeZonesShowOptional: false,
+    });
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+    await SettingsStores.load(dir);
+    expectEveryValueInItsHome();
+  });
+
+  it("a crash before the final rename migrates again from scratch, with the same result", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const crash = {
+      rename: async (from: string, to: string) => {
+        if (/[\\/]settings\.json$/.test(to)) throw new Error("crash");
+        await realRename(from, to);
+      },
+    };
+    await expect(runMigrationIfNeeded(dir, crash)).rejects.toThrow("crash");
+    // the old file is still v1, untouched
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+    expect(await runMigrationIfNeeded(dir)).toBe("migrated");
+    expectEveryValueInItsHome();
+  });
+
+  it("a migration that can't write keeps the values for this session and the file as it was", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const r = await SettingsStores.load(dir, {
+      rename: async () => {
+        throw new Error("disk full");
+      },
+    });
+    expect(r.notice).toMatch(/^Settings couldn't be updated/);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
+    expect(r.state.get().recent).toEqual(v1.recent);
+    await r.user.set("kinetic.output.runsKept", 5);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+  });
+
+  it("a bad uiScale keeps the other values, resolves to 1, and stays in the file", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 1, uiScale: 5, recent: ["/a"], editorCommand: "kate {file}" }),
+    );
+    const r = await SettingsStores.load(dir);
+    expect(r.badIds).toEqual(["kinetic.appearance.uiScale"]);
+    expect(r.state.get().recent).toEqual(["/a"]);
+    expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe("kate {file}");
+    expect(new LegacySettingsView(r).get().uiScale).toBe(1);
+    await r.user.set("kinetic.output.runsKept", 5);
+    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(5);
+  });
+
+  it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notice).toBe("Settings were unreadable and were reset");
+    expect(r.user.values()).toEqual({});
+    expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("{ not json");
+    expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
+  });
+
+  it("a missing file has nothing to migrate", async () => {
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+  });
+});

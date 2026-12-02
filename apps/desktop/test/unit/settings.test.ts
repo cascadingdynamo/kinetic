@@ -11,12 +11,15 @@ import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { KeyedFile } from "../../src/main/keyed-file.js";
 import {
   addRecent,
   clampBounds,
-  DEFAULT_SETTINGS,
-  SettingsStore,
+  LegacySettingsView,
+  SettingsStores,
 } from "../../src/main/settings.js";
+import { StateStore } from "../../src/main/state.js";
+import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
 
 let dir: string;
 beforeEach(() => {
@@ -27,153 +30,355 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-describe("SettingsStore.load", () => {
+const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
+
+describe("StateStore.load", () => {
   it("missing file → defaults, no notice", async () => {
-    const r = await SettingsStore.load(dir);
+    const r = await StateStore.load(dir);
     expect(r.notice).toBeUndefined();
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+    expect(r.store.get()).toEqual(DEFAULT_STATE);
   });
 
   it("creates the folder when it does not exist yet", async () => {
     const sub = join(dir, "a", "b");
-    const r = await SettingsStore.load(sub);
-    await r.store.update({ uiScale: 1.5 });
-    expect(JSON.parse(readFileSync(join(sub, "settings.json"), "utf8")).uiScale).toBe(1.5);
+    const r = await StateStore.load(sub);
+    await r.store.update({ recent: ["/a"] });
+    expect(JSON.parse(readFileSync(join(sub, "state.json"), "utf8")).recent).toEqual(["/a"]);
   });
 
-  it("corrupt JSON → defaults, notice 'Settings were unreadable and were reset', original kept as settings.json.bad", async () => {
-    writeFileSync(join(dir, "settings.json"), "{ not json");
-    const r = await SettingsStore.load(dir);
+  it("corrupt JSON → defaults, a notice, original kept as state.json.bad", async () => {
+    writeFileSync(join(dir, "state.json"), "{ not json");
+    const r = await StateStore.load(dir);
     expect(r.notice).toBe("Settings were unreadable and were reset");
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-    expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("{ not json");
+    expect(r.store.get()).toEqual(DEFAULT_STATE);
+    expect(readFileSync(join(dir, "state.json.bad"), "utf8")).toBe("{ not json");
   });
 
-  it("version 2 file → defaults + notice, file kept as .bad", async () => {
-    const text = JSON.stringify({ ...DEFAULT_SETTINGS, version: 2 });
-    writeFileSync(join(dir, "settings.json"), text);
-    const r = await SettingsStore.load(dir);
-    expect(r.notice).toBeDefined();
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-    expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
-  });
-
-  it("a settings file that can't be read (permission denied) → defaults + notice, never a throw", async () => {
-    const file = join(dir, "settings.json");
-    writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
+  it("a state file that can't be read (permission denied) → defaults + notice, never a throw", async () => {
+    const file = join(dir, "state.json");
+    writeFileSync(file, JSON.stringify({ version: 1, recent: ["/kept"] }));
     chmodSync(file, 0o000);
     try {
-      const r = await SettingsStore.load(dir);
+      const r = await StateStore.load(dir);
       expect(r.notice).toBe(
         "Settings couldn't be read (permission denied). Using defaults for this session.",
       );
-      expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+      expect(r.store.get()).toEqual(DEFAULT_STATE);
       // Changes work for this session but never overwrite the file it couldn't read.
-      await r.store.update({ uiScale: 1.25 });
-      expect(r.store.get().uiScale).toBe(1.25);
+      await r.store.update({ recent: ["/new"] });
+      expect(r.store.get().recent).toEqual(["/new"]);
     } finally {
       chmodSync(file, 0o644);
     }
-    expect(JSON.parse(readFileSync(file, "utf8")).uiScale).toBe(1.5);
+    expect(readJson("state.json").recent).toEqual(["/kept"]);
   });
 
-  it("a folder named settings.json → defaults + notice, never a throw", async () => {
-    mkdirSync(join(dir, "settings.json"));
-    const r = await SettingsStore.load(dir);
+  it("a folder named state.json → defaults + notice, never a throw", async () => {
+    mkdirSync(join(dir, "state.json"));
+    const r = await StateStore.load(dir);
     expect(r.notice).toMatch(/^Settings couldn't be read/);
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-    await expect(r.store.update({ uiScale: 1.25 })).resolves.toBeUndefined();
+    await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
   it("a corrupt file that can't be set aside → defaults + notice, never a throw", async () => {
-    writeFileSync(join(dir, "settings.json"), "{ not json");
-    mkdirSync(join(dir, "settings.json.bad")); // writing the .bad copy fails
-    const r = await SettingsStore.load(dir);
+    writeFileSync(join(dir, "state.json"), "{ not json");
+    mkdirSync(join(dir, "state.json.bad")); // writing the .bad copy fails
+    const r = await StateStore.load(dir);
     expect(r.notice).toMatch(/^Settings were unreadable/);
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-    await r.store.update({ uiScale: 1.25 });
+    await r.store.update({ recent: ["/a"] });
     // the original is left alone: it was never backed up
-    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(dir, "state.json"), "utf8")).toBe("{ not json");
   });
 
-  it("a settings folder that can't be created → defaults + notice, never a throw", async () => {
+  it("a folder that can't be created → defaults + notice, never a throw", async () => {
     const blocker = join(dir, "file");
     writeFileSync(blocker, "x");
-    const r = await SettingsStore.load(join(blocker, "sub"));
+    const r = await StateStore.load(join(blocker, "sub"));
     expect(r.notice).toMatch(/^Settings couldn't be read/);
-    expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-    await expect(r.store.update({ uiScale: 1.25 })).resolves.toBeUndefined();
+    await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
-  it("more than 10 recent projects → the list is cut to 10, other settings kept", async () => {
+  it("more than 10 recent projects → the list is cut to 10, the rest kept", async () => {
     const recent = Array.from({ length: 11 }, (_, i) => `/p${i}`);
     writeFileSync(
-      join(dir, "settings.json"),
-      JSON.stringify({ version: 1, uiScale: 1.5, editorCommand: "kate {file}", recent }),
+      join(dir, "state.json"),
+      JSON.stringify({ version: 1, recent, dismissedCompactHint: true }),
     );
-    const r = await SettingsStore.load(dir);
+    const r = await StateStore.load(dir);
     expect(r.notice).toBeUndefined();
     expect(r.store.get().recent).toEqual(recent.slice(0, 10));
-    expect(r.store.get().uiScale).toBe(1.5);
-    expect(r.store.get().editorCommand).toBe("kate {file}");
+    expect(r.store.get().dismissedCompactHint).toBe(true);
   });
 
   it("fills missing fields with defaults", async () => {
-    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, uiScale: 1.25 }));
-    const r = await SettingsStore.load(dir);
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, lastProject: "/p" }));
+    const r = await StateStore.load(dir);
+    expect(r.store.get()).toEqual({ ...DEFAULT_STATE, lastProject: "/p" });
+  });
+
+  it("keeps unknown fields and a newer version on every write", async () => {
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({ version: 2, recent: ["/a"], newerThing: { b: 2 } }),
+    );
+    const r = await StateStore.load(dir);
     expect(r.notice).toBeUndefined();
-    expect(r.store.get()).toEqual({ ...DEFAULT_SETTINGS, uiScale: 1.25 });
+    await r.store.update({ recent: ["/b"] });
+    expect(readJson("state.json")).toMatchObject({
+      version: 2,
+      recent: ["/b"],
+      newerThing: { b: 2 },
+    });
   });
 });
 
-describe("SettingsStore.update", () => {
+describe("StateStore.update", () => {
   it("persists a patch and reloads it", async () => {
-    const { store } = await SettingsStore.load(dir);
-    await store.update({ uiScale: 1.5, recent: ["/a"] });
-    expect(store.get().uiScale).toBe(1.5);
-    const again = await SettingsStore.load(dir);
+    const { store } = await StateStore.load(dir);
+    await store.update({ recent: ["/a"], lastProject: "/a" });
+    const again = await StateStore.load(dir);
     expect(again.store.get().recent).toEqual(["/a"]);
+    expect(again.store.get().lastProject).toBe("/a");
   });
 
-  it("rejects an invalid patch and leaves settings unchanged", async () => {
-    const { store } = await SettingsStore.load(dir);
-    await expect(store.update({ uiScale: 9 })).rejects.toThrow();
-    expect(store.get().uiScale).toBe(1);
+  it("clears an optional field set to undefined", async () => {
+    const { store } = await StateStore.load(dir);
+    await store.update({ lastProject: "/a" });
+    await store.update({ lastProject: undefined });
+    expect(readJson("state.json").lastProject).toBeUndefined();
+  });
+
+  it("rejects an invalid patch and leaves the state unchanged", async () => {
+    const { store } = await StateStore.load(dir);
+    await expect(
+      store.update({ window: { width: 0, height: 10, maximized: false } }),
+    ).rejects.toThrow();
+    expect(store.get().window).toEqual(DEFAULT_STATE.window);
   });
 
   it("writes atomically (temp then rename; a crash between leaves the old file intact)", async () => {
     const rename = vi.fn(realRename);
-    const { store } = await SettingsStore.load(dir, { rename });
-    await store.update({ uiScale: 1.5 });
-    const before = readFileSync(join(dir, "settings.json"), "utf8");
+    const { store } = await StateStore.load(dir, { rename });
+    await store.update({ recent: ["/a"] });
+    const before = readFileSync(join(dir, "state.json"), "utf8");
     rename.mockClear();
     rename.mockRejectedValueOnce(new Error("crash"));
-    await expect(store.update({ uiScale: 2 })).rejects.toThrow("crash");
+    await expect(store.update({ recent: ["/b"] })).rejects.toThrow("crash");
     expect(rename).toHaveBeenCalledTimes(1);
     const [from, to] = rename.mock.calls[0] as [string, string];
     expect(from).not.toBe(to);
-    expect(to).toBe(join(dir, "settings.json"));
-    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);
-    expect(store.get().uiScale).toBe(1.5);
+    expect(to).toBe(join(dir, "state.json"));
+    expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(before);
+    expect(store.get().recent).toEqual(["/a"]);
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
   });
 
   it("a failed save is reported once (for a notice), however many saves fail", async () => {
     const rename = vi.fn().mockRejectedValue(new Error("disk full"));
-    const { store } = await SettingsStore.load(dir, { rename });
+    const { store } = await StateStore.load(dir, { rename });
     const failed = vi.fn();
     store.onSaveFailed = failed;
-    await expect(store.update({ uiScale: 1.5 })).rejects.toThrow("disk full");
-    await expect(store.update({ uiScale: 1.6 })).rejects.toThrow("disk full");
+    await expect(store.update({ recent: ["/a"] })).rejects.toThrow("disk full");
+    await expect(store.update({ recent: ["/b"] })).rejects.toThrow("disk full");
     expect(failed).toHaveBeenCalledTimes(1);
   });
 
   it("serializes concurrent updates", async () => {
-    const { store } = await SettingsStore.load(dir);
-    await Promise.all([store.update({ uiScale: 1.2 }), store.update({ recent: ["/x"] })]);
-    const again = await SettingsStore.load(dir);
-    expect(again.store.get().uiScale).toBe(1.2);
+    const { store } = await StateStore.load(dir);
+    await Promise.all([store.update({ lastProject: "/x" }), store.update({ recent: ["/x"] })]);
+    const again = await StateStore.load(dir);
+    expect(again.store.get().lastProject).toBe("/x");
     expect(again.store.get().recent).toEqual(["/x"]);
+  });
+});
+
+describe("KeyedFile", () => {
+  it("missing file → no values, no notice; a set writes version 2", async () => {
+    const { file, notice } = await KeyedFile.load(dir, "settings.json");
+    expect(notice).toBeUndefined();
+    expect(file.values()).toEqual({});
+    await file.set("kinetic.appearance.uiScale", 1.5);
+    expect(readJson("settings.json")).toEqual({
+      version: 2,
+      values: { "kinetic.appearance.uiScale": 1.5 },
+    });
+  });
+
+  it("an unknown id survives a set of another id", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "acme.x.y": { deep: [1, 2] } } }),
+    );
+    const { file } = await KeyedFile.load(dir, "settings.json");
+    await file.set("kinetic.appearance.uiScale", 1.5);
+    expect(readJson("settings.json").values).toEqual({
+      "acme.x.y": { deep: [1, 2] },
+      "kinetic.appearance.uiScale": 1.5,
+    });
+  });
+
+  it("version 3 with an extra field → read per key, nothing reset, written back as version 3", async () => {
+    const text = JSON.stringify({
+      version: 3,
+      profiles: ["a"],
+      values: { "kinetic.appearance.uiScale": 1.25, "kinetic.new.thing": "x" },
+    });
+    writeFileSync(join(dir, "settings.json"), text);
+    const { file, notice } = await KeyedFile.load(dir, "settings.json");
+    expect(notice).toBeUndefined();
+    expect(file.values()["kinetic.appearance.uiScale"]).toBe(1.25);
+    expect(readdirSync(dir)).not.toContain("settings.json.bad");
+    await file.set("kinetic.output.runsKept", 20);
+    expect(readJson("settings.json")).toEqual({
+      version: 3,
+      profiles: ["a"],
+      values: {
+        "kinetic.appearance.uiScale": 1.25,
+        "kinetic.new.thing": "x",
+        "kinetic.output.runsKept": 20,
+      },
+    });
+  });
+
+  it("removes ids and applies a batch at once", async () => {
+    const { file } = await KeyedFile.load(dir, "machine.json");
+    await file.setMany({ "a.b.c": 1, "a.b.d": 2 });
+    await file.remove("a.b.c");
+    await file.setMany({ "a.b.e": 3 }, ["a.b.d"]);
+    expect(readJson("machine.json")).toEqual({ version: 2, values: { "a.b.e": 3 } });
+  });
+
+  it("corrupt JSON or a wrong shape → empty, a notice, original kept as .bad", async () => {
+    for (const text of ["{ not json", JSON.stringify({ version: 2, values: [1] }), "[]"]) {
+      writeFileSync(join(dir, "settings.json"), text);
+      const { file, notice } = await KeyedFile.load(dir, "settings.json");
+      expect(notice).toBe("Settings were unreadable and were reset");
+      expect(file.values()).toEqual({});
+      expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
+    }
+  });
+
+  it("a file that can't be read → memory only, never written", async () => {
+    const path = join(dir, "settings.json");
+    writeFileSync(path, JSON.stringify({ version: 2, values: { "a.b.c": 1 } }));
+    chmodSync(path, 0o000);
+    try {
+      const { file, notice } = await KeyedFile.load(dir, "settings.json");
+      expect(notice).toMatch(/^Settings couldn't be read \(permission denied\)/);
+      await file.set("a.b.c", 2);
+      expect(file.values()["a.b.c"]).toBe(2);
+    } finally {
+      chmodSync(path, 0o644);
+    }
+    expect(readJson("settings.json").values["a.b.c"]).toBe(1);
+  });
+
+  it("writes atomically, reports a failed save once and keeps the old values", async () => {
+    const rename = vi.fn(realRename);
+    const { file } = await KeyedFile.load(dir, "settings.json", { rename });
+    await file.set("a.b.c", 1);
+    const failed = vi.fn();
+    file.onSaveFailed = failed;
+    rename.mockRejectedValue(new Error("disk full"));
+    await expect(file.set("a.b.c", 2)).rejects.toThrow("disk full");
+    await expect(file.set("a.b.c", 3)).rejects.toThrow("disk full");
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(file.values()["a.b.c"]).toBe(1);
+    expect(readJson("settings.json").values["a.b.c"]).toBe(1);
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("serializes concurrent sets", async () => {
+    const { file } = await KeyedFile.load(dir, "settings.json");
+    await Promise.all([file.set("a.b.c", 1), file.set("a.b.d", 2), file.remove("a.b.c")]);
+    expect(readJson("settings.json").values).toEqual({ "a.b.d": 2 });
+  });
+});
+
+describe("SettingsStores.load", () => {
+  it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
+    const r = await SettingsStores.load(dir);
+    expect(r.notice).toBeUndefined();
+    expect(r.badIds).toEqual([]);
+    expect(r.user.values()).toEqual({});
+    expect(r.machine.values()).toEqual({});
+    expect(r.state.get()).toEqual(DEFAULT_STATE);
+  });
+
+  it("names every core setting with a bad value, with one notice for all of them", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        version: 2,
+        values: { "kinetic.appearance.uiScale": 9, "kinetic.output.runsKept": "many" },
+      }),
+    );
+    writeFileSync(
+      join(dir, "machine.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.editing.editorCommand": "code" } }),
+    );
+    const r = await SettingsStores.load(dir);
+    expect(r.badIds).toEqual([
+      "kinetic.appearance.uiScale",
+      "kinetic.editing.editorCommand",
+      "kinetic.output.runsKept",
+    ]);
+    expect(r.notice).toBe(
+      "Some settings had values Kinetic can't use, so their defaults are in use.",
+    );
+  });
+});
+
+describe("LegacySettingsView (the old bridge shape, until the bridge moves)", () => {
+  it("reads each value from its new home", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        version: 2,
+        values: {
+          "kinetic.appearance.uiScale": 1.5,
+          "kinetic.layout.presets": [{ name: "A", layout: {} }],
+        },
+      }),
+    );
+    writeFileSync(
+      join(dir, "machine.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.editing.editorCommand": "kate {file}" } }),
+    );
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/r"] }));
+    const view = new LegacySettingsView(await SettingsStores.load(dir));
+    expect(view.get()).toMatchObject({
+      uiScale: 1.5,
+      editorCommand: "kate {file}",
+      userPresets: [{ name: "A", layout: {} }],
+      recent: ["/r"],
+    });
+  });
+
+  it("writes each part of a patch to its home, and rejects a bad value", async () => {
+    const view = new LegacySettingsView(await SettingsStores.load(dir));
+    await view.update({ uiScale: 1.25, editorCommand: "kate {file}", recent: ["/a"] });
+    expect(readJson("settings.json").values).toEqual({ "kinetic.appearance.uiScale": 1.25 });
+    expect(readJson("machine.json").values).toEqual({
+      "kinetic.editing.editorCommand": "kate {file}",
+    });
+    expect(readJson("state.json").recent).toEqual(["/a"]);
+    await view.update({ editorCommand: undefined });
+    expect(readJson("machine.json").values).toEqual({});
+    expect(view.get().editorCommand).toBeUndefined();
+    await expect(view.update({ uiScale: 9 })).rejects.toThrow();
+    await expect(view.update({ editorCommand: "code" })).rejects.toThrow();
+    expect(view.get().uiScale).toBe(1.25);
+  });
+
+  it("reports a failed save once across the three files", async () => {
+    const rename = vi.fn().mockRejectedValue(new Error("disk full"));
+    const view = new LegacySettingsView(await SettingsStores.load(dir, { rename }));
+    const failed = vi.fn();
+    view.onSaveFailed = failed;
+    await expect(view.update({ uiScale: 1.5, recent: ["/a"] })).rejects.toThrow("disk full");
+    await expect(view.update({ editorCommand: "kate {file}" })).rejects.toThrow("disk full");
+    expect(failed).toHaveBeenCalledTimes(1);
   });
 });
 

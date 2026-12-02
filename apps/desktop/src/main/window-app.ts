@@ -15,7 +15,7 @@ import {
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
-import { clampBounds, SettingsStore } from "./settings.js";
+import { clampBounds, LegacySettingsView, SettingsStores } from "./settings.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -70,8 +70,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
-  const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
+  const stores = await SettingsStores.load(app.getPath("userData"));
+  const { notice } = stores;
   if (notice) diagnostics.log("warn", notice);
+  if (stores.badIds.length > 0)
+    diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
+  // the old bridge shape over the new stores, until the bridge moves (plan Task 6)
+  const settings = new LegacySettingsView(stores);
   // How the last session ended, read before this one marks itself as running. Only the window app
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
@@ -206,7 +211,7 @@ const SAVE_DEBOUNCE_MS = 300;
 /** Saves the window's position, size and maximized state 300 ms after the last change. */
 function trackWindowState(
   win: BrowserWindow,
-  settings: SettingsStore,
+  settings: LegacySettingsView,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
 ): { flush(): Promise<void> } {
   let timer: NodeJS.Timeout | undefined;
