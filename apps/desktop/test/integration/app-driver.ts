@@ -5,6 +5,7 @@
  */
 import {
   clipboard,
+  app as electronApp,
   type KeyboardInputEvent,
   Menu,
   type MouseInputEvent,
@@ -35,7 +36,7 @@ type Cmd =
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "crashRenderer" }
-  | { id: number; cmd: "reload" }
+  | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -50,6 +51,10 @@ const size = JSON.parse(process.env.KINETIC_WINDOW_SIZE ?? '{"width":1280,"heigh
 };
 const userDataDir = process.env.KINETIC_USER_DATA;
 const folder = process.env.KINETIC_FOLDER;
+// Test-only: hand the launch folder over this much later, as a slow first open (the project's
+// first bundle) would, so the harness's launch wait can be tested against a slow open.
+const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
+const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
@@ -61,8 +66,15 @@ startWindowApp({
   size,
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
-  ...(folder ? { folder } : {}),
+  ...(folder && !delayOpen ? { folder } : {}),
 }).then((app) => {
+  if (delayOpen) {
+    // the path a later launch's folder takes (the first instance's second-instance event)
+    setTimeout(
+      () => electronApp.emit("second-instance", {}, [], process.cwd(), { folder }),
+      openDelayMs,
+    );
+  }
   const wc = app.window.webContents;
   // Console errors of the UI window, for the "no console errors" checks.
   const errors: string[] = [];
@@ -72,23 +84,143 @@ startWindowApp({
   // A shown window gets keyboard focus from the OS; the hidden off-screen one has to ask for it,
   // or the page never has focus and :focus / :focus-visible never match.
   app.window.focus();
+  // How long an odd answer from the page waits for Electron to report why (see pageBound).
+  const LOSS_GRACE_MS = 2000;
+  // Page loss, for pageBound: counted for the whole run, so a step that ends after a crash or a
+  // navigation can tell, whichever of the event and the step's own answer comes first.
+  let navigations = 0;
+  let gone = 0;
+  let goneReason = "";
+  wc.on("did-start-navigation", (d) => {
+    if (d.isMainFrame && !d.isSameDocument) navigations++;
+  });
+  // first in line: the app's own crash recovery reloads from its listener, and that navigation
+  // must find the crash already counted
+  wc.prependListener("render-process-gone", (_e, d) => {
+    gone++;
+    goneReason = d.reason;
+  });
+  /**
+   * Runs one step that needs the page (a barrier, a reload) and fails it by name if the page's
+   * renderer dies, its load fails, it navigates away (`navigation`), or `boundMs` passes first.
+   * Without this a crash or a navigation mid-step rejects with Electron's own words, resolves
+   * with nothing, or never answers, and settle() hangs until the test runner's timeout.
+   */
+  const pageBound = <T>(
+    what: string,
+    boundMs: number,
+    navigation: boolean,
+    step: () => Promise<T>,
+    valid: (v: T) => boolean = () => true,
+  ): Promise<T> =>
+    new Promise<T>((resolve, reject) => {
+      const nav0 = navigations;
+      const gone0 = gone;
+      const lost = () =>
+        gone !== gone0 || wc.isCrashed()
+          ? new Error(`${what}: the page's renderer is gone (${goneReason || "crashed"})`)
+          : navigation && navigations !== nav0
+            ? new Error(`${what}: the page navigated away (a reload or a load) before it finished`)
+            : null;
+      let done = false;
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      /** Ends the step once: false if it has already ended. */
+      const stop = () => {
+        if (done) return false;
+        done = true;
+        clearTimeout(timer);
+        clearTimeout(grace);
+        wc.off("render-process-gone", onLost);
+        wc.off("did-start-navigation", onLost);
+        wc.off("did-fail-load", onFail);
+        return true;
+      };
+      const fail = (e: Error) => {
+        if (stop()) reject(e);
+      };
+      const onLost = () => {
+        const e = lost();
+        if (e) fail(e);
+      };
+      const onFail = (
+        _e: unknown,
+        code: number,
+        desc: string,
+        _url: string,
+        isMainFrame: boolean,
+      ) => {
+        if (isMainFrame) fail(new Error(`${what}: the page failed to load (${code} ${desc})`));
+      };
+      // the bound: fails the step (a timer that rejects, not a sleep)
+      const timer = setTimeout(() => {
+        if (!done) fail(new Error(`${what}: no answer from the page in ${boundMs}ms`));
+      }, boundMs);
+      // after the counters' own listeners (added first), so lost() sees the event counted
+      wc.on("render-process-gone", onLost);
+      wc.on("did-start-navigation", onLost);
+      wc.on("did-fail-load", onFail);
+      // Electron can answer for a lost page (reject with "Render frame was disposed", or resolve
+      // with nothing) before it reports the crash or the navigation: an odd ending waits a
+      // moment for that report (or fails at once on it), so the error names what happened.
+      const ended = (odd: Error | null, v?: T) => {
+        const e = lost();
+        if (e) fail(e);
+        else if (!odd) {
+          if (stop()) resolve(v as T);
+        } else {
+          grace = setTimeout(() => {
+            if (!done) fail(lost() ?? odd);
+          }, LOSS_GRACE_MS);
+        }
+      };
+      step().then(
+        (v) =>
+          ended(valid(v) ? null : new Error(`${what}: the page answered ${JSON.stringify(v)}`), v),
+        (err: unknown) => ended(err instanceof Error ? err : new Error(String(err))),
+      );
+    });
   // One barrier at a time; each waits for its own marker by number (see barrierIds), so a marker
   // that arrives after its barrier timed out cannot satisfy the next one.
   let barriers: Promise<unknown> = Promise.resolve();
   const ids = barrierIds();
-  const barrier = async (timeoutMs: number) => {
-    const state = (await wc.executeJavaScript(
-      "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
-    )) as { page: string; markers: number } | null;
-    if (!state) throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
-    const n = ids.next(state);
-    // The marker goes through the same input queue as every event sent before it (see
-    // installTestInput in src/ui/test-hooks.ts for why it cannot overtake them).
-    const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
-    wc.sendInputEvent({ type: "keyDown", ...marker });
-    wc.sendInputEvent({ type: "keyUp", ...marker });
-    return await wc.executeJavaScript(`window.__kineticTest.input.whenMarker(${n}, ${timeoutMs})`);
-  };
+  // Each of the page's two waits (marker seen, frames drawn) has its own timeoutMs bound; the
+  // driver's bound is past both, so the page's own, more specific error comes first.
+  const barrier = (timeoutMs: number) =>
+    pageBound(
+      "settle",
+      2 * timeoutMs + 2000,
+      true,
+      async () => {
+        const state = (await wc.executeJavaScript(
+          "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
+        )) as { page: string; markers: number } | null;
+        if (!state) {
+          throw new Error("settle needs test hooks (window.__kineticTest.input is missing)");
+        }
+        if (typeof state.page !== "string" || !/^[\w-]+$/.test(state.page)) {
+          throw new Error(`settle: the page's token is not one it makes (${String(state.page)})`);
+        }
+        const n = ids.next(state);
+        // The marker goes through the same input queue as every event sent before it (see
+        // installTestInput in src/ui/test-hooks.ts for why it cannot overtake them).
+        const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
+        wc.sendInputEvent({ type: "keyDown", ...marker });
+        wc.sendInputEvent({ type: "keyUp", ...marker });
+        // Still the page whose count picked n? A reload in between sent the marker to a new page,
+        // which counts it as its first, so marker n would never come.
+        const seen = await wc.executeJavaScript(`(() => {
+        const i = window.__kineticTest?.input;
+        return i && i.page === ${JSON.stringify(state.page)} ? i.whenMarker(${n}, ${timeoutMs}) : "new page";
+      })()`);
+        if (seen === "new page") {
+          throw new Error(
+            `settle: the page was reloaded after marker ${n} was counted for it; the marker went to the new page`,
+          );
+        }
+        return seen;
+      },
+      (seen) => typeof seen === "number",
+    );
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
       case "eval":
@@ -143,10 +275,12 @@ startWindowApp({
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a
         // navigation, which the window refuses (will-navigate).
-        const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
-        wc.reload();
-        await loaded;
-        return { ok: true };
+        return await pageBound("reload", c.timeoutMs, false, async () => {
+          const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
+          wc.reload();
+          await loaded;
+          return { ok: true };
+        });
       }
       case "crashRenderer":
         // Killed from outside, as the OS or an out-of-memory killer would; forcefullyCrashRenderer

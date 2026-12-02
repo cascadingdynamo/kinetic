@@ -4,7 +4,13 @@
  * fail loudly instead of passing on a state that was already there.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  OPEN_WAIT_MS,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -28,6 +34,25 @@ function moves(a: AppHarness, n = 30): [number, number] {
 }
 
 const PALETTE = "!!document.querySelector('[data-palette]')";
+
+/**
+ * Makes the page's barrier wait never answer, as a page stuck before the marker would, and
+ * notes when a barrier has reached it (`STALLED`).
+ */
+const STALL_MARKER = `(() => {
+  window.__kineticTest.input.whenMarker = () => { window.__stalled = true; return new Promise(() => {}); };
+  return true; })()`;
+const STALLED = "window.__stalled === true";
+
+/** Settles, and gives back how it failed (null if it did not) and how long it took. */
+async function settleOutcome(a: AppHarness) {
+  const t = Date.now();
+  const error = await a.settle().then(
+    () => null,
+    (e: unknown) => (e instanceof Error ? e.message : String(e)),
+  );
+  return { error, ms: Date.now() - t };
+}
 
 describe("app harness", () => {
   it("settle waits for coalesced moves", async () => {
@@ -210,5 +235,70 @@ describe("app harness", () => {
   it("a normal launch has no barrier listener, and settle says why", async () => {
     app = await launchApp({ size: [1280, 800], testHooks: false });
     await expect(app.settle()).rejects.toThrow(/test hooks/);
+  });
+  it("a launch folder that opens after the input bound still opens, within the open bound", async () => {
+    // The first open bundles the project (esbuild), which can take longer than an input's
+    // effect: the launch-folder wait has its own bound, OPEN_WAIT_MS, not INPUT_WAIT_MS.
+    expect(OPEN_WAIT_MS).toBeGreaterThan(INPUT_WAIT_MS + 2000);
+    app = await launchApp({
+      size: [1280, 800],
+      folder: EXAMPLE_PROJECT,
+      openDelayMs: INPUT_WAIT_MS + 1000,
+    });
+    expect(await app.ui("!!document.querySelector('[data-start-screen]')")).toBe(false);
+  }, 90_000);
+
+  it("the open bound is per launch, and a launch past it fails by name and leaves nothing running", async () => {
+    await expect(
+      launchApp({
+        size: [1280, 800],
+        folder: EXAMPLE_PROJECT,
+        openDelayMs: 4000,
+        openTimeoutMs: 500,
+      }),
+    ).rejects.toThrow(/waitFor\(the launch folder handled .*\): still false after 500ms/);
+  });
+
+  it("a renderer crash during settle fails it by name, and later settles still work", async () => {
+    const a = await start();
+    await a.ui(STALL_MARKER);
+    const outcome = settleOutcome(a);
+    await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
+    await a.crashRenderer();
+    const { error, ms } = await outcome;
+    expect(error).toMatch(/settle: the page's renderer is gone \(\w+\)/);
+    expect(ms).toBeLessThan(INPUT_WAIT_MS); // the crash ended it, not a bound
+    // the app's crash recovery reloads the page; the barrier chain is not wedged
+    await a.waitFor("!!window.__kineticTest?.input", {
+      timeoutMs: OPEN_WAIT_MS,
+      label: "the page is back after the crash",
+    });
+    await a.settle();
+  });
+
+  it("a reload during settle fails it by name, and later settles still work", async () => {
+    const a = await start();
+    await a.ui(STALL_MARKER);
+    const outcome = settleOutcome(a);
+    await a.waitFor(STALLED, { label: "the barrier is waiting in the page" });
+    await a.reload();
+    const { error, ms } = await outcome;
+    expect(error).toMatch(/settle: the page navigated away/);
+    expect(ms).toBeLessThan(INPUT_WAIT_MS);
+    await a.settle();
+  });
+
+  it("a reload between the marker count read and the marker fails settle by name", async () => {
+    // The page token reads as a new page the second time only: as if a reload landed after
+    // the barrier read the count, so its marker went to a page that counts from 0.
+    const a = await start();
+    await a.ui(`(() => {
+      const i = window.__kineticTest.input, real = i.page;
+      let reads = 0;
+      Object.defineProperty(i, "page", { get: () => (++reads === 2 ? "a-new-page" : real) });
+      return true; })()`);
+    const { error } = await settleOutcome(a);
+    expect(error).toMatch(/settle: the page was reloaded after marker 1 was counted/);
+    await a.settle();
   });
 });

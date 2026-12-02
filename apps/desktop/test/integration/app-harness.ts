@@ -33,6 +33,14 @@ export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEve
 export const INPUT_WAIT_MS = 10_000;
 
 /**
+ * The bound on opening a project: `launchApp`'s wait for its launch folder, and a page reload.
+ * Longer than INPUT_WAIT_MS because the first open bundles the project with esbuild, which
+ * alone can take seconds on a loaded machine. Like INPUT_WAIT_MS, it only decides how long a
+ * real failure takes to report.
+ */
+export const OPEN_WAIT_MS = 20_000;
+
+/**
  * True once no animation or transition in the page is still running (infinite ones, such as a
  * spinner, never finish and are not counted): what a screenshot waits for instead of a delay.
  */
@@ -133,6 +141,10 @@ export async function launchApp(o: {
   testHooks?: boolean;
   /** Extra command-line switches for Electron (e.g. "--no-sandbox"). */
   args?: string[];
+  /** How long to wait for `folder` to be handled (default OPEN_WAIT_MS). */
+  openTimeoutMs?: number;
+  /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
+  openDelayMs?: number;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
@@ -148,6 +160,7 @@ export async function launchApp(o: {
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
+      ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
     },
   });
 
@@ -278,7 +291,7 @@ export async function launchApp(o: {
       await driver.call({ cmd: "reducedMotion", on });
     },
     async reload() {
-      await driver.call({ cmd: "reload" });
+      await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
     },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
@@ -297,11 +310,20 @@ export async function launchApp(o: {
   if (o.folder) {
     // The project opens a moment after the page loads; until then the start screen is up and
     // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
-    // with its error.
-    await harness.waitFor(
-      "!document.querySelector('[data-start-screen]') || !!document.querySelector('[data-start-error]')",
-      { label: "the launch folder handled (project open, or the start screen's error)" },
-    );
+    // with its error. Its own bound: the first open bundles the project (see OPEN_WAIT_MS).
+    try {
+      await harness.waitFor(
+        "!document.querySelector('[data-start-screen]') || !!document.querySelector('[data-start-error]')",
+        {
+          label: "the launch folder handled (project open, or the start screen's error)",
+          timeoutMs: o.openTimeoutMs ?? OPEN_WAIT_MS,
+        },
+      );
+    } catch (e) {
+      // the caller never gets the harness, so nothing else would quit this app
+      await harness.quit().catch(() => {});
+      throw e;
+    }
   }
   return harness;
 }

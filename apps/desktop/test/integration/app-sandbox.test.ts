@@ -11,6 +11,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  OPEN_WAIT_MS,
   tabInto,
 } from "./app-harness.js";
 
@@ -28,10 +29,10 @@ afterEach(async () => {
 async function start(args?: string[]): Promise<AppHarness> {
   app = await launchApp({ size: SIZE, folder: EXAMPLE_PROJECT, ...(args ? { args } : {}) });
   // The project is open once the check count has a number. Opening the example project (first
-  // build and draw) takes longer than an input's effect, hence the longer bound.
+  // build and draw) takes longer than an input's effect, hence the project-open bound.
   await app.waitFor(`!!document.querySelector('[data-status="checks"][data-count]')`, {
     label: "the project opened",
-    timeoutMs: 20_000,
+    timeoutMs: OPEN_WAIT_MS,
   });
   return app;
 }
