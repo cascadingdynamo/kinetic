@@ -1,6 +1,11 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseLaunch, reportedAppVersion, testHooksEnabled } from "../../src/main/launch-args.js";
+import {
+  parseLaunch,
+  reportedAppVersion,
+  testHooksEnabled,
+  userArgs,
+} from "../../src/main/launch-args.js";
 
 const here = resolve(import.meta.dirname);
 
@@ -18,6 +23,26 @@ describe("parseLaunch", () => {
   it("anything else goes to the CLI (which reports the usage error)", () => {
     expect(parseLaunch(["nonsense-xyz"], here)).toEqual({ mode: "cli" });
     expect(parseLaunch(["--json"], here)).toEqual({ mode: "cli" });
+  });
+});
+
+describe("userArgs", () => {
+  // The AppImage's AppRun runs `kinetic --no-sandbox "$@"` where the sandbox is blocked (Ubuntu
+  // 24.04), and Electron keeps that switch in process.argv.
+  it("drops the --no-sandbox a launcher puts in front", () => {
+    expect(userArgs(["--no-sandbox"])).toEqual([]);
+    expect(userArgs(["--no-sandbox", "export", "d", "--out", "o.mp4"])).toEqual([
+      "export",
+      "d",
+      "--out",
+      "o.mp4",
+    ]);
+    expect(parseLaunch(userArgs(["--no-sandbox"]))).toEqual({ mode: "window" });
+  });
+  it("keeps everything else", () => {
+    expect(userArgs([])).toEqual([]);
+    expect(userArgs(["--json"])).toEqual(["--json"]);
+    expect(userArgs(["validate", "--no-sandbox"])).toEqual(["validate", "--no-sandbox"]);
   });
 });
 

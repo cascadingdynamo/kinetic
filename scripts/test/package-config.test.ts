@@ -1,0 +1,156 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+// @ts-expect-error plain .mjs script
+import * as stager from "../package/stage.mjs";
+
+const { stagedPackageJson } = stager as {
+  stagedPackageJson: (o: { version: string; esbuild: string }) => Record<string, unknown>;
+};
+
+const config = createRequire(import.meta.url)("../../apps/desktop/electron-builder.config.cjs") as {
+  appId: string;
+  productName: string;
+  asar: boolean;
+  asarUnpack: string[];
+  toolsets: { appimage: string };
+  copyright: string;
+  linux: {
+    target: string[];
+    category: string;
+    executableName: string;
+    artifactName?: string;
+    maintainer: string;
+    vendor?: string;
+  };
+  appImage: { artifactName: string };
+  deb: { depends?: string[]; afterInstall?: string; artifactName: string };
+  win: { target: string[] };
+  nsis: { oneClick: boolean; perMachine: boolean; artifactName: string };
+  directories: { app: string; output: string };
+  publish?: { provider: string; owner: string; repo: string; releaseType?: string };
+  extraFiles?: { from: string; to: string }[];
+  files?: string[];
+};
+
+describe("electron-builder config", () => {
+  it("names the app", () => {
+    expect(config.appId).toBe("io.github.cascadingdynamo.kinetic");
+    expect(config.productName).toBe("Kinetic");
+  });
+
+  it("unpacks esbuild's binary from the asar", () => {
+    expect(config.asar).toBe(true);
+    expect(config.asarUnpack).toContain("node_modules/esbuild/**");
+    expect(config.asarUnpack).toContain("node_modules/@esbuild/**");
+  });
+
+  it("builds AppImage and deb with the static AppImage runtime", () => {
+    expect(config.linux.target).toEqual(["AppImage", "deb"]);
+    expect(config.linux.category).toBe("AudioVideo");
+    expect(config.toolsets.appimage).toBe("1.0.3");
+    expect(config.linux.executableName).toBe("kinetic");
+  });
+
+  it("does not depend on libfuse2 and keeps the default AppArmor after-install", () => {
+    expect((config.deb.depends ?? []).join(" ")).not.toContain("libfuse2");
+    expect(config.deb.afterInstall).toBeUndefined();
+  });
+
+  it("builds a per-user, two-step NSIS installer", () => {
+    expect(config.win.target).toEqual(["nsis"]);
+    expect(config.nsis.oneClick).toBe(false);
+    expect(config.nsis.perMachine).toBe(false);
+  });
+
+  it("names the artifacts", () => {
+    expect(config.nsis.artifactName).toBe("Kinetic-${version}-windows-x64-setup.exe");
+    expect(config.appImage.artifactName).toBe("Kinetic-${version}-linux-x64.AppImage");
+    expect(config.deb.artifactName).toBe("kinetic_${version}_amd64.deb");
+  });
+
+  it("leaves the staging marker out of the package", () => {
+    expect(config.files).toEqual(["**/*", "!.kinetic-stage"]);
+  });
+
+  it("packs the staged folder and writes outside it", () => {
+    expect(config.directories.app).toBe("apps/desktop/release/app");
+    expect(config.directories.output).toBe("apps/desktop/release/out");
+  });
+
+  it("writes latest.yml / latest-linux.yml for a future updater, pointing at this repo", () => {
+    // npm run package passes --publish never: the workflow uploads, electron-builder never does.
+    expect(config.publish).toEqual({
+      provider: "github",
+      owner: "cascadingdynamo",
+      repo: "kinetic",
+      releaseType: "release",
+    });
+  });
+
+  it("ships Kinetic's licence and third-party notices next to the executable", () => {
+    // extraFiles land beside Electron's own LICENSE.electron.txt and LICENSES.chromium.html.
+    expect(config.extraFiles).toEqual([
+      { from: "LICENSE", to: "LICENSE" },
+      { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
+    ]);
+  });
+});
+
+describe("package metadata (the .deb control file, the Windows file properties)", () => {
+  it("names the maintainer and the copyright holder by the public GitHub handle", () => {
+    expect(config.linux.maintainer).toBe(
+      "cascadingdynamo <cascadingdynamo@users.noreply.github.com>",
+    );
+    expect(config.linux.vendor ?? config.linux.maintainer).toContain("cascadingdynamo");
+    expect(config.copyright).toBe("Copyright (C) 2026 cascadingdynamo");
+  });
+
+  it("stages the licence and the homepage electron-builder copies into the .deb", () => {
+    const pkg = stagedPackageJson({ version: "1.2.3-4", esbuild: "0.28.2" });
+    expect(pkg).toMatchObject({
+      name: "kinetic",
+      productName: "Kinetic",
+      version: "1.2.3-4",
+      license: "GPL-3.0-or-later",
+      homepage: "https://github.com/cascadingdynamo/kinetic",
+      main: "dist/main.cjs",
+      desktopName: "kinetic.desktop",
+      dependencies: { esbuild: "0.28.2" },
+    });
+  });
+
+  it("stages the repo's own licence", () => {
+    const root = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../package.json"), "utf8"),
+    ) as { license: string };
+    expect(stagedPackageJson({ version: "1.2.3", esbuild: "0" }).license).toBe(root.license);
+  });
+});
+
+describe("electron-builder config: Windows file version", () => {
+  const load = (env: Record<string, string>) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        'const c = require("./apps/desktop/electron-builder.config.cjs"); console.log(JSON.stringify({ v: c.buildVersion ?? null, n: c.buildNumber ?? null }))',
+      ],
+      {
+        cwd: join(import.meta.dirname, "../.."),
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+      },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(r.stdout) as { v: string | null; n: string | null };
+  };
+  it("uses the four numbers npm run package passes for the Windows build", () => {
+    expect(load({ KINETIC_WINDOWS_FILE_VERSION: "0.6.0.42" })).toEqual({ v: "0.6.0.42", n: "42" });
+  });
+  it("leaves the Linux build's version alone", () => {
+    expect(load({ KINETIC_WINDOWS_FILE_VERSION: "" })).toEqual({ v: null, n: null });
+  });
+});

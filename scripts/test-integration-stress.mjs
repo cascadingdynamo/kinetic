@@ -17,6 +17,7 @@ import { availableParallelism, freemem, constants as osConstants } from "node:os
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -155,7 +156,7 @@ async function until(test, ms) {
   return true;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   let opts;
   try {
     opts = parseArgs(process.argv.slice(2), { cpus: availableParallelism() });

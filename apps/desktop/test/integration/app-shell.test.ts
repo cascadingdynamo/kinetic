@@ -161,3 +161,12 @@ describe("entry point", () => {
     expect(() => JSON.parse(r.stdout)).not.toThrow();
   });
 });
+
+describe.skipIf(process.platform !== "linux")("app id", () => {
+  it("is kinetic, so the taskbar matches the window to the Kinetic .desktop entry and icon", async () => {
+    // The test window is off-screen (no native window to read a WM_CLASS from), so this reads
+    // the value Chromium derives the Wayland app_id and X11 WM_CLASS from.
+    app = await launchApp({ size: [1280, 800] });
+    expect(await app.desktopName()).toBe("kinetic.desktop");
+  });
+});

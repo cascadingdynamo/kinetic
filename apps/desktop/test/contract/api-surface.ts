@@ -4,7 +4,7 @@
  * CLI: `tsx apps/desktop/test/contract/api-surface.ts --write` rewrites api-surface.snap.txt.
  */
 import { spawnSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export const repoRoot = join(import.meta.dirname, "..", "..", "..", "..");
@@ -128,11 +128,23 @@ export function assertReleaseBump(cwd: string): { skipped?: string } {
   return {};
 }
 
-if (
-  process.argv[1] &&
-  import.meta.filename === process.argv[1] &&
-  process.argv.includes("--write")
-) {
+/**
+ * Whether this file is the script being run. Compared as real paths (case-folded on Windows), so
+ * a linked checkout path still runs it; the same rule as scripts/is-main.mjs, which this composite
+ * TypeScript project cannot import.
+ */
+function isMain(): boolean {
+  const started = process.argv[1];
+  if (!started) return false;
+  try {
+    const fold = (p: string) => (process.platform === "win32" ? p.toLowerCase() : p);
+    return fold(realpathSync(import.meta.filename)) === fold(realpathSync(started));
+  } catch {
+    return false;
+  }
+}
+
+if (isMain() && process.argv.includes("--write")) {
   writeFileSync(SNAPSHOT_PATH, apiSurface(readFileSync(join(repoRoot, INDEX_PATH), "utf8")));
   console.log(`wrote ${SNAPSHOT_PATH}`);
 }

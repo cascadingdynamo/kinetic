@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.1.0";
+export const KINETIC_API_VERSION = "0.2.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -117,6 +117,13 @@ export interface ProjectSnapshot {
 export interface KineticApi {
   readonly apiVersion: string;
   readonly owner: string;
+  app: {
+    /**
+     * The app started with Chromium's sandbox off (`--no-sandbox`, e.g. the AppImage where the
+     * OS blocks the sandbox). Fixed for the session.
+     */
+    readonly sandboxDisabled: boolean;
+  };
   registerPanel(panel: ApiPanel): Unregister;
   registerCommand(command: ApiCommand): Unregister;
   /** Runs any registered command; rejects for an unknown id. */

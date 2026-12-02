@@ -269,6 +269,22 @@ describe("commands", () => {
     ).not.toBe("none");
   });
 
+  it("the palette lists no example command", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    press(app, "K", ["control"]);
+    await until(app, PALETTE);
+    await until(app, "document.querySelectorAll('[data-palette] [role=option]').length > 0");
+    const titles = (await app.ui(
+      "[...document.querySelectorAll('[data-palette] [role=option]')].map(o => o.textContent)",
+    )) as string[];
+    expect(titles.filter((t) => /example/i.test(t))).toEqual([]);
+    type(app, "example");
+    await until(app, "!!document.querySelector('.k-palette-empty')");
+    expect(await app.ui("document.querySelectorAll('[data-palette] [role=option]').length")).toBe(
+      0,
+    );
+  });
+
   it("Ctrl+K again closes the palette", async () => {
     app = await launchApp({ size: [1280, 800] });
     press(app, "K", ["control"]);

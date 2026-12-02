@@ -92,6 +92,8 @@ function subscribeProject(onChange: () => void): Unregister {
 
 export interface HostDeps {
   copyText(text: string): Promise<void>;
+  /** Left out: read from the bridge (false without one). */
+  sandboxDisabled?: boolean;
 }
 const defaultDeps: HostDeps = {
   copyText: (text) => window.kinetic.clipboard.writeText(text),
@@ -116,6 +118,11 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
   const api: KineticApi = {
     apiVersion: KINETIC_API_VERSION,
     owner,
+    app: Object.freeze({
+      sandboxDisabled:
+        deps.sandboxDisabled ??
+        (typeof window !== "undefined" && window.kinetic?.app?.sandboxDisabled === true),
+    }),
     registerPanel(panel) {
       own("Panel", panel.id);
       return track(registerPanel({ ...panel, props: { api } }));

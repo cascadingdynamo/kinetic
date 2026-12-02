@@ -2,7 +2,7 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-packaging-in-progress.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md` for background).
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
@@ -52,7 +52,7 @@ Adding to one of these must not need edits elsewhere.
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |
-| Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/` and may import only that file |
+| Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/<name>/` and may import only their own folder, that file, the kit (`apps/desktop/src/ui/look/kit/`), the icons (`apps/desktop/src/ui/look/icons.tsx`) and React; never the store, layout, registries, bridge or another extension (`npm run arch` enforces it) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 
@@ -74,7 +74,7 @@ Stop and propose where it should plug in (or a new extension point) before writi
 
 ## Docs
 Docs stay organized and current by machine checks (`npm run docs:check`, part of `check:fast`). Why: `docs/decisions/0003-documentation-hygiene.md`.
-- **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, tooling) with its code globs and the docs that describe it. Every glob must match a file.
+- **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, packaging, tooling) with its code globs and the docs that describe it. Every glob must match a file.
 - **Hub rule:** README.md, this file and `docs/README.md` are hubs: short, they link to topic files. When a doc grows, split it into `docs/guide/<topic>.md`, link it from a hub and add it to the doc map. An unlinked or unmapped doc fails the check. Prefer merging or deleting over adding.
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
 - **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
@@ -85,10 +85,11 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 ## Commands
 - `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
-- `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always)
+- `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always, `=xvfb` forces Xvfb as CI does)
 - `npm run test:integration:stress -- [files...] [--load N] [--runs R]` runs the integration tests R times under full CPU load to shake out races; refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
+- `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; building the Windows installer on Linux needs `wine`). Guide: `docs/guide/packaging.md`

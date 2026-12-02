@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { globSync, readFileSync } from "node:fs";
-import { matchesGlob } from "node:path";
-import { pathToFileURL } from "node:url";
+import { existsSync, globSync, readFileSync } from "node:fs";
+import { matchesGlob, posix } from "node:path";
 
 export type Finding = { file: string; line: number; problem: string };
 export type Area = { name: string; code: string[]; docs: string[] };
@@ -44,6 +43,55 @@ export function git(root: string, ...args: string[]): string {
   });
 }
 
+/**
+ * What a doc may call an existing repo path.
+ *
+ * In a git work tree, a path exists only if git tracks it (`git ls-files`: the index, so staged
+ * files count) or it is a folder holding a tracked file. Gitignored build output and untracked
+ * scratch files on disk do not count, so a local run and a clean CI checkout give the same result.
+ *
+ * Outside a git work tree (an exported tarball, a test fixture without `git init`) there is
+ * nothing to ask, so it falls back to the file system. Any other git failure throws: a broken git
+ * setup must not silently switch the check to the disk.
+ */
+export type RepoPaths = {
+  /** True if `rel` (relative to the root, `/` separated) is a tracked file or a folder holding one. */
+  exists(rel: string): boolean;
+  /** Tracked files in git mode, else undefined (callers glob the disk). */
+  files: string[] | undefined;
+};
+
+export function repoPaths(root: string): RepoPaths {
+  const files = trackedFiles(root);
+  if (!files) {
+    return { exists: (rel) => existsSync(`${root}/${rel}`), files: undefined };
+  }
+  const known = new Set<string>([""]);
+  for (const f of files) {
+    known.add(f);
+    for (let d = posix.dirname(f); d !== "."; d = posix.dirname(d)) {
+      if (known.has(d)) break;
+      known.add(d);
+    }
+  }
+  return { exists: (rel) => known.has(normalizeRel(rel)), files };
+}
+
+function normalizeRel(rel: string): string {
+  const n = posix.normalize(rel).replace(/\/+$/, "");
+  return n === "." ? "" : n;
+}
+
+function trackedFiles(root: string): string[] | undefined {
+  try {
+    return git(root, "ls-files", "-z").split("\0").filter(Boolean);
+  } catch (e) {
+    const stderr = String((e as { stderr?: unknown }).stderr ?? "");
+    if (/not a git repository/i.test(stderr)) return undefined;
+    throw e;
+  }
+}
+
 /** Docs checked for stale references: hubs plus docs/** minus history folders. */
 export function scannedDocs(root: string): string[] {
   return expand(root, ["README.md", "CLAUDE.md", "docs/**/*.md"]).filter(
@@ -51,9 +99,8 @@ export function scannedDocs(root: string): string[] {
   );
 }
 
-export function isMain(metaUrl: string): boolean {
-  return process.argv[1] !== undefined && metaUrl === pathToFileURL(process.argv[1]).href;
-}
+/** Whether the module at `metaUrl` is the script being run, also through a linked path. */
+export { isMain } from "../is-main.mjs";
 
 export function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);

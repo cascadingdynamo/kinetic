@@ -125,6 +125,20 @@ export function AlertIcon({ size }: IconProps) {
     </Svg>
   );
 }
+/**
+ * A protection that needs attention (the sandbox badge): a shield outline with an
+ * exclamation mark (the same stem and dot as ErrorIcon). Not a warning triangle, so it
+ * never reads as a check warning.
+ */
+export function ShieldAlertIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z" />
+      <path d="M8 5v3.5" />
+      <path d="M8 10.75v.01" />
+    </Svg>
+  );
+}
 export function LoopIcon({ size }: IconProps) {
   return (
     <Svg size={size}>

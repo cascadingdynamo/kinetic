@@ -19,12 +19,13 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number }
-  | { id: number; cmd: "capture" }
+  | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
+  | { id: number; cmd: "desktopName" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -102,7 +103,7 @@ startWindowApp({
         return await run;
       }
       case "capture":
-        return (await wc.capturePage()).toPNG().toString("base64");
+        return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":
         app.window.setSize(c.width, c.height);
         return { ok: true };
@@ -116,6 +117,10 @@ startWindowApp({
         return app.window.getTitle();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "desktopName":
+        // app.setDesktopName() writes it here, and Chromium takes the Wayland app_id and the X11
+        // WM_CLASS from it (the name without ".desktop"). Electron has no getter.
+        return process.env.CHROME_DESKTOP ?? null;
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
         if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");

@@ -10,8 +10,10 @@ import { fileURLToPath } from "node:url";
 import { app, BrowserWindow, type Session, session } from "electron";
 import type { Diagnostics } from "../diagnostics/index.js";
 import { UI_CSP } from "../host/csp.js";
+import { SANDBOX_OFF_ARG } from "../shared/sandbox.js";
 import { reportedAppVersion } from "./launch-args.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
+import { sandboxDisabled } from "./sandbox.js";
 import { registerSchemes } from "./schemes.js";
 
 export { UI_CSP, UI_SCHEME };
@@ -95,6 +97,7 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
       additionalArguments: [
         `--kinetic-version=${version}`,
         ...(o.testHooks ? ["--kinetic-test-hooks"] : []),
+        ...(sandboxDisabled() ? [SANDBOX_OFF_ARG] : []),
       ],
       contextIsolation: true,
       nodeIntegration: false,

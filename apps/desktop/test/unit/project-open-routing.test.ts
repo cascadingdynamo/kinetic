@@ -4,7 +4,6 @@ import {
   clearStartFailure,
   failOpenRequest,
   getStartFailure,
-  openExampleProject,
   openProjectFolder,
 } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
@@ -13,7 +12,7 @@ const sent: unknown[] = [];
 function bridge(open: () => Promise<unknown>) {
   vi.stubGlobal("window", {
     kinetic: {
-      project: { open, openExample: open },
+      project: { open },
       settings: { get: async () => ({ recent: [] }) },
       diagnostics: { send: (m: unknown) => sent.push(m) },
     },
@@ -49,11 +48,11 @@ describe("a failed open takes the right route", () => {
     expect(sent).toHaveLength(1);
   });
 
-  it("a bridge that rejects is an app issue too (example project)", async () => {
+  it("a bridge that rejects is an app issue too", async () => {
     bridge(async () => {
-      throw new Error("Error invoking remote method 'project:openExample': Error: boom");
+      throw new Error("Error invoking remote method 'project:open': Error: boom");
     });
-    expect(await openExampleProject()).toBe(false);
+    expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts).toHaveLength(1);
   });

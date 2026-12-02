@@ -284,15 +284,15 @@ describe("hostile data and failing providers", () => {
 describe("redactPaths", () => {
   it("redacts HOME before any non-name character, but not a longer sibling name", () => {
     const home = process.env.HOME;
-    process.env.HOME = "/home/deck";
+    process.env.HOME = "/home/user";
     try {
-      expect(redactPaths('cwd "/home/deck" x')).toBe('cwd "~" x');
-      expect(redactPaths("/home/deck:/usr/bin")).toBe("~:/usr/bin");
-      expect(redactPaths("in /home/deck, then")).toBe("in ~, then");
-      expect(redactPaths("at f (/home/deck/a.ts:1:2)\n    at g (/home/deck\n    at h")).toBe(
+      expect(redactPaths('cwd "/home/user" x')).toBe('cwd "~" x');
+      expect(redactPaths("/home/user:/usr/bin")).toBe("~:/usr/bin");
+      expect(redactPaths("in /home/user, then")).toBe("in ~, then");
+      expect(redactPaths("at f (/home/user/a.ts:1:2)\n    at g (/home/user\n    at h")).toBe(
         "at f (~/a.ts:1:2)\n    at g (~\n    at h",
       );
-      expect(redactPaths("/home/deck2/x /home/deck-old")).toBe("/home/deck2/x /home/deck-old");
+      expect(redactPaths("/home/user2/x /home/user-old")).toBe("/home/user2/x /home/user-old");
     } finally {
       process.env.HOME = home;
     }
@@ -300,10 +300,10 @@ describe("redactPaths", () => {
   it("does not touch a longer sibling name, and handles a trailing slash on HOME", () => {
     const home = process.env.HOME;
     try {
-      process.env.HOME = "/home/deck";
-      expect(redactPaths("/home/deck2/x /home/deck")).toBe("/home/deck2/x ~");
-      process.env.HOME = "/home/deck/";
-      expect(redactPaths("/home/deck/x")).toBe("~/x");
+      process.env.HOME = "/home/user";
+      expect(redactPaths("/home/user2/x /home/user")).toBe("/home/user2/x ~");
+      process.env.HOME = "/home/user/";
+      expect(redactPaths("/home/user/x")).toBe("~/x");
     } finally {
       process.env.HOME = home;
     }
@@ -311,9 +311,9 @@ describe("redactPaths", () => {
 
   it("replaces the home dir with ~", () => {
     const home = process.env.HOME;
-    process.env.HOME = "/home/deck";
+    process.env.HOME = "/home/user";
     try {
-      expect(redactPaths("/home/deck/x and /home/deck/y")).toBe("~/x and ~/y");
+      expect(redactPaths("/home/user/x and /home/user/y")).toBe("~/x and ~/y");
     } finally {
       process.env.HOME = home;
     }

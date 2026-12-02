@@ -1,6 +1,6 @@
 /**
- * What the window shows while no project is open: open a folder, pick a recent project, or try
- * the example. Dropping a project folder anywhere also works (see FileDropOverlay). A project
+ * What the window shows while no project is open: open a folder or pick a recent project.
+ * Dropping a project folder anywhere also works (see FileDropOverlay). A project
  * that won't open says why right where the user acted: in its recent row (in place of the path),
  * or just under the actions (also for opens that began elsewhere: the command line, a second
  * launch, the last project). Both spots already have room, so nothing moves.
@@ -64,7 +64,6 @@ export function StartScreen() {
           >
             Open project…
           </Button>
-          <Button onClick={() => void runCommand("file.openExample")}>Open example</Button>
           {failure?.slot === "actions" && (
             <Notice
               tone="bad"

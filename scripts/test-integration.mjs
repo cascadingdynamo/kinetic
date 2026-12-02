@@ -1,6 +1,7 @@
 // Runs the integration tests on an invisible virtual display where one can be made, so test
 // windows never flash on the developer's screen. Falls back to a plain vitest run otherwise.
-// Usage: node scripts/test-integration.mjs [vitest args]   (CI keeps its own xvfb; see ci.yml)
+// Usage: node scripts/test-integration.mjs [vitest args]
+// CI runs it with KINETIC_VDISPLAY=xvfb (see ci.yml), so CI and local xvfb use the same server.
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
@@ -18,11 +19,20 @@ import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
-// Larger than the biggest test window (2259x1271).
+// Larger than the biggest test windows (2259x1271 wide, 1280x1600 tall), with room to spare:
+// with no window manager a window as tall as the screen has no margin at all.
 const WIDTH = 2600;
 const HEIGHT = 1700;
+
+/**
+ * Xvfb server arguments (xvfb-run -s). -noreset: by default the X server resets when its last
+ * client leaves, and the reset drops a client that is mid-connect, so an Electron launching
+ * just then exits with "The platform failed to initialize" (tests quit and launch Electron
+ * all the time). See docs/guide/rendering.md, Tests.
+ */
+export const XVFB_SERVER_ARGS = `-screen 0 ${WIDTH}x${HEIGHT}x24 -noreset`;
 
 /** Is `name` an executable on PATH? */
 const isExecutable = (p) => {
@@ -71,12 +81,18 @@ export function writeState(
 /**
  * Pure choice of how to run. `tools` maps "kwin" / "xvfb" to a path or null; `runtimePrivate`
  * says whether XDG_RUNTIME_DIR is the user's own (`runtimeIsPrivate`).
- * Returns { mode: "kwin" | "xvfb" | "direct", notice? }.
+ * Returns { mode: "kwin" | "xvfb" | "direct" | "fail", notice? }. KINETIC_VDISPLAY=xvfb asks
+ * for xvfb (CI sets it); without xvfb-run that is "fail", never a quiet run without a display.
  */
 export function chooseDisplay({ platform, env, tools, runtimePrivate }) {
   if (platform !== "linux") return { mode: "direct" };
-  if (env.CI || env.KINETIC_VDISPLAY === "0") return { mode: "direct" };
   if (env.KINETIC_VDISPLAY_ACTIVE) return { mode: "direct" };
+  if (env.KINETIC_VDISPLAY === "xvfb") {
+    return tools.xvfb
+      ? { mode: "xvfb" }
+      : { mode: "fail", notice: "KINETIC_VDISPLAY=xvfb, but xvfb-run was not found on PATH" };
+  }
+  if (env.CI || env.KINETIC_VDISPLAY === "0") return { mode: "direct" };
   const shared = tools.kwin && env.XDG_RUNTIME_DIR && !runtimePrivate;
   if (tools.kwin && env.XDG_RUNTIME_DIR && runtimePrivate) return { mode: "kwin" };
   if (tools.xvfb) return { mode: "xvfb" };
@@ -391,21 +407,26 @@ async function runKwin(kwin, extra) {
 }
 
 function runXvfb(xvfb, extra) {
-  console.error("tests run on a virtual X display (xvfb)");
+  console.error(`tests run on a virtual X display (xvfb-run -s "${XVFB_SERVER_ARGS}")`);
   const { WAYLAND_DISPLAY: _w, ...env } = process.env;
+  // If Xvfb cannot start, xvfb-run prints why and exits non-zero, so the run fails.
   const child = spawn(
     xvfb,
-    ["-a", "-s", `-screen 0 ${WIDTH}x${HEIGHT}x24`, process.execPath, ...vitestArgs(extra)],
+    ["-a", "-s", XVFB_SERVER_ARGS, process.execPath, ...vitestArgs(extra)],
     {
       stdio: "inherit",
       env: { ...env, KINETIC_VDISPLAY_ACTIVE: "1", ELECTRON_OZONE_PLATFORM_HINT: "x11" },
     },
   );
+  child.on("error", (e) => {
+    console.error(`could not start xvfb-run, so no tests were run: ${e}`);
+    process.exit(1);
+  });
   for (const s of ["SIGINT", "SIGTERM"]) process.on(s, () => child.kill(s));
   child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const extra = process.argv.slice(2);
   const choice = chooseDisplay({
     platform: process.platform,
@@ -417,6 +438,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     runtimePrivate: runtimeIsPrivate(statOrNull(process.env.XDG_RUNTIME_DIR), process.getuid?.()),
   });
   if (choice.notice) console.error(choice.notice);
+  if (choice.mode === "fail") {
+    console.error("no tests were run.");
+    process.exit(1);
+  }
   if (choice.mode === "kwin") await runKwin(findOnPath("kwin_wayland"), extra);
   else if (choice.mode === "xvfb") runXvfb(findOnPath("xvfb-run"), extra);
   else runDirect(extra);

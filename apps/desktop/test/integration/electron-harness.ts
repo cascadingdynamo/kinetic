@@ -32,21 +32,29 @@ export function buildOnce(): void {
   built = true;
 }
 
+/**
+ * When Electron's stderr says it could not reach a display, the display variables it was given,
+ * so a recurrence of the Xvfb reset race is read in one step; otherwise "".
+ */
+export function displayHint(stderr: string, env: Record<string, string | undefined>): string {
+  if (!/Missing X server|platform failed to initialize/.test(stderr)) return "";
+  const v = (k: string) => `${k}=${env[k] || "(unset)"}`;
+  return `\n(no display: ${v("DISPLAY")} ${v("WAYLAND_DISPLAY")}; see docs/guide/rendering.md, Tests)`;
+}
+
 export async function startDriver(
-  o: { script?: string; env?: Record<string, string> } = {},
+  o: { script?: string; env?: Record<string, string>; args?: string[] } = {},
 ): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
+  const env = { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir };
   const child: ChildProcess = spawn(
     electron,
-    [join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
-    {
-      stdio: ["ignore", "pipe", "pipe", "ipc"],
-      env: { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
-    },
+    [...(o.args ?? []), join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
+    { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
   );
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
@@ -74,7 +82,7 @@ export async function startDriver(
     );
     child.on("exit", (code) => {
       clearTimeout(t);
-      const e = new Error(`electron exited (${code}):\n${err}`);
+      const e = new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
       reject(e);
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();
