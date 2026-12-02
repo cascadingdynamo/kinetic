@@ -167,3 +167,58 @@ describe("dialogs", () => {
     expect(await playing(a)).toBe(false);
   });
 });
+
+describe("focus given back keeps how it was reached (reached with the mouse: Space plays)", () => {
+  it("a dialog opened with the mouse and closed with Esc: focus is back on its opener, Space plays", async () => {
+    const a = await open();
+    await a.ui("location.hash = '#kit'");
+    const opener = ".k-kit .k-btn:not(.k-btn--primary):not(.k-btn--ghost):not(.k-btn--danger)";
+    await a.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, {
+      label: "the showcase",
+    });
+    await click(a, opener);
+    await a.waitFor("!!document.querySelector('dialog:modal')", { label: "the dialog opened" });
+    key(a, "Escape");
+    await a.waitFor("!document.querySelector('dialog:modal')", { label: "the dialog closed" });
+    expect(
+      await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(opener)})`),
+    ).toBe(true);
+    await spacePlays(a);
+    expect(await a.ui("!!document.querySelector('dialog:modal')")).toBe(false);
+  });
+
+  it("a menu opened with the mouse and closed with Esc: focus is back on its opener, Space plays", async () => {
+    const a = await open();
+    await a.ui("location.hash = '#kit'");
+    const opener = ".k-kit button[aria-haspopup=menu]";
+    const expanded = `document.querySelector(${JSON.stringify(opener)})?.getAttribute('aria-expanded')`;
+    await a.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, {
+      label: "the showcase",
+    });
+    await click(a, opener);
+    await a.waitFor(`${expanded} === 'true'`, { label: "the menu opened" });
+    key(a, "Escape");
+    await a.waitFor(`${expanded} === 'false'`, { label: "the menu closed" });
+    expect(
+      await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(opener)})`),
+    ).toBe(true);
+    await spacePlays(a);
+    expect(await a.ui(expanded)).toBe("false");
+  });
+
+  it("a clicked status item, then G and Enter in the frame editor: Space plays", async () => {
+    const a = await open();
+    const item = "button.k-status-item";
+    await click(a, item);
+    key(a, "Escape");
+    key(a, "G");
+    await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
+      label: "the frame editor opened",
+    });
+    key(a, "Enter");
+    await a.waitFor(`document.activeElement === document.querySelector(${JSON.stringify(item)})`, {
+      label: "focus went back to the status item",
+    });
+    await spacePlays(a);
+  });
+});

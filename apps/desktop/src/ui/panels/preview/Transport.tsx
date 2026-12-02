@@ -172,7 +172,6 @@ function FrameReadout({
       label={t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
       shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
-      keyShortcuts={goTo?.shortcut}
       error={{
         what: t("preview.frame.invalid.what"),
         fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),

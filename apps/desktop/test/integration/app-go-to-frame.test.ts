@@ -397,6 +397,77 @@ describe("go to frame: review fixes", () => {
   });
 });
 
+describe("tooltips: what a screen reader hears", () => {
+  /** What `sel`'s aria-describedby names, as text ("" when it names nothing). */
+  const describedAs = (a: AppHarness, sel: string) =>
+    a.ui(`(() => { const e = document.querySelector(${JSON.stringify(sel)});
+      return (e.getAttribute('aria-describedby') ?? '').split(/\\s+/).filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? '').join(' '); })()`);
+  const attr = (a: AppHarness, sel: string, name: string) =>
+    a.ui(`document.querySelector(${JSON.stringify(sel)}).getAttribute(${JSON.stringify(name)})`);
+
+  it("a tip that only repeats the name is not read again; its shortcut is aria-keyshortcuts", async () => {
+    const a = await open();
+    const play = '.k-transport [aria-label="Play"]';
+    expect(await attr(a, play, "aria-describedby")).toBe(null);
+    expect(await attr(a, play, "aria-keyshortcuts")).toBe("Space");
+    expect(await attr(a, '.k-transport [aria-label="Back one frame"]', "aria-keyshortcuts")).toBe(
+      "ArrowLeft",
+    );
+    expect(await attr(a, '.k-transport [aria-label="Loop playback"]', "aria-keyshortcuts")).toBe(
+      "Shift+L",
+    );
+    // No control anywhere is described by its own name again.
+    const repeats = await a.ui(`[...document.querySelectorAll('[aria-describedby]')].filter((e) => {
+      const name = (e.getAttribute('aria-label') ?? e.textContent ?? '').trim();
+      const desc = e.getAttribute('aria-describedby').split(/\\s+/)
+        .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+      return desc === name || desc.startsWith(name + ' (');
+    }).map((e) => e.getAttribute('aria-label') ?? e.textContent)`);
+    expect(repeats).toEqual([]);
+  });
+
+  it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {
+    const a = await open();
+    expect(await describedAs(a, VALUE)).toBe("Double-click to edit (G)");
+    // The copy is read through aria-describedby only, never as page text of its own.
+    expect(
+      await a.ui(`[...document.querySelectorAll('.k-tip-anchor > .k-visually-hidden')]
+        .every((e) => e.getAttribute('aria-hidden') === 'true')`),
+    ).toBe(true);
+  });
+
+  it("keeps the description when the control rewrites its own aria-describedby", async () => {
+    const a = await open();
+    // As a wrapped field with its own hint does when it re-renders.
+    await a.ui(
+      `document.querySelector(${JSON.stringify(VALUE)}).setAttribute('aria-describedby', 'own-hint'), true`,
+    );
+    await vi.waitFor(async () =>
+      expect(await attr(a, VALUE, "aria-describedby")).toMatch(/^own-hint \S+-desc$/),
+    );
+  });
+
+  it("a long tip wraps inside its maximum width", async () => {
+    const a = await open();
+    const fits = await a.ui(`(() => {
+      const t = document.createElement('div');
+      t.className = 'k-tip';
+      t.textContent = 'A tip long enough to need more than one line, because it explains rather more than a tip usually should';
+      document.body.append(t);
+      const max = parseFloat(getComputedStyle(t).maxWidth);
+      const r = { w: t.getBoundingClientRect().width, h: t.getBoundingClientRect().height,
+        line: parseFloat(getComputedStyle(t).lineHeight), over: t.scrollWidth > t.clientWidth };
+      t.remove();
+      return { ...r, max };
+    })()`);
+    const f = fits as { w: number; h: number; line: number; over: boolean; max: number };
+    expect(f.over).toBe(false);
+    expect(f.w).toBeLessThanOrEqual(f.max);
+    expect(f.h).toBeGreaterThan(f.line * 1.5);
+  });
+});
+
 describe("go to frame: a narrow Preview", () => {
   it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
     const a = await open([520, 700]);

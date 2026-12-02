@@ -4,7 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
-import { InlineNumber, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
+import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 
@@ -115,5 +115,13 @@ describe("InlineNumber at rest", () => {
     expect(reservedDigits(-100, 99, 7)).toBe(4);
     expect(reservedDigits(-Infinity, Infinity, 12345)).toBe(5);
     expect(reservedDigits(0, 0, 0)).toBe(1);
+  });
+  it("clamps what a custom parse reads, as it clamps a plain number", () => {
+    const loose = (t: string) => (t === "?" ? undefined : Number(t));
+    expect(readEntry("500", 0, 100, loose)).toBe(100);
+    expect(readEntry("-5", 0, 100, loose)).toBe(0);
+    expect(readEntry("42", 0, 100, loose)).toBe(42);
+    expect(readEntry("?", 0, 100, loose)).toBeUndefined();
+    expect(readEntry("500", 0, 100)).toBe(100);
   });
 });

@@ -137,7 +137,22 @@ type Target = {
 } | null;
 
 /** Input types that take typed text: Space and Enter (and every other key but Esc) are typing. */
-const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+/** Inputs the user types into; date and time fields count (digits, and arrows that step a part). */
+const TEXT_TYPES = new Set([
+  "",
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "date",
+  "time",
+  "datetime-local",
+  "month",
+  "week",
+]);
 
 function inputType(el: NonNullable<Target>): string {
   const t = el.type ?? (typeof el.getAttribute === "function" ? el.getAttribute("type") : null);
@@ -201,6 +216,17 @@ function ownsNavKeys(t: unknown): boolean {
   return el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range");
 }
 
+/** A select picks an option from a typed letter (type-ahead), so plain printable keys are its own. */
+function ownsTypeAhead(t: unknown, e: KeyboardEvent): boolean {
+  const el = t as Target;
+  return (
+    el?.tagName === "SELECT" &&
+    e.key.length === 1 &&
+    e.key !== " " &&
+    !(e.ctrlKey || e.metaKey || e.altKey)
+  );
+}
+
 function insideDialog(t: unknown): boolean {
   const el = t as Target;
   return typeof el?.closest === "function" && el.closest("dialog") != null;
@@ -210,8 +236,8 @@ function insideDialog(t: unknown): boolean {
  * Runs shortcuts from key presses on `target`.
  * - Space and Enter go to a focused control only when the keyboard put the focus there and the
  *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
- * - Keys typed into a text field are left alone (except Esc); a focused native range or select
- *   keeps its arrows and paging keys.
+ * - Keys typed into a text field (or a date or time field) are left alone (except Esc); a focused
+ *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
  * - Inside an open dialog only Ctrl shortcuts and Esc still work.
  * - A held key repeats only commands with `repeat`.
  */
@@ -225,6 +251,7 @@ export function installKeyHandler(target: Window): () => void {
         // The control presses itself; running a shortcut as well would act twice.
         if (isControl(e.target) && focusedByKeyboard(e.target)) return;
       } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target)) return;
+      else if (ownsTypeAhead(e.target, e)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
     const c = matchShortcut(e);

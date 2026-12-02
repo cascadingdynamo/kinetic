@@ -270,6 +270,40 @@ describe("command registry", () => {
     off();
   });
 
+  it("a focused select keeps its type-ahead letters; date and time fields keep their keys", () => {
+    const loop = vi.fn();
+    const step = vi.fn();
+    const play = vi.fn();
+    reg(cmd("loop", { shortcut: "L", run: loop }));
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    // A select, however it got focus: a letter picks an option, it does not run L.
+    for (const how of ["keyboard", "pointer"] as const) {
+      const select = el("SELECT");
+      noteFocus(select, how);
+      const e = key("l", {}, select);
+      handle(e);
+      expect(e.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(loop).not.toHaveBeenCalled();
+    // A mouse-focused select still lets Space play (the Space rule).
+    const clicked = el("SELECT");
+    noteFocus(clicked, "pointer");
+    handle(key(" ", {}, clicked));
+    expect(play).toHaveBeenCalledTimes(1);
+    // Date and time fields are typed into: their arrows, digits and letters stay with them.
+    for (const type of ["date", "time", "month", "week", "datetime-local"]) {
+      const f = el("INPUT", { type });
+      noteFocus(f, "keyboard");
+      handle(key("ArrowRight", {}, f));
+      handle(key("l", {}, f));
+    }
+    expect(step).not.toHaveBeenCalled();
+    expect(loop).not.toHaveBeenCalled();
+    off();
+  });
+
   it("inside an open dialog, plain shortcuts stay off whatever has focus", () => {
     const play = vi.fn();
     reg(cmd("play", { shortcut: "Space", run: play }));

@@ -10,7 +10,7 @@
  * `parse`); text that is not a value is shown in place (a red ring and an error tip, announced)
  * and the editor stays open. Esc or a click away restores the value. An entry longer than the box
  * grows to the left as an overlay. Closing gives the focus back to where it was when the editor
- * opened. A mouse press never takes the focus, so Space after a click still goes to the app.
+ * opened, reached as it was then (mouse or keyboard). A mouse press never takes the focus, so Space after a click still goes to the app.
  *
  * Use it for a value that is mostly read and sometimes typed (the Preview's frame number; later
  * the Timeline and Inspector). For a value that is a form field, use NumberField.
@@ -26,6 +26,7 @@ import {
   useState,
 } from "react";
 import { ErrorIcon } from "../icons.js";
+import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip } from "./Tooltip.js";
 
@@ -50,10 +51,9 @@ export interface InlineNumberProps {
   label: string;
   /** The tooltip: how to edit ("Double-click to edit"). */
   hint: string;
-  /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G"). */
+  /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G") and given to
+   * assistive tech as aria-keyshortcuts. */
   shortcut?: string | undefined;
-  /** The same shortcut for assistive tech, in aria-keyshortcuts form ("G", "Control+G"). */
-  keyShortcuts?: string | undefined;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
   error: { what: string; fix: string };
   /** Figures to hold room for; default: the widest of min and max. */
@@ -70,6 +70,18 @@ export function reservedDigits(min: number, max: number, value: number): number 
   return Math.max(1, ...(ends.length === 2 ? ends : [...ends, value]).map(width));
 }
 
+/** What `text` means as a value in min..max: read by `parse` (default: a number), then clamped;
+ * undefined when it is not a value. */
+export function readEntry(
+  text: string,
+  min: number,
+  max: number,
+  parse?: (text: string) => number | undefined,
+): number | undefined {
+  const read = parse ? parse(text) : parseNumber(text);
+  return read === undefined ? undefined : clampNumber(read, min, max);
+}
+
 export function InlineNumber({
   value,
   min = -Infinity,
@@ -81,7 +93,6 @@ export function InlineNumber({
   label,
   hint,
   shortcut,
-  keyShortcuts,
   error,
   digits,
   className,
@@ -93,8 +104,11 @@ export function InlineNumber({
   const input = useRef<HTMLInputElement>(null);
   const bubble = useRef<HTMLSpanElement>(null);
   /** Where the focus was when the editor opened; it goes back there on close. */
-  const back = useRef<Element | null>(null);
-  const refocus = useRef<Element | null>(null);
+  const back = useRef<{ el: Element | null; how: Modality | undefined }>({
+    el: null,
+    how: undefined,
+  });
+  const refocus = useRef<{ el: Element | null; how: Modality | undefined } | null>(null);
   const open = useRef(false);
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
@@ -108,13 +122,14 @@ export function InlineNumber({
       return;
     }
     open.current = true;
-    back.current = document.activeElement;
+    // And how it got there: a control reached with the mouse gets it back as such (Space plays).
+    back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
     setText(String(value));
     setInvalid(false);
     setEditing(true);
     onEditingChange?.(true);
   };
-  const end = (restoreFocus: boolean) => {
+  const end = (giveBack: boolean) => {
     if (!open.current) return;
     open.current = false;
     setEditing(false);
@@ -122,16 +137,16 @@ export function InlineNumber({
     setBubbleAt(null);
     onEditingChange?.(false);
     const to = back.current;
-    back.current = null;
+    back.current = { el: null, how: undefined };
     // After the editor is gone and the readout shows again (see the effect below).
-    refocus.current = restoreFocus ? to : null;
-    if (restoreFocus && !(to instanceof HTMLElement && to !== document.body)) input.current?.blur();
+    refocus.current = giveBack ? to : null;
+    if (giveBack && !(to.el instanceof HTMLElement && to.el !== document.body))
+      input.current?.blur();
   };
   const commit = () => {
     if (text.trim() === "") return end(true);
-    const read = parse ? parse(text) : parseNumber(text);
-    if (read === undefined) return setInvalid(true);
-    const n = clampNumber(read, min, max);
+    const n = readEntry(text, min, max, parse);
+    if (n === undefined) return setInvalid(true);
     if (n !== value) onCommit(n);
     end(true);
   };
@@ -142,7 +157,7 @@ export function InlineNumber({
     if (!editing) {
       const to = refocus.current;
       refocus.current = null;
-      if (to instanceof HTMLElement && to !== document.body && to.isConnected) to.focus();
+      if (to) restoreFocus(to.el, to.how);
       return;
     }
     input.current?.focus();
@@ -191,7 +206,6 @@ export function InlineNumber({
             if (e.detail === 0) begin();
           }}
           onDoubleClick={begin}
-          aria-keyshortcuts={keyShortcuts}
           onKeyDown={(e) => {
             // Enter opens it on the press itself, as Enter in the editor commits on the press. A
             // held key's repeats do nothing, so holding Enter never opens and then commits.

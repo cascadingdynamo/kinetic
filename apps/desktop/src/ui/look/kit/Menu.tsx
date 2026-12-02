@@ -6,7 +6,7 @@
  */
 
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { lastModality } from "./focus-modality.js";
+import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 
 export type MenuEntry =
@@ -78,16 +78,16 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!placed || inline || !el) return;
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = document.activeElement;
+    const how = focusModality(opener);
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
     if (openedByKeys.current) enabledItems(el)[0]?.focus();
     else el.focus();
     return () => {
-      if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
-        opener.focus();
-      }
+      // Reached as it was before: a button clicked to open the menu still lets Space play.
+      if (!document.activeElement || el.contains(document.activeElement)) restoreFocus(opener, how);
     };
   }, [placed, inline]);
 

@@ -65,7 +65,10 @@ describe("sandboxStatus extension", () => {
     // The words are not on screen: only the label, and the tooltip's hidden copy that describes
     // the button for a screen reader (no visible text node).
     expect(html).toContain(`<span id="`);
-    const visible = html.replace(/<span id="[^"]*" class="k-visually-hidden">[^<]*<\/span>/g, "");
+    const visible = html.replace(
+      /<span id="[^"]*" class="k-visually-hidden" aria-hidden="true">[^<]*<\/span>/g,
+      "",
+    );
     expect(visible.replace(/<[^>]+>/g, "")).toBe("");
   });
 
