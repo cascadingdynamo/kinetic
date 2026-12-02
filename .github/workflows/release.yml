@@ -42,18 +42,6 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # The state of release $1: "published", "draft" or "missing".
-          release_state() {
-            local draft
-            if draft="$(gh release view "$1" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/gh.err")"; then
-              if [ "$draft" = true ]; then echo draft; else echo published; fi
-            elif grep -qi "not found" "$RUNNER_TEMP/gh.err"; then
-              echo missing
-            else
-              cat "$RUNNER_TEMP/gh.err" >&2
-              return 1
-            fi
-          }
           # Whether tag $1 exists on GitHub: "yes" or "no". Any other gh error stops the run.
           tag_state() {
             if gh api "repos/$GH_REPO/git/ref/tags/$1" >/dev/null 2>"$RUNNER_TEMP/gh.err"; then
@@ -65,19 +53,11 @@ jobs:
               return 1
             fi
           }
-          # A tag without a published release is left by a failed run (if drafts create tags).
-          # Drop it from this checkout only, so the version is computed as if that run never
-          # happened. The remote tag is handled below, once the version is known.
-          # Every command substitution is assigned before it is compared: `[ "$(cmd)" = x ]` would
-          # ignore cmd's failure and read it as an empty answer.
-          for _ in 1 2 3 4 5; do
-            LAST="$(git describe --tags --abbrev=0 2>/dev/null || true)"
-            [ -n "$LAST" ] || break
-            LAST_STATE="$(release_state "$LAST")"
-            [ "$LAST_STATE" != published ] || break
-            echo "$LAST has no published release: leaving it out of the version."
-            git update-ref -d "refs/tags/$LAST"
-          done
+          # Tags without a published release leave this checkout; the remote tag is handled
+          # below, once the version is known. Every command substitution is assigned before it is
+          # compared: `[ "$(cmd)" = x ]` would ignore cmd's failure and read it as an empty answer.
+          . scripts/package/release-tags.sh
+          drop_unpublished_tags
 
           VERSION="$(bash scripts/next-version.sh)"
           if [ "$VERSION" = none ]; then
@@ -119,6 +99,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The same tags the draft computed the version from, so npm run package recomputes it.
+      - name: Leave unpublished tags out of the version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          . scripts/package/release-tags.sh
+          drop_unpublished_tags
       # The only release build: the plain version the draft was created for.
       - uses: ./.github/actions/build-packages
         with:

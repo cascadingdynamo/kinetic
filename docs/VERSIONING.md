@@ -47,7 +47,7 @@ Every package states honestly what it is. Only numbers, never words (no `dev`, `
 
 `X.Y.Z` is always what `npm run version:next` prints, so it is greater than the latest tag; when nothing since the tag is releasable, a build uses the next patch (`0.5.1-N`). In semver a `-N` version comes before `X.Y.Z`, so the release is newer than any build of it.
 
-It is enforced the way commit labels are: `scripts/package/version.mjs` is the one place that chooses the version (unit-tested), `npm run package` refuses a `--version` that doesn't fit and checks the files it made, and `scripts/package/verify.mjs --kind release|build` fails any package or `latest*.yml` whose version doesn't fit. A test of the release workflow checks that only the `package` job builds a release and that the dry run passes its run number.
+It is enforced the way commit labels are: `scripts/package/version.mjs` is the one place that chooses the version (unit-tested), `npm run package` refuses a `--version` that doesn't fit, refuses `--release` anywhere but the release workflow's `package` job (a push to `main`; a local build gets `X.Y.Z-0`), and checks the files it made, and `scripts/package/verify.mjs --kind release|build` fails any package or `latest*.yml` whose version doesn't fit. A test of the release workflow checks that only the `package` job builds a release, that the dry run passes its run number, and that the draft and `package` jobs leave the same unpublished tags out of the version (`scripts/package/release-tags.sh`). The `--release` check reads GitHub's own variables, so anyone can fake them; like the commit hooks, it stops accidents, not someone determined.
 
 ## The 1.0 switch
 

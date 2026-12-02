@@ -160,6 +160,8 @@ async function main() {
   console.log(`Packaging Kinetic ${version} (${kind})`);
   const { targets, skipped } = chooseTargets(args, { hasWine: onPath("wine") });
   if (skipped) console.log(skipped);
+  // Refuse a Windows file version that can't be stamped before anything is cleared or built.
+  if (targets.includes("win")) windowsFileVersion(version);
   // Only the targets being built: a Linux-only build keeps an earlier Windows installer.
   const cleared = await clearOutput(output, { targets });
   if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);

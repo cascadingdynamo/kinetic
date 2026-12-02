@@ -2,10 +2,13 @@
 // PR CI never packages (the owner's Actions minutes). Parses the YAML; it cannot run the jobs, but
 // it runs the smoke job's launch lines with smoke.sh stubbed out to check the per-OS sandbox.
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error -- plain .mjs script without type declarations
+import * as versionModule from "../package/version.mjs";
 
 const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
 
@@ -42,6 +45,12 @@ const buildAction = yaml.load(
   readFileSync(join(root, ".github/actions/build-packages/action.yml"), "utf8"),
 ) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
 const BUILD_ACTION = "./.github/actions/build-packages";
+/** The shared tag pruning both the draft and the package job run before computing next. */
+const RELEASE_TAGS = "scripts/package/release-tags.sh";
+const releaseTags = readFileSync(join(root, RELEASE_TAGS), "utf8");
+const { releaseJobProblem } = versionModule as {
+  releaseJobProblem: (env: Record<string, string | undefined>) => string | null;
+};
 const job = (name: string): Job => {
   const j = release.jobs[name];
   if (!j) throw new Error(`release.yml has no job "${name}"`);
@@ -114,6 +123,142 @@ describe("release workflow", () => {
     expect(published).toBeGreaterThan(-1);
     expect(del).toBeGreaterThan(published);
     expect(create).toBeGreaterThan(del);
+  });
+
+  it("draft and package leave out unpublished tags with the same script before computing next", () => {
+    const sources = (run: string) =>
+      new RegExp(
+        `^\\s*\\. ${RELEASE_TAGS.replaceAll(".", "\\.")}\\n\\s*drop_unpublished_tags$`,
+        "m",
+      ).test(run);
+    // draft: in the step that computes the version, before it does.
+    const draftRun = runOf(jobs.draft.steps);
+    expect(sources(draftRun)).toBe(true);
+    expect(draftRun.indexOf("drop_unpublished_tags")).toBeLessThan(
+      draftRun.indexOf("scripts/next-version.sh"),
+    );
+    // Neither job keeps its own copy of the pruning.
+    for (const j of [jobs.draft, jobs.package]) expect(runOf(j.steps)).not.toContain("update-ref");
+    // package: a step before the build (which computes next through version.mjs).
+    const prune = jobs.package.steps.findIndex((s) => sources(s.run ?? ""));
+    const build = jobs.package.steps.findIndex((s) => s.uses === BUILD_ACTION);
+    expect(prune).toBeGreaterThan(-1);
+    expect(build).toBeGreaterThan(prune);
+    const step = jobs.package.steps[prune];
+    expect(Object.keys(step?.env ?? {}).sort()).toEqual(["GH_REPO", "GH_TOKEN"]);
+  });
+
+  describe(`drop_unpublished_tags (${RELEASE_TAGS})`, () => {
+    /**
+     * Runs the script in a fresh scratch repo whose tags v0.5.0..v0.5.3 sit on four commits, with
+     * `gh release view` stubbed: `states` maps a tag to "published", "draft", "missing" or
+     * "error". Returns the exit status and the latest tag afterwards.
+     */
+    const prune = (states: Record<string, string>) => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-release-tags-"));
+      try {
+        const env = {
+          PATH: process.env.PATH,
+          HOME: dir,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+          RUNNER_TEMP: dir,
+        };
+        const git = (...a: string[]) => {
+          const r = spawnSync("git", ["-c", "core.hooksPath=/dev/null", ...a], {
+            cwd: dir,
+            encoding: "utf8",
+            env: {
+              ...env,
+              GIT_AUTHOR_NAME: "t",
+              GIT_AUTHOR_EMAIL: "t@t",
+              GIT_COMMITTER_NAME: "t",
+              GIT_COMMITTER_EMAIL: "t@t",
+            },
+          });
+          if (r.status !== 0) throw new Error(r.stderr);
+          return r.stdout.trim();
+        };
+        git("init", "-q");
+        for (const t of ["v0.5.0", "v0.5.1", "v0.5.2", "v0.5.3"]) {
+          git("commit", "-q", "--allow-empty", "-m", t);
+          git("tag", t);
+        }
+        const cases = Object.entries(states)
+          .map(([tag, state]) => `    ${tag}) state=${state} ;;`)
+          .join("\n");
+        const stub = `gh() {
+  [ "$1 $2" = "release view" ] || { echo "unexpected gh $*" >&2; return 2; }
+  local state=missing
+  case "$3" in
+${cases}
+  esac
+  case "$state" in
+    published) echo false ;;
+    draft) echo true ;;
+    missing) echo "release not found" >&2; return 1 ;;
+    *) echo "HTTP 502" >&2; return 1 ;;
+  esac
+}
+`;
+        const r = spawnSync(
+          "bash",
+          [
+            "-c",
+            `set -euo pipefail\n${stub}. "$1"\ndrop_unpublished_tags`,
+            "bash",
+            join(root, RELEASE_TAGS),
+          ],
+          { cwd: dir, encoding: "utf8", env },
+        );
+        return {
+          status: r.status,
+          out: r.stdout,
+          latest: git("describe", "--tags", "--abbrev=0"),
+        };
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    };
+
+    it("drops tags without a published release until a published one is latest", () => {
+      const r = prune({
+        "v0.5.0": "published",
+        "v0.5.1": "missing",
+        "v0.5.3": "draft",
+      });
+      expect(r.status).toBe(0);
+      expect(r.latest).toBe("v0.5.0");
+      expect(r.out).toContain("v0.5.3 has no published release");
+      expect(r.out).toContain("v0.5.2 has no published release");
+    });
+
+    it("keeps a published latest tag", () => {
+      const r = prune({ "v0.5.3": "published" });
+      expect(r.status).toBe(0);
+      expect(r.latest).toBe("v0.5.3");
+    });
+
+    it("stops on any other gh error instead of guessing", () => {
+      const r = prune({ "v0.5.3": "error" });
+      expect(r.status).not.toBe(0);
+      expect(r.latest).toBe("v0.5.3");
+    });
+  });
+
+  it("the package job runs where npm run package allows --release; the dry run does not", () => {
+    // What GitHub sets for a job of this workflow, from its triggers and the jobs' conditions.
+    const branches = (release.on.push as { branches: string[] }).branches;
+    expect(branches).toEqual(["main"]);
+    expect(jobs.package.if).toContain("github.event_name == 'push'");
+    const envFor = (event: string) => ({
+      GITHUB_ACTIONS: "true",
+      GITHUB_EVENT_NAME: event,
+      GITHUB_REF: `refs/heads/${branches[0]}`,
+      GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release.yml@refs/heads/main",
+    });
+    expect(releaseJobProblem(envFor("push"))).toBeNull();
+    expect(releaseJobProblem(envFor("workflow_dispatch"))).toMatch(/GITHUB_EVENT_NAME/);
   });
 
   it("on a manual run only the dry run builds, with read-only access", () => {
@@ -287,6 +432,7 @@ describe("release workflow", () => {
         .filter((s) => s.run)
         .map((s) => ({ name: s.name ?? s.run ?? "", run: s.run ?? "" })),
       { name: "smoke.sh", run: readFileSync(join(root, "scripts/package/smoke.sh"), "utf8") },
+      { name: RELEASE_TAGS, run: releaseTags },
     ];
     for (const { name, run } of scripts) {
       for (const line of run.split("\n")) {

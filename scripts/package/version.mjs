@@ -85,8 +85,33 @@ export function buildVersion({ kind, next, latest, run, given }) {
   return version;
 }
 
-/** The flags of `npm run package` that choose the version: --release, --run <N>, --version <v>. */
-export function packageArgs(args) {
+/**
+ * Why this environment is not the release workflow's `package` job (a push to main running
+ * .github/workflows/release.yml), or null when it is. Anyone can set these variables, so this
+ * only stops an accidental `--release`, the way the commit hooks guard versioning.
+ */
+export function releaseJobProblem(env) {
+  const missing = [];
+  if (env.GITHUB_ACTIONS !== "true") missing.push("GITHUB_ACTIONS is not true");
+  if (env.GITHUB_EVENT_NAME !== "push") missing.push("GITHUB_EVENT_NAME is not push");
+  if (env.GITHUB_REF !== "refs/heads/main") missing.push("GITHUB_REF is not refs/heads/main");
+  // GITHUB_WORKFLOW_REF is <owner>/<repo>/<workflow path>@<ref>.
+  if (!/^[^/]+\/[^/]+\/\.github\/workflows\/release\.yml@/.test(env.GITHUB_WORKFLOW_REF ?? "")) {
+    missing.push("GITHUB_WORKFLOW_REF does not name .github/workflows/release.yml");
+  }
+  if (missing.length === 0) return null;
+  return (
+    "--release is for only the release workflow's package job (a push to main), and here " +
+    `${missing.join(", ")}. A local build gets X.Y.Z-0: run npm run package without --release.`
+  );
+}
+
+/**
+ * The flags of `npm run package` that choose the version: --release, --run <N>, --version <v>.
+ * `--release` is refused outside the release workflow's package job (`env`, see
+ * releaseJobProblem). `--run` and `--version` both choose the number, so only one is taken.
+ */
+export function packageArgs(args, env = process.env) {
   const value = (flag) => {
     const i = args.indexOf(flag);
     if (i < 0) return undefined;
@@ -99,16 +124,35 @@ export function packageArgs(args) {
   const given = value("--version");
   if (run !== undefined) {
     if (out.kind === "release") throw new Error("--run is for builds; a release has no number");
+    if (given !== undefined) {
+      throw new Error(
+        "--run and --version both choose the build number: give one, not both " +
+          "(--version 0.6.0-7 already carries its number)",
+      );
+    }
     out.run = run;
+  }
+  if (out.kind === "release") {
+    const problem = releaseJobProblem(env);
+    if (problem) throw new Error(problem);
   }
   if (given !== undefined) out.given = given;
   return out;
 }
 
-/** Windows file versions are four numbers: X.Y.Z-N becomes X.Y.Z.N, a release X.Y.Z.0. */
+/**
+ * Windows file versions are four numbers: X.Y.Z-N becomes X.Y.Z.N, a release X.Y.Z.0. Each is
+ * 16-bit, and makensis wraps a larger one silently (65536 becomes 0), so that is refused.
+ */
 export function windowsFileVersion(version) {
   const [c, n] = version.split("-");
-  return `${c}.${n ?? "0"}`;
+  const parts = [...c.split("."), n ?? "0"];
+  for (const p of parts) {
+    if (Number(p) > 65535) {
+      throw new Error(`"${version}": a Windows file version has no part above 65535 (${p})`);
+    }
+  }
+  return parts.join(".");
 }
 
 /** `next` (as version:next prints it) and the latest tag without "v" (null without tags). */

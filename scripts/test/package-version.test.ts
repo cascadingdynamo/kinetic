@@ -18,7 +18,10 @@ const { buildVersion, checkVersion, packageArgs, windowsFileVersion } = v as {
     version: string,
     e: { kind: Kind; next: string; latest: string | null },
   ) => string | null;
-  packageArgs: (args: string[]) => { kind: Kind; run?: string; given?: string };
+  packageArgs: (
+    args: string[],
+    env?: Record<string, string | undefined>,
+  ) => { kind: Kind; run?: string; given?: string };
   windowsFileVersion: (version: string) => string;
 };
 
@@ -129,20 +132,85 @@ describe("checkVersion (what verify.mjs applies to each package)", () => {
 });
 
 describe("npm run package arguments", () => {
+  /** What GitHub sets in the release workflow's package job (a push to main). */
+  const releaseJob = {
+    GITHUB_ACTIONS: "true",
+    GITHUB_EVENT_NAME: "push",
+    GITHUB_REF: "refs/heads/main",
+    GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release.yml@refs/heads/main",
+  };
   it("builds by default, with run number 0", () => {
-    expect(packageArgs(["--linux"])).toEqual({ kind: "build" });
+    expect(packageArgs(["--linux"], {})).toEqual({ kind: "build" });
   });
   it("--release, --run and --version", () => {
-    expect(packageArgs(["--release", "--version", "0.6.0"])).toEqual({
+    expect(packageArgs(["--release", "--version", "0.6.0"], releaseJob)).toEqual({
       kind: "release",
       given: "0.6.0",
     });
-    expect(packageArgs(["--run", "42", "--win"])).toEqual({ kind: "build", run: "42" });
+    expect(packageArgs(["--run", "42", "--win"], {})).toEqual({
+      kind: "build",
+      run: "42",
+    });
+    expect(packageArgs(["--version", "0.6.0-7"], {})).toEqual({
+      kind: "build",
+      given: "0.6.0-7",
+    });
   });
   it("refuses a flag without its value", () => {
-    expect(() => packageArgs(["--version"])).toThrow(/--version needs a value/);
-    expect(() => packageArgs(["--run", "--linux"])).toThrow(/--run needs a value/);
-    expect(() => packageArgs(["--release", "--run", "4"])).toThrow(/--run/);
+    expect(() => packageArgs(["--version"], {})).toThrow(/--version needs a value/);
+    expect(() => packageArgs(["--run", "--linux"], {})).toThrow(/--run needs a value/);
+    expect(() => packageArgs(["--release", "--run", "4"], releaseJob)).toThrow(/--run/);
+  });
+  it("refuses --run together with --version (both would choose the number)", () => {
+    expect(() => packageArgs(["--run", "5", "--version", "0.6.0-7"], {})).toThrow(
+      /--run and --version.*not both/,
+    );
+    expect(() => packageArgs(["--version", "0.6.0-5", "--run", "5"], {})).toThrow(
+      /--run and --version.*not both/,
+    );
+  });
+  it("refuses --release on a local machine, and says a local build gets X.Y.Z-0", () => {
+    expect(() => packageArgs(["--release"], {})).toThrow(/only the release workflow/);
+    expect(() => packageArgs(["--release"], {})).toThrow(/X\.Y\.Z-0/);
+  });
+  it("refuses --release when any one release-job condition is missing", () => {
+    const cases: [string, Record<string, string | undefined>][] = [
+      ["GITHUB_ACTIONS", { ...releaseJob, GITHUB_ACTIONS: undefined }],
+      ["GITHUB_ACTIONS", { ...releaseJob, GITHUB_ACTIONS: "false" }],
+      ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: undefined }],
+      ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: "workflow_dispatch" }],
+      ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: "pull_request" }],
+      ["GITHUB_REF", { ...releaseJob, GITHUB_REF: undefined }],
+      ["GITHUB_REF", { ...releaseJob, GITHUB_REF: "refs/heads/packaging" }],
+      ["GITHUB_REF", { ...releaseJob, GITHUB_REF: "refs/heads/main-old" }],
+      ["GITHUB_WORKFLOW_REF", { ...releaseJob, GITHUB_WORKFLOW_REF: undefined }],
+      [
+        "GITHUB_WORKFLOW_REF",
+        {
+          ...releaseJob,
+          GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/ci.yml@refs/heads/main",
+        },
+      ],
+      [
+        "GITHUB_WORKFLOW_REF",
+        {
+          ...releaseJob,
+          GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release.yml.bak@refs/heads/main",
+        },
+      ],
+    ];
+    for (const [name, env] of cases) {
+      expect(() => packageArgs(["--release"], env), `${name}=${env[name]}`).toThrow(
+        new RegExp(`only the release workflow[\\s\\S]*${name}`),
+      );
+    }
+    expect(packageArgs(["--release"], releaseJob)).toEqual({ kind: "release" });
+  });
+  it("a build needs no release-job environment", () => {
+    expect(packageArgs(["--run", "3"], releaseJob)).toEqual({
+      kind: "build",
+      run: "3",
+    });
   });
 });
 
@@ -150,6 +218,12 @@ describe("windowsFileVersion (Windows needs four numbers)", () => {
   it("puts the build number last", () => {
     expect(windowsFileVersion("0.6.0-42")).toBe("0.6.0.42");
     expect(windowsFileVersion("0.6.0")).toBe("0.6.0.0");
+    expect(windowsFileVersion("65535.65535.65535-65535")).toBe("65535.65535.65535.65535");
+  });
+  it("refuses a part above 65535 (each part is 16-bit; makensis would wrap it silently)", () => {
+    for (const v of ["0.6.0-65536", "0.6.0-70000", "65536.0.0", "0.65536.0", "0.0.65536-1"]) {
+      expect(() => windowsFileVersion(v), v).toThrow(/above 65535/);
+    }
   });
 });
 
