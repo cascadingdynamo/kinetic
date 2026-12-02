@@ -20,10 +20,18 @@ export interface DockTabContentProps {
 }
 
 export function DockTabContent({ title, onClose }: DockTabContentProps) {
-  // The pointer whose press began on the visible button. A touch tap on a hidden tab's close spot
-  // shows the tab on its press (Dockview), which reveals the button under the finger before the
-  // tap's click is aimed: that click must not close a panel the user never saw a control for.
-  const armed = useRef<number | null>(null);
+  // Whether a press began on the visible button: "down" while it is held, "up" once it lifted on
+  // the button (its click comes next). A touch tap on a hidden tab's close spot shows the tab on
+  // its press (Dockview), which reveals the button under the finger before the tap's click is
+  // aimed: that click must not close a panel the user never saw a control for. The arm clears
+  // when a held press leaves the button, lifts outside it or is cancelled, and after the click,
+  // so it never outlives its press. A touch pointer "leaves" right after it lifts, before its
+  // click: that leave keeps the arm. The pointer id is not compared: a real tap's click may carry
+  // another one.
+  const armed = useRef<"off" | "down" | "up">("off");
+  const disarm = () => {
+    armed.current = "off";
+  };
   return (
     <>
       <span className="k-tab-title">{title}</span>
@@ -38,15 +46,25 @@ export function DockTabContent({ title, onClose }: DockTabContentProps) {
           // the press must not reach Dockview's tab (it would show the panel) or start a drag
           onPointerDown={(e) => {
             e.stopPropagation();
-            armed.current = e.pointerId;
+            armed.current = "down";
           }}
+          onPointerLeave={() => {
+            if (armed.current === "down") disarm();
+          }}
+          onPointerUp={(e) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            const inside =
+              e.clientX >= r.left &&
+              e.clientX <= r.right &&
+              e.clientY >= r.top &&
+              e.clientY <= r.bottom;
+            if (armed.current === "down") armed.current = inside ? "up" : "off";
+          }}
+          onPointerCancel={disarm}
           onClick={(e) => {
             e.stopPropagation();
-            const id = (e.nativeEvent as Partial<PointerEvent>).pointerId;
-            const ok =
-              e.detail === 0 || // keyboard or programmatic
-              (armed.current !== null && (id === undefined || id === armed.current));
-            armed.current = null;
+            const ok = e.detail === 0 || armed.current !== "off"; // detail 0: keyboard or programmatic
+            disarm();
             if (ok) onClose();
           }}
         />

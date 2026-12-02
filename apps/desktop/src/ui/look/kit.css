@@ -344,16 +344,17 @@ textarea {
 
 /* ---------- Dialog ---------- */
 
+/* The <dialog> is only the frame the browser places (in the top layer, with the backdrop); the
+   sheet inside it is what you see, and it is what animates. The dialog itself is never
+   transformed and never clips, so a tooltip placed in it is placed against the window. */
 .k-dialog {
   width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));
   padding: 0;
   border: 0;
-  border-radius: var(--k-radius-lg);
-  background: var(--k-panel-2);
-  box-shadow: var(--k-shadow);
+  background: transparent;
   color: var(--k-text);
-  overflow: hidden;
+  overflow: visible;
 }
 .k-dialog--wide {
   width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));
@@ -361,6 +362,16 @@ textarea {
 .k-dialog[open] {
   display: flex;
   flex-direction: column;
+}
+.k-dialog-sheet {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--k-radius-lg);
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow);
+  overflow: hidden;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
 .k-dialog--inline {

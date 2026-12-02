@@ -391,6 +391,80 @@ describe.each([
     expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(hidden)})`)).toBe(true);
   });
 
+  it("a press on a close button released elsewhere leaves nothing armed for a later tap", async () => {
+    const a = await start();
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.settle();
+    // the shown tab of the stacked group, and the hidden one beside it
+    const [shown, other] = (await a.ui(`(() => {
+      const g = document.querySelector('[data-dock] .dv-tab:not(.dv-active-tab) .k-tab').closest('.dv-groupview');
+      return [g.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel,
+        g.querySelector('.dv-tab:not(.dv-active-tab) .k-tab').dataset.panel]; })()`)) as string[];
+    const tabOf = (id: string) =>
+      `document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').closest('.dv-tab')`;
+    const centre = async (js: string) =>
+      (await a.ui(`(() => { const r = ${js}.getBoundingClientRect();
+        return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as [
+        number,
+        number,
+      ];
+    // a real mouse press on the shown tab's close button, dragged off it and released elsewhere
+    const [cx, cy] = await centre(`${tabOf(shown as string)}.querySelector('.k-tab-close button')`);
+    a.input({ type: "mouseMove", x: cx, y: cy });
+    a.input({ type: "mouseDown", x: cx, y: cy, button: "left", clickCount: 1 });
+    for (let i = 1; i <= 6; i++) a.input({ type: "mouseMove", x: cx, y: cy + i * 40 });
+    a.input({ type: "mouseUp", x: cx, y: cy + 240, button: "left", clickCount: 1 });
+    await a.settle();
+    expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
+    // show the other tab, so the first one is hidden again
+    const [ox, oy] = await centre(`${tabOf(other as string)}.querySelector('.k-tab-title')`);
+    a.input({ type: "mouseDown", x: ox, y: oy, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x: ox, y: oy, button: "left", clickCount: 1 });
+    await a.waitFor(`!${tabOf(shown as string)}.classList.contains('dv-active-tab')`, {
+      label: "the first tab is hidden",
+    });
+    a.input({ type: "mouseMove", x: 1, y: 1 });
+    const closeOf = `getComputedStyle(${tabOf(shown as string)}.querySelector('.k-tab-close'))`;
+    await a.waitFor(`${closeOf}.opacity === '0' && ${closeOf}.visibility === 'hidden'`, {
+      label: "the hidden tab's close button has faded out",
+    });
+    // a later tap (the mouse's pointer id, as a pen that keeps its id would send) on its hidden
+    // close spot: the press shows the tab, and the click lands on the revealed button
+    await a.ui(`(() => { const b = ${tabOf(shown as string)}.querySelector('.k-tab-close button').getBoundingClientRect();
+      window.__spot = [b.left + b.width / 2, b.top + b.height / 2];
+      document.elementFromPoint(...window.__spot).dispatchEvent(new PointerEvent('pointerdown', { bubbles: true,
+        cancelable: true, composed: true, pointerType: 'touch', isPrimary: true, pointerId: 1, button: 0, buttons: 1,
+        clientX: window.__spot[0], clientY: window.__spot[1] }));
+      return 0; })()`);
+    await a.waitFor(
+      `${tabOf(shown as string)}.classList.contains('dv-active-tab') && getComputedStyle(${tabOf(shown as string)}.querySelector('.k-tab-close')).visibility === 'visible'`,
+      { label: "the tap's press shows the tab and its close button" },
+    );
+    await a.ui(`(() => { const at = document.elementFromPoint(...window.__spot);
+      const o = { bubbles: true, cancelable: true, composed: true, clientX: window.__spot[0], clientY: window.__spot[1] };
+      at.dispatchEvent(new PointerEvent('pointerup', { ...o, pointerType: 'touch', isPrimary: true, pointerId: 1, button: 0 }));
+      at.dispatchEvent(new PointerEvent('click', { ...o, pointerType: 'touch', pointerId: 1, button: 0, detail: 1 }));
+      return 0; })()`);
+    await a.settle();
+    expect(await a.ui(`${L}.openPanels().includes(${JSON.stringify(shown)})`)).toBe(true);
+  });
+
+  it("a touch tap on a visible close button closes its panel, whatever pointer id its click carries", async () => {
+    const a = await start();
+    const BUTTON = `document.querySelector('[data-dock] .k-tab[data-panel="preview"] .k-tab-close button')`;
+    // the order a real tap sends: press, lift, the pointer leaves (no hover after a lift), click
+    await a.ui(`(() => { const b = ${BUTTON}; const r = b.getBoundingClientRect();
+      const o = { bubbles: true, cancelable: true, composed: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 };
+      const t = { ...o, pointerType: 'touch', isPrimary: true, pointerId: 21, button: 0 };
+      b.dispatchEvent(new PointerEvent('pointerdown', { ...t, buttons: 1 }));
+      b.dispatchEvent(new PointerEvent('pointerup', { ...t, buttons: 0 }));
+      b.dispatchEvent(new PointerEvent('pointerout', { ...t, buttons: 0 }));
+      b.dispatchEvent(new PointerEvent('pointerleave', { ...t, bubbles: false, buttons: 0 }));
+      b.dispatchEvent(new PointerEvent('click', { ...o, pointerType: 'touch', pointerId: 1, button: 0, detail: 1 }));
+      return 0; })()`);
+    await until(a, `!${L}.openPanels().includes("preview")`);
+  });
+
   it("Delete on a group's last tab: focus goes to the nearest group's shown tab, never to the page", async () => {
     const a = await start();
     // the group nearest Preview's, measured centre to centre before the close

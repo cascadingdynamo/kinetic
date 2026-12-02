@@ -60,7 +60,10 @@ export function Dialog({
       }}
     >
       {(open || inline) && (
-        <>
+        // The sheet, not the <dialog>, rises in: a transformed dialog would be the containing
+        // block of a tooltip placed in it while it animates, and the tooltip would land off its
+        // control.
+        <div className="k-dialog-sheet">
           <header className="k-dialog-head">
             <h2 id={titleId} className="k-dialog-title">
               {title}
@@ -73,7 +76,7 @@ export function Dialog({
               {footer}
             </footer>
           )}
-        </>
+        </div>
       )}
     </dialog>
   );

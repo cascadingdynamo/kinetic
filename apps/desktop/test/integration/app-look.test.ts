@@ -779,6 +779,47 @@ describe.each([
     expect(top).toEqual({ text: "Play (Space)", onTop: true });
   });
 
+  it("a tooltip opened while a kit dialog rises in is placed under its control, on top", async () => {
+    const a = await start();
+    // Where the tooltip is first drawn, measured at that moment (the dialog still animating):
+    // a transformed dialog would place it against itself, off its control.
+    await a.ui(`(() => { window.__first = null;
+      new MutationObserver((_, obs) => {
+        const t = document.querySelector('[role=tooltip]');
+        if (!t || getComputedStyle(t).visibility !== 'visible') return;
+        obs.disconnect();
+        const d = t.closest('dialog');
+        const c = d?.querySelector('[data-autofocus]')?.closest('.k-tip-anchor');
+        if (!d || !c) { window.__first = { parent: t.parentElement?.tagName }; return; }
+        const r = t.getBoundingClientRect(), b = c.getBoundingClientRect();
+        t.style.pointerEvents = 'auto';
+        const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        t.style.pointerEvents = '';
+        window.__first = { text: t.textContent, gap: r.top - b.bottom,
+          dx: (r.left + r.width / 2) - (b.left + b.width / 2), onTop: !!e && t.contains(e),
+          rising: [d, ...d.children].some((x) => x.getAnimations().some((n) => n.playState === 'running')) };
+      }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+      return 0; })()`);
+    // a kit Dialog whose autofocused control has a tooltip, in a test panel; keyboard last, so
+    // the autofocus counts as keyboard focus and opens the tooltip at once
+    await a.ui(`(() => { const { h, Dialog, Button } = window.__kineticTest.kit;
+      window.__kineticTest.registerPanel({ id: 't.dialog', title: 'Dialog', defaultPlacement: 'right',
+        component: () => h(Dialog, { open: true, title: 'Rising', onClose() {} },
+          h(Button, { tooltip: 'Tip under me', 'data-autofocus': true }, 'Go')) });
+      return 0; })()`);
+    a.input({ type: "keyDown", keyCode: "Shift" });
+    a.input({ type: "keyUp", keyCode: "Shift" });
+    await a.settle();
+    await a.ui(`window.__kineticLayout.showPanel('t.dialog'), 0`);
+    await a.waitFor("window.__first !== null", { label: "the tooltip is drawn" });
+    const first = (await a.ui("window.__first")) as Record<string, unknown>;
+    expect(first.text).toBe("Tip under me");
+    expect(first.rising).toBe(true);
+    expect(first.onTop).toBe(true);
+    expect(Math.abs((first.gap as number) - TIP_GAP)).toBeLessThanOrEqual(1);
+    expect(Math.abs(first.dx as number)).toBeLessThanOrEqual(1);
+  });
+
   it("hovering a tab's close button shows no tooltip (a close X needs none); it keeps its name", async () => {
     const a = await start();
     const BUTTON = `document.querySelector('[data-dock] .k-tab[data-panel="preview"] .k-tab-close button')`;
