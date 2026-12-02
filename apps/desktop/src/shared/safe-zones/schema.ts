@@ -6,6 +6,9 @@
  * written by hand, and a misspelt `sometimes` or `videoArea` silently ignored would draw the wrong
  * zones with no hint why. A later format that adds fields bumps `kineticSafeZones`, so strictness
  * costs nothing in compatibility. (Strict also rejects a `__proto__` key.)
+ *
+ * Version rule: a writer (the future in-app editor or export) saves the lowest `kineticSafeZones`
+ * version that holds the file, so older builds keep reading every file they can.
  */
 import { z } from "zod";
 

@@ -316,6 +316,8 @@ A zone set is the prototype's platform object (`index.html:457`–`467`):
 
 - Units are phone screen points, not video pixels. A user set for 16:9 video on a TV has exactly this shape (`index.html:458`).
 - The schema version is a top-level `kineticSafeZones: 1` in each user file, so a later format can migrate.
+- A writer (the in-app editor or an export, #8) saves the lowest `kineticSafeZones` version that holds the file, so older builds keep reading every file they can.
+- A set's own device may reuse a built-in phone's id; inside that set its own device wins. A file keeps working when Kinetic later ships a phone with that id.
 
 ### 8.3 What is drawn (Preview overlay)
 

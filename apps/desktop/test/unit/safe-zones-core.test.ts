@@ -23,7 +23,12 @@ import {
   worstCase,
   type ZoneRect,
 } from "../../src/shared/safe-zones/core.js";
-import { type Device, type Platform, ZoneSetSchema } from "../../src/shared/safe-zones/schema.js";
+import {
+  type Device,
+  type Platform,
+  type Region,
+  ZoneSetSchema,
+} from "../../src/shared/safe-zones/schema.js";
 
 const near = (name: string, got: number, want: number, tol: number) =>
   it(name, () => {
@@ -573,14 +578,193 @@ describe("clearShape and tiers match the prototype", () => {
       });
 });
 
-/** Is (x, y) inside a clear shape: its box minus the bottom-right notch and the top-right notch. */
+/** Is (x, y) inside a clear shape: its box minus its four corner notches. */
 const inside = (s: ReturnType<typeof clearShape>, x: number, y: number) => {
   const b = s.box;
   if (!b || x < b.xl || x > b.xr || y < b.y0 || y > b.y1) return false;
   if (x > b.xc && y > b.yc) return false;
   if (x > b.xt && y < b.yt) return false;
+  if (x < b.xbl && y > b.ybl) return false;
+  if (x < b.xtl && y < b.ytl) return false;
   return true;
 };
+
+/** The area enclosed by an SVG path of M/H/V/Z commands (shoelace). A folded path doesn't match its claimed area. */
+const pathArea = (d: string) => {
+  const pts: [number, number][] = [];
+  let x = 0;
+  let y = 0;
+  for (const [, cmd, a, b] of d.matchAll(/([MHV])(-?[\d.e+-]+)(?: (-?[\d.e+-]+))?/g)) {
+    if (cmd === "M") [x, y] = [Number(a), Number(b)];
+    else if (cmd === "H") x = Number(a);
+    else y = Number(a);
+    pts.push([x, y]);
+  }
+  let sum = 0;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i] as [number, number];
+    const [bx, by] = pts[(i + 1) % pts.length] as [number, number];
+    sum += ax * by - bx * ay;
+  }
+  return Math.abs(sum) / 2;
+};
+
+/** Points strictly inside a rect that lie in the shape (41×41 samples, edges excluded). */
+const pointsInside = (shape: ReturnType<typeof clearShape>, r: ZoneRect) => {
+  let n = 0;
+  for (let i = 1; i < 40; i++)
+    for (let j = 1; j < 40; j++)
+      if (inside(shape, r.x0 + ((r.x1 - r.x0) * i) / 40, r.y0 + ((r.y1 - r.y0) * j) / 40)) n++;
+  return n;
+};
+
+/** A small seeded generator, so a failure names a reproducible seed. */
+const rng = (seed: number) => () => {
+  seed = (seed * 1664525 + 1013904223) >>> 0;
+  return seed / 2 ** 32;
+};
+
+describe("clearShape keeps clear of every region kind the schema accepts (M1)", () => {
+  const TV: Device = {
+    id: "tv",
+    name: "TV",
+    w: 1920,
+    h: 1080,
+    insets: { top: 0, right: 0, bottom: 0, left: 0 },
+    src: "estimate",
+  };
+  const V = { w: 1920, h: 1080 };
+  type Reg = { id: string; h: Region["h"]; v: Region["v"]; sometimes?: boolean };
+  const shapeFor = (regions: Reg[]) => {
+    const set = { fit: "contain" as const, regions };
+    const view = mapRegions(set, TV, V);
+    return { view, t: tiers(set, view, [TV], V, true) };
+  };
+  const kinds: [string, Reg][] = [
+    [
+      "a bottom-left channel bug",
+      {
+        id: "bug",
+        h: { edge: "left", near: 0, far: 200 },
+        v: { edge: "bottom", near: 0, far: 100 },
+      },
+    ],
+    [
+      "a top-left logo",
+      { id: "logo", h: { edge: "left", near: 0, far: 200 }, v: { edge: "top", near: 0, far: 100 } },
+    ],
+    [
+      "an inset bottom-right box",
+      {
+        id: "b",
+        h: { edge: "right", near: 40, far: 200 },
+        v: { edge: "bottom", near: 40, far: 200 },
+      },
+    ],
+    [
+      "an inset bottom-left box",
+      {
+        id: "b",
+        h: { edge: "left", near: 40, far: 200 },
+        v: { edge: "bottom", near: 40, far: 200 },
+      },
+    ],
+    [
+      "an inset top-left box",
+      { id: "b", h: { edge: "left", near: 40, far: 200 }, v: { edge: "top", near: 40, far: 200 } },
+    ],
+    [
+      "a box floating mid-top",
+      {
+        id: "b",
+        h: { edge: "left", near: 800, far: 1000 },
+        v: { edge: "top", near: 300, far: 400 },
+      },
+    ],
+  ];
+  for (const [what, reg] of kinds)
+    it(`${what} is outside Safe, and Safe keeps most of the frame`, () => {
+      const { view, t } = shapeFor([reg]);
+      const r = view.rects[0] as ZoneRect;
+      expect(pointsInside(t.safe, r)).toBe(0);
+      expect(t.safe.area).toBeGreaterThan(0.5 * V.w * V.h);
+      expect(pathArea(t.safe.d)).toBeCloseTo(t.safe.area, 6);
+    });
+
+  it("a corner region becomes a notch, not a cut across the whole side", () => {
+    const { t } = shapeFor([kinds[0]?.[1] as Reg, kinds[1]?.[1] as Reg]);
+    const b = t.safe.box;
+    expect(b && { xl: b.xl, xbl: b.xbl, ybl: b.ybl, xtl: b.xtl, ytl: b.ytl }).toEqual({
+      xl: 16,
+      xbl: 216,
+      ybl: 964,
+      xtl: 216,
+      ytl: 116,
+    });
+  });
+
+  it("a whole-screen region leaves nothing clear", () => {
+    const { t } = shapeFor([{ id: "all", h: null, v: null }]);
+    expect(t.safe).toMatchObject({ d: "", area: 0, box: null });
+  });
+
+  it("an optional region of any kind is outside Safest", () => {
+    const { view, t } = shapeFor([{ ...(kinds[0]?.[1] as Reg), sometimes: true }]);
+    expect(pointsInside(t.safest, view.rects[0] as ZoneRect)).toBe(0);
+    expect(t.safe.area).toBeGreaterThan(t.safest.area);
+  });
+
+  it("property: for random valid sets no region falls inside Safe or Safest, and paths never fold", () => {
+    for (let seed = 1; seed <= 400; seed++) {
+      const rand = rng(seed);
+      const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)] as T;
+      const num = (max: number) => Math.round(rand() * max);
+      const axis = <E extends string>(edges: readonly [E, E], len: number) => {
+        if (rand() < 0.25) return null;
+        const near = rand() < 0.5 ? 0 : num(len / 2);
+        return { edge: pick(edges), near, far: near + 1 + num(len / 2) };
+      };
+      const device: Device = {
+        id: "d",
+        name: "D",
+        w: 200 + num(1800),
+        h: 200 + num(1800),
+        insets: { top: num(60), right: num(20), bottom: num(60), left: num(20) },
+        src: "estimate",
+      };
+      const regions: Reg[] = Array.from({ length: 1 + num(7) }, (_, i) => ({
+        id: `r${i}`,
+        h: axis(["left", "right"] as const, device.w),
+        v: axis(["top", "bottom"] as const, device.h),
+        sometimes: rand() < 0.3,
+      }));
+      const video = pick([
+        { w: 1080, h: 1920 },
+        { w: 1920, h: 1080 },
+        { w: 1080, h: 1080 },
+        { w: 2560, h: 1080 },
+        { w: 607.5, h: 1080 },
+      ]);
+      const set = { fit: pick(["height", "width", "cover", "contain"] as const), regions };
+      const view = mapRegions(set, device, video);
+      for (const crop of [true, false]) {
+        const t = tiers(set, view, [device], video, crop);
+        for (const [tier, regs] of [
+          ["safe", regions.filter((r) => !r.sometimes)],
+          ["safest", regions],
+        ] as const) {
+          const shape = t[tier];
+          if (shape.box)
+            expect(pathArea(shape.d), `seed ${seed} ${tier} area`).toBeCloseTo(shape.area, 4);
+          for (const reg of regs) {
+            const r = view.rects.find((x) => x.id === reg.id);
+            if (r) expect(pointsInside(shape, r), `seed ${seed} ${tier} ${reg.id}`).toBe(0);
+          }
+        }
+      }
+    }
+  });
+});
 
 describe("tiers", () => {
   for (const { shown, screens, label, view } of views())
@@ -748,6 +932,28 @@ describe("format: user files", () => {
     expect(r.set.id).toBe("user.tv-16x9");
     expect("kineticSafeZones" in r.set).toBe(false);
     expect(screensOf(r.set, DEVICES).map((d) => d.name)).toEqual(["TV"]);
+  });
+
+  it("a set's own device with a built-in phone's id wins inside that set (M2)", () => {
+    const f = tvFile();
+    f.devices[0] = {
+      ...f.devices[0],
+      id: "iphone-15",
+      name: "My iPhone 15",
+      w: 400,
+      h: 860,
+    } as (typeof f.devices)[0];
+    f.screens = ["iphone-15", "iphone-se"];
+    const r = readZoneSetFile(f, "user.mine", DEVICES);
+    expect(r.ok ? r.set.id : r.reason).toBe("user.mine");
+    if (!r.ok) return;
+    const screens = screensOf(r.set, DEVICES);
+    expect(screens.map((d) => d.name)).toEqual(["My iPhone 15", "iPhone SE"]);
+    expect(mapRegions(r.set, screens[0] as Device, VIDEO).area.w).toBe(400);
+    // only inside that set: the built-in phone itself is untouched
+    expect(screensOf(PLATFORMS_AS_SET("reels"), DEVICES).find((d) => d.id === "iphone-15")?.w).toBe(
+      393,
+    );
   });
 
   it("a user set may target built-in phones and its own devices together", () => {
@@ -918,14 +1124,6 @@ describe("format: user files", () => {
       "a duplicate device id",
       tv((f) => f.devices.push({ ...f.devices[0] })),
       '"devices" item 2 ("tv-1080"): uses the phone id "tv-1080" twice',
-    ],
-    [
-      "a device that copies a built-in id",
-      tv((f) => {
-        f.devices[0].id = "iphone-15";
-        f.screens = ["iphone-15"];
-      }),
-      '"devices" item 1 ("iphone-15"): "iphone-15" is a built-in phone already; give yours another id',
     ],
     [
       "a zero-width device",

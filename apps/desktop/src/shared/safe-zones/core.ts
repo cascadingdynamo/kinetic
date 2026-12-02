@@ -214,7 +214,11 @@ export function screensOf(
   return out;
 }
 
-/** The corners of a clear shape: its box, a bottom-right notch (xc, yc) and a top-right notch (xt, yt). */
+/**
+ * The corners of a clear shape: its box (xl..xr, y0..y1) minus up to four corner notches.
+ * Bottom-right (xc, yc) and top-right (xt, yt) are the prototype's. Bottom-left (xbl, ybl) and
+ * top-left (xtl, ytl) mirror them; with no notch there, xbl = xtl = xl, ybl = y1 and ytl = y0.
+ */
 export interface ClearBox {
   xl: number;
   xr: number;
@@ -224,6 +228,10 @@ export interface ClearBox {
   yc: number;
   xt: number;
   yt: number;
+  xbl: number;
+  ybl: number;
+  xtl: number;
+  ytl: number;
 }
 export interface ClearShape {
   /** SVG path in video pixels; empty when nothing is clear. */
@@ -235,9 +243,115 @@ export interface ClearShape {
 /** Margin kept between the clear shape and the regions, in video pixels (as in the prototype). */
 const PAD = 16;
 
+/** What the regions take away, before the margin: the side lines and the four notch corners. */
+interface Cuts {
+  y0: number;
+  y1: number;
+  xl: number;
+  xr: number;
+  /** Bottom-right notch: from x brX right, from y brY down. */
+  brX: number;
+  brY: number;
+  /** Top-right: from x trX right, down to y trY. */
+  trX: number;
+  trY: number;
+  /** Bottom-left: up to x blX, from y blY down. */
+  blX: number;
+  blY: number;
+  /** Top-left: up to x tlX, down to y tlY. */
+  tlX: number;
+  tlY: number;
+}
+
+/** The box and notches for some cuts, with the margin; null when nothing is left. */
+function boxOf(c: Cuts): { box: ClearBox; area: number } | null {
+  const y0 = c.y0 + PAD;
+  const y1 = c.y1 - PAD;
+  const xl = c.xl + PAD;
+  const xr = c.xr - PAD;
+  // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so large,
+  // that nothing is left, the shape is empty instead of a path that folds over itself.
+  if (xr <= xl || y1 <= y0) return null;
+  // The prototype's right notches. Not in the prototype: a notch wider than the box stops at its
+  // left edge (xl), so the path never folds back past it. The built-ins never reach this.
+  const xc = Math.max(xl, Math.min(c.brX - PAD, xr));
+  const yc = Math.max(y0, Math.min(c.brY - PAD, y1));
+  const xt = Math.max(xl, Math.min(c.trX - PAD, xr));
+  const yt = Math.min(Math.max(y0, c.trY + PAD), yc);
+  // The left notches mirror them, and give way to the right ones wherever two would overlap, so the
+  // outline stays one simple loop. A region they then miss is caught by `clearShape`'s check.
+  const xtl = Math.min(Math.max(xl, c.tlX + PAD), xt);
+  const xbl = Math.min(Math.max(xl, c.blX + PAD), xc);
+  let ybl = Math.max(y0, Math.min(c.blY - PAD, y1));
+  let ytl = Math.min(Math.max(y0, c.tlY + PAD), ybl);
+  if (xtl > xc) ytl = Math.min(ytl, yc);
+  if (xbl > xt) ybl = Math.max(ybl, yt);
+  const area =
+    (xr - xl) * (y1 - y0) -
+    (xr - xc) * (y1 - yc) -
+    (xr - xt) * (yt - y0) -
+    (xbl - xl) * (y1 - ybl) -
+    (xtl - xl) * (ytl - y0);
+  if (!(area > 0)) return null;
+  return { box: { xl, xr, y0, y1, xc, yc, xt, yt, xbl, ybl, xtl, ytl }, area };
+}
+
+/** Does a region's rect share any area with the clear box (its box minus its notches)? */
+function overlaps(b: ClearBox, r: ZoneRect): boolean {
+  const x0 = Math.max(r.x0, b.xl);
+  const x1 = Math.min(r.x1, b.xr);
+  const y0 = Math.max(r.y0, b.y0);
+  const y1 = Math.min(r.y1, b.y1);
+  if (!(x1 > x0 && y1 > y0)) return false;
+  // Every cell between the notch edges is either all in a notch or all clear: test each cell's middle.
+  const xs = [
+    ...new Set([x0, x1, b.xc, b.xt, b.xbl, b.xtl].filter((x) => x >= x0 && x <= x1)),
+  ].sort((a, c) => a - c);
+  const ys = [
+    ...new Set([y0, y1, b.yc, b.yt, b.ybl, b.ytl].filter((y) => y >= y0 && y <= y1)),
+  ].sort((a, c) => a - c);
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) {
+      const xa = xs[i] as number;
+      const xb = xs[i + 1] as number;
+      const ya = ys[j] as number;
+      const yb = ys[j + 1] as number;
+      if (!(xb > xa && yb > ya)) continue;
+      const x = (xa + xb) / 2;
+      const y = (ya + yb) / 2;
+      const notched =
+        (x > b.xc && y > b.yc) ||
+        (x > b.xt && y < b.yt) ||
+        (x < b.xbl && y > b.ybl) ||
+        (x < b.xtl && y < b.ytl);
+      if (!notched) return true;
+    }
+  return false;
+}
+
+/** The ways to take one more region out of the cuts: one of the four sides, or one of the four notches. */
+function cutsAround(c: Cuts, r: ZoneRect): Cuts[] {
+  return [
+    { ...c, y0: Math.max(c.y0, r.y1) },
+    { ...c, y1: Math.min(c.y1, r.y0) },
+    { ...c, xl: Math.max(c.xl, r.x1) },
+    { ...c, xr: Math.min(c.xr, r.x0) },
+    { ...c, brX: Math.min(c.brX, r.x0), brY: Math.min(c.brY, r.y0) },
+    { ...c, trX: Math.min(c.trX, r.x0), trY: Math.max(c.trY, r.y1) },
+    { ...c, blX: Math.max(c.blX, r.x1), blY: Math.min(c.blY, r.y0) },
+    { ...c, tlX: Math.max(c.tlX, r.x1), tlY: Math.max(c.tlY, r.y1) },
+  ];
+}
+
 /**
  * The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
- * a rectangle with a notch for a bottom-right column and one for a top-right sticker.
+ * a rectangle with up to four corner notches.
+ *
+ * First the prototype's reading of each region: a band trims a side, a right column anchored at the
+ * edge notches the bottom-right, a top-right sticker the top-right; not in the prototype, the left
+ * corners are notched the same way. Then any region still inside (an inset box, a whole-screen
+ * region, a notch that had to give way) is taken out the way that keeps the most area. The built-ins
+ * never need that second step, so their shapes are the prototype's.
  */
 export function clearShape(
   regs: readonly Pick<Region, "id" | "h" | "v">[],
@@ -246,53 +360,80 @@ export function clearShape(
   video: VideoSize,
 ): ClearShape {
   checkVideo(video);
-  const FW = video.w;
-  const FH = video.h;
-  let y0 = 0;
-  let y1 = FH;
-  let xl = cropX;
-  let xr = FW - cropX;
-  let notchX = Number.POSITIVE_INFINITY;
-  let notchY = FH;
-  let topX = Number.POSITIVE_INFINITY;
-  let topY = 0;
+  const INF = Number.POSITIVE_INFINITY;
+  let c: Cuts = {
+    y0: 0,
+    y1: video.h,
+    xl: cropX,
+    xr: video.w - cropX,
+    brX: INF,
+    brY: video.h,
+    trX: INF,
+    trY: 0,
+    blX: -INF,
+    blY: INF,
+    tlX: -INF,
+    tlY: -INF,
+  };
+  const rects: ZoneRect[] = [];
   for (const reg of regs) {
     const r = rectFor(reg.id);
     if (!r) continue;
-    if (!reg.h && reg.v) {
-      if (reg.v.edge === "top") y0 = Math.max(y0, r.y1);
-      else y1 = Math.min(y1, r.y0);
-    } else if (!reg.v && reg.h) {
-      if (reg.h.edge === "left") xl = Math.max(xl, r.x1);
-      else xr = Math.min(xr, r.x0);
-    } else if (reg.h && reg.h.edge === "right" && reg.v && reg.v.edge === "top") {
-      topX = Math.min(topX, r.x0);
-      topY = Math.max(topY, r.y1);
-    } else if (reg.h && reg.h.edge === "right" && !reg.h.near) {
-      notchX = Math.min(notchX, r.x0);
-      notchY = Math.min(notchY, r.y0);
+    rects.push(r);
+    const { h, v } = reg;
+    if (!h && v) {
+      if (v.edge === "top") c.y0 = Math.max(c.y0, r.y1);
+      else c.y1 = Math.min(c.y1, r.y0);
+    } else if (!v && h) {
+      if (h.edge === "left") c.xl = Math.max(c.xl, r.x1);
+      else c.xr = Math.min(c.xr, r.x0);
+    } else if (h && v && v.edge === "top") {
+      if (h.edge === "right") {
+        c.trX = Math.min(c.trX, r.x0);
+        c.trY = Math.max(c.trY, r.y1);
+      } else {
+        c.tlX = Math.max(c.tlX, r.x1);
+        c.tlY = Math.max(c.tlY, r.y1);
+      }
+    } else if (h && v && !h.near) {
+      if (h.edge === "right") {
+        c.brX = Math.min(c.brX, r.x0);
+        c.brY = Math.min(c.brY, r.y0);
+      } else {
+        c.blX = Math.max(c.blX, r.x1);
+        c.blY = Math.min(c.blY, r.y0);
+      }
     }
   }
-  y0 += PAD;
-  y1 -= PAD;
-  xl += PAD;
-  xr -= PAD;
-  // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so large,
-  // that nothing is left, the shape is empty instead of a path that folds over itself.
-  if (xr <= xl || y1 <= y0) return { d: "", area: 0, box: null };
-  // Also not in the prototype: a notch wider than the box stops at its left edge (xl), so the path
-  // never folds back past it and the area stays true. The built-ins never reach this.
-  const xc = Math.max(xl, Math.min(notchX - PAD, xr));
-  const yc = Math.max(y0, Math.min(notchY - PAD, y1));
-  const xt = Math.max(xl, Math.min(topX - PAD, xr));
-  const yt = Math.min(Math.max(y0, topY + PAD), yc);
-  const area = Math.max(0, (xr - xl) * (y1 - y0) - (xr - xc) * (y1 - yc) - (xr - xt) * (yt - y0));
-  if (area <= 0) return { d: "", area: 0, box: null };
-  return {
-    d: `M${xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}H${xl}Z`,
-    area,
-    box: { xl, xr, y0, y1, xc, yc, xt, yt },
-  };
+  // Take out whatever is still inside. Each pass clears at least the region it picks; the bound
+  // only guards against notches giving way to each other in turn, and then nothing is drawn.
+  let shape = boxOf(c);
+  for (let pass = 0; shape; pass++) {
+    const box = shape.box;
+    const r = rects.find((x) => overlaps(box, x));
+    if (!r) break;
+    if (pass > 4 * rects.length + 4) return { d: "", area: 0, box: null };
+    let best: { cuts: Cuts; shape: ReturnType<typeof boxOf> } | null = null;
+    for (const cuts of cutsAround(c, r)) {
+      const next = boxOf(cuts);
+      if (next && overlaps(next.box, r)) continue;
+      if (!best || (next?.area ?? 0) > (best.shape?.area ?? 0)) best = { cuts, shape: next };
+    }
+    if (!best) return { d: "", area: 0, box: null };
+    c = best.cuts;
+    shape = best.shape;
+  }
+  if (!shape) return { d: "", area: 0, box: null };
+  const { box, area } = shape;
+  const { xl, xr, y0, y1, xc, yc, xt, yt, xbl, ybl, xtl, ytl } = box;
+  // The prototype's path when there are no left notches; the left ones add their own corners.
+  const tl = (xtl - xl) * (ytl - y0) > 0;
+  const bl = (xbl - xl) * (y1 - ybl) > 0;
+  const d =
+    `M${tl ? xtl : xl} ${y0}H${xt}V${yt}H${xr}V${yc}H${xc}V${y1}` +
+    (bl ? `H${xbl}V${ybl}H${xl}` : `H${xl}`) +
+    (tl ? `V${ytl}H${xtl}Z` : "Z");
+  return { d, area, box };
 }
 
 export interface Tier extends ClearShape {
@@ -382,15 +523,12 @@ export function readZoneSetFile(
   const { kineticSafeZones: _v, ...fields } = parsed.data;
   const set: ZoneSet = { id, ...fields };
 
-  // What the schema alone can't see: ids shared with the built-in phones, screens nobody defines,
-  // and a video area that leaves no room on one of the screens.
+  // What the schema alone can't see: screens nobody defines, and a video area that leaves no room
+  // on one of the screens.
+  // A set's own device may reuse a built-in phone's id: inside that set its own one wins
+  // (`screensOf` looks there first), so a file keeps working when Kinetic later ships that phone.
   const builtinIds = new Set(builtins.map((d) => d.id));
   const own = set.devices ?? [];
-  for (const [i, d] of own.entries())
-    if (builtinIds.has(d.id))
-      return fail(
-        `"devices" item ${i + 1} ("${d.id}"): "${d.id}" is a built-in phone already; give yours another id`,
-      );
   for (const [i, s] of set.screens.entries())
     if (!builtinIds.has(s) && !own.some((d) => d.id === s))
       return fail(`"screens" item ${i + 1}: no phone has the id "${s}" (built-in or in "devices")`);

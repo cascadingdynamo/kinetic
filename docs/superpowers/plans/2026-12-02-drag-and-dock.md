@@ -557,7 +557,7 @@ Steps:
   - **Regions:** `near` ≤ `far`, and a region may not be empty (near = far is allowed only at 0, the system-bar case). Region, screen and device ids are unique.
 - **Reading a user file:** `readZoneSetFile(json, id, builtinDevices)` returns `{ ok, set }` or `{ ok: false, reason }`. It never throws.
   - **Reasons:** one line in plain words (review fix: text quoted from the file has line breaks, control and text-direction characters replaced by `?`; names, labels and viewers reject them), ready for "Couldn't read safe zones from <file>: <reason>", for example `"regions" item 3 ("buttons"), "v", "far": must be 0 or more`. More problems add "(and N more problems)".
-  - **Checked after the schema:** the version (missing, newer, or not 1); a device id that is already a built-in phone; a screen nobody defines; a `videoArea` that leaves no room on one of the screens.
+  - **Checked after the schema:** the version (missing, newer, or not 1); a screen nobody defines; a `videoArea` that leaves no room on one of the screens.
   - **The file and the set:** the file has no `id` (Task 13 passes `user.<stem>`). The returned set has no `kineticSafeZones`.
 - **Core:**
   - **Pure:** the video size and the crop toggle are parameters, and the video size must be positive and finite (else a plain `RangeError`). `screensOf(set, builtins)` resolves a set's own devices first. `shownSet(set, showOptional)` is the prototype's `shownPlatform`.
@@ -571,6 +571,10 @@ Steps:
   - Safe ⊇ Safest by point sampling;
   - hostile schema inputs and odd video sizes;
   - an import check (zod and siblings only).
+- **Review fixes (M1, M2):**
+  - `clearShape` keeps clear of every region kind the schema accepts. Left corners get notches that mirror the right ones (`ClearBox` gains `xbl`, `ybl`, `xtl`, `ytl`). Then any region still inside the shape (an inset box, a whole-screen region, a notch that gave way) is taken out by whichever side cut or corner notch keeps the most area. The built-ins never need that second step, so the parity test with the prototype still holds. A property test over 400 seeded random sets checks that no region is inside Safe or Safest and that paths never fold.
+  - A set's own device may reuse a built-in phone's id, and inside that set its own device wins. The rejection is gone.
+  - Version rule: writers save the lowest `kineticSafeZones` version that holds the file.
 - **Safe = Safest needs a qualifier:** with no optional regions they are equal on the all-phones view, or with crop marks off. On a single phone with crop marks on, Safest still keeps clear of the widest crop of any phone, as in the prototype.
 
 ### Task 13: The user library (read-only) and the remembered optional-areas toggle
@@ -585,6 +589,7 @@ Does not need the settings registry (#22). Per the owner's Q4, "Show optional ar
   - `realpath` must stay inside the folder (no symlinks out);
   - 256 KiB cap per file and 200 files at most;
   - returns `{ file, json }[]` or `{ file, error }`.
+  - strips a leading UTF-8 byte order mark before `JSON.parse` (older Windows Notepad saves one), with a test (Task 12 review, L1).
 - Modify: the preload bridge and its types (one call, `library.safeZones()`)
 - Create: `apps/desktop/src/ui/safe-zones/library.ts` (the registry: built-ins plus validated user sets with ids `user.<file stem>`; bad files reported once each to Output: "Couldn't read safe zones from <file>: <reason>")
 - Modify: `apps/desktop/src/shared/settings-schema.ts`: `safeZonesShowOptional: z.boolean().default(true)`, next to `layout` (what the app remembers, not a registry setting). When #22 lands, it becomes `kinetic.preview.safeZones.showOptional` (user scope) with a migration of this value; that follow-up is #22's, not this build's.
@@ -610,6 +615,7 @@ Steps:
 
 **Files:**
 - Replace: `apps/desktop/src/ui/panels/preview/SafeArea.tsx` with `SafeZones.tsx` (the drawing, design §8.3, `index.html:1504`–`1563`: veil, hatch pattern, ghosts, Safe and Safest outlines, crop marks; no words, no phone frame). The icon-guard opt-out key moves with the file, and its reason stays "a drawing of the safe area in video pixels, not an icon".
+  - Scale with the video (Task 12 review, L2): the 16 px clear-shape margin (`PAD` in `shared/safe-zones/core.ts`) and every drawing constant (`rx 36`, the ghost sizes, ±60, the 40 px crop ticks) are video pixels sized for 1080×1920. Apply one factor, `video.h / 1920`, to all of them together, so 4K and 720p look the same as 1080p.
 - Modify: `apps/desktop/src/ui/store.ts`
   - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; device: string | "all"; crop: boolean }`;
   - a saved choice that no longer exists becomes none.
