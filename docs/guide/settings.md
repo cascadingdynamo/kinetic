@@ -1,6 +1,6 @@
 # Settings: the registry
 
-Every option the user can set is one declaration in the settings registry. The dialog rows, search, reset, [import and export](#import-and-export) and the generated doc are made from it. Why: `docs/decisions/0009-settings-registry.md`.
+Every option the user can set is one declaration in the settings registry. The dialog rows, search, reset, [import and export](#import-and-export) and the generated doc ([docs/generated/settings.md](../generated/settings.md): every setting with its scope, type, default, when it applies and its agent access) are made from it. Why: `docs/decisions/0009-settings-registry.md`.
 
 ## The files
 - `apps/desktop/src/shared/settings/types.ts`: `AnySettingDef`, `SettingKind`, `SectionDef`, `Scope`, `AgentAccess`, `Tab`.
@@ -121,12 +121,13 @@ defineSetting<number>({
 - **title, description, option titles:** strings keys (an option's `name` is not) in `apps/desktop/src/shared/strings/en.ts` (docs/guide/strings.md). A title is a `label` key in Title Case; a description is a `description` key, and often there is none (copy.md: no hint when the control is clear).
 - **check:** returns a strings key for the error line when a value is wrong, or `undefined`. It only ever gets a value its kind already accepted: never call `check` directly; use `resolveValue`. Write the key as a `message:` value (`const FILE_MISSING = { message: "…" }`) so the key-usage check sees it.
 - **Types:** `AnySettingDef` is a union keyed by kind (`BooleanSetting`, `NumberSetting`, `EnumSetting`, `StringSetting`, `JsonSetting`). `def.kind.type` alone doesn't narrow `def`; `isKind(def, "number")` does, and gives the typed `default` and `check`. A `json` setting has no `check`: it refines in its `schema`, which should be loose (`z.looseObject`) so fields a newer build adds survive a write-back.
-- **agent:** declared only for now. Nothing enforces or shows it yet; the generated doc lists it.
+- **agent:** declared only for now. Nothing enforces or shows it yet; the [generated doc](../generated/settings.md) lists it.
 
 ## How to add a setting
 1. Pick the scope with the table above, and the section (`CORE_SECTIONS`).
 2. Add its strings keys: the title (`label` slot), a description only if the control can't carry it, and any check message (`errorFix` slot).
 3. Declare it with `defineSetting` in `CORE_SETTINGS`.
 4. Test the default, that an invalid value is rejected (`resolveValue` gives the default and `bad`), and the check.
+5. Run `npm run docs:gen`: the [generated settings doc](../generated/settings.md) gets its row (`scripts/docs/generate.ts`; `npm run docs:check` fails until you do).
 
 Never add a field to a schema or a section to the dialog by hand.

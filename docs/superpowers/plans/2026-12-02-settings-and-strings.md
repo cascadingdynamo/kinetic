@@ -632,6 +632,12 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `docs(settings): generate the settings reference from the registry`.
 
+**As built (Task 12):**
+- `settingsMarkdown(settings = CORE_SETTINGS, sections = CORE_SECTIONS)` in `scripts/docs/generate.ts` writes `docs/generated/settings.md` (linked from `docs/README.md` and `docs/guide/settings.md`, in the desktop area of the doc map; step 5 of the guide's "How to add a setting" says to run `npm run docs:gen`). It reads `CORE_SETTINGS` when it runs, so a setting pushed onto it without regenerating fails `docs:check` (pinned in `scripts/docs/test/generate.test.ts`, 5 new tests). Nothing existed before: no generated settings doc, no Scope column.
+- Columns as planned. Type: `on or off`; `number, 80%–200%, step 1%` (a `%` value ×100), `1 MB–50 MB, step 1 MB`; enum options as their English title or `name`, with the value; the language setting reads "one of the locale files present (English)"; `text, at most N characters`; `JSON (no control in the dialog)`. Default: `on`/`off`, numbers with their unit, `(empty)` for "", JSON otherwise. Applies defaults to `live`, Agent through `agentAccessOf`. Sections ordered App tab then Project, by `order`; a section with no settings (Video) gets its heading and "No settings yet." The intro says only `user` settings travel in an exported file.
+- The generator uses `CORE_SETTINGS`, not `coreSettings(codes)`: the language row would otherwise change with the locale files present. Extension settings (Task 14) are not in it; a later task can add a section per in-tree extension if wanted.
+- **Palette category of Export and Import Settings (owner asked to keep user-level items apart):** left as `File`. `CommandCategory` has no app-level category (File, Edit, View, Window, Playback, Help, Layout), and Settings… itself (`app.settings`) is `File` too; any existing one (Edit, Window, Help) would split the settings commands without separating user from project items. Task 19, which sweeps categories into keys, should add one (e.g. "Settings" or "App") for `app.settings`, `app.settings.export` and `app.settings.import`.
+
 ---
 
 ## ▲ Boundary: everything below waits until drag-dock has merged to main ▲

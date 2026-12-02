@@ -8,6 +8,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [Foundation design](superpowers/specs/2026-11-30-video-app-foundation-design.md): the approved design for milestone 1 (written under the earlier working name; the app is now Kinetic).
 - [generated/components.md](generated/components.md): props of every built-in component (generated).
 - [generated/cli.md](generated/cli.md): every CLI command, its options and exit codes (generated).
+- [generated/settings.md](generated/settings.md): every setting, its scope, type, default and agent access (generated).
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.
   - [app-shell](guide/app-shell.md): the window, panel and command registries, the extension API, layout and drag model, preview, settings, crash dialog; how to add a panel or command.
   - [look](guide/look.md): design tokens, the component kit, how to add a token, and the guards that keep the UI on them.
