@@ -5,12 +5,14 @@ import { afterEach, describe, expect, it } from "vitest";
 import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "../../src/ui/extensions/index.js";
 import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
+import { AlertIcon, ErrorIcon } from "../../src/ui/look/icons.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 
 const LABEL = "Sandbox off. Install the .deb for full protection.";
-/** The owner-approved glyph (review page v2): a shield outline and a slash through it. */
-const SHIELD = "M8 1.75 13.25 3.75v4c0 3.1-2.2 5.4-5.25 6.5C4.95 13.15 2.75 10.85 2.75 7.75v-4z";
-const SLASH = "M3 13 13 3";
+/** The owner-approved glyph (option F): a shield outline with an exclamation mark, no slash. */
+const SHIELD = "M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z";
+const STEM = "M8 5v3.5";
+const DOT = "M8 10.75v.01";
 const deps = (sandboxDisabled: boolean) => ({ copyText: async () => {}, sandboxDisabled });
 
 let off: (() => void) | undefined;
@@ -64,10 +66,24 @@ describe("sandboxStatus extension", () => {
     expect(html.replace(/<[^>]+>/g, "")).toBe("");
   });
 
-  it("draws a slashed shield, not the generic warning triangle", () => {
+  it("draws a shield with an exclamation mark", () => {
     const html = render(true);
     expect(html).toContain(`d="${SHIELD}"`);
-    expect(html).toContain(`d="${SLASH}"`);
-    expect(html).not.toContain('d="M8 2.5 14 13H2z"');
+    expect(html).toContain(`d="${STEM}"`);
+    expect(html).toContain(`d="${DOT}"`);
+  });
+
+  it("is neither the warning triangle nor the error octagon", () => {
+    // Compared with the live icons, so a redrawn AlertIcon or ErrorIcon is still tested.
+    const paths = (markup: string): string[] =>
+      [...markup.matchAll(/<path d="([^"]+)"/g)].map((m) => m[1] ?? "");
+    const badge = paths(render(true));
+    for (const other of [AlertIcon, ErrorIcon]) {
+      const [outline, ...marks] = paths(renderToStaticMarkup(h(other, {})));
+      if (!outline) throw new Error(`${other.name} draws no path`);
+      expect(badge).not.toEqual([outline, ...marks]);
+      // The outline is what tells them apart (ErrorIcon shares the stem and dot).
+      expect(badge).not.toContain(outline);
+    }
   });
 });

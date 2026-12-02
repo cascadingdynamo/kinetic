@@ -1,5 +1,5 @@
 import type { KineticApi } from "../../extension-api/index.js";
-import { ShieldOffIcon } from "../../look/icons.js";
+import { ShieldAlertIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 
@@ -18,7 +18,7 @@ export function SandboxStatus({ api }: { api: KineticApi }) {
         label={SANDBOX_OFF_LABEL}
         announce={false}
         onClick={() => void api.runCommand("help.sandboxGuide")}
-        badges={[<Badge key="sandbox" name="sandbox" tone="warn" icon={<ShieldOffIcon />} />]}
+        badges={[<Badge key="sandbox" name="sandbox" tone="warn" icon={<ShieldAlertIcon />} />]}
       />
     </span>
   );

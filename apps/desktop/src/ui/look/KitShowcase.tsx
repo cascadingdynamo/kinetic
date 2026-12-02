@@ -21,7 +21,7 @@ import {
   PlayIcon,
   SafeAreaIcon,
   SettingsIcon,
-  ShieldOffIcon,
+  ShieldAlertIcon,
   StepBackIcon,
   StepForwardIcon,
   ToEndIcon,
@@ -358,8 +358,8 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <Tile name="AlertIcon">
             <AlertIcon />
           </Tile>
-          <Tile name="ShieldOffIcon">
-            <ShieldOffIcon />
+          <Tile name="ShieldAlertIcon">
+            <ShieldAlertIcon />
           </Tile>
           <Tile name="LoopIcon">
             <LoopIcon />
