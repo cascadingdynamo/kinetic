@@ -51,6 +51,10 @@ function trackInput() {
 }
 trackInput();
 
+/** Was the last input a key (not a pointer press)? Says how a menu item was chosen: Enter on it,
+    or a click. */
+export const lastInputWasKeyboard = (): boolean => lastKeyboard;
+
 export function Menu({
   at,
   items,

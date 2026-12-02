@@ -67,6 +67,7 @@ const STRIP_TABS = (id: string) =>
           const c = e.getBoundingClientRect(); a = Math.max(a, c.left); b = Math.min(b, c.right); }
         return Math.max(0, b - a) / l.width; })() }; })`;
 const OVERLAY = `!!document.querySelector('.k-drag-overlay')`;
+const PLAYING = "window.__kineticPreview.store.getState().playback.playing";
 /** The drop's result sentence, in the overlay's polite live region. */
 const SAID = `document.querySelector('.k-drag-layer [role=status]')?.textContent ?? ''`;
 /** A mark the track overlay drew, by its class: its planned box (data-rect), or null. */
@@ -270,6 +271,7 @@ describe.each([
       shift: string;
       shown: number;
     };
+    await a.ui("document.activeElement?.blur()"); // no ring from the setup in the shot
     const tabs = await ui<Tab[]>(STRIP_TABS("preview"));
     expect(tabs.map((t) => t.panel)).toEqual(["preview", "checks"]);
     const [t0, t1] = tabs as [Tab, Tab];
@@ -316,10 +318,12 @@ describe.each([
       `(${SAID}) === "Inspector is now a tab with Preview and Live Checks"`,
       "the drop announced",
     );
-    await until(
-      "document.activeElement?.closest('.dv-tab')?.querySelector('.k-tab')?.dataset.panel === 'inspector' || document.activeElement?.closest('.k-tab')?.dataset.panel === 'inspector'",
-      "focus on the inspector's tab",
-    );
+    // a mouse drop: Inspector is the shown tab of the active group (the keyboard stays out)
+    expect(
+      await ui(
+        `!!document.querySelector('.dv-groupview.dv-active-group .dv-tab.dv-active-tab .k-tab[data-panel="inspector"]')`,
+      ),
+    ).toBe(true);
   });
 
   it("Timeline onto Preview's bottom seam, then a slide right: the bar covers Preview, then Preview and Inspector; the slot's top edge stays on the seam; it lands under both", async () => {
@@ -401,6 +405,34 @@ describe.each([
       "inspector",
       "timeline",
     ]);
+  });
+
+  it("Compact: Timeline into the Live Checks strip at index 1: Inspector makes room and is drawn whole", async () => {
+    await a.ui(`${L}.applyPreset("Compact"); true`);
+    await settled();
+    type Tab = Rect & { panel: string; room: boolean; shown: number };
+    const strip = await ui<Tab[]>(STRIP_TABS("checks"));
+    expect(strip.map((t) => t.panel)).toEqual(["checks", "inspector"]);
+    const [t0, t1] = strip as [Tab, Tab];
+    const at: Pt = [
+      Math.round((t0.x + t0.w / 2 + t1.x + t1.w / 2) / 2),
+      Math.round(t0.y + t0.h / 2),
+    ];
+    const p = await pickUp("timeline");
+    await aim(
+      p,
+      at,
+      `${AT(at)} && !!document.querySelector('.k-drag-chip[data-index="1"][data-rect]')`,
+      "the chip between Live Checks and Inspector",
+    );
+    await until(ANIMATIONS_DONE, "the tabs moved over");
+    const during = await ui<Tab[]>(STRIP_TABS("checks"));
+    expect(during.map((t) => [t.panel, t.room, t.shown])).toEqual([
+      ["checks", false, 1],
+      ["inspector", true, 1],
+    ]);
+    esc();
+    await settled();
   });
 
   it("property: 30 seeded random drops (panel, band, slide) each land within 2 px of what was drawn", async () => {
@@ -570,19 +602,52 @@ describe.each([
     }
   });
 
-  it("after a drop that rebuilds the dock, focus is on the moved panel's tab", async () => {
+  it("after a mouse drop, the moved panel's group is active and no tab takes the keyboard: Space plays, Delete and Backspace close nothing", async () => {
+    await a.ui("document.activeElement?.blur()");
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
-    await until(
-      "document.activeElement?.querySelector?.(':scope > .k-tab')?.dataset.panel === 'inspector'",
-      "focus on the inspector's tab",
-    );
-    // on the tab cell, as a Tab key press puts it: the strip's own ring, drawn inside the tab
-    // (the strip clips anything outside it, which would leave two stray side bars)
     expect(
-      await ui(`(() => { const t = document.activeElement, s = getComputedStyle(t);
-        return [t.classList.contains('dv-tab'), s.outlineStyle, parseFloat(s.outlineOffset) < 0]; })()`),
-    ).toEqual([true, "solid", true]);
+      await ui(
+        `!!document.querySelector('.dv-groupview.dv-active-group .dv-tab.dv-active-tab .k-tab[data-panel="inspector"]')`,
+      ),
+    ).toBe(true);
+    expect(await ui("!!document.activeElement?.closest('.dv-tab')")).toBe(false);
+    const open = await ui<string>(`${L}.openPanels().sort().join()`);
+    for (const keyCode of ["Delete", "Backspace"]) {
+      a.input({ type: "keyDown", keyCode });
+      a.input({ type: "keyUp", keyCode });
+    }
+    await a.settle();
+    expect(await ui(`${L}.openPanels().sort().join()`)).toBe(open);
+    const space = () => {
+      a.input({ type: "keyDown", keyCode: " " });
+      a.input({ type: "char", keyCode: " " });
+      a.input({ type: "keyUp", keyCode: " " });
+    };
+    space();
+    await until(PLAYING, "Space plays");
+    space();
+    await until(`!${PLAYING}`, "Space pauses");
+  });
+
+  it("the same drop twice is announced twice", async () => {
+    // every node the polite region gains, with its text (a screen reader reads additions)
+    await a.ui(`window.__said = []; window.__saidObs = new MutationObserver((ms) => {
+      for (const m of ms) for (const n of m.addedNodes) if (n.textContent) window.__said.push(n.textContent); });
+      window.__saidObs.observe(document.querySelector('.k-drag-layer [role=status]'), { subtree: true, childList: true }); 0`);
+    const said: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const n = await ui<number>("window.__said.length");
+      const { at } = await aimUnderPreview();
+      await release(at, "under Preview");
+      await until(`window.__said.length > ${n}`, `drop ${i + 1} announced`);
+      said.push(await ui<string>("window.__said.at(-1)"));
+      await reset();
+      await until(`${SIG} === ${JSON.stringify(home)} && !(${SLIDING})`, "back to Edit");
+    }
+    await a.ui("window.__saidObs.disconnect(), 0");
+    expect(said[0]).toMatch(/Inspector/);
+    expect(said[1]).toBe(said[0]);
   });
 
   it("slide animation completes (design ~220 ms; bounded at 1 s for load) and ends in the slot (0–2 px)", async () => {

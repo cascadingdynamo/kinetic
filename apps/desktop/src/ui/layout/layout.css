@@ -414,10 +414,13 @@ body.k-dragging * {
   transition: transform var(--k-dur-fast) var(--k-ease);
 }
 /* The tab cells sit in a clipping box only as wide as the tabs: while some make room, it takes
-   the strip's empty end too, so a tab moved over is drawn whole. Only empty space changes size;
-   no tab moves in the layout. */
-.k-dockview .dv-scrollable:has(.is-making-room) {
+   the strip's whole empty end (the empty filler beside it, which grows too, gives its share up),
+   so a tab moved over is drawn whole. Only empty space changes size; no tab moves in the layout. */
+.k-dockview .dv-tabs-and-actions-container:has(.is-making-room) > .dv-scrollable {
   flex-grow: 1;
+}
+.k-dockview .dv-tabs-and-actions-container:has(.is-making-room) > .dv-void-container {
+  flex-grow: 0;
 }
 /* the ghost: the tab, lifted; it follows the pointer and fades over nothing */
 .k-drag-ghost {

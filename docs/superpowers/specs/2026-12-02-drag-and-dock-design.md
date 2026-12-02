@@ -24,7 +24,7 @@ Each row gives the decision and the prototype lines it comes from.
 | Lone dock | With one panel open (Focus), a drag only ever shows home. Nothing can change, and that is correct. | follows from `index.html:855` |
 | Cancel | Esc, window blur, pointercancel, a window resize and any layout change under the drag all cancel. The ghost flies back to its tab, and nothing changes. | `index.html:1042`, `:1091`, `:1098`; ADR 0004 lesson 4 |
 | Drop | Drop applies exactly what was drawn. Groups slide to their new places, a new group fades in, and the ghost flies to the panel's new tab. | `index.html:1358`, `:84`–`86`, `:1345` |
-| After a drop | The moved panel's group becomes the focused group. Keyboard focus goes to its tab (today's `focusTab`, kept). | `index.html:1369` |
+| After a drop | The moved panel's group becomes the focused group. A move made with the keyboard (a menu item chosen with Enter, Ctrl+K Move panel) puts keyboard focus on the moved tab, with its ring. A drop or a menu item clicked with the mouse does not: no tab takes the keyboard, so Space still plays (the owner's Space rule). | `index.html:1369` |
 
 ### 2.2 What is drawn at pick-up
 

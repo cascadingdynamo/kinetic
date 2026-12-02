@@ -112,6 +112,34 @@ async function rightClickTab(a: AppHarness, id: string) {
   a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
   await until(a, "!!document.querySelector('[role=menu]')");
 }
+/** Picks a menu item with the keyboard: arrows down to it, then Enter. */
+async function chooseByKeys(a: AppHarness, label: string) {
+  const at = "document.activeElement?.closest('[role=menuitem]')?.firstChild?.textContent";
+  for (let i = 0; i < 12 && (await a.ui(at)) !== label; i++) {
+    const was = await a.ui(at);
+    press(a, "Down");
+    await until(a, `${at} !== ${JSON.stringify(was)}`);
+  }
+  expect(await a.ui(at), `menu item "${label}"`).toBe(label);
+  // a button acts on Enter's keypress, which the char event makes
+  a.input({ type: "keyDown", keyCode: "Return" });
+  a.input({ type: "char", keyCode: "Return" });
+  a.input({ type: "keyUp", keyCode: "Return" });
+}
+/** Clicks a menu item with the mouse, at its centre. */
+async function clickMenuItemWithMouse(a: AppHarness, label: string) {
+  const [x, y] =
+    (await a.ui(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
+    .find(b => b.firstChild.textContent === ${JSON.stringify(label)}); const r = b.getBoundingClientRect();
+    return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as [
+      number,
+      number,
+    ];
+  a.input({ type: "mouseMove", x, y });
+  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+}
+const PLAYING = "window.__kineticPreview.store.getState().playback.playing";
 const settings = (a: AppHarness) =>
   a.ui("window.kinetic.settings.get()") as Promise<Record<string, unknown>>;
 
@@ -666,14 +694,52 @@ describe.each([
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Live Checks"]')`);
-    await clickMenuItem(a, "Next to Preview…");
+    await chooseByKeys(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
-    await clickMenuItem(a, "New column right");
+    await chooseByKeys(a, "New column right");
     const FOCUSED =
       "document.activeElement?.closest('.dv-tab')?.querySelector('.k-tab')?.dataset.panel";
     await until(a, `${FOCUSED} === 'checks'`);
     // the tab cell itself, as Tab puts it there (its keys and its ring live on the cell)
     expect(await a.ui("document.activeElement?.classList.contains('dv-tab')")).toBe(true);
+    expect(
+      await a.ui(
+        `(() => { const s = getComputedStyle(document.activeElement); return [s.outlineStyle, parseFloat(s.outlineOffset) < 0]; })()`,
+      ),
+    ).toEqual(["solid", true]);
+    // the tab owns the keyboard now: Space acts on it (Dockview re-shows it), it does not play
+    press(a, " ");
+    await a.settle();
+    expect(await a.ui(PLAYING)).toBe(false);
+    expect(await a.ui(`${FOCUSED}`)).toBe("checks");
+  });
+
+  it("after a move picked from the tab menu with the mouse, no tab takes the keyboard: Space plays, Delete closes nothing", async () => {
+    const a = await start();
+    await a.ui(`${L}.showPanel("checks")`);
+    await a.ui("document.activeElement?.blur()");
+    await rightClickTab(a, "checks");
+    await clickMenuItemWithMouse(a, "Next to Preview…");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await clickMenuItemWithMouse(a, "New column right");
+    await until(a, "!document.querySelector('[role=menu]')");
+    await a.settle();
+    // its group is the active one; the keyboard is in no tab
+    expect(
+      await a.ui(
+        `!!document.querySelector('.dv-groupview.dv-active-group .dv-tab.dv-active-tab .k-tab[data-panel="checks"]')`,
+      ),
+    ).toBe(true);
+    expect(await a.ui("!!document.activeElement?.closest('.dv-tab')")).toBe(false);
+    const open = await a.ui(`${L}.openPanels().sort().join()`);
+    press(a, "Delete");
+    press(a, "Backspace");
+    await a.settle();
+    expect(await a.ui(`${L}.openPanels().sort().join()`)).toBe(open);
+    press(a, " ");
+    await until(a, PLAYING);
+    press(a, " ");
+    await until(a, `!${PLAYING}`);
   });
 
   it("a panel registered at run time appears in the Window menu, opens, and closes when unregistered", async () => {

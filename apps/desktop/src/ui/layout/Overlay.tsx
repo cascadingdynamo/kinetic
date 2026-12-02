@@ -234,11 +234,14 @@ export function DragLayer({
   view,
   returning,
   said,
+  saidN = 0,
   strip = noStrip,
 }: {
   view: DrawnView | null;
   returning: boolean;
   said: string;
+  /** how many results have been said (a repeat of the same sentence is said again) */
+  saidN?: number;
   strip?: OverlayDeps["strip"];
 }) {
   const bump = !!view?.bar && view.bar.bump !== 0 && !reducedMotion();
@@ -317,7 +320,7 @@ export function DragLayer({
           )}
         </div>
       )}
-      <Announce>{said}</Announce>
+      <Announce nth={saidN}>{said}</Announce>
     </>
   );
 }
@@ -328,6 +331,8 @@ interface OverlayState {
   returning: boolean;
   /** the last result sentence, for screen readers */
   said: string;
+  /** how many sentences have been said */
+  saidN: number;
 }
 type Sub = (cb: () => void) => () => void;
 
@@ -340,8 +345,8 @@ function Root({
   subscribe: Sub;
   strip: OverlayDeps["strip"];
 }) {
-  const { view, returning, said } = useSyncExternalStore(subscribe, get);
-  return <DragLayer view={view} returning={returning} said={said} strip={strip} />;
+  const { view, returning, said, saidN } = useSyncExternalStore(subscribe, get);
+  return <DragLayer view={view} returning={returning} said={said} saidN={saidN} strip={strip} />;
 }
 
 export interface Overlay {
@@ -358,7 +363,7 @@ export function createOverlay(deps: OverlayDeps = { strip: noStrip }): Overlay {
   host.className = "k-drag-layer";
   document.body.append(host);
   const root = createRoot(host);
-  let state: OverlayState = { view: null, returning: false, said: "" };
+  let state: OverlayState = { view: null, returning: false, said: "", saidN: 0 };
   let timer: ReturnType<typeof setTimeout> | undefined;
   const listeners = new Set<() => void>();
   const set = (s: Partial<OverlayState>) => {
@@ -386,7 +391,7 @@ export function createOverlay(deps: OverlayDeps = { strip: noStrip }): Overlay {
       timer = setTimeout(() => set({ view: null, returning: false }), wait);
     },
     announce(sentence) {
-      set({ said: sentence });
+      set({ said: sentence, saidN: state.saidN + 1 });
     },
     dispose() {
       clearTimeout(timer);

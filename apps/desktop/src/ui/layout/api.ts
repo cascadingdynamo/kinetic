@@ -5,6 +5,7 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { lastInputWasKeyboard } from "../look/kit/Menu.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
@@ -428,10 +429,15 @@ function dropFor(tree: DockTree, panelId: string, choice: LayoutChoice): Drop | 
 
 /** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), a split loads
     the planned tree through `toSerialized` with the floors it was drawn with. Then the groups
-    slide (a new group fades in), the moved panel's tab gets the focus and the result sentence is
+    slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
+    focus when the move came from the keyboard (`via`), and the result sentence is
     announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
     isn't drawn yet), or null when the drop can't be done. */
-function doDrop(panelId: string, drop: Drop): { tab: { x: number; y: number } | null } | null {
+function doDrop(
+  panelId: string,
+  drop: Drop,
+  via: MoveVia,
+): { tab: { x: number; y: number } | null } | null {
   const d = need();
   const panel = d.api.getPanel(panelId);
   if (!panel) return null;
@@ -465,10 +471,16 @@ function doDrop(panelId: string, drop: Drop): { tab: { x: number; y: number } | 
   const r = tabEl?.getBoundingClientRect();
   const fresh = drop.k === "split" && drop.newId !== from ? drop.newId : undefined;
   d.slideFrom(before, panelId, fresh);
-  focusTab(d.el, panelId);
+  // the owner's Space rule: a move made with the keyboard leaves the keyboard on the moved tab
+  // (its keys and ring); after one made with the pointer no tab takes it, so Space still plays
+  if (via === "keyboard") focusTab(d.el, panelId);
   ov().announce(describe(tree, panelId, drop, titleOf));
   return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
 }
+
+/** How a move was made: with the pointer (a drop, a menu item clicked) or the keyboard. Only a
+    keyboard move puts the keyboard on the moved tab (the owner's Space rule). */
+export type MoveVia = "pointer" | "keyboard";
 
 /** The drag's window: geometry and effects for drag.ts's state machine. */
 function dragDeps(): DragDeps {
@@ -508,7 +520,7 @@ function dragDeps(): DragDeps {
       dragging = null;
       // on apply, what was drawn is done and the ghost flies to the moved tab; if it can no
       // longer be done, it flies back home instead
-      const done = e.kind === "apply" ? doDrop(e.panelId, e.drop) : null;
+      const done = e.kind === "apply" ? doDrop(e.panelId, e.drop, "pointer") : null;
       if (done) {
         if (done.tab) ov().snapBack(done.tab);
         else ov().render(null);
@@ -653,7 +665,8 @@ function openChooser(panelId: string, targetId: string, at: { x: number; y: numb
     ({ label, choice }): TabMenuItem => ({
       label,
       enabled: true,
-      run: () => layout.applyChoice(panelId, choice),
+      run: () =>
+        layout.applyChoice(panelId, choice, lastInputWasKeyboard() ? "keyboard" : "pointer"),
       hover: () => hover(panelId, choice),
     }),
   );
@@ -910,10 +923,11 @@ export const layout = {
     return p && { boxes: p.boxes, moved: p.moved, signature: p.signature };
   },
 
-  /** Does exactly what `previewDrop` planned, then slides the panels into place, focuses the
-      moved tab and announces the result. */
-  applyDrop(panelId: string, drop: Drop): boolean {
-    return doDrop(panelId, drop) !== null;
+  /** Does exactly what `previewDrop` planned, then slides the panels into place, makes the moved
+      panel's group active (its tab takes the keyboard only `via` the keyboard) and announces the
+      result. */
+  applyDrop(panelId: string, drop: Drop, via: MoveVia = "pointer"): boolean {
+    return doDrop(panelId, drop, via) !== null;
   },
 
   /** The drop a release would make now, while a panel is dragged (null otherwise, or over
@@ -942,10 +956,10 @@ export const layout = {
   },
 
   /** Interim until Task 11: does a menu choice (`applyDrop` of its drop). */
-  applyChoice(panelId: string, choice: LayoutChoice): boolean {
+  applyChoice(panelId: string, choice: LayoutChoice, via: MoveVia = "pointer"): boolean {
     if (!need().api.getPanel(panelId)) return false;
     const drop = dropFor(liveTree(), panelId, choice);
-    return !!drop && layout.applyDrop(panelId, drop);
+    return !!drop && layout.applyDrop(panelId, drop, via);
   },
 };
 
