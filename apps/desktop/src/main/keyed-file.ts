@@ -6,6 +6,7 @@
  * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
  * and run one at a time. Loading never throws (ADR 0009).
  */
+import { randomBytes } from "node:crypto";
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Notice } from "../shared/notices.js";
@@ -137,6 +138,8 @@ export async function writeNewFile(
   }
 }
 
+let tmpCount = 0;
+
 /** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
 const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 const RETRY_MS = [50, 100, 200];
@@ -192,7 +195,8 @@ export async function writeJsonAtomic(
   } catch {
     // a new file: the default mode
   }
-  const tmp = `${file}.${process.pid}.tmp`;
+  // unique per write: two writes at once never share a temp file
+  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
     await io.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
     if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});

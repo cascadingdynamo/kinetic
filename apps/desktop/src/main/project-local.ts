@@ -76,6 +76,9 @@ export class ProjectLocalPrefs {
     private readonly io: Partial<SettingsIo>,
   ) {}
 
+  /** One write at a time (folder check, re-read and write together), in the order asked. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   /**
    * Loads `<projectDir>/.kinetic/prefs.json`. Never throws and never writes. `notice`: the file is
    * there but broken or unreadable (one toast), so its values aren't in use.
@@ -99,7 +102,13 @@ export class ProjectLocalPrefs {
    * Stores `value` (undefined removes it). Rejects with a `LocalPrefsError`, changing nothing, when
    * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails.
    */
-  async set(id: string, value: unknown): Promise<void> {
+  set(id: string, value: unknown): Promise<void> {
+    const run = this.queue.then(() => this.setNow(id, value));
+    this.queue = run.catch(() => {});
+    return run;
+  }
+
+  private async setNow(id: string, value: unknown): Promise<void> {
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
       // the file wasn't usable when it was read: read it again (the user may have fixed it)
@@ -121,7 +130,17 @@ export class ProjectLocalPrefs {
       const kind = await kindOf(this.folder);
       if (kind === "link" || kind === "file")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${kind}`);
-      if (kind === "missing") await fsp.mkdir(this.folder);
+      if (kind === "missing") {
+        try {
+          await fsp.mkdir(this.folder);
+        } catch (e) {
+          // made meanwhile (another window, another instance): look at what is there now
+          if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        }
+        const now = await kindOf(this.folder);
+        if (now !== "dir")
+          throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${now}`);
+      }
       if ((await kindOf(join(this.folder, LOCAL_FILE))) === "link")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
       try {

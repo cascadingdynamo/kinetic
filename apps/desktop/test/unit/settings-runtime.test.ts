@@ -425,4 +425,17 @@ describe("the project scopes (plan Task 10)", () => {
     await expect(rt.setValue("test.view.zoom", 4)).rejects.toThrow(/^project\.local\.failed$/);
     expect(rt.getValue("test.view.zoom")).toBe(2);
   });
+
+  it("a project-local write takes the values main saved (a fixed file read again)", async () => {
+    rt.registerSetting(LOCAL);
+    rt.registerSetting({ ...LOCAL, id: "test.view.other" });
+    const project = stubProject(() => null);
+    project.setLocalPref.mockResolvedValueOnce({
+      "test.view.zoom": 4,
+      "test.view.other": 7,
+    } as never);
+    rt.markProjectOpen();
+    await rt.setValue("test.view.zoom", 4);
+    expect(rt.getValue("test.view.other")).toBe(7);
+  });
 });

@@ -508,6 +508,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const prefs = await local;
     try {
       await prefs.set(id as string, value);
+      // what is stored now: a file read again on this write brings back its other values
+      return { ...prefs.values() };
     } catch (err) {
       const cause = err instanceof LocalPrefsError ? err.cause : err;
       services.diagnostics?.log("warn", "A project-local setting wasn't saved", {

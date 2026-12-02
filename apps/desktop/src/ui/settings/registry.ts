@@ -314,10 +314,11 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
   pending.set(key, entry);
   stored = withValue(stored, scope, id, next);
   announce();
+  let saved: unknown;
   try {
     if (scope === "project-local") {
       try {
-        await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
+        saved = await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
       } catch (e) {
         // main's reason is a strings key (`projectWriteProblemOf`); drop Electron's wrapper
         throw new Error(ipcMessage(e));
@@ -335,6 +336,9 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
     throw e;
   }
   if (pending.get(key) === entry) pending.delete(key);
+  // what main now holds (a fixed file read again brings its values back)
+  if (scope === "project-local" && typeof saved === "object" && saved !== null && projectOpen)
+    setLocalValues(saved as Record<string, unknown>);
 }
 
 /** Calls `fn` after any setting, section or value changes; returns the unsubscribe function. */

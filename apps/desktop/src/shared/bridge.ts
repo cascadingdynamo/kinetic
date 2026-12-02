@@ -168,9 +168,10 @@ export interface KineticBridge {
     ): Promise<{ inverse: OperationCall } | { problem: ProjectWriteProblem; reason?: string }>;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
-    /** Stores one project-local pref (undefined removes it). Rejects, storing nothing, when no
-        project is open, the id or value is refused (as for `settings.set`), or the write fails. */
-    setLocalPref(id: string, value: unknown): Promise<void>;
+    /** Stores one project-local pref (undefined removes it) and gives every value now stored.
+        Rejects, storing nothing, when no project is open, the id or value is refused (as for
+        `settings.set`), or the file can't be written (the message is a strings key). */
+    setLocalPref(id: string, value: unknown): Promise<Record<string, unknown>>;
   };
 }
 

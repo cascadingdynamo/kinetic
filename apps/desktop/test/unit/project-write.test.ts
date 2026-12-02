@@ -301,4 +301,16 @@ describe("applyProjectOperation", () => {
     });
     expect(read()).toBe(hand);
   });
+
+  it("a throwing inverse check is a problem, not a throw, and the next call still runs", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.a", 1), {}, () => {
+      throw new Error("checker broke");
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect((r as { reason: string }).reason).toMatch(/checker broke/);
+    expect(read()).toBe(SAMPLE);
+    const next = await applyProjectOperation(dir, set("test.prefs.b", 2));
+    expect("inverse" in next).toBe(true);
+  });
 });

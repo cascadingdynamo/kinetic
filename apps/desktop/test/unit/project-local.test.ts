@@ -180,4 +180,47 @@ describe("ProjectLocalPrefs", () => {
     }
     expect(readJson(local("prefs.json")).values).toEqual({ "test.view.zoom": 1 });
   });
+
+  it("fixed, then three writes at once: all land and each reports what was saved", async () => {
+    mkdirSync(local());
+    writeFileSync(local("prefs.json"), "{ broken");
+    const prefs = await open();
+    writeFileSync(local("prefs.json"), JSON.stringify({ version: 2, values: { "test.x.y": 1 } }));
+    const results = await Promise.allSettled([
+      prefs.set("test.view.a", 1),
+      prefs.set("test.view.b", 2),
+      prefs.set("test.view.c", 3),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+    expect(readJson(local("prefs.json")).values).toEqual({
+      "test.x.y": 1,
+      "test.view.a": 1,
+      "test.view.b": 2,
+      "test.view.c": 3,
+    });
+    expect(prefs.values()).toEqual(readJson(local("prefs.json")).values);
+    expect(readdirSync(local()).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("three first writes at once into a project with no .kinetic: all land", async () => {
+    const prefs = await open();
+    const results = await Promise.allSettled([
+      prefs.set("test.view.a", 1),
+      prefs.set("test.view.b", 2),
+      prefs.set("test.view.c", 3),
+    ]);
+    expect(results.map((r) => r.status)).toEqual(["fulfilled", "fulfilled", "fulfilled"]);
+    expect(readJson(local("prefs.json")).values).toEqual({
+      "test.view.a": 1,
+      "test.view.b": 2,
+      "test.view.c": 3,
+    });
+    expect(readFileSync(local(".gitignore"), "utf8")).toBe("*\n");
+  });
+
+  it("two instances making .kinetic at once: neither fails on the other's folder", async () => {
+    const [p1, p2] = [await open(), await open()];
+    await Promise.all([p1.set("test.view.a", 1), p2.set("test.view.b", 2)]);
+    expect(existsSync(local("prefs.json"))).toBe(true);
+  });
 });

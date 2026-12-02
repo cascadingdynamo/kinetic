@@ -142,7 +142,16 @@ async function applyNow(
         return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);
       return refuse({ key: "project.write.refused" }, r.problem);
     }
-    const undo = checkInverse?.(r.inverse) ?? null;
+    let undo: string | null;
+    try {
+      undo = checkInverse?.(r.inverse) ?? null;
+    } catch (e) {
+      // a broken check is not the user's problem with this change, and this never throws
+      return refuse(
+        { key: "project.write.refused" },
+        `The undo check failed: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
     if (undo !== null)
       return refuse(
         { key: "project.write.undoImpossible", id: prefIdOf(call) },
