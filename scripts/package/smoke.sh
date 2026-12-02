@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Smoke-tests one installed Kinetic package. The release workflow runs it for the .deb and the
+# AppImage on Ubuntu 22.04 and 24.04 before it publishes the draft.
+#
+# Usage: scripts/package/smoke.sh --sandbox true|false -- <launcher> [launcher args...]
+#   scripts/package/smoke.sh --sandbox true -- kinetic
+#   scripts/package/smoke.sh --sandbox false -- ./Kinetic-1.2.3-linux-x64.AppImage
+#
+# 1. Starts the app with KINETIC_SMOKE=1. Exactly one stdout line must parse as JSON with a
+#    "smoke" key, and it must be {"smoke":"ok","sandbox":<expected>,"userData":<this run's
+#    profile>}. Exit 0 alone proves nothing: a second instance also exits 0, silently.
+# 2. Exports apps/desktop/test/fixtures/ok, copied to a folder named "Ünï cödé proj", to an MP4:
+#    exit 0, a final {"type":"done","ok":true} line, and a file over 0 bytes.
+# Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
+# with a fresh profile (XDG_CONFIG_HOME), and under xvfb-run when it is installed (CI);
+# without xvfb-run it uses the current display.
+set -euo pipefail
+
+usage() {
+  echo "usage: $0 --sandbox true|false -- <launcher> [args...]" >&2
+  exit 2
+}
+
+want=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --sandbox) want="${2:-}"; shift 2 || usage ;;
+    --) shift; break ;;
+    *) usage ;;
+  esac
+done
+[ "$want" = true ] || [ "$want" = false ] || usage
+[ $# -gt 0 ] || usage
+
+repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+fixture="$repo/apps/desktop/test/fixtures/ok"
+command -v jq >/dev/null || { echo "smoke: jq is required" >&2; exit 2; }
+
+if command -v xvfb-run >/dev/null; then
+  display=(xvfb-run -a -s "-screen 0 1920x1080x24")
+elif [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+  display=()
+else
+  echo "smoke: no display: install xvfb (xvfb-run) or run inside a desktop session" >&2
+  exit 2
+fi
+
+work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kinetic-smoke.XXXXXX")"
+trap 'rm -rf "$work"' EXIT
+label="$*"
+
+fail() {
+  echo "smoke FAIL ($label): $1" >&2
+  for f in "$work"/*.err; do
+    [ -s "$f" ] && { echo "--- last lines of $(basename "$f")" >&2; tail -n 20 "$f" >&2; }
+  done
+  exit 1
+}
+
+# run <name> <seconds> <env...> -- <command...>: stdout to $work/<name>.out, stderr to .err.
+run() {
+  local name="$1"
+  secs="$2"
+  shift 2
+  local envs=()
+  while [ "$1" != -- ]; do envs+=("$1"); shift; done
+  shift
+  set +e
+  timeout --kill-after=10 "$secs" "${display[@]}" env -u KINETIC_SMOKE "${envs[@]}" "$@" \
+    >"$work/$name.out" 2>"$work/$name.err"
+  code=$?
+  set -e
+}
+
+# 1. The window starts and reports its sandbox.
+profile="$work/profile-window"
+mkdir -p "$profile"
+run window 120 KINETIC_SMOKE=1 "XDG_CONFIG_HOME=$profile" -- "$@"
+[ "$code" -ne 124 ] && [ "$code" -ne 137 ] || fail "the app did not exit within $secs s"
+lines="$(jq -R -c 'fromjson? | select(type == "object" and has("smoke"))' <"$work/window.out")"
+count="$(printf '%s' "$lines" | grep -c . || true)"
+[ "$count" -eq 1 ] || fail "expected one smoke line, got $count (exit $code)"
+echo "smoke line: $lines"
+printf '%s' "$lines" | jq -e '.smoke == "ok"' >/dev/null || fail "smoke did not report ok"
+printf '%s' "$lines" | jq -e --argjson want "$want" '.sandbox == $want' >/dev/null ||
+  fail "expected \"sandbox\":$want"
+printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/dev/null ||
+  fail "userData is not in this run's profile (another instance answered?)"
+[ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
+
+# 2. The CLI exports a project from a path with spaces and non-ASCII letters.
+proj="$work/Ünï cödé proj"
+cp -R "$fixture" "$proj"
+mp4="$work/Ünï cödé out.mp4"
+mkdir -p "$work/profile-export"
+run export 300 "XDG_CONFIG_HOME=$work/profile-export" -- "$@" export "$proj" --out "$mp4" --json
+[ "$code" -eq 0 ] || fail "export exited $code"
+last="$(jq -R -c 'fromjson? | select(type == "object")' <"$work/export.out" | tail -n 1)"
+printf '%s' "$last" | jq -e '.type == "done" and .ok == true' >/dev/null ||
+  fail "export's last line is not {\"type\":\"done\",\"ok\":true}: $last"
+[ -s "$mp4" ] || fail "no MP4 at $mp4"
+echo "export: $(stat -c %s "$mp4") bytes"
+echo "smoke ok ($label): sandbox $want, export written"

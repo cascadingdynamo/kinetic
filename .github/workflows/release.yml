@@ -1,38 +1,235 @@
 name: Release
+# A merge to main releases through a draft: draft -> package (build, verify, upload) -> smoke
+# (install and start each Linux package on Ubuntu 22.04 and 24.04) -> publish. A failure leaves
+# the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
+# merging again computes the same version and replaces the draft.
+# Run by hand (workflow_dispatch) it is a dry run: only `package` runs, and the files are kept as
+# a short-lived workflow artifact. It never touches releases.
 on:
   push:
     branches: [main]
-permissions:
-  contents: write
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: release-${{ github.event_name }}
+  cancel-in-progress: false
 jobs:
-  release:
+  draft:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # create and delete draft releases
+    outputs:
+      version: ${{ steps.draft.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
       - run: npm ci
-      - name: Tag and publish release
+      - name: Create the draft release
+        id: draft
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
+          # The state of release $1: "published", "draft" or "missing".
+          release_state() {
+            local draft
+            if draft="$(gh release view "$1" --json isDraft --jq .isDraft 2>"$RUNNER_TEMP/gh.err")"; then
+              if [ "$draft" = true ]; then echo draft; else echo published; fi
+            elif grep -qi "not found" "$RUNNER_TEMP/gh.err"; then
+              echo missing
+            else
+              cat "$RUNNER_TEMP/gh.err" >&2
+              return 1
+            fi
+          }
+          # A tag without a published release is left by a failed run (if drafts create tags).
+          # Drop it from this checkout only, so the version is computed as if that run never
+          # happened. The remote tag is handled below, once the version is known.
+          for _ in 1 2 3 4 5; do
+            LAST="$(git describe --tags --abbrev=0 2>/dev/null || true)"
+            [ -n "$LAST" ] || break
+            [ "$(release_state "$LAST")" != published ] || break
+            echo "$LAST has no published release: leaving it out of the version."
+            git update-ref -d "refs/tags/$LAST"
+          done
+
           VERSION="$(bash scripts/next-version.sh)"
-          if [ "$VERSION" = "none" ]; then
+          if [ "$VERSION" = none ]; then
             echo "No releasable commits."
+            echo "version=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           TAG="v$VERSION"
-          if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-            echo "$TAG already exists."
+          STATE="$(release_state "$TAG")"
+          if [ "$STATE" = published ]; then
+            echo "$TAG is already released."
+            echo "version=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [ "$STATE" = draft ]; then
+            echo "Deleting the draft $TAG left by an earlier run (isDraft was true)."
+            gh release delete "$TAG" --yes
+          fi
+          # No published release uses $TAG (checked above), so a tag of that name is a leftover.
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+            echo "Deleting the leftover tag $TAG."
+            gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$TAG"
+          fi
+
           RUST_LOG=error npx --no -- git-cliff --config cliff.toml --unreleased --tag "$TAG" --strip header > notes.md
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git config user.name "github-actions[bot]"
-          git tag -a "$TAG" -m "$TAG"
-          git push origin "refs/tags/$TAG"
-          gh release create "$TAG" --title "$TAG" --notes-file notes.md --verify-tag
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+  package:
+    needs: draft
+    # On a manual run draft is skipped and this runs alone (the dry run).
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.draft.result == 'success' && needs.draft.outputs.version != 'none')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: write # upload to the draft (push only; the dry run never touches releases)
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+      # electron-builder runs NSIS's uninstaller generator under wine; that stub is 32-bit.
+      - name: Install wine
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386
+          wine --version
+      - run: npm ci
+      - name: Choose the version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT_VERSION: ${{ needs.draft.outputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = push ]; then
+            VERSION="$DRAFT_VERSION"
+          else
+            # Dry run: the version this branch would release, so the file names look real.
+            VERSION="$(bash scripts/next-version.sh)"
+            [ "$VERSION" != none ] || VERSION=0.0.0
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+      - name: Build the packages
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          WINEDEBUG: -all
+          # No Mono/Gecko install prompts in a headless wine prefix.
+          WINEDLLOVERRIDES: mscoree,mshtml=
+        run: npm run package -- --version "$VERSION"
+      - name: Verify the packages
+        run: node scripts/package/verify.mjs "apps/desktop/release/out"
+      - name: Upload to the draft
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          OUT="apps/desktop/release/out"
+          files=(
+            "$OUT/Kinetic-$VERSION-windows-x64-setup.exe"
+            "$OUT/Kinetic-$VERSION-linux-x64.AppImage"
+            "$OUT/kinetic_${VERSION}_amd64.deb"
+          )
+          # Update metadata for a future updater (issue #27), when electron-builder wrote it.
+          for f in latest.yml latest-linux.yml; do
+            if [ -f "$OUT/$f" ]; then files+=("$OUT/$f"); fi
+          done
+          # Never upload to a published release.
+          [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ]
+          gh release upload "v$VERSION" "${files[@]}" --clobber
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: kinetic-packages
+          path: |
+            apps/desktop/release/out/*.exe
+            apps/desktop/release/out/*.AppImage
+            apps/desktop/release/out/*.deb
+            apps/desktop/release/out/latest*.yml
+          if-no-files-found: error
+          retention-days: 3
+
+  smoke:
+    needs: [draft, package]
+    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: write # a draft release is visible only to a token with push access
+    env:
+      VERSION: ${{ needs.draft.outputs.version }}
+      MATRIX_OS: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download the packages from the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pkg"
+          gh release download "v$VERSION" --dir "$RUNNER_TEMP/pkg" \
+            --pattern "Kinetic-$VERSION-linux-x64.AppImage" --pattern "kinetic_${VERSION}_amd64.deb"
+          chmod +x "$RUNNER_TEMP/pkg/Kinetic-$VERSION-linux-x64.AppImage"
+      # Like a desktop install: apt pulls the .deb's dependencies; a desktop already has a display,
+      # ALSA, GBM and FUSE (the AppImage mounts itself). The AppArmor setting stays as shipped.
+      - name: Install the .deb
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          if apt-cache show libasound2t64 >/dev/null 2>&1; then ALSA=libasound2t64; else ALSA=libasound2; fi
+          extra=()
+          if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then extra+=(fuse3); fi
+          sudo apt-get install -y xvfb jq libgbm1 "$ALSA" "${extra[@]}" "$RUNNER_TEMP/pkg/kinetic_${VERSION}_amd64.deb"
+          command -v kinetic
+      # The .deb's AppArmor profile keeps the sandbox on everywhere.
+      - name: Smoke the .deb
+        run: bash scripts/package/smoke.sh --sandbox true -- kinetic
+      # The AppImage's AppRun turns the sandbox off where unprivileged namespaces are blocked (24.04).
+      - name: Smoke the AppImage
+        run: |
+          if [ "$MATRIX_OS" = ubuntu-24.04 ]; then WANT=false; else WANT=true; fi
+          bash scripts/package/smoke.sh --sandbox "$WANT" -- "$RUNNER_TEMP/pkg/Kinetic-$VERSION-linux-x64.AppImage"
+
+  publish:
+    needs: [draft, smoke]
+    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # publish the draft (GitHub creates the tag now)
+    steps:
+      - name: Publish the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          VERSION: ${{ needs.draft.outputs.version }}
+        run: gh release edit "v$VERSION" --draft=false --latest
