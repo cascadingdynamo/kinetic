@@ -41,6 +41,8 @@ export async function stage({ target, out, version }) {
     productName: "Kinetic",
     version,
     main: "dist/main.cjs",
+    // The window's app_id on Wayland/KDE/GNOME: matches the installed kinetic.desktop.
+    desktopName: "kinetic.desktop",
     dependencies: { esbuild: await esbuildVersion() },
   };
   await writeFile(join(out, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);

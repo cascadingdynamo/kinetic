@@ -17,7 +17,7 @@ import {
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { clampBounds, SettingsStore } from "./settings.js";
-import { installSmokeHook } from "./smoke.js";
+import { installSmokeHook, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -145,10 +145,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     userData,
     sandbox: !app.commandLine.hasSwitch("no-sandbox"),
     print: (line) => process.stdout.write(`${line}\n`),
-    exit: (code) => {
-      // Let stdout drain before ending the process.
-      process.stdout.write("", () => app.exit(code));
-    },
+    exit: (code) =>
+      smokeExit(code, {
+        flush: () => diagnostics.flush(),
+        markCleanExit: () => markCleanExit(userData),
+        drain: () => new Promise<void>((resolve) => process.stdout.write("", () => resolve())),
+        exit: (c) => app.exit(c),
+      }),
   });
   window.webContents.once("did-finish-load", () => smoke?.ready());
   recoverFromRendererCrash(window, userData, diagnostics, handlers);

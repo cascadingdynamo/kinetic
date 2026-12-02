@@ -18,6 +18,13 @@
   "linter": { "enabled": true, "rules": { "preset": "recommended" } },
   "overrides": [
     {
+      "includes": [
+        "apps/desktop/electron-builder.config.cjs",
+        "scripts/test/package-config.test.ts"
+      ],
+      "linter": { "rules": { "suspicious": { "noTemplateCurlyInString": "off" } } }
+    },
+    {
       "includes": ["packages/project/**", "packages/engine/src/**"],
       "linter": {
         "rules": {

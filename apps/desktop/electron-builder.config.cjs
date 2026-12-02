@@ -1,3 +1,5 @@
+// The "${version}" artifact names are electron-builder macros, not mistakes: biome.json turns
+// off noTemplateCurlyInString for this file and its test.
 // electron-builder config for the release packages. `npm run package` stages the app folder
 // (scripts/package/stage.mjs) and runs electron-builder with this file from the repo root.
 // Why each key: docs/superpowers/spikes/2026-12-02-packaging-spike.md.
@@ -21,6 +23,7 @@ module.exports = {
     category: "AudioVideo",
     // The deb's AppArmor profile and launcher are named after this.
     executableName: "kinetic",
+    syncDesktopName: true,
     maintainer: "Kinetic <noreply@users.noreply.github.com>",
     synopsis: "Code-first video editor",
     description: "Kinetic is a code-first, Remotion-like desktop video app.",
