@@ -270,6 +270,8 @@ button { font: inherit; color: inherit; }
 .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; }
 #sz-reset { min-width: 9em; }
 .pick { display: inline-flex; align-items: center; gap: 10px; font-size: 14px; color: var(--dim); min-width: 0; }
+.pick select#sz-view { width: 14.5em; max-width: 100%; } /* fixed: the options differ per app, the width must not */
+.pick select#sz-dev { width: 17.5em; max-width: 100%; } /* fixed: the phone list differs per viewer (iPhone / Android), the width must not */
 .pick select {
   width: min(100%, 300px);
   appearance: none; -webkit-appearance: none; font: inherit; font-size: 14px; color: var(--text); background: var(--panel);
@@ -407,6 +409,7 @@ td small { color: var(--faint); display: block; font-size: 12.5px; }
         </div>
         <p class="src" id="sz-src" role="status"></p>
         <div class="controls">
+          <label class="pick"><span>Viewer</span><select id="sz-view"></select></label>
           <label class="pick"><span>Phone</span><select id="sz-dev"></select></label>
           <button type="button" class="toggle" id="crop" aria-pressed="true"><i></i>Crop marks</button>
           <button type="button" class="toggle" id="optional" aria-pressed="true"><i></i>Show optional areas</button>
@@ -458,9 +461,9 @@ td small { color: var(--faint); display: block; font-size: 12.5px; }
 //        'cover'   fill the whole screen, crop whatever overflows
 //        'contain' show the whole video, bars where it doesn't reach
 //   videoArea: the part of the screen the video is fitted into (optional; default the full screen).
-//     { top, right, bottom, left } in points from each side's SAFE line, 0 = the screen edge itself
-//     (same convention as a region's `near`). Shorts: { top: 0, right: 0, bottom: 51, left: 0 } means the
-//     video runs from the top of the screen down to the top of the 51 pt nav bar above the home bar.
+//     { top, right, bottom, left }: a number is points from that side's SAFE line (0 = exactly at the
+//     status bar / home bar edge); an omitted side means the screen edge itself. Shorts: { bottom: 51 }
+//     means the video runs from the top of the screen down to the top of the 51 pt nav bar.
 //     Regions entirely outside the video area (like that nav bar) don't cover the video at all.
 const VIDEO = { w: 1080, h: 1920 };
 
@@ -471,43 +474,83 @@ const DEVICES = [
   { id: 'iphone-15', name: 'iPhone 15', w: 393, h: 852, insets: { top: 59, right: 0, bottom: 34, left: 0 },
     src: 'published', note: '19.5:9. Size from Apple HIG layout table; insets are the standard iOS values.',
     url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
+  { id: 'iphone-17', name: 'iPhone 17', w: 402, h: 874, insets: { top: 62, right: 0, bottom: 34, left: 0 },
+    src: 'published', note: '19.5:9, 1206×2622 px at 3x. Size from Apple’s tech specs; insets are the standard iOS values (62 pt status bar, 34 pt home indicator). Checked against the owner’s three TikTok screenshots (1185×2576 px, 2.947 px/pt): the clock sits centred at 32 pt and the header starts at 72 pt, below the 62 pt status bar; TikTok’s tab labels end 834.7 pt down, above the 840 pt home-indicator line. The indicator itself is black on black and not visible, so it is consistent with the screenshots but not directly measured.',
+    url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
   { id: 'iphone-17-pro-max', name: 'iPhone 17 Pro Max', w: 440, h: 956, insets: { top: 62, right: 0, bottom: 34, left: 0 },
     src: 'published', note: '19.5:9. 1320×2868 px at 3x (same size as the 16 Pro Max). The owner’s Reels and Shorts screenshots are from this phone.',
     url: 'https://developer.apple.com/design/human-interface-guidelines/layout' },
+  { id: 'galaxy-s20-ultra', name: 'Galaxy S20 Ultra', w: 412, h: 915, insets: { top: 28, right: 0, bottom: 57, left: 0 },
+    src: 'measured', note: '20:9, Android with the 3-button navigation bar. From a friend’s six screenshots (1159×2576 px, 2.815 px/dp): status bar opaque down to y 79 px (28 dp). The nav bar’s top edge isn’t visible (same colour as the apps); it is placed at y 2415 px (57 dp tall) from where its buttons are centred (y 2471–2520) and where TikTok’s own bar ends (2398).' },
   { id: 'pixel-8', name: 'Pixel 8', w: 412, h: 915, insets: { top: 36, right: 0, bottom: 24, left: 0 },
-    src: 'estimate', note: '20:9. 1080×2400 px at 2.625x. Status bar and gesture-bar heights are estimates.' },
+    src: 'estimate', note: '20:9. 1080×2400 px at 2.625x. Status bar and gesture-bar heights are still estimates.' },
   { id: 'galaxy-a', name: 'Galaxy A (small)', w: 360, h: 800, insets: { top: 28, right: 0, bottom: 24, left: 0 },
-    src: 'estimate', note: '20:9, the common 360 dp-wide budget Android. Insets are estimates.' },
+    src: 'estimate', note: '20:9, the common 360 dp-wide budget Android. Insets are still estimates.' },
 ];
 
 const ALL_PHONES = DEVICES.map((d) => d.id);
+const IPHONES = DEVICES.filter((d) => d.id.startsWith('iphone')).map((d) => d.id);
+const ANDROIDS = DEVICES.filter((d) => !d.id.startsWith('iphone')).map((d) => d.id);
 
 const PLATFORMS = {
+  // TikTok lays out differently on iPhone and Android (the iPhone video runs under TikTok's search row and
+  // stops at its nav bar; Android stops above the progress bar), so each OS is a viewer of the one TikTok app.
   tiktok: {
-    name: 'TikTok', fit: 'height', screens: ALL_PHONES, basis: 'estimate',
-    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // estimate: assumed to run under the tab bar, as on Reels
-    summary: 'Estimate. Built from TikTok’s ads safe zone and creator templates, trimmed for normal posts. A TikTok screenshot would pin it down.',
+    name: 'TikTok', viewer: 'Android', app: 'tiktok', fit: 'height', screens: ANDROIDS, basis: 'measured',
+    videoArea: { top: 21, bottom: 69 }, // measured: the video runs from just under the status band down to above the progress bar and TikTok’s bar
+    summary: 'Measured from three TikTok screenshots on a Galaxy S20 Ultra (Android). The video stops above TikTok’s own bar; hatched areas only show sometimes.',
     sources: [
-      { src: 'published', url: 'https://ads.tiktok.com/help/article/tiktok-auction-in-feed-ads?lang=en', note: 'In-Feed ads safe-zone files (ads, not organic). Values read off the template by Socialync: top 240, bottom 660, left/right 120, button column 180 wide from y 840, on 1080×1920.' },
-      { src: 'published', url: 'https://www.socialync.io/tools/safe-zones/tiktok', note: 'Creator tool restating the TikTok ads template in pixels.' },
-      { src: 'published', url: 'https://www.ignitesocialmedia.com/content-creation/what-are-the-safe-zones-for-tiktoks-and-instagram-reels/', note: 'Agency guide, organic-leaning: top 108, bottom 320, left 60, right 120 px.' },
+      { src: 'measured', note: 'Friend’s screenshots tiktok1-s20ultra.jpg, tiktok2-s20ultra.jpg, tiktok3-s20ultra.jpg (Galaxy S20 Ultra, 412×915 dp, scaled to 1159×2576 px, 2.815 px/dp), measured from the pixels. Video from y 137 px (5.3%, under a black band below the status bar) to y 2222 (86.3%); header (LIVE, tabs, search, underline) y 135–238 (5.2–9.2%); right column from the avatar top y 1093 (42.4%) through like, comment, save, share (label bottom y 2030, 78.8%) to the music disc bottom y 2224 (86.3%), from x 990 (14.6% wide); username top y 1995–2049 (77.4–79.5%), y 1970 (76.5%) with a sound line; progress bar y 2256–2263 (87.8%); TikTok’s bar below it; text from x 42 (3.6%). Sometimes: the Full screen button on landscape videos (x 387–747, y 1473–1570) and a LIVE bubble (x 730–892, y 2104–2248).' },
     ],
     regions: [
-      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 44 },
-        src: 'estimate', note: 'Following / For You row under the status bar. Gives ~12% on an iPhone 15, matching the ads template’s 12.5%.' },
-      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 62 }, v: { edge: 'bottom', near: 56, far: 380 },
-        src: 'estimate', note: 'Width from the ads template’s 180 px column (17% of a 16:9 screen). Top lands at ~44% down on a 16:9 phone, as in the template.' },
-      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 49, far: 150 },
-        src: 'estimate', note: 'Username, caption, sound. Sits between the organic guide (17%) and the ads template (34%, which adds a CTA button).' },
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 57 },
+        src: 'measured', note: 'LIVE, the For You / Following / Shop tabs and search, down to the tab underline: y 5.2–9.2%.' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 61 }, v: { edge: 'bottom', near: 67, far: 470 },
+        src: 'measured', note: 'Avatar with follow +, like, comment, save, share and the music disc: y 42.4% down to the video bottom, 14.6% wide.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 54, far: 150 },
+        src: 'measured', note: 'Username and caption from 77.4% (the highest of the plain captions) to the video bottom.' },
+      { id: 'caption-up', label: 'Caption band, with sound line', ghost: null, sometimes: true, h: null, v: { edge: 'bottom', near: 150, far: 159 },
+        src: 'measured', note: 'A sound line under the caption moves it up a row: username from 76.5% (tiktok3). This is the extra part above the usual band.' },
+      { id: 'live', label: 'LIVE bubble', ghost: null, sometimes: true, h: { edge: 'right', near: 94, far: 153 }, v: { edge: 'bottom', near: 59, far: 111 },
+        src: 'measured', note: 'Red LIVE count bubble: x 63.0–77.0%, y 81.7–87.3% (tiktok3).' },
+      { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 54 },
+        src: 'measured', note: 'Progress bar and TikTok’s own bar (Home, Friends, +, Inbox, Profile) from 87.8%; the video stops above them.' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 15 }, v: null,
+        src: 'measured', note: 'Text starts 3.6% from the left.' },
+    ],
+  },
+  tiktokIos: {
+    name: 'TikTok', viewer: 'iPhone', app: 'tiktok', fit: 'height', screens: IPHONES, basis: 'measured',
+    videoArea: { bottom: 49 }, // inferred: the video runs from the screen top down to the top of TikTok's nav bar (90.5%), under the header and the search row
+    summary: 'Measured from three TikTok screenshots on an iPhone 17. The video runs under the header and the Search row and stops at TikTok’s own bar; hatched areas only show sometimes.',
+    sources: [
+      { src: 'measured', note: 'Owner screenshots tiktok1-iphone17.jpg, tiktok2-iphone17.jpg, tiktok3-iphone17.jpg (iPhone 17, 402×874 pt, scaled to 1185×2576 px, 2.947 px/pt), measured from the pixels. Header (LIVE, tabs, search) from y 212 px (8.2%) to the For You underline bottom y 306 (11.9%); right column from the avatar top y 987 (38.3%; 969, 37.6%, with a story ring in tiktok2; x from 1013, 14.5% wide) through like, comment, save and share (label bottom y 1928, 74.8%); sound disc y 2001–2118 (77.7–82.2%); round AI button y 2178–2282 (84.6–88.6%), x 1047–1149; caption from the disc top y 2001 (77.7%; username and text from y 2012–2020), text from x 37 (3.1%); “Search · …” suggestion row y 2225–2332 (86.4–90.5%); TikTok’s bar (Home, Friends, +, Inbox, Profile) from y 2332 (90.5%); its labels end y 2460 (95.5%); a thin progress line sits on the row’s bottom edge (y ~2326) in tiktok2 and 3. Sometimes: a “Movie · …” series chip above the caption, y 1823–1905 (70.8–74.0%), moves the username up to y 1943 (tiktok2).' },
+      { src: 'estimate', note: 'Video area (inferred): all three are landscape videos with black bars, so the video edges say nothing about a vertical video. What they do show is where TikTok centres a video: the middle of the visible picture is at y 1165, 1165 and 1164 px, which is the middle of the screen top (y 0) and TikTok’s bar top (y 2332). So the video area is the screen above the nav bar, and the header, the Search row and the progress line draw over a vertical video (unlike Android, where the video stops above the progress bar). The Search row is a dark scrim fading out to the right, so it overlays the video rather than shortening it. Treat as an estimate until a vertical video is measured.' },
+      { src: 'measured', note: 'Excluded on purpose: the “Full screen” pill (x 424–762, y 1646–1733) only shows under landscape videos; the owner ruled it out.' },
+      { src: 'measured', note: 'Android vs iPhone: the iPhone top bar is taller (11.9% vs 9.2%, a bigger status bar and a lower header); the column starts higher (37.6–38.3% vs 42.4%) and ends at the share button (74.8%), with a separate round AI button at 84.6–88.6% where Android has the music disc; the caption starts at 77.7% (Android 77.4%); the iPhone adds a Search row (86.4–90.5%) that none of the Android screenshots show; the nav bar starts at 90.5% (Android 87.8% with its progress bar). The video area also differs (above).' },
+    ],
+    regions: [
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 42 },
+        src: 'measured', note: 'Status bar, then LIVE, the tabs and search down to the For You underline: y 8.2–11.9% (the header itself starts 72 pt down).' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 58 }, v: { edge: 'bottom', near: 186, far: 511 },
+        src: 'measured', note: 'Avatar with follow +, like, comment, save and share: y 37.6% (avatar with a story ring; 38.3% without) to 74.8%, 14.5% wide.' },
+      { id: 'ai', label: 'AI button', ghost: null, h: { edge: 'right', near: 12, far: 47 }, v: { edge: 'bottom', near: 66, far: 101 },
+        src: 'measured', note: 'Round AI button under the sound disc: x 1047–1149 of 1185, y 84.6–88.6%. Same place in all three.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 85, far: 161 },
+        src: 'measured', note: 'Username, caption and the sound disc: from y 77.7% (the disc top) down to the Search row.' },
+      { id: 'caption-up', label: 'Caption band, with series chip', ghost: null, sometimes: true, h: null, v: { edge: 'bottom', near: 161, far: 221 },
+        src: 'measured', note: 'A “Movie · …” or series chip above the caption moves it up a row: chip from 70.8% (tiktok2). This is the extra part above the usual band.' },
+      { id: 'search', label: 'Search row', ghost: null, h: null, v: { edge: 'bottom', near: 49, far: 85 },
+        src: 'measured', note: '“Search · …” suggestion on a dark band with a chevron, y 86.4–90.5%. In all three screenshots, so kept as a regular area; the Android screenshots show none, so TikTok may drop it on some videos or versions.' },
       { id: 'nav', label: 'Tab bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 49 },
-        src: 'estimate', note: 'Standard 49 pt tab bar.' },
-      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 20 }, v: null,
-        src: 'estimate', note: 'Organic guide says 60 px of 1080 (~5.5%).' },
+        src: 'measured', note: 'TikTok’s own bar (Home, Friends, +, Inbox, Profile) from y 90.5% down through the home indicator; the video stops above it.' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 13 }, v: null,
+        src: 'measured', note: 'Caption and chip text start 3.1% from the left (x 37 of 1185).' },
     ],
   },
   shorts: {
     name: 'Shorts', fit: 'height', screens: ALL_PHONES, basis: 'measured',
-    videoArea: { top: 0, right: 0, bottom: 51, left: 0 }, // measured: the video stops at the opaque nav bar (91.1% down) in both screenshots
+    videoArea: { bottom: 51 }, // measured: the video stops at the opaque nav bar (91.1% down) in both screenshots
     summary: 'Measured from two of your Shorts screenshots (iPhone 17 Pro Max). Shorts layouts vary between videos, so each area is the larger of the two; the shop sticker only shows on some videos.',
     sources: [
       { src: 'measured', note: 'Owner screenshot shorts-iphone17promax.png: a Featured (promoted) Short. 1186×2576 px = iPhone 17 Pro Max 440×956 pt scaled (2.695 px/pt). Status bar only, no header. Right column from x 1050 px, Like icon top y 1406 to audio square bottom y 2301 (54.6–89.3%); channel row with Subscribe and a “Featured” line from y 2146 (83.3%); nav bar from y 2346 (91.1%), where the video stops (it doesn’t run under the nav); caption text from x 44 (3.7%).' },
@@ -531,7 +574,7 @@ const PLATFORMS = {
   },
   reels: {
     name: 'Reels', fit: 'height', screens: ALL_PHONES, basis: 'measured',
-    videoArea: { top: 0, right: 0, bottom: 0, left: 0 }, // measured: the video runs under the floating tab bar (reels2)
+    videoArea: {}, // measured: the whole screen; the video runs under the floating tab bar (reels2)
     summary: 'Measured from three of your Reels screenshots (iPhone 17 Pro Max). Hatched areas only show sometimes: the header when you scroll back up, and a taller caption and raised button column when a feedback row shows.',
     sources: [
       { src: 'measured', note: 'Owner screenshot of an organic Reel, 1320×2868 px = iPhone 17 Pro Max, 440×956 pt @3x. Screen fractions: top 5%, right column 12% wide over y 47–87%, bottom 20%, left 4%.' },
@@ -555,6 +598,27 @@ const PLATFORMS = {
         src: 'measured', note: 'The newer floating tab bar measures 92.0–97.1% (top 43 pt above the home-bar line); the band keeps 49 pt, the classic full-width tab bar, which is larger.' },
       { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 18 }, v: null,
         src: 'measured', note: '4% of 440 pt.' },
+    ],
+  },
+  reelsMsg: {
+    name: 'Reels', viewer: 'From a message', app: 'reels', fit: 'height', screens: ALL_PHONES, basis: 'measured',
+    videoArea: { top: 0, bottom: 67 }, // measured: from the status bar down to the progress bar, above the reply bar
+    summary: 'Measured from three Reels opened from a direct message on a Galaxy S20 Ultra (Android). The video stops above the reply bar.',
+    sources: [
+      { src: 'measured', note: 'Friend’s screenshots reels-dm1-s20ultra.jpg, reels-dm2-s20ultra.jpg, reels-dm3-s20ultra.jpg (Galaxy S20 Ultra, 412×915 dp, scaled to 1159×2576 px, 2.815 px/dp), measured from the pixels. Video from the status bar edge y 79 px down to its progress bar y 2218–2227 (86.5%); header (back arrow, sender avatar and name, time, +) y 124–245 (4.8–9.5%); right column from the Likes heart y 1009 (39.2%) to the menu icon y 2089 (81.1%), from x ~1005 (13.3% wide); avatar row (story ring) from y 1915 (74.3%) with Follow, then the caption to y 2149; “Reply to …” bar y 2254–2394 (87.5–92.9%); text from x 52 (4.5%).' },
+      { src: 'measured', note: 'Android vs iPhone: this is a different viewer from the main Reels feed (it has a header and a reply bar, and the video stops above the reply bar), so it can’t show whether the feed itself lays out the same on Android. What carries over looks alike: the column is about as wide (13.3% vs 12%) and the left margin about the same (4.5% vs 4%); positions down the screen differ because this viewer’s video is shorter.' },
+    ],
+    regions: [
+      { id: 'top', label: 'Top bar', ghost: 'header', h: null, v: { edge: 'top', near: 0, far: 59 },
+        src: 'measured', note: 'Back arrow, sender’s avatar, name and time, +: y 4.8–9.5%.' },
+      { id: 'buttons', label: 'Button column', ghost: 'buttons', h: { edge: 'right', near: 0, far: 55 }, v: { edge: 'bottom', near: 115, far: 500 },
+        src: 'measured', note: 'Likes, comment, remix, share, save, menu: y 39.2–81.1%, 13.3% wide.' },
+      { id: 'caption', label: 'Caption band', ghost: 'caption', h: null, v: { edge: 'bottom', near: 67, far: 178 },
+        src: 'measured', note: 'Avatar row and Follow from 74.3%, caption, progress bar at the video bottom.' },
+      { id: 'reply', label: 'Reply bar', ghost: 'nav', h: null, v: { edge: 'bottom', near: 0, far: 67 },
+        src: 'measured', note: '“Reply to …” with quick reactions, y 87.5–92.9%, below the video.' },
+      { id: 'left', label: 'Left margin', ghost: null, h: { edge: 'left', near: 0, far: 19 }, v: null,
+        src: 'measured', note: 'Avatar and text start 4.5% from the left.' },
     ],
   },
 };
@@ -581,7 +645,7 @@ function axisSpan(spec, len, insStart, insEnd) {
 /** The screen rectangle the video is fitted into, in points (see `videoArea` in the data). */
 function videoAreaRect(platform, device) {
   const I = device.insets || { top: 0, right: 0, bottom: 0, left: 0 }, a = platform.videoArea || {};
-  const side = (v, ins) => (v ? ins + v : 0);
+  const side = (v, ins) => (v == null ? 0 : ins + v);
   const x0 = side(a.left, I.left), y0 = side(a.top, I.top);
   return { x: x0, y: y0, w: device.w - x0 - side(a.right, I.right), h: device.h - y0 - side(a.bottom, I.bottom) };
 }
@@ -1416,7 +1480,7 @@ function clearShape(regs, rectFor, cropX) {
     if (!reg.h && reg.v) { if (reg.v.edge === 'top') y0 = Math.max(y0, r.y1); else y1 = Math.min(y1, r.y0); }
     else if (!reg.v && reg.h) { if (reg.h.edge === 'left') xl = Math.max(xl, r.x1); else xr = Math.min(xr, r.x0); }
     else if (reg.h && reg.h.edge === 'right' && reg.v && reg.v.edge === 'top') { topX = Math.min(topX, r.x0); topY = Math.max(topY, r.y1); }
-    else if (reg.h && reg.h.edge === 'right') { notchX = Math.min(notchX, r.x0); notchY = Math.min(notchY, r.y0); }
+    else if (reg.h && reg.h.edge === 'right' && !reg.h.near) { notchX = Math.min(notchX, r.x0); notchY = Math.min(notchY, r.y0); }
   }
   y0 += 16; y1 -= 16; xl += 16; xr -= 16;
   const xc = Math.min(notchX - 16, xr), yc = Math.max(y0, Math.min(notchY - 16, y1));
@@ -1643,11 +1707,21 @@ $('#sz-export').addEventListener('click', async () => {
   st.dataset.ok = String(ok);
 });
 
+/* An app (the platform buttons) can have more than one viewer, e.g. Reels opened from a message.
+   Each viewer is its own zone set in PLATFORMS with `app` naming its app and `viewer` its name. */
+const appOf = (id) => PLATFORMS[id].app || id;
 function setPlat(p) {
   plat = p;
-  document.querySelectorAll('[data-plat]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.plat === p)));
-  fillDevices(); buildFields(); drawZones();
+  document.querySelectorAll('[data-plat]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.plat === appOf(p))));
+  fillViewers(); fillDevices(); buildFields(); drawZones();
 }
+function fillViewers() {
+  const sel = $('#sz-view');
+  sel.textContent = '';
+  for (const id in PLATFORMS) if (appOf(id) === appOf(plat)) { const o = document.createElement('option'); o.value = id; o.textContent = PLATFORMS[id].viewer || 'Main feed'; sel.appendChild(o); }
+  sel.value = plat;
+}
+$('#sz-view').addEventListener('change', (e) => setPlat(e.target.value));
 function fillDevices() {
   const sel = $('#sz-dev'), P = PLATFORMS[plat];
   sel.textContent = '';
@@ -1667,7 +1741,7 @@ $('#optional').addEventListener('click', (e) => {
 });
 $('#crop').addEventListener('click', (e) => { cropOn = !cropOn; e.currentTarget.setAttribute('aria-pressed', String(cropOn)); drawZones(); });
 new ResizeObserver(checkCaption).observe(framebox);
-fillDevices(); buildFields();
+fillViewers(); fillDevices(); buildFields();
 /* No content shifts: the table and the source line keep the height of the largest platform and phone
    choice, measured at the current width, so switching never moves what is below them. */
 let reservedW = 0;

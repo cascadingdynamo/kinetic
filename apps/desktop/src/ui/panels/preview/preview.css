@@ -8,7 +8,8 @@
 .k-preview--full {
   position: fixed;
   inset: 0;
-  z-index: 750; /* over the whole shell; menus, tooltips and toasts stay above */
+  /* over the whole shell; menus, tooltips and toasts stay above */
+  z-index: var(--k-z-preview-full);
 }
 .k-preview-away {
   background: var(--k-bg);
@@ -39,7 +40,7 @@
 }
 .k-preview-stage {
   position: relative;
-  outline: 1px solid var(--k-line);
+  outline: var(--k-line-w) solid var(--k-line);
 }
 .k-preview-canvas {
   display: block;
@@ -51,15 +52,11 @@
   left: var(--k-space-3);
   bottom: var(--k-space-3);
   display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
   max-width: calc(100% - var(--k-space-5));
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
-  color: var(--k-bad);
-  font-size: var(--k-text-sm);
 }
 
 /* ---- safe areas ---- */
@@ -98,7 +95,7 @@
 .k-transport {
   flex: none;
   container-type: inline-size;
-  border-top: 1px solid var(--k-line);
+  border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
 .k-scrub {
@@ -135,7 +132,7 @@
   margin-left: calc(var(--k-playhead) / -2);
   border-radius: var(--k-radius-full);
   background: var(--k-accent);
-  box-shadow: 0 0 0 var(--k-playhead-line) var(--k-panel);
+  box-shadow: var(--k-shadow-playhead);
   transition: transform var(--k-dur-fast) var(--k-ease);
 }
 .k-scrub:hover .k-scrub-head,
@@ -178,23 +175,10 @@
   font-size: var(--k-text-sm);
   font-weight: var(--k-weight-strong);
 }
-.k-transport-drop {
-  color: var(--k-warn);
-  font-size: var(--k-text-sm);
-}
 .k-transport-controls {
   display: flex;
   align-items: center;
   gap: var(--k-space-1);
-}
-.k-transport-controls [data-transport="toggle"] {
-  width: var(--k-play-btn);
-  height: var(--k-play-btn);
-  color: var(--k-text);
-}
-.k-transport-controls [data-transport="toggle"] .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
 }
 .k-transport-tools {
   display: flex;
@@ -203,27 +187,10 @@
   gap: var(--k-space-1);
   min-width: 0;
 }
-.k-transport-tools [data-on="true"] {
-  background: var(--k-accent-fill);
-  color: var(--k-accent);
-}
-.k-zoom-btn {
-  width: auto;
-  min-width: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 /* Narrow panel: the time drops its frame count, the tools keep their place. */
 @container (max-width: 460px) {
   .k-timecode-frame {
     display: none;
   }
-}
-
-/* The status bar's playback items are wrapped only to be found by tests and tools. */
-.k-statusbar [data-status] {
-  display: contents;
 }

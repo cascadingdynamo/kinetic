@@ -14,9 +14,21 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { AlertIcon, CloseIcon, CollapseIcon, ExpandIcon, InfoIcon } from "../look/icons.js";
+import {
+  AlertIcon,
+  CollapseIcon,
+  ErrorIcon,
+  ExpandIcon,
+  type IconProps,
+  InfoIcon,
+} from "../look/icons.js";
+import { Badge, type BadgeTone } from "../look/kit/Badge.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { IconButton } from "../look/kit/IconButton.js";
+import { Notice } from "../look/kit/Notice.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
+import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { usePanelVisibility } from "../panels/visibility.js";
 import { useStore } from "../store.js";
 import {
@@ -30,25 +42,32 @@ import {
   subscribeOutput,
 } from "./log.js";
 
-const LEVEL: Record<OutputLevel, { word: string; icon: () => React.JSX.Element }> = {
-  info: { word: "Info", icon: InfoIcon },
-  warn: { word: "Warning", icon: AlertIcon },
-  error: { word: "Error", icon: CloseIcon },
+const LEVEL: Record<
+  OutputLevel,
+  { word: string; icon: (props: IconProps) => React.JSX.Element; tone: BadgeTone }
+> = {
+  info: { word: "Info", icon: InfoIcon, tone: "dim" },
+  warn: { word: "Warning", icon: AlertIcon, tone: "warn" },
+  error: { word: "Error", icon: ErrorIcon, tone: "bad" },
 };
 
 /** Within this many pixels of the end counts as "at the bottom". */
 const AT_BOTTOM = 8;
+/** How long the "Copied" note stays. */
+const NOTE_MS = 2000;
 
 function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () => void }) {
-  const { word, icon: Icon } = LEVEL[e.level];
+  const { word, icon: Icon, tone } = LEVEL[e.level];
   const body = (
     <>
       <time className="k-output-time" dateTime={new Date(e.time).toISOString()}>
         {formatTime(e.time)}
       </time>
-      <span className={`k-output-level k-output-level--${e.level}`}>
-        <Icon />
-        <span className="k-output-level-word">{word}</span>
+      <span className="k-output-level">
+        <Tooltip title={word}>
+          <Badge name={e.level} tone={tone} icon={<Icon />} />
+        </Tooltip>
+        <VisuallyHidden>{word}</VisuallyHidden>
       </span>
       <span className="k-output-source">{e.source}</span>
       <span className="k-output-text">{e.text}</span>
@@ -59,16 +78,14 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
     <li className="k-output-line" data-level={e.level} data-output-line>
       <div className="k-output-row">
         {e.detail ? (
-          <button
-            type="button"
-            className="k-output-chevron k-output-chevron--button"
-            aria-label={open ? "Hide details" : "Show details"}
+          <IconButton
+            size="row"
+            icon={open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
+            label={open ? "Hide details" : "Show details"}
             aria-expanded={open}
             aria-controls={open ? detailId : undefined}
             onClick={toggle}
-          >
-            {open ? <CollapseIcon /> : <ExpandIcon />}
-          </button>
+          />
         ) : (
           <span className="k-output-chevron" aria-hidden="true" />
         )}
@@ -133,7 +150,7 @@ export function OutputPanel() {
 
   useEffect(() => {
     if (note === "") return;
-    const t = setTimeout(() => setNote(""), 2000);
+    const t = setTimeout(() => setNote(""), NOTE_MS);
     return () => clearTimeout(t);
   }, [note]);
 
@@ -167,9 +184,9 @@ export function OutputPanel() {
         >
           Clear
         </Button>
-        <span className="k-output-note" role="status">
+        <Notice tone="info" as="span" className="k-output-note">
           {note}
-        </span>
+        </Notice>
       </div>
       {list.length === 0 ? (
         <EmptyState

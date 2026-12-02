@@ -1,0 +1,18 @@
+import type{FC}from "react";
+export const KINETIC_API_VERSION = "<version>";
+export type Unregister =()=> void;
+export type ApiPlacement = "left" | "centre" | "right" | "bottom";
+export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
+export type ApiTone = "info" | "ok" | "warn" | "bad";
+export type ApiSeverity = "error" | "warning";
+export interface ApiPanel{id:string;title:string;component:FC<{api:KineticApi}>;defaultPlacement:ApiPlacement;}
+export interface ApiCommand{id:string;title:string;category:ApiCategory;shortcut?:string;when?:()=> boolean;repeat?:boolean;run:()=> void | Promise<void>;}
+export interface ApiCheck{readonly severity:ApiSeverity;readonly message:string;readonly code?:string;readonly where?:string;readonly group?:{readonly id:string;readonly title:string};readonly open?:()=> void;}
+export interface ApiCheckSource{id:string;get():readonly ApiCheck[];subscribe(onChange:()=> void):Unregister;}
+export interface ApiCheckCounts{readonly errors:number;readonly warnings:number;}
+export interface ApiStatusItem{id:string;side:"left" | "right";order:number;component:FC<{api:KineticApi}>;}
+export interface ApiTrack{readonly id:string;readonly name:string;readonly kind:"visual" | "audio";readonly clipCount:number;}
+export interface ApiAsset{readonly id:string;readonly type:string;readonly path:string;}
+export interface ProjectSnapshot{readonly name:string;readonly width:number | null;readonly height:number | null;readonly fps:number;readonly durationFrames:number;readonly tracks:readonly ApiTrack[];readonly assets:readonly ApiAsset[];}
+export interface KineticApi{readonly apiVersion:string;readonly owner:string;registerPanel(panel:ApiPanel):Unregister;registerCommand(command:ApiCommand):Unregister;runCommand(id:string):Promise<void>;project:{get():ProjectSnapshot | null;subscribe(onChange:()=> void):Unregister;};checks:{counts():ApiCheckCounts;subscribe(onChange:()=> void):Unregister;};toast(text:string,tone?:ApiTone):void;copyText(text:string):Promise<void>;registerCheckSource(source:ApiCheckSource):Unregister;registerStatusItem(item:ApiStatusItem):Unregister;}
+export interface ExtensionModule{id:string;title:string;activate(api:KineticApi):void;}

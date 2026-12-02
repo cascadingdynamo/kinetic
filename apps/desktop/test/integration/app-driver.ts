@@ -30,6 +30,7 @@ type Cmd =
       files: string[];
     }
   | { id: number; cmd: "resize"; width: number; height: number }
+  | { id: number; cmd: "reducedMotion"; on: boolean }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "quit" };
 
@@ -97,6 +98,14 @@ startWindowApp({
           x: 400,
           y: 300,
           data: { items: [], files: c.files, dragOperationsMask: 1 },
+        });
+        return { ok: true };
+      }
+      case "reducedMotion": {
+        // The page sees prefers-reduced-motion as the OS setting would give it.
+        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
+          features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
         return { ok: true };
       }

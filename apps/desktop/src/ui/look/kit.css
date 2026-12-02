@@ -54,7 +54,7 @@ textarea {
 }
 ::-webkit-scrollbar-thumb {
   background: var(--k-line);
-  border: 2px solid transparent;
+  border: var(--k-line-w-strong) solid transparent;
   border-radius: var(--k-radius-full);
   background-clip: padding-box;
 }
@@ -71,6 +71,18 @@ textarea {
   height: var(--k-icon);
   flex: none;
   display: block;
+}
+.k-icon--sm {
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+}
+.k-icon--lg {
+  width: var(--k-icon-lg);
+  height: var(--k-icon-lg);
+}
+/* The Kinetic mark draws in the accent. */
+.k-icon--accent {
+  color: var(--k-accent);
 }
 
 .k-kbd {
@@ -89,7 +101,7 @@ textarea {
   gap: var(--k-space-2);
   height: var(--k-control-h);
   padding: 0 var(--k-space-3);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
   background: var(--k-panel-2);
   color: var(--k-text);
@@ -185,13 +197,34 @@ textarea {
 .k-iconbtn:active {
   background: var(--k-press);
 }
-.k-iconbtn[aria-pressed="true"] {
+.k-iconbtn[aria-pressed="true"],
+.k-iconbtn.k-iconbtn--on {
   background: var(--k-accent-fill);
   color: var(--k-accent);
 }
 .k-iconbtn--sm {
   width: var(--k-control-h-sm);
   height: var(--k-control-h-sm);
+}
+/* A button inside a text row (a disclosure chevron): a 24px target, WCAG 2.5.8. */
+.k-iconbtn--row {
+  width: var(--k-space-5);
+  height: var(--k-space-5);
+}
+/* A short value instead of an icon ("Fit", "100%"): as wide as it needs, figures that do not jump. */
+.k-iconbtn--text {
+  width: auto;
+  min-width: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+}
+/* The play button: bigger and always in the full text colour. Use it with a "lg" icon. */
+.k-iconbtn--lg {
+  width: var(--k-play-btn);
+  height: var(--k-play-btn);
+  color: var(--k-text);
 }
 .k-iconbtn:disabled {
   background: transparent;
@@ -206,7 +239,7 @@ textarea {
 }
 .k-tip {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--k-z-tip);
   max-width: var(--k-tip-max-w);
   padding: var(--k-space-1) var(--k-space-2);
   border-radius: var(--k-radius-sm);
@@ -239,13 +272,17 @@ textarea {
 
 .k-menu {
   position: fixed;
-  z-index: 900;
+  z-index: var(--k-z-menu);
   min-width: var(--k-menu-min-w);
   padding: var(--k-space-1);
   border-radius: var(--k-radius);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
   animation: k-fade var(--k-dur-fast) var(--k-ease);
+}
+.k-menu--inline {
+  position: static;
+  animation: none;
 }
 .k-menu-item {
   display: flex;
@@ -261,17 +298,17 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
-.k-menu-item:hover,
-.k-menu-item:focus {
+/* Hover lights an item. Focus does too, but only in a menu used from the keyboard (data-keys): one
+   opened with the mouse moves focus in for assistive tech and highlights nothing until hovered. */
+.k-menu-item:hover {
   background: var(--k-press);
 }
-.k-menu-item:hover .k-kbd,
-.k-menu-item:focus .k-kbd {
+.k-menu-item:hover .k-kbd {
   color: var(--k-text);
 }
-.k-menu-item:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(-1 * var(--k-focus-offset));
+.k-menu:focus,
+.k-menu-item:focus {
+  outline: none;
 }
 .k-menu-item > span:first-child {
   flex: 1;
@@ -281,9 +318,26 @@ textarea {
   background: transparent;
   cursor: default;
 }
+.k-menu[data-keys] .k-menu-item:focus {
+  background: var(--k-press);
+}
+.k-menu[data-keys] .k-menu-item:focus .k-kbd {
+  color: var(--k-text);
+}
+.k-menu[data-keys] .k-menu-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(-1 * var(--k-focus-offset));
+}
+/* One item looks selected: the focused one, not one the pointer was left on. */
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) {
+  background: transparent;
+}
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) .k-kbd {
+  color: var(--k-dim);
+}
 .k-menu-sep {
   border: 0;
-  height: 1px;
+  height: var(--k-line-w);
   margin: var(--k-space-1) var(--k-space-2);
   background: var(--k-line);
 }
@@ -309,6 +363,10 @@ textarea {
   flex-direction: column;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
+.k-dialog--inline {
+  position: static;
+  margin: 0;
+}
 .k-dialog::backdrop {
   background: var(--k-scrim);
 }
@@ -317,7 +375,7 @@ textarea {
   align-items: center;
   gap: var(--k-space-2);
   padding: var(--k-space-3) var(--k-space-3) var(--k-space-3) var(--k-space-4);
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-dialog-title {
   flex: 1;
@@ -337,8 +395,91 @@ textarea {
   justify-content: flex-end;
   gap: var(--k-space-2);
   padding: var(--k-space-3) var(--k-space-4);
-  border-top: 1px solid var(--k-line);
+  border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
+}
+.k-foot-wrap {
+  flex-wrap: wrap;
+}
+
+/* ---------- RowButton ---------- */
+
+/* Zero specificity: the list that owns the row sets its padding, gap and alignment in its own class. */
+:where(.k-rowbtn) {
+  display: flex;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--k-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-rowbtn:hover {
+  background: var(--k-hover);
+}
+.k-rowbtn:active {
+  background: var(--k-press);
+}
+.k-rowbtn:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+
+/* ---------- Checkbox ---------- */
+
+.k-checkbox {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
+  gap: var(--k-space-2);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  cursor: pointer;
+}
+.k-checkbox:has(input:disabled) {
+  cursor: default;
+  opacity: 0.6;
+}
+.k-checkbox input {
+  margin: 0;
+  accent-color: var(--k-accent);
+}
+.k-checkbox:has(input:focus-visible) {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+  border-radius: var(--k-radius);
+}
+/* One ring, on the label: the global ring on the box itself would nest inside it. */
+.k-checkbox input:focus-visible {
+  outline: none;
+}
+
+/* ---------- Slider ---------- */
+
+.k-slider {
+  width: 100%;
+  height: var(--k-control-h);
+  margin: 0;
+  accent-color: var(--k-accent);
+  background: transparent;
+}
+
+/* ---------- Fieldset ---------- */
+
+.k-fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--k-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.k-fieldset > legend {
+  float: left;
+  padding: 0;
+  margin-right: var(--k-space-2);
 }
 
 /* ---------- Fields: TextField, NumberField, Select ---------- */
@@ -365,7 +506,7 @@ textarea {
   height: var(--k-control-h);
   width: 100%;
   padding: 0 var(--k-space-2);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
   background: var(--k-bg);
   color: var(--k-text);
@@ -382,7 +523,7 @@ textarea {
 .k-input:focus {
   outline: none;
   border-color: var(--k-accent);
-  box-shadow: 0 0 0 1px var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
 }
 .k-input[aria-invalid="true"] {
   border-color: var(--k-bad);
@@ -420,19 +561,13 @@ textarea {
   background-color: var(--k-panel-2);
   cursor: pointer;
 }
-.k-select-wrap::after {
-  content: "";
+/* The chevron is a ChevronDownIcon in the wrap: fixed in the padding, never takes a click. */
+.k-select-chevron {
   position: absolute;
   right: var(--k-space-2);
   top: calc(50% - var(--k-icon) / 2);
-  width: var(--k-icon);
-  height: var(--k-icon);
-  background: var(--k-dim);
+  color: var(--k-dim);
   pointer-events: none;
-  /* The SVG is only a shape (alpha mask); its colour comes from the background token above. */
-  mask:
-    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4.5 6.5 8 10l3.5-3.5' fill='none' stroke='currentColor' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")
-    center / contain no-repeat;
 }
 .k-select option {
   background: var(--k-raised);
@@ -467,7 +602,7 @@ textarea {
   left: var(--k-toggle-inset);
   width: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
   height: calc(var(--k-toggle-h) - 2 * var(--k-toggle-inset));
-  border-radius: 50%;
+  border-radius: var(--k-radius-full);
   background: var(--k-dim);
   transition:
     transform var(--k-dur-fast) var(--k-ease),
@@ -507,25 +642,43 @@ textarea {
   pointer-events: auto;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
-.k-toast-mark {
-  width: var(--k-space-1);
-  align-self: stretch;
+.k-toast-icon {
+  display: inline-flex;
   flex: none;
-  border-radius: var(--k-radius-full);
-  background: var(--k-dim);
+  align-self: flex-start;
+  align-items: center;
+  min-height: 1lh; /* centred on the first line of text */
 }
-.k-toast--ok .k-toast-mark {
-  background: var(--k-ok);
-}
-.k-toast--warn .k-toast-mark {
-  background: var(--k-warn);
-}
-.k-toast--bad .k-toast-mark {
-  background: var(--k-bad);
+/* Two choices stack, the suggested one on top, so the text keeps its width. */
+.k-toast-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--k-space-1);
 }
 .k-toast-text {
   flex: 1;
   min-width: 0;
+}
+
+/* The stack the toasts sit in: bottom right, above the status bar. */
+.k-toasts {
+  position: fixed;
+  right: var(--k-space-4);
+  bottom: calc(var(--k-status-h) + var(--k-space-4));
+  z-index: var(--k-z-toast);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--k-space-2);
+  pointer-events: none;
+}
+
+.k-toasts--inline {
+  position: static;
+  align-items: flex-start;
+  pointer-events: auto;
 }
 
 /* ---------- EmptyState ---------- */
@@ -547,13 +700,15 @@ textarea {
   width: var(--k-empty-icon);
   height: var(--k-empty-icon);
   margin-bottom: var(--k-space-1);
-  border: 1px solid var(--k-line);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius-lg);
   color: var(--k-faint);
 }
-.k-empty-icon .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
+.k-empty--bad .k-empty-icon {
+  color: var(--k-bad);
+}
+.k-empty--ok .k-empty-icon {
+  color: var(--k-ok);
 }
 .k-empty-title {
   margin: 0;
@@ -565,10 +720,50 @@ textarea {
   margin: 0;
   max-width: 44ch;
 }
+.k-empty--fill {
+  min-height: 100%;
+  height: auto;
+}
+.k-empty--fill .k-empty-body {
+  overflow-wrap: anywhere;
+}
 .k-empty-actions {
   display: flex;
   gap: var(--k-space-2);
   margin-top: var(--k-space-3);
+}
+
+/* ---------- Notice (look/kit/Notice.tsx) ---------- */
+
+.k-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  min-width: 0;
+  margin: 0;
+  font-size: var(--k-text-sm);
+  overflow-wrap: anywhere;
+}
+.k-notice--info {
+  color: var(--k-dim);
+}
+.k-notice--warn {
+  color: var(--k-warn);
+}
+.k-notice--bad {
+  color: var(--k-bad);
+}
+.k-notice-icon {
+  display: inline-flex;
+  flex: none;
+}
+.k-notice-text {
+  min-width: 0;
+}
+.k-notice--truncate .k-notice-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* ---------- StatusItem ---------- */
@@ -585,10 +780,6 @@ textarea {
   font-size: var(--k-text-xs);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
-}
-.k-status-item .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
 }
 button.k-status-item {
   cursor: pointer;
@@ -619,11 +810,6 @@ button.k-status-item:hover {
   font-variant-numeric: tabular-nums;
   line-height: 1;
 }
-.k-badge .k-icon {
-  flex: none;
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
 .k-badge--bad {
   color: var(--k-bad);
 }
@@ -644,98 +830,48 @@ button.k-status-item:hover {
   width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
   font-size: var(--k-text-xs);
 }
+/* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
+
+/* A row of fixed badge slots: the same width for any counts. In the status bar it is a status
+   item (height and padding from .k-status-item); inline it sits in a panel's own line. */
+.k-badge-group {
+  display: inline-flex;
+  align-items: stretch;
+}
+.k-badge-group--inline {
+  align-items: center;
+  /* Not on the text baseline: an empty slot has none, so the line would change with the counts. */
+  vertical-align: middle;
+}
+.k-badge-group .k-tip-anchor {
+  flex: 1;
+  align-items: stretch;
+}
+.k-badge-row {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  gap: var(--k-space-1);
+}
+.k-badge-group--inline .k-badge-row {
+  min-height: var(--k-icon-sm);
+}
 .k-visually-hidden {
   position: absolute;
-  width: 1px;
-  height: 1px;
+  width: var(--k-sr-size);
+  height: var(--k-sr-size);
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-/* ---------- Shell frame ---------- */
-
-.k-app {
-  display: grid;
-  grid-template-rows: var(--k-bar-h) minmax(0, 1fr) var(--k-status-h);
-  height: 100%;
-}
-.k-menubar {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  padding: 0 var(--k-space-2);
-  border-bottom: 1px solid var(--k-line);
-  background: var(--k-panel);
-}
-.k-mark {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
-  padding: 0 var(--k-space-2) 0 var(--k-space-1);
-  color: var(--k-text);
-  font-weight: var(--k-weight-strong);
-  letter-spacing: -0.01em;
-}
-.k-mark .k-icon {
-  color: var(--k-accent);
-}
-.k-menubar-slot {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  min-width: 0;
-  flex: 1;
-}
-.k-dock {
-  position: relative;
-  min-height: 0;
-  background: var(--k-bg);
-  overflow: hidden;
-}
-.k-statusbar {
-  display: flex;
-  align-items: stretch;
-  padding: 0 var(--k-space-1);
-  border-top: 1px solid var(--k-line);
-  background: var(--k-panel);
-}
-.k-statusbar-left,
-.k-statusbar-right {
-  display: flex;
-  align-items: stretch;
-  min-width: 0;
-}
-.k-statusbar-left {
-  flex: 1;
-}
-.k-toasts {
-  position: fixed;
-  right: var(--k-space-4);
-  bottom: calc(var(--k-status-h) + var(--k-space-4));
-  z-index: 800;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--k-space-2);
-  pointer-events: none;
-}
-.k-menubar .k-tip-anchor,
-.k-statusbar .k-tip-anchor {
-  align-items: stretch;
-}
-.k-menu--inline {
-  position: static;
-  animation: none;
 }
 
 /* ---------- Kit showcase (#kit) ---------- */
 
 .k-kit {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(260px, 1.2fr);
-  grid-template-rows: auto minmax(200px, 1fr);
-  gap: 1px;
+  grid-template-columns: minmax(0, 3fr) minmax(var(--k-kit-side-min), 1.2fr);
+  grid-template-rows: auto minmax(var(--k-kit-row-min), 1fr);
+  gap: var(--k-line-w);
   height: 100%;
   overflow: auto;
   background: var(--k-line);
@@ -766,15 +902,22 @@ button.k-status-item:hover {
   gap: var(--k-space-2);
 }
 .k-kit-gap {
-  width: 1px;
+  width: var(--k-line-w);
   height: var(--k-control-h-sm);
   margin: 0 var(--k-space-2);
   background: var(--k-line);
 }
 .k-kit-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
   gap: var(--k-space-4);
+}
+.k-kit-rowbtn {
+  align-items: center;
+  justify-content: space-between;
+  min-height: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  border-radius: var(--k-radius);
 }
 .k-kit-col {
   display: flex;
@@ -785,429 +928,25 @@ button.k-status-item:hover {
 .k-kit-menu {
   align-self: flex-start;
 }
-
-/* ---------- Menu bar buttons, command palette, shortcut list ---------- */
-
-.k-menubar-items {
+.k-kit-icons {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--k-kit-tile-min), 1fr));
+  gap: var(--k-space-3);
+}
+.k-kit-tile {
   display: flex;
+  flex-direction: column;
   align-items: center;
   gap: var(--k-space-1);
-}
-.k-menubar-btn {
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border: 0;
+  margin: 0;
+  padding: var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
   border-radius: var(--k-radius);
-  background: transparent;
   color: var(--k-text);
-  cursor: pointer;
-}
-.k-menubar-btn:hover,
-.k-menubar-btn[aria-expanded="true"] {
-  background: var(--k-press);
-}
-.k-menubar-btn:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(-1 * var(--k-focus-offset));
-}
-.k-palette {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-3);
-}
-.k-palette-list {
-  display: flex;
-  flex-direction: column;
-  max-height: calc(8 * var(--k-control-h));
-  overflow: auto;
-}
-.k-palette-item {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-3);
-  flex: none;
-  height: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  cursor: pointer;
-}
-.k-palette-item--active {
-  background: var(--k-press);
-}
-.k-palette-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-palette-cat {
-  color: var(--k-faint);
   font-size: var(--k-text-xs);
 }
-.k-palette-kbd {
-  min-width: var(--k-space-6);
-  text-align: right;
-}
-.k-palette-empty {
-  margin: 0;
-  color: var(--k-dim);
-}
-.k-keylist {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-4);
-}
-.k-keylist-head {
-  margin: 0 0 var(--k-space-1);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-keylist-rows {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.k-keylist-row {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--k-space-4);
-  padding: var(--k-space-1) 0;
-}
-
-/* ---------- Start screen and file drop ---------- */
-
-.k-dock-layer {
-  position: absolute;
-  inset: 0;
-  isolation: isolate;
-}
-.k-start {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  z-index: 1;
-  overflow: auto;
-  padding: var(--k-space-6);
-  background: var(--k-bg);
-  color: var(--k-dim);
-}
-.k-start-inner {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--k-space-2);
-  width: min(100%, var(--k-dialog-w));
-  text-align: center;
-}
-.k-start-icon {
-  display: grid;
-  place-items: center;
-  width: var(--k-empty-icon);
-  height: var(--k-empty-icon);
-  margin-bottom: var(--k-space-1);
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-radius-lg);
-  color: var(--k-faint);
-}
-.k-start-icon .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
-}
-.k-start-title {
-  margin: 0;
-  color: var(--k-text);
-  font-size: var(--k-text-xl);
-  font-weight: var(--k-weight-strong);
-}
-.k-start-body {
-  margin: 0;
-  max-width: 44ch;
-}
-.k-start-actions {
-  position: relative;
+.k-kit-tile-icons {
   display: flex;
   gap: var(--k-space-2);
-  margin-top: var(--k-space-3);
-}
-/* A failed open, said where the user acted. Under the actions it floats in the gap above Recent
-   (one line, the whole message in the tooltip); in a recent row it takes the path's place. */
-.k-start-error {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-1);
-  min-width: 0;
-  margin: 0;
-  color: var(--k-bad);
-  font-size: var(--k-text-sm);
-}
-.k-start-error .k-icon {
-  flex: none;
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
-.k-start-error-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-start-actions > .k-start-error {
-  position: absolute;
-  top: calc(100% + var(--k-space-1));
-  left: 50%;
-  width: max-content;
-  max-width: var(--k-dialog-w);
-  translate: -50% 0;
-}
-.k-start-recent-item .k-start-error {
-  align-self: center;
-}
-.k-start-recent {
-  align-self: stretch;
-  margin-top: var(--k-space-5);
-  text-align: left;
-}
-.k-start-recent-title {
-  margin: 0 0 var(--k-space-2);
-  padding: 0 var(--k-space-2);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-start-recent-empty {
-  margin: 0;
-  padding: 0 var(--k-space-2);
-  color: var(--k-faint);
-}
-.k-start-recent-list {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.k-start-recent-item {
-  display: flex;
-  align-items: baseline;
-  gap: var(--k-space-3);
-  width: 100%;
-  min-height: var(--k-control-h);
-  padding: var(--k-space-1) var(--k-space-2);
-  border: 0;
-  border-radius: var(--k-radius);
-  background: transparent;
-  color: var(--k-text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.k-start-recent-item:hover {
-  background: var(--k-hover);
-}
-.k-start-recent-item:active {
-  background: var(--k-press);
-}
-.k-start-recent-item:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(var(--k-focus-offset) * -1);
-}
-.k-start-recent-name {
-  flex: none;
-  font-weight: var(--k-weight-strong);
-}
-.k-start-recent-path {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--k-faint);
-  font-size: var(--k-text-sm);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.k-drop {
-  position: fixed;
-  inset: 0;
-  z-index: 1100;
-  display: grid;
-  place-items: center;
-  padding: var(--k-space-4);
-  background: var(--k-scrim);
-  pointer-events: none;
-}
-.k-drop-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--k-space-1);
-  width: 100%;
-  height: 100%;
-  justify-content: center;
-  border: 2px dashed var(--k-accent);
-  border-radius: var(--k-radius-lg);
-  background: var(--k-accent-fill);
-  text-align: center;
-}
-.k-drop-title {
-  margin: 0;
-  color: var(--k-text);
-  font-size: var(--k-text-xl);
-  font-weight: var(--k-weight-strong);
-}
-.k-drop-body {
-  margin: 0;
-  color: var(--k-dim);
-}
-
-/* ---- crash dialog and report viewer (shell/CrashDialog.tsx, shell/ReportViewer.tsx) ---- */
-.k-crash-text {
-  margin: 0;
-  color: var(--k-text);
-  line-height: var(--k-leading);
-}
-.k-crash-note {
-  margin: 0;
-  color: var(--k-dim);
-  line-height: var(--k-leading);
-}
-.k-foot-wrap {
-  flex-wrap: wrap;
-}
-.k-stack {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-4);
-}
-.k-report-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-2);
-}
-.k-report-head {
-  margin: 0;
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-report-facts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: var(--k-space-1) var(--k-space-3);
-  margin: 0;
-}
-.k-report-facts dt {
-  color: var(--k-dim);
-}
-.k-report-facts dd {
-  margin: 0;
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.k-report-pre {
-  margin: 0;
-  padding: var(--k-space-2) var(--k-space-3);
-  max-height: 200px;
-  overflow: auto;
-  border: 1px solid var(--k-line);
-  border-radius: var(--k-radius);
-  background: var(--k-panel);
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-sm);
-  line-height: var(--k-leading-tight);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.k-report-pre:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: var(--k-focus-offset);
-}
-/* In the dialog footer, pushed to the left edge; the box and its label never change size. */
-.k-report-options {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--k-space-2);
-  margin-right: auto;
-}
-.k-report-option {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--k-space-5); /* a 24 px target (WCAG 2.5.8) */
-  gap: var(--k-space-2);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  cursor: pointer;
-}
-.k-report-option:has(input:disabled) {
-  cursor: default;
-  opacity: 0.6;
-}
-.k-report-option input {
-  margin: 0;
-  accent-color: var(--k-accent);
-}
-.k-report-option:has(input:focus-visible) {
-  outline: var(--k-focus);
-  outline-offset: var(--k-focus-offset);
-  border-radius: var(--k-radius);
-}
-/* One ring, on the label: the global ring on the box itself would nest inside it. */
-.k-report-option input:focus-visible {
-  outline: none;
-}
-.k-report-empty {
-  margin: 0;
-  color: var(--k-faint);
-}
-.k-report-fact {
-  display: contents;
-}
-
-/* ---------- Settings dialog ---------- */
-
-.k-settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-5);
-}
-.k-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-2);
-}
-.k-settings-head {
-  margin: 0;
-  font-size: var(--k-text-md);
-  font-weight: var(--k-weight-strong);
-}
-.k-settings-size {
-  display: grid;
-  grid-template-columns: 1fr minmax(0, 7em) auto;
-  align-items: end;
-  gap: var(--k-space-3);
-}
-.k-settings-presets {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--k-space-2);
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-.k-settings-presets > legend {
-  float: left;
-  padding: 0;
-  margin-right: var(--k-space-2);
-}
-.k-range {
-  width: 100%;
-  height: var(--k-control-h);
-  margin: 0;
-  accent-color: var(--k-accent);
-  background: transparent;
-}
-.k-settings-section > p {
-  margin: 0;
+  min-height: var(--k-icon-lg);
 }

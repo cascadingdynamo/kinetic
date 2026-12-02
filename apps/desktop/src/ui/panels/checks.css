@@ -1,15 +1,15 @@
-/* The Live Checks panel: a summary line, then rows (severity, message, place). */
+/* The Live Checks panel: a summary of badges, then rows (severity, message, place). */
 .k-checks {
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 .k-checks-summary {
+  display: flex; /* no text line around the badges: their height never depends on the counts */
+  align-items: center;
   margin: 0;
   padding: var(--k-space-2) var(--k-space-3);
-  border-bottom: 1px solid var(--k-line);
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-checks-scroll {
   flex: 1;
@@ -30,7 +30,7 @@
   font-weight: var(--k-weight-strong);
 }
 .k-check {
-  border-bottom: 1px solid var(--k-line);
+  border-bottom: var(--k-line-w) solid var(--k-line);
 }
 .k-check-row {
   display: flex;
@@ -43,31 +43,18 @@
   text-align: left;
   user-select: text;
 }
-button.k-check-row {
-  cursor: pointer;
+.k-check-row--press {
   user-select: none;
 }
-button.k-check-row:hover {
-  background: var(--k-hover);
-}
+/* The severity column: one badge wide (an icon alone), fixed, centred on the first line. */
 .k-check-sev {
-  display: inline-flex;
+  display: flex;
   flex: none;
   align-items: center;
-  gap: var(--k-space-1);
-  min-width: calc(var(--k-space-5) * 3);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-}
-.k-check-sev .k-icon {
+  justify-content: center;
   width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
-.k-check-sev--error {
-  color: var(--k-bad);
-}
-.k-check-sev--warning {
-  color: var(--k-warn);
+  min-height: 1lh;
+  font-size: var(--k-text-sm);
 }
 .k-check-text {
   display: flex;

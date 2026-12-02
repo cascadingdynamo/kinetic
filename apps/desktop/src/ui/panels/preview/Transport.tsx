@@ -22,7 +22,8 @@ import {
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
-import { Tooltip } from "../../look/kit/Tooltip.js";
+import { Notice } from "../../look/kit/Notice.js";
+import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { safeAreaMenu, useVideoSize } from "./format.js";
@@ -36,11 +37,13 @@ function CommandButton({
   icon,
   label,
   pressed,
+  size,
 }: {
   id: string;
   icon: ReactNode;
   label?: string;
   pressed?: boolean;
+  size?: "sm" | "md" | "lg";
 }) {
   const c = getCommands().find((x) => x.id === id);
   return (
@@ -49,6 +52,7 @@ function CommandButton({
       label={label ?? c?.title ?? id}
       {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
       {...(pressed === undefined ? {} : { pressed })}
+      {...(size === undefined ? {} : { size })}
       data-transport={id.split(".").pop()}
       onMouseDown={keepFocus}
       onClick={() => void runCommand(id)}
@@ -115,41 +119,36 @@ export function ScrubBar() {
   );
 }
 
-/** A small text-or-icon button that opens a menu above itself. */
+/** A small icon button, or one showing a short value (`text`), that opens a menu above itself. */
 function MenuButton({
   label,
   children,
+  text,
   items,
   pressed,
-  className,
 }: {
   label: string;
-  children: ReactNode;
   items: MenuEntry[];
   pressed?: boolean;
-  className?: string;
-}) {
+} & ({ children: ReactNode; text?: never } | { text: string; children?: never })) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <>
-      <Tooltip title={label}>
-        <button
-          type="button"
-          className={["k-iconbtn", className].filter(Boolean).join(" ")}
-          aria-label={label}
-          aria-haspopup="menu"
-          aria-expanded={at !== null}
-          {...(pressed === undefined ? {} : { "data-on": pressed })}
-          onMouseDown={keepFocus}
-          onClick={(e) => {
-            const r = e.currentTarget.getBoundingClientRect();
-            setAt({ x: r.left, y: r.top - 4 - items.length * 30 });
-          }}
-        >
-          {children}
-        </button>
-      </Tooltip>
-      {at && <Menu at={at} label={label} items={items} onClose={() => setAt(null)} />}
+      <IconButton
+        {...(text === undefined ? { icon: children } : { text })}
+        label={label}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        on={pressed === true}
+        onMouseDown={keepFocus}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt({ x: r.left, y: r.top - 4 });
+        }}
+      />
+      {at && (
+        <Menu at={at} placement="above" label={label} items={items} onClose={() => setAt(null)} />
+      )}
     </>
   );
 }
@@ -189,6 +188,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
     <div className="k-transport" data-transport-bar>
       <ScrubBar />
       <div className="k-transport-row">
+        <Announce>{dropping ? "Dropping frames" : ""}</Announce>
         <div className="k-transport-time">
           <span className="k-timecode" data-timecode>
             {formatTime(frame, fps)}
@@ -199,9 +199,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
           {dropping && (
-            <span className="k-transport-drop" role="status">
+            <Notice tone="warn" as="span" live={false}>
               Dropping frames
-            </span>
+            </Notice>
           )}
         </div>
         <div className="k-transport-controls">
@@ -209,8 +209,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <CommandButton id="playback.stepBack" icon={<StepBackIcon />} />
           <CommandButton
             id="playback.toggle"
-            icon={playing ? <PauseIcon /> : <PlayIcon />}
+            icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
             label={playing ? "Pause" : "Play"}
+            size="lg"
           />
           <CommandButton id="playback.stepForward" icon={<StepForwardIcon />} />
           <CommandButton id="playback.end" icon={<ToEndIcon />} />
@@ -220,9 +221,11 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <MenuButton label="Safe area" items={safeItems} pressed={safeArea !== "none"}>
             <SafeAreaIcon />
           </MenuButton>
-          <MenuButton label="Zoom" items={zoomItems} className="k-zoom-btn">
-            {zoom === "fit" ? "Fit" : `${zoomPct}%`}
-          </MenuButton>
+          <MenuButton
+            label="Zoom"
+            items={zoomItems}
+            text={zoom === "fit" ? "Fit" : `${zoomPct}%`}
+          />
           <CommandButton
             id="view.previewFullscreen"
             icon={full ? <CollapseIcon /> : <ExpandIcon />}

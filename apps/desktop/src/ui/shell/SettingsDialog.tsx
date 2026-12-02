@@ -9,7 +9,9 @@ import { useEffect, useId, useRef, useState } from "react";
 import { getSettingsSection, setOverlay } from "../commands/overlays.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Fieldset } from "../look/kit/Fieldset.js";
 import { NumberField } from "../look/kit/NumberField.js";
+import { Slider } from "../look/kit/Slider.js";
 import { TextField } from "../look/kit/TextField.js";
 import { useStore } from "../store.js";
 
@@ -74,7 +76,6 @@ function SettingsBody() {
 function SizeSection({ initial }: { initial: number }) {
   const toast = useStore((s) => s.toast);
   const headingId = useId();
-  const hintId = useId();
   const [percent, setPercent] = useState(initial);
   const saved = useRef(initial);
   const latest = useRef(initial);
@@ -103,25 +104,19 @@ function SizeSection({ initial }: { initial: number }) {
       <h3 id={headingId} className="k-settings-head">
         Interface size
       </h3>
-      <p id={hintId} className="k-field-hint">
-        Makes text and controls larger or smaller. Changes apply as you go.
-      </p>
+      <Slider
+        label="Size"
+        name="Interface size"
+        hint="Makes text and controls larger or smaller. Changes apply as you go."
+        min={SIZE_MIN}
+        max={SIZE_MAX}
+        step={SIZE_STEP}
+        value={percent}
+        valueText={(v) => `${v} percent`}
+        onChange={preview}
+        onCommit={save}
+      />
       <div className="k-settings-size">
-        <input
-          className="k-range"
-          type="range"
-          min={SIZE_MIN}
-          max={SIZE_MAX}
-          step={SIZE_STEP}
-          value={percent}
-          aria-labelledby={headingId}
-          aria-describedby={hintId}
-          aria-valuetext={`${percent} percent`}
-          onChange={(e) => preview(Number(e.target.value))}
-          onPointerUp={save}
-          onKeyUp={save}
-          onBlur={save}
-        />
         <NumberField
           label="Percent"
           unit="%"
@@ -195,8 +190,7 @@ function EditorSection({ initial }: { initial: string }) {
         error={error}
         onEnter={save}
       />
-      <fieldset className="k-settings-presets">
-        <legend className="k-field-label">Presets</legend>
+      <Fieldset legend="Presets">
         {EDITOR_PRESETS.map((p) => (
           <Button
             key={p.id}
@@ -209,7 +203,7 @@ function EditorSection({ initial }: { initial: string }) {
             {p.label}
           </Button>
         ))}
-      </fieldset>
+      </Fieldset>
     </section>
   );
 }

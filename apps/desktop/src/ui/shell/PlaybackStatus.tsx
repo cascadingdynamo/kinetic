@@ -14,18 +14,18 @@ export function PlaybackStatus() {
   if (!project) return null;
   return (
     <>
-      <span data-status="frame">
+      <span className="k-status-group" data-status="frame">
         <StatusItem>
           Frame {frame} · {formatTime(frame, project.fps)}
         </StatusItem>
       </span>
       {playing && speed !== 1 && (
-        <span data-status="speed">
+        <span className="k-status-group" data-status="speed">
           <StatusItem>{`${speed}×`}</StatusItem>
         </span>
       )}
       {dropping && (
-        <span data-status="dropping">
+        <span className="k-status-group" data-status="dropping">
           <StatusItem tone="warn">Dropping frames</StatusItem>
         </span>
       )}
@@ -40,7 +40,12 @@ export function VideoSizeStatus() {
   const { width, height } = videoSizeOf(project.load.project);
   const text = describeSize(width, height);
   return (
-    <span data-status="size" role="img" aria-label={`Video size: ${text}`}>
+    <span
+      className="k-status-group"
+      data-status="size"
+      role="img"
+      aria-label={`Video size: ${text}`}
+    >
       <StatusItem tooltip="Video size and aspect ratio">{text}</StatusItem>
     </span>
   );

@@ -1,3 +1,5 @@
+> Historical: shipped in v0.4.0. Current behaviour: see [the app shell guide](../../guide/app-shell.md).
+
 # Extension API 0.1 and pre-M3 fixes: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (owner's choice) to implement this plan task by task: one task at a time, a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks the task against this plan before the next task starts, and a whole-branch review at the end. Steps use checkbox (`- [ ]`) syntax for tracking. Tasks marked **UI** require both the implementer and the reviewer to load the design skills named in the task before touching code or reviewing.
@@ -9,7 +11,7 @@
 **Tech Stack:** TypeScript, React 19, Zustand, Electron, esbuild, Dockview (behind `layout/`), vitest (unit/contract/integration via Playwright-style driver on offscreen Electron windows), dependency-cruiser, Biome.
 
 **Spec:** No single spec file. The plan argues from:
-- the extensions investigation: `git show origin/ext-investigation:docs/superpowers/spikes/2026-12-01-extensions-investigation.md`, §3 (rough edges) and §4 (next steps). The spike facade is in `git diff main origin/ext-investigation -- apps/desktop/src/ui/extension-api apps/desktop/src/ui/extensions .dependency-cruiser.cjs scripts/arch-fixtures scripts/test/arch.test.ts apps/desktop/src/main/ipc.ts apps/desktop/src/shared/bridge.ts`. **Port by hand. Never merge or cherry-pick that branch**: it predates later main work and its diff also deletes unrelated files.
+- the extensions investigation: `docs/superpowers/spikes/2026-12-01-extensions-investigation.md`, §3 (rough edges) and §4 (next steps). The spike facade was on the `ext-investigation` branch while it existed: `git diff main origin/ext-investigation -- apps/desktop/src/ui/extension-api apps/desktop/src/ui/extensions .dependency-cruiser.cjs scripts/arch-fixtures scripts/test/arch.test.ts apps/desktop/src/main/ipc.ts apps/desktop/src/shared/bridge.ts`. **Port by hand. Never merge or cherry-pick that branch**: it predates later main work and its diff also deletes unrelated files.
 - `docs/superpowers/handoffs/2026-12-01-after-m2-build.md`, "Deferred minors".
 - `docs/superpowers/specs/2026-11-30-video-app-foundation-design.md` §9 (milestones) and §12 ("One capability, two interfaces").
 - `docs/decisions/0005-commands-extension-point.md`, `0003-documentation-hygiene.md`, `0001-...` (ADR template).

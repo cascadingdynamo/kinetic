@@ -29,6 +29,7 @@
         "docs/generated/cli.md",
         "docs/guide/app-shell.md",
         "docs/guide/diagnostics.md",
+        "docs/guide/look.md",
         "docs/guide/rendering.md",
         "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"
       ]

@@ -234,7 +234,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const recent = s.recent.filter((d) => d !== dir);
     const patch: Partial<Settings> = { recent };
     if (s.lastProject === dir) patch.lastProject = undefined;
-    return services.settings.update(patch).catch(() => {});
+    return services.settings.update(patch).catch((err: unknown) => {
+      services.diagnostics?.log("warn", "Could not save the recent projects list", {
+        error: String(err),
+      });
+    });
   };
 
   async function openProject(dir: string, wc: WebContents): Promise<OpenResult> {
@@ -284,7 +288,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         recent: addRecent(services.settings.get().recent, next.dir),
         lastProject: next.dir,
       })
-      .catch(() => {});
+      .catch((err: unknown) => {
+        services.diagnostics?.log("warn", "Could not save the last project", {
+          error: String(err),
+        });
+      });
     return { ok: true };
   }
 

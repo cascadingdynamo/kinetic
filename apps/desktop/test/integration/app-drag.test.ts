@@ -43,6 +43,10 @@ const BUTTONS = `[...document.querySelectorAll('.k-compass-btn')].map(b => { con
 const COMPASS = `(() => { const c = document.querySelector('.k-compass'); if (!c) return null;
   const [x, y, w, h] = c.dataset.box.split(',').map(Number); return { group: c.dataset.group, box: { x, y, w, h },
   count: document.querySelectorAll('.k-compass').length }; })()`;
+/** The compass is drawn on `group`, buttons and all (not on a panel the pointer only crossed). */
+const COMPASS_ON = (group: string) =>
+  `document.querySelector('.k-compass')?.dataset.group === ${JSON.stringify(group)} &&
+   document.querySelectorAll('.k-compass .k-compass-btn').length > 0`;
 const HOT = `document.querySelector('.k-compass-btn.is-hot')?.dataset.k ?? null`;
 const MOVED = `(() => { const b = document.querySelector('.k-drag-box[data-kind=moved]'); if (!b) return null;
   const [x, y, w, h] = b.dataset.rect.split(',').map(Number);
@@ -103,11 +107,13 @@ describe.each([
     const before = await ui<string>(SIG);
     const from = await ui<Pt>(tabPoint(panel));
     const o = await ui<Rect>(groupRect(overId));
+    const target = await ui<string>(GROUP_OF(overId));
     const c: Pt = [Math.round(o.x + o.w * 0.68), Math.round(o.y + o.h * 0.7)];
     down(from);
     await moveTo(from, c);
-    // wait for the compass to be drawn (not a fixed pause: CPU load can delay it)
-    await until(a, `document.querySelectorAll('.k-compass-btn').length > 0`, 100);
+    // wait for the target's compass (not a fixed pause: CPU load can delay it). Under load the
+    // pointer can rest on a panel it only crosses long enough for that panel's compass to show.
+    await until(a, COMPASS_ON(target), 100);
     const btns = await ui<{ k: string; x: number; y: number }[]>(BUTTONS);
     const compass = await ui<{ group: string; box: Rect; count: number } | null>(COMPASS);
     const still = (await ui<string>(SIG)) === before;
@@ -293,6 +299,26 @@ describe.each([
     for (const side of ["top", "bottom"])
       expect(r.btns.includes(side) && r.btns.includes(`${side}-span`), show(r)).toBe(false);
     expect(r.changed).toBe(false);
+  });
+
+  it("a compass shown on a panel passed on the way is not the one waited for", async () => {
+    // Under load the pointer can rest long enough on a panel it only crosses for that panel's
+    // compass to show; the wait in compassDrop must not take it for the target's.
+    const pv = await ui<string>(GROUP_OF("preview"));
+    const ck = await ui<string>(GROUP_OF("checks"));
+    const from = await ui<Pt>(tabPoint("inspector"));
+    const o = await ui<Rect>(groupRect("preview"));
+    const mid: Pt = [Math.round(o.x + o.w / 2), Math.round(o.y + o.h / 2)];
+    down(from);
+    await moveTo(from, mid);
+    await until(a, `${COMPASS}?.group === ${JSON.stringify(pv)}`, 100);
+    const onChecks = await ui<boolean>(COMPASS_ON(ck));
+    const onPreview = await ui<boolean>(COMPASS_ON(pv));
+    a.input({ type: "keyDown", keyCode: "Escape" });
+    up(mid);
+    await settled();
+    expect(onChecks).toBe(false);
+    expect(onPreview).toBe(true);
   });
 
   it("lone pick-up: home spot, no compass, release gives no change", async () => {

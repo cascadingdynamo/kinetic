@@ -31,10 +31,10 @@
   --dv-context-menu-background-color: var(--k-raised);
   --dv-context-menu-color: var(--k-text);
   --dv-floating-box-shadow: var(--k-shadow);
-  --dv-floating-border: 1px solid var(--k-line);
+  --dv-floating-border: var(--k-line-w) solid var(--k-line);
   --dv-sash-color: transparent;
   --dv-active-sash-color: transparent;
-  --dv-overlay-z-index: 50;
+  --dv-overlay-z-index: var(--k-z-dock-overlay);
   --dv-tab-font-size: inherit;
   --dv-border-radius: 0px;
   --dv-tab-margin: 0;
@@ -50,7 +50,7 @@
 
 /* The active group's visible tab gets an accent mark on its top edge: which panel has focus. */
 .k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
-  box-shadow: inset 0 2px 0 var(--k-accent);
+  box-shadow: var(--k-shadow-tab-active);
 }
 .k-dockview .dv-tab:focus-visible {
   outline: var(--k-focus);
@@ -89,10 +89,6 @@
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
 }
-.k-tab-close .k-icon {
-  width: var(--k-icon-sm);
-  height: var(--k-icon-sm);
-}
 .dv-tab .k-tab-close:hover {
   background: var(--k-hover);
   color: var(--k-text);
@@ -102,11 +98,11 @@
    --k-sash-hit around the same centre (4px is Dockview's fixed sash width), and light the line while hovered. */
 .k-dockview .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
   width: var(--k-sash-hit);
-  margin-left: calc((4px - var(--k-sash-hit)) / 2);
+  margin-left: calc((var(--k-dock-sash) - var(--k-sash-hit)) / 2);
 }
 .k-dockview .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
   height: var(--k-sash-hit);
-  margin-top: calc((4px - var(--k-sash-hit)) / 2);
+  margin-top: calc((var(--k-dock-sash) - var(--k-sash-hit)) / 2);
 }
 .k-dockview .dv-sash.dv-enabled::after {
   content: "";
@@ -154,7 +150,7 @@
   position: fixed;
   visibility: hidden;
   pointer-events: none;
-  z-index: -1;
+  z-index: var(--k-z-under);
 }
 
 /* The dock fills the shell's dock area. */
@@ -180,7 +176,7 @@ body.k-dragging * {
 .k-drag-overlay {
   position: fixed;
   inset: 0;
-  z-index: 700;
+  z-index: var(--k-z-drag);
   pointer-events: none;
 }
 .k-drag-scrim {
@@ -192,7 +188,7 @@ body.k-dragging * {
 .k-drag-box {
   position: fixed;
   box-sizing: border-box;
-  padding: calc(var(--k-space-1) - 1px);
+  padding: calc(var(--k-space-1) - var(--k-line-w));
   transition:
     left var(--k-dur-snap) var(--k-ease),
     top var(--k-dur-snap) var(--k-ease),
@@ -204,7 +200,7 @@ body.k-dragging * {
   align-items: flex-start;
   height: 100%;
   overflow: hidden;
-  border: 1.5px solid var(--k-outline);
+  border: var(--k-line-w-mid) solid var(--k-outline);
   border-radius: var(--k-radius);
 }
 .k-drag-label {
@@ -220,14 +216,14 @@ body.k-dragging * {
   border-color: var(--k-outline-strong);
 }
 .k-drag-box[data-kind="home"] .k-drag-outline {
-  border: 2px dashed var(--k-outline-strong);
+  border: var(--k-line-w-strong) dashed var(--k-outline-strong);
   background: var(--k-hover);
 }
 .k-drag-box[data-kind="home"] .k-drag-label {
   color: var(--k-text);
 }
 .k-drag-box[data-kind="moved"] .k-drag-outline {
-  border: 2px solid var(--k-accent);
+  border: var(--k-line-w-strong) solid var(--k-accent);
   background: var(--k-accent-fill);
 }
 .k-drag-box[data-kind="moved"] .k-drag-label {
@@ -255,7 +251,7 @@ body.k-dragging * {
   width: var(--k-compass-btn);
   height: var(--k-compass-btn);
   margin: calc(var(--k-compass-btn) / -2) 0 0 calc(var(--k-compass-btn) / -2);
-  border: 1px solid var(--k-outline);
+  border: var(--k-line-w) solid var(--k-outline);
   border-radius: var(--k-radius-lg);
   background: var(--k-raised);
   color: var(--k-text);
@@ -266,20 +262,12 @@ body.k-dragging * {
     opacity var(--k-dur-fast) var(--k-ease),
     transform var(--k-dur-fast) var(--k-ease);
 }
-.k-compass-btn .k-icon {
-  width: var(--k-icon-lg);
-  height: var(--k-icon-lg);
-}
 .k-compass-btn.is-outer {
   width: var(--k-compass-btn-outer);
   height: var(--k-compass-btn-outer);
   margin: calc(var(--k-compass-btn-outer) / -2) 0 0 calc(var(--k-compass-btn-outer) / -2);
   border-style: dashed;
   background: var(--k-panel-2);
-}
-.k-compass-btn.is-outer .k-icon {
-  width: var(--k-icon);
-  height: var(--k-icon);
 }
 .k-compass-btn.is-hot {
   border-color: var(--k-accent);
@@ -297,7 +285,7 @@ body.k-dragging * {
   left: 0;
   top: 0;
   padding: var(--k-space-1) var(--k-space-3);
-  border: 1px solid var(--k-accent);
+  border: var(--k-line-w) solid var(--k-accent);
   border-radius: var(--k-radius);
   background: var(--k-panel-2);
   color: var(--k-text);
@@ -316,6 +304,6 @@ body.k-dragging * {
 .k-drag-ghost.is-returning {
   opacity: 0.2;
   transition:
-    transform var(--k-dur-snap) ease-in,
-    opacity var(--k-dur-snap) ease-in;
+    transform var(--k-dur-snap) var(--k-ease-in),
+    opacity var(--k-dur-snap) var(--k-ease-in);
 }

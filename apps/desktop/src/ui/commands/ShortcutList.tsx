@@ -2,6 +2,8 @@
 import { useMemo, useSyncExternalStore } from "react";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Kbd } from "../look/kit/Kbd.js";
+import "./commands.css";
 import { formatShortcut } from "./keys.js";
 import { setOverlay } from "./overlays.js";
 import {
@@ -45,7 +47,7 @@ export function ShortcutList({ open }: { open: boolean }) {
                 {g.items.map((c: Command) => (
                   <li key={c.id} className="k-keylist-row">
                     <span>{c.title}</span>
-                    <span className="k-kbd">{c.shortcut ? formatShortcut(c.shortcut) : ""}</span>
+                    <Kbd>{c.shortcut ? formatShortcut(c.shortcut) : ""}</Kbd>
                   </li>
                 ))}
               </ul>

@@ -2,13 +2,18 @@
  * The Live Checks panel: everything that is wrong with the open project right now, as a list. Project checks
  * (project.json, component builds, missing files) come first, then clips that failed to draw,
  * grouped under their clip id. A row with a place in a file is a button: it opens that file at
- * that line in the editor. Severity is a word and an icon shape as well as a colour.
+ * that line in the editor. Severity is a badge (icon shape and colour); the word is for screen readers.
  */
 import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
-import { AlertIcon, CloseIcon } from "../look/icons.js";
+import { AlertIcon, ErrorIcon } from "../look/icons.js";
+import { Badge } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { RowButton } from "../look/kit/RowButton.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
+import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
 const SEVERITY = { error: "Error", warning: "Warning" } as const;
 
@@ -25,10 +30,16 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const label = SEVERITY[severity];
   const body = (
     <>
-      <span className={`k-check-sev k-check-sev--${severity}`}>
-        {severity === "error" ? <CloseIcon /> : <AlertIcon />}
-        {label}
+      <span className="k-check-sev">
+        <Tooltip title={label}>
+          <Badge
+            name={severity}
+            tone={severity === "error" ? "bad" : "warn"}
+            icon={severity === "error" ? <ErrorIcon /> : <AlertIcon />}
+          />
+        </Tooltip>
       </span>
+      <VisuallyHidden>{label}</VisuallyHidden>
       <span className="k-check-text">
         <span className="k-check-message">{message}</span>
         {where && <span className="k-check-where">{where}</span>}
@@ -38,14 +49,13 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   return (
     <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
-        <button
-          type="button"
-          className="k-check-row"
+        <RowButton
+          className="k-check-row k-check-row--press"
           onClick={onOpen}
-          aria-label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
+          label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
         >
           {body}
-        </button>
+        </RowButton>
       ) : (
         <div className="k-check-row">{body}</div>
       )}
@@ -95,7 +105,7 @@ export function ChecksPanel() {
     return (
       <div className="k-panel" data-panel-body="checks">
         <EmptyState
-          icon={<AlertIcon />}
+          tone="ok"
           title="All checks pass"
           body="Errors in project.json and in your components show up here."
         />
@@ -105,9 +115,27 @@ export function ChecksPanel() {
   const { ungrouped, groups } = arrange(list);
   return (
     <div className="k-panel k-checks" data-panel-body="checks">
-      <p className="k-checks-summary" role="status">
-        {summary(errors, warnings)}
-      </p>
+      <div className="k-checks-summary">
+        <BadgeGroup
+          place="inline"
+          announce={false}
+          label={summary(errors, warnings)}
+          badges={[
+            errors > 0 ? (
+              <Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={errors} />
+            ) : null,
+            warnings > 0 ? (
+              <Badge
+                key="warning"
+                name="warning"
+                tone="warn"
+                icon={<AlertIcon />}
+                count={warnings}
+              />
+            ) : null,
+          ]}
+        />
+      </div>
       <div className="k-checks-scroll">
         {ungrouped.length > 0 && (
           <ul className="k-checks-list" aria-label="Project checks">

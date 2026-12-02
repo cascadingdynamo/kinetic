@@ -3,11 +3,11 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -199,6 +199,159 @@ describe("kit behaviour", () => {
   });
 });
 
+describe("menu highlight", () => {
+  const FIRST = `(() => { const b = document.querySelector('[role=menu] [role=menuitem]');
+    return b ? { focused: document.activeElement === b, bg: getComputedStyle(b).backgroundColor } : null; })()`;
+  // A fresh userData folder per launch (the harness's default), so no real profile leaks in. The
+  // open project is added to "recent" a moment after it shows; wait for that, so the File menu is
+  // the same on every machine and no longer changes while a test reads it.
+  const open = async () => {
+    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
+    await vi.waitFor(
+      () => {
+        const file = join(userDataDir, "settings.json");
+        expect(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).recent).toEqual([
+          EXAMPLE_PROJECT,
+        ]);
+      },
+      { timeout: 15000 },
+    );
+    return app;
+  };
+  /** The open menu's items, in order, as the user sees them. */
+  const ITEMS = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => ({ text: b.textContent, disabled: b.disabled }))`;
+  type Item = { text: string; disabled: boolean };
+  const shot = async (a: AppHarness, name: string) => {
+    await new Promise((r) => setTimeout(r, 500));
+    const dir = process.env.MENU_SHOTS;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), await a.capture());
+  };
+
+  it("opened by click: focus moves into the menu, nothing is selected until hover", async () => {
+    const a = await open();
+    const c =
+      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: c[0] as number, y: c[1] as number });
+    a.input({
+      type: "mouseDown",
+      x: c[0] as number,
+      y: c[1] as number,
+      button: "left",
+      clickCount: 1,
+    });
+    a.input({
+      type: "mouseUp",
+      x: c[0] as number,
+      y: c[1] as number,
+      button: "left",
+      clickCount: 1,
+    });
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    );
+    expect(await a.ui(FIRST)).toEqual({ focused: false, bg: "rgba(0, 0, 0, 0)" });
+    // The pointer is on the title, not an item: hovering an item still highlights it.
+    await shot(a, "after-menu-click.png");
+    const r =
+      (await a.ui(`(() => { const r = document.querySelector('[role=menu] [role=menuitem]').getBoundingClientRect();
+      return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: r[0] as number, y: r[1] as number });
+    await vi.waitFor(async () =>
+      expect(await a.ui(FIRST)).not.toMatchObject({ bg: "rgba(0, 0, 0, 0)" }),
+    );
+  });
+
+  const clickFile = async (a: AppHarness) => {
+    const c =
+      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const [x, y] = [c[0] as number, c[1] as number];
+    a.input({ type: "mouseMove", x, y });
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    );
+  };
+  const press = (a: AppHarness, keyCode: string) => {
+    a.input({ type: "keyDown", keyCode });
+    a.input({ type: "keyUp", keyCode });
+  };
+  const ACTIVE = "document.activeElement?.textContent";
+
+  it("opened by click, ArrowDown selects the first enabled item", async () => {
+    const a = await open();
+    await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const first = items.find((i) => !i.disabled);
+    expect(first).toBeDefined();
+    press(a, "Down");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(first?.text));
+    expect(await a.ui(FIRST)).toMatchObject({ focused: true });
+  });
+
+  it("opened by click, ArrowUp selects the last item", async () => {
+    const a = await open();
+    await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const last = items.filter((i) => !i.disabled).at(-1);
+    expect(last).toBeDefined();
+    press(a, "Up");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(last?.text));
+  });
+
+  it("opened by click, Enter and Space do nothing", async () => {
+    const a = await open();
+    await clickFile(a);
+    press(a, "Enter");
+    press(a, "Space");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(await a.ui("document.querySelectorAll('[role=menu]').length")).toBe(1);
+    expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu");
+    expect(await a.ui("!!document.querySelector('[data-settings], .k-settings')")).toBe(false);
+  });
+
+  it("hover moves the selection; the arrow keys go on from the hovered item", async () => {
+    const a = await open();
+    await clickFile(a);
+    // Hover the first enabled item that is not the first and is followed by another enabled item.
+    const items = (await a.ui(ITEMS)) as Item[];
+    const at = items.findIndex(
+      (it, i) => i > 0 && !it.disabled && items[i + 1]?.disabled === false,
+    );
+    expect(at).toBeGreaterThan(0);
+    const p =
+      (await a.ui(`(() => { const b = document.querySelectorAll('[role=menu] [role=menuitem]')[${at}].getBoundingClientRect();
+      return [Math.round(b.left + 20), Math.round(b.top + b.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: (p[0] as number) + 1, y: p[1] as number });
+    a.input({ type: "mouseMove", x: p[0] as number, y: p[1] as number });
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at]?.text));
+    press(a, "Down");
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at + 1]?.text));
+    // The pointer still rests on the hovered item, but only the focused (next) one looks selected.
+    const bgs = (await a.ui(
+      "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => getComputedStyle(b).backgroundColor)",
+    )) as string[];
+    expect(bgs.filter((c) => c !== "rgba(0, 0, 0, 0)")).toHaveLength(1);
+    expect(bgs[at + 1]).not.toBe("rgba(0, 0, 0, 0)");
+  });
+
+  it("opened by keyboard: the first item is highlighted", async () => {
+    const a = await open();
+    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    a.input({ type: "keyDown", keyCode: "Space" });
+    a.input({ type: "keyUp", keyCode: "Space" });
+    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));
+    const lit = (await a.ui(FIRST)) as { bg: string };
+    expect(lit.bg).not.toBe("rgba(0, 0, 0, 0)");
+    await shot(a, "after-menu-keyboard.png");
+  });
+});
+
 const shots = process.env.KINETIC_LOOK_SHOTS;
 describe.skipIf(!shots).each([
   [1280, 800, 1],
@@ -220,9 +373,8 @@ describe.skipIf(!shots).each([
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('.k-kit')")).toBe(true),
       );
-      // Keyboard focus on the first control (Play): shows the focus ring and its tooltip.
-      app.input({ type: "keyDown", keyCode: "Tab" });
-      app.input({ type: "keyUp", keyCode: "Tab" });
+      // Keyboard focus on the first control of the showcase (Play; the menu bar comes before it): shows the focus ring and its tooltip.
+      await tabInto(app, ".k-kit");
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('[role=tooltip]')")).toBe(true),
       );

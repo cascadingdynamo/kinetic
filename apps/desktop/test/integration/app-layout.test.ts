@@ -71,13 +71,15 @@ const GROUP_OF = (id: string) =>
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
 /** Panel `id`'s group rect once the slide is over: no group sliding or waiting to slide, no
-    running animation, and the same rect on two looks in a row. */
+    animation running inside the dock (a tooltip or toast elsewhere does not hold it), and the
+    same rect on two looks in a row. */
 async function settledRect(a: AppHarness, id: string): Promise<Rect> {
   let last = "";
   for (let i = 0; i < 100; i++) {
     const r = (await a.ui(`(() => {
-      const busy = document.getAnimations().length > 0 ||
-        !!document.querySelector('[data-dock] .k-sliding, [data-dock] [style*="translate("]');
+      const dock = document.querySelector('[data-dock]');
+      const busy = !dock || dock.getAnimations({ subtree: true }).length > 0 ||
+        !!dock.querySelector('.k-sliding, [style*="translate("]');
       return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
     if (r !== "" && r === last) return JSON.parse(r) as Rect;
     last = r;

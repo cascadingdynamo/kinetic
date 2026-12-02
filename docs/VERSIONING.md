@@ -20,6 +20,8 @@ If a merge contains only "no release" commits, nothing is released. The first re
 
 The commit-msg hook checks every commit locally, and CI checks every pull request.
 
+The extension API has its own version, `KINETIC_API_VERSION`, separate from the app version; the contract suite enforces that a change to its surface bumps it.
+
 ## Preview
 
 - Locally: `npm run version:next` prints the version this branch would release (for example `0.2.0`), or `none`.

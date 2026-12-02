@@ -5,6 +5,7 @@
  * A click outside closes it.
  */
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Kbd } from "./Kbd.js";
 
 export type MenuEntry =
   | {
@@ -18,8 +19,13 @@ export type MenuEntry =
   | { separator: true };
 
 export interface MenuProps {
-  /** Where the menu's top-left corner goes (client px); it shifts to stay inside the window. */
+  /**
+   * Where the menu's top-left corner goes (client px); it shifts to stay inside the window. With
+   * `placement="above"`, `y` is where the menu's bottom edge goes instead.
+   */
   at: { x: number; y: number };
+  /** Which side of `at.y` the menu opens on: "below" (default) or "above". */
+  placement?: "below" | "above";
   items: MenuEntry[];
   onClose: () => void;
   /** Accessible name, e.g. the menu bar title ("File"). */
@@ -30,9 +36,34 @@ export interface MenuProps {
 
 const EDGE = 4;
 
-export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
+/**
+ * How the user last gave input: a menu opened by the keyboard shows which item has focus; one
+ * opened with the mouse shows nothing until the pointer hovers (as native menus do). Focus moves
+ * in either way, for assistive tech.
+ */
+let lastKeyboard = false;
+let tracking = false;
+function trackInput() {
+  if (tracking || typeof window === "undefined") return;
+  tracking = true;
+  window.addEventListener("keydown", () => (lastKeyboard = true), true);
+  window.addEventListener("pointerdown", () => (lastKeyboard = false), true);
+}
+trackInput();
+
+export function Menu({
+  at,
+  items,
+  onClose,
+  label,
+  inline = false,
+  placement = "below",
+}: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // Fixed when the menu opens, then on for good once a key is used inside it.
+  const [keys, setKeys] = useState(lastKeyboard);
+  const openedByKeys = useRef(keys);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -40,9 +71,15 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
     const r = el.getBoundingClientRect();
     setPos({
       left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
-      top: Math.max(EDGE, Math.min(at.y, window.innerHeight - r.height - EDGE)),
+      top: Math.max(
+        EDGE,
+        Math.min(
+          placement === "above" ? at.y - r.height : at.y,
+          window.innerHeight - r.height - EDGE,
+        ),
+      ),
     });
-  }, [at.x, at.y, inline]);
+  }, [at.x, at.y, inline, placement]);
 
   // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
   // focus hidden elements. On close, focus goes back to whatever opened the menu.
@@ -51,7 +88,11 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
     const el = ref.current;
     if (!placed || inline || !el) return;
     const opener = document.activeElement as HTMLElement | null;
-    enabledItems(el)[0]?.focus();
+    // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
+    // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
+    // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
+    if (openedByKeys.current) enabledItems(el)[0]?.focus();
+    else el.focus();
     return () => {
       if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
         opener.focus();
@@ -73,6 +114,7 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
   }, [onClose, inline]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    setKeys(true);
     const el = ref.current;
     if (!el) return;
     const list = enabledItems(el);
@@ -94,6 +136,11 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
       case "Escape":
         onClose();
         break;
+      case "Enter":
+      case " ":
+        // Nothing selected yet: do nothing, and keep the key from reaching global shortcuts.
+        if (document.activeElement !== el) return;
+        break;
       case "Tab":
         if (inline) return;
         onClose();
@@ -111,6 +158,7 @@ export function Menu({ at, items, onClose, label, inline = false }: MenuProps) {
       role="menu"
       aria-label={label}
       className={inline ? "k-menu k-menu--inline" : "k-menu"}
+      data-keys={keys ? "" : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}
@@ -141,7 +189,8 @@ function MenuItem({
       className="k-menu-item"
       disabled={item.disabled}
       tabIndex={-1}
-      onPointerEnter={item.onHover}
+      // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
+      onPointerEnter={(e) => (item.disabled ? item.onHover?.() : e.currentTarget.focus())}
       onFocus={item.onHover}
       onClick={() => {
         onClose();
@@ -149,7 +198,7 @@ function MenuItem({
       }}
     >
       <span>{item.label}</span>
-      {item.shortcut && <span className="k-kbd">{item.shortcut}</span>}
+      {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
     </button>
   );
 }

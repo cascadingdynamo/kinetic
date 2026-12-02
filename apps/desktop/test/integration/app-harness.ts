@@ -35,6 +35,8 @@ export interface AppHarness {
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
   capture(): Promise<Buffer>;
+  /** Makes the page see prefers-reduced-motion (as the OS setting would), so animations are instant. */
+  reducedMotion(on: boolean): Promise<void>;
   /** Console errors the UI window has logged so far. */
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
@@ -155,6 +157,9 @@ export async function launchApp(o: {
     async capture() {
       return Buffer.from(await driver.call<string>({ cmd: "capture" }), "base64");
     },
+    async reducedMotion(on) {
+      await driver.call({ cmd: "reducedMotion", on });
+    },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
     },
@@ -178,4 +183,38 @@ export async function launchApp(o: {
     }
   }
   return harness;
+}
+
+/**
+ * Presses Tab until the keyboard focus is inside `selector` (the page's own menus and bars come
+ * first in the tab order, so the count is not fixed). Waits for each press to land; fails if the
+ * focus never gets there. Returns how many presses it took and the class of the first stop, so a
+ * caller can pin the tab order before its target.
+ */
+export async function tabInto(
+  app: AppHarness,
+  selector: string,
+  maxPresses = 60,
+): Promise<{ presses: number; first: string }> {
+  const inside = () =>
+    app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
+  // Which element has the focus, as an identity (not a description: sibling buttons look alike).
+  const mark = () => app.ui("window.__tabMark = document.activeElement; true");
+  const moved = () => app.ui("document.activeElement !== window.__tabMark") as Promise<boolean>;
+  let first = "";
+  for (let i = 0; i < maxPresses; i++) {
+    if (await inside()) return { presses: i, first };
+    await mark();
+    app.input({ type: "keyDown", keyCode: "Tab" });
+    app.input({ type: "keyUp", keyCode: "Tab" });
+    // wait for the press to move the focus (a condition, not a delay)
+    const deadline = Date.now() + 5000;
+    while (!(await moved())) {
+      if (Date.now() > deadline) throw new Error(`Tab press ${i + 1} did not move the focus`);
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
+  }
+  if (!(await inside())) throw new Error(`Tab never reached ${selector}`);
+  return { presses: maxPresses, first };
 }

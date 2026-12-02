@@ -15,7 +15,7 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 | Commands | `apps/desktop/src/ui/commands/registry.ts` | every action is a named command |
 | Layout | `apps/desktop/src/ui/layout/` | the only code that talks to the docking library |
 | Store | `apps/desktop/src/ui/store.ts` | the one state panels read |
-| Look | `apps/desktop/src/ui/look/` | colour tokens and the small component kit |
+| Look | `apps/desktop/src/ui/look/` | tokens and the small component kit; see [look](look.md) |
 
 ## Panels
 A panel is a React component that reads and writes only the store. Registering it adds it to the Window menu, Ctrl+K ("Show <panel>"), the presets and layout validation. Built-ins are in `apps/desktop/src/ui/panels/builtins.tsx`: Preview, Live Checks, Output, and placeholders for Inspector and Timeline.
@@ -38,7 +38,7 @@ Project data enters the page only through `applyPayload` in `apps/desktop/src/ui
 The Preview panel runs the same export worker as the CLI inside the UI window (`apps/desktop/src/ui/preview/worker-client.ts`), so a preview frame is pixel-identical to an exported one. A watchdog restarts a stalled worker. Playback state and the clock are in `apps/desktop/src/ui/panels/preview/`. Why: [decision 0006](../decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
 
 ## Extension API
-Features that should work like outside extensions use `kineticApi`, the one file `apps/desktop/src/ui/extension-api/index.ts` (version 0.1.0; while 0.x any minor may break; once released, any edit to the file bumps it). The host is `apps/desktop/src/ui/extension-api/host.ts`. An extension is an `ExtensionModule` (`id`, `title`, `activate(api)`) listed in `apps/desktop/src/ui/extensions/index.ts`, and it may import only that API file, its own folder, the kit, the icons and React. Ids it registers must start with `<owner>.`.
+Features that should work like outside extensions use `kineticApi`, the one file `apps/desktop/src/ui/extension-api/index.ts` (version 0.1.0; while 0.x any minor may break; a change to its surface needs a higher version; the contract suite enforces it against the last release tag, and `npm run api:snapshot` updates the committed snapshot). The host is `apps/desktop/src/ui/extension-api/host.ts`. An extension is an `ExtensionModule` (`id`, `title`, `activate(api)`) listed in `apps/desktop/src/ui/extensions/index.ts`, and it may import only that API file, its own folder, the kit, the icons and React. Ids it registers must start with `<owner>.`.
 - Members: `registerPanel`, `registerCommand`, `runCommand`, `project.get` and `project.subscribe`, `checks.counts` and `checks.subscribe`, `toast`, `copyText`, `registerCheckSource`, `registerStatusItem`.
 - The model to copy is `apps/desktop/src/ui/extensions/check-count/`.
 - Every member has a contract test in `apps/desktop/test/contract/`; the surface test fails if one is missing.
@@ -46,10 +46,10 @@ Features that should work like outside extensions use `kineticApi`, the one file
 - Why, and what comes next (`applyOperations`, `api.log`): [decision 0007](../decisions/0007-extension-api.md).
 
 ## Check sources
-Live Checks shows what its check sources return. The project's own problems are one source, registered through the same `registerCheckSource` an extension uses. A source has `id`, `get()` and `subscribe(onChange)`; each check has a severity, message and optional `code`, `where`, `group` and `open`.
+Live Checks shows what its check sources return. Its summary line is the same badges as the status bar (an error badge and a warning badge in fixed slots, `99+` past 99); the words ("2 errors, 1 warning") are in the tooltip and in visually hidden text, not on screen. The summary does not announce (`announce={false}`): the polite live region is the status bar count's, so each change is spoken once. The project's own problems are one source, registered through the same `registerCheckSource` an extension uses. A source has `id`, `get()` and `subscribe(onChange)`; each check has a severity, message and optional `code`, `where`, `group` and `open`.
 
 ## Status items
-The status bar is filled from `registerStatusItem({ id, side, order, component })`. Lower `order` comes first on its side. The error and warning count is the first one, built as an extension. Counts are badges (`apps/desktop/src/ui/look/kit/Badge.tsx`): an icon and a number in a fixed slot, with the words in the tooltip, the accessible label and a polite live region. An item that throws keeps an empty slot and the rest of the window keeps working.
+The status bar is filled from `registerStatusItem({ id, side, order, component })`. Lower `order` comes first on its side. The error and warning count is the first one, built as an extension. Counts are badges (`apps/desktop/src/ui/look/kit/Badge.tsx`): an icon and a number in a fixed slot, with the words in the tooltip, the accessible label and a polite live region. Each registered item sits in its own slot; an item that throws keeps its slot, empty and as wide as it last was (`data-status-error`), so nothing beside it moves, and the rest of the window keeps working.
 
 ## Output panel
 Output shows the user's own code and project errors and events, such as a command that failed. App issues go to the diagnostics log and show one quiet "internal error" toast instead. The log is per run (one app launch) and saved as JSON lines for agents; where is in [diagnostics](diagnostics.md). A badge in the status bar counts new errors until you look; clicking it opens Output with the keyboard in the log. A project that fails to open while the start screen is up also shows its error on the start screen, where you acted. Every way of opening (the start screen, Ctrl+O, the command line, a second launch, the last project) takes the same route. If a panel crashes, it shows "<Panel> stopped working" with a Try again button; if Try again fails too, it says "still isn't working".

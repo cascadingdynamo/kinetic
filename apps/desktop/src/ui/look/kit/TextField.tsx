@@ -12,6 +12,11 @@ export interface TextFieldProps {
   disabled?: boolean;
   /** Commit on Enter (the field keeps its value). */
   onEnter?: () => void;
+  /**
+   * Makes the field the input of a list of results below it (a command palette): `controls` is
+   * the list's id, `activeDescendant` the id of the highlighted result. The field keeps focus.
+   */
+  combobox?: { controls: string; expanded: boolean; activeDescendant?: string | undefined };
 }
 
 export function TextField({
@@ -23,6 +28,7 @@ export function TextField({
   error,
   disabled,
   onEnter,
+  combobox,
 }: TextFieldProps) {
   const id = useId();
   const note = error ?? hint;
@@ -39,6 +45,15 @@ export function TextField({
         value={value}
         placeholder={placeholder}
         disabled={disabled}
+        {...(combobox
+          ? {
+              role: "combobox",
+              "aria-autocomplete": "list" as const,
+              "aria-expanded": combobox.expanded,
+              "aria-controls": combobox.controls,
+              "aria-activedescendant": combobox.activeDescendant,
+            }
+          : {})}
         aria-invalid={error ? true : undefined}
         aria-describedby={note ? `${id}-note` : undefined}
         onChange={(e) => onChange(e.target.value)}

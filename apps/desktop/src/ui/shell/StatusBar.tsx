@@ -18,11 +18,25 @@ export interface StatusBarProps {
 }
 
 /**
- * One status item that throws keeps to itself: its slot stays (empty) and the crash goes to the
- * diagnostics log; the rest of the window keeps working.
+ * Each registered item sits in its own slot. One that throws keeps to itself: its slot stays,
+ * empty and as wide as the item last was (so the items beside it do not move), and the crash
+ * goes to the diagnostics log; the rest of the window keeps working.
  */
 class ItemBoundary extends Component<{ id: string; children: ReactNode }, { failed: boolean }> {
   override state = { failed: false };
+  /** The slot's last width while it worked (a computed value, kept for after a crash). */
+  private lastWidth: number | undefined;
+  private watch: ResizeObserver | undefined;
+  private readonly setSlot = (el: HTMLSpanElement | null): void => {
+    this.watch?.disconnect();
+    this.watch = undefined;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    this.lastWidth ??= el.getBoundingClientRect().width;
+    this.watch = new ResizeObserver(() => {
+      if (!this.state.failed) this.lastWidth = el.getBoundingClientRect().width;
+    });
+    this.watch.observe(el);
+  };
   static getDerivedStateFromError(): { failed: boolean } {
     return { failed: true };
   }
@@ -38,10 +52,26 @@ class ItemBoundary extends Component<{ id: string; children: ReactNode }, { fail
       },
     });
   }
+  override componentWillUnmount(): void {
+    this.watch?.disconnect();
+  }
   override render(): ReactNode {
+    const { id, children } = this.props;
     if (this.state.failed)
-      return <span className="k-status-item" data-status-error={this.props.id} />;
-    return this.props.children;
+      return (
+        <span
+          ref={this.setSlot}
+          className="k-status-slot"
+          data-status-slot={id}
+          data-status-error={id}
+          style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}
+        />
+      );
+    return (
+      <span ref={this.setSlot} className="k-status-slot" data-status-slot={id}>
+        {children}
+      </span>
+    );
   }
 }
 

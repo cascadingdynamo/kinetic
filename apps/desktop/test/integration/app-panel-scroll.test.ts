@@ -41,6 +41,9 @@ const SIG = `JSON.stringify([...document.querySelectorAll('[data-dock] .dv-group
   const r = g.getBoundingClientRect();
   return [...g.querySelectorAll('.k-tab')].map(t => t.dataset.panel).join('+') + '@' +
     [r.left, r.top, r.width, r.height].map(Math.round); }).sort())`;
+/** No dock group is mid-slide; false (not vacuously true) when there are no groups to look at. */
+const NOT_SLIDING = `(() => { const gs = [...document.querySelectorAll('[data-dock] .dv-groupview')];
+  return gs.length > 0 && !gs.some(g => g.classList.contains('k-sliding') || g.style.transform); })()`;
 /** The host element of panel `id`'s content (null while its tab is hidden). */
 const HOST = (id: string) =>
   `document.querySelector('[data-dock] .dv-groupview .k-tab[data-panel="${id}"]')?.closest('.dv-groupview')?.querySelector('.dv-content-container > .k-panel-host')`;
@@ -93,6 +96,7 @@ describe("switching tabs keeps every panel's scroll position", () => {
     )) as string[];
     expect(ids).toEqual(expect.arrayContaining(["output", "checks", "test.plain"]));
     const failures: string[] = [];
+    const exercised: Record<string, string[]> = {};
     for (const id of ids) {
       await a.ui(`${L}.showPanel(${JSON.stringify(id)}), 0`);
       await until(`!!${HOST(id)}`);
@@ -117,6 +121,9 @@ describe("switching tabs keeps every panel's scroll position", () => {
           host.append(p);
         }
         return 0; })()`);
+      // The slide after a move (FLIP) scales a group while it runs, which changes its measured
+      // box; wait for the slides to end (the app clears them on a timer, so this cannot hang).
+      await until(NOT_SLIDING);
       // The layout has settled when two looks a few frames apart agree.
       let before = await a.ui(SIG);
       for (let i = 0; i < 20; i++) {
@@ -145,10 +152,12 @@ describe("switching tabs keeps every panel's scroll position", () => {
       await a.ui("window.__grow()");
       await frames();
       const later = await a.ui("window.__sc.map(e => e.scrollTop)");
+      await until(NOT_SLIDING);
       const after = await a.ui(SIG);
       const names = await a.ui(
         "window.__sc.map(e => e.dataset.scrollProbe !== undefined ? 'probe' : e.className)",
       );
+      exercised[id] = names as string[];
       const row = (what: string, got: unknown) =>
         `${id} ${what}: scrollers ${JSON.stringify(names)} wanted ${JSON.stringify(want)}, got ${JSON.stringify(got)}`;
       if (JSON.stringify(back) !== JSON.stringify(want)) failures.push(row("on return", back));
@@ -157,5 +166,10 @@ describe("switching tabs keeps every panel's scroll position", () => {
       if (after !== before) failures.push(`${id}: groups moved\n${before}\n${after}`);
     }
     expect(failures).toEqual([]);
+    // The panels' own scrollers moved, not only the probe laid over them.
+    const own = (id: string, cls: string) =>
+      (exercised[id] ?? []).some((n) => n.split(" ").includes(cls));
+    expect(own("output", "k-output-scroll"), "Output's own scroller").toBe(true);
+    expect(own("checks", "k-checks-scroll"), "Live Checks' own scroller").toBe(true);
   });
 });

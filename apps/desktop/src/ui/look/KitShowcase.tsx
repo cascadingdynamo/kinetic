@@ -2,20 +2,80 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
-import { useCallback, useRef, useState } from "react";
-import { AlertIcon, FolderIcon, LoopIcon, PauseIcon, PlayIcon, SettingsIcon } from "./icons.js";
+import { type ReactNode, useCallback, useRef, useState } from "react";
+import {
+  AlertIcon,
+  CheckIcon,
+  ChevronDownIcon,
+  CloseIcon,
+  CollapseIcon,
+  DockSideIcon,
+  DockStackIcon,
+  ErrorIcon,
+  ExpandIcon,
+  FolderIcon,
+  InfoIcon,
+  KineticMark,
+  LoopIcon,
+  PauseIcon,
+  PlayIcon,
+  SafeAreaIcon,
+  SettingsIcon,
+  StepBackIcon,
+  StepForwardIcon,
+  ToEndIcon,
+  ToStartIcon,
+} from "./icons.js";
+import { Badge, BadgeSlot } from "./kit/Badge.js";
+import { BadgeGroup } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
+import { Checkbox } from "./kit/Checkbox.js";
 import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
+import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
+import { Kbd } from "./kit/Kbd.js";
 import { Menu } from "./kit/Menu.js";
+import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
+import { RowButton } from "./kit/RowButton.js";
 import { Select } from "./kit/Select.js";
+import { Slider } from "./kit/Slider.js";
+import { StatusItem } from "./kit/StatusItem.js";
 import { TextField } from "./kit/TextField.js";
-import { Toast } from "./kit/Toast.js";
+import { Toast, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
+import { Tooltip } from "./kit/Tooltip.js";
+import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
 
 type Safe = "none" | "tiktok" | "shorts" | "reels";
+
+/** One icon on the page, named. */
+function Tile({ name, children }: { name: string; children: ReactNode }) {
+  return (
+    <figure className="k-kit-tile">
+      <span className="k-kit-tile-icons">{children}</span>
+      <figcaption>{name}</figcaption>
+    </figure>
+  );
+}
+
+/** What the status bar holds on the showcase page (instead of the app's own items). */
+export function KitStatus() {
+  return (
+    <>
+      <StatusItem>Frame 124</StatusItem>
+      <StatusItem>00:04.03</StatusItem>
+      <StatusItem>2×</StatusItem>
+      <StatusItem tone="warn">Dropping frames</StatusItem>
+      <BadgeGroup
+        label="2 errors"
+        onClick={() => undefined}
+        badges={[<Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
+      />
+    </>
+  );
+}
 
 export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "bad") => void }) {
   const [playing, setPlaying] = useState(false);
@@ -24,10 +84,16 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [fps, setFps] = useState(30);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
+  const [size, setSize] = useState(100);
+  const [withLog, setWithLog] = useState(true);
+  const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
+  const [aboveAt, setAboveAt] = useState<{ x: number; y: number } | null>(null);
+  const aboveButton = useRef<HTMLSpanElement>(null);
+  const closeAbove = useCallback(() => setAboveAt(null), []);
   const viewItems = [
     { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
     { label: "Actual size", shortcut: "Ctrl+1", onSelect: () => {} },
@@ -35,6 +101,28 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
     { label: "Full screen", shortcut: "F11", onSelect: () => {} },
     { label: "Reset layout", disabled: true, onSelect: () => {} },
   ];
+
+  const dialogFooter = (close: () => void) => (
+    <>
+      <Button onClick={close}>Cancel</Button>
+      <Button variant="primary" onClick={close}>
+        Save
+      </Button>
+    </>
+  );
+  const dialogBody = (
+    <>
+      <NumberField
+        label="Interface size"
+        value={100}
+        onChange={() => {}}
+        min={80}
+        max={200}
+        unit="%"
+      />
+      <Toggle label="Reopen the last project" checked onChange={() => {}} />
+    </>
+  );
 
   return (
     <div className="k-kit">
@@ -55,6 +143,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             onClick={() => setLoop(!loop)}
           />
           <IconButton icon={<SettingsIcon />} label="Settings" shortcut="Ctrl+," />
+          <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
+          <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
+          <IconButton text="100%" label="Zoom" />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…
@@ -102,6 +193,43 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <Toggle label="Snap to frames" checked={snap} onChange={setSnap} />
           <Toggle label="Show safe area" checked={false} onChange={() => {}} />
         </div>
+        <h3 className="k-kit-head">Choices</h3>
+        <div className="k-kit-grid">
+          <Slider
+            label="Interface size"
+            hint="Applies as you drag"
+            min={80}
+            max={200}
+            step={5}
+            value={size}
+            valueText={(v) => `${v} percent`}
+            onChange={setSize}
+            onCommit={() => {}}
+          />
+          <div className="k-kit-col">
+            <Checkbox label="Include output log" checked={withLog} onChange={setWithLog} />
+            <Checkbox
+              label="Include system info"
+              checked={false}
+              disabled
+              title="This report has no system info"
+              onChange={() => {}}
+            />
+          </div>
+          <Fieldset legend="Presets">
+            {["Kate", "VS Code"].map((p) => (
+              <Button key={p} onClick={() => setPreset(p)} disabled={preset === p}>
+                {p}
+              </Button>
+            ))}
+          </Fieldset>
+          <div className="k-kit-col">
+            <RowButton className="k-kit-rowbtn" onClick={() => toast("Project opened", "ok")}>
+              <span>hello-short</span>
+              <Kbd>Ctrl+O</Kbd>
+            </RowButton>
+          </div>
+        </div>
       </section>
 
       <section className="k-kit-panel" aria-label="Menu and toasts">
@@ -123,47 +251,169 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </Button>
         </span>
         {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
+        <span ref={aboveButton} className="k-kit-menu">
+          <Button
+            size="sm"
+            aria-haspopup="menu"
+            aria-expanded={aboveAt !== null}
+            onClick={() => {
+              const r = aboveButton.current?.getBoundingClientRect();
+              if (r) setAboveAt({ x: r.left, y: r.top });
+            }}
+          >
+            Menu above
+          </Button>
+        </span>
+        {aboveAt && (
+          <Menu
+            at={aboveAt}
+            placement="above"
+            label="View"
+            onClose={closeAbove}
+            items={viewItems}
+          />
+        )}
         <div className="k-kit-menu">
           <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
         </div>
         <h3 className="k-kit-head">Toasts</h3>
-        <div className="k-kit-col">
+        <ToastStack inline>
           <Toast text="project.json reloaded" tone="ok" onDismiss={() => {}} />
           <Toast text="2 components rebuilt" onDismiss={() => {}} />
           <Toast text="Title.tsx failed to build" tone="bad" onDismiss={() => {}} />
-        </div>
+        </ToastStack>
       </section>
 
       <section className="k-kit-panel k-kit-wide" aria-label="Empty state">
         <EmptyState
-          icon={<AlertIcon />}
+          tone="ok"
           title="All checks pass"
           body="Validation, build and render errors show up here as you work."
         />
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="Status">
+        <h3 className="k-kit-head">Status</h3>
+        <div className="k-kit-row">
+          <Notice tone="info" icon={<InfoIcon />} live={false}>
+            Project reloaded
+          </Notice>
+          <Notice tone="warn" icon={<AlertIcon />} live={false}>
+            Dropping frames
+          </Notice>
+          <Notice tone="bad" icon={<ErrorIcon />} live={false}>
+            Could not draw this frame
+          </Notice>
+          <span className="k-kit-gap" />
+          <Badge name="error" tone="bad" icon={<ErrorIcon />} count={2} />
+          <Badge name="warning" tone="warn" icon={<AlertIcon />} count={120} />
+          <Badge name="ok" tone="ok" icon={<CheckIcon />} />
+          <BadgeSlot>
+            <Badge name="info" tone="dim" icon={<InfoIcon />} count={0} />
+          </BadgeSlot>
+          <BadgeGroup
+            place="inline"
+            label="2 errors, 1 warning"
+            announce={false}
+            badges={[
+              <Badge key="e" name="error" tone="bad" icon={<ErrorIcon />} count={2} />,
+              <Badge key="w" name="warning" tone="warn" icon={<AlertIcon />} count={1} />,
+            ]}
+          />
+          <span className="k-kit-gap" />
+          <Tooltip title="Go to frame" shortcut="Ctrl+G">
+            <Button size="sm">Hover for a tip</Button>
+          </Tooltip>
+          <Kbd>Ctrl+K</Kbd>
+        </div>
+        <VisuallyHidden>Status samples</VisuallyHidden>
+        <Announce>Kit showcase</Announce>
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="Icons">
+        <h3 className="k-kit-head">Icons</h3>
+        <div className="k-kit-icons">
+          <Tile name="KineticMark">
+            <KineticMark />
+          </Tile>
+          <Tile name="PlayIcon">
+            <PlayIcon />
+          </Tile>
+          <Tile name="PauseIcon">
+            <PauseIcon />
+          </Tile>
+          <Tile name="FolderIcon">
+            <FolderIcon />
+          </Tile>
+          <Tile name="CloseIcon">
+            <CloseIcon />
+          </Tile>
+          <Tile name="ErrorIcon">
+            <ErrorIcon />
+          </Tile>
+          <Tile name="CheckIcon">
+            <CheckIcon />
+          </Tile>
+          <Tile name="AlertIcon">
+            <AlertIcon />
+          </Tile>
+          <Tile name="LoopIcon">
+            <LoopIcon />
+          </Tile>
+          <Tile name="SettingsIcon">
+            <SettingsIcon />
+          </Tile>
+          <Tile name="ToStartIcon">
+            <ToStartIcon />
+          </Tile>
+          <Tile name="ToEndIcon">
+            <ToEndIcon />
+          </Tile>
+          <Tile name="StepBackIcon">
+            <StepBackIcon />
+          </Tile>
+          <Tile name="StepForwardIcon">
+            <StepForwardIcon />
+          </Tile>
+          <Tile name="ExpandIcon">
+            <ExpandIcon />
+          </Tile>
+          <Tile name="CollapseIcon">
+            <CollapseIcon />
+          </Tile>
+          <Tile name="SafeAreaIcon">
+            <SafeAreaIcon />
+          </Tile>
+          <Tile name="InfoIcon">
+            <InfoIcon />
+          </Tile>
+          <Tile name="ChevronDownIcon">
+            <ChevronDownIcon />
+          </Tile>
+          <Tile name="DockStackIcon">
+            <DockStackIcon />
+          </Tile>
+          <Tile name="DockSideIcon">
+            <DockSideIcon side="left" />
+            <DockSideIcon side="top" span />
+          </Tile>
+        </div>
+      </section>
+
+      <section className="k-kit-panel k-kit-wide" aria-label="Dialog">
+        <h3 className="k-kit-head">Dialog</h3>
+        <Dialog inline open title="Settings" onClose={() => {}} footer={dialogFooter(() => {})}>
+          {dialogBody}
+        </Dialog>
       </section>
 
       <Dialog
         open={dialog}
         title="Settings"
         onClose={() => setDialog(false)}
-        footer={
-          <>
-            <Button onClick={() => setDialog(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => setDialog(false)}>
-              Save
-            </Button>
-          </>
-        }
+        footer={dialogFooter(() => setDialog(false))}
       >
-        <NumberField
-          label="Interface size"
-          value={100}
-          onChange={() => {}}
-          min={80}
-          max={200}
-          unit="%"
-        />
-        <Toggle label="Reopen the last project" checked onChange={() => {}} />
+        {dialogBody}
       </Dialog>
     </div>
   );

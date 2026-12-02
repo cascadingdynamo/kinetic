@@ -6,7 +6,9 @@ import { useEffect, useState } from "react";
 import type { CrashReport } from "../../diagnostics/index.js";
 import { graphicsSummary } from "../../shared/graphics-summary.js";
 import { Button } from "../look/kit/Button.js";
+import { Checkbox } from "../look/kit/Checkbox.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { Notice } from "../look/kit/Notice.js";
 import { useStore } from "../store.js";
 
 const KIND: Record<CrashReport["kind"], string> = {
@@ -71,26 +73,18 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
       footer={
         <>
           <div className="k-report-options">
-            <label
-              className="k-report-option"
-              title={hasOutput ? undefined : "This report has no output log"}
-            >
-              <input
-                type="checkbox"
-                checked={includeOutput && hasOutput}
-                disabled={!hasOutput}
-                onChange={(e) => setIncludeOutput(e.currentTarget.checked)}
-              />
-              Include output log
-            </label>
-            <label className="k-report-option">
-              <input
-                type="checkbox"
-                checked={includeSystem}
-                onChange={(e) => setIncludeSystem(e.currentTarget.checked)}
-              />
-              Include system info (OS, graphics, runtime versions)
-            </label>
+            <Checkbox
+              label="Include output log"
+              checked={includeOutput && hasOutput}
+              disabled={!hasOutput}
+              {...(hasOutput ? {} : { title: "This report has no output log" })}
+              onChange={setIncludeOutput}
+            />
+            <Checkbox
+              label="Include system info (OS, graphics, runtime versions)"
+              checked={includeSystem}
+              onChange={setIncludeSystem}
+            />
           </div>
           <Button onClick={copy} disabled={!report}>
             Copy as text
@@ -103,9 +97,9 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
     >
       <div data-report-viewer className="k-stack">
         {current && "error" in current ? (
-          <p className="k-crash-text" role="alert">
+          <Notice tone="bad" urgent>
             {current.error}
-          </p>
+          </Notice>
         ) : report ? (
           <ReportBody r={report} />
         ) : (

@@ -1,0 +1,1230 @@
+/* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures hold template syntax as plain text */
+/**
+ * Notices and live regions come from the kit. Outside `look/` (the kit, its CSS and the tokens):
+ *  - no live region: no `role` of `status`, `alert`, `log`, `timer` or `marquee`, no `aria-live`
+ *    (any case, `ariaLive`), no `<output>` (it is a live region by itself). Read in JSX
+ *    (`role="alert"`, `role={a ? "alert" : "x"}`), in object props and assignments
+ *    (`{ role: "alert" }`, `el.role = ...`, `el["role"] = ...`), in `setAttribute("role", ...)`,
+ *    in HTML held in a string (`"<p role=alert>"`), with the words put together by `+`, template
+ *    parts, `.concat()`, `[..].join()`, JS escapes (`\x61lert`) or HTML entities (`&#97;lert`);
+ *  - no CSS declaration reads or defines a status tone token (`--k-ok`, `--k-warn`, `--k-bad` and
+ *    their `-fill`), and no CSS rule styles a notice or a live region (`.k-notice*`,
+ *    `[role=alert]`, `[aria-live]`; CSS escapes read).
+ * Known limits (not detected): a role or class name held in a variable or built from one
+ * (`const r = x + "ert"; <p role={r}>`), and files outside `uiSources()` (the HTML page). The
+ * way to say a status is `Notice`, `Announce` or `ToastStack` (docs/guide/look.md).
+ *
+ * Controls come from the kit too (the "interactive elements" and "kit classes in markup" guards
+ * below): outside `look/`, no raw `<button>`, `<input>`, `<select>`, `<textarea>`, `<dialog>`,
+ * `createElement` of one, `contentEditable`, widget `role`, or focusable-and-clickable plain
+ * element; and no string holds a class the kit writes in its markup (`kitClasses()`).
+ */
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import {
+  checkOptOuts,
+  classTokens,
+  cssDeclarations,
+  decodeCss,
+  decodeJs,
+  finding,
+  inKit,
+  joinStrings,
+  kitClasses,
+  type OptOut,
+  rel,
+  selectedClasses,
+  selectors,
+  stripComments,
+  uiSources,
+} from "./look-scan.js";
+
+const ROLES = "status|alert|log|timer|marquee";
+const ROLE_TOKEN = new RegExp(`^(?:${ROLES})$`, "i");
+
+/**
+ * The source with its comment-only lines blanked and everything else kept raw. `stripComments`
+ * cannot tell JSX text from code: `see http://x.com <b role="alert">` would lose the tag after
+ * `//`. A line that holds code is scanned whole, a trailing comment included (a role named in
+ * one is a finding too: the safe side), a line that is only comment is skipped.
+ */
+function codeLines(src: string): string {
+  const stripped = stripComments(src, "ts").split("\n");
+  return src
+    .split("\n")
+    .map((l, i) => ((stripped[i] ?? "").trim() === "" ? "" : l))
+    .join("\n");
+}
+
+/** Source text with escapes, entities and split names read as the characters they stand for. */
+function fold(src: string): string {
+  return joinStrings(
+    decodeJs(codeLines(src))
+      .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
+        String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
+      )
+      .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
+  );
+}
+
+const lineAt = (text: string, index: number): string =>
+  text.split("\n")[text.slice(0, index).split("\n").length - 1] ?? "";
+
+/** Does this JS expression (after `role=` / `role:`) hand over a live role? */
+function setsLiveRole(after: string, token: RegExp = ROLE_TOKEN): boolean {
+  let e = after.replace(/\\/g, "").replace(/^[\s{(]+/, "");
+  const first = /^(["'`])(.*?)\1/s.exec(e);
+  if (first) return (first[2] as string).split(/\s+/).some((t) => token.test(t));
+  e = e.slice(0, e.search(/[;},)]|$/));
+  return [...e.matchAll(/(["'`])(.*?)\1/gs)].some((m) =>
+    (m[2] as string).split(/\s+/).some((t) => token.test(t)),
+  );
+}
+
+/** The lines of script source that make a live region. */
+export function tsFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const roleLines = new Set<string>();
+  // role = ..., role: ..., "role", ..., ["role"] = ...  (not a comparison)
+  const key = /(?:(?<![\w-])role\b|["'`]role["'`])\s*\]?\s*(?:[:,]|=(?!=))/gi;
+  for (const m of text.matchAll(key))
+    if (setsLiveRole(text.slice(m.index + m[0].length, m.index + m[0].length + 200)))
+      roleLines.add(lineAt(text, m.index));
+  // a tag with the role in a string of HTML: "<p role=alert>", "<p role=\"alert\">"
+  const html = new RegExp(
+    `<[a-z][\\w-]*\\b[^<>]*?(?<![\\w-])role\\s*=\\s*\\\\?["']?\\s*(?:${ROLES})\\b`,
+    "gi",
+  );
+  for (const m of text.matchAll(html)) roleLines.add(lineAt(text, m.index));
+  const liveLines = new Set<string>();
+  for (const m of text.matchAll(/aria-live|arialive/gi)) liveLines.add(lineAt(text, m.index));
+  const outputLines = new Set<string>();
+  for (const m of text.matchAll(/<output\b|createElement\(\s*["'`]output["'`]/g))
+    outputLines.add(lineAt(text, m.index));
+  // a notice built by hand: its class name
+  const noticeLines = new Set<string>();
+  for (const m of text.matchAll(/\bk-notice/gi)) noticeLines.add(lineAt(text, m.index));
+  // a polite Notice must be always mounted: one that comes and goes is `urgent` or `live={false}`
+  const politeLines = new Set<string>();
+  for (const m of text.matchAll(/<Notice\b(?:[^>{]|\{[^}]*\})*>/g))
+    if (!/\burgent(?!\s*=\s*\{\s*false\s*\})\b|\blive=\{false\}/.test(m[0]))
+      politeLines.add(lineAt(text, m.index));
+  return [...roleLines, ...liveLines, ...outputLines, ...noticeLines, ...politeLines].map((l) =>
+    finding(file, l),
+  );
+}
+
+const TONE = /--k-(?:ok|warn|bad)\b/i;
+/** A rule that styles a notice or a live region. */
+const NOTICE_SELECTOR = new RegExp(
+  `\\.k-notice|\\[\\s*role\\s*(?:[~|^$*]?=\\s*["']?[^\\]]*?(?:${ROLES})|[\\^$*]=)|\\[\\s*aria-live`,
+  "i",
+);
+
+/** The CSS findings in `rawCss` (a file outside the kit). */
+export function cssFindings(file: string, rawCss: string): string[] {
+  const css = decodeCss(rawCss);
+  const found: string[] = [];
+  for (const d of cssDeclarations(css)) {
+    if (d.prop.startsWith("@") && d.prop !== "@property") continue;
+    if (TONE.test(d.prop) || TONE.test(d.value)) found.push(finding(file, d.line));
+  }
+  for (const s of selectors(css)) if (NOTICE_SELECTOR.test(s)) found.push(finding(file, s));
+  return found;
+}
+
+const read = (f: string): string => readFileSync(f, "utf8");
+const outsideKit = (kind: "script" | "css"): string[] =>
+  uiSources(kind).filter((f) => !inKit(rel(f)));
+
+/** Opt-outs: `"<path>: <source line>": "<reason>"`. */
+const LIVE_OPT_OUTS: Record<string, OptOut> = {
+  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note">':
+    "the Output note is a polite region that is always on the page; its text comes and goes",
+};
+const TONE_OPT_OUTS: Record<string, OptOut> = {};
+
+describe("live regions", () => {
+  it("no live region or status role outside the kit", () => {
+    const found = outsideKit("script").flatMap((f) => tsFindings(f, read(f)));
+    const { unlisted, stale, noReason } = checkOptOuts(found, LIVE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guards catch their samples", () => {
+    expect(tsFindings("x.tsx", '<p role="alert">x</p>')).toHaveLength(1);
+    expect(tsFindings("x.tsx", '<div aria-live="polite">x</div>')).toHaveLength(1);
+    expect(cssFindings("x.css", "a { color: var(--k-warn); }")).toHaveLength(1);
+  });
+
+  it("the live region guard catches the ways around it", () => {
+    const f = (src: string): string[] => tsFindings("x.tsx", src);
+    for (const bad of [
+      '<p role="status">x</p>',
+      "<p role='alert'>x</p>",
+      '<p role="log">x</p>',
+      '<p role="timer">x</p>',
+      '<p role="marquee">x</p>',
+      '<p role="ALERT">x</p>',
+      '<p role="  alert ">x</p>',
+      '<p role="alert dialog">x</p>',
+      '<p role={"alert"}>x</p>',
+      "<p role={`status`}>x</p>",
+      '<p role={urgent ? "alert" : "status"}>x</p>',
+      '<p role={urgent ? "dialog" : "alert"}>x</p>',
+      '<p\n  role={\n    urgent\n      ? "dialog"\n      : "alert"\n  }\n>x</p>',
+      '<Foo role="status" />',
+      'const p = { role: "alert" };',
+      'const p = { "role": "alert", id: "x" };',
+      "const p = { role: 'status' };",
+      'Object.assign(el, { role: "alert" });',
+      'el.role = "alert";',
+      'el["role"] = "status";',
+      'el.setAttribute("role", "alert");',
+      "el.setAttribute('role', 'status');",
+      "el.setAttribute(`role`, `log`);",
+      'el.setAttribute("ROLE", "alert");',
+      'el.setAttribute("role", urgent ? "alert" : "status");',
+      'el.setAttribute("ro" + "le", "alert");',
+      'el.setAttribute("role", "al" + "ert");',
+      'el.setAttribute("role", "al".concat("ert"));',
+      'el.setAttribute("role", ["al", "ert"].join(""));',
+      'el.setAttribute("role", ["a", "l", "e", "r", "t"].join(""));',
+      'el.setAttribute("role", `al${"ert"}`);',
+      'el.setAttribute("role", "\\x61lert");',
+      'el.setAttribute("role", "\\u0061lert");',
+      'el.setAttribute("role", "\\u{61}lert");',
+      'el.setAttribute("\\x72ole", "status");',
+      'const r = <p role={"al" + "ert"} />;',
+      '<p role="al\\u0065rt">x</p>',
+      'el.innerHTML = "<p role=alert>x</p>";',
+      'el.innerHTML = "<p role=\\"alert\\">x</p>";',
+      'el.innerHTML = \'<p class="a" role="status">x</p>\';',
+      'el.innerHTML = "<p role=\\"&#97;lert\\">x</p>";',
+      'el.innerHTML = "<p role=\\"&#x61;lert\\">x</p>";',
+      '<div aria-live="polite" />',
+      '<div aria-live="assertive" />',
+      '<div aria-live="off" />',
+      "<div aria-live={polite ? 'polite' : 'off'} />",
+      '<div ARIA-LIVE="polite" />',
+      'el.setAttribute("aria-live", "polite");',
+      'el.setAttribute("aria-" + "live", "polite");',
+      'el.setAttribute(["aria", "live"].join("-"), "polite");',
+      'el.setAttribute("aria-".concat("live"), "polite");',
+      'el.setAttribute("aria-\\x6cive", "polite");',
+      'el.setAttribute("aria-\\u006cive", "polite");',
+      'el.setAttribute(`aria-${"live"}`, "polite");',
+      'el.ariaLive = "polite";',
+      'const p = { "aria-live": "polite" };',
+      "const p = { ariaLive: 'polite' };",
+      "<output>3</output>",
+      '<output name="x" />',
+      'document.createElement("output");',
+      'React.createElement("output", null, "x");',
+      '<p>see http://x.com <b role="alert">x</b></p>',
+      '<p>a // b <b aria-live="polite" /></p>',
+      '<p>/* x */ <b role="status" /></p>',
+      '<a href="https://x.com">x</a> <b role="alert">x</b>',
+      '<p className="k-notice k-notice--bad">x</p>',
+      'const c = "k-" + "notice";',
+      'el.classList.add("k-n\\x6ftice");',
+      '<Notice tone="bad">x</Notice>',
+      '<Notice\n  tone="bad"\n  icon={<AlertIcon />}\n>\n  x\n</Notice>',
+      '<Notice tone="bad" urgent={false}>x</Notice>',
+      '<Notice tone="bad" urgent = { false }>x</Notice>',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      '<div role="menu" />',
+      '<div role="menuitem" />',
+      '<canvas role="img" aria-label="alert box" />',
+      '<p role="presentation" title="status" />',
+      '<p role="dialog" aria-label="log" />',
+      '<div role="alertdialog" />',
+      '<div role="tooltip" />',
+      'const p = { role: "option", title: "alert" };',
+      'const p = { status: "alert", log: "x" };',
+      '<span data-status="size" />',
+      'el.setAttribute("aria-label", "alert");',
+      'el.setAttribute("data-status", "alert");',
+      'if (el.getAttribute("role") === "alert") x();',
+      'if (props.role === "status") x();',
+      'const role = "tab";',
+      "const userRole = status;",
+      'const ariaLabel = "live";',
+      '<Notice tone="bad" urgent>x</Notice>',
+      "<Announce urgent>{text}</Announce>",
+      '<Notice tone="bad" urgent={true}>x</Notice>',
+      '<Notice tone="bad" live={false} icon={<AlertIcon />}>x</Notice>',
+      "<Output />",
+      '<Output name="x" />',
+      '<p data-role="alert" />',
+      'const p = { "data-role": "alert" };',
+      'import { Notice } from "../look/kit/Notice.js";',
+      "// see http://x.com\nconst a = 1;",
+      '// <p role="alert"> in a comment\nconst a = 1;',
+      "/* aria-live in a comment */\nconst a = 1;",
+      '/**\n * role="alert" here\n */\nconst a = 1;',
+      "const out = outputPanel();",
+      'const s = "the output of a run";',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(LIVE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+describe("status tones", () => {
+  it("status tones only in the kit", () => {
+    const found = outsideKit("css").flatMap((f) => cssFindings(f, read(f)));
+    const { unlisted, stale, noReason } = checkOptOuts(found, TONE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the tone guard catches the ways around it", () => {
+    const f = (css: string): string[] => cssFindings("x.css", css);
+    for (const bad of [
+      "a { color: var(--k-bad); }",
+      "a { color: var(--k-warn); }",
+      "a { color: var(--k-ok); }",
+      "a { color: VAR( --K-WARN ) !important; }",
+      "a { color: var(\n    --k-bad\n  ); }",
+      "a { color: var(--nope, var(--k-ok)); }",
+      "a { background: var(--k-bad-fill); }",
+      "a { border: 1px solid var(--k-warn); }",
+      "a { background: color-mix(in oklab, var(--k-bad) 20%, transparent); }",
+      "a { --alert: var(--k-bad); color: var(--alert); }",
+      "a { --k-bad: orchid; }",
+      "a{color:var(--k-\\62 ad)}",
+      "a { color: var(--k-w\\61 rn); }",
+      "@property --k-ok { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      "a { color: var(\n    --k-warn\n  ); }",
+      "a { color: var(--k-warn, red); }",
+      "a { border: 1px solid var(--k-bad); }",
+      "a { box-shadow: 0 0 0 var(--k-warn); }",
+      ":root { --k-ok: orchid; }",
+      "a { outline-color: var(--k-warn); }",
+      "a { color: var(--k-\\62\\61 d); }",
+      "@property --k-bad { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      "@property --k-\\77 arn { syntax: '<color>'; inherits: true; initial-value: orchid; }",
+      ".k-notice { color: orchid; }",
+      ".k-notice--bad { color: orchid; }",
+      ".row .k-notice { opacity: 0.5; }",
+      ".k-n\\6f tice { color: orchid; }",
+      "[role=alert] { color: orchid; }",
+      '[role="alert"] { color: orchid; }',
+      "[role='status'] { color: orchid; }",
+      '[role~="alert"] { color: orchid; }',
+      '[role="al\\65 rt"] { color: orchid; }',
+      "[role=\\73 tatus] { color: orchid; }",
+      '[ROLE="log"] { color: orchid; }',
+      '[role*="ert"] { color: orchid; }',
+      '[role^="al"] { color: orchid; }',
+      "[aria-live] { color: orchid; }",
+      '[aria-live="polite"] { color: orchid; }',
+      '[aria-\\6c ive="polite"] { color: orchid; }',
+      "p:is([role=alert]) { color: orchid; }",
+      "@media (min-width: 1px) { [role=alert] { color: orchid; } }",
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      "a { color: var(--k-text); }",
+      "a { color: var(--k-dim); }",
+      "a { color: var(--k-okay); }",
+      "[role=menu] { color: var(--k-text); }",
+      '[role="menuitem"] { color: var(--k-text); }',
+      '[role="tooltip"] { top: 0; }',
+      "[data-status=size] { top: 0; }",
+      "/* var(--k-bad) and [role=alert] in a comment */ a { top: 0; }",
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(TONE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// Interactive elements and kit classes
+
+const WIDGET_ROLES =
+  "button|checkbox|switch|slider|menu|menuitem|menuitemcheckbox|menuitemradio|menubar|tab|tablist|" +
+  "listbox|option|combobox|dialog|alertdialog|radio|radiogroup|spinbutton|textbox|searchbox|link|" +
+  "treeitem|scrollbar";
+const WIDGET_TOKEN = new RegExp(`^(?:${WIDGET_ROLES})$`, "i");
+const RAW_TAGS = "button|input|select|textarea|dialog|details|summary|form|iframe";
+/** A handler that makes a plain element a control. (Pointer-move and drag handlers are not.) */
+const CONTROL_HANDLER =
+  /\bon(?:Click|DoubleClick|AuxClick|KeyDown|KeyUp|KeyPress|Press|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
+/** Handlers that make a plain element act on a press, with or without focus (keys need a tabIndex too). */
+const PRESS_HANDLER =
+  /\bon(?:Click|DoubleClick|AuxClick|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
+const DOM_PRESS_EVENT =
+  /addEventListener\(\s*["'`](?:click|dblclick|auxclick|keydown|keyup|keypress|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)["'`]/;
+
+/** `<tag ...>` openers of lowercase (HTML) tags: [index, text]. Braces and quotes are balanced. */
+function openingTags(text: string): [number, string][] {
+  const out: [number, string][] = [];
+  for (const m of text.matchAll(/<([a-z][\w-]*)(?=[\s/>])/g)) {
+    let depth = 0;
+    let quote = "";
+    let i = m.index + m[0].length;
+    for (; i < text.length; i++) {
+      const c = text[i] as string;
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = "";
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth <= 0) break;
+    }
+    out.push([m.index, text.slice(m.index, i + 1)]);
+  }
+  return out;
+}
+
+/** The lines of script source that make an interactive element by hand. One finding per line. */
+export function interactiveFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const lines = new Set<number>();
+  const add = (index: number): void => {
+    lines.add(text.slice(0, index).split("\n").length - 1);
+  };
+  // <button>, <input type=...>, ... in JSX or in a string of HTML (not the kit's <Button>)
+  for (const m of text.matchAll(new RegExp(`<(${RAW_TAGS})(?![\\w-])`, "gi")))
+    if (!/^[A-Z][a-z]+$/.test(m[1] as string)) add(m.index);
+  // createElement("button"), createElementNS(ns, "input"), React.createElement('select')
+  for (const m of text.matchAll(
+    new RegExp(
+      `createElement(?:NS)?\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
+      "gi",
+    ),
+  ))
+    add(m.index);
+  // contentEditable, contenteditable="true", el.contentEditable = ..., designMode
+  for (const m of text.matchAll(/(?<!is)content-?editable|designMode/gi)) add(m.index);
+  // a widget role: role="button", role={x ? "tab" : "y"}, { role: "menu" }, setAttribute("role", ..)
+  const key = /(?:(?<![\w-])role\b|["'`]role["'`])\s*\]?\s*(?:[:,]|=(?!=))/gi;
+  for (const m of text.matchAll(key))
+    if (setsLiveRole(text.slice(m.index + m[0].length, m.index + m[0].length + 200), WIDGET_TOKEN))
+      add(m.index);
+  // ... or a role in a string of HTML: "<p role=button>"
+  const html = new RegExp(
+    `<[a-z][\\w-]*\\b[^<>]*?(?<![\\w-])role\\s*=\\s*\\\\?["']?\\s*(?:${WIDGET_ROLES})\\b`,
+    "gi",
+  );
+  for (const m of text.matchAll(html)) add(m.index + m[0].toLowerCase().lastIndexOf("role"));
+  // <a href>, <video controls>, <audio controls>: a link or a player is a control
+  for (const m of text.matchAll(/<(a|video|audio)\b[^<>]*?(?<![\w-])(href|controls)\b/g))
+    if ((m[1] === "a") === (m[2] === "href")) add(m.index);
+  // JSX openers: a plain element made focusable and clickable, or pressable at all
+  // (<div tabIndex={0} onClick=...>, <div onPointerDown=...>); an element with a widget role is
+  // reported above already
+  for (const [index, tag] of openingTags(text)) {
+    const name = /^<([a-z][\w-]*)/.exec(tag)?.[1] ?? "";
+    if (new RegExp(`^(?:${RAW_TAGS})$`).test(name)) continue;
+    if (name === "a" && /(?<![\w-])href\b/.test(tag)) add(index);
+    if (
+      /(?<![\w-])role\s*=/i.test(tag) &&
+      setsLiveRole(tag.slice(tag.search(/role\s*=/i) + 5), WIDGET_TOKEN)
+    )
+      continue;
+    const focusable =
+      /(?<![\w-])tabIndex\b(?!\s*[=:]\s*\{?\s*-1\b)/i.test(tag) && CONTROL_HANDLER.test(tag);
+    if (focusable || PRESS_HANDLER.test(tag)) add(index);
+  }
+  // React.createElement("div", { tabIndex: 0, onClick: go }) and the like
+  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*:(?!\s*-1\b)/g)) {
+    const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
+    if (new RegExp(`${CONTROL_HANDLER.source}\\s*:`).test(around)) add(m.index);
+  }
+  // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
+  if (DOM_PRESS_EVENT.test(text))
+    for (const m of text.matchAll(
+      /\.tabIndex\s*=(?!=)(?!\s*-1\b)|setAttribute\(\s*["'`]tabindex["'`](?!\s*,\s*["'`]?-1\b)/gi,
+    ))
+      add(m.index);
+  const all = text.split("\n");
+  return [...lines].sort((a, b) => a - b).map((n) => finding(file, all[n] ?? ""));
+}
+
+/**
+ * The lines that write a kit class name (`k-btn`, `k-iconbtn--sm`, ...) as a string. A name in
+ * the source as written is reported on its own line (so the opt-out key is the line you see); one
+ * that only exists once pieces are joined (`"k-" + "btn"`) is reported on the joined line.
+ */
+export function kitClassFindings(file: string, src: string, kit: Set<string>): string[] {
+  const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
+  const TOKEN = /(?<![\w-])k-[a-z0-9][\w-]*/gi;
+  const count = new Map<string, number>();
+  const found: string[] = [];
+  for (const line of decodeJs(codeLines(src)).split("\n")) {
+    let hit = false;
+    for (const m of line.matchAll(TOKEN)) {
+      const name = m[0].toLowerCase();
+      if (!isKit(name)) continue;
+      count.set(name, (count.get(name) ?? 0) + 1);
+      hit = true;
+    }
+    if (hit) found.push(finding(file, line));
+  }
+  for (const line of fold(src).split("\n")) {
+    let hit = false;
+    for (const m of line.matchAll(TOKEN)) {
+      const name = m[0].toLowerCase();
+      if (!isKit(name)) continue;
+      const n = count.get(name) ?? 0;
+      if (n > 0) count.set(name, n - 1);
+      else hit = true;
+    }
+    if (hit) found.push(finding(file, line));
+  }
+  return found;
+}
+
+/**
+ * Tags the kit's controls are made of. A rule outside the kit that names one reaches into a kit
+ * component (`.k-output-row button`), whatever class it hangs on.
+ */
+const KIT_TAGS = new Set([
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "option",
+  "label",
+  "fieldset",
+  "legend",
+  "svg",
+  "path",
+  "kbd",
+  "dialog",
+  "summary",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "p",
+  "section",
+  "header",
+  "footer",
+  "nav",
+  "span",
+  "div",
+  "ul",
+  "li",
+  "a",
+  "figure",
+  "figcaption",
+]);
+
+/** The element types a selector names (`button.k-x`, `.k-row > svg`), attribute values and pseudo-classes aside. */
+function selectorTags(sel: string): string[] {
+  const bare = sel
+    .replace(/"[^"]*"|'[^']*'/g, "")
+    .replace(/\[[^\]]*\]/g, " ")
+    .replace(/::?[\w-]+/g, " ")
+    .replace(/[.#][-\w]+/g, " ");
+  return [...bare.matchAll(/(?<![\w-])([a-z][a-z0-9]*)(?![\w-])/gi)].map((m) =>
+    (m[1] as string).toLowerCase(),
+  );
+}
+
+/**
+ * The CSS rules outside the kit that reach into the kit: a selector that names a kit class
+ * (`.k-iconbtn`, `[class*="k-btn"]`), a piece of one (`[class*="iconbtn"]`, `[class^=k-ic]`), or
+ * anything a kit component renders without a class of the caller's own: an element type
+ * (`.k-output-row button`, `.k-panel-error h2`, `span`), the universal selector (`.k-x *`) or a bare
+ * attribute selector (`[type=checkbox]`). Style your own markup through your own class.
+ */
+export function kitClassCssFindings(file: string, rawCss: string, kit: Set<string>): string[] {
+  const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
+  const found: string[] = [];
+  for (const sel of selectors(decodeCss(rawCss))) {
+    const bare = sel.replace(/"[^"]*"|'[^']*'/g, (q) => ` ${q} `);
+    const named = [...bare.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)].some((m) =>
+      isKit((m[1] as string).toLowerCase()),
+    );
+    // [class*=x], [class^="x"], [class~=x], [class$=x], [class=x], [class|=x]: x is a kit class or
+    // part of one (an empty or one-letter value matches everything and is read as a piece too)
+    const inAttr = [
+      ...sel.matchAll(
+        /\[\s*class\s*([*^$~|]?)=\s*(?:"([^"]*)"|'([^']*)'|([^\]\s]*))\s*[is]?\s*\]/gi,
+      ),
+    ].some((m) => {
+      const v = ((m[2] ?? m[3] ?? m[4]) as string).toLowerCase();
+      return [...kit].some((k) => k.includes(v) || (v.length > 0 && v.includes(k)));
+    });
+    const tags = selectorTags(sel).some((t) => KIT_TAGS.has(t));
+    const noClass = sel.replace(/"[^"]*"|'[^']*'/g, "");
+    // *, and [attr] with nothing of the caller's own before it
+    const bareStar = /(?<![\w\]-])\*/.test(noClass.replace(/\[[^\]]*\]/g, " "));
+    const bareAttr = /(?:^|[\s>+~,(&])\[/.test(noClass);
+    if (named || inAttr || tags || bareStar || bareAttr) found.push(finding(file, sel));
+  }
+  return found;
+}
+
+/** The classes an extension's stylesheet selects that are not in its own namespace `k-<name>`. */
+export function extensionCssFindings(name: string, css: string): string[] {
+  const own = `k-${name}`;
+  return selectedClasses(css).filter((c) => c !== own && !c.startsWith(`${own}-`));
+}
+
+/** Opt-outs: `"<path>: <source line>": "<reason>"`. */
+const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
+  'layout/dockview-adapter.ts: const x = document.createElement("button");':
+    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+  "panels/preview/GoToFrame.tsx: <form":
+    "a form is how Enter reaches the dialog; it wraps one kit NumberField; becomes a kit Form if a second one appears",
+  "panels/preview/PreviewPanel.tsx: <div":
+    "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
+  "shell/MenuBar.tsx: <button":
+    "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
+  'panels/preview/Transport.tsx: role="slider"':
+    "the frame scrub bar is a frame-accurate custom control; becomes a kit Scrubber when the M3 Timeline needs it",
+  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">':
+    "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
+  'commands/Palette.tsx: role="option"':
+    "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
+};
+const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
+  'layout/dockview-adapter.ts: \'<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" \' +':
+    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
+};
+
+const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
+  "layout/layout.css: body.k-dragging, body.k-dragging *":
+    "a drag locks the cursor and text selection over the whole window, whatever is under the pointer",
+  "shell/shell.css: .k-status-slot > *":
+    "a slot hosts any extension's status component and keeps it flush with the bar's height",
+  "output/output.css: .k-output-row > .k-tip-anchor":
+    "places the chevron's tooltip anchor in the row (top-aligned, negative margin); becomes a placement prop on IconButton when a second row needs it",
+};
+
+describe("interactive elements", () => {
+  it("no raw interactive element outside the kit", () => {
+    const found = outsideKit("script").flatMap((f) => interactiveFindings(f, read(f)));
+    const { unlisted, stale, noReason } = checkOptOuts(found, INTERACTIVE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const f = (src: string): string[] => interactiveFindings("x.tsx", src);
+    for (const bad of [
+      "<button>x</button>",
+      '<button type="button" onClick={go}>x</button>',
+      "<BUTTON>x</BUTTON>",
+      "<bUtton>x</bUtton>",
+      '<input type="checkbox" />',
+      "<input type='range' min={0} />",
+      '<input\n  type="radio"\n/>',
+      "<INPUT type=text />",
+      '<input type={"che" + "ckbox"} />',
+      "<select><option>a</option></select>",
+      "<textarea />",
+      "<dialog open>x</dialog>",
+      "<details><summary>x</summary></details>",
+      'el.innerHTML = "<button>x</button>";',
+      "el.innerHTML = '<input type=range>';",
+      'el.insertAdjacentHTML("beforeend", `<select></select>`);',
+      'const b = document.createElement("button");',
+      "const b = document.createElement('input');",
+      "const b = document.createElement(`select`);",
+      'const b = document.createElement("BUTTON");',
+      'const b = document.createElement( "textarea" );',
+      'const b = React.createElement("button", null, "x");',
+      'const b = createElement("dialog");',
+      'const b = document.createElementNS("http://www.w3.org/1999/xhtml", "button");',
+      'const b = document.createElement("but" + "ton");',
+      'const b = document.createElement("but".concat("ton"));',
+      'const b = document.createElement(["but", "ton"].join(""));',
+      'const b = document.createElement(`but${"ton"}`);',
+      'const b = document.createElement("\\x62utton");',
+      'const b = document.createElement("\\u0062utton");',
+      "<div contentEditable />",
+      '<div contentEditable="true" />',
+      '<div contenteditable="plaintext-only" />',
+      "<div contentEditable={true} />",
+      "el.contentEditable = 'true';",
+      'el.setAttribute("contenteditable", "true");',
+      'el.setAttribute("content" + "Editable", "true");',
+      'document.designMode = "on";',
+      '<div role="button" />',
+      "<div role='checkbox' />",
+      '<div role="switch" />',
+      '<div role="slider" />',
+      '<div role="menu" />',
+      '<div role="menuitem" />',
+      '<div role="menubar" />',
+      '<div role="tab" />',
+      '<div role="tablist" />',
+      '<div role="listbox" />',
+      '<div role="option" />',
+      '<div role="combobox" />',
+      '<div role="dialog" />',
+      '<div role="BUTTON" />',
+      '<div role="  button " />',
+      '<div role="presentation button" />',
+      '<div role={"button"} />',
+      "<div role={`tab`} />",
+      '<div role={on ? "button" : undefined} />',
+      '<div role="but" + "ton" />',
+      '<div role={"but" + "ton"} />',
+      '<div role="\\u0062utton" />',
+      '<div role="but\\x74on" />',
+      'const p = { role: "button" };',
+      'const p = { "role": "tab" };',
+      'const role = "tab";',
+      "el.isContentEditable = true; el.contentEditable = 'true';",
+      'Object.assign(el, { role: "button" });',
+      'el.role = "button";',
+      'el["role"] = "button";',
+      'el.setAttribute("role", "button");',
+      "el.setAttribute('role', 'slider');",
+      'el.setAttribute("ROLE", "tab");',
+      'el.setAttribute("ro" + "le", "button");',
+      'el.setAttribute("role", "but" + "ton");',
+      'el.setAttribute("role", ["but", "ton"].join(""));',
+      'el.setAttribute("role", `but${"ton"}`);',
+      'el.setAttribute("role", "\\x62utton");',
+      'el.setAttribute("role", on ? "button" : "x");',
+      'el.innerHTML = "<p role=button>x</p>";',
+      'el.innerHTML = "<p role=\\"tab\\">x</p>";',
+      'el.innerHTML = \'<p class="a" role="menuitem">x</p>\';',
+      'el.innerHTML = "<p role=\\"&#98;utton\\">x</p>";',
+      "<div tabIndex={0} onClick={go} />",
+      "<div tabIndex={-1} onClick={go}>x</div>",
+      "<span\n  tabIndex={0}\n  onClick={() => go()}\n/>",
+      "<li tabIndex={0} onKeyDown={go}>x</li>",
+      "<div onClick={go} tabIndex={0}>x</div>",
+      '<div tabindex="0" onClick={go} />',
+      '<div className="a>b" tabIndex={0} onClick={() => a > b} />',
+      '<p>see http://x.com <b role="button">x</b></p>',
+      "<div tabIndex={0} onClickCapture={go} />",
+      "<div tabIndex={0} onKeyDownCapture={go} />",
+      "<div tabIndex={0} onPointerUp={go} />",
+      "<div tabIndex={0} onMouseUp={go} />",
+      "<div tabIndex={0} onTouchEnd={go} />",
+      "<div tabIndex={0} onPointerDown={go} />",
+      "<div onClick={go} />",
+      "<div onPointerDown={go} />",
+      "<div onPointerUp={go} />",
+      "<div onMouseDown={go} />",
+      "<div onMouseUp={go} />",
+      "<div onTouchEnd={go} />",
+      "<div onClickCapture={go} />",
+      "<span onPointerDownCapture={go} />",
+      '<a href="https://example.com">x</a>',
+      '<a className="x" href={url} onClick={go}>x</a>',
+      '<a className={a > b ? "x" : "y"} href="#">x</a>',
+      "el.innerHTML = '<a href=\"x\">y</a>';",
+      "<form onSubmit={go} />",
+      "<FORM />",
+      "<iframe src={x} />",
+      "<video controls src={x} />",
+      "<audio controls />",
+      'el.innerHTML = "<video controls></video>";',
+      'el.tabIndex = 0;\nel.addEventListener("click", go);',
+      'el.setAttribute("tabindex", "0");\nel.addEventListener("keydown", go);',
+      "el.tabIndex = 0; el.addEventListener(`mousedown`, go);",
+      'React.createElement("div", { tabIndex: 0, onClick: go });',
+      'React.createElement("div", { onKeyDown: go, tabIndex: 0 });',
+      'createElement("div", { tabIndex: 0, onClickCapture: go });',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      "<Button>x</Button>",
+      "<IconButton icon={x} label={y} />",
+      "<Checkbox label={x} checked onChange={f} />",
+      "<Slider label={x} />",
+      "<Select label={x} />",
+      "<TextField label={x} />",
+      "<Dialog open>x</Dialog>",
+      "<RowButton onClick={f}>x</RowButton>",
+      "<Input />",
+      "<Menu at={a} items={b} />",
+      "<div className={x} />",
+      '<div role="presentation" />',
+      '<div role="img" aria-label="x" />',
+      '<div role="tooltip" />',
+      '<div role="group" />',
+      '<div role="separator" />',
+      'if (el.getAttribute("role") === "button") x();',
+      "if (props.role === 'tab') x();",
+      'el.setAttribute("aria-label", "button");',
+      'el.setAttribute("data-role", "button");',
+      '<div data-role="button" />',
+      "<div tabIndex={0} />",
+      "<div tabIndex={0} onFocus={go} />",
+      "<div onPointerEnter={go} onPointerLeave={go} />",
+      "<div onKeyDown={go} />",
+      "<Foo onPointerDown={go} onClick={go} />",
+      "<video src={x} />",
+      "<audio />",
+      "<a>no link</a>",
+      'el.tabIndex = 0;\nel.addEventListener("focus", go);',
+      // a -1 tabIndex is focus by script only, not a control
+      'el.tabIndex = -1;\nel.addEventListener("click", go);',
+      'el.setAttribute("tabindex", "-1");\nel.addEventListener("click", go);',
+      'React.createElement("div", { tabIndex: -1, onKeyDown: go });',
+      "<div tabIndex={-1} onKeyDown={go} />",
+      'el.addEventListener("click", go);',
+      'const t = React.createElement("div", { tabIndex: 0 });',
+      "if (el.isContentEditable) x();",
+      "const el = t as { isContentEditable?: boolean };",
+      "<div onPointerMove={go} />",
+      'const t = document.createElement("div");',
+      "const t = createElement(TabMenu, { at });",
+      "const t = createElement(def.component, def.props ?? {});",
+      'const s = "the button and the input";',
+      "const s = 'a < button and b > input';",
+      "const a = 1 <button_count;",
+      "// <button> in a comment\nconst a = 1;",
+      '/* role="button" */\nconst a = 1;',
+      '/**\n * <input type="checkbox" />\n */\nconst a = 1;',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("the opt-outs are counted: one more identical line fails", () => {
+    const twice = checkOptOuts(["a.tsx: <button", "a.tsx: <button"], {
+      "a.tsx: <button": "a reason",
+    });
+    expect(twice.unlisted).toEqual(["a.tsx: <button"]);
+    const src = "<button>a</button>\n<button>a</button>\n";
+    expect(interactiveFindings("a.tsx", src)).toHaveLength(2);
+  });
+
+  it("lists the opt-outs (with their reasons)", () => {
+    expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
+      [
+        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
+        'commands/Palette.tsx: role="option"',
+        'layout/dockview-adapter.ts: const x = document.createElement("button");',
+        "panels/preview/GoToFrame.tsx: <form",
+        "panels/preview/PreviewPanel.tsx: <div",
+        'panels/preview/Transport.tsx: role="slider"',
+        "shell/MenuBar.tsx: <button",
+      ].sort(),
+    );
+    for (const [key, o] of Object.entries(INTERACTIVE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+describe("kit classes in markup", () => {
+  it("kitClasses reads the kit's markup, not its stylesheet", () => {
+    const kit = kitClasses();
+    for (const c of [
+      "k-btn",
+      "k-iconbtn",
+      "k-status-item",
+      "k-field",
+      "k-field-label",
+      "k-kbd",
+      "k-icon",
+    ])
+      expect(kit.has(c), c).toBe(true);
+    // new primitives
+    for (const c of ["k-rowbtn", "k-checkbox", "k-slider", "k-fieldset"])
+      expect(kit.has(c), c).toBe(true);
+    // app classes are not kit classes
+    for (const c of ["k-palette-list", "k-start-recent-item", "k-check-row", "k-transport"])
+      expect(kit.has(c), c).toBe(false);
+  });
+
+  it("kit class names are used only by the kit", () => {
+    const kit = kitClasses();
+    const found = outsideKit("script").flatMap((f) => kitClassFindings(f, read(f), kit));
+    const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CLASS_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const kit = new Set(["k-btn", "k-iconbtn", "k-kbd", "k-icon"]);
+    const f = (src: string): string[] => kitClassFindings("x.tsx", src, kit);
+    for (const bad of [
+      '<span className="k-kbd">x</span>',
+      '<span className="a k-kbd b">x</span>',
+      "<span className='k-kbd' />",
+      "<span className={`k-kbd`} />",
+      '<span className={on ? "k-kbd" : "x"} />',
+      '<span className="K-KBD" />',
+      '<span className="k-btn--primary" />',
+      '<span className="k-iconbtn--sm" />',
+      '<span className={"k-" + "kbd"} />',
+      '<span className={"k-k" + "bd"} />',
+      '<span className={["k", "kbd"].join("-")} />',
+      '<span className={"k-".concat("kbd")} />',
+      '<span className={`k-${"kbd"}`} />',
+      '<span className="k-\\x6bbd" />',
+      '<span className="\\u006b-kbd" />',
+      'el.classList.add("k-kbd");',
+      'el.className = "k-kbd";',
+      'el.setAttribute("class", "k-kbd");',
+      "el.innerHTML = '<span class=\"k-icon k-icon--sm\"></span>';",
+      'const s = `<span class="k-kbd">`;',
+      'document.querySelector(".k-kbd");',
+      'cx("k-kbd", extra);',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      '<span className="k-palette-kbd" />',
+      '<span className="k-kbd-x" />',
+      '<span className="k-check-row" />',
+      '<span data-k-kbd="1" />',
+      '<span style={{ color: "var(--k-kbd)" }} />',
+      '<span className="kbd" />',
+      '<span className="my-k-kbd" />',
+      "// k-kbd in a comment\nconst a = 1;",
+      '/* "k-kbd" */\nconst a = 1;',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("no stylesheet outside the kit selects a kit class", () => {
+    const kit = kitClasses();
+    const found = outsideKit("css").flatMap((f) => kitClassCssFindings(f, read(f), kit));
+    const { unlisted, stale, noReason } = checkOptOuts(found, KIT_CSS_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the CSS guard catches the ways around it", () => {
+    const kit = new Set(["k-iconbtn", "k-tip-anchor", "k-icon"]);
+    const f = (css: string): string[] => kitClassCssFindings("x.css", css, kit);
+    for (const bad of [
+      ".k-iconbtn { width: 1px; }",
+      ".k-iconbtn--sm { width: 1px; }",
+      ".row .k-iconbtn:hover { top: 0; }",
+      ".row > .k-tip-anchor { top: 0; }",
+      "a, .k-iconbtn { top: 0; }",
+      "button.k-iconbtn[aria-pressed] { top: 0; }",
+      ".K-ICONBTN { top: 0; }",
+      ".k-ic\\6f nbtn { top: 0; }",
+      ":is(.row, .k-iconbtn) { top: 0; }",
+      "@media (min-width: 1px) { .k-iconbtn { top: 0; } }",
+      '[class*="k-iconbtn"] { top: 0; }',
+      "[class~=k-iconbtn] { top: 0; }",
+      "[class^='k-tip-anchor'] { top: 0; }",
+      // a piece of a kit class
+      '[class*="iconbtn"] { top: 0; }',
+      "[class^=k-ic] { top: 0; }",
+      '[class$="btn" i] { top: 0; }',
+      '[class*=""] { top: 0; }',
+      // an element a kit control is made of
+      ".k-output-row button { top: 0; }",
+      ".k-output-row > svg { top: 0; }",
+      "button.k-row { top: 0; }",
+      "input[type=text] { top: 0; }",
+      ".row label:hover { top: 0; }",
+      "a, select { top: 0; }",
+      // anything else a kit component is made of, and the selectors that reach all of it
+      ".k-panel-error h2 { top: 0; }",
+      ".k-x > span { top: 0; }",
+      ".k-x section { top: 0; }",
+      ".k-x > div { top: 0; }",
+      ".k-x p { top: 0; }",
+      ".k-x * { top: 0; }",
+      ".k-x > * { top: 0; }",
+      "body.k-dragging, body.k-dragging * { top: 0; }",
+      "[type=checkbox] { top: 0; }",
+      '[role="button"] { top: 0; }',
+      ".k-x [data-k] { top: 0; }",
+      '[class*="output"] { top: 0; }',
+      "[data-k-iconbtn] { top: 0; }",
+      '[class*=" k-b"] { top: 0; }',
+      '[class*="  k-iconbtn "] { top: 0; }',
+      '[class~=" "] { top: 0; }',
+    ])
+      expect(f(bad), bad).not.toEqual([]);
+    for (const ok of [
+      ".k-output-row { top: 0; }",
+      ".k-iconbtn-like { top: 0; }",
+      ".k-output-row dd, .k-output-row dt { top: 0; }",
+      '.k-row[data-kind="button"]:hover { top: 0; }',
+      '.k-row[class*="k-output"] { top: 0; }',
+      '.k-row[data-kind="button"] { top: 0; }',
+      ".k-row:not(.k-on) { top: 0; }",
+      "/* .k-iconbtn */ em { top: 0; }",
+      "em { content: '.k-iconbtn'; }",
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("each class is styled by one stylesheet", () => {
+    const owners = new Map<string, string[]>();
+    for (const f of outsideKit("css"))
+      for (const c of selectedClasses(read(f))) owners.set(c, [...(owners.get(c) ?? []), rel(f)]);
+    const shared = [...owners]
+      .filter(([, files]) => files.length > 1)
+      .map(([c, f]) => `${c}: ${f}`);
+    expect(shared).toEqual([]);
+  });
+
+  it("an extension styles only its own namespace", () => {
+    const found = outsideKit("css").flatMap((f) => {
+      const m = /^extensions\/([^/]+)\//.exec(rel(f));
+      return m ? extensionCssFindings(m[1] as string, read(f)).map((c) => `${rel(f)}: .${c}`) : [];
+    });
+    expect(found).toEqual([]);
+    expect(
+      extensionCssFindings("check-count", ".k-check-count { } .k-check-count-n:hover { }"),
+    ).toEqual([]);
+    expect(
+      extensionCssFindings("check-count", ".k-check-counter { } .k-badge .k-check-count { }"),
+    ).toEqual(["k-check-counter", "k-badge"]);
+    expect(extensionCssFindings("a", '.k-a [class*="k-b"], .k-b-c { }')).toEqual(["k-b-c"]);
+  });
+
+  it("a second identical line is a second finding", () => {
+    const kit = new Set(["k-kbd"]);
+    expect(
+      kitClassFindings("a.tsx", '<b className="k-kbd" />\n<b className="k-kbd" />\n', kit),
+    ).toHaveLength(2);
+    expect(kitClassFindings("a.tsx", '<b className="k-kbd k-kbd" />\n', kit)).toHaveLength(1);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(KIT_CLASS_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A kit component's `className` is for placement only
+
+/** Properties that place a component; anything else restyles it. */
+const PLACEMENT =
+  /^(?:margin(?:-[\w-]+)?|inset(?:-[\w-]+)?|top|right|bottom|left|position|grid(?:-[\w-]+)?|flex(?:-[\w-]+)?|order|align-self|justify-self|place-self|translate|min-width)$/;
+
+/**
+ * The `k-*` classes passed as `className` to a component (`<Name className=...>`) in `src`. Every
+ * component counts, not only kit imports: a local wrapper (`MenuButton` in Transport.tsx) hands its
+ * `className` on to a kit component.
+ */
+/**
+ * Every component opening tag (`<Name ...>`, braces and quotes balanced) in folded source, with
+ * `top`: the same text with whatever is nested inside a prop's braces blanked, so an attribute
+ * found in `top` belongs to this tag (not to JSX passed in a prop, `footer={<div className=...>}`).
+ */
+function componentTags(text: string): { tag: string; top: string; index: number }[] {
+  const out: { tag: string; top: string; index: number }[] = [];
+  for (const m of text.matchAll(/<[A-Z][\w.]*(?=[\s/>])/g)) {
+    let depth = 0;
+    let quote = "";
+    let i = m.index + m[0].length;
+    for (; i < text.length; i++) {
+      const c = text[i] as string;
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = "";
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth <= 0) break;
+    }
+    const tag = text.slice(m.index, i);
+    let d = 0;
+    const top = [...tag]
+      .map((ch) => {
+        if (ch === "{") d++;
+        const kept = d === 0 || (d === 1 && ch === "{") ? ch : " ";
+        if (ch === "}") d--;
+        return kept;
+      })
+      .join("");
+    out.push({ tag, top, index: m.index });
+  }
+  return out;
+}
+
+export function kitCallerClasses(src: string): string[] {
+  const out = new Set<string>();
+  for (const { tag, top } of componentTags(fold(src))) {
+    const at = /\bclassName\s*=\s*/.exec(top);
+    if (!at) continue;
+    let rest = tag.slice(at.index + at[0].length);
+    if (rest.startsWith("{")) {
+      let d = 0;
+      let j = 0;
+      for (; j < rest.length; j++) {
+        if (rest[j] === "{") d++;
+        else if (rest[j] === "}" && --d === 0) break;
+      }
+      rest = rest.slice(0, j + 1);
+    } else rest = /^(["'])[^"']*\1/.exec(rest)?.[0] ?? "";
+    for (const s of rest.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g))
+      for (const t of classTokens(s[1] ?? s[2] ?? s[3] ?? "")) out.add(t);
+  }
+  return [...out];
+}
+
+/** `file: .class` for each class of `callers` that a rule of `rawCss` restyles beyond placement. */
+export function restyleFindings(file: string, rawCss: string, callers: Set<string>): string[] {
+  const text = stripComments(decodeCss(rawCss), "css");
+  const out = new Set<string>();
+  for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const props = cssDeclarations(`a{${m[2]}}`).map((d) => d.prop);
+    if (props.every((p) => PLACEMENT.test(p))) continue;
+    for (const sel of (m[1] as string).split(",")) {
+      const flat = sel.replace(/\[[^\]]*\]|\([^()]*\)/g, "").trim();
+      const subject = flat.split(/\s*[\s>+~]\s*/).pop() ?? "";
+      for (const c of subject.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) {
+        const name = (c[1] as string).toLowerCase();
+        if (callers.has(name)) out.add(`${rel(file)}: .${name}`);
+      }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Opt-outs: `"<path>: .<class>": "<reason>"`. A stale entry fails, so each goes when its rule
+ * does. (`k-kit-rowbtn` is the showcase's RowButton caller; the showcase is in `look/`.)
+ */
+const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
+  "panels/checks.css: .k-check-row":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "shell/shell.css: .k-start-recent-item":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/checks.css: .k-check-row--press":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "shell/shell.css: .k-start-notice":
+    "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",
+  "commands/commands.css: .k-palette-kbd":
+    "a reserved shortcut column: a minimum width and the keys aligned to its right edge",
+};
+
+describe("a kit component's className places it, never restyles it", () => {
+  it("callers' classes set only placement properties", () => {
+    const callers = new Set(outsideKit("script").flatMap((f) => kitCallerClasses(read(f))));
+    expect(callers.size).toBeGreaterThan(3);
+    const found = outsideKit("css").flatMap((f) => restyleFindings(f, read(f), callers));
+    const { unlisted, stale, noReason } = checkOptOuts(found, RESTYLE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const imp = 'import { IconButton as IB, Button } from "../look/kit/IconButton.js";\n';
+    expect(kitCallerClasses(`${imp}<IB className="k-zoom-btn" text="Fit" label="Zoom" />`)).toEqual(
+      ["k-zoom-btn"],
+    );
+    expect(
+      kitCallerClasses(
+        `${imp}<Button\n  variant="ghost"\n  className={on ? "k-a" : \`k-b\`}\n>x</Button>`,
+      ),
+    ).toEqual(["k-a", "k-b"]);
+    expect(kitCallerClasses(`${imp}<Button className={"k-" + "c"}>x</Button>`)).toEqual(["k-c"]);
+    expect(kitCallerClasses('<MenuButton label="Zoom" className="k-a">x</MenuButton>')).toEqual([
+      "k-a",
+    ]);
+    expect(
+      kitCallerClasses(`${imp}<Button footer={<div className="k-a" />} className="k-b">x</Button>`),
+    ).toEqual(["k-b"]);
+    expect(kitCallerClasses(`${imp}<div className="k-a" />`)).toEqual([]);
+    const c = new Set(["k-zoom-btn"]);
+    const f = (css: string) => restyleFindings("x.css", css, c);
+    for (const bad of [
+      ".k-zoom-btn { width: auto; }",
+      ".k-zoom-btn { margin: 0; font-family: var(--k-font-mono); }",
+      ".row > .k-zoom-btn:hover { color: var(--k-text); }",
+      ".a, .k-zoom-btn { padding: 0; }",
+      "@media (min-width: 1px) { .k-zoom-btn { font-size: var(--k-text-sm); } }",
+      ".k-zoom-b\\74 n { width: auto; }",
+    ])
+      expect(
+        f(bad).map((x) => x.replace(/^.*: /, "")),
+        bad,
+      ).toEqual([".k-zoom-btn"]);
+    for (const ok of [
+      ".k-zoom-btn { margin-left: auto; grid-column: 2; align-self: start; }",
+      ".k-zoom-btn { position: absolute; inset: 0; min-width: var(--k-space-6); }",
+      ".k-zoom-btn .k-icon { color: red; }",
+      ".k-zoom-btn:not(.k-zoom-btn) span { width: 0; }",
+      ".k-other { width: auto; }",
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(RESTYLE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \.\S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The error tone has one shape
+
+/**
+ * The lines where a component in the error tone (`tone="bad"`) is given the warning triangle. An
+ * error is an octagon (`ErrorIcon`) everywhere, so the shape says "error" without colour (WCAG 1.4.1).
+ */
+export function errorShapeFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const found: string[] = [];
+  for (const { tag, top, index } of componentTags(text)) {
+    const tone = /\btone\s*=\s*/.exec(top);
+    const value = tone ? tag.slice(tone.index + tone[0].length) : "";
+    if (!/^(?:["']bad["']|\{\s*["'`]bad["'`]\s*\})/.test(value)) continue;
+    const at = /\bicon\s*=\s*\{/.exec(top);
+    if (at && /^\{\s*\(?\s*<AlertIcon\b/.test(tag.slice(at.index + at[0].length - 1)))
+      found.push(finding(file, lineAt(text, index)));
+  }
+  return found;
+}
+
+describe("the error tone has one shape", () => {
+  it("no error-toned component shows the warning triangle", () => {
+    const found = outsideKit("script").flatMap((f) => errorShapeFindings(f, read(f)));
+    expect(found).toEqual([]);
+  });
+
+  it("the guard catches its samples", () => {
+    const f = (src: string): string[] => errorShapeFindings("x.tsx", src);
+    for (const bad of [
+      '<Badge name="output" tone="bad" icon={<AlertIcon />} count={n} />',
+      '<Notice tone="bad" icon={<AlertIcon />} live={false}>x</Notice>',
+      '<EmptyState\n  icon={<AlertIcon />}\n  title={t}\n  tone="bad"\n/>',
+      "<Notice tone={'bad'} icon={ <AlertIcon size=\"sm\" /> }>x</Notice>",
+    ])
+      expect(f(bad), bad).toHaveLength(1);
+    for (const ok of [
+      '<Badge name="error" tone="bad" icon={<ErrorIcon />} count={n} />',
+      '<Badge name="warning" tone="warn" icon={<AlertIcon />} count={n} />',
+      '<EmptyState icon={<AlertIcon />} title="All checks pass" />',
+      '<Dialog tone="bad" footer={<Badge tone="warn" icon={<AlertIcon />} />} />',
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+});

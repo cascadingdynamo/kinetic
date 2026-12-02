@@ -140,9 +140,129 @@ describe("checks", () => {
       await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
     ).toBe("stable");
     // Changes are announced politely, in words.
+    await vi.waitFor(async () =>
+      expect(
+        await a.ui(
+          "document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent",
+        ),
+      ).toBe("2 errors, 1 warning"),
+    );
+  });
+
+  it("the Live Checks summary is a badge group with the words in its label", async () => {
+    const { a } = await open("ok");
+    await a.ui(
+      "(window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [{ severity: 'error', message: 'a' }, { severity: 'error', message: 'b' }, { severity: 'warning', message: 'c' }], subscribe: () => () => {} }), 0)",
+    );
+    await a.ui("window.__kineticTest.api.runCommand('window.show.checks').then(() => 0)");
+    const GROUP = "document.querySelector('[data-panel-body=checks] [data-badge-group]')";
+    await vi.waitFor(async () => expect(await a.ui(`!!${GROUP}`)).toBe(true), { timeout: 15000 });
     expect(
-      await a.ui("document.querySelector('[data-status=checks] [role=status]')?.textContent"),
-    ).toBe("2 errors, 1 warning");
+      await a.ui(
+        `[...${GROUP}.querySelectorAll('[data-badge]')].map(b => b.dataset.badge + ':' + b.textContent)`,
+      ),
+    ).toEqual(["error:2", "warning:1"]);
+    // The words: for assistive technology only. The status bar count is the one live voice.
+    expect(await a.ui(`${GROUP}.querySelector('[role=status]')`)).toBeNull();
+    expect(await a.ui(`${GROUP}.querySelector('.k-visually-hidden').textContent`)).toBe(
+      "2 errors, 1 warning",
+    );
+    // No visible sentence: nothing that is painted spells the counts out.
+    expect(
+      await a.ui(`(() => {
+        const panel = document.querySelector('[data-panel-body=checks]');
+        const hidden = new Set(panel.querySelectorAll('.k-visually-hidden'));
+        const w = document.createTreeWalker(panel.querySelector('.k-checks-summary'), NodeFilter.SHOW_TEXT);
+        const seen = [];
+        for (let n = w.nextNode(); n; n = w.nextNode())
+          if (!hidden.has(n.parentElement) && n.textContent.trim()) seen.push(n.textContent.trim());
+        return seen;
+      })()`),
+    ).toEqual(["2", "1"]);
+    // No second live region: the old summary line is gone and the panel does not repeat the bar.
+    expect(
+      await a.ui("document.querySelectorAll('[data-panel-body=checks] [role=status]').length"),
+    ).toBe(0);
+    expect(
+      await a.ui("document.querySelectorAll('[data-status=checks] [role=status]').length"),
+    ).toBe(1);
+  });
+
+  it("the count's live region is announced at most once a second, the final text last", async () => {
+    const { a } = await open("ok");
+    const REGION = "document.querySelector('[data-status=checks] [role=status]')";
+    await vi.waitFor(
+      async () => expect(await a.ui(`${REGION}?.textContent`)).toBe("All checks pass"),
+      {
+        timeout: 15000,
+      },
+    );
+    // The region was on the page before its first change.
+    await a.ui(`(() => {
+      window.__said = [];
+      new MutationObserver(() => window.__said.push([performance.now(), ${REGION}.textContent]))
+        .observe(${REGION}, { childList: true, characterData: true, subtree: true });
+      let n = 0; const subs = new Set();
+      window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.churn',
+        get: () => Array.from({ length: n }, () => ({ severity: 'warning', message: 'w' })),
+        subscribe: (f) => { subs.add(f); return () => subs.delete(f) } });
+      window.__churn = (k) => { n = k; for (const f of subs) f(); };
+      return 0; })()`);
+    // Five changes inside one call (in the page, so test-runner load cannot stretch them).
+    const churn = (await a.ui(`(async () => {
+      const t0 = performance.now();
+      for (const k of [1, 2, 3, 4, 5]) { window.__churn(k); await new Promise((r) => setTimeout(r, 60)); }
+      return performance.now() - t0; })()`)) as number;
+    await vi.waitFor(async () => expect(await a.ui(`${REGION}.textContent`)).toBe("5 warnings"), {
+      timeout: 5000,
+    });
+    const said = (await a.ui("window.__said")) as [number, string][];
+    const GAP = 1000; // ANNOUNCE_GAP_MS
+    expect(said.at(-1)?.[1]).toBe("5 warnings");
+    // However long the churn took: announcements are a gap apart, and there are few of them.
+    for (let i = 1; i < said.length; i++)
+      expect((said[i]?.[0] ?? 0) - (said[i - 1]?.[0] ?? 0)).toBeGreaterThanOrEqual(GAP - 50);
+    expect(said.length).toBeLessThanOrEqual(Math.ceil(churn / GAP) + 1);
+  });
+
+  it("the summary badges keep their width from 0 to 99+ checks", async () => {
+    const { a } = await open("ok");
+    await a.ui("window.__kineticTest.api.runCommand('window.show.checks').then(() => 0)");
+    const MEASURE = `(() => {
+      const g = document.querySelector('[data-panel-body=checks] [data-badge-group]');
+      const row = document.querySelector('[data-panel-body=checks] .k-check');
+      if (!g || !row) return null;
+      const r = g.getBoundingClientRect();
+      return [r.left, r.width, r.height, row.getBoundingClientRect().top];
+    })()`;
+    const seen: unknown[] = [];
+    for (const [e, w] of [
+      [0, 1],
+      [1, 1],
+      [120, 0],
+    ] as const) {
+      await a.ui(
+        `(() => { window.__off?.(); window.__off = window.__kineticTest.api.registerCheckSource({ id: 'test.src', get: () => [...Array.from({ length: ${e} }, () => ({ severity: 'error', message: 'e' })), ...Array.from({ length: ${w} }, () => ({ severity: 'warning', message: 'w' }))], subscribe: () => () => {} }); return 0; })()`,
+      );
+      await vi.waitFor(async () => expect(await a.ui(`${MEASURE} !== null`)).toBe(true), {
+        timeout: 15000,
+      });
+      await vi.waitFor(
+        async () =>
+          expect(
+            await a.ui("document.querySelectorAll('[data-panel-body=checks] .k-check').length"),
+          ).toBe(e + w),
+        { timeout: 15000 },
+      );
+      seen.push(await a.ui(MEASURE));
+    }
+    expect(
+      await a.ui(
+        "[...document.querySelectorAll('[data-panel-body=checks] .k-checks-summary [data-badge]')].map(b => b.textContent)",
+      ),
+    ).toEqual(["99+"]);
+    expect(seen[1]).toEqual(seen[0]);
+    expect(seen[2]).toEqual(seen[0]);
   });
 
   it("the status bar count opens the Live Checks panel", async () => {
@@ -176,14 +296,22 @@ describe("checks", () => {
     // Playback reaches the clip at frame 20 (about 0.7 s) and draw() hangs there.
     await sleep(1500);
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
-    let slowest = 0;
-    for (let i = 0; i < 5; i++) {
-      const t = Date.now();
-      await a.ui("1 + 1");
-      slowest = Math.max(slowest, Date.now() - t);
-      await sleep(100);
-    }
+    // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
+    // A round trip from the test would also time the test runner and Electron's main process,
+    // which an oversubscribed CPU can stall for a second while the page itself stays responsive.
+    const slowest = await a.ui(`(async () => {
+      let worst = 0;
+      for (let i = 0; i < 5; i++) {
+        const t = performance.now();
+        await new Promise((r) => setTimeout(r, 0));
+        worst = Math.max(worst, performance.now() - t);
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return worst;
+    })()`);
     expect(slowest).toBeLessThan(200);
+    // the hang was still live while it was timed
+    expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0);
 
     // The watchdog stops the clip: an error row appears, the picture shows the placeholder.
     await vi.waitFor(

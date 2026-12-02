@@ -48,7 +48,7 @@
 - #4 series: one series per project, shared identity, strong asset browser.
 
 ## Extensions investigation
-Done on branch `ext-investigation` (never merge into M2): write-up `docs/superpowers/spikes/2026-12-01-extensions-investigation.md`. A "Project info" panel and command work behind a small API facade. Next steps: freeze a versioned `kineticApi` with contract tests, build Problems and the M3 Inspector through it, then a plugin format. Six open questions for the owner are in the write-up. Upload and scheduling are base features.
+Done on branch `ext-investigation` (never merge into M2): write-up `docs/superpowers/spikes/2026-12-01-extensions-investigation.md` (since copied onto the main line, so it outlives the branch). A "Project info" panel and command work behind a small API facade. Next steps: freeze a versioned `kineticApi` with contract tests, build Problems and the M3 Inspector through it, then a plugin format. Six open questions for the owner are in the write-up. Upload and scheduling are base features.
 
 ## Repo-config incident
 In a worktree, the pre-commit hook leaked `GIT_DIR` into the docs test helpers, which damaged the shared `.git/config` (`core.bare=true`, junk user, junk commits pushed). The owner restored it. Fix (68c00ed): hooks and test helpers strip `GIT_*` from the environment, with a regression test. Never run git commands from hooks or scripts without stripping `GIT_*`. Before committing check `git config user.name` is `cascade` and `core.bare` is `false`.

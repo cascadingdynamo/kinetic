@@ -7,8 +7,11 @@
  */
 import { useRef } from "react";
 import { runCommand } from "../commands/registry.js";
-import { CloseIcon, FolderIcon } from "../look/icons.js";
+import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
+import { Notice } from "../look/kit/Notice.js";
+import { RowButton } from "../look/kit/RowButton.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   folderName,
   openProjectFolder,
@@ -17,15 +20,6 @@ import {
   useRecent,
   useStartFailure,
 } from "../project.js";
-
-function FailureText({ failure }: { failure: StartFailure }) {
-  return (
-    <>
-      <CloseIcon />
-      <span className="k-start-error-text">{failure.message}</span>
-    </>
-  );
-}
 
 /** The recent list, with a row that just failed kept in its place even once it leaves the list. */
 function useRows(recent: string[], failure: StartFailure | null): string[] {
@@ -45,11 +39,16 @@ export function StartScreen() {
   const failure = useStartFailure();
   const rows = useRows(recent, failure);
   const rowFailure = failure?.slot === "recent" ? failure : null;
+  // A second identical failure is a new fact: its text differs by an invisible mark, so it is read again.
+  const turn = useRef<{ f: StartFailure | null; n: number }>({ f: null, n: 0 });
+  if (rowFailure && turn.current.f !== rowFailure)
+    turn.current = { f: rowFailure, n: turn.current.n + 1 };
+  const spoken = rowFailure ? rowFailure.message + (turn.current.n % 2 ? "" : "\u200b") : "";
   return (
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
         <div className="k-start-icon" aria-hidden="true">
-          <FolderIcon />
+          <FolderIcon size="lg" />
         </div>
         <h1 className="k-start-title">Open a project</h1>
         <p className="k-start-body">
@@ -67,9 +66,17 @@ export function StartScreen() {
           </Button>
           <Button onClick={() => void runCommand("file.openExample")}>Open example</Button>
           {failure?.slot === "actions" && (
-            <p className="k-start-error" data-start-error role="alert" title={failure.message}>
-              <FailureText failure={failure} />
-            </p>
+            <Notice
+              tone="bad"
+              urgent
+              truncate
+              icon={<ErrorIcon />}
+              title={failure.message}
+              className="k-start-notice"
+              data-start-error
+            >
+              {failure.message}
+            </Notice>
           )}
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
@@ -84,26 +91,35 @@ export function StartScreen() {
                 const failed = rowFailure?.dir === dir ? rowFailure : null;
                 return (
                   <li key={dir}>
-                    <button
-                      type="button"
+                    <RowButton
                       className="k-start-recent-item"
                       title={failed ? `${failed.message}\n${dir}` : dir}
                       onClick={() => void openProjectFolder(dir, "recent")}
                     >
                       <span className="k-start-recent-name">{folderName(dir)}</span>
                       {failed ? (
-                        <span className="k-start-error" data-start-error role="alert">
-                          <FailureText failure={failed} />
-                        </span>
+                        <Notice
+                          tone="bad"
+                          as="span"
+                          live={false}
+                          truncate
+                          icon={<ErrorIcon />}
+                          className="k-start-notice"
+                          data-start-error
+                        >
+                          {failed.message}
+                        </Notice>
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>
                       )}
-                    </button>
+                    </RowButton>
                   </li>
                 );
               })}
             </ul>
           )}
+          {/* The one voice for a failed recent row: the row itself is inside a button. */}
+          <Announce urgent>{spoken}</Announce>
         </section>
       </div>
     </div>

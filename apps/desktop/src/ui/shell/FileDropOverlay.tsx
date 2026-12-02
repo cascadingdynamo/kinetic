@@ -8,6 +8,7 @@
  * directory) before anything opens.
  */
 import { useEffect, useState } from "react";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import { openProjectFolder } from "../project.js";
 import { useStore } from "../store.js";
 
@@ -86,13 +87,18 @@ export function FileDropOverlay() {
     };
   }, []);
 
-  if (!over) return null;
+  // The live region is always on the page, so its text is noticed when the overlay appears.
   return (
-    <div className="k-drop" data-drop-overlay role="status">
-      <div className="k-drop-card">
-        <h2 className="k-drop-title">Open project</h2>
-        <p className="k-drop-body">Release to open this folder.</p>
-      </div>
-    </div>
+    <>
+      <Announce>{over ? "Open project. Release to open this folder." : ""}</Announce>
+      {over && (
+        <div className="k-drop" data-drop-overlay>
+          <div className="k-drop-card">
+            <h2 className="k-drop-title">Open project</h2>
+            <p className="k-drop-body">Release to open this folder.</p>
+          </div>
+        </div>
+      )}
+    </>
   );
 }

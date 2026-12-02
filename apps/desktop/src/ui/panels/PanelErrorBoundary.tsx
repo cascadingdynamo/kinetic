@@ -12,9 +12,10 @@ import { Component, createRef, type ErrorInfo, Fragment, type ReactNode } from "
 import { oneLine } from "../../shared/one-line.js";
 import { ipcMessage } from "../../shared/project-error.js";
 import { sendDiag } from "../diagnostics.js";
-import { AlertIcon } from "../look/icons.js";
+import { ErrorIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
+import { Notice } from "../look/kit/Notice.js";
 
 const MAX = 200;
 
@@ -99,9 +100,15 @@ export class PanelErrorBoundary extends Component<Props, State> {
     return (
       <div className="k-panel-error" data-panel-error={this.props.panelId} ref={this.box}>
         <EmptyState
-          icon={<AlertIcon />}
+          icon={<ErrorIcon />}
           title={view.title}
-          body={<span role="alert">{view.body}</span>}
+          tone="bad"
+          fill
+          body={
+            <Notice tone="bad" urgent as="span">
+              {view.body}
+            </Notice>
+          }
           actions={
             <Button variant="primary" onClick={this.retry}>
               Try again

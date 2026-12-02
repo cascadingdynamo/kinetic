@@ -1,8 +1,9 @@
 /*
- * Kinetic design tokens: the only source of colour, spacing, type, radius, size, focus and motion.
- * One dark theme, calm, with a video-editor feel. Kit and panel styles use var(--k-*) only: no
- * colour literal (hex, rgb, hsl, named) and no spacing, radius or type-size px outside this file
- * (test/unit/look-tokens.test.ts enforces the colour rule).
+ * Kinetic design tokens: the only source of colour, spacing, type, radius, size, line width,
+ * layer, shadow, focus and motion. One dark theme, calm, with a video-editor feel. Kit and panel
+ * styles use var(--k-*) only: no px, ms, z-index, shadow, radius or font size outside this file
+ * (test/unit/look-units.test.ts, look-motion.test.ts), and no colour literal (hex, rgb, hsl,
+ * named; test/unit/look-tokens.test.ts). How to add a token: docs/guide/look.md.
  *
  * TO RETHEME, change only the BASE colours below:
  *   surfaces  --k-bg, --k-panel, --k-panel-2   (darkest first)
@@ -67,6 +68,26 @@
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
+  --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
+  --k-shadow-tab-active: inset 0 var(--k-line-w-strong) 0 var(--k-accent); /* the active tab's top edge */
+  --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
+
+  /* Line widths */
+  --k-line-w: 1px; /* borders, dividers, rings */
+  --k-line-w-mid: 1.5px; /* the drag outlines */
+  --k-line-w-strong: 2px; /* dashed drop zones, the active tab edge */
+  --k-sr-size: 1px; /* the box of visually hidden text */
+
+  /* Layers, lowest to highest (nothing else sets a z-index) */
+  --k-z-under: -1; /* behind its parent */
+  --k-z-raise: 1; /* above siblings */
+  --k-z-dock-overlay: 50; /* Dockview's drop overlay */
+  --k-z-drag: 700; /* the layout outlines drawn while a panel is dragged */
+  --k-z-preview-full: 750; /* the full-window preview; menus, tips and toasts stay above */
+  --k-z-toast: 800;
+  --k-z-menu: 900;
+  --k-z-tip: 1000;
+  --k-z-drop: 1100; /* the file drop veil */
 
   /* Spacing: a 4px grid */
   --k-space-1: 4px;
@@ -84,6 +105,7 @@
   --k-text-md: 13px;
   --k-text-lg: 15px;
   --k-text-xl: 18px;
+  --k-tracking-tight: -0.01em; /* the app mark */
   --k-leading: 1.45;
   --k-leading-tight: 1.35;
   --k-weight-strong: 600;
@@ -98,6 +120,7 @@
   --k-bar-h: 32px; /* menu bar */
   --k-status-h: 24px; /* status bar */
   --k-tab-h: 32px; /* panel tab strip */
+  --k-dock-sash: 4px; /* Dockview's fixed sash width: not ours to change */
   --k-sash-hit: 8px; /* grab area of a divider between panels (the line itself stays 1px) */
 
   /* Sizes of particular components */
@@ -122,6 +145,11 @@
   --k-playhead: 12px; /* preview scrub bar: the playhead knob */
   --k-playhead-line: 2px;
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
+  --k-kit-side-min: 260px; /* the showcase's side column */
+  --k-kit-row-min: 200px; /* the showcase's second row */
+  --k-settings-size-w: 7em; /* the settings dialog's size field */
+  --k-kit-tile-min: 200px; /* a showcase tile */
+  --k-report-pre-max-h: 200px; /* the crash report's text box */
   --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
@@ -133,6 +161,7 @@
   --k-dur: 220ms;
   --k-dur-snap: 180ms; /* outlines settling, a dragged panel snapping back */
   --k-ease: cubic-bezier(0.2, 0, 0, 1);
+  --k-ease-in: cubic-bezier(0.42, 0, 1, 1); /* the ease-in curve: a ghost flying back */
 }
 
 @media (prefers-reduced-motion: reduce) {

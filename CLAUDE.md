@@ -2,19 +2,20 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-01-after-extension-api.md`.
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md`.
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
+- **Issues:** a PR says `Closes #N` for each issue it resolves and `Part of #N` for partial work (`.github/pull_request_template.md`). Every handoff does an issue sweep (close, link or comment on what the work touched) and a branch cleanup: delete merged branches, and before deleting a branch that docs point at, copy what they need onto the main line first.
 
 ## UI rules (from the owner)
 - "If you need text to explain it, it's usually bad UI or bad UX." Fix the picture before adding labels or hints.
 - No content shifts, horizontal or vertical: reserve space, overlay instead of insert, keep scrollbar gutters stable.
 - No "default AI" styling: no accent side stripes, glows, gradient fills, tracked-caps eyebrows, or everything-a-pill.
 - In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports). The words still go in the tooltip and the accessible label.
-- Look: "tight but approachable". Design tokens only.
+- Look: "tight but approachable". Design tokens only. Enforced by the look guards; see docs/guide/look.md.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
 
 ## Commits and versions
@@ -84,7 +85,9 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 ## Commands
 - `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
-- `npm run check` the above plus integration tests (before finishing work)
+- `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always)
+- `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog

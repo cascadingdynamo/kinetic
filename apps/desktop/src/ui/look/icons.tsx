@@ -1,14 +1,52 @@
 /**
  * Inline SVG icons (the CSP blocks icon fonts and remote images). 16x16 grid, 1.5px strokes in
  * currentColor, so an icon takes its colour from the text around it. Decorative: pair each with a
- * text label or an IconButton `label`.
+ * text label or an IconButton `label`. Every icon takes `size` ("sm" 14px, "md" 16px by default,
+ * "lg" 20px; the `--k-icon*` tokens): size is a prop, never a CSS restyle. It is the only file that
+ * draws SVG (test/unit/look-icons.test.ts). To add one, see docs/guide/look.md ("Icons").
  */
-import type { ReactNode } from "react";
+import { createContext, type ReactNode, useContext } from "react";
 
-function Svg({ children }: { children: ReactNode }) {
+export type IconSize = "sm" | "md" | "lg";
+
+export interface IconProps {
+  size?: IconSize | undefined;
+}
+
+/**
+ * The size an icon takes when it is not given one: a kit component that fixes the size of the
+ * icon inside it (a Badge, a StatusItem, an EmptyState, a "lg" IconButton) provides it, so an
+ * explicit `size` prop always wins and no CSS has to restyle the icon.
+ */
+const IconSizeContext = createContext<IconSize | undefined>(undefined);
+
+export function IconSizeProvider({
+  size,
+  children,
+}: {
+  size: IconSize | undefined;
+  children: ReactNode;
+}) {
+  return <IconSizeContext.Provider value={size}>{children}</IconSizeContext.Provider>;
+}
+
+function Svg({
+  size: ownSize,
+  accent,
+  children,
+}: {
+  size?: IconSize | undefined;
+  accent?: boolean;
+  children: ReactNode;
+}) {
+  const inherited = useContext(IconSizeContext);
+  const size = ownSize ?? inherited ?? "md";
+  const cls = ["k-icon", size !== "md" && `k-icon--${size}`, accent && "k-icon--accent"]
+    .filter(Boolean)
+    .join(" ");
   return (
     <svg
-      className="k-icon"
+      className={cls}
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
@@ -24,62 +62,72 @@ function Svg({ children }: { children: ReactNode }) {
 }
 
 /** The Kinetic mark: a frame with a forward wedge. */
-export function KineticMark() {
+export function KineticMark({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size} accent>
       <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.5" />
       <path d="M6.5 5.5v5l4-2.5z" fill="currentColor" />
     </Svg>
   );
 }
-export function PlayIcon() {
+export function PlayIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M5 3.5v9l7-4.5z" fill="currentColor" />
     </Svg>
   );
 }
-export function PauseIcon() {
+export function PauseIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M5.5 3.5v9" />
       <path d="M10.5 3.5v9" />
     </Svg>
   );
 }
-export function FolderIcon() {
+export function FolderIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M2 4.5c0-.6.4-1 1-1h3l1.5 1.5H13c.6 0 1 .4 1 1v6c0 .6-.4 1-1 1H3c-.6 0-1-.4-1-1z" />
     </Svg>
   );
 }
-export function CloseIcon() {
+export function CloseIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="m4 4 8 8M12 4l-8 8" />
     </Svg>
   );
 }
-export function CheckIcon() {
+/** An error: an octagon (a stop sign) with an exclamation mark. Only for errors. */
+export function ErrorIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
+      <path d="M5.2 2h5.6L14 5.2v5.6L10.8 14H5.2L2 10.8V5.2z" />
+      <path d="M8 5v3.5" />
+      <path d="M8 10.75v.01" />
+    </Svg>
+  );
+}
+export function CheckIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
       <path d="m3.5 8.5 3 3 6-7" />
     </Svg>
   );
 }
-export function AlertIcon() {
+export function AlertIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M8 2.5 14 13H2z" />
       <path d="M8 6.5v3" />
       <path d="M8 11.25v.01" />
     </Svg>
   );
 }
-export function LoopIcon() {
+export function LoopIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M3 7V6.5A2.5 2.5 0 0 1 5.5 4H12" />
       <path d="m10 2 2 2-2 2" />
       <path d="M13 9v.5a2.5 2.5 0 0 1-2.5 2.5H4" />
@@ -87,9 +135,9 @@ export function LoopIcon() {
     </Svg>
   );
 }
-export function SettingsIcon() {
+export function SettingsIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M2.5 4.5h5M10.5 4.5h3M2.5 11.5h2M7.5 11.5h6" />
       <circle cx="9" cy="4.5" r="1.5" />
       <circle cx="6" cy="11.5" r="1.5" />
@@ -97,70 +145,107 @@ export function SettingsIcon() {
   );
 }
 /** Go to start: a bar and a wedge pointing at it. */
-export function ToStartIcon() {
+export function ToStartIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M4 3.5v9" />
       <path d="M12.5 3.75v8.5L6 8z" fill="currentColor" />
     </Svg>
   );
 }
-export function ToEndIcon() {
+export function ToEndIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M12 3.5v9" />
       <path d="M3.5 3.75v8.5L10 8z" fill="currentColor" />
     </Svg>
   );
 }
 /** One frame back: a small wedge and a bar. */
-export function StepBackIcon() {
+export function StepBackIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M11.5 4.5v7L6.5 8z" fill="currentColor" />
       <path d="M4.5 4.5v7" />
     </Svg>
   );
 }
-export function StepForwardIcon() {
+export function StepForwardIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M4.5 4.5v7L9.5 8z" fill="currentColor" />
       <path d="M11.5 4.5v7" />
     </Svg>
   );
 }
 /** Full screen: four corners pointing out. */
-export function ExpandIcon() {
+export function ExpandIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M2.5 6V2.5H6M10 2.5h3.5V6M13.5 10v3.5H10M6 13.5H2.5V10" />
     </Svg>
   );
 }
-export function CollapseIcon() {
+export function CollapseIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <path d="M6 2.5V6H2.5M13.5 6H10V2.5M10 13.5V10h3.5M2.5 10H6v3.5" />
     </Svg>
   );
 }
 /** Safe area: a phone-shaped frame with an inner box. */
-export function SafeAreaIcon() {
+export function SafeAreaIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <rect x="3.75" y="1.75" width="8.5" height="12.5" rx="1.5" />
       <rect x="5.5" y="4" width="5" height="6" rx="0.5" strokeDasharray="1.5 1.25" />
     </Svg>
   );
 }
 
-export function InfoIcon() {
+export function InfoIcon({ size }: IconProps) {
   return (
-    <Svg>
+    <Svg size={size}>
       <circle cx="8" cy="8" r="5.75" />
       <path d="M8 7.25v3.5" />
       <path d="M8 5v.01" />
+    </Svg>
+  );
+}
+
+export function ChevronDownIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M4.5 6.5 8 10l3.5-3.5" />
+    </Svg>
+  );
+}
+/** The drag compass's "stack as a tab" shape. */
+export function DockStackIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="2.75" y="4.75" width="8.5" height="8.5" rx="1.5" />
+      <path d="M5.25 2.75h6.5a1.5 1.5 0 0 1 1.5 1.5v6.5" />
+    </Svg>
+  );
+}
+/** The drag compass's arrow toward a side; `span` draws the one that spans the whole edge. */
+export function DockSideIcon({
+  side,
+  span,
+  size,
+}: IconProps & { side: "left" | "top" | "right" | "bottom"; span?: boolean }) {
+  // drawn pointing left; turned toward its side
+  const turn = { left: 0, top: 90, right: 180, bottom: 270 }[side];
+  return (
+    <Svg size={size}>
+      <g transform={`rotate(${turn} 8 8)`}>
+        {span ? (
+          <path d="M2.75 3v10M14 8H6M9.5 4.5 6 8l3.5 3.5" />
+        ) : (
+          <path d="M13 8H3.5M7 4.5 3.5 8 7 11.5" />
+        )}
+      </g>
     </Svg>
   );
 }
