@@ -1,0 +1,378 @@
+import { describe, expect, it } from "vitest";
+import { en, type Slot, type StringEntry } from "../../src/shared/strings/index.js";
+import {
+  AVOID,
+  BANNED,
+  BUTTON_VERBS,
+  LINT_OPT_OUTS,
+  type LintFinding,
+  lintEntry,
+  lintLocale,
+  lintOptOuts,
+  PROPER_NOUNS,
+  SENTENCE_SLOTS,
+  SLOT_CAPS,
+  SMALL_WORDS,
+  TITLE_SLOTS,
+  titleCase,
+  WORD_RANGE,
+} from "../../src/shared/strings/lint.js";
+
+const ALL_SLOTS: Slot[] = [
+  "button",
+  "menu",
+  "label",
+  "title",
+  "aria",
+  "tooltip",
+  "placeholder",
+  "description",
+  "toast",
+  "emptyTitle",
+  "emptyHint",
+  "errorWhat",
+  "errorFix",
+  "confirm",
+  "notice",
+  "status",
+  "console",
+];
+
+const entry = (slot: Slot, text: string, note = "Test entry."): StringEntry => ({
+  text,
+  slot,
+  note,
+});
+const lint = (slot: Slot, text: string, note?: string): LintFinding[] =>
+  lintEntry("test.key", entry(slot, text, note));
+const rules = (slot: Slot, text: string): string[] => lint(slot, text).map((f) => f.rule);
+
+describe("the rule data", () => {
+  it("puts every slot in exactly one case group", () => {
+    expect([...TITLE_SLOTS, ...SENTENCE_SLOTS].sort()).toEqual([...ALL_SLOTS].sort());
+    expect(TITLE_SLOTS.filter((s) => SENTENCE_SLOTS.includes(s))).toEqual([]);
+    expect([...TITLE_SLOTS].sort()).toEqual(["aria", "button", "label", "menu", "title"]);
+  });
+
+  it("gives every slot a length cap", () => {
+    expect(Object.keys(SLOT_CAPS).sort()).toEqual([...ALL_SLOTS].sort());
+    expect(SLOT_CAPS.button).toBe(24);
+  });
+
+  it("holds the guide's lists", () => {
+    expect(WORD_RANGE).toEqual({ menu: [1, 4], emptyTitle: [2, 4] });
+    expect(SMALL_WORDS).toContain("to");
+    expect(PROPER_NOUNS).toContain("Live Checks");
+    expect(BUTTON_VERBS).toContain("Reopen");
+    expect(BUTTON_VERBS).not.toContain("OK");
+  });
+});
+
+describe("banned and avoided words", () => {
+  const banned: [string, string][] = [
+    ["!", "Saved!"],
+    ["—", "Saved — all of it"],
+    ["emoji", "Saved 🎉"],
+    ["oops", "Oops, that failed"],
+    ["something went wrong", "Something went wrong"],
+    ["successfully", "Layout saved successfully"],
+    ["seamless", "A seamless export"],
+    ["seamlessly", "Exports seamlessly"],
+    ["powerful", "A powerful export"],
+    ["let's", "Let's export"],
+    ["let’s", "Let’s export"],
+    ["unlock", "Unlock more panels"],
+    ["unlocked", "Panels unlocked"],
+  ];
+  it.each(banned)("rejects %s as banned, with the reason", (_, text) => {
+    const found = lint("description", text).filter((f) => f.rule === "banned");
+    expect(found).toHaveLength(1);
+    const why = BANNED.find((b) => b.pattern.test(text))?.why;
+    expect(why).toBeTruthy();
+    expect(found[0]?.message).toContain(why as string);
+  });
+
+  const avoided: [string, string][] = [
+    ["please", "Please pick a folder."],
+    ["simply", "Simply pick a folder."],
+    ["just", "Just pick a folder."],
+    ["easily", "Pick a folder easily."],
+    ["are you sure", "Are you sure?"],
+    ["click here", "Click here to open."],
+    ["error: prefix", "Error: no folder."],
+    ["will show here", "Projects will show here."],
+    ["will appear here", "Projects will appear here."],
+  ];
+  it.each(avoided)("rejects %s as avoided, with the reason", (_, text) => {
+    const found = lint("description", text).filter((f) => f.rule === "avoid");
+    expect(found).toHaveLength(1);
+    const why = AVOID.find((a) => a.pattern.test(text))?.why;
+    expect(found[0]?.message).toContain(why as string);
+  });
+
+  it('allows "problem" (owner, 2026-12-01)', () => {
+    expect(lint("errorFix", "Fix the problem in project.json.")).toEqual([]);
+  });
+
+  it("matches whole words only", () => {
+    expect(rules("description", "Adjusts the timing.")).toEqual([]);
+  });
+});
+
+describe("case", () => {
+  it("checks Title Case in menus", () => {
+    expect(rules("menu", "Open settings")).toEqual(["case"]);
+    expect(lint("menu", "Open Settings")).toEqual([]);
+    expect(lint("menu", "Go to Frame…")).toEqual([]);
+    expect(lint("menu", "Save Layout Preset…")).toEqual([]);
+    expect(rules("menu", "Go To Frame…")).toEqual(["case"]);
+  });
+
+  it("checks Title Case in labels", () => {
+    expect(lint("label", "Interface Size")).toEqual([]);
+    expect(lint("label", "Don't Ask Again")).toEqual([]);
+    expect(rules("label", "Interface size")).toEqual(["case"]);
+  });
+
+  it("names the Title Case form in the message", () => {
+    expect(lint("label", "Interface size")[0]?.message).toContain("Interface Size");
+  });
+
+  it("checks sentence case in toasts, empty states and errors", () => {
+    expect(lint("toast", "Layout “{name}” saved")).toEqual([]);
+    expect(rules("toast", "Layout Saved")).toEqual(["case"]);
+    expect(lint("emptyTitle", "No project open")).toEqual([]);
+    expect(rules("emptyTitle", "no project open")).toEqual(["case"]);
+  });
+
+  it("allows proper nouns and names quoted from a label in sentence case", () => {
+    expect(lint("errorFix", "Check Editor Command in Settings.")).toEqual([]);
+    expect(lint("errorFix", "Details are in Live Checks.")).toEqual([]);
+    expect(rules("errorFix", "Check Editor Path in Settings.")).toEqual(["case"]);
+  });
+
+  it("allows a capital after a full stop, a placeholder or number first, and a file name", () => {
+    expect(lint("description", "Saved. Reopen it later.")).toEqual([]);
+    expect(lint("status", "{count} clips rendered")).toEqual([]);
+    expect(lint("status", "24 frames dropped")).toEqual([]);
+    expect(lint("status", "project.json reloaded")).toEqual([]);
+  });
+
+  it("reads the words inside plural branches", () => {
+    expect(lint("status", "{n, plural, one {# error} other {# errors}}")).toEqual([]);
+    expect(rules("status", "{n, plural, one {# Error} other {# errors}}")).toEqual(["case"]);
+  });
+
+  it("titleCase follows the guide", () => {
+    expect(titleCase("go to frame…")).toBe("Go to Frame…");
+    expect(titleCase("stop and return")).toBe("Stop and Return");
+    expect(titleCase("the end of the line")).toBe("The End of the Line");
+    expect(titleCase("look at")).toBe("Look At");
+    expect(titleCase("close {panel}")).toBe("Close {panel}");
+    expect(titleCase("open project.json")).toBe("Open project.json");
+  });
+});
+
+describe("length and words", () => {
+  it("caps a button at 24 characters", () => {
+    expect(rules("button", "Show Diagnostics Folders")).toEqual([]);
+    expect(rules("button", "Show Diagnostics Folderss")).toEqual(["length"]);
+  });
+
+  it("measures what the user sees: plural branches, not the ICU source", () => {
+    const long = `{n, plural, one {# error} other {# errors}}, {m, plural, one {# warning} other {# warnings}}`;
+    expect(long.length).toBeGreaterThan(SLOT_CAPS.status);
+    expect(lint("status", long)).toEqual([]);
+  });
+
+  it("caps menu items at 4 words and needs 2 to 4 in an empty title", () => {
+    expect(rules("menu", "Stop and Return to Start Point")).toEqual(["words"]);
+    expect(rules("emptyTitle", "Empty")).toEqual(["words"]);
+    expect(lint("emptyTitle", "Arrives in milestone 3")).toEqual([]);
+    expect(lint("menu", "Close {panel}")).toEqual([]);
+  });
+});
+
+describe("ellipsis and periods", () => {
+  it("rejects three dots everywhere", () => {
+    expect(rules("menu", "Open Project...")).toEqual(["ellipsis"]);
+  });
+
+  it("allows … only at the end of a menu item, button or title", () => {
+    expect(lint("menu", "Open Project…")).toEqual([]);
+    expect(lint("button", "Choose Folder…")).toEqual([]);
+    expect(rules("toast", "Opening project…")).toEqual(["ellipsis"]);
+    expect(rules("menu", "Open… Project")).toEqual(["ellipsis"]);
+  });
+
+  it("needs no final period on toasts, status, console and menus", () => {
+    expect(rules("toast", "Layout saved.")).toEqual(["period"]);
+    expect(rules("status", "Dropping frames.")).toEqual(["period"]);
+    expect(rules("console", "Opened {project}.")).toEqual(["period"]);
+    expect(rules("menu", "Close Project.")).toEqual(["period"]);
+  });
+
+  it("needs a final period on both halves of an error", () => {
+    expect(rules("errorWhat", "Couldn't open {folder}")).toEqual(["period"]);
+    expect(lint("errorWhat", "Couldn't open {folder}.")).toEqual([]);
+    expect(rules("errorFix", "Pick another folder")).toEqual(["period"]);
+  });
+});
+
+describe("buttons", () => {
+  it("rejects OK, Yes and Submit", () => {
+    expect(rules("button", "OK")).toEqual(["button-verb"]);
+    expect(rules("button", "Yes")).toEqual(["button-verb"]);
+    expect(rules("button", "Submit")).toEqual(["button-verb"]);
+    expect(rules("button", "Submit Report")).toEqual(["button-verb"]);
+  });
+
+  it("starts with a known verb, or is Done alone", () => {
+    expect(lint("button", "Reopen {project}")).toEqual([]);
+    expect(lint("button", "Show Diagnostics Folder")).toEqual([]);
+    expect(lint("button", "Done")).toEqual([]);
+    expect(rules("button", "Done Editing")).toEqual(["button-verb"]);
+    expect(rules("button", "Settings")).toEqual(["button-verb"]);
+  });
+});
+
+describe("notes and placeholders", () => {
+  it("needs a translator note", () => {
+    expect(rules("label", "Interface Size").length).toBe(0);
+    expect(lint("label", "Interface Size", "  ").map((f) => f.rule)).toEqual(["note"]);
+  });
+
+  it("reports text that does not parse", () => {
+    expect(rules("label", "Open {project")).toEqual(["placeholders"]);
+  });
+
+  it("needs named placeholders", () => {
+    expect(rules("errorWhat", "Couldn't open {0}.")).toEqual(["placeholders"]);
+  });
+});
+
+describe("opt-outs", () => {
+  const base = { "a.b": entry("button", "OK") } as Record<string, StringEntry>;
+
+  it("silences a listed rule for its key", () => {
+    expect(lintEntry("a.b", entry("button", "OK"), { optOuts: {} })).toHaveLength(1);
+    expect(
+      lintEntry("a.b", entry("button", "OK"), {
+        optOuts: { "a.b": { rule: "button-verb", reason: "test" } },
+      }),
+    ).toEqual([]);
+  });
+
+  it("fails a stale opt-out (no such key, or the rule no longer fires) and one without a reason", () => {
+    expect(lintOptOuts(base, { "a.b": { rule: "button-verb", reason: "test" } })).toEqual([]);
+    expect(lintOptOuts(base, { "x.y": { rule: "case", reason: "gone" } })).toHaveLength(1);
+    expect(lintOptOuts(base, { "a.b": { rule: "case", reason: "never fires" } })).toHaveLength(1);
+    expect(lintOptOuts(base, { "a.b": { rule: "button-verb", reason: " " } })).toHaveLength(1);
+  });
+
+  it("has no stale opt-outs over the real file", () => {
+    expect(lintOptOuts(en, LINT_OPT_OUTS)).toEqual([]);
+  });
+});
+
+describe("lintLocale", () => {
+  const base: Record<string, StringEntry> = {
+    "a.open": entry("errorWhat", "Couldn't open {name}."),
+    "a.hint": entry("description", "Kinetic fills in '{file}'."),
+  };
+
+  it("passes a translation with the same placeholders, without running the English rules", () => {
+    expect(
+      lintLocale("de", { "a.open": "{name} ließ sich nicht öffnen", "a.hint": "x '{file}'" }, base),
+    ).toEqual([]);
+  });
+
+  it("fails an unknown key", () => {
+    expect(lintLocale("de", { "a.nope": "x" }, base).map((f) => f.rule)).toEqual(["unknown-key"]);
+  });
+
+  it("fails other placeholder names", () => {
+    expect(lintLocale("fr", { "a.open": "Ouvrir {nom}." }, base).map((f) => f.rule)).toEqual([
+      "placeholders",
+    ]);
+  });
+
+  it("reads a quoted brace as text, not a placeholder", () => {
+    expect(
+      lintLocale("fr", { "a.hint": "Kinetic remplit {file}." }, base).map((f) => f.rule),
+    ).toEqual(["placeholders"]);
+    expect(lintLocale("fr", { "a.open": "Ouvrir '{name}'." }, base).map((f) => f.rule)).toEqual([
+      "placeholders",
+    ]);
+  });
+
+  it("fails text that does not parse", () => {
+    expect(lintLocale("fr", { "a.open": "Ouvrir {name" }, base).map((f) => f.rule)).toEqual([
+      "placeholders",
+    ]);
+  });
+});
+
+/** The 30 exemplars the owner approved (plan appendix), verbatim, with their slots. */
+const EXEMPLARS: [string, Slot, string][] = [
+  ["E01", "menu", "Open Project…"],
+  ["E02", "menu", "Full Screen"],
+  ["E03", "menu", "Play Reverse"],
+  ["E04", "menu", "Stop and Return"],
+  ["E05", "button", "Show Diagnostics Folder"],
+  ["E06", "button", "Reopen {project}"],
+  ["E07", "tooltip", "Frame size and aspect ratio"],
+  ["E08", "aria", "Close"],
+  ["E09", "aria", "Close {panel}"],
+  ["E10", "aria", "Frame {frame, number}, {time}"],
+  ["E11", "emptyTitle", "No project open"],
+  ["E11", "emptyHint", "Open a project folder, or drop one here."],
+  ["E12", "emptyTitle", "No output yet"],
+  ["E13", "emptyTitle", "All checks pass"],
+  ["E13", "emptyHint", "Checks project.json and every component."],
+  ["E14", "emptyTitle", "Arrives in milestone 3"],
+  ["E15", "emptyTitle", "No recent projects"],
+  ["E16", "errorWhat", "Couldn't open {folder}."],
+  ["E16", "errorFix", "Pick a folder with a project.json file."],
+  ["E17", "errorWhat", "Project settings are invalid."],
+  ["E17", "errorFix", "Set fps and durationFrames in project.json."],
+  ["E18", "errorWhat", "Couldn't start the editor ({command})."],
+  ["E18", "errorFix", "Check Editor Command in Settings."],
+  ["E19", "errorWhat", "Internal error."],
+  ["E19", "errorFix", "Details are in Output."],
+  ["E19", "button", "Show Diagnostics Folder"],
+  ["E20", "errorWhat", "That's a file."],
+  ["E20", "errorFix", "Drop the project folder instead."],
+  ["E21", "toast", "Layout “{name}” saved"],
+  ["E22", "console", "{count, plural, one {# component rebuilt} other {# components rebuilt}}"],
+  ["E23", "errorWhat", "Couldn't save Interface Size."],
+  ["E23", "errorFix", "It resets when Kinetic restarts."],
+  ["E24", "button", "Replace"],
+  ["E24", "description", "Replaces the saved “{name}” layout."],
+  ["E26", "status", "Dropping frames"],
+  [
+    "E27",
+    "status",
+    "{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}",
+  ],
+  ["E29", "description", "Kinetic fills in '{file}' and '{line}'."],
+  ["E30", "description", "Frames {first}–{last} ({duration} at {fps} fps)"],
+];
+
+describe("the owner's exemplars", () => {
+  it("covers every exemplar with text (E25 and E28 are no text)", () => {
+    const ids = new Set(EXEMPLARS.map(([id]) => id));
+    expect(ids.size).toBe(28);
+    expect(ids.has("E25") || ids.has("E28")).toBe(false);
+  });
+
+  it.each(EXEMPLARS)("%s (%s) passes: %s", (id, slot, text) => {
+    expect(lintEntry(`exemplar.${id.toLowerCase()}`, entry(slot, text))).toEqual([]);
+  });
+});
+
+describe("the English strings file", () => {
+  it("passes the lint", () => {
+    expect(Object.entries(en).flatMap(([k, e]) => lintEntry(k, e))).toEqual([]);
+  });
+});

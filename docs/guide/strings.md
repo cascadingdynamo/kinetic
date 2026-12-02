@@ -40,3 +40,12 @@ The formatter is a small ICU subset (`apps/desktop/src/shared/strings/format.ts`
 ## Adding a key
 1. Add the entry to the English file with its slot and note, worded by [copy.md](copy.md).
 2. Use it through `t`. Never build text with `+`, template literals or `join`; never pick a plural ending in code.
+
+## The copy lint
+`apps/desktop/src/shared/strings/lint.ts` turns [copy.md](copy.md) into checks. A unit test (`apps/desktop/test/unit/strings-lint.test.ts`) runs it over the English file, which must pass with no findings, and over the 30 copy exemplars the owner approved, so a rule change that would reject the owner's own wording fails there first. `lintEntry(key, entry)` checks one entry; `lintLocale(code, table, en)` checks a language file.
+- **Rules:** `banned` and `avoid` (the word lists), `length` (characters per slot), `words` (menu items 1 to 4, empty titles 2 to 4), `case` (Title Case or sentence case by slot), `ellipsis` (`...` never; `…` only at the end of a menu item, button or title), `period` (none on toasts, status, console and menu items; always on both halves of an error), `button-verb` (a button starts with a known verb, or is "Done" alone; never "OK", "Yes" or "Submit"), `note` (never empty), `placeholders` (parses, names not numbers).
+- **What it reads:** the text as shown. Each plural branch is checked on its own (through the formatter, with sample numbers), and a text placeholder counts as its `{name}`: one word, skipped by the case rules. File names (project.json) and numbers have no case.
+- **Sentence case** allows capitals on the first word, after a full stop or question mark, on the proper nouns in `PROPER_NOUNS`, and on any label or title of the English file quoted in the text ("Check Editor Command in Settings.").
+- **Other languages** get only `unknown-key` and `placeholders`: each text must use exactly the English entry's placeholder names (a quoted `'{file}'` is text, not a placeholder). Case, ellipsis, length and the English word lists are English-only.
+- **Changing a rule:** every cap and list is exported data at the top of the lint file (`SLOT_CAPS`, `WORD_RANGE`, `BANNED`, `AVOID`, `SMALL_WORDS`, `PROPER_NOUNS`, `BUTTON_VERBS`, `TITLE_SLOTS`, `SENTENCE_SLOTS`). Change it there, never in a test; the exemplar test says whether the owner's wording still passes.
+- **Opt-outs:** `LINT_OPT_OUTS` lets one key break one rule, with a reason. It starts empty. A stale entry (no such key, or the rule no longer fires) or one without a reason fails the test, so the list only shrinks.

@@ -1,0 +1,452 @@
+import { en } from "./en.js";
+import { checkMessage, formatMessage } from "./format.js";
+import type { Slot, StringEntry } from "./types.js";
+
+/**
+ * The copy lint: docs/guide/copy.md as code. Run as a unit test over the English file and, later,
+ * at run time over extension strings. Every rule's data is below; change a cap or a list there
+ * (docs/guide/strings.md, "The copy lint").
+ */
+
+export interface LintFinding {
+  key: string;
+  rule:
+    | "banned"
+    | "avoid"
+    | "length"
+    | "words"
+    | "case"
+    | "ellipsis"
+    | "period"
+    | "button-verb"
+    | "note"
+    | "placeholders"
+    | "unknown-key";
+  message: string;
+}
+
+type Rule = LintFinding["rule"];
+
+/** Slots that name things: Title Case. */
+export const TITLE_SLOTS: readonly Slot[] = ["menu", "button", "label", "title", "aria"];
+
+/** Slots that say things: sentence case. */
+export const SENTENCE_SLOTS: readonly Slot[] = [
+  "tooltip",
+  "description",
+  "placeholder",
+  "emptyTitle",
+  "emptyHint",
+  "errorWhat",
+  "errorFix",
+  "toast",
+  "confirm",
+  "notice",
+  "status",
+  "console",
+];
+
+/** The most characters a slot's text may have, as shown (a plural counts per branch). */
+export const SLOT_CAPS: Record<Slot, number> = {
+  button: 24,
+  menu: 32,
+  label: 32,
+  title: 40,
+  aria: 48,
+  placeholder: 40,
+  emptyTitle: 32,
+  emptyHint: 72,
+  errorWhat: 72,
+  errorFix: 72,
+  toast: 64,
+  confirm: 64,
+  tooltip: 80,
+  status: 80,
+  description: 120,
+  notice: 120,
+  console: 200,
+};
+
+/** Fewest and most words. A placeholder counts as one word; "…" is not a word. */
+export const WORD_RANGE: Partial<Record<Slot, [number, number]>> = {
+  menu: [1, 4],
+  emptyTitle: [2, 4],
+};
+
+export const BANNED: { pattern: RegExp; why: string }[] = [
+  { pattern: /!/, why: "the app doesn't shout or cheer" },
+  { pattern: /—/, why: "an aside belongs in a second sentence or nowhere" },
+  { pattern: /\p{Extended_Pictographic}/u, why: "icons come from the icon set, not emoji" },
+  { pattern: /\boops\b/i, why: "say what failed" },
+  { pattern: /something went wrong/i, why: "say what failed" },
+  { pattern: /\bsuccessfully\b/i, why: "a past-tense verb already says it worked" },
+  { pattern: /\bseamless(ly)?\b/i, why: "marketing, not UI" },
+  { pattern: /\bpowerful\b/i, why: "marketing, not UI" },
+  { pattern: /\blet['’]s\b/i, why: "marketing, not UI" },
+  { pattern: /\bunlock(s|ed|ing)?\b/i, why: "marketing, not UI" },
+];
+
+export const AVOID: { pattern: RegExp; why: string }[] = [
+  { pattern: /\bplease\b/i, why: "never please: state the fact and the next step" },
+  { pattern: /\bsimply\b/i, why: "filler: it may not be simple for the reader" },
+  { pattern: /\bjust\b/i, why: "filler: it may not be simple for the reader" },
+  { pattern: /\beasily\b/i, why: "filler: it may not be easy for the reader" },
+  { pattern: /are you sure/i, why: "confirm only what can't be undone, by naming the action" },
+  { pattern: /click here/i, why: "name the action instead" },
+  { pattern: /^error:/i, why: "the icon says it is an error" },
+  { pattern: /will (show|appear) here/i, why: "say the state, not a promise" },
+];
+
+/** Not capitalised in Title Case unless first or last. */
+export const SMALL_WORDS: readonly string[] = [
+  "a",
+  "an",
+  "the",
+  "and",
+  "or",
+  "nor",
+  "but",
+  "to",
+  "of",
+  "in",
+  "on",
+  "at",
+  "by",
+  "for",
+  "as",
+  "via",
+  "with",
+  "from",
+];
+
+/** Capitalised inside sentence case too. */
+export const PROPER_NOUNS: readonly string[] = [
+  "Kinetic",
+  "Kate",
+  "VS Code",
+  "TikTok",
+  "Reels",
+  "Shorts",
+  "YouTube",
+  "Instagram",
+  "Live Checks",
+  "Output",
+  "Preview",
+  "Timeline",
+  "Inspector",
+  "Settings",
+  "Windows",
+  "Linux",
+  "JSON",
+  "MP4",
+  "ID",
+];
+
+/** A button's first word. "Done" is allowed only alone. */
+export const BUTTON_VERBS: readonly string[] = [
+  "Open",
+  "Close",
+  "Save",
+  "Copy",
+  "Reset",
+  "Show",
+  "Hide",
+  "Choose",
+  "Export",
+  "Import",
+  "Undo",
+  "Redo",
+  "Try",
+  "Reload",
+  "Reopen",
+  "Replace",
+  "Remove",
+  "Keep",
+  "Add",
+  "Move",
+  "Rename",
+  "Delete",
+  "Render",
+  "Play",
+  "Pause",
+  "Stop",
+  "Clear",
+  "Report",
+  "Restore",
+  "Use",
+  "Apply",
+  "Locate",
+  "Go",
+  "Cancel",
+];
+
+/** Words a button never is, whatever follows. */
+const NEVER_BUTTONS = ["OK", "Yes", "Submit"];
+
+/** Slots whose text may end in one "…" (a command that needs more input). */
+const ELLIPSIS_SLOTS: readonly Slot[] = ["menu", "button", "title"];
+const NO_PERIOD_SLOTS: readonly Slot[] = ["toast", "status", "console", "menu"];
+const PERIOD_SLOTS: readonly Slot[] = ["errorWhat", "errorFix"];
+
+export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
+
+/**
+ * Keys allowed to break one rule, each with its reason. Like the look guards' opt-outs, a stale
+ * entry (no such key, or the rule no longer fires) fails, so the list only shrinks.
+ */
+export const LINT_OPT_OUTS: LintOptOuts = {};
+
+export interface LintOptions {
+  /** Opt-outs to apply; default LINT_OPT_OUTS. */
+  optOuts?: LintOptOuts;
+  /** Names a sentence may quote with their capitals; default every label and title in `en`. */
+  names?: readonly string[];
+}
+
+/** The label and title texts of a strings table: names a sentence may quote ("Check Editor Command"). */
+export function namesOf(base: Record<string, StringEntry>): string[] {
+  return Object.values(base)
+    .filter((e) => e.slot === "label" || e.slot === "title")
+    .map((e) => e.text);
+}
+
+const LETTER = /\p{L}/u;
+const UPPER = /^\p{Lu}/u;
+/** A placeholder `{…}`, a quoted name `“…”`, or a run of anything else up to a space. */
+const TOKEN = /\{[^{}]*\}|“[^”]*”|[^\s{“]+/gu;
+/** A file name such as project.json: shown verbatim, so its case is never checked. */
+const FILE_NAME = /\p{L}\.\p{L}/u;
+
+const isSpan = (tok: string): boolean => tok.startsWith("{") || tok.startsWith("“");
+const isWord = (tok: string): boolean => isSpan(tok) || /[\p{L}\p{N}]/u.test(tok);
+/** Whether case rules look at this word: not a placeholder, quote, number or file name. */
+const hasCase = (tok: string): boolean => !isSpan(tok) && !FILE_NAME.test(tok) && LETTER.test(tok);
+
+function setFirstLetter(tok: string, upper: boolean): string {
+  const i = tok.search(LETTER);
+  if (i < 0) return tok;
+  const c = tok.charAt(i);
+  return tok.slice(0, i) + (upper ? c.toUpperCase() : c.toLowerCase()) + tok.slice(i + 1);
+}
+
+/**
+ * The guide's Title Case for shown text: every word's first letter capitalised except
+ * SMALL_WORDS that are neither first nor last. Placeholders, quoted names, numbers and file
+ * names stay as they are; so do the other letters of each word ("MP4", "Don't").
+ */
+export function titleCase(text: string): string {
+  const words = (text.match(TOKEN) ?? []).filter(isWord);
+  let i = -1;
+  return text.replace(TOKEN, (tok) => {
+    if (!isWord(tok)) return tok;
+    i += 1;
+    if (!hasCase(tok)) return tok;
+    const core = tok.replace(/[^\p{L}'’]/gu, "").toLowerCase();
+    const middle = i > 0 && i < words.length - 1;
+    return setFirstLetter(tok, !(middle && SMALL_WORDS.includes(core)));
+  });
+}
+
+/** Words of shown text that break sentence case. `names` are quoted with their capitals. */
+function sentenceCaseErrors(text: string, names: readonly string[]): string[] {
+  let masked = text;
+  for (const name of [...names].sort((a, b) => b.length - a.length)) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    masked = masked.replace(
+      new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "gu"),
+      "{}",
+    );
+  }
+  const bad: string[] = [];
+  let first = true;
+  let sentenceStart = true;
+  for (const tok of masked.match(TOKEN) ?? []) {
+    if (isWord(tok) && hasCase(tok)) {
+      const upper = UPPER.test(tok.slice(tok.search(LETTER)));
+      if (first && !upper) bad.push(`"${tok}" should start with a capital`);
+      if (!first && !sentenceStart && upper) bad.push(`"${tok}" should be lower case`);
+    }
+    if (isWord(tok)) first = false;
+    if (isWord(tok) || /[.?]$/.test(tok)) sentenceStart = /[.?]$/.test(tok);
+  }
+  return bad;
+}
+
+/** Sample numbers for plurals and numbers: English plural categories and common counts. */
+const SAMPLES = [0, 1, 2, 3, 5, 11, 21, 100, 1000];
+const MARK = "";
+
+/**
+ * The texts a user can see for a message: one per sample number, with every number or plural
+ * placeholder set to it and every text placeholder shown as `{name}`. Uses the formatter, so
+ * plural branches are read as it reads them.
+ */
+function shownVariants(text: string, placeholders: string[]): string[] {
+  const samples = [...SAMPLES];
+  for (const m of text.matchAll(/=(\d+)\s*\{/g)) samples.push(Number(m[1]));
+  const tryFormat = (values: Record<string, string | number>): string | null => {
+    try {
+      return formatMessage(text, values, "en");
+    } catch {
+      return null;
+    }
+  };
+  const withAll = (n: number): Record<string, string | number> =>
+    Object.fromEntries(placeholders.map((p) => [p, n]));
+  const textNames = placeholders.filter((p) =>
+    samples.some((n) => tryFormat({ ...withAll(n), [p]: MARK })?.includes(MARK)),
+  );
+  const out = new Set<string>();
+  for (const n of samples) {
+    const values = withAll(n);
+    for (const p of textNames) values[p] = `{${p}}`;
+    const shown = tryFormat(values);
+    if (shown !== null) out.add(shown);
+  }
+  return [...out];
+}
+
+/** Every rule of the guide on one entry, before opt-outs. */
+function rawFindings(key: string, entry: StringEntry, names: readonly string[]): LintFinding[] {
+  const out: LintFinding[] = [];
+  const add = (rule: Rule, message: string): void => {
+    if (!out.some((f) => f.rule === rule && f.message === message))
+      out.push({ key, rule, message });
+  };
+  const { text, slot, note } = entry;
+
+  if (note.trim() === "")
+    add("note", "needs a translator note: where it appears, what each placeholder holds");
+  for (const b of BANNED)
+    if (b.pattern.test(text)) add("banned", `banned (${b.pattern}): ${b.why}`);
+  for (const a of AVOID) if (a.pattern.test(text)) add("avoid", `avoid (${a.pattern}): ${a.why}`);
+
+  if (text.includes("...")) add("ellipsis", 'three dots: use one "…" character');
+  if (text.includes("…")) {
+    if (!ELLIPSIS_SLOTS.includes(slot))
+      add(
+        "ellipsis",
+        `"…" is only for menu items, buttons and titles that need more input, not ${slot}`,
+      );
+    else if (text.indexOf("…") !== text.length - 1) add("ellipsis", '"…" goes only at the end');
+  }
+
+  const end = text.trimEnd();
+  if (NO_PERIOD_SLOTS.includes(slot) && end.endsWith(".") && !end.endsWith("..."))
+    add("period", `a ${slot} is a fragment: no final period`);
+  if (PERIOD_SLOTS.includes(slot) && !end.endsWith("."))
+    add("period", `an error is two short sentences: ${slot} ends with a period`);
+
+  if (slot === "button") {
+    const firstWord = (text.trim().split(/\s+/)[0] ?? "").replace(/…$/, "");
+    if (NEVER_BUTTONS.includes(firstWord))
+      add("button-verb", `never "${firstWord}": name the action (verb + object)`);
+    else if (text.trim() !== "Done" && !BUTTON_VERBS.includes(firstWord))
+      add(
+        "button-verb",
+        `"${firstWord}" is not a button verb (BUTTON_VERBS), and only "Done" may stand alone`,
+      );
+  }
+
+  let placeholders: string[];
+  try {
+    placeholders = checkMessage(text).placeholders;
+  } catch (e) {
+    add("placeholders", `doesn't parse: ${e instanceof Error ? e.message : String(e)}`);
+    return out;
+  }
+  for (const p of placeholders)
+    if (/^\d+$/.test(p)) add("placeholders", `{${p}}: name a placeholder for what it holds`);
+
+  const caps = SLOT_CAPS[slot];
+  const range = WORD_RANGE[slot];
+  for (const shown of shownVariants(text, placeholders)) {
+    const length = [...shown].length;
+    if (length > caps)
+      add("length", `"${shown}" has ${length} characters; a ${slot} has at most ${caps}`);
+    const words = (shown.match(TOKEN) ?? []).filter(isWord).length;
+    if (range && (words < range[0] || words > range[1]))
+      add("words", `"${shown}" has ${words} words; a ${slot} has ${range[0]} to ${range[1]}`);
+    if (TITLE_SLOTS.includes(slot)) {
+      const want = titleCase(shown);
+      if (want !== shown) add("case", `a ${slot} is Title Case: "${want}"`);
+    } else {
+      const bad = sentenceCaseErrors(shown, [...PROPER_NOUNS, ...names]);
+      if (bad.length > 0) add("case", `a ${slot} is sentence case: ${bad.join("; ")}`);
+    }
+  }
+  return out;
+}
+
+let enNames: string[] | undefined;
+
+/** The copy lint's findings for one entry, after opt-outs. */
+export function lintEntry(
+  key: string,
+  entry: StringEntry,
+  options: LintOptions = {},
+): LintFinding[] {
+  const optOuts = options.optOuts ?? LINT_OPT_OUTS;
+  enNames ??= namesOf(en);
+  const names = options.names ?? enNames;
+  const skip = Object.hasOwn(optOuts, key) ? optOuts[key]?.rule : undefined;
+  return rawFindings(key, entry, names).filter((f) => f.rule !== skip);
+}
+
+/** Opt-outs without a reason, for a key that doesn't exist, or for a rule that no longer fires. */
+export function lintOptOuts(
+  base: Record<string, StringEntry>,
+  optOuts: LintOptOuts = LINT_OPT_OUTS,
+): LintFinding[] {
+  const names = namesOf(base);
+  const out: LintFinding[] = [];
+  for (const [key, { rule, reason }] of Object.entries(optOuts)) {
+    if (reason.trim() === "") out.push({ key, rule, message: "opt-out without a reason" });
+    const entry = Object.hasOwn(base, key) ? base[key] : undefined;
+    if (entry === undefined) out.push({ key, rule, message: "stale opt-out: no such key" });
+    else if (!rawFindings(key, entry, names).some((f) => f.rule === rule))
+      out.push({ key, rule, message: `stale opt-out: "${rule}" no longer fires` });
+  }
+  return out;
+}
+
+/**
+ * A language file against English: every key must exist in English and use exactly its
+ * placeholder names (quoted braces are text). Case, ellipsis and the English word rules are
+ * English-only and not run here.
+ */
+export function lintLocale(
+  code: string,
+  table: Record<string, string>,
+  base: Record<string, StringEntry>,
+): LintFinding[] {
+  const out: LintFinding[] = [];
+  const namesIn = (text: string): string[] | string => {
+    try {
+      return [...checkMessage(text).placeholders].sort();
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
+    }
+  };
+  for (const [key, text] of Object.entries(table)) {
+    const entry = Object.hasOwn(base, key) ? base[key] : undefined;
+    if (entry === undefined) {
+      out.push({ key, rule: "unknown-key", message: `${code}: no English entry has this key` });
+      continue;
+    }
+    const local = namesIn(text);
+    if (typeof local === "string") {
+      out.push({ key, rule: "placeholders", message: `${code}: doesn't parse: ${local}` });
+      continue;
+    }
+    const english = namesIn(entry.text);
+    const want = typeof english === "string" ? [] : english;
+    if (local.join(",") !== want.join(","))
+      out.push({
+        key,
+        rule: "placeholders",
+        message: `${code}: placeholders {${local.join("}, {")}} differ from English {${want.join("}, {")}}`,
+      });
+  }
+  return out;
+}
