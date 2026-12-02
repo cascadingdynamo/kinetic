@@ -1,6 +1,6 @@
 import { posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { esbuildBinaryPath, useBundledEsbuild } from "../../src/main/esbuild-binary.js";
+import { esbuildBinaryPath, pointEsbuildAtBundledBinary } from "../../src/main/esbuild-binary.js";
 
 describe("esbuildBinaryPath", () => {
   it("points into app.asar.unpacked on Linux", () => {
@@ -27,24 +27,24 @@ describe("esbuildBinaryPath", () => {
   });
 });
 
-describe("useBundledEsbuild", () => {
+describe("pointEsbuildAtBundledBinary", () => {
   const base = { resourcesPath: "/r", platform: "linux" as const };
 
   it("sets the variable when packaged and unset", () => {
     const env: NodeJS.ProcessEnv = {};
-    useBundledEsbuild({ ...base, isPackaged: true, env });
+    pointEsbuildAtBundledBinary({ ...base, isPackaged: true, env });
     expect(env.ESBUILD_BINARY_PATH).toBe(esbuildBinaryPath("/r", "linux"));
   });
 
   it("leaves an existing value alone", () => {
     const env: NodeJS.ProcessEnv = { ESBUILD_BINARY_PATH: "/custom/esbuild" };
-    useBundledEsbuild({ ...base, isPackaged: true, env });
+    pointEsbuildAtBundledBinary({ ...base, isPackaged: true, env });
     expect(env.ESBUILD_BINARY_PATH).toBe("/custom/esbuild");
   });
 
   it("does nothing when not packaged", () => {
     const env: NodeJS.ProcessEnv = {};
-    useBundledEsbuild({ ...base, isPackaged: false, env });
+    pointEsbuildAtBundledBinary({ ...base, isPackaged: false, env });
     expect(env.ESBUILD_BINARY_PATH).toBeUndefined();
   });
 });

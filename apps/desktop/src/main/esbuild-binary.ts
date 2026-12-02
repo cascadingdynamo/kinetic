@@ -26,7 +26,7 @@ interface Env {
 }
 
 /** Points esbuild at the bundled binary in a packaged app, unless the user already set one. */
-export function useBundledEsbuild(
+export function pointEsbuildAtBundledBinary(
   e: Env = {
     isPackaged: app?.isPackaged ?? false, // app is undefined outside Electron (CLI, unit tests)
     resourcesPath: process.resourcesPath,

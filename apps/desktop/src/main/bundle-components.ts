@@ -2,8 +2,8 @@ import { readdir, realpath } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { join, relative, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
-import { build, type Message, type Plugin } from "esbuild";
-import { useBundledEsbuild } from "./esbuild-binary.js";
+import type { Message, Plugin } from "esbuild";
+import { pointEsbuildAtBundledBinary } from "./esbuild-binary.js";
 
 const BLOCKED = new Set<string>([...builtinModules, "electron"]);
 
@@ -101,8 +101,10 @@ export async function bundleComponents(
   // `files[i]` names the file of `default[i]`, so load problems can point at the right file.
   const contents = `${imports}\nexport default [${files.map((_, i) => `d${i}`).join(", ")}];\nexport const files = ${JSON.stringify(files.map((f) => `components/${f}`))};\n`;
 
-  // biome-ignore lint/correctness/useHookAtTopLevel: not a React hook, just named use*
-  useBundledEsbuild();
+  // esbuild reads ESBUILD_BINARY_PATH once, when it is first loaded, so set it first and load
+  // esbuild lazily (a top-level import would run before this and the setting would be ignored).
+  pointEsbuildAtBundledBinary();
+  const { build } = await import("esbuild");
   try {
     const result = await build({
       stdin: { contents, resolveDir: dir, sourcefile: "<stdin>", loader: "js" },
