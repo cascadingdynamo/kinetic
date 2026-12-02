@@ -17,6 +17,7 @@ import { availableParallelism, freemem, constants as osConstants } from "node:os
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
+import { acquireHeavyLock } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
@@ -195,6 +196,9 @@ if (isMain(import.meta.url)) {
     await until(() => !groupAlive(c.pid), 2000);
   };
 
+  // One machine-wide lock for all the runs (each run sees it held and does not wait again);
+  // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
+  await acquireHeavyLock();
   const mem = memoryVerdict(freemem(), opts.minMemGb);
   if (!mem.ok) {
     console.error(`stress: ${mem.message}`);

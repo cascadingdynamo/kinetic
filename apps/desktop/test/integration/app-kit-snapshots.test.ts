@@ -15,18 +15,23 @@ import {
   appendFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  newProfileDir,
+  tabInto,
+} from "./app-harness.js";
 import { compareShot, MATCH_OPTIONS, type ShotResult, writeReport } from "./snapshot-report.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -124,7 +129,7 @@ async function shot(name: string, ctx: { skip: (why: string) => never }): Promis
 }
 
 beforeAll(async () => {
-  userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+  userDataDir = newProfileDir();
   app = await launchApp({ folder: EXAMPLE_PROJECT, size: SIZE, userDataDir });
   await app.reducedMotion(true);
   await app.ui("location.hash = '#kit'");
