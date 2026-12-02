@@ -4,6 +4,8 @@
  * (threshold 0.1, anti-aliased pixels ignored) now applies only to the CI set, and these tests
  * show what it misses.
  */
+import { spawnSync } from "node:child_process";
+import { join, resolve } from "node:path";
 import { PNG } from "pngjs";
 import { describe, expect, it } from "vitest";
 import {
@@ -11,6 +13,8 @@ import {
   compareFrame,
   EXACT,
   type GoldenTolerance,
+  localSetHint,
+  planFrame,
 } from "../integration/golden-compare.js";
 
 type Rgb = [number, number, number];
@@ -70,5 +74,84 @@ describe("golden frame comparison", () => {
     expect(compareFrame(flat([0, 0, 0], [255, 255, 255]), flat([0, 0, 0]), CROSS_MACHINE).ok).toBe(
       false,
     );
+  });
+});
+
+describe("which golden references a frame is compared with (planFrame)", () => {
+  const root = "/g";
+  const name = "f.png";
+  const committed = join(root, "linux", name);
+  const local = join(root, "linux-local", name);
+  const ci = join(root, "linux-ci", name);
+  const has =
+    (...paths: string[]) =>
+    (p: string) =>
+      paths.includes(p);
+
+  it("compares this machine's own set exactly when it exists", () => {
+    expect(planFrame(root, "linux", name, {}, has(local, committed))).toEqual({
+      kind: "compare",
+      file: local,
+      tolerance: EXACT,
+      local: true,
+    });
+  });
+
+  it("falls back to the committed set with the cross-machine tolerance on another machine", () => {
+    expect(planFrame(root, "linux", name, {}, has(committed))).toEqual({
+      kind: "compare",
+      file: committed,
+      tolerance: CROSS_MACHINE,
+      local: false,
+    });
+    expect(localSetHint(root, "linux")).toContain(
+      "UPDATE_GOLDEN=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts",
+    );
+  });
+
+  it("with no reference at all, makes this machine's own and skips (no failure)", () => {
+    const p = planFrame(root, "win32", name, {}, has());
+    expect(p).toMatchObject({ kind: "create-local", file: join(root, "win32-local", name) });
+  });
+
+  it("UPDATE_GOLDEN writes only this machine's own set, never the committed references", () => {
+    for (const exists of [has(), has(committed), has(local, committed)]) {
+      const p = planFrame(root, "linux", name, { UPDATE_GOLDEN: "1" }, exists);
+      expect(p).toEqual({ kind: "write", files: [local] });
+    }
+  });
+
+  it("only UPDATE_GOLDEN_COMMITTED rewrites the committed references (and this machine's with them)", () => {
+    expect(
+      planFrame(root, "linux", name, { UPDATE_GOLDEN: "1", UPDATE_GOLDEN_COMMITTED: "1" }, has()),
+    ).toEqual({ kind: "write", files: [committed, local] });
+  });
+
+  it("in CI uses the -ci set with the tolerance, and skips while it is missing", () => {
+    expect(planFrame(root, "linux", name, { CI: "1" }, has(join(root, "linux-ci"), ci))).toEqual({
+      kind: "compare",
+      file: ci,
+      tolerance: CROSS_MACHINE,
+      local: false,
+    });
+    expect(planFrame(root, "linux", name, { CI: "1" }, has(committed, local)).kind).toBe("skip");
+  });
+
+  it("git ignores every machine's own set", () => {
+    const repo = resolve(import.meta.dirname, "../../../..");
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")),
+    );
+    for (const platform of ["linux", "win32", "darwin"]) {
+      const path = `apps/desktop/test/golden/${platform}-local/hello-short-0.png`;
+      const r = spawnSync("git", ["check-ignore", "-q", "--no-index", path], { cwd: repo, env });
+      expect(r.status, path).toBe(0);
+    }
+    const tracked = spawnSync(
+      "git",
+      ["check-ignore", "-q", "--no-index", "apps/desktop/test/golden/linux/hello-short-0.png"],
+      { cwd: repo, env },
+    );
+    expect(tracked.status).toBe(1);
   });
 });
