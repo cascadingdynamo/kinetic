@@ -7,9 +7,10 @@
 import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BrowserWindow, type Session, session } from "electron";
+import { app, BrowserWindow, type Session, session } from "electron";
 import type { Diagnostics } from "../diagnostics/index.js";
 import { UI_CSP } from "../host/csp.js";
+import { reportedAppVersion } from "./launch-args.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
 import { registerSchemes } from "./schemes.js";
 
@@ -75,7 +76,12 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
   const ses = session.fromPartition(PARTITION);
   configureSession(ses, o.diagnostics);
   const size = o.bounds ?? o.size ?? { width: 1280, height: 800 };
-  const version = typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev";
+  const version = reportedAppVersion(
+    typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+    process.env,
+    o.testHooks === true,
+    app.isPackaged,
+  );
   const win = new BrowserWindow({
     ...size,
     // A requested size is the page area; saved bounds are the whole window.

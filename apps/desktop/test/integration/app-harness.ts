@@ -85,6 +85,8 @@ export async function launchApp(o: {
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     env: {
+      // golden shots must not move with the latest git tag (the status bar shows the version)
+      KINETIC_TEST_APP_VERSION: "0.0.0-test",
       KINETIC_USER_DATA: userDataDir,
       ...(o.diagnosticsDir ? { KINETIC_DIAGNOSTICS_DIR: o.diagnosticsDir } : {}),
       KINETIC_WINDOW_SIZE: JSON.stringify({ width: o.size[0], height: o.size[1] }),
