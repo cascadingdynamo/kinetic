@@ -36,6 +36,21 @@ export interface MenuProps {
 
 const EDGE = 4;
 
+/**
+ * How the user last gave input: a menu opened by the keyboard shows which item has focus; one
+ * opened with the mouse shows nothing until the pointer hovers (as native menus do). Focus moves
+ * in either way, for assistive tech.
+ */
+let lastKeyboard = false;
+let tracking = false;
+function trackInput() {
+  if (tracking || typeof window === "undefined") return;
+  tracking = true;
+  window.addEventListener("keydown", () => (lastKeyboard = true), true);
+  window.addEventListener("pointerdown", () => (lastKeyboard = false), true);
+}
+trackInput();
+
 export function Menu({
   at,
   items,
@@ -46,6 +61,8 @@ export function Menu({
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // Fixed when the menu opens, then on for good once a key is used inside it.
+  const [keys, setKeys] = useState(lastKeyboard);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -92,6 +109,7 @@ export function Menu({
   }, [onClose, inline]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    setKeys(true);
     const el = ref.current;
     if (!el) return;
     const list = enabledItems(el);
@@ -130,6 +148,7 @@ export function Menu({
       role="menu"
       aria-label={label}
       className={inline ? "k-menu k-menu--inline" : "k-menu"}
+      data-keys={keys ? "" : undefined}
       tabIndex={-1}
       onKeyDown={onKeyDown}
       style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}

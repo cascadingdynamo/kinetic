@@ -199,6 +199,66 @@ describe("kit behaviour", () => {
   });
 });
 
+describe("menu highlight", () => {
+  const FIRST = `(() => { const b = document.querySelector('[role=menu] [role=menuitem]');
+    return b ? { focused: document.activeElement === b, bg: getComputedStyle(b).backgroundColor } : null; })()`;
+  const open = async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    return app;
+  };
+  const shot = async (a: AppHarness, name: string) => {
+    await new Promise((r) => setTimeout(r, 500));
+    const dir = process.env.MENU_SHOTS;
+    if (!dir) return;
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, name), await a.capture());
+  };
+
+  it("opened by click: focus moves in, but nothing is highlighted until hover", async () => {
+    const a = await open();
+    const c =
+      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: c[0] as number, y: c[1] as number });
+    a.input({
+      type: "mouseDown",
+      x: c[0] as number,
+      y: c[1] as number,
+      button: "left",
+      clickCount: 1,
+    });
+    a.input({
+      type: "mouseUp",
+      x: c[0] as number,
+      y: c[1] as number,
+      button: "left",
+      clickCount: 1,
+    });
+    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));
+    expect(await a.ui(FIRST)).toEqual({ focused: true, bg: "rgba(0, 0, 0, 0)" });
+    // The pointer is on the title, not an item: hovering an item still highlights it.
+    await shot(a, "after-menu-click.png");
+    const r =
+      (await a.ui(`(() => { const r = document.querySelector('[role=menu] [role=menuitem]').getBoundingClientRect();
+      return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: r[0] as number, y: r[1] as number });
+    await vi.waitFor(async () =>
+      expect(await a.ui(FIRST)).not.toMatchObject({ bg: "rgba(0, 0, 0, 0)" }),
+    );
+  });
+
+  it("opened by keyboard: the first item is highlighted", async () => {
+    const a = await open();
+    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    a.input({ type: "keyDown", keyCode: "Space" });
+    a.input({ type: "keyUp", keyCode: "Space" });
+    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));
+    const lit = (await a.ui(FIRST)) as { bg: string };
+    expect(lit.bg).not.toBe("rgba(0, 0, 0, 0)");
+    await shot(a, "after-menu-keyboard.png");
+  });
+});
+
 const shots = process.env.KINETIC_LOOK_SHOTS;
 describe.skipIf(!shots).each([
   [1280, 800, 1],
