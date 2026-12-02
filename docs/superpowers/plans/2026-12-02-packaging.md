@@ -20,7 +20,8 @@
 - Docs name Linux by family: "Ubuntu-based", "Arch-based". The Deck is only a test machine.
 - No code signing in this PR (Windows shows SmartScreen "More info → Run anyway"). Open an `idea` issue for signing.
 
-## Decisions for the owner (asked on the plan review page)
+## Decisions (owner, 2026-12-02, review page https://claude.ai/artifact/VUKVru44ZCGDb7pFUTv4UB): A installer only, B sandbox-off + warning badge, C stays a draft
+The owner chose the recommended option in each.
 - **A. Windows format.** Recommended: NSIS per-user installer (no admin prompt, Start-menu + desktop shortcut, uninstaller). Alternative: also a portable `.zip`.
 - **B. AppImage on Ubuntu 24.04** (AppArmor blocks the unprivileged namespaces Chromium's sandbox needs; the `.deb` installs an AppArmor profile so it is unaffected). Recommended: the AppImage's launcher detects the restriction, starts with the sandbox off, and the app shows a warning badge in the status bar (tooltip and accessible label carry the words; clicking opens the packaging guide's Ubuntu section). Alternatives: refuse to start with a dialog pointing to the `.deb`; or ship AppImage without handling it (it crashes on 24.04).
 - **C. Failed smoke test.** Recommended: the draft stays unpublished and the run fails; no tag exists yet (GitHub creates the tag on publish), so fixing and merging again re-computes the same version.
