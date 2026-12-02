@@ -482,6 +482,11 @@ describe("capitals, console quotes, abbreviations and key names", () => {
   it("leaves quotes on a command line alone (R2)", () => {
     expect(lint("description", 'For example: code --goto "{file}:{line}"')).toEqual([]);
     expect(lint("description", 'For example: code --goto "{file}"')).toEqual([]);
+    expect(lint("description", 'For example: kate -l "{line}" "{file}"')).toEqual([]);
+  });
+
+  it("exempts quotes only for a clear command line (M6)", () => {
+    expect(rules("description", 'Set it to "on" in the -x mode.')).toEqual(["quotes"]);
   });
 
   it("still asks for typographic quotes around a name (R2)", () => {
@@ -502,11 +507,28 @@ describe("capitals, console quotes, abbreviations and key names", () => {
   it("treats key names as proper nouns in sentence case (R4)", () => {
     for (const key of ["Shift", "Ctrl", "Alt", "Cmd", "Esc", "Tab", "Enter", "Space"])
       expect(lint("tooltip", `Hold ${key} for steps of 10`)).toEqual([]);
-    expect(lint("description", "Delete and Backspace remove the clip.")).toEqual([]);
+    expect(lint("description", "Press Delete or Backspace to remove the clip.")).toEqual([]);
     expect(lint("description", "Press Shift+ArrowLeft to step back 10 frames.")).toEqual([]);
     expect(lint("description", "Press Ctrl+K for the palette.")).toEqual([]);
-    expect(lint("description", "The Left Arrow steps back one frame.")).toEqual([]);
+    expect(lint("description", "Press Left Arrow to step back one frame.")).toEqual([]);
+    expect(lint("description", "The Tab key moves the focus.")).toEqual([]);
+    expect(lint("tooltip", "Snaps to frames (Shift: off)")).toEqual([]);
     expect(rules("description", "Hold Shift for Steps.")).toEqual(["case"]);
+  });
+
+  it("treats a key name as a word outside a key context (M6)", () => {
+    expect(rules("errorWhat", "Couldn't Delete the preset.")).toEqual(["case"]);
+    expect(rules("description", "Opens a new Tab.")).toEqual(["case"]);
+  });
+
+  it("keeps all-caps acronyms in sentence case, but not units (M6)", () => {
+    expect(lint("description", "Shows the PDF report.")).toEqual([]);
+    expect(lint("description", "Exports a GIF file.")).toEqual([]);
+    expect(rules("description", "Plays at 24 FPS.")).toEqual(["case"]);
+  });
+
+  it("asks for nothing around a straight-quoted symbol (N9)", () => {
+    expect(lint("description", 'Type "-" to clear it.')).toEqual([]);
   });
 
   it('rejects "Toggle" only at the start of a menu item', () => {
