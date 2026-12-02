@@ -28,6 +28,7 @@
         "README.md",
         "docs/generated/cli.md",
         "docs/guide/app-shell.md",
+        "docs/guide/copy.md",
         "docs/guide/diagnostics.md",
         "docs/guide/look.md",
         "docs/guide/rendering.md",

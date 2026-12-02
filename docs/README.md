@@ -11,6 +11,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
 - [guide/](guide/): topic guides, one file per topic, added as the app grows.
   - [app-shell](guide/app-shell.md): the window, panel and command registries, the extension API, layout and drag model, preview, settings, crash dialog; how to add a panel or command.
   - [look](guide/look.md): design tokens, the component kit, how to add a token, and the guards that keep the UI on them.
+  - [copy](guide/copy.md): how the UI is worded: voice, case, each text slot, ellipsis, frames and units, ICU plurals, banned patterns, what goes unsaid.
   - [components](guide/components.md): rules for writing draw() and the sandbox limits.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
