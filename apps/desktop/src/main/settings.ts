@@ -9,7 +9,7 @@ import type { AnySettingDef } from "../shared/settings/types.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
-import { migrateV1, readV1, runMigrationIfNeeded } from "./settings-migrate.js";
+import { planMigration, readV1, runMigrationIfNeeded } from "./settings-migrate.js";
 import { StateStore } from "./state.js";
 
 export type { SettingsIo };
@@ -64,14 +64,15 @@ async function loadFiles(
   try {
     await runMigrationIfNeeded(dir, io);
   } catch (e) {
-    const v1 = migrateV1((await readV1(dir))?.v1);
+    // the same merge as on disk, in memory: the files stay as they were for the next start
+    const plan = await planMigration(dir, (await readV1(dir))?.v1);
     return {
       stores: {
-        user: KeyedFile.inMemory(dir, "settings.json", v1.user),
-        machine: KeyedFile.inMemory(dir, "machine.json", v1.machine),
-        state: StateStore.inMemory(dir, v1.state),
+        user: KeyedFile.inMemory(dir, "settings.json", plan.user.values),
+        machine: KeyedFile.inMemory(dir, "machine.json", plan.machine.values),
+        state: StateStore.inMemory(dir, plan.state),
       },
-      notices: [`Settings couldn't be updated (${reasonOf(e)}). Changes last until you quit`],
+      notices: [`Settings couldn't be updated (${reasonOf(e)}); changes last until you quit`],
     };
   }
   const user = await KeyedFile.load(dir, "settings.json", io);

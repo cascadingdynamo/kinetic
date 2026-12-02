@@ -231,8 +231,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - **New text for owner review** (show it on the final review page, Tasks 19–20, marked as new):
   - `settings.editing.editorCommand.fileMissing`: "Add '{file}' where the file name goes."
   - `settings.section.layout`: "Layout"; `settings.layout.presets.title`: "Layout Presets"; `settings.appearance.language.en`: "English"
-  - (Task 5, main-side toasts, still English until notices become keys) "Some settings had unusable values and use their defaults"; "Settings couldn't be updated ({reason}). Changes last until you quit", where {reason} is plain words such as "the disk is full", "the disk is read-only" or "permission denied". The existing "Settings were unreadable and were reset" now also covers state.json (window, recent projects).
-  - `settings.layout.presets.saveFailed`: "Couldn't save Layout Presets." (warning toast in `Dock.tsx` when saving presets fails)
+  - (Task 5, main-side toasts, still English until notices become keys) "Some settings had unusable values and use their defaults"; "Settings couldn't be updated ({reason}); changes last until you quit", where {reason} is plain words such as "the disk is full", "the disk is read-only" or "permission denied". The existing "Settings were unreadable and were reset" now also covers state.json (window, recent projects).
+  - `settings.layout.presets.saveFailed`: "Couldn't save Layout Presets" (toast slot, a fragment; warning toast in `Dock.tsx` when saving presets fails)
 
 ### Task 5: Settings files, the state split and the v1 migration (hard requirement)
 
@@ -293,6 +293,17 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - Unknown v1 keys sit in user values under bare names (`futureThing`), which don't match the id pattern: Task 6's id checks and Task 11's export must keep them, not refuse or drop them.
   - `safeZonesShowOptional` isn't in `LegacySettingsView`'s `STATE_KEYS`; Task 13 points drag-dock's writes at `state.update`.
   - Notices become strings keys (copy.md's toast slot), one per toast, as now.
+
+- **Re-review fixes (Task 5):** if settings.json is missing and a `settings.json.bad*` parses as v2+ (v0.6 opened and quit without writing), it is put back byte for byte, after a numbered copy of the `.bad` (`runMigrationIfNeeded` returns `"restored"`). The v1 backup is written through a temp file and a rename. The merge is factored into `planMigration(dir, v1Json)`, which the in-memory fallback uses too. Known limits documented in settings.md (a deliberate reset to a v0.6 default and a project removed from recent in v0.6 both come back).
+
+**State of the branch for Task 6** (after Tasks 1–5, head of `settings-strings`):
+- **Registry (Task 4):** `apps/desktop/src/shared/settings/{types,define,core}.ts`. Use `AnySettingDef`, narrow with `isKind`, read values only through `resolveValue(def, raw, present)` (it snaps numbers onto their step; never write its result back), validate a new value with `schemaOf(def)` (a check's error message is its strings key, e.g. `settings.editing.editorCommand.fileMissing`). uiScale steps by 0.01; the dialog slider's 5 is UI only.
+- **Files (Task 5):** `SettingsStores.load(dir, io?)` in `apps/desktop/src/main/settings.ts` gives `{ user, machine, state, notices: string[], badIds }`. `user`/`machine` are `KeyedFile`s (`values()`, `set`, `remove`, `setMany`, once-only `onSaveFailed`); `state` is a `StateStore` (`get`, `update`, `onSaveFailed`; `update({ lastProject: undefined })` clears). Writes are atomic, flushed, serialized, keep links and modes; nothing a file holds is dropped (unknown ids, fields, newer versions, raw bad values).
+- **The seam to remove:** `LegacySettingsView` (same file) serves the old `settings:get`/`settings:update` shape; `settings-schema.ts` keeps the old `SettingsSchema`/`Settings`/`DEFAULT_SETTINGS` only for it. Delete both with the old channels, but keep `SettingsV1Schema` (the migration imports it) and the `put`-safe handling of bare unknown keys (`futureThing`).
+- **Callers still on the old shape:** `ipc.ts` (`settings:get`/`update`, `window:setZoom` on `SettingsSchema.shape.uiScale`, `forgetRecent` typed `Settings`, recent/lastProject updates), `window-app.ts` (zoom from `settings.get().uiScale`, window bounds, lastProject), `Dock.tsx` (layout, presets with its new catch, compact hint), `project.ts` (recent), `builtin-sources.ts`, `SettingsDialog.tsx`.
+- **Notices:** `settings:notice` hands out one queued notice per call (null when empty); `start.ts` toasts each; `queueNotice`/`notify` join the queue. The texts are still English main-side strings; making them keys is open.
+- **Tests to keep green:** `test/unit/{settings,settings-migrate,settings-registry}.test.ts`, integration `app-settings`, `app-layout`, `app-crash`, `app-look` (the last two now read state.json).
+- **Open owner items:** the "New text for owner review" list above (Tasks 4–5).
 
 ### Task 6: The bridge, and every caller moved to settings or state
 

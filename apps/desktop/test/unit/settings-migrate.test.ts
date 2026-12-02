@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { LegacySettingsView, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
+import { StateStore } from "../../src/main/state.js";
 
 const FIXTURE = join(__dirname, "../fixtures/settings/v1-full.json");
 const fixtureText = readFileSync(FIXTURE, "utf8");
@@ -125,11 +126,31 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     });
   }
 
+  it("a crash part way through the v1 backup leaves no partial copy, and a retry writes one whole (R2)", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const io = {
+      writeFile: async (path: string, data: string | Uint8Array) => {
+        if (path.includes("settings.v1")) {
+          writeFileSync(path, Buffer.from(data).subarray(0, 10));
+          throw new Error("power cut");
+        }
+        writeFileSync(path, data);
+      },
+    };
+    await expect(runMigrationIfNeeded(dir, io)).rejects.toThrow("power cut");
+    expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+    expect(await runMigrationIfNeeded(dir)).toBe("migrated");
+    expectEveryValueInItsHome();
+    expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
   it("a failed write of the v1 copy changes nothing, and a retry converges", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     const io = {
-      writeFile: async (path: string) => {
-        if (path.endsWith("settings.v1.json")) throw new Error("disk full");
+      writeFile: async (path: string, data: string | Uint8Array) => {
+        if (path.includes("settings.v1.json")) throw new Error("disk full");
+        writeFileSync(path, data);
       },
     };
     await expect(runMigrationIfNeeded(dir, io)).rejects.toThrow("disk full");
@@ -191,7 +212,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       },
     });
     expect(r.notices).toEqual([
-      "Settings couldn't be updated (the disk is full). Changes last until you quit",
+      "Settings couldn't be updated (the disk is full); changes last until you quit",
     ]);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
     expect(r.state.get().recent).toEqual(v1.recent);
@@ -336,6 +357,60 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
       profile: "p",
       values: { "acme.x.y": 1, "kinetic.output.runsKept": 7, oldThing: true },
     });
+  });
+
+  it("restores the set-aside v2 file when v0.6 quit without writing (R1, probe P-d)", async () => {
+    await upgradeThenUse();
+    // v0.6 opens, sets the v2 file aside, and quits without a change: no settings.json at all
+    const v2 = readFileSync(join(dir, "settings.json"));
+    writeFileSync(join(dir, "settings.json.bad"), v2);
+    rmSync(join(dir, "settings.json"));
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(v1.uiScale);
+    expect(readFileSync(join(dir, "settings.json")).equals(v2)).toBe(true);
+    // the set-aside file is kept, and a numbered copy survives v0.6 overwriting it next time
+    expect(readFileSync(join(dir, "settings.json.bad")).equals(v2)).toBe(true);
+    expect(readFileSync(join(dir, "settings.json.bad.2")).equals(v2)).toBe(true);
+    // idempotent: a second start changes nothing
+    const files = readdirSync(dir).sort();
+    await SettingsStores.load(dir);
+    expect(readdirSync(dir).sort()).toEqual(files);
+  });
+
+  it("a session that can't write merges the same way, in memory (R4, probe P-k)", async () => {
+    await upgradeThenUse();
+    runV06({ recent: ["/old/x"] });
+    const r = await SettingsStores.load(dir, {
+      rename: async () => {
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    });
+    expect(r.notices).toEqual([
+      "Settings couldn't be updated (the disk is full); changes last until you quit",
+    ]);
+    expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(v1.uiScale);
+    expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
+    expect(r.state.get().recent).toEqual(["/old/x", "/new/a", "/new/b"]);
+  });
+
+  it("caps merged recent projects at 10 (M21)", async () => {
+    await upgradeThenUse();
+    const many = (p: string) => Array.from({ length: 8 }, (_, i) => `/${p}/${i}`);
+    const { store } = await StateStore.load(dir);
+    await store.update({ recent: many("new") });
+    runV06({ recent: many("old") });
+    await SettingsStores.load(dir);
+    expect(readJson("state.json").recent).toEqual([...many("old"), "/new/0", "/new/1"]);
+  });
+
+  it("a v1 value that only looks like a default in part still wins (M26)", async () => {
+    await upgradeThenUse();
+    runV06({ window: {} });
+    await SettingsStores.load(dir);
+    expect(readJson("state.json").window).toEqual({});
   });
 
   it("is idempotent, and a crash retry writes no second backup", async () => {

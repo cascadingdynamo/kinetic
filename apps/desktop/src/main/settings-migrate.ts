@@ -18,7 +18,14 @@
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
-import { ioOf, parseKeyed, type SettingsIo, writeJsonAtomic } from "./keyed-file.js";
+import {
+  ioOf,
+  type KeyedContent,
+  parseKeyed,
+  type SettingsIo,
+  writeJsonAtomic,
+  writeNewFile,
+} from "./keyed-file.js";
 
 // Maps, not objects: a v1 key named like an Object member ("constructor") must not match.
 const TO_USER = new Map([
@@ -113,21 +120,30 @@ async function existingState(dir: string): Promise<Record<string, unknown>> {
  * The newest v2 (or later) settings file v0.6 set aside as `settings.json.bad*` when it found it:
  * the base a re-upgrade after a downgrade starts from, so v2-only values come back.
  */
-async function setAsideV2(dir: string) {
+async function setAsideV2(
+  dir: string,
+): Promise<{ name: string; bytes: Buffer; content: KeyedContent } | undefined> {
   let names: string[];
   try {
     names = (await fsp.readdir(dir)).filter((n) => n.startsWith("settings.json.bad"));
   } catch {
     return undefined;
   }
-  let best: { mtime: number; content: NonNullable<ReturnType<typeof parseKeyed>> } | undefined;
+  let best: { mtime: number; name: string; bytes: Buffer; content: KeyedContent } | undefined;
   for (const name of names) {
-    const content = await existingKeyed(dir, name);
+    let bytes: Buffer;
+    let content: KeyedContent | undefined;
+    try {
+      bytes = await fsp.readFile(join(dir, name));
+      content = parseKeyed(JSON.parse(bytes.toString("utf8")));
+    } catch {
+      continue;
+    }
     if (content === undefined) continue;
     const mtime = (await fsp.stat(join(dir, name))).mtimeMs;
-    if (best === undefined || mtime >= best.mtime) best = { mtime, content };
+    if (best === undefined || mtime >= best.mtime) best = { mtime, name, bytes, content };
   }
-  return best?.content;
+  return best;
 }
 
 /** v0.6's defaults, by their new names: a v1 value equal to one of these is no change of the user's. */
@@ -194,7 +210,7 @@ async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<voi
       existing = await fsp.readFile(path);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      await io.writeFile(path, bytes);
+      await writeBytesAtomic(path, bytes, io);
       return;
     }
     if (existing.equals(bytes)) return;
@@ -202,50 +218,100 @@ async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<voi
   throw new Error("too many settings.v1 backups");
 }
 
+/** `bytes` to `path` through a temp file and a rename: a crash never leaves a partial file. */
+async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+  const tmp = `${path}.${process.pid}.tmp`;
+  try {
+    await io.writeFile(tmp, bytes);
+    await io.rename(tmp, path);
+  } catch (e) {
+    await fsp.rm(tmp, { force: true });
+    throw e;
+  }
+}
+
 /**
- * Migrates `<dir>/settings.json` if it is a v1 file. Throws if a write fails; the v1 file is then
- * still in place, and the next start tries again.
- *
- * A v1 file after a v2 one (a downgrade to v0.6 and back, owner decision 2026-12-02) loses
- * nothing: the v2 file v0.6 set aside as `settings.json.bad*` is the base for user values, and
- * the files v0.6 never read (machine.json, state.json) are the base for theirs. On each base the
- * v1 values go on top where they differ from v0.6's defaults; recent projects are merged.
+ * When settings.json is missing but v0.6 set a v2 file aside (it opened, then quit without
+ * writing), puts that file back, byte for byte. A numbered copy of it is made first, so v0.6
+ * overwriting `settings.json.bad` next time can't lose it. Only v0.6 sets aside a file that
+ * parses as v2: this build sets aside only what `parseKeyed` refuses.
  */
-export async function runMigrationIfNeeded(
-  dir: string,
-  ioPart: Partial<SettingsIo> = {},
-): Promise<"none" | "migrated"> {
-  const io = ioOf(ioPart);
-  const found = await readV1(dir);
-  if (found === undefined) return "none";
-  const { user, machine, state } = migrateV1(found.v1);
-  await backUpV1(dir, found.bytes, io);
+async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "restored"> {
+  try {
+    await fsp.access(join(dir, "settings.json"));
+    return "none";
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT") return "none";
+  }
+  const aside = await setAsideV2(dir);
+  if (aside === undefined) return "none";
+  let copied = false;
+  for (const name of await fsp.readdir(dir)) {
+    if (name === aside.name || !name.startsWith("settings.json.bad")) continue;
+    if ((await fsp.readFile(join(dir, name))).equals(aside.bytes)) copied = true;
+  }
+  const file = join(dir, "settings.json");
+  if (!copied)
+    await writeNewFile((n) => (n === 1 ? `${file}.bad` : `${file}.bad.${n}`), aside.bytes);
+  await writeBytesAtomic(file, aside.bytes, io);
+  return "restored";
+}
+
+/** The three files' content after a migration of `v1Json` onto what is already there. */
+export interface MigrationPlan {
+  user: KeyedContent;
+  machine: KeyedContent;
+  state: Record<string, unknown>;
+}
+
+/**
+ * What migrating `v1Json` gives, merged onto the files a newer build left (a crash retry, or a
+ * downgrade to v0.6 and back, owner decision 2026-12-02): the v2 file v0.6 set aside as
+ * `settings.json.bad*` is the base for user values, and the files v0.6 never read (machine.json,
+ * state.json) the base for theirs. On each base the v1 values go on top where they differ from
+ * v0.6's defaults; recent projects are merged. With no v1 file, the bases alone.
+ */
+export async function planMigration(dir: string, v1Json: unknown): Promise<MigrationPlan> {
+  const { user, machine, state } = migrateV1(v1Json);
   const oldMachine = await existingKeyed(dir, "machine.json");
-  await writeJsonAtomic(
-    dir,
-    "machine.json",
-    {
-      version: oldMachine?.version ?? 2,
-      values: overlay(oldMachine?.values ?? {}, machine),
-      ...oldMachine?.rest,
-    },
-    io,
-  );
   const oldState = await existingState(dir);
   const nextState = overlay(oldState, state);
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
-  await writeJsonAtomic(dir, "state.json", { ...nextState, version: oldState.version ?? 1 }, io);
-  const oldUser = await setAsideV2(dir);
-  await writeJsonAtomic(
-    dir,
-    "settings.json",
-    {
+  const oldUser = (await setAsideV2(dir))?.content;
+  return {
+    machine: {
+      version: oldMachine?.version ?? 2,
+      values: overlay(oldMachine?.values ?? {}, machine),
+      rest: oldMachine?.rest ?? {},
+    },
+    state: { ...nextState, version: oldState.version ?? 1 },
+    user: {
       version: oldUser?.version ?? 2,
       values: overlay(oldUser?.values ?? {}, user),
-      ...oldUser?.rest,
+      rest: oldUser?.rest ?? {},
     },
-    io,
-  );
+  };
+}
+
+const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
+
+/**
+ * Migrates `<dir>/settings.json` if it is a v1 file (see `planMigration`), or puts back a v2 file
+ * v0.6 set aside if settings.json is missing (`restoreSetAside`). Throws if a write fails; the v1
+ * file is then still in place, and the next start tries again.
+ */
+export async function runMigrationIfNeeded(
+  dir: string,
+  ioPart: Partial<SettingsIo> = {},
+): Promise<"none" | "migrated" | "restored"> {
+  const io = ioOf(ioPart);
+  const found = await readV1(dir);
+  if (found === undefined) return restoreSetAside(dir, io);
+  const plan = await planMigration(dir, found.v1);
+  await backUpV1(dir, found.bytes, io);
+  await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
+  await writeJsonAtomic(dir, "state.json", plan.state, io);
+  await writeJsonAtomic(dir, "settings.json", keyedJson(plan.user), io);
   return "migrated";
 }

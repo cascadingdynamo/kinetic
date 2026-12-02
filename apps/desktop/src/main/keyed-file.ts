@@ -220,7 +220,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** A keyed file's content: its version (2 or newer), its values, and any other top-level field. */
-interface KeyedContent {
+export interface KeyedContent {
   version: number;
   values: Record<string, unknown>;
   rest: Record<string, unknown>;
