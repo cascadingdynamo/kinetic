@@ -21,6 +21,7 @@ Milestones in bold; the other releases are smaller work.
 | v0.6.1 | Test reliability and the release gate (#34, #36). |
 | v0.6.2 | Parallel-work tooling: the heavy-job lock and the git-config guard (#38). |
 | v0.6.3 | Packaging follow-ups: the package runs React's production build, checked by verify.mjs; a render-host start retry keeps the cold-GPU grace (#40, #37). |
+| v0.6.4 | Quick fixes: the dev launcher and the CLI rebuild after `npm run package` left a production build (#75); golden frames compare exactly against local references (part of #43, whose kit-snapshot half ships with drag and dock). |
 
 ## Now: the release before M3
 
