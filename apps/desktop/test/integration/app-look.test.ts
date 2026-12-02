@@ -3,7 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -202,10 +202,26 @@ describe("kit behaviour", () => {
 describe("menu highlight", () => {
   const FIRST = `(() => { const b = document.querySelector('[role=menu] [role=menuitem]');
     return b ? { focused: document.activeElement === b, bg: getComputedStyle(b).backgroundColor } : null; })()`;
+  // A fresh userData folder per launch (the harness's default), so no real profile leaks in. The
+  // open project is added to "recent" a moment after it shows; wait for that, so the File menu is
+  // the same on every machine and no longer changes while a test reads it.
   const open = async () => {
-    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
+    await vi.waitFor(
+      () => {
+        const file = join(userDataDir, "settings.json");
+        expect(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).recent).toEqual([
+          EXAMPLE_PROJECT,
+        ]);
+      },
+      { timeout: 15000 },
+    );
     return app;
   };
+  /** The open menu's items, in order, as the user sees them. */
+  const ITEMS = `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => ({ text: b.textContent, disabled: b.disabled }))`;
+  type Item = { text: string; disabled: boolean };
   const shot = async (a: AppHarness, name: string) => {
     await new Promise((r) => setTimeout(r, 500));
     const dir = process.env.MENU_SHOTS;
@@ -267,19 +283,25 @@ describe("menu highlight", () => {
   };
   const ACTIVE = "document.activeElement?.textContent";
 
-  it("opened by click, ArrowDown selects the first item and ArrowUp the last", async () => {
+  it("opened by click, ArrowDown selects the first enabled item", async () => {
     const a = await open();
     await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const first = items.find((i) => !i.disabled);
+    expect(first).toBeDefined();
     press(a, "Down");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open settings/));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(first?.text));
     expect(await a.ui(FIRST)).toMatchObject({ focused: true });
   });
 
   it("opened by click, ArrowUp selects the last item", async () => {
     const a = await open();
     await clickFile(a);
+    const items = (await a.ui(ITEMS)) as Item[];
+    const last = items.filter((i) => !i.disabled).at(-1);
+    expect(last).toBeDefined();
     press(a, "Up");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open recent/));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(last?.text));
   });
 
   it("opened by click, Enter and Space do nothing", async () => {
@@ -296,20 +318,26 @@ describe("menu highlight", () => {
   it("hover moves the selection; the arrow keys go on from the hovered item", async () => {
     const a = await open();
     await clickFile(a);
+    // Hover the first enabled item that is not the first and is followed by another enabled item.
+    const items = (await a.ui(ITEMS)) as Item[];
+    const at = items.findIndex(
+      (it, i) => i > 0 && !it.disabled && items[i + 1]?.disabled === false,
+    );
+    expect(at).toBeGreaterThan(0);
     const p =
-      (await a.ui(`(() => { const b = document.querySelectorAll('[role=menu] [role=menuitem]')[2].getBoundingClientRect();
+      (await a.ui(`(() => { const b = document.querySelectorAll('[role=menu] [role=menuitem]')[${at}].getBoundingClientRect();
       return [Math.round(b.left + 20), Math.round(b.top + b.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: (p[0] as number) + 1, y: p[1] as number });
     a.input({ type: "mouseMove", x: p[0] as number, y: p[1] as number });
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open example project/));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at]?.text));
     press(a, "Down");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Close project/));
-    // The pointer still rests on the third item, but only the focused (fourth) one looks selected.
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at + 1]?.text));
+    // The pointer still rests on the hovered item, but only the focused (next) one looks selected.
     const bgs = (await a.ui(
       "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => getComputedStyle(b).backgroundColor)",
     )) as string[];
     expect(bgs.filter((c) => c !== "rgba(0, 0, 0, 0)")).toHaveLength(1);
-    expect(bgs[3]).not.toBe("rgba(0, 0, 0, 0)");
+    expect(bgs[at + 1]).not.toBe("rgba(0, 0, 0, 0)");
   });
 
   it("opened by keyboard: the first item is highlighted", async () => {
