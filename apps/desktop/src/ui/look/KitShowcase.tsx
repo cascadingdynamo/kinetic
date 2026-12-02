@@ -286,7 +286,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
 
       <section className="k-kit-panel k-kit-wide" aria-label="Empty state">
         <EmptyState
-          icon={<AlertIcon />}
+          tone="ok"
           title="All checks pass"
           body="Validation, build and render errors show up here as you work."
         />

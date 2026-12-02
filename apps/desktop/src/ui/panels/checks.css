@@ -46,12 +46,13 @@
 .k-check-row--press {
   user-select: none;
 }
-/* The severity column: as wide as the word was, the badge centred on the first line. */
+/* The severity column: one badge wide (an icon alone), fixed, centred on the first line. */
 .k-check-sev {
   display: flex;
   flex: none;
   align-items: center;
-  min-width: calc(var(--k-space-5) * 3);
+  justify-content: center;
+  width: var(--k-icon-sm);
   min-height: 1lh;
   font-size: var(--k-text-sm);
 }

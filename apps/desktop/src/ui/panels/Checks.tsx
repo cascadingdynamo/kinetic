@@ -8,7 +8,7 @@ import "./checks.css";
 import { useSyncExternalStore } from "react";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { AlertIcon, ErrorIcon } from "../look/icons.js";
-import { Badge, BadgeSlot } from "../look/kit/Badge.js";
+import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { RowButton } from "../look/kit/RowButton.js";
@@ -31,15 +31,13 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   const body = (
     <>
       <span className="k-check-sev">
-        <BadgeSlot>
-          <Tooltip title={label}>
-            <Badge
-              name={severity}
-              tone={severity === "error" ? "bad" : "warn"}
-              icon={severity === "error" ? <ErrorIcon /> : <AlertIcon />}
-            />
-          </Tooltip>
-        </BadgeSlot>
+        <Tooltip title={label}>
+          <Badge
+            name={severity}
+            tone={severity === "error" ? "bad" : "warn"}
+            icon={severity === "error" ? <ErrorIcon /> : <AlertIcon />}
+          />
+        </Tooltip>
       </span>
       <VisuallyHidden>{label}</VisuallyHidden>
       <span className="k-check-text">
@@ -107,7 +105,7 @@ export function ChecksPanel() {
     return (
       <div className="k-panel" data-panel-body="checks">
         <EmptyState
-          icon={<AlertIcon />}
+          tone="ok"
           title="All checks pass"
           body="Errors in project.json and in your components show up here."
         />
