@@ -315,7 +315,7 @@ export const en = {
     note: "Button on the 'Settings imported' toast: puts every setting the import changed back as it was.",
   },
   "settings.import.undonePartly": {
-    text: "Import undone; settings changed since were kept",
+    text: "Import undone, except settings you changed since",
     slot: "toast",
     note: "Toast after Undo on 'Settings imported' when some of the imported settings were changed again after the import: those keep their newer value (each is listed in Output), the rest are back as they were.",
   },
@@ -335,14 +335,14 @@ export const en = {
     note: "Error toast, first sentence: the file chosen to import holds over 1000 settings, more than any file Kinetic writes, so none is imported. Nothing changed.",
   },
   "settings.export.tooLarge.what": {
-    text: "Couldn't export settings, as together they're over 1 MB.",
+    text: "Couldn't export settings: together they're over 1 MB.",
     slot: "errorWhat",
     note: "Error toast, first sentence: the user's settings are too large for one settings file (a file over 1 MB can't be imported again), so none was written. Saved layout presets are what grows.",
   },
   "settings.export.tooLarge.fix": {
     text: "Delete some saved layout presets, then try again.",
     slot: "errorFix",
-    note: "Follows 'Couldn't export settings, as together they're over 1 MB.'.",
+    note: "Follows 'Couldn't export settings: together they're over 1 MB.'.",
   },
   "settings.import.notSettings.what": {
     text: "That file isn't a Kinetic settings file.",

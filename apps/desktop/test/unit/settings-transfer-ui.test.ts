@@ -223,7 +223,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
     toasts()[0]?.actions?.[0]?.run();
     await vi.waitFor(() =>
       expect(toasts().map((t) => t.text)).toContain(
-        "Import undone; settings changed since were kept",
+        "Import undone, except settings you changed since",
       ),
     );
     expect(lines()).toEqual([
