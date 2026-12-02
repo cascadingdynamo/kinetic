@@ -401,3 +401,208 @@ describe.skipIf(!shots).each([
     }
   });
 });
+
+/* ===== The Quiet dock (design §3, the drag-and-dock plan's Task 5) ===== */
+
+/** Resolves a CSS value through a probe element, so a test compares what is rendered with what
+    the design says, both as the browser computes them. */
+const RESOLVE = `((prop, value) => { const p = document.createElement('div'); document.body.append(p);
+  p.style[prop] = value; const v = getComputedStyle(p)[prop]; p.remove(); return v; })`;
+const DOCK_READY = "document.querySelectorAll('[data-dock] .dv-groupview').length > 0";
+
+describe.each([
+  [1280, 800],
+  [2259, 1271], // a 4K screen at the OS's 1.7 scale
+] as const)("the Quiet dock at %ix%i", (width, height) => {
+  const start = async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height] });
+    await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
+    await app.settle();
+    return app;
+  };
+
+  it("groups sit 4 px apart and 4 px in from the dock edge, rounded, with an inset ring", async () => {
+    const a = await start();
+    const r = (await a.ui(`(() => {
+      const R = (e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, r: r.right, b: r.bottom }; };
+      const host = R(document.querySelector('[data-dock]'));
+      const groups = [...document.querySelectorAll('[data-dock] .dv-groupview')].map(R);
+      const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-dock-gap'));
+      const between = [];
+      for (const g of groups) {
+        const right = groups.filter(o => o.x >= g.r - 1 && o.y < g.b && o.b > g.y).map(o => o.x - g.r);
+        const below = groups.filter(o => o.y >= g.b - 1 && o.x < g.r && o.r > g.x).map(o => o.y - g.b);
+        if (right.length) between.push(Math.min(...right));
+        if (below.length) between.push(Math.min(...below));
+      }
+      const edges = [Math.min(...groups.map(g => g.x)) - host.x, Math.min(...groups.map(g => g.y)) - host.y,
+        host.r - Math.max(...groups.map(g => g.r)), host.b - Math.max(...groups.map(g => g.b))];
+      const first = document.querySelector('[data-dock] .dv-groupview');
+      const ring = getComputedStyle(first, '::after');
+      const resolve = ${RESOLVE};
+      return { gap, between, edges, count: groups.length,
+        radius: [...document.querySelectorAll('[data-dock] .dv-groupview')].map(g => getComputedStyle(g).borderTopLeftRadius),
+        wantRadius: resolve('borderTopLeftRadius', 'var(--k-radius-dock)'),
+        ring: ring.boxShadow, ringContent: ring.content,
+        wantRing: resolve('boxShadow', 'inset 0 0 0 var(--k-line-w) color-mix(in oklab, var(--k-line) 80%, transparent)') };
+    })()`)) as {
+      gap: number;
+      between: number[];
+      edges: number[];
+      count: number;
+      radius: string[];
+      wantRadius: string;
+      ring: string;
+      ringContent: string;
+      wantRing: string;
+    };
+    expect(r.gap).toBe(4);
+    expect(r.count).toBeGreaterThanOrEqual(3);
+    expect(r.between.length).toBeGreaterThanOrEqual(2);
+    // getBoundingClientRect snaps to 1/64 px
+    for (const g of [...r.between, ...r.edges])
+      expect(Math.abs(g - r.gap)).toBeLessThanOrEqual(1 / 32);
+    expect(r.wantRadius).toBe("2px");
+    expect(new Set(r.radius)).toEqual(new Set([r.wantRadius]));
+    expect(r.ringContent).not.toBe("none");
+    expect(r.ring).toBe(r.wantRing);
+  });
+
+  it("tabs are text on the panel's surface; the active one is underlined, accent only in the focused group", async () => {
+    const a = await start();
+    // Compact stacks Live Checks and Inspector, so one group has a hidden tab
+    expect(await a.ui("window.__kineticLayout.applyPreset('Compact')")).toBe(true);
+    await a.settle();
+    const r = (await a.ui(`(() => {
+      const resolve = ${RESOLVE};
+      const tabs = [...document.querySelectorAll('[data-dock] .dv-tab')].map(t => ({
+        active: t.classList.contains('dv-active-tab'),
+        focusedGroup: !!t.closest('.dv-groupview.dv-active-group'),
+        color: getComputedStyle(t.querySelector('.k-tab-title')).color,
+        shadow: getComputedStyle(t).boxShadow,
+      }));
+      return {
+        tabs,
+        strips: [...document.querySelectorAll('[data-dock] .dv-tabs-and-actions-container')].map(s => getComputedStyle(s).backgroundColor),
+        panel: resolve('backgroundColor', 'var(--k-panel)'),
+        faint: resolve('color', 'var(--k-faint)'),
+        text: resolve('color', 'var(--k-text)'),
+        under: resolve('boxShadow', 'inset 0 calc(var(--k-line-w-strong) * -1) 0 color-mix(in oklab, var(--k-text) 30%, transparent)'),
+        accent: resolve('boxShadow', 'inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-accent)'),
+      };
+    })()`)) as {
+      tabs: { active: boolean; focusedGroup: boolean; color: string; shadow: string }[];
+      strips: string[];
+      panel: string;
+      faint: string;
+      text: string;
+      under: string;
+      accent: string;
+    };
+    expect(new Set(r.strips)).toEqual(new Set([r.panel]));
+    const hidden = r.tabs.filter((t) => !t.active);
+    expect(hidden.length).toBeGreaterThanOrEqual(1);
+    for (const t of hidden) expect([t.color, t.shadow]).toEqual([r.faint, "none"]);
+    const shown = r.tabs.filter((t) => t.active);
+    for (const t of shown) {
+      expect(t.color).toBe(r.text);
+      expect(t.shadow).toBe(t.focusedGroup ? r.accent : r.under);
+    }
+    // the only accent in the dock at rest: one underline, and no top-edge accent bar anywhere
+    expect(shown.filter((t) => t.shadow === r.accent)).toHaveLength(1);
+  });
+
+  it("a tab reached with the keyboard shows a solid 2 px accent ring inside its own box", async () => {
+    const a = await start();
+    await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await tabInto(a, "[data-dock]");
+    const r = (await a.ui(`(() => {
+      const t = document.activeElement;
+      const s = getComputedStyle(t);
+      const R = (e) => e.getBoundingClientRect();
+      const tr = R(t), clip = R(t.closest('.dv-tabs-container'));
+      const out = parseFloat(s.outlineOffset) + parseFloat(s.outlineWidth);
+      const box = { l: tr.left - out, t: tr.top - out, r: tr.right + out, b: tr.bottom + out };
+      const inside = (o, i) => o.l >= i.left - 1 / 64 && o.t >= i.top - 1 / 64 && o.r <= i.right + 1 / 64 && o.b <= i.bottom + 1 / 64;
+      const after = getComputedStyle(t, '::after');
+      return {
+        first: t === document.querySelector('[data-dock] .dv-tab'),
+        visible: t.matches(':focus-visible'),
+        style: s.outlineStyle, width: parseFloat(s.outlineWidth), color: s.outlineColor,
+        accent: (${RESOLVE})('color', 'var(--k-accent)'),
+        inTab: inside(box, tr), inStrip: inside(box, clip),
+        otherRing: after.content !== 'none' && after.outlineStyle !== 'none',
+      };
+    })()`)) as Record<string, unknown>;
+    expect(r).toMatchObject({
+      first: true,
+      visible: true,
+      style: "solid",
+      inTab: true,
+      inStrip: true,
+    });
+    expect(r.width as number).toBeGreaterThanOrEqual(2);
+    expect(r.color).toBe(r.accent);
+    expect(r.otherRing).toBe(false); // Dockview's own 1 px ring does not draw over it
+  });
+
+  it("a mouse click on a tab leaves the focus where it was", async () => {
+    const a = await start();
+    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    const c =
+      (await a.ui(`(() => { const r = [...document.querySelectorAll('[data-dock] .dv-tab')].at(-1).getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    const [x, y] = [c[0] as number, c[1] as number];
+    a.input({ type: "mouseMove", x, y });
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.settle();
+    expect(await a.ui("document.activeElement?.classList.contains('k-menubar-btn')")).toBe(true);
+  });
+});
+
+/* Screenshots for the owner's review of the look (KINETIC_LOOK_SHOTS=<folder>): the dock at rest at
+   both sizes, a tab's focus ring, a menu, a dialog and the start screen. */
+describe.skipIf(!shots)("look review screenshots", () => {
+  const save = async (a: AppHarness, name: string) => {
+    await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+    mkdirSync(shots as string, { recursive: true });
+    writeFileSync(join(shots as string, name), await a.capture());
+  };
+  for (const [w, h] of [
+    [1280, 800],
+    [2259, 1271],
+  ] as const) {
+    it(`the dock at rest at ${w}x${h}`, async () => {
+      app = await launchApp({ folder: EXAMPLE_PROJECT, size: [w, h] });
+      await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
+      await app.settle();
+      await save(app, `dock-${w}x${h}.png`);
+    });
+  }
+  it("a tab's focus ring, a menu and a dialog", async () => {
+    app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await app.waitFor(DOCK_READY, { label: "the dock shows its groups" });
+    await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
+    await tabInto(app, "[data-dock]");
+    await save(app, "tab-focus.png");
+    await app.ui("document.querySelector('.k-menubar-btn').focus()");
+    app.input({ type: "keyDown", keyCode: "Space" });
+    app.input({ type: "keyUp", keyCode: "Space" });
+    await app.waitFor("!!document.querySelector('[role=menu] [role=menuitem]')", { label: "menu" });
+    await save(app, "menu.png");
+    app.input({ type: "keyDown", keyCode: "Escape" });
+    app.input({ type: "keyUp", keyCode: "Escape" });
+    app.input({ type: "keyDown", keyCode: ",", modifiers: ["control"] });
+    app.input({ type: "char", keyCode: ",", modifiers: ["control"] });
+    app.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
+    await app.waitFor("!!document.querySelector('[data-settings]')", { label: "settings dialog" });
+    await save(app, "dialog.png");
+  });
+  it("the start screen", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.waitFor("!!document.querySelector('.k-start')", { label: "start screen" });
+    await app.settle();
+    await save(app, "start.png");
+  });
+});

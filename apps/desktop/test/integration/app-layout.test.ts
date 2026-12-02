@@ -342,8 +342,9 @@ describe.each([
     await clickMenuItem(a, "Full-width row above");
     const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(6);
+    // the width the groups fill: the dock host's content box, inside the gutter at its edges
     const dockW = (await a.ui(
-      "document.querySelector('[data-dock]').getBoundingClientRect().width",
+      "(() => { const e = document.querySelector('[data-dock]'); return e.getBoundingClientRect().width - 2 * parseFloat(getComputedStyle(e).paddingLeft); })()",
     )) as number;
     expect(got.w).toBeGreaterThan(dockW - 4);
   });
@@ -546,9 +547,13 @@ describe.each([
     )) as number[];
     expect(sizes.length).toBeGreaterThanOrEqual(3);
     for (const s of sizes) expect(s).toBeGreaterThanOrEqual(8);
-    // and it is centred on the line: 3 px either side of the Live Checks | Preview line hits it
+    // and it is centred on the gutter: 3 px either side of the middle of the Live Checks |
+    // Preview gutter hits it
     const pr = (await a.ui(groupRect("checks"))) as Rect;
-    const x = pr.x + pr.w;
+    const gap = (await a.ui(
+      "parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-dock-gap'))",
+    )) as number;
+    const x = pr.x + pr.w + gap / 2;
     const y = Math.round(pr.y + pr.h / 2);
     for (const dx of [-3, 3]) {
       expect(await a.ui(`!!document.elementFromPoint(${x + dx}, ${y})?.closest('.dv-sash')`)).toBe(
@@ -566,6 +571,10 @@ describe.each([
     await until(a, `!!${groupRect("t.min")}`);
     await a.settle();
   }
+  /** The drawn width a divider stops at for a 240 px minimum. With the gap share in the stamp it
+      stops at exactly 240, which getBoundingClientRect (1/64 px steps) can read as 239.98; a plain
+      stamp without the share stops at 237.33 and still fails. Never loosen this after a flake. */
+  const AT_LEAST_240 = 240 - 1 / 32;
   /** Drags the divider on the right edge (or the left, `edge`) of panel `id`'s group to `toX`
       with real mouse input, then returns the group's drawn width. Waits for a slide first. */
   async function dragDivider(a: AppHarness, id: string, edge: "left" | "right", toX: number) {
@@ -581,7 +590,7 @@ describe.each([
     const a = await start();
     await showWide(a);
     // added without a load: the group's minimum follows the panel's at once
-    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(240);
+    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(AT_LEAST_240);
     // every load stamps the registry's minimum (the stamp includes the gap share, so the
     // drawn box stops at the minimum itself)
     await a.ui(`${L}.restoreOrDefault(${L}.serialize())`);
@@ -592,7 +601,7 @@ describe.each([
     expect(stamps.length).toBe(5);
     for (const [, w, h] of stamps) expect([typeof w, typeof h]).toEqual(["number", "number"]);
     expect(stamps.find(([id]) => id === "t.min")?.[1]).toBeGreaterThanOrEqual(240);
-    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(240);
+    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(AT_LEAST_240);
   });
 
   it("after a tab drop, the group stops at its largest tab's minimum, whichever tab is active", async () => {
@@ -610,7 +619,7 @@ describe.each([
     // group constraint set after the drop holds the 240
     await a.ui(`${L}.showPanel("checks")`);
     await a.settle();
-    expect(await dragDivider(a, "checks", "right", 10)).toBeGreaterThanOrEqual(240);
+    expect(await dragDivider(a, "checks", "right", 10)).toBeGreaterThanOrEqual(AT_LEAST_240);
   });
 
   it("a split lands where its preview drew it, with a narrow panel added by Show panel", async () => {

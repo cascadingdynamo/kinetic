@@ -28,8 +28,10 @@ const SIG = `JSON.stringify([...document.querySelectorAll('[data-dock] .dv-group
   const r = g.getBoundingClientRect();
   return [...g.querySelectorAll('.k-tab')].map(t => t.dataset.panel).join('+') + '@' +
     [r.left, r.top, r.width, r.height].map(Math.round); }).sort())`;
-const DOCK = `(() => { const r = document.querySelector('[data-dock]').getBoundingClientRect();
-  return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
+/** The area the groups fill: the dock host's content box, inside the gutter at its edges. */
+const DOCK = `(() => { const e = document.querySelector('[data-dock]'), r = e.getBoundingClientRect();
+  const p = parseFloat(getComputedStyle(e).paddingLeft);
+  return { x: r.left + p, y: r.top + p, w: r.width - 2 * p, h: r.height - 2 * p }; })()`;
 const BUTTONS = `[...document.querySelectorAll('.k-compass-btn')].map(b => { const r = b.getBoundingClientRect();
   return { k: b.dataset.k, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })`;
 const COMPASS = `(() => { const c = document.querySelector('.k-compass'); if (!c) return null;

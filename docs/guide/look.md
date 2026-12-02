@@ -8,6 +8,7 @@ The look is three things under `apps/desktop/src/ui/look/`: the design **tokens*
 - Spacing, type sizes, radii, control heights, icon sizes and the sizes of particular components.
 - Units: line widths (`--k-line-w`, `-mid`, `-strong`, `--k-sr-size`), layers (`--k-z-*`, one ordered list), shadows (`--k-shadow*`), and sizes such as `--k-dock-sash` (Dockview's fixed sash width).
 - Motion durations and the easing curve.
+- The dock's Quiet look (`apps/desktop/src/ui/layout/layout.css`): groups sit `--k-dock-gap` apart and in from the dock's edge (Dockview's `gap` is read from that token when the dock is made; the edge gutter is the dock host's padding, so the dock lays out in the host's content box). Each group has `--k-radius-dock` corners and a ring drawn inside it (`--k-shadow-dock-ring`). Tabs are text on the panel's surface, faint until hovered or shown; the shown tab is underlined (`--k-shadow-tab-underline`), in the accent only in the focused group (`--k-shadow-tab-underline-active`). A keyboard-focused tab gets the standard focus ring, drawn inside the tab because the strip clips its overflow. A divider fills its gutter with `--k-sash-hover` while hovered and `--k-sash-active` while dragged.
 
 ### How to add a token
 1. Add it to `apps/desktop/src/ui/look/tokens.css`: a colour literal only in the base block; a derived colour or shadow in the derived block; a size, line, layer or radius in the scales block. Give it a one-line comment saying what uses it.

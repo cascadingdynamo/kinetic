@@ -21,6 +21,10 @@
  * else; the derived block is declared on `:root, [data-theme]`, so it recomputes from whichever
  * base applies. A light theme may also want its own --k-shadow and --k-on-accent.
  *
+ * The neutrals are warm (the Quiet look of the drag-and-dock design, §3; the owner chose them for
+ * the whole app). Faint is one step lighter than the prototype's #8a847b, which is 4.33:1 on
+ * panel-2: #8e887f keeps 4.5:1 on every surface.
+ *
  * Elevation is shown by luminance steps (bg < panel < panel-2 < raised), separated by 1px lines;
  * only floating layers (menus, dialogs, toasts) get a shadow. The accent is spent sparingly:
  * keyboard focus, the primary action, the selected or "on" state, and (later) the playhead.
@@ -28,13 +32,13 @@
 /* ===== Base colours, named by role: the only colour literals ===== */
 :root {
   color-scheme: dark;
-  --k-bg: #0e0f12;
-  --k-panel: #16181d;
-  --k-panel-2: #1d2026;
-  --k-line: #2a2e36;
+  --k-bg: #100f0e;
+  --k-panel: #1a1917;
+  --k-panel-2: #23211e;
+  --k-line: #2e2b27;
   --k-text: #e8e9ec;
-  --k-dim: #9a9fab; /* labels, secondary text */
-  --k-faint: #838996; /* hints, units, placeholders, disabled: still 4.5:1 on bg/panel/panel-2 */
+  --k-dim: #a39d94; /* labels, secondary text */
+  --k-faint: #8e887f; /* hints, units, placeholders, disabled: still 4.5:1 on bg/panel/panel-2 */
   --k-accent: #ff6a4d;
   --k-ok: #3ecf8e;
   --k-warn: #f2b84b;
@@ -69,13 +73,24 @@
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
   --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
-  --k-shadow-tab-active: inset 0 var(--k-line-w-strong) 0 var(--k-accent); /* the active tab's top edge */
+  /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
+     active tab's underline (accent only in the focused group), and a sash lit in its gutter */
+  --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);
+  --k-tab-underline: color-mix(in oklab, var(--k-text) 30%, transparent);
+  --k-tab-underline-active: var(--k-accent);
+  --k-sash-hover: var(--k-line);
+  --k-sash-active: color-mix(in oklab, var(--k-text) 28%, transparent);
+  --k-shadow-dock-ring: inset 0 0 0 var(--k-line-w) var(--k-dock-ring);
+  --k-shadow-strip: inset 0 calc(var(--k-line-w) * -1) 0 var(--k-line);
+  --k-shadow-tab-underline: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-tab-underline);
+  --k-shadow-tab-underline-active: inset 0 calc(var(--k-line-w-strong) * -1) 0
+    var(--k-tab-underline-active);
   --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
 
   /* Line widths */
   --k-line-w: 1px; /* borders, dividers, rings */
   --k-line-w-mid: 1.5px; /* the drag outlines */
-  --k-line-w-strong: 2px; /* dashed drop zones, the active tab edge */
+  --k-line-w-strong: 2px; /* dashed drop zones, the active tab's underline */
   --k-sr-size: 1px; /* the box of visually hidden text */
 
   /* Layers, lowest to highest (nothing else sets a z-index) */
@@ -115,11 +130,14 @@
   --k-radius-sm: 4px; /* tooltips, keycaps, small marks */
   --k-radius-lg: 10px; /* dialogs and other floating sheets */
   --k-radius-full: 999px; /* pills: toggle tracks, scrollbar thumbs */
+  --k-radius-dock: 2px; /* a dock group's corners */
   --k-control-h: 28px; /* buttons, fields, selects */
   --k-control-h-sm: 22px; /* compact buttons and icon buttons in toolbars */
   --k-bar-h: 32px; /* menu bar */
   --k-status-h: 24px; /* status bar */
   --k-tab-h: 32px; /* panel tab strip */
+  --k-tab-pad: 9px; /* space before a dock tab's title */
+  --k-dock-gap: 4px; /* the gutter between dock groups and around the dock's edge (Dockview's gap) */
   --k-dock-sash: 4px; /* Dockview's fixed sash width: not ours to change */
   --k-sash-hit: 8px; /* grab area of a divider between panels (the line itself stays 1px) */
 

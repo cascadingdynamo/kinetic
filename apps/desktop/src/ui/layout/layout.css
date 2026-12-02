@@ -7,17 +7,17 @@
   color-scheme: dark;
   --dv-background-color: var(--k-bg);
   --dv-group-view-background-color: var(--k-panel);
-  --dv-tabs-and-actions-container-background-color: var(--k-bg);
+  --dv-tabs-and-actions-container-background-color: var(--k-panel);
   --dv-tabs-and-actions-container-height: var(--k-tab-h);
   --dv-tabs-and-actions-container-font-size: var(--k-text-md);
   --dv-tabs-container-scrollbar-color: var(--k-line-strong);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--k-panel);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--k-bg);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--k-panel);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--k-text);
-  --dv-activegroup-hiddenpanel-tab-color: var(--k-dim);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--k-dim);
+  --dv-activegroup-hiddenpanel-tab-color: var(--k-faint);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--k-text);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--k-faint);
   --dv-tab-divider-color: var(--k-line);
   --dv-separator-border: var(--k-line);
@@ -48,13 +48,51 @@
   font-size: var(--k-text-md);
 }
 
-/* The active group's visible tab gets an accent mark on its top edge: which panel has focus. */
-.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
-  box-shadow: var(--k-shadow-tab-active);
+/* The Quiet look (design §3, prototype spikes/dock-option-a/index.html:221-230). Each group is
+   a rounded surface with a ring drawn inside it (an inset shadow on top of the content, so it
+   takes no layout space); the dock's background shows through the gutters (THEME.gap, read from
+   --k-dock-gap, and the host's padding at the edges). */
+.k-dockview .dv-groupview {
+  position: relative;
+  border-radius: var(--k-radius-dock);
 }
+.k-dockview .dv-groupview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--k-z-raise);
+  border-radius: var(--k-radius-dock);
+  box-shadow: var(--k-shadow-dock-ring);
+  pointer-events: none;
+}
+/* The strip is on the panel's own surface with a line under it; tabs are plain text, faint until
+   hovered or shown. No dividers between tabs. */
+.k-dockview .dv-tabs-and-actions-container {
+  padding: 0 var(--k-space-1);
+  box-shadow: var(--k-shadow-strip);
+}
+.k-dockview .dv-tab {
+  padding: 0;
+}
+.k-dockview .dv-tabs-container.dv-horizontal .dv-tab:not(:first-child)::before {
+  content: none;
+}
+/* The shown tab of each group is underlined; only the focused group's in the accent, the one
+   accent in the dock at rest. */
+.k-dockview .dv-tab.dv-active-tab {
+  box-shadow: var(--k-shadow-tab-underline);
+}
+.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+  box-shadow: var(--k-shadow-tab-underline-active);
+}
+/* Keyboard focus (WCAG 2.4.7, 2.4.11): the standard ring, drawn inside the tab, because the strip
+   clips anything outside it. Dockview's own 1 px ring on ::after is switched off. */
 .k-dockview .dv-tab:focus-visible {
   outline: var(--k-focus);
-  outline-offset: calc(var(--k-focus-offset) * -1);
+  outline-offset: calc((var(--k-focus-offset) + var(--k-line-w-strong)) * -1);
+}
+.k-dockview .dv-tab:is(:focus-visible, :has(:focus-visible))::after {
+  content: none;
 }
 
 /* Our tab (KTab). */
@@ -63,12 +101,16 @@
   align-items: center;
   gap: var(--k-space-1);
   height: 100%;
-  padding: 0 var(--k-space-1) 0 var(--k-space-3);
+  padding: 0 var(--k-space-1) 0 var(--k-tab-pad);
   user-select: none;
   touch-action: none;
 }
 .k-tab-title {
   white-space: nowrap;
+}
+/* a faint tab comes up to the text colour while hovered */
+.k-dockview .dv-tab:hover > .k-tab {
+  color: var(--k-text);
 }
 .k-tab-close {
   display: grid;
@@ -94,8 +136,9 @@
   color: var(--k-text);
 }
 
-/* Dividers: Dockview draws a 4px sash centred on the 1px line; widen its grab area to
-   --k-sash-hit around the same centre (4px is Dockview's fixed sash width), and light the line while hovered. */
+/* Dividers: Dockview's 4px sash fills the gutter between two groups; widen its grab area to
+   --k-sash-hit around the same centre (4px is Dockview's fixed sash width). Hovered, the gutter
+   fills with the line colour; while it is dragged, a brighter fill. */
 .k-dockview .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
   width: var(--k-sash-hit);
   margin-left: calc((var(--k-dock-sash) - var(--k-sash-hit)) / 2);
@@ -109,20 +152,22 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  background: var(--k-accent);
+  background: var(--k-sash-hover);
   opacity: 0;
   transition: opacity var(--k-dur-fast) var(--k-ease);
 }
 .k-dockview .dv-horizontal > .dv-sash-container > .dv-sash::after {
-  width: calc(var(--k-space-1) / 2);
+  width: var(--k-dock-gap);
 }
 .k-dockview .dv-vertical > .dv-sash-container > .dv-sash::after {
-  height: calc(var(--k-space-1) / 2);
+  height: var(--k-dock-gap);
 }
 .k-dockview .dv-sash.dv-enabled:hover::after,
 .k-dockview .dv-sash.dv-enabled:active::after {
   opacity: 1;
-  transition-delay: var(--k-dur-fast);
+}
+.k-dockview .dv-sash.dv-enabled:active::after {
+  background: var(--k-sash-active);
 }
 
 /* Panel content */
@@ -153,10 +198,14 @@
   z-index: var(--k-z-under);
 }
 
-/* The dock fills the shell's dock area. */
+/* The dock fills the shell's dock area, a gutter in from its edges (Dockview puts its gap only
+   between groups). The dock's size is this box's content box (Dock.size()). */
 .k-dock-host {
   position: absolute;
   inset: 0;
+  box-sizing: border-box;
+  padding: var(--k-dock-gap);
+  background: var(--k-bg);
 }
 
 /* ===== Panel drag (drag.ts, Overlay.tsx) ===== */

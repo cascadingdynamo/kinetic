@@ -24,12 +24,38 @@ const SLIDE_GRACE_MS = 180;
 /** The running slide of each group element, by the function that cancels it (see slideFrom). */
 const slides = new WeakMap<HTMLElement, () => void>();
 
-/** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var. */
+/** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var.
+    The gap between groups is the `--k-dock-gap` token, read once when a dock is made (`Dock`). */
 export const THEME: DockviewTheme = {
   name: "kinetic",
   className: "k-dockview",
   colorScheme: "dark",
 };
+
+/** The `--k-dock-gap` token as `el` sees it, in px (0 when it is not set). */
+function dockGap(el: Element): number {
+  const v = Number.parseFloat(getComputedStyle(el).getPropertyValue("--k-dock-gap"));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/** `el`'s content box in window coordinates: the dock lies inside its host's padding. */
+function contentBox(el: Element): { left: number; top: number; width: number; height: number } {
+  const r = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  const n = (v: string) => Number.parseFloat(v) || 0;
+  const [l, t, rt, b] = [
+    n(s.paddingLeft) + n(s.borderLeftWidth),
+    n(s.paddingTop) + n(s.borderTopWidth),
+    n(s.paddingRight) + n(s.borderRightWidth),
+    n(s.paddingBottom) + n(s.borderBottomWidth),
+  ];
+  return {
+    left: r.left + l,
+    top: r.top + t,
+    width: Math.max(0, r.width - l - rt),
+    height: Math.max(0, r.height - t - b),
+  };
+}
 
 /** A group's place, in window (client) coordinates. */
 export interface Box {
@@ -159,10 +185,11 @@ export class Dock {
     opts: DockOptions,
   ) {
     this.prepare = opts.prepare;
+    this.theme = { ...THEME, gap: dockGap(el) };
     this.api = createDockview(el, {
       disableDnd: true, // Dockview never runs a drag; we do (Task 8)
       disableFloatingGroups: true, // and its Shift-drag-to-float must never fire
-      theme: THEME,
+      theme: this.theme,
       createComponent: ({ name }) => {
         const element = document.createElement("div");
         element.className = "k-panel-host";
@@ -234,6 +261,9 @@ export class Dock {
 
   private readonly onMouseDown: (e: MouseEvent) => void;
 
+  /** THEME with the gap read from the token at construction; the twins use the same. */
+  private readonly theme: DockviewTheme;
+
   private readonly prepare: (j: SerializedLayout) => SerializedLayout;
 
   private readonly onKey: (e: KeyboardEvent) => void;
@@ -249,14 +279,22 @@ export class Dock {
     this.liftedEl?.remove();
   }
 
-  /** The gap between groups, in px (the theme's; 0 until the Quiet look sets one). */
+  /** The gap between groups, in px (`--k-dock-gap`, read when the dock was made). */
   gap(): number {
-    return THEME.gap ?? 0;
+    return this.theme.gap ?? 0;
   }
 
+  /** The size Dockview lays out at: the host's content box (inside the gutter at its edges). */
   size(): { width: number; height: number } {
-    const r = R(this.el);
+    const r = contentBox(this.el);
     return { width: r.width, height: r.height };
+  }
+
+  /** Where the groups lie, in window coordinates: the host's content box. The area for
+      `layoutRects` and the seam planner. */
+  area(): { x: number; y: number; w: number; h: number } {
+    const r = contentBox(this.el);
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
   }
 
   /** A twin placed exactly over the dock and laid out at its size. */
@@ -267,7 +305,7 @@ export class Dock {
       if (which === "shadow") this.shadowEl = el;
       else this.liftedEl = el;
     }
-    const d = R(this.el);
+    const d = contentBox(this.el);
     Object.assign(el.style, {
       left: `${d.left}px`,
       top: `${d.top}px`,
@@ -279,7 +317,7 @@ export class Dock {
       api = createDockview(el, {
         disableDnd: true,
         disableFloatingGroups: true,
-        theme: THEME,
+        theme: this.theme,
         createComponent: inertContent,
         createTabComponent: () => new KTab(true),
         defaultTabComponent: "k",
@@ -293,8 +331,8 @@ export class Dock {
 
   /** Boxes of every group of `api` (hosted in `host`), mapped onto the real dock. */
   private boxesOf(api: DockviewApi, host: HTMLElement, moved?: string): Box[] {
-    const h = R(host);
-    const d = R(this.el);
+    const h = host === this.el ? contentBox(host) : R(host);
+    const d = contentBox(this.el);
     return api.groups.map((g) => {
       const r = R(g.element);
       const panels = g.panels.map((p) => p.id);
