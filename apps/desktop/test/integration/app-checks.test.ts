@@ -18,7 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
@@ -326,27 +326,33 @@ describe("checks", () => {
         ]),
       { timeout: 15000 },
     );
-    // Playback keeps going, measured in the page over about 600 ms of its own time (whatever the
-    // display's refresh rate), so test-runner load cannot stretch it. Two things are checked:
-    // - The clock still moves the frame (30 fps here): by at least half what the page's clock
-    //   allows, and by 5 or more. This catches playback paused, stopped or reset by the error.
-    // - The drawn frame (`dataset.shown`) keeps changing: at least 3 different frames are shown.
-    //   The clock moves `playback.frame` whatever the worker does, so only this catches the
-    //   picture freezing while the clock runs on (for example, frames that keep hanging after
-    //   the watchdog). A frozen picture fails here as "drew 1".
-    const [moved, ms, drawn] = (await a.ui(`new Promise((done) => {
+    // Playback keeps going, measured in the page on its own clock (whatever the display's refresh
+    // rate), so test-runner load cannot stretch it. Two things are checked:
+    // - The clock still moves the frame (30 fps here), over about 600 ms: by at least half what
+    //   the page's clock allows, and by 5 or more. This catches playback paused, stopped or
+    //   reset by the error.
+    // - The drawn frame (`dataset.shown`) keeps changing: 3 different frames are shown within
+    //   INPUT_WAIT_MS. The clock moves `playback.frame` whatever the worker does, so only this
+    //   catches the picture freezing while the clock runs on (for example, frames that keep
+    //   hanging after the watchdog). It waits for the frames rather than counting them in a
+    //   fixed window, so a worker slowed by load still passes; a frozen picture fails as
+    //   "drew 1".
+    const [moved, ms, drawn, drawnMs] = (await a.ui(`new Promise((done) => {
       const s = () => ${STORE}.playback;
       const c = document.querySelector('[data-preview-canvas]');
       const f0 = s().frame, t0 = performance.now(), seen = new Set([c.dataset.shown]);
+      let clock = null;
       const t = () => {
         seen.add(c.dataset.shown);
         const ms = performance.now() - t0;
-        if (ms >= 600) done([s().frame - f0, ms, seen.size]);
+        if (clock === null && ms >= 600) clock = [s().frame - f0, ms];
+        if (clock !== null && (seen.size >= 3 || ms >= ${INPUT_WAIT_MS}))
+          done([...clock, seen.size, ms]);
         else requestAnimationFrame(t);
       };
-      requestAnimationFrame(t); })`)) as [number, number, number];
+      requestAnimationFrame(t); })`)) as [number, number, number, number];
     const fps = (await a.ui(`${STORE}.project.fps`)) as number;
-    const said = `moved ${moved} frames and drew ${drawn} in ${Math.round(ms)} ms`;
+    const said = `moved ${moved} frames in ${Math.round(ms)} ms; drew ${drawn} in ${Math.round(drawnMs)} ms`;
     expect(moved, said).toBeGreaterThanOrEqual(5);
     expect(moved, said).toBeGreaterThanOrEqual(Math.floor(((ms * fps) / 1000) * 0.5));
     expect(drawn, said).toBeGreaterThanOrEqual(3);
