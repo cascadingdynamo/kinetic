@@ -18,11 +18,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -139,13 +138,12 @@ describe("checks", () => {
     expect(
       await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
     ).toBe("stable");
-    // Changes are announced politely, in words.
-    await vi.waitFor(async () =>
-      expect(
-        await a.ui(
-          "document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent",
-        ),
-      ).toBe("2 errors, 1 warning"),
+    // Changes are announced politely, in words. The live region changes at most once a second
+    // (ANNOUNCE_GAP_MS), and "All checks pass" was announced just before, so this can take a
+    // full second by design: wait with the harness's bound, not vi.waitFor's 1 s default.
+    await a.waitFor(
+      `document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent === "2 errors, 1 warning"`,
+      { label: "the live region announcing 2 errors, 1 warning" },
     );
   });
 
@@ -267,18 +265,22 @@ describe("checks", () => {
 
   it("the status bar count opens the Live Checks panel", async () => {
     const { a } = await open("problems");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1"),
-    );
+    // The one error is Boom's clip error: it exists only once the preview worker has bundled and
+    // drawn the component (0.2-1 s at load 28 alone, longer beside other launches), so the wait
+    // gets the bound this file gives that first draw everywhere else, not vi.waitFor's 1 s.
+    await a.waitFor("document.querySelector('[data-status=checks]')?.dataset.count === '1'", {
+      label: "the status bar counts Boom's clip error",
+      timeoutMs: 15_000,
+    });
     expect(
       await a.ui(
         "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
       ),
     ).toBe("1 error");
     await a.ui("document.querySelector('[data-status=checks] button').click()");
-    await vi.waitFor(async () =>
-      expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
-    );
+    await a.waitFor("!!document.querySelector('[data-panel-body=checks]')", {
+      label: "the Live Checks panel open",
+    });
   });
 
   it("hanging draw() in playback: clip shows placeholder, playback continues, UI responds within 200 ms", async () => {
@@ -293,8 +295,11 @@ describe("checks", () => {
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
-    // Playback reaches the clip at frame 20 (about 0.7 s) and draw() hangs there.
-    await sleep(1500);
+    // Playback reaches the clip at frame 20 and draw() hangs there: from then on the preview asks
+    // the worker for a frame of Spin (one request at a time, so the hanging one is the next).
+    await a.waitFor(`${STORE}.playback.frame >= 20`, {
+      label: "playback reached the hanging clip",
+    });
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
     // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
     // A round trip from the test would also time the test runner and Electron's main process,
@@ -321,11 +326,37 @@ describe("checks", () => {
         ]),
       { timeout: 15000 },
     );
-    const f1 = (await a.ui(`${STORE}.playback.frame`)) as number;
-    await sleep(600);
-    const f2 = (await a.ui(`${STORE}.playback.frame`)) as number;
+    // Playback keeps going, measured in the page on its own clock (whatever the display's refresh
+    // rate), so test-runner load cannot stretch it. Two things are checked:
+    // - The clock still moves the frame (30 fps here), over about 600 ms: by at least half what
+    //   the page's clock allows, and by 5 or more. This catches playback paused, stopped or
+    //   reset by the error.
+    // - The drawn frame (`dataset.shown`) keeps changing: 3 different frames are shown within
+    //   INPUT_WAIT_MS. The clock moves `playback.frame` whatever the worker does, so only this
+    //   catches the picture freezing while the clock runs on (for example, frames that keep
+    //   hanging after the watchdog). It waits for the frames rather than counting them in a
+    //   fixed window, so a worker slowed by load still passes; a frozen picture fails as
+    //   "drew 1".
+    const [moved, ms, drawn, drawnMs] = (await a.ui(`new Promise((done) => {
+      const s = () => ${STORE}.playback;
+      const c = document.querySelector('[data-preview-canvas]');
+      const f0 = s().frame, t0 = performance.now(), seen = new Set([c.dataset.shown]);
+      let clock = null;
+      const t = () => {
+        seen.add(c.dataset.shown);
+        const ms = performance.now() - t0;
+        if (clock === null && ms >= 600) clock = [s().frame - f0, ms];
+        if (clock !== null && (seen.size >= 3 || ms >= ${INPUT_WAIT_MS}))
+          done([...clock, seen.size, ms]);
+        else requestAnimationFrame(t);
+      };
+      requestAnimationFrame(t); })`)) as [number, number, number, number];
+    const fps = (await a.ui(`${STORE}.project.fps`)) as number;
+    const said = `moved ${moved} frames in ${Math.round(ms)} ms; drew ${drawn} in ${Math.round(drawnMs)} ms`;
+    expect(moved, said).toBeGreaterThanOrEqual(5);
+    expect(moved, said).toBeGreaterThanOrEqual(Math.floor(((ms * fps) / 1000) * 0.5));
+    expect(drawn, said).toBeGreaterThanOrEqual(3);
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
-    expect(f2).toBeGreaterThan(f1 + 5);
     // The canvas centre is the placeholder's red (#ff2d55).
     const px = await a.ui(`(() => {
       const src = document.querySelector('[data-preview-canvas]');
@@ -350,7 +381,7 @@ describe("checks", () => {
     const shoot = async (name: string) => {
       if (!shots) return;
       mkdirSync(shots, { recursive: true });
-      await sleep(300);
+      await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(shots, name), await a.capture());
     };
     const codes = async () => (await a.ui(`${STORE}.problems.map((p) => p.code)`)) as string[];

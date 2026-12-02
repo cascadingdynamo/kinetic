@@ -372,7 +372,7 @@ async function waitForLog(diagDir: string, re: RegExp): Promise<string> {
   for (let i = 0; i < 50; i++) {
     const text = sessionLog(diagDir);
     if (re.test(text)) return text;
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // wait-loop
   }
   return sessionLog(diagDir);
 }
@@ -384,7 +384,7 @@ async function waitForReports(diagDir: string, pred: (r: Report) => boolean): Pr
       .map((f) => JSON.parse(readFileSync(join(crashes, f, "report.json"), "utf8")) as Report)
       .filter(pred);
     if (found.length > 0) return found;
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 100)); // wait-loop
   }
   return [];
 }

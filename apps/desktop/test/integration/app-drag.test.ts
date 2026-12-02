@@ -6,16 +6,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-async function until(a: AppHarness, js: string, tries = 50) {
-  for (let i = 0; i < tries; i++) {
-    if (await a.ui(js)) return;
-    await sleep(100);
-  }
-  throw new Error(`timed out waiting for: ${js}`);
-}
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Pt = [number, number];
@@ -52,6 +44,33 @@ const MOVED = `(() => { const b = document.querySelector('.k-drag-box[data-kind=
   const [x, y, w, h] = b.dataset.rect.split(',').map(Number);
   return { x, y, w, h, label: b.textContent }; })()`;
 const OVERLAY = `!!document.querySelector('.k-drag-scrim, .k-drag-box, .k-compass-btn, .k-drag-ghost')`;
+/** The dock's own slide (layout/dockview-adapter.ts slideFrom): a group is sliding from the moment
+    the drop sets its start transform until its transform transition has run out. The class
+    alone can't say that: removing it doesn't stop a running transition, so a slide whose
+    bookkeeping ends early keeps moving with no class and no inline transform. Hence the
+    element's own running animations. The one definition of "sliding", in the page:
+    `IS_SLIDING(g)` for a group element. */
+const IS_SLIDING = `((g) => g.classList.contains('k-sliding') || g.style.transform !== '' ||
+  g.getAnimations().length > 0)`;
+const SLIDING = `[...document.querySelectorAll('[data-dock] .dv-groupview')].some(${IS_SLIDING})`;
+/** The overlay has drawn the pointer at `p` (its ghost follows the pointer, offset). */
+const AT = (p: Pt) =>
+  `document.querySelector('.k-drag-ghost')?.dataset.at === "${p[0] + GHOST_OFFSET.x},${p[1] + GHOST_OFFSET.y}"`;
+/** Everything the overlay drew, read in one go so it all comes from the same frame. */
+const DRAWN = `({ at: document.querySelector('.k-drag-ghost')?.dataset.at ?? null, hot: ${HOT},
+  moved: ${MOVED}, compass: ${COMPASS}, btns: ${BUTTONS}, sig: ${SIG} })`;
+type Drawn = {
+  at: string | null;
+  hot: string | null;
+  moved: (Rect & { label: string }) | null;
+  compass: { group: string; box: Rect; count: number } | null;
+  btns: { k: string; x: number; y: number }[];
+  sig: string;
+};
+/** What compassDrop waits for after moving to a point: the pointer drawn there. */
+const POINT_WAIT = (to: Pt) => AT(to);
+/** What the slide test waits for after moving to `c`: an outline drawn with the pointer at c. */
+const SLIDE_WAIT = (c: Pt) => `${AT(c)} && !!(${MOVED})`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
 
@@ -72,28 +91,28 @@ describe.each([
     a.input({ type: "mouseDown", x: p[0], y: p[1], button: "left", clickCount: 1 });
   const up = (p: Pt) =>
     a.input({ type: "mouseUp", x: p[0], y: p[1], button: "left", clickCount: 1 });
-  const moveTo = async (from: Pt, to: Pt, n = 10) => {
-    for (let i = 1; i <= n; i++) {
-      a.input({
-        type: "mouseMove",
-        x: Math.round(from[0] + ((to[0] - from[0]) * i) / n),
-        y: Math.round(from[1] + ((to[1] - from[1]) * i) / n),
-        modifiers: ["leftbuttondown"],
-      });
-      await sleep(20);
-    }
+  /** The points of a pointer path from `from` to `to` in `n` moves. */
+  const path = (from: Pt, to: Pt, n = 10): Pt[] =>
+    Array.from({ length: n }, (_, i) => [
+      Math.round(from[0] + ((to[0] - from[0]) * (i + 1)) / n),
+      Math.round(from[1] + ((to[1] - from[1]) * (i + 1)) / n),
+    ]);
+  const move = (p: Pt) =>
+    a.input({ type: "mouseMove", x: p[0], y: p[1], modifiers: ["leftbuttondown"] });
+  /** Sends the moves without waiting (the page may coalesce them, as it would a real pointer's). */
+  const moveTo = (from: Pt, to: Pt, n = 10) => {
+    for (const p of path(from, to, n)) move(p);
   };
+  const esc = () => a.input({ type: "keyDown", keyCode: "Escape" });
+  /** Waits for `js`, failing loudly (the harness's one bound, INPUT_WAIT_MS). */
+  const until = (js: string, label: string) => a.waitFor(js, { label });
+  /** Waits for `js` to become true, and fails if it already is (call before the input). */
+  const change = (js: string, label: string) => a.expectChange(js, { label });
 
-  /** After a release: waits until the overlay is gone and the dock stops changing (the slide ends). */
+  /** After a release: every input has been handled, the overlay is gone and no slide is running. */
   async function settled() {
-    await until(a, `!(${OVERLAY})`, 100);
-    let prev = "";
-    for (let i = 0; i < 100; i++) {
-      const now = await ui<string>(SIG);
-      if (now === prev) return;
-      prev = now;
-      await sleep(120);
-    }
+    await a.settle();
+    await until(`!(${OVERLAY}) && !(${SLIDING})`, "overlay gone and no slide running");
   }
 
   /** Drags `panel` over the panel `overId`, waits for the compass, then onto button `k` (or to
@@ -102,61 +121,72 @@ describe.each([
     panel: string,
     overId: string,
     k: string | null,
-    opts: { esc?: boolean; point?: (b: Rect) => Pt; shot?: string } = {},
+    opts: {
+      esc?: boolean;
+      point?: (b: Rect) => Pt;
+      /** Where on the panel the pointer first rests (default: 0.68 w, 0.7 h, a "bottom" spot). */
+      start?: (o: Rect) => Pt;
+      shot?: string;
+    } = {},
   ) {
     const before = await ui<string>(SIG);
     const from = await ui<Pt>(tabPoint(panel));
     const o = await ui<Rect>(groupRect(overId));
     const target = await ui<string>(GROUP_OF(overId));
-    const c: Pt = [Math.round(o.x + o.w * 0.68), Math.round(o.y + o.h * 0.7)];
+    const c: Pt = opts.start
+      ? opts.start(o)
+      : [Math.round(o.x + o.w * 0.68), Math.round(o.y + o.h * 0.7)];
+    // The target's compass, drawn with the pointer at c. Under load the pointer can rest on a
+    // panel it only crosses long enough for that panel's compass to show; that one doesn't count.
+    const shown = change(`${AT(c)} && ${COMPASS_ON(target)}`, `compass on ${overId} at ${c}`);
     down(from);
-    await moveTo(from, c);
-    // wait for the target's compass (not a fixed pause: CPU load can delay it). Under load the
-    // pointer can rest on a panel it only crosses long enough for that panel's compass to show.
-    await until(a, COMPASS_ON(target), 100);
-    const btns = await ui<{ k: string; x: number; y: number }[]>(BUTTONS);
-    const compass = await ui<{ group: string; box: Rect; count: number } | null>(COMPASS);
-    const still = (await ui<string>(SIG)) === before;
+    moveTo(from, c);
+    await shown;
+    const first = await ui<Drawn>(DRAWN);
+    const { btns, compass } = first;
+    const still = first.sig === before;
     let to: Pt = c;
     if (k) {
       const b = btns.find((b) => b.k === k);
       if (!b) {
-        a.input({ type: "keyDown", keyCode: "Escape" });
+        esc();
         up(c);
-        await sleep(300);
+        await settled();
         return { missing: true as const, btns: btns.map((b) => b.k) };
       }
       to = [b.x, b.y];
     } else if (opts.point && compass) to = opts.point(compass.box);
-    await moveTo(c, to, 5);
-    // wait for the choice to light and its preview outline to show
-    if (k) await until(a, `(${HOT}) === ${JSON.stringify(k)} && !!(${MOVED})`, 100);
-    else if (opts.point) await until(a, `!!(${HOT}) && !!(${MOVED})`, 100);
-    else await sleep(150);
-    const hot = await ui<string | null>(HOT);
-    const moved = await ui<(Rect & { label: string }) | null>(MOVED);
+    if (to[0] !== c[0] || to[1] !== c[1]) {
+      const arrived = change(POINT_WAIT(to), `pointer drawn at ${to}`);
+      moveTo(c, to, 5);
+      await arrived;
+    }
+    const drawn = await ui<Drawn>(DRAWN);
+    const { hot, moved } = drawn;
     if (opts.shot) await shot(opts.shot);
     if (opts.esc) {
-      a.input({ type: "keyDown", keyCode: "Escape" });
-      await sleep(80);
+      esc();
+      await a.settle();
     }
     up(to);
     await settled();
-    if (moved && !opts.esc) {
-      // the slide can start late under load: wait (bounded) for the panel to reach the outline
-      for (let i = 0; i < 60; i++) {
-        const now = await ui<Rect | null>(groupRect(panel));
-        if (now && off(moved, now) <= 6) break;
-        await sleep(100);
-      }
-    }
     const after = await ui<Rect>(groupRect(panel));
+    // settled(): no slide is running, so where the panel is now is where it ends up
+    if (moved && !opts.esc) {
+      expect(
+        off(after, moved),
+        `${panel} reaches the outline it was shown (${JSON.stringify(moved)}), at ${JSON.stringify(after)}`,
+      ).toBeLessThanOrEqual(6);
+    }
     return {
       missing: false as const,
       btns: btns.map((b) => b.k),
       buttons: btns,
       compass,
       still,
+      /** What was lit with the pointer at the start point, before moving to the choice. */
+      startHot: first.hot,
+      at: drawn.at,
       hot,
       moved,
       after,
@@ -169,16 +199,28 @@ describe.each([
     !r.missing && !!r.moved && off(r.moved, r.after) <= 6 && r.changed && !r.overlay;
   const show = (r: Drop) => JSON.stringify(r);
 
+  /** The Edit preset as laid out in this window (every test starts from it). */
+  let home = "";
+  const reset = async () => {
+    await a.ui(`${L}.reset(); true`);
+    await a.settle();
+  };
   beforeAll(async () => {
     a = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height] });
-    await until(a, READY);
+    await until(READY, "dock ready");
+    await reset();
+    await until(`!(${OVERLAY}) && !(${SLIDING})`, "no slide running");
+    home = await ui<string>(SIG);
   });
   afterAll(async () => {
     await a?.quit();
   });
   beforeEach(async () => {
-    await a.ui(`${L}.reset()`);
-    await sleep(150);
+    await reset();
+    await until(
+      `${SIG} === ${JSON.stringify(home)} && !(${OVERLAY}) && !(${SLIDING})`,
+      "the Edit preset laid out",
+    );
   });
 
   it("compass on the hovered panel only, nothing moves during the drag; stack lands where shown", async () => {
@@ -236,10 +278,12 @@ describe.each([
 
   it("Timeline goes full width with one choice", async () => {
     const pv = await ui<string>(GROUP_OF("preview"));
-    await a.ui(
-      `${L}.applyChoice("timeline", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} })`,
-    );
-    await sleep(400);
+    expect(
+      await a.ui(
+        `${L}.applyChoice("timeline", { k: "bottom", side: "bottom", scope: "panel", group: ${JSON.stringify(pv)} })`,
+      ),
+    ).toBe(true);
+    await settled();
     const dock = await ui<Rect>(DOCK);
     expect((await ui<Rect>(groupRect("timeline"))).w).toBeLessThan(dock.w - 20);
     const r = await compassDrop("timeline", "checks", "bottom-span");
@@ -251,8 +295,32 @@ describe.each([
   it("after a drop that rebuilds the dock, focus is on the moved panel's tab", async () => {
     const r = await compassDrop("inspector", "preview", "bottom");
     expect(landed(r), show(r)).toBe(true);
-    await until(a, "document.activeElement?.closest('.k-tab')?.dataset.panel === 'inspector'", 100);
+    await until(
+      "document.activeElement?.closest('.k-tab')?.dataset.panel === 'inspector'",
+      "focus on the inspector's tab",
+    );
     expect(await ui("document.activeElement?.closest('.k-tab')?.dataset.panel")).toBe("inspector");
+  });
+
+  it("the centre-region wait is not already true", async () => {
+    // compassDrop's first leg: the pointer rests at c (a "bottom" spot) and the compass shows.
+    const target = await ui<string>(GROUP_OF("preview"));
+    const from = await ui<Pt>(tabPoint("inspector"));
+    const o = await ui<Rect>(groupRect("preview"));
+    const c: Pt = [Math.round(o.x + o.w * 0.68), Math.round(o.y + o.h * 0.7)];
+    const shown = change(`${AT(c)} && ${COMPASS_ON(target)}`, "compass on preview at c");
+    down(from);
+    moveTo(from, c);
+    await shown;
+    const box = (await ui<{ box: Rect }>(COMPASS)).box;
+    const centre: Pt = [Math.round(box.x + box.w / 2), Math.round(box.y + box.h / 2)];
+    // A choice is lit and an outline shown already, before any move toward the centre: a wait on
+    // that would pass at once and read the overlay of c. The wait for the centre must be false.
+    expect(await ui(`!!(${HOT}) && !!(${MOVED})`)).toBe(true);
+    expect(await ui(POINT_WAIT(centre))).toBe(false);
+    esc();
+    up(c);
+    await settled();
   });
 
   it("region: the centre of a panel stacks", async () => {
@@ -265,10 +333,13 @@ describe.each([
   });
 
   it("region: lower middle is a new row below this panel", async () => {
+    // Start in the upper part of the panel, so "bottom" can only come from the move to the point.
     const r = await compassDrop("inspector", "preview", null, {
+      start: (o) => [Math.round(o.x + o.w * 0.5), Math.round(o.y + o.h * 0.25)],
       point: (b) => [Math.round(b.x + b.w * 0.45), Math.round(b.y + b.h * 0.75)],
       shot: "task-8-compass-1280x800.png",
     });
+    expect(r.missing ? null : r.startHot, show(r)).not.toBe("bottom");
     expect(r.missing ? null : r.hot, show(r)).toBe("bottom");
     expect(landed(r), show(r)).toBe(true);
   });
@@ -309,12 +380,17 @@ describe.each([
     const from = await ui<Pt>(tabPoint("inspector"));
     const o = await ui<Rect>(groupRect("preview"));
     const mid: Pt = [Math.round(o.x + o.w / 2), Math.round(o.y + o.h / 2)];
+    const shown = change(
+      `${AT(mid)} && ${COMPASS}?.group === ${JSON.stringify(pv)}`,
+      "compass on preview with the pointer at its middle",
+    );
     down(from);
-    await moveTo(from, mid);
-    await until(a, `${COMPASS}?.group === ${JSON.stringify(pv)}`, 100);
-    const onChecks = await ui<boolean>(COMPASS_ON(ck));
-    const onPreview = await ui<boolean>(COMPASS_ON(pv));
-    a.input({ type: "keyDown", keyCode: "Escape" });
+    moveTo(from, mid);
+    await shown;
+    const { onChecks, onPreview } = await ui<{ onChecks: boolean; onPreview: boolean }>(
+      `({ onChecks: ${COMPASS_ON(ck)}, onPreview: ${COMPASS_ON(pv)} })`,
+    );
+    esc();
     up(mid);
     await settled();
     expect(onChecks).toBe(false);
@@ -325,13 +401,14 @@ describe.each([
     const before = await ui<string>(SIG);
     const from = await ui<Pt>(tabPoint("timeline"));
     const to: Pt = [from[0] + 40, from[1] + 40];
+    const HOME = "document.querySelector('.k-drag-box[data-kind=home]')";
+    const shown = change(`${AT(to)} && !!${HOME}`, "home spot with the pointer drawn at the end");
     down(from);
-    await moveTo(from, to);
-    await until(a, "!!document.querySelector('.k-drag-box[data-kind=home]')", 100);
-    const home = await ui<string | null>(
-      "document.querySelector('.k-drag-box[data-kind=home]')?.textContent ?? null",
+    moveTo(from, to);
+    await shown;
+    const { home, compass } = await ui<{ home: string | null; compass: number }>(
+      `({ home: ${HOME}?.textContent ?? null, compass: document.querySelectorAll('.k-compass-btn').length })`,
     );
-    const compass = await ui<number>("document.querySelectorAll('.k-compass-btn').length");
     await shot("task-8-home-1280x800.png");
     up(to);
     await settled();
@@ -348,12 +425,17 @@ describe.each([
       return [Math.round(r.left + 5), Math.round(r.top + 8)]; })()`);
     const to: Pt = [p[0] + 300, p[1] + 200];
     down(p);
-    await moveTo(p, to);
-    await sleep(200);
-    const any = await ui<boolean>(OVERLAY);
+    moveTo(p, to);
+    await a.settle();
+    // the moves were handled (an absent overlay means nothing otherwise)
+    const during = await ui<{ pointer: unknown; any: boolean }>(
+      `({ pointer: window.__kineticTest.lastPointer, any: ${OVERLAY} })`,
+    );
     up(to);
-    await sleep(200);
-    expect(any).toBe(false);
+    await a.settle();
+    expect(during.pointer).toEqual({ x: to[0], y: to[1] });
+    expect(during.any).toBe(false);
+    expect(await ui(OVERLAY)).toBe(false);
     expect(await ui(SIG)).toBe(before);
   });
 
@@ -377,36 +459,64 @@ describe.each([
       return [Math.round(r.left + 10), Math.round(r.top + 12)]; })()`);
     const to: Pt = [p[0] + 200, p[1] - 150];
     down(p);
-    await moveTo(p, to);
-    await sleep(200);
-    const any = await ui<boolean>(OVERLAY);
+    moveTo(p, to);
+    await a.settle();
+    // the moves were handled, and the clip's own drag ran (so no overlay means none was drawn)
+    const during = await ui<{ pointer: unknown; any: boolean; left: number }>(
+      `({ pointer: window.__kineticTest.lastPointer, any: ${OVERLAY},
+          left: document.getElementById('test-clip').offsetLeft })`,
+    );
     up(to);
-    await sleep(200);
+    await a.settle();
     const left = await ui<number>("document.getElementById('test-clip').offsetLeft");
     await a.ui("document.getElementById('test-clip').remove()");
-    expect(any).toBe(false);
+    expect(during.pointer).toEqual({ x: to[0], y: to[1] });
+    expect(during.left).toBeGreaterThan(20);
+    expect(during.any).toBe(false);
+    expect(await ui(OVERLAY)).toBe(false);
     expect(left).toBeGreaterThan(20); // the clip's own drag did run
     expect(await ui(SIG)).toBe(before);
   });
 
   it("native file drag over the window shows no docking overlay", async () => {
     // A real OS file drag can't be sent to an off-screen window; these are the events Chromium
-    // fires for one (with a file in the DataTransfer), sent at the dock and at a tab.
+    // fires for one (with a file in the DataTransfer), sent at the dock and at a tab. The events
+    // are handled as they are dispatched; two frames later whatever they made has rendered.
+    // The control: the same events with a folder-shaped item do show the window's own "Open
+    // project" overlay by then, so "nothing shown" is read after the handlers' work has drawn.
     const before = await ui<string>(SIG);
-    const any = await ui<boolean>(`(async () => {
-      const dt = new DataTransfer();
-      dt.items.add(new File(['x'], 'clip.mp4', { type: 'video/mp4' }));
+    const seen = await ui<{
+      docking: boolean;
+      folderOverlay: boolean;
+      cleared: boolean;
+    }>(`(async () => {
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const dock = document.querySelector('[data-dock]').getBoundingClientRect();
       const tab = document.querySelector('[data-dock] .k-tab');
-      const at = { clientX: dock.left + dock.width / 2, clientY: dock.top + dock.height / 2, bubbles: true, cancelable: true, dataTransfer: dt };
-      for (const el of [document.elementFromPoint(at.clientX, at.clientY), tab]) {
-        for (const t of ['dragenter', 'dragover', 'dragover']) el.dispatchEvent(new DragEvent(t, at));
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      const shown = ${OVERLAY} || !!document.querySelector('.dv-drop-target-dropzone, .dv-drop-target-selection');
-      for (const el of [document.elementFromPoint(at.clientX, at.clientY), tab]) el.dispatchEvent(new DragEvent('dragleave', at));
-      return shown; })()`);
-    expect(any).toBe(false);
+      const drag = async (file) => {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const at = { clientX: dock.left + dock.width / 2, clientY: dock.top + dock.height / 2, bubbles: true, cancelable: true, dataTransfer: dt };
+        const els = [document.elementFromPoint(at.clientX, at.clientY), tab];
+        for (const el of els) {
+          for (const t of ['dragenter', 'dragover', 'dragover']) el.dispatchEvent(new DragEvent(t, at));
+        }
+        await frames();
+        const drawn = { docking: ${OVERLAY} || !!document.querySelector('.dv-drop-target-dropzone, .dv-drop-target-selection'),
+          folderOverlay: !!document.querySelector('[data-drop-overlay]') };
+        for (const el of els) el.dispatchEvent(new DragEvent('dragleave', at));
+        return drawn;
+      };
+      const file = await drag(new File(['x'], 'clip.mp4', { type: 'video/mp4' }));
+      const folder = await drag(new File([], 'project', { type: '' }));
+      await frames();
+      return { docking: file.docking || folder.docking, folderOverlay: folder.folderOverlay,
+        cleared: !document.querySelector('[data-drop-overlay]') }; })()`);
+    expect(seen.folderOverlay, "control: a folder-shaped drag shows the open-project overlay").toBe(
+      true,
+    );
+    expect(seen.docking).toBe(false);
+    expect(seen.cleared).toBe(true);
     expect(await ui(SIG)).toBe(before);
   });
 
@@ -414,10 +524,24 @@ describe.each([
     const from = await ui<Pt>(tabPoint("inspector"));
     const o = await ui<Rect>(groupRect("preview"));
     const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
+    const pts = path(from, c);
+    const p7 = pts[6] as Pt;
+    // Moves 1-7 only, until an outline shows: the state CI read too early (the outline of a
+    // point on the way, not of c).
+    const early = change(`${AT(p7)} && !!(${MOVED})`, "an outline with the pointer at move 7");
     down(from);
-    await moveTo(from, c);
-    await until(a, `!!(${MOVED})`, 100);
-    const moved = await ui<Rect | null>(MOVED);
+    for (const p of pts.slice(0, 7)) move(p);
+    await early;
+    // The old wait (!!MOVED) is already true here; the wait for c must not be.
+    expect(await ui(`!!(${MOVED})`)).toBe(true);
+    expect(await ui(SLIDE_WAIT(c))).toBe(false);
+    const atC = change(SLIDE_WAIT(c), "an outline with the pointer at c");
+    for (const p of pts.slice(7)) move(p);
+    await atC;
+    const drawn = await ui<Drawn>(DRAWN);
+    // a stale read fails here, by name, not as a geometry mismatch below
+    expect(drawn.hot, JSON.stringify(drawn)).toBe("bottom");
+    const moved = drawn.moved;
     expect(moved).not.toBeNull();
     // From the moment the drop changes the layout, watch for the groups to stop sliding.
     await a.ui(`window.__slide = new Promise((res) => {
@@ -425,8 +549,7 @@ describe.each([
         off();
         const t0 = performance.now();
         const tick = () => {
-          const groups = [...document.querySelectorAll('[data-dock] .dv-groupview')];
-          const sliding = groups.some((g) => g.classList.contains('k-sliding') || getComputedStyle(g).transform !== 'none');
+          const sliding = ${SLIDING};
           if (!sliding && performance.now() - t0 > 30) {
             const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-groupview').getBoundingClientRect();
             res({ ms: performance.now() - t0, rect: { x: g.left, y: g.top, w: g.width, h: g.height } });
@@ -443,47 +566,158 @@ describe.each([
     expect(off(r.rect, moved as Rect)).toBeLessThanOrEqual(6);
   });
 
+  /** Drops the inspector on preview's "bottom" choice. In the page, once the inspector's group
+      has started its slide (k-sliding set), runs `poke(g, groups)` (that group, every group),
+      then reads what `settled()` reads, in the same task. Returns that sample and the outline that was shown. */
+  type MidSlide = { sliding: boolean; kSliding: boolean; rect: Rect };
+  async function pokeMidSlide(poke: string) {
+    const from = await ui<Pt>(tabPoint("inspector"));
+    const o = await ui<Rect>(groupRect("preview"));
+    const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
+    const aiming = change(`${AT(c)} && (${HOT}) === "bottom"`, "bottom lit with the pointer at c");
+    down(from);
+    moveTo(from, c);
+    await aiming;
+    const moved = await ui<Rect | null>(MOVED);
+    expect(moved).not.toBeNull();
+    await a.ui(`window.__poked = new Promise((res) => {
+      const off = ${L}.onChange(() => {
+        off();
+        const t0 = performance.now();
+        const tick = () => {
+          const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]')?.closest('.dv-groupview');
+          if (g && g.classList.contains('k-sliding')) {
+            g.getBoundingClientRect(); // a style pass: the transform's transition is running
+            (${poke})(g, [...document.querySelectorAll('[data-dock] .dv-groupview')]);
+            const r = g.getBoundingClientRect();
+            res({ sliding: ${SLIDING}, kSliding: g.classList.contains('k-sliding'),
+              rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
+          } else if (performance.now() - t0 > 2000) res(null);
+          else requestAnimationFrame(tick);
+        };
+        tick();
+      });
+    }); true`);
+    up(c);
+    const s = await ui<MidSlide | null>("window.__poked");
+    expect(s, "the inspector's group started its slide").not.toBeNull();
+    return { s: s as MidSlide, moved: moved as Rect };
+  }
+
+  it("settled is false while a group still moves, even once its slide's bookkeeping has ended", async () => {
+    // What the slides' fallback timers do when they fire before slow frames finish the
+    // transforms (CI): every group's `done` runs with its transform still under way.
+    const { s, moved } = await pokeMidSlide(`(g, all) => all.forEach((x) => x.dispatchEvent(
+      new TransitionEvent('transitionend', { propertyName: 'transform', bubbles: true })))`);
+    expect(s.kSliding, "done ran early (class gone)").toBe(false);
+    expect(off(s.rect, moved), "the group is still on its way").toBeGreaterThan(6);
+    expect(s.sliding, `settled must not hold mid-slide: ${JSON.stringify(s)}`).toBe(true);
+    await settled();
+    expect(off(await ui<Rect>(groupRect("inspector")), moved)).toBeLessThanOrEqual(6);
+  });
+
+  it("a panel's own transition ending does not end its group's slide", async () => {
+    // transitionend bubbles: a tab's close button fading in ends long before the slide
+    const { s } = await pokeMidSlide(`(g) => g.querySelector('.k-tab-close').dispatchEvent(
+      new TransitionEvent('transitionend', { propertyName: 'opacity', bubbles: true }))`);
+    expect(s.kSliding, JSON.stringify(s)).toBe(true);
+    await settled();
+  });
+
+  it("a second slide on a group is not ended by the first slide's fallback timer", async () => {
+    // Two slides on one group less than a fallback (~400 ms) apart. The page holds the fallback
+    // timer each slide sets on preview's group (the timer slideFrom sets right after that
+    // group's transitionend listener), so the test fires them itself, in order, with no sleep.
+    const pv = await ui<string>(GROUP_OF("preview"));
+    const r = await ui<{ s0: boolean; afterFirst: boolean; afterSecond: boolean } | string>(
+      `new Promise((res) => {
+        const g = document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-groupview');
+        const realTimer = window.setTimeout;
+        const held = [];
+        let armed = false;
+        g.addEventListener = function (type, ...rest) {
+          if (type === 'transitionend') armed = true;
+          return EventTarget.prototype.addEventListener.call(this, type, ...rest);
+        };
+        window.setTimeout = function (fn, ...rest) {
+          if (armed) { armed = false; held.push(fn); return 0; }
+          return realTimer.call(window, fn, ...rest);
+        };
+        const restore = () => { window.setTimeout = realTimer; delete g.addEventListener; };
+        const once = (n, then) => {
+          let frames = 0;
+          const tick = () => {
+            if (held.length >= n) then();
+            else if (++frames > 120) { restore(); res('slide ' + n + ' set no fallback timer'); }
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        };
+        ${L}.applyChoice('inspector', { k: 'stack', group: ${JSON.stringify(pv)} });
+        once(1, () => {
+          ${L}.applyChoice('checks', { k: 'stack', group: ${JSON.stringify(pv)} });
+          once(2, () => {
+            restore();
+            const sliding = () => g.classList.contains('k-sliding');
+            const s0 = sliding();
+            held[0]();
+            const afterFirst = sliding();
+            held[1]();
+            res({ s0, afterFirst, afterSecond: sliding() });
+          });
+        });
+      })`,
+    );
+    expect(r).toEqual({ s0: true, afterFirst: true, afterSecond: false });
+    await settled();
+  });
+
   it("hovering a choice in the move chooser shows its preview", async () => {
     const [x, y] = await ui<Pt>(tabPoint("inspector"));
     a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
     a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
-    await until(a, "!!document.querySelector('[role=menu]')");
+    await until("!!document.querySelector('[role=menu]')", "tab menu open");
     await a.ui(
       `[...document.querySelectorAll('[role=menu] [role=menuitem]')].find(b => b.firstChild.textContent === 'Next to Preview…').click()`,
     );
     await until(
-      a,
       "document.querySelector('[role=menu]')?.getAttribute('aria-label')?.startsWith('Move')",
+      "move chooser open",
     );
     const item =
       await ui<Pt>(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
       .find(b => b.firstChild.textContent === 'New row below'); const r = b.getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`);
-    a.input({ type: "mouseMove", x: item[0], y: item[1] });
     // (the menu focuses its first choice on open, which previews too)
-    await until(
-      a,
+    const previewed = change(
       "document.querySelector('.k-drag-box[data-kind=moved]')?.textContent.includes('New row below')",
+      "New row below previewed",
     );
+    a.input({ type: "mouseMove", x: item[0], y: item[1] });
+    await previewed;
     expect(await ui<{ label: string } | null>(MOVED)).toMatchObject({
       label: expect.stringContaining("New row below"),
     });
-    a.input({ type: "keyDown", keyCode: "Escape" });
-    await until(a, `!document.querySelector('[role=menu]') && !(${OVERLAY})`);
+    esc();
+    await until(`!document.querySelector('[role=menu]') && !(${OVERLAY})`, "menu and preview gone");
   });
 
   it("reload restores the dragged layout", async () => {
     const r = await compassDrop("inspector", "preview", "bottom");
     expect(landed(r), show(r)).toBe(true);
     await until(
-      a,
       `window.kinetic.settings.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      "layout saved",
     );
     const before = await ui<string>(SIG);
-    await a.ui("setTimeout(() => location.reload(), 10); true");
-    await sleep(500);
-    await until(a, READY);
-    await sleep(300);
+    // READY is already true on this page: wait for the new one (its own page token)
+    const page = await ui<string>("window.__kineticTest.input.page");
+    await a.reload();
+    await until(
+      `window.__kineticTest?.input?.page !== ${JSON.stringify(page)} && ${READY}`,
+      "the reloaded page's dock ready",
+    );
+    await a.settle();
     expect(await ui(SIG)).toBe(before);
   });
 
@@ -491,22 +725,29 @@ describe.each([
     const from = await ui<Pt>(tabPoint("inspector"));
     const o = await ui<Rect>(groupRect("preview"));
     const c: Pt = [Math.round(o.x + o.w * 0.45), Math.round(o.y + o.h * 0.8)];
+    const aiming = change(`${AT(c)} && (${HOT}) === "bottom"`, "bottom lit with the pointer at c");
     down(from);
-    await moveTo(from, c);
-    await until(a, `(${HOT}) === "bottom"`, 100);
+    moveTo(from, c);
+    await aiming;
     // what Ctrl+B does while the mouse is held: the layout changes underneath the drag
     await a.ui(`${L}.toggleFocus(); true`);
-    await until(a, `!(${OVERLAY})`, 100);
-    await sleep(300);
-    const during = await ui<boolean>(OVERLAY);
+    await until(`!(${OVERLAY})`, "overlay gone after the layout change");
+    // the drag stays cancelled: a further move (handled) draws nothing
+    const c2: Pt = [c[0] + 5, c[1] + 5];
+    move(c2);
+    await a.settle();
+    const during = await ui<{ pointer: unknown; any: boolean }>(
+      `({ pointer: window.__kineticTest.lastPointer, any: ${OVERLAY} })`,
+    );
     const after = await ui<string>(SIG);
-    up(c);
+    up(c2);
     await settled();
-    expect(during).toBe(false);
+    expect(during.pointer).toEqual({ x: c2[0], y: c2[1] });
+    expect(during.any).toBe(false);
     expect(await ui(SIG)).toBe(after);
     expect(await ui(OVERLAY)).toBe(false);
     await a.ui(`${L}.toggleFocus(); true`); // back from Focus, for the tests after this one
-    await sleep(200);
+    await until(`${SIG} === ${JSON.stringify(home)}`, "back from Focus");
   });
 
   it("no console errors", async () => {

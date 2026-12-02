@@ -76,6 +76,7 @@ function DragOverlay({ get, subscribe }: { get: () => OverlayState; subscribe: S
       {ghost && (
         <div
           className={`k-drag-ghost${returning ? " is-returning" : ""}`}
+          data-at={`${ghost.x},${ghost.y}`}
           style={{ transform: `translate(${ghost.x}px, ${ghost.y}px)` }}
         >
           <span className="k-drag-ghost-title">{ghost.title}</span>

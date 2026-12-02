@@ -23,14 +23,71 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
+/**
+ * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
+ * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
+ * take up to twice this before it fails. One number, so a settle() never gives up on a loaded
+ * page sooner than the wait right after it would. 10 s: under CPU load a frame can take seconds;
+ * a bound only decides how long a real failure takes to report.
+ */
+export const INPUT_WAIT_MS = 10_000;
+
+/**
+ * The bound on opening a project: `launchApp`'s wait for its launch folder, and a page reload.
+ * Longer than INPUT_WAIT_MS because the first open bundles the project with esbuild, which
+ * alone can take seconds on a loaded machine. Like INPUT_WAIT_MS, it only decides how long a
+ * real failure takes to report.
+ */
+export const OPEN_WAIT_MS = 20_000;
+
+/**
+ * True once no animation or transition in the page is still running (infinite ones, such as a
+ * spinner, never finish and are not counted): what a screenshot waits for instead of a delay.
+ */
+export const ANIMATIONS_DONE = `document.getAnimations().every((x) => x.playState !== "running" ||
+  x.effect?.getComputedTiming().iterations === Infinity)`;
+
+export interface WaitOptions {
+  /** How long to poll before failing (default INPUT_WAIT_MS). */
+  timeoutMs?: number;
+  /** Fail at once if `js` is already true: the wait must be for the effect of what comes next. */
+  mustStartFalse?: boolean;
+  /** Names the effect in the error message. */
+  label?: string;
+}
+
 export interface AppHarness {
   /** Evaluates JS in the UI window (a promise result is awaited). */
   ui(js: string): Promise<unknown>;
+  /** Sends one input event without waiting for it (events stay in order; see `settle`). */
   input(ev: AppInput): void;
+  /**
+   * Resolves once every input sent before the call has been handled by the page and a frame has
+   * been drawn since. A marker key goes through the same input queue; the page's test hook
+   * swallows it, so the app never sees it. Needs test hooks.
+   *
+   * Cost: about 40-70 ms off-screen. In `mode: "hidden"` the never-shown window draws about one
+   * frame a second, so each call takes about 2 s there. The frame wait is kept in that mode
+   * anyway: it is what makes "the effect has rendered" true, and a hidden-mode test that skipped
+   * it could read the DOM before a frame-driven update. Hidden-mode tests should settle rarely.
+   */
+  settle(): Promise<void>;
+  /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
+  waitFor(js: string, opts?: WaitOptions): Promise<void>;
+  /**
+   * Waits for `js` to become true and fails if it already is. Call it *before* sending the input:
+   * `const done = app.expectChange(js); app.input(...); await done;`. Input sent meanwhile is held
+   * until the first check has answered, so the check always sees the state before the input.
+   * The first check also comes after every input sent before the call, handled (it settles first
+   * if any input went out since the last barrier), so it never passes on an earlier input's
+   * effect. Several may be in flight: each one's first check waits behind the input held before it.
+   */
+  expectChange(js: string, opts?: Omit<WaitOptions, "mustStartFalse">): Promise<void>;
+  /** Presses at `from`, moves to `to` in `steps` moves, releases; returns after `settle()`. */
   drag(
     from: [number, number],
     to: [number, number],
-    opts?: { steps?: number; esc?: boolean; holdMs?: number },
+    opts?: { steps?: number; esc?: boolean },
   ): Promise<void>;
   /** Resizes the window (outer size), as a user dragging its edge would. */
   resize(width: number, height: number): Promise<void>;
@@ -55,6 +112,8 @@ export interface AppHarness {
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
     files: string[],
   ): Promise<void>;
+  /** Reloads the UI window's page (from main) and returns once the new page has loaded. */
+  reload(): Promise<void>;
   /** Makes the UI window's renderer process crash. */
   crashRenderer(): Promise<void>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
@@ -66,8 +125,6 @@ export interface AppHarness {
   /** The diagnostics folder this launch writes to. */
   diagnosticsDir: string;
 }
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function launchApp(o: {
   size: [number, number];
@@ -84,6 +141,10 @@ export async function launchApp(o: {
   testHooks?: boolean;
   /** Extra command-line switches for Electron (e.g. "--no-sandbox"). */
   args?: string[];
+  /** How long to wait for `folder` to be handled (default OPEN_WAIT_MS). */
+  openTimeoutMs?: number;
+  /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
+  openDelayMs?: number;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
@@ -99,14 +160,66 @@ export async function launchApp(o: {
       ...(o.folder ? { KINETIC_FOLDER: o.folder } : {}),
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
+      ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
     },
   });
 
-  const input = (ev: AppInput) => {
-    // Messages to the driver are ordered, so fire-and-forget keeps events in sequence.
+  // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
+  // `expectChange` makes its first check, input is queued behind it (in order) instead.
+  let held: Promise<void> | null = null;
+  const after = (step: () => unknown) => {
+    const next = (held ?? Promise.resolve()).then(step).then(
+      () => {},
+      () => {},
+    );
+    held = next;
+    void next.then(() => {
+      if (held === next) held = null;
+    });
+  };
+  // Has input gone out since the last barrier was sent? (A barrier covers only what came before.)
+  let unsettled = false;
+  const send = (ev: AppInput) => {
+    unsettled = true;
     driver.call({ cmd: "input", ev }).catch(() => {});
   };
-  const moveTo = async (
+  const barrier = () => {
+    unsettled = false;
+    return driver.call({ cmd: "barrier", timeoutMs: INPUT_WAIT_MS });
+  };
+  const input = (ev: AppInput) => {
+    if (held) after(() => send(ev));
+    else send(ev);
+  };
+  const evalUi = (js: string) => driver.call<unknown>({ cmd: "eval", js });
+  const settle = async () => {
+    while (held) await held;
+    await barrier();
+  };
+  const waitFor = async (js: string, opts: WaitOptions = {}) => {
+    const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
+    const label = opts.label ?? js;
+    if (opts.mustStartFalse) {
+      // Behind any input already held (another expectChange's), and after every input sent so
+      // far has been handled; the caller's next input waits for this answer.
+      const first = (held ?? Promise.resolve()).then(async () => {
+        if (unsettled) await barrier();
+        return await evalUi(js);
+      });
+      after(() => first);
+      if (await first) throw new Error(`expectChange(${label}): already true before the input`);
+    }
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      if (await evalUi(js)) return;
+      if (Date.now() > deadline) {
+        throw new Error(`waitFor(${label}): still false after ${timeoutMs}ms`);
+      }
+      await new Promise((r) => setTimeout(r, 10)); // wait-loop
+    }
+  };
+  // The steps model a real pointer path; the page may coalesce them (as it would a real pointer's).
+  const moveTo = (
     from: [number, number],
     to: [number, number],
     steps: number,
@@ -119,7 +232,6 @@ export async function launchApp(o: {
         y: Math.round(from[1] + ((to[1] - from[1]) * i) / steps),
         modifiers,
       });
-      await sleep(20);
     }
   };
 
@@ -127,19 +239,23 @@ export async function launchApp(o: {
     userDataDir,
     diagnosticsDir: driver.diagDir,
     input,
+    settle,
+    waitFor,
+    expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
     async ui(js) {
-      return await driver.call<unknown>({ cmd: "eval", js });
+      // after any held input has gone out, so an eval never overtakes input sent before it
+      while (held) await held;
+      return await evalUi(js);
     },
     async drag(from, to, opts = {}) {
       input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
-      await moveTo(from, to, opts.steps ?? 10);
-      if (opts.holdMs) await sleep(opts.holdMs);
+      moveTo(from, to, opts.steps ?? 10);
       if (opts.esc) {
         input({ type: "keyDown", keyCode: "Escape" });
-        await sleep(80);
+        await settle();
       }
       input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
-      await sleep(50);
+      await settle();
     },
     async errors() {
       return await driver.call<string[]>({ cmd: "errors" });
@@ -174,6 +290,9 @@ export async function launchApp(o: {
     async reducedMotion(on) {
       await driver.call({ cmd: "reducedMotion", on });
     },
+    async reload() {
+      await driver.call({ cmd: "reload", timeoutMs: OPEN_WAIT_MS });
+    },
     async crashRenderer() {
       await driver.call({ cmd: "crashRenderer" });
     },
@@ -190,10 +309,20 @@ export async function launchApp(o: {
   };
   if (o.folder) {
     // The project opens a moment after the page loads; until then the start screen is up and
-    // the editor behind it ignores input.
-    for (let i = 0; i < 100; i++) {
-      if (await harness.ui("!document.querySelector('[data-start-screen]')")) break;
-      await sleep(100);
+    // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
+    // with its error. Its own bound: the first open bundles the project (see OPEN_WAIT_MS).
+    try {
+      await harness.waitFor(
+        "!document.querySelector('[data-start-screen]') || !!document.querySelector('[data-start-error]')",
+        {
+          label: "the launch folder handled (project open, or the start screen's error)",
+          timeoutMs: o.openTimeoutMs ?? OPEN_WAIT_MS,
+        },
+      );
+    } catch (e) {
+      // the caller never gets the harness, so nothing else would quit this app
+      await harness.quit().catch(() => {});
+      throw e;
     }
   }
   return harness;
@@ -214,19 +343,15 @@ export async function tabInto(
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
-  const moved = () => app.ui("document.activeElement !== window.__tabMark") as Promise<boolean>;
   let first = "";
   for (let i = 0; i < maxPresses; i++) {
     if (await inside()) return { presses: i, first };
     await mark();
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
-    // wait for the press to move the focus (a condition, not a delay)
-    const deadline = Date.now() + 5000;
-    while (!(await moved())) {
-      if (Date.now() > deadline) throw new Error(`Tab press ${i + 1} did not move the focus`);
-      await new Promise((r) => setTimeout(r, 10));
-    }
+    await app.waitFor("document.activeElement !== window.__tabMark", {
+      label: `Tab press ${i + 1} moves the focus`,
+    });
     if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
   }
   if (!(await inside())) throw new Error(`Tab never reached ${selector}`);
