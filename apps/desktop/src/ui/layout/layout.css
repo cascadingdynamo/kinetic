@@ -119,16 +119,23 @@
   display: none;
 }
 /* The close button (a kit IconButton) always holds its place; it shows on hover, on focus and
-   on the shown tab, by opacity, so the tab never changes width. */
+   on the shown tab, so the tab never changes width. Hidden, it is also `visibility: hidden`, so a
+   press there (a touch tap above all) lands on the tab and shows it, never closes it unseen.
+   Visibility transitions as "visible while either end is", so it shows at once and fades in, and
+   it fades out before it hides. */
 .k-tab-close {
   display: flex;
   opacity: 0;
-  transition: opacity var(--k-dur-fast) var(--k-ease);
+  visibility: hidden;
+  transition:
+    opacity var(--k-dur-fast) var(--k-ease),
+    visibility var(--k-dur-fast) var(--k-ease);
 }
 .dv-tab:hover .k-tab-close,
 .dv-tab:focus-within .k-tab-close,
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
+  visibility: visible;
 }
 
 /* Dividers: Dockview's 4px sash fills the gutter between two groups; widen its grab area to

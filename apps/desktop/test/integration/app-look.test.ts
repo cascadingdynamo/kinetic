@@ -674,8 +674,18 @@ describe.each([
       expect(t.close[3], t.id).toBeGreaterThanOrEqual(minTarget - 1 / 64);
     }
 
-    // hover a hidden tab: its close button fades in where it already was
+    // a hidden tab's close button can't be hit: a press on its spot lands on the tab itself
     const tabOf = `document.querySelector('[data-dock] .k-tab[data-panel="${target}"]').closest('.dv-tab')`;
+    const hit =
+      (await a.ui(`(() => { const t = ${tabOf}; const b = t.querySelector('.k-tab-close button').getBoundingClientRect();
+      const e = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2);
+      return { inTab: !!e && e.closest('.dv-tab') === t, onClose: !!e?.closest('.k-tab-close') }; })()`)) as {
+        inTab: boolean;
+        onClose: boolean;
+      };
+    expect(hit).toEqual({ inTab: true, onClose: false });
+
+    // hover a hidden tab: its close button fades in where it already was
     const [x, y] = (await a.ui(`(() => { const r = ${tabOf}.getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     const revealed = a.expectChange(
@@ -699,6 +709,24 @@ describe.each([
     await tabInto(a, "[data-dock]");
     expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);
     await a.settle();
+    expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
+
+    // keyboard focus on a tab that isn't shown reveals its close button, still in place
+    const other = (await a.ui(
+      "document.querySelector('[data-dock] .dv-tab:not(.dv-active-tab) .k-tab')?.dataset.panel",
+    )) as string;
+    expect(other).toBeTruthy();
+    const otherTab = `document.querySelector('[data-dock] .k-tab[data-panel="${other}"]').closest('.dv-tab')`;
+    const closeOf = `getComputedStyle(${otherTab}.querySelector('.k-tab-close'))`;
+    // it was the shown tab a moment ago: its close button finishes fading out first
+    await a.waitFor(`${closeOf}.opacity === '0' && ${closeOf}.visibility === 'hidden'`, {
+      label: "the hidden tab's close button has faded out",
+    });
+    await a.ui(`${otherTab}.focus(), 0`);
+    await a.waitFor(`${closeOf}.opacity === '1'`, {
+      label: "the focused hidden tab's close button is shown",
+    });
+    expect(await a.ui(`${closeOf}.visibility`)).toBe("visible");
     expect(boxes((await a.ui(MEASURE)) as Tab[])).toEqual(boxes(rest));
   });
 
