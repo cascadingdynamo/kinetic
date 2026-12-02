@@ -207,12 +207,12 @@ export const en = {
     note: "Follows 'project.json kept changing while Kinetic saved.'.",
   },
   "project.write.undoImpossible.what": {
-    text: "Couldn't change “{id}”: undo couldn't restore its current value.",
+    text: "Couldn't change “{id}”: undo can't put its current value back.",
     slot: "errorWhat",
     note: "Error toast, first sentence: the change was refused because Kinetic couldn't write the setting's current, hand-written value back on Undo (a number too large, say). {id} is the setting's id as written in project.json, such as acme.export.preset.",
   },
   "project.write.undoImpossible.fix": {
-    text: "Fix the value in project.json.",
+    text: "Fix its value in project.json, then try again.",
     slot: "errorFix",
     note: "Follows 'Couldn't change “{id}”: …': the user edits that setting in the file by hand.",
   },

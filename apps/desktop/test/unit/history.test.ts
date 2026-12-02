@@ -111,7 +111,7 @@ describe("history", () => {
     refuseNext = { key: "project.write.undoImpossible", id: "test.prefs.big" } as never;
     await h.applyOp(set("test.prefs.big"), "you");
     expect(store.useStore.getState().toasts[0]?.text).toBe(
-      "Couldn't change “test.prefs.big”: undo couldn't restore its current value. Fix the value in project.json.",
+      "Couldn't change “test.prefs.big”: undo can't put its current value back. Fix its value in project.json, then try again.",
     );
     expect(store.useStore.getState().toasts[0]?.actions).toBeUndefined();
   });

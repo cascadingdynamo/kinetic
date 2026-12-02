@@ -7,8 +7,9 @@
  *
  * The write is atomic: a temp file beside the real one, flushed, then a rename over it (retried
  * while Windows reports the file busy). Just before the rename the file is read again: if another
- * program saved it meanwhile, the operation runs again on the new text, so an outside edit is never
- * written over; after `ATTEMPTS` tries the change is refused. A symlinked project.json is written
+ * program saved it meanwhile, the operation runs again on the new text, so an outside edit is not
+ * written over; after `ATTEMPTS` tries the change is refused. (An edit saved in the instant
+ * between that read and the rename can still be lost: no portable file lock closes that gap.) A symlinked project.json is written
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
  */
