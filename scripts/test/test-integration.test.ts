@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
@@ -401,12 +401,11 @@ describe("reapProfiles", () => {
     v.parent.uid = 0;
     expect(reapProfiles(P, v.d)).toBe(0);
   });
-  it("uses the same parent folder as the app harness", () => {
-    const harness = readFileSync(
-      join(__dirname, "../../apps/desktop/test/integration/app-harness.ts"),
-      "utf8",
-    );
-    expect(harness).toContain(`"${PROFILES_DIR_NAME}"`);
-    expect(harness).not.toContain('"kinetic-userdata-"');
+  it("uses the same parent folder as the app harness, which every test uses", () => {
+    const dir = join(__dirname, "../../apps/desktop/test/integration");
+    expect(readFileSync(join(dir, "app-harness.ts"), "utf8")).toContain(`"${PROFILES_DIR_NAME}"`);
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
+      expect(readFileSync(join(dir, f), "utf8"), f).not.toContain('"kinetic-userdata-"');
+    }
   });
 });

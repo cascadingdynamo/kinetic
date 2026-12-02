@@ -3,8 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -12,6 +11,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  newProfileDir,
   tabInto,
 } from "./app-harness.js";
 
@@ -56,7 +56,7 @@ describe("look", () => {
   });
 
   it("interface size applies", async () => {
-    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const userDataDir = newProfileDir();
     try {
       const first = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
       let base: number;
@@ -210,7 +210,7 @@ describe("menu highlight", () => {
   // open project is added to "recent" a moment after it shows; wait for that, so the File menu is
   // the same on every machine and no longer changes while a test reads it.
   const open = async () => {
-    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const userDataDir = newProfileDir();
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
     await vi.waitFor(
       () => {
@@ -363,7 +363,7 @@ describe.skipIf(!shots).each([
   [2259, 1271, 1.7], // the same, with the interface size at 170%
 ] as const)("kit showcase screenshot at %ix%i, interface size %d", (width, height, scale) => {
   it("captures", async () => {
-    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const userDataDir = newProfileDir();
     try {
       const first = await launchApp({
         folder: EXAMPLE_PROJECT,
