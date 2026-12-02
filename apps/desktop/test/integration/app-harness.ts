@@ -188,16 +188,22 @@ export async function launchApp(o: {
 /**
  * Presses Tab until the keyboard focus is inside `selector` (the page's own menus and bars come
  * first in the tab order, so the count is not fixed). Waits for each press to land; fails if the
- * focus never gets there.
+ * focus never gets there. Returns how many presses it took and the class of the first stop, so a
+ * caller can pin the tab order before its target.
  */
-export async function tabInto(app: AppHarness, selector: string, maxPresses = 60): Promise<void> {
+export async function tabInto(
+  app: AppHarness,
+  selector: string,
+  maxPresses = 60,
+): Promise<{ presses: number; first: string }> {
   const inside = () =>
     app.ui(`!!document.activeElement?.closest(${JSON.stringify(selector)})`) as Promise<boolean>;
   // Which element has the focus, as an identity (not a description: sibling buttons look alike).
   const mark = () => app.ui("window.__tabMark = document.activeElement; true");
   const moved = () => app.ui("document.activeElement !== window.__tabMark") as Promise<boolean>;
+  let first = "";
   for (let i = 0; i < maxPresses; i++) {
-    if (await inside()) return;
+    if (await inside()) return { presses: i, first };
     await mark();
     app.input({ type: "keyDown", keyCode: "Tab" });
     app.input({ type: "keyUp", keyCode: "Tab" });
@@ -207,6 +213,8 @@ export async function tabInto(app: AppHarness, selector: string, maxPresses = 60
       if (Date.now() > deadline) throw new Error(`Tab press ${i + 1} did not move the focus`);
       await new Promise((r) => setTimeout(r, 10));
     }
+    if (i === 0) first = (await app.ui("document.activeElement?.className ?? ''")) as string;
   }
   if (!(await inside())) throw new Error(`Tab never reached ${selector}`);
+  return { presses: maxPresses, first };
 }

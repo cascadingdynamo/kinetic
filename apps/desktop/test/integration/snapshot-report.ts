@@ -8,20 +8,24 @@ import { dirname, join } from "node:path";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 
-export type ShotStatus = "match" | "changed" | "new" | "updated" | "skipped";
+export type ShotStatus = "match" | "changed" | "new" | "updated" | "skipped" | "removed";
 
 export interface ShotResult {
   name: string;
   status: ShotStatus;
-  /** Pixels that differ from the baseline (0 for match, new and skipped). */
+  /** Pixels that differ from the baseline (0 for match, new, skipped and removed). */
   differing: number;
   expected?: Buffer;
-  actual: Buffer;
+  /** What the app drew; absent only for "removed" (a shot that is in "before" alone). */
+  actual?: Buffer;
   diff?: Buffer;
 }
 
 /** Share of nothing: one differing pixel is a failure. Exact pixels are valid only on the machine that made the baseline. */
 export const MAX_DIFF_PIXELS = 0;
+
+/** The one pixelmatch setting every comparison uses (baselines, before/after, two captures). */
+export const MATCH_OPTIONS = { threshold: 0.1, includeAA: false } as const;
 
 export function compareShot(
   name: string,
@@ -29,6 +33,7 @@ export function compareShot(
   dir: string,
   o: { update: boolean; soft: boolean },
 ): ShotResult {
+  // Only an update creates a baseline: a run without one (another platform or machine) is skipped.
   if (o.soft) return { name, status: "skipped", differing: 0, actual };
   const file = join(dir, `${name}.png`);
   const had = existsSync(file);
@@ -38,6 +43,7 @@ export function compareShot(
     writeFileSync(file, actual);
   };
   if (!expected) {
+    if (!o.update) return { name, status: "skipped", differing: 0, actual };
     write();
     return { name, status: "new", differing: 0, actual };
   }
@@ -49,10 +55,7 @@ export function compareShot(
     differing = Math.max(a.width * a.height, e.width * e.height);
   } else {
     const out = new PNG({ width: a.width, height: a.height });
-    differing = pixelmatch(a.data, e.data, out.data, a.width, a.height, {
-      threshold: 0.1,
-      includeAA: false,
-    });
+    differing = pixelmatch(a.data, e.data, out.data, a.width, a.height, MATCH_OPTIONS);
     diff = PNG.sync.write(out);
   }
   if (o.update) {
@@ -96,10 +99,7 @@ export function diffBuffers(name: string, expected: Buffer, actual: Buffer): Sho
   const pa = pad(a);
   const e = pad(e0);
   const out = new PNG({ width, height });
-  const differing = pixelmatch(pa.data, e.data, out.data, width, height, {
-    threshold: 0.1,
-    includeAA: false,
-  });
+  const differing = pixelmatch(pa.data, e.data, out.data, width, height, MATCH_OPTIONS);
   return {
     name,
     status: differing > MAX_DIFF_PIXELS ? "changed" : "match",
@@ -212,6 +212,7 @@ const LABEL: Record<ShotStatus, string> = {
   new: "New",
   updated: "Updated",
   skipped: "Skipped",
+  removed: "Removed",
 };
 
 function figure(caption: string, png: Buffer | undefined, alt: string): string {
@@ -219,16 +220,24 @@ function figure(caption: string, png: Buffer | undefined, alt: string): string {
   return `<figure><figcaption>${caption}</figcaption><img src="${uri(png)}" alt="${esc(alt)}"></figure>`;
 }
 
-function triple(name: string, e: Buffer | undefined, a: Buffer, d: Buffer | undefined): string {
+function triple(
+  name: string,
+  e: Buffer | undefined,
+  a: Buffer | undefined,
+  d: Buffer | undefined,
+): string {
   return `<div class="triple">${figure("Before", e, `${name} before`)}${figure("After", a, `${name} after`)}${figure("Diff", d, `${name} diff`)}</div>`;
 }
 
 function section(r: ShotResult): string {
   const head = `<header><h2>${esc(r.name)}</h2><span class="badge ${r.status}">${LABEL[r.status]}</span><span class="count">${r.differing} px differ</span></header>`;
+  if (r.status === "removed") {
+    return `<section class="${r.status}">${head}<p class="note">Only in "before": this shot is gone.</p><details open><summary>Image</summary>${figure("Before", r.expected, `${r.name} before`)}</details></section>`;
+  }
   if (r.status === "match" || r.status === "skipped" || r.status === "new") {
     const note =
       r.status === "skipped"
-        ? `<p class="note">Not compared: no baselines for this machine yet. This is what the app drew.</p>`
+        ? `<p class="note">Not compared: no baseline for this machine. This is what the app drew.</p>`
         : r.status === "new"
           ? `<p class="note">No baseline existed; this image was saved as the first one.</p>`
           : "";
@@ -243,7 +252,7 @@ function section(r: ShotResult): string {
           `<h3>Change ${i + 1} of ${boxes.length}</h3>${triple(
             `${r.name} change ${i + 1}`,
             r.expected ? crop(r.expected, b) : undefined,
-            crop(r.actual, b),
+            r.actual ? crop(r.actual, b) : undefined,
             crop(r.diff as Buffer, b),
           )}`,
       )
@@ -255,7 +264,7 @@ function section(r: ShotResult): string {
 }
 
 export function renderReport(results: ShotResult[]): string {
-  const counts = (["changed", "updated", "new", "match", "skipped"] as ShotStatus[])
+  const counts = (["changed", "updated", "new", "removed", "match", "skipped"] as ShotStatus[])
     .map((s) => [s, results.filter((r) => r.status === s).length] as const)
     .filter(([, n]) => n > 0)
     .map(([s, n]) => `<span class="badge ${s}">${n} ${LABEL[s].toLowerCase()}</span>`)
@@ -298,7 +307,7 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600; }
 .badge.match { background: var(--ok-bg); color: var(--ok); }
 .badge.changed { background: var(--bad-bg); color: var(--bad); }
-.badge.updated, .badge.new { background: var(--warn-bg); color: var(--warn); }
+.badge.updated, .badge.new, .badge.removed { background: var(--warn-bg); color: var(--warn); }
 .badge.skipped { background: var(--info-bg); color: var(--info); }
 .note { color: var(--dim); margin: 8px 0; }
 .triple { display: grid; grid-template-columns: 1fr; gap: 12px; }

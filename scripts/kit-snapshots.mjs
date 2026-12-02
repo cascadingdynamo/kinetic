@@ -20,7 +20,14 @@ if (argv[0] === "--compare") {
   process.exit(r.status ?? 1);
 }
 
-const update = process.argv.includes("--update");
+const unknown = argv.filter((a) => a !== "--update");
+if (unknown.length) {
+  console.error(
+    `kit:snapshots: unknown argument ${unknown.join(" ")}\nusage: npm run kit:snapshots [-- --update | -- --compare <before> <after> [out.html]]`,
+  );
+  process.exit(2);
+}
+const update = argv.includes("--update");
 const r = spawnSync("npm", ["run", "test:integration", "--", "app-kit-snapshots"], {
   stdio: "inherit",
   shell: process.platform === "win32",

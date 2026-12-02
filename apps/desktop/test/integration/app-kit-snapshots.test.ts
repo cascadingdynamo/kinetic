@@ -1,30 +1,72 @@
 /**
  * Pixel snapshots of the kit showcase (#kit): every kit primitive on one page, at rest and with
  * keyboard focus on Play. Baselines live in test/kit-snapshots/<platform>/ (<platform>-ci/ when the
- * CI variable is set). Exact pixels are valid only on the machine and setup that made them, so
- * in CI, until a -ci folder exists, the comparison is skipped and logged (the images still go into
- * the report). Update with `npm run kit:snapshots -- --update`, then look at the report.
+ * CI variable is set). Exact pixels are valid only on the machine and setup that made them, so a
+ * shot is compared only where its baseline was made: locally the folder's machine.txt must name
+ * this machine (a one-way hash, see machineId), in CI the -ci folder must exist. Anywhere else the
+ * comparison is skipped with a notice (and a line in the GitHub step summary); the images still go
+ * into the report. Only `npm run kit:snapshots -- --update` writes baselines, never a plain run.
  *
  * Deterministic by construction: reduced motion on, fonts loaded, no running animations, the
  * caret hidden, the mouse parked outside the window, and every wait is on a condition.
  */
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
-import { compareShot, type ShotResult, writeReport } from "./snapshot-report.js";
+import { compareShot, MATCH_OPTIONS, type ShotResult, writeReport } from "./snapshot-report.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "kit-snapshots");
 const inCi = Boolean(process.env.CI);
 const baselines = join(root, inCi ? `${process.platform}-ci` : process.platform);
 const update = Boolean(process.env.UPDATE_KIT_SNAPSHOTS);
-/** CI without CI-specific baselines: capture and report, but do not compare. */
-const soft = inCi && !existsSync(baselines) && !update;
+const stampFile = join(baselines, "machine.txt");
+
+/**
+ * This machine, as a one-way app-specific hash (of /etc/machine-id, or the host name where there
+ * is none): it tells "the baselines were made here" without putting anything identifying in git.
+ */
+function machineId(): string {
+  let raw = "";
+  try {
+    raw = readFileSync("/etc/machine-id", "utf8").trim();
+  } catch {}
+  return createHash("sha256")
+    .update(`kinetic-kit-snapshots:${raw || hostname()}`)
+    .digest("hex")
+    .slice(0, 16);
+}
+
+/** Why the shots are not compared on this run, or "" when they are. */
+function skipReason(): string {
+  if (update) return "";
+  if (inCi)
+    return existsSync(baselines)
+      ? ""
+      : `kit snapshots NOT compared in CI: seed ${process.platform}-ci from the kit-snapshots artifact (docs/guide/look.md)`;
+  const stamp = existsSync(stampFile) ? readFileSync(stampFile, "utf8").trim() : "";
+  if (!stamp)
+    return `kit snapshots not compared: no ${process.platform} baselines from this machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
+  if (stamp !== machineId())
+    return `kit snapshots not compared: the ${process.platform} baselines come from another machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
+  return "";
+}
+const skip = skipReason();
+const soft = skip !== "";
 const reportFile = join(root, "out", "kit-snapshots.html");
 
 /** Tall enough that the whole showcase (it scrolls at 800) is on screen at once. */
@@ -71,12 +113,9 @@ async function shot(name: string, ctx: { skip: (why: string) => never }): Promis
   mkdirSync(join(root, "out"), { recursive: true });
   writeFileSync(join(root, "out", `${name}.actual.png`), png);
   if (result.status === "skipped") {
-    const why = `kit snapshot comparison skipped for ${name}: no CI baselines in ${baselines} (the ones in test/kit-snapshots/${process.platform} come from a local machine)`;
+    const why = `${name}: ${skip || `no baseline ${name}.png (npm run kit:snapshots -- --update)`}`;
     console.warn(why);
     ctx.skip(why);
-  }
-  if (result.status === "new" && !update) {
-    throw new Error(`snapshot created, review and commit it: ${join(baselines, `${name}.png`)}`);
   }
   if (result.status === "changed") {
     throw new Error(`${name}: ${result.differing} pixels differ; report: ${reportFile}`);
@@ -105,6 +144,13 @@ beforeAll(async () => {
 afterAll(async () => {
   // the report is written whatever happened, so a failure can be looked at
   if (results.length) writeReport(results, reportFile);
+  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId()}\n`);
+  const skipped = results.filter((r) => r.status === "skipped").map((r) => r.name);
+  if (skipped.length && process.env.GITHUB_STEP_SUMMARY)
+    appendFileSync(
+      process.env.GITHUB_STEP_SUMMARY,
+      `> [!WARNING]\n> ${skip || "kit snapshots not compared"} (skipped: ${skipped.join(", ")})\n`,
+    );
   await app?.quit();
   rmSync(userDataDir, { recursive: true, force: true });
 });
@@ -115,6 +161,7 @@ describe("kit snapshots", () => {
   });
 
   it("two captures in a row are identical", async () => {
+    await settle();
     const first = await app.capture();
     await new Promise((r) => setTimeout(r, 500)); // the point of the test: time passing
     await settle();
@@ -124,7 +171,13 @@ describe("kit snapshots", () => {
   });
 
   it("kit-focus matches its baseline", async (ctx) => {
-    await tabInto(app, ".k-kit");
+    // the tab order up to the showcase is pinned: each menu bar title (one stop each), then Play
+    const titles = (await app.ui("document.querySelectorAll('.k-menubar-btn').length")) as number;
+    const { presses, first } = await tabInto(app, ".k-kit");
+    expect(first).toMatch(/\bk-menubar-btn\b/);
+    expect(titles).toBeGreaterThan(0);
+    expect(presses).toBe(titles + 1);
+    expect(await app.ui("document.activeElement?.getAttribute('aria-label')")).toBe("Play");
     await settledRect("[role=tooltip]");
     await shot("kit-focus", ctx);
   });
@@ -135,6 +188,6 @@ function compareShotInMemory(a: Buffer, b: Buffer): { differing: number } {
   const y = PNG.sync.read(b);
   if (x.width !== y.width || x.height !== y.height) return { differing: Infinity };
   return {
-    differing: pixelmatch(x.data, y.data, undefined, x.width, x.height, { threshold: 0.1 }),
+    differing: pixelmatch(x.data, y.data, undefined, x.width, x.height, MATCH_OPTIONS),
   };
 }

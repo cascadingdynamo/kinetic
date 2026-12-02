@@ -25,12 +25,32 @@ function load(side: string): Map<string, Buffer> {
     }
     return out;
   }
-  const git = (...a: string[]) => execFileSync("git", ["-C", repo, ...a], { maxBuffer: 1 << 28 });
-  const names = git("ls-tree", "--name-only", `${side}:${rel}`).toString().split("\n");
+  if (side.startsWith("-")) fail(`"${side}" is not a folder or a git ref`);
+  const git = (...a: string[]) =>
+    execFileSync("git", ["-C", repo, ...a], {
+      maxBuffer: 1 << 28,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  try {
+    git("rev-parse", "--verify", "--quiet", "--end-of-options", `${side}^{commit}`);
+  } catch {
+    fail(`"${side}" is neither a folder nor a git ref (commit, tag or branch)`);
+  }
+  let names: string[];
+  try {
+    names = git("ls-tree", "--name-only", `${side}:${rel}`).toString().split("\n");
+  } catch {
+    fail(`${side} has no kit snapshots for ${process.platform} (${rel})`);
+  }
   for (const f of names) {
     if (f.endsWith(".png")) out.set(f.slice(0, -4), git("show", `${side}:${rel}/${f}`));
   }
   return out;
+}
+
+function fail(message: string): never {
+  console.error(`kit:snapshots --compare: ${message}`);
+  process.exit(2);
 }
 
 const [before, after, outArg] = process.argv.slice(2);
@@ -49,6 +69,9 @@ for (const [name, actual] of a) {
     expected ? diffBuffers(name, expected, actual) : { name, status: "new", differing: 0, actual },
   );
 }
+// a shot only in "before" is reported too, not dropped
+for (const [name, expected] of b)
+  if (!a.has(name)) results.push({ name, status: "removed", differing: 0, expected });
 const out = resolve(outArg ?? join(repo, "apps/desktop/test/kit-snapshots/out/kit-compare.html"));
 writeReport(results, out);
 console.log(`report: ${out}`);
