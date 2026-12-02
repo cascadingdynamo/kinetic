@@ -227,46 +227,58 @@ function worstShortfall(t: DockTree, area: Rect, gap: number, minOf: MinOf): num
   return worst;
 }
 /** What every candidate of one drag shares: today's shape and shortfall, and per dragged panel
-    the tree without it and that tree's floored boxes. Kept per tree object (trees are never
-    changed in place) for one area, gap and `minOf`. */
+    the tree without it and that tree's floored boxes.
+
+    Kept per (tree object, `minOf`, gap, area). That relies on a contract every caller keeps:
+    **a tree is never changed in place once it has been planned on** (every tree function here
+    and in dock-tree.ts returns a new tree). A tree whose sizes or structure changed since it
+    was cached is refused with an error, so a broken contract shows up instead of a stale plan. */
 type Memo = {
-  area: Rect;
-  gap: number;
-  minOf: MinOf;
+  sig: string;
   shape: string;
   worst: number;
   bases: Map<string, { base: DockTree | null; lone: string | null; rects: Map<string, Rect> }>;
 };
-const memos = new WeakMap<DockTree, Memo>();
+const memos = new WeakMap<DockTree, WeakMap<MinOf, Map<string, Memo>>>();
+/** The tree's structure and sizes, to catch a change in place. */
+const sigOf = (n: DockTree): string =>
+  n.t === "leaf"
+    ? `${n.id}[${n.tabs.join(",")}]`
+    : `${n.dir}(${n.kids.map(sigOf).join("|")};${n.sizes.join(",")})`;
 function memoOf(tree: DockTree, area: Rect, gap: number, minOf: MinOf): Memo {
-  const m = memos.get(tree);
-  if (
-    m &&
-    m.gap === gap &&
-    m.minOf === minOf &&
-    m.area.x === area.x &&
-    m.area.y === area.y &&
-    m.area.w === area.w &&
-    m.area.h === area.h
-  )
+  let byMin = memos.get(tree);
+  if (!byMin) {
+    byMin = new WeakMap();
+    memos.set(tree, byMin);
+  }
+  let byKey = byMin.get(minOf);
+  if (!byKey) {
+    byKey = new Map();
+    byMin.set(minOf, byKey);
+  }
+  const key = `${gap}|${area.x}|${area.y}|${area.w}|${area.h}`;
+  const sig = sigOf(tree);
+  const m = byKey.get(key);
+  if (m) {
+    if (m.sig !== sig)
+      throw new Error("seams: a dock tree was changed in place after it was planned on");
     return m;
+  }
   const fresh: Memo = {
-    area: { ...area },
-    gap,
-    minOf,
+    sig,
     shape: shape(tree),
     worst: worstShortfall(tree, area, gap, minOf),
     bases: new Map(),
   };
-  memos.set(tree, fresh);
+  byKey.set(key, fresh);
   return fresh;
 }
-function baseOf(memo: Memo, tree: DockTree, pid: string) {
+function baseOf(memo: Memo, tree: DockTree, pid: string, area: Rect, gap: number, minOf: MinOf) {
   let b = memo.bases.get(pid);
   if (!b) {
     const { tree: base, lone } = removePanel(tree, pid);
     const rects = base
-      ? layoutRects(base, memo.area, memo.gap, floorsFor(base, memo.minOf, memo.gap))
+      ? layoutRects(base, area, gap, floorsFor(base, minOf, gap))
       : new Map<string, Rect>();
     b = { base, lone, rects };
     memo.bases.set(pid, b);
@@ -276,7 +288,8 @@ function baseOf(memo: Memo, tree: DockTree, pid: string) {
 
 /** The planned tree for dropping panel pid on a seam candidate. noop: it would rebuild today's
     layout. `newId` is the slot group's id: the dragged panel's own group when it was alone in
-    it (so its id survives), else `nid`. */
+    it (so its id survives), else `nid`. `tree` must not be changed in place afterwards (see
+    `Memo`); pass a stable `minOf` and area for one drag, so its candidates share the cache. */
 export function planSplit(
   tree: DockTree,
   pid: string,
@@ -288,7 +301,7 @@ export function planSplit(
 ): PlanResult {
   if (!groupOf(tree, pid)) return { plan: null };
   const memo = memoOf(tree, area, gap, minOf);
-  const { base, lone, rects } = baseOf(memo, tree, pid);
+  const { base, lone, rects } = baseOf(memo, tree, pid, area, gap, minOf);
   if (!base) return { plan: null };
   const W = cand.W.filter((id) => id !== lone);
   if (!W.length) return { plan: null };

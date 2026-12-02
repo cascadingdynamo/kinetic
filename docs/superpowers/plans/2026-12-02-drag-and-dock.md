@@ -131,15 +131,15 @@ Steps:
 **Interfaces (produces):**
 - `seamLines(tree, area, gap) → Line[]` (`index.html:804`). Each `Line` has `{ o: "h" | "v"; pos; ticks: number[]; cands: Cand[] }`, and each `Cand` has `{ side; W: string[]; s; e; a; b }`.
 - `slotShare(base, W, cand, area, gap)` (`index.html:838`), with the 72 px slot clamp.
-- `planSplit(tree, pid, cand, newId, area, gap, minOf) → { plan; newId; dir } | { plan: null; noop?: true; off?: true }` (`index.html:853`). The 60 px rule becomes `minOf(groupId)` per axis: a group's min is the largest of its tabs' minimums. **The rule is the same as Task 4's:** a plan is refused when a group's **drawn** box (`layoutRects`) would be below that min on either axis. Task 4 stamps min + gap share, so Dockview's sashes stop at exactly the same drawn size. It is kept only when today's layout is not already tighter, as in the prototype.
+- `planSplit(tree, pid, cand, newId, area, gap, minOf) → { plan; newId; dir } | { plan: null; noop?: true; off?: true }` (`index.html:853`). The 60 px rule becomes `minOf(panelId) → { width; height }` (`MinOf`, the registry's own `minOf`; changed in the Task 3 review: a group id can't describe a planned tree, whose groups hold other tabs); a group's min is the largest of its tabs' minimums (`groupMin`). **The rule is the same as Task 4's:** a plan is refused when a group's **drawn** box (`layoutRects` without floors, the sizes the plan asks for) would be below that min on either axis. The slot is checked and drawn on `layoutRects(plan, area, gap, floorsFor(plan, minOf, gap))`, the same floors `toSerialized` gets; a plan that passes the refusal lays out identically with them. Task 4 stamps min + gap share, so Dockview's sashes stop at exactly the same drawn size. It is kept only when today's layout is not already tighter, as in the prototype.
 - `planTab(tree, pid, gid, index)` (`index.html:877`).
 - `bestSpan(L, anchor, lo, hi, evalCand, side)`, `reach(L, anchor, evalCand)`, `newSel`, `nextSel` (`index.html:886`–`915`).
-- `describe(tree, drop, title) → string`, the result sentence (`index.html:1373`–`1387`):
+- `describe(tree, pid, drop, titleOf: (panelId) → string) → string` (the pid and every panel's title are needed; `Drop` is exported from `seams.ts` and a split drop carries its `cand`, because two candidates can make one tree and the words follow the one chosen), the result sentence (`index.html:1373`–`1387`):
   - "Timeline is now a tab with Preview"
   - "Timeline now sits under Preview and Inspector"
   - "Problems is now a full-height column on the right"
   - "Timeline now spans the full width at the bottom"
-- `menuLabel(tree, drop, title) → string`, the shortened menu form: "Under Preview and Inspector", "Full width at the bottom", "Full-height column on the right", "Left of Preview".
+- `menuLabel(tree, pid, drop, titleOf) → string`, the shortened menu form (a tab drop: "First tab", "After <tab>"): "Under Preview and Inspector", "Full width at the bottom", "Full-height column on the right", "Left of Preview".
 
 Steps:
 
@@ -364,6 +364,7 @@ Steps:
   - **Hand-off from Task 2:** until then, preset JSON holds GROSS sizes and is read with `fromSerialized(j, 0)`. Never read it with the real gap: that biases every preset by 1–3 px with no error. Once presets are trees, gap 0 has no caller left; drop that reading from the doc comment.
   - Move `SerializedLayout` into `dock-tree.ts` (it comes from `tree.ts` today) and update the imports test's allowed list. Point `regions.ts`' `Rect` users at `dock-tree`'s `Rect`.
   - `dragDeps` calls `fromSerialized(toJSON(), gap)` on Dockview's live JSON, which is not validated: an empty group would be dropped silently, so the pure boxes would disagree.
+  - Known, not a bug (Task 3 review): in a split grandchild (`row > col > row`), Dockview's own branch minimum doesn't count the outer split's gap share, so after a user's sash drag Dockview can stop up to ~2.67 px below where the model holds that column, and the next load through `toSerialized` raises it. No stamp can fix it; the property test must not read it as a new bug.
   - Known, not a bug: when a nested split's length rounds up and its last child sits at its floor, `layoutRects` gives that child the negative sub-px rest unclamped, while Dockview takes it from the child before. The boxes can differ by up to 0.5 px there; the 2 px property test allows it.
   - After Task 4, `layoutRects`' `floorOf` must be the same one `toSerialized` gets: make it required then, or build both calls from one shared closure, so a group at its floor is drawn where it lands.
 - Rewrite: `apps/desktop/test/integration/app-drag.test.ts`

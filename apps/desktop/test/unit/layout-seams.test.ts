@@ -14,6 +14,7 @@ import {
   groupOf,
   layoutRects,
   leavesOf,
+  type MinOf,
   type Rect,
   removePanel,
   shape,
@@ -761,6 +762,157 @@ describe("planSplit: per-panel minimum sizes", () => {
   });
 });
 
+describe("planSplit: thresholds", () => {
+  const under = (dy: number, a?: number) => {
+    // Edit, Inspector under Preview: the slot opens into Preview, its bottom edge on y 420
+    const L = lineAt(edit(), "h", 420) as Line;
+    const c = L.cands.find((cc) => cc.side === "bottom" && cc.W.join() === "g1") as Cand;
+    return planSplit(
+      edit(),
+      "inspector",
+      { ...c, pos: c.pos + dy, ...(a !== undefined ? { a } : {}) },
+      "nX",
+      R,
+      G0,
+      MIN60,
+    );
+  };
+  it("a slot up to 2 px off its seam is offered; more is off", () => {
+    expect(under(0).plan).not.toBeNull();
+    expect(under(1.5).plan).not.toBeNull();
+    expect(under(2.5).off).toBe(true);
+  });
+  it("a slot must overlap the bar by 8 px along the seam", () => {
+    // Preview's slot runs x 200..760: a bar from 751 overlaps it 9 px, from 753 only 7 px
+    expect(under(0, 751).plan).not.toBeNull();
+    expect(under(0, 753).off).toBe(true);
+  });
+  it("today's tightness is allowed 0.5 px more, no further", () => {
+    // Problems as a column right of Inspector only: Inspector is drawn narrower. Timeline is
+    // 10 px short of its minimum height today and after; Inspector's minimum width is set
+    // 10.4 px (allowed) or 10.6 px (refused) above its new width.
+    const t = edit();
+    const L = seamLines(t, R, G0).find((l) => l.o === "v" && l.pos === 1000) as Line;
+    const c = L.cands.find((cc) => cc.W.join() === "g3") as Cand;
+    const plan = planSplit(t, "problems", c, "nX", R, G0, MIN60).plan as DockTree;
+    const iw = (layoutRects(plan, R, G0).get("g3") as Rect).w;
+    const th = (layoutRects(t, R, G0).get("g4") as Rect).h;
+    const at =
+      (over: number) =>
+      (pid: string): Floor =>
+        pid === "inspector"
+          ? { width: iw + over, height: 60 }
+          : pid === "timeline"
+            ? { width: 60, height: th + 10 }
+            : { width: 60, height: 60 };
+    expect(planSplit(edit(), "problems", c, "nX", R, G0, at(10.4)).plan).not.toBeNull();
+    expect(planSplit(edit(), "problems", c, "nX", R, G0, at(10.6)).off).toBe(true);
+  });
+  it("among equal spans, the innermost node (fewest groups) wins", () => {
+    // Edit, Inspector on the seam under the top row, the whole width: the top row's bottom
+    // (3 groups) and Timeline's top (1 group) cover the same segments
+    const L = lineAt(edit(), "h", 420) as Line;
+    const ev = (c: Cand) => planSplit(edit(), "inspector", c, "nX", R, G0, MIN60);
+    const b = bestSpan(L, 0, 0, 2, ev);
+    expect(b?.c.side).toBe("top");
+    expect(b?.c.W).toEqual(["g4"]);
+  });
+  it("the slot share is measured on the base tree laid out with its floors", () => {
+    // col[row, T, U]; T leaves 60 px past the seam under the row, but U's 300 px minimum takes
+    // that space back where the plan lands, so the slot opens into Preview at 35 % (105 px)
+    const t = split(
+      "col",
+      [
+        split("row", [
+          leaf("g2", ["problems"]),
+          leaf("g1", ["preview"]),
+          leaf("g3", ["inspector"]),
+        ]),
+        leaf("g4", ["timeline"]),
+        leaf("g5", ["u"]),
+      ],
+      [0.5, 0.2, 0.3],
+    );
+    const minOf = (pid: string): Floor =>
+      pid === "u" ? { width: 60, height: 300 } : { width: 60, height: 60 };
+    const L = lineAt(t, "h", 300) as Line;
+    const c = L.cands.find((cc) => cc.side === "bottom" && cc.W.join() === "g1") as Cand;
+    const r = planSplit(t, "timeline", c, "nX", R, G0, minOf);
+    if (!r.plan) throw new Error("no plan");
+    const slot = layoutRects(r.plan, R, G0, floorsFor(r.plan, minOf, G0)).get(r.newId) as Rect;
+    expect(slot.h).toBeCloseTo(105, 9);
+  });
+});
+
+describe("planSplit: its cache", () => {
+  const sig = (r: PlanResult) =>
+    r.plan ? `${shape(r.plan)} ${sizes(r.plan)} ${r.newId} ${r.dir}` : `none ${r.noop} ${r.off}`;
+  /** Every candidate for every panel, on `shared` (whose cache may hold other keys) and on a
+      fresh copy of it (a cold cache): the answers must agree. */
+  const agree = (shared: DockTree, area: Rect, gap: number, minOf: MinOf) => {
+    let n = 0;
+    let differ = 0;
+    for (const pid of PIDS)
+      for (const L of seamLines(shared, area, gap))
+        for (const c of L.cands) {
+          n++;
+          const a = planSplit(shared, pid, c, "nX", area, gap, minOf);
+          const b = planSplit(structuredClone(shared), pid, c, "nX", area, gap, minOf);
+          if (sig(a) !== sig(b)) differ++;
+        }
+    return { n, differ };
+  };
+  const A = { x: 0, y: 0, w: 520, h: 400 };
+  const small = (): Floor => ({ width: 60, height: 60 });
+  const big = (): Floor => ({ width: 150, height: 120 });
+
+  it("keys on minOf: one tree planned with two minimums gives each its own answers", () => {
+    const t = edit();
+    const offered = (m: MinOf) =>
+      seamLines(t, A, 4)
+        .flatMap((L) => L.cands)
+        .filter((c) => planSplit(t, "timeline", c, "nX", A, 4, m).plan).length;
+    expect(offered(small)).not.toBe(offered(big)); // the case tells them apart
+    for (const m of [small, big, small]) expect(agree(t, A, 4, m).differ).toBe(0);
+  });
+
+  it("keys on the gap and the area", () => {
+    const t = compact();
+    for (const [area, gap] of [
+      [A, 0],
+      [A, 24],
+      [{ ...A, w: 900 }, 24],
+      [A, 0],
+    ] as const)
+      expect(agree(t, area, gap, big).differ).toBe(0);
+  });
+
+  it("refuses a tree changed in place after it was planned on", () => {
+    const t = edit();
+    const L = lineAt(t, "h", 420) as Line;
+    planSplit(t, "timeline", L.cands[0] as Cand, "nX", R, G0, MIN60);
+    (t.kids[0] as DockSplit).sizes = [0.3, 0.4, 0.3];
+    expect(() => planSplit(t, "timeline", L.cands[0] as Cand, "nX", R, G0, MIN60)).toThrow(
+      /changed in place/,
+    );
+  });
+
+  it("never changes the trees it is given", () => {
+    const deepFreeze = <T>(o: T): T => {
+      if (o && typeof o === "object") {
+        for (const v of Object.values(o)) deepFreeze(v);
+        Object.freeze(o);
+      }
+      return o;
+    };
+    for (const t of [edit(), compact(), bStart()].map(deepFreeze)) {
+      for (const L of seamLines(t, R, 4))
+        for (const c of L.cands) for (const pid of PIDS) planSplit(t, pid, c, "nX", R, 4, MIN60);
+      for (const l of leavesOf(t)) planTab(t, "timeline", l.id, 0);
+    }
+  });
+});
+
 describe("planTab", () => {
   it("inserts at the index and makes the panel active", () => {
     const p = planTab(compact(), "timeline", "g2", 0) as DockTree;
@@ -865,33 +1017,54 @@ describe("describe and menuLabel: the result words", () => {
 });
 
 describe("speed", () => {
-  it("evaluates every candidate of a 12-group dock in one drag's budget", () => {
-    // 12 groups: a 3×4 grid of columns of rows, built from the prototype's helpers
-    let n = 0;
-    const g = () => leaf(`g${++n}`, [`p${n}`]);
-    const tree = split(
-      "row",
-      [0, 1, 2, 3].map(() => split("col", [g(), g(), g()])),
-    );
-    expect(leavesOf(tree)).toHaveLength(12);
+  it("evaluates every candidate and every track of a 12-group dock in one drag's budget", () => {
+    // 12 groups: four columns of three
+    const build = () => {
+      let n = 0;
+      const g = () => leaf(`g${++n}`, [`p${n}`]);
+      return split(
+        "row",
+        [0, 1, 2, 3].map(() => split("col", [g(), g(), g()])),
+      );
+    };
+    expect(leavesOf(build())).toHaveLength(12);
     const A = { x: 0, y: 0, w: 2259, h: 1271 };
+    // a fresh tree object each run, so the planner's per-tree cache starts cold, as at pick-up
     const run = () => {
+      const tree = build();
       const t0 = performance.now();
+      const lines = seamLines(tree, A, 4);
+      const cache = new Map<Cand, PlanResult>(); // one drag's cache, as the drag keeps it
+      const ev = (c: Cand): PlanResult => {
+        let r = cache.get(c);
+        if (!r) {
+          r = planSplit(tree, "p6", c, "nX", A, 4, MIN60);
+          cache.set(c, r);
+        }
+        return r;
+      };
       let count = 0;
-      for (const L of seamLines(tree, A, 4))
+      for (const L of lines)
         for (const c of L.cands) {
-          planSplit(tree, "p6", c, "nX", A, 4, MIN60);
+          ev(c);
           count++;
         }
-      return { ms: performance.now() - t0, count };
+      const tPlans = performance.now() - t0;
+      for (const L of lines)
+        for (let a = 0; a < L.ticks.length - 1; a++) {
+          reach(L, a, ev);
+          bestSpan(L, a, 0, L.ticks.length - 2, ev, 1);
+        }
+      return { plans: tPlans, all: performance.now() - t0, count };
     };
-    run(); // warm up the JIT
-    const { ms, count } = run();
+    run(); // warm up the JIT (not the cache: the next run builds a new tree)
+    const { plans, all, count } = run();
     console.log(
-      `seam planner: ${count} candidates for one panel in ${ms.toFixed(2)} ms (budget 16 ms)`,
+      `seam planner, cold: ${count} candidates for one panel in ${plans.toFixed(2)} ms; ` +
+        `with reach and bestSpan for every anchor ${all.toFixed(2)} ms (budget 16 ms)`,
     );
     expect(count).toBeGreaterThan(50);
-    expect(ms).toBeLessThan(50);
+    expect(all).toBeLessThan(50);
   });
 });
 

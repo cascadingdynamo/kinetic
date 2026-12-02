@@ -29,7 +29,9 @@ const mkSplit = (dir: "row" | "col", kids: DockTree[], sizes?: number[]): DockSp
   sizes: sizes ?? kids.map(() => 1 / kids.length),
 });
 /** A deep copy. By hand, not `structuredClone`: the planner clones a tree per drop candidate, and
-    this is about ten times faster on a dock-sized tree. */
+    this is about ten times faster on a dock-sized tree. Only `tabs`, `kids` and `sizes` are
+    copied; any other object or array field would be SHARED with the original, so copy a new
+    such field here when one is added to `DockLeaf` or `DockSplit`. */
 const clone = <T extends DockTree>(n: T): T =>
   (n.t === "leaf"
     ? { ...n, tabs: [...n.tabs] }
