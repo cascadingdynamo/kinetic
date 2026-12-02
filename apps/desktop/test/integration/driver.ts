@@ -13,6 +13,7 @@ type Cmd =
   | { id: number; cmd: "crash-during-render"; dir: string; frame: number; delayMs: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
+  | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
@@ -97,6 +98,27 @@ app.whenReady().then(async () => {
           return { ok: true, ms: Date.now() - started };
         } catch (e) {
           return { ok: false, ms: Date.now() - started, error: errInfo(e) };
+        } finally {
+          await own.close();
+        }
+      }
+      case "hold-cold-host-then-render": {
+        // A fresh (cold) host whose page main thread is held, as Chromium holds it while a cold
+        // GPU process starts, for longer than the warm heartbeat limit.
+        const before = new Set(BrowserWindow.getAllWindows());
+        const own = await RenderHost.start({ diagnostics });
+        try {
+          for (const w of BrowserWindow.getAllWindows().filter((w) => !before.has(w))) {
+            w.webContents
+              .executeJavaScript(
+                `{ const t = Date.now(); while (Date.now() - t < ${c.holdMs}) {} }`,
+              )
+              .catch(() => {});
+          }
+          await own.renderFrame(await loadProjectFolder(c.dir), c.frame);
+          return { ok: true };
+        } catch (e) {
+          return { ok: false, error: errInfo(e) };
         } finally {
           await own.close();
         }

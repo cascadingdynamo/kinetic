@@ -11,8 +11,15 @@
  */
 
 export interface HeartbeatOptions {
-  /** Silence longer than this means the page is frozen. */
+  /** Silence longer than this means the page is frozen (once warm, see `warm()`). */
   timeoutMs: number;
+  /**
+   * The limit for the host's first page until `warm()`: while the host has not drawn a frame yet,
+   * Chromium may hold the page's main thread until the GPU process has started, which from a cold
+   * disk takes seconds. Later pages (start retries) get `timeoutMs`, so a page that never becomes
+   * ready still gives up in under a minute. Default: `timeoutMs`.
+   */
+  coldTimeoutMs?: number;
   /** How often `tick()` is called. */
   tickMs: number;
   /** Monotonic clock in ms. Default: performance.now. */
@@ -23,6 +30,8 @@ export class HeartbeatMonitor {
   private readonly now: () => number;
   private lastBeat: number;
   private lastTick: number;
+  private warmed = false;
+  private pages = 0;
 
   constructor(private readonly o: HeartbeatOptions) {
     this.now = o.now ?? (() => performance.now());
@@ -35,7 +44,24 @@ export class HeartbeatMonitor {
     this.lastBeat = this.now();
   }
 
-  /** Start counting afresh (new window, system resume). */
+  /**
+   * The host has drawn a frame, so the GPU process is up: the normal limit applies from now on,
+   * for every later page too (a new page does not restart the GPU process).
+   */
+  warm(): void {
+    this.warmed = true;
+  }
+
+  /**
+   * A new page (window) opens: count afresh. Only the first page gets the cold limit; by the time
+   * a retry opens, the GPU process has had the whole cold limit to start.
+   */
+  newPage(): void {
+    if (this.pages++ > 0) this.warmed = true;
+    this.reset();
+  }
+
+  /** Start counting afresh (system resume; `newPage()` for a new window). */
   reset(): void {
     this.lastBeat = this.now();
     this.lastTick = this.lastBeat;
@@ -52,7 +78,8 @@ export class HeartbeatMonitor {
       return undefined;
     }
     const silent = t - this.lastBeat;
-    return silent >= this.o.timeoutMs ? silent : undefined;
+    const limit = this.warmed ? this.o.timeoutMs : (this.o.coldTimeoutMs ?? this.o.timeoutMs);
+    return silent >= limit ? silent : undefined;
   }
 }
 

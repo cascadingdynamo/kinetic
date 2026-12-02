@@ -14,6 +14,8 @@
 # Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
 # with a fresh profile (XDG_CONFIG_HOME), and under xvfb-run when it is installed (CI);
 # without xvfb-run it uses the current display.
+# The export's stdout and stderr are always printed; a failure adds the app's crash reports and
+# session logs from this run's profiles.
 # SMOKE_SANDBOX_HINT, when set, is printed if the sandbox is not the expected one (the likely
 # cause, which only the caller knows).
 set -euo pipefail
@@ -51,11 +53,29 @@ work="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/kinetic-smoke.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 label="$*"
 
+# show: the last lines of each launch's stdout and stderr, then (on failure) every crash report
+# and the end of every session log the app wrote into this run's profiles. The CLI reports an
+# error with --json on stdout, so stderr alone can be empty.
+show() {
+  local f
+  for f in "$work"/*.out "$work"/*.err; do
+    [ -s "$f" ] && { echo "--- last lines of ${f##*/}"; tail -n 20 "$f"; }
+  done
+  [ "${1:-}" = all ] || return 0
+  while IFS= read -r -d '' f; do
+    echo "--- crash report ${f#"$work"/}"
+    head -c 8000 "$f"
+    echo
+  done < <(find "$work" -path '*/diagnostics/crashes/*' -name report.json -print0 2>/dev/null)
+  while IFS= read -r -d '' f; do
+    echo "--- last lines of log ${f#"$work"/}"
+    tail -n 40 "$f"
+  done < <(find "$work" -path '*/diagnostics/logs/*' -type f -print0 2>/dev/null)
+}
+
 fail() {
   echo "smoke FAIL ($label): $1" >&2
-  for f in "$work"/*.err; do
-    [ -s "$f" ] && { echo "--- last lines of ${f##*/}" >&2; tail -n 20 "$f" >&2; }
-  done
+  show all >&2
   exit 1
 }
 
@@ -99,6 +119,7 @@ mp4="$work/Ünï cödé out.mp4"
 mkdir -p "$work/profile-export"
 run export 300 "XDG_CONFIG_HOME=$work/profile-export" -- "$@" export "$proj" --out "$mp4" --json
 [ "$code" -eq 0 ] || fail "export exited $code"
+show >&2
 last="$(jq -R -c 'fromjson? | select(type == "object")' <"$work/export.out" | tail -n 1)"
 printf '%s' "$last" | jq -e '.type == "done" and .ok == true' >/dev/null ||
   fail "export's last line is not {\"type\":\"done\",\"ok\":true}: $last"

@@ -469,7 +469,21 @@ describe("render host crashes", () => {
     expect(pixel(decode(again.png), 0, 0)).toBe("#101018");
   });
 
+  it("waits out a cold host page held past the warm limit before its first frame", async () => {
+    // v0.6.0's release smoke: Chromium held the page for 5 to 9 s while a cold GPU process started.
+    const r = await d.call<{ ok: boolean; error?: { message: string } }>({
+      cmd: "hold-cold-host-then-render",
+      dir: okFixture,
+      frame: 0,
+      holdMs: 6500,
+    });
+    expect(r.error?.message).toBeUndefined();
+    expect(r.ok).toBe(true);
+  });
+
   it("detects a frozen host page by its missing heartbeat, fails the job and recovers", async () => {
+    // A drawn frame warms the host: the 5 s limit applies, not the 30 s cold one.
+    await d.call<RenderResult>({ cmd: "render", dir: okFixture, frame: 0 });
     const r = await d.call<{ ok: boolean; ms: number; error?: { message: string } }>({
       cmd: "hang-host-then-render",
       dir: okFixture,

@@ -31,8 +31,28 @@ const launcher = script(
   'printf \'{"smoke":"ok","sandbox":true,"userData":"%s/Kinetic"}\\n\' "$XDG_CONFIG_HOME"\n',
 );
 
-const runSmoke = (want: string, env: Record<string, string> = {}) =>
-  spawnSync("bash", [smoke, "--sandbox", want, "--", launcher], {
+/**
+ * Opens like the real app, but its export crashes the way the CLI does: a JSON error line on
+ * stdout, a line on stderr, a session log and a crash report in its profile, exit 70.
+ */
+const crashing = script(
+  "fake-kinetic-crash",
+  `d="$XDG_CONFIG_HOME/Kinetic"
+if [ "$1" != export ]; then
+  printf '{"smoke":"ok","sandbox":true,"userData":"%s"}\\n' "$d"
+  exit 0
+fi
+mkdir -p "$d/diagnostics/logs" "$d/diagnostics/crashes/c-1"
+echo '{"level":"error","msg":"render host failed to start: the log line"}' >"$d/diagnostics/logs/s.jsonl"
+echo '{"id":"c-1","message":"the crash report"}' >"$d/diagnostics/crashes/c-1/report.json"
+echo 'the stderr line' >&2
+echo '{"ok":false,"error":"unexpected error: the stdout line"}'
+exit 70
+`,
+);
+
+const runSmoke = (want: string, env: Record<string, string> = {}, bin = launcher) =>
+  spawnSync("bash", [smoke, "--sandbox", want, "--", bin], {
     encoding: "utf8",
     env: { PATH: `${dir}:${process.env.PATH}`, TMPDIR: dir, ...env },
   });
@@ -49,5 +69,15 @@ describe.skipIf(process.platform !== "linux" || !hasJq)("smoke.sh", () => {
     const r = runSmoke("false");
     expect(r.status).toBe(1);
     expect(r.stderr).not.toContain("hint:");
+  });
+
+  it("shows the export's stdout, stderr, session log and crash report when it fails", () => {
+    const r = runSmoke("true", {}, crashing);
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("export exited 70");
+    expect(r.stderr).toContain("unexpected error: the stdout line");
+    expect(r.stderr).toContain("the stderr line");
+    expect(r.stderr).toContain("render host failed to start: the log line");
+    expect(r.stderr).toContain("the crash report");
   });
 });
