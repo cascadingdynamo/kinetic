@@ -265,27 +265,69 @@ interface Cuts {
 
 /** The box and notches for some cuts, with the margin; null when nothing is left. */
 function boxOf(c: Cuts): { box: ClearBox; area: number } | null {
-  const y0 = c.y0 + PAD;
-  const y1 = c.y1 - PAD;
-  const xl = c.xl + PAD;
-  const xr = c.xr - PAD;
-  // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so large,
-  // that nothing is left, the shape is empty instead of a path that folds over itself.
+  let y0 = c.y0 + PAD;
+  let y1 = c.y1 - PAD;
+  let xl = c.xl + PAD;
+  let xr = c.xr - PAD;
+  // The notch corners with the margin, before they are fitted to the box.
+  const br = { x: c.brX - PAD, y: c.brY - PAD };
+  const tr = { x: c.trX - PAD, y: c.trY + PAD };
+  const bl = { x: c.blX + PAD, y: c.blY - PAD };
+  const tl = { x: c.tlX + PAD, y: c.tlY + PAD };
+  let xc = 0;
+  let yc = 0;
+  let xt = 0;
+  let yt = 0;
+  let xtl = 0;
+  let xbl = 0;
+  let ybl = 0;
+  let ytl = 0;
+  // Each pass fits the notches to the box, then turns a side that notches cover whole into that
+  // side's cut (not in the prototype: its outline would run out along the edge and back). A cut
+  // only shrinks the box, so this settles; 9 passes is more than four notches can need.
+  for (let pass = 0; pass < 9; pass++) {
+    // Not in the prototype (its video was always 1080×1920): on a video so small, or zones so
+    // large, that nothing is left, the shape is empty instead of a path that folds over itself.
+    if (xr <= xl || y1 <= y0) return null;
+    // The prototype's right notches. Not in the prototype: a notch wider than the box stops at its
+    // left edge (xl), so the path never folds back past it.
+    xc = Math.max(xl, Math.min(br.x, xr));
+    yc = Math.max(y0, Math.min(br.y, y1));
+    xt = Math.max(xl, Math.min(tr.x, xr));
+    yt = Math.min(Math.max(y0, tr.y), yc);
+    // The left notches mirror them, and give way to the right ones wherever two would overlap.
+    xtl = Math.min(Math.max(xl, tl.x), xt);
+    xbl = Math.min(Math.max(xl, bl.x), xc);
+    ybl = Math.max(y0, Math.min(bl.y, y1));
+    ytl = Math.min(Math.max(y0, tl.y), ybl);
+    if (xtl > xc) ytl = Math.min(ytl, yc);
+    if (xbl > xt) ybl = Math.max(ybl, yt);
+    const hasBr = xc < xr && yc < y1;
+    const hasTr = xt < xr && yt > y0;
+    const hasBl = xbl > xl && ybl < y1;
+    const hasTl = xtl > xl && ytl > y0;
+    if (hasBr && yc <= y0) xr = xc;
+    else if (hasBr && xc <= xl) y1 = yc;
+    else if (hasTr && yt >= y1) xr = xt;
+    else if (hasTr && xt <= xl) y0 = yt;
+    else if (hasBl && ybl <= y0) xl = xbl;
+    else if (hasBl && xbl >= xr) y1 = ybl;
+    else if (hasTl && ytl >= y1) xl = xtl;
+    else if (hasTl && xtl >= xr) y0 = ytl;
+    // two notches on one side that meet cover it whole between them
+    else if (hasTr && hasBr && yt >= yc) xr = Math.max(xt, xc);
+    else if (hasTl && hasBl && ytl >= ybl) xl = Math.min(xtl, xbl);
+    else if (hasTl && hasTr && xtl >= xt) y0 = Math.min(ytl, yt);
+    else if (hasBl && hasBr && xbl >= xc) y1 = Math.max(ybl, yc);
+    else break;
+  }
   if (xr <= xl || y1 <= y0) return null;
-  // The prototype's right notches. Not in the prototype: a notch wider than the box stops at its
-  // left edge (xl), so the path never folds back past it. The built-ins never reach this.
-  const xc = Math.max(xl, Math.min(c.brX - PAD, xr));
-  const yc = Math.max(y0, Math.min(c.brY - PAD, y1));
-  const xt = Math.max(xl, Math.min(c.trX - PAD, xr));
-  const yt = Math.min(Math.max(y0, c.trY + PAD), yc);
-  // The left notches mirror them, and give way to the right ones wherever two would overlap, so the
-  // outline stays one simple loop. A region they then miss is caught by `clearShape`'s check.
-  const xtl = Math.min(Math.max(xl, c.tlX + PAD), xt);
-  const xbl = Math.min(Math.max(xl, c.blX + PAD), xc);
-  let ybl = Math.max(y0, Math.min(c.blY - PAD, y1));
-  let ytl = Math.min(Math.max(y0, c.tlY + PAD), ybl);
-  if (xtl > xc) ytl = Math.min(ytl, yc);
-  if (xbl > xt) ybl = Math.max(ybl, yt);
+  // A notch with nothing in it sits at its corner, as `ClearBox` says.
+  if (!(xc < xr && yc < y1)) [xc, yc] = [xr, y1];
+  if (!(xt < xr && yt > y0)) [xt, yt] = [xr, y0];
+  if (!(xbl > xl && ybl < y1)) [xbl, ybl] = [xl, y1];
+  if (!(xtl > xl && ytl > y0)) [xtl, ytl] = [xl, y0];
+  const box = { xl, xr, y0, y1, xc, yc, xt, yt, xbl, ybl, xtl, ytl };
   const area =
     (xr - xl) * (y1 - y0) -
     (xr - xc) * (y1 - yc) -
@@ -293,7 +335,68 @@ function boxOf(c: Cuts): { box: ClearBox; area: number } | null {
     (xbl - xl) * (y1 - ybl) -
     (xtl - xl) * (ytl - y0);
   if (!(area > 0)) return null;
-  return { box: { xl, xr, y0, y1, xc, yc, xt, yt, xbl, ybl, xtl, ytl }, area };
+  // One outline must hold one clear piece: notches that give way to each other can leave two pieces
+  // joined by a zero-width edge, which would draw a stray line across the picture. Not a valid shape.
+  if (!inOnePiece(box)) return null;
+  return { box, area };
+}
+
+/** Is (x, y) in one of the box's notches? */
+const notched = (b: ClearBox, x: number, y: number) =>
+  (x > b.xc && y > b.yc) ||
+  (x > b.xt && y < b.yt) ||
+  (x < b.xbl && y > b.ybl) ||
+  (x < b.xtl && y < b.ytl);
+
+/** The grid of cells between the box's edges and notch edges: every cell is wholly clear or wholly notched. */
+function cells(b: ClearBox, x0: number, x1: number, y0: number, y1: number) {
+  const cut = (vs: number[], lo: number, hi: number) =>
+    [...new Set(vs.filter((v) => v >= lo && v <= hi))].sort((a, z) => a - z);
+  return {
+    xs: cut([x0, x1, b.xc, b.xt, b.xbl, b.xtl], x0, x1),
+    ys: cut([y0, y1, b.yc, b.yt, b.ybl, b.ytl], y0, y1),
+  };
+}
+
+/** Whether the clear cells of the box all join up through edges of some length. */
+function inOnePiece(b: ClearBox): boolean {
+  const { xs, ys } = cells(b, b.xl, b.xr, b.y0, b.y1);
+  const clear = (i: number, j: number) => {
+    const xa = xs[i] as number;
+    const xb = xs[i + 1] as number;
+    const ya = ys[j] as number;
+    const yb = ys[j + 1] as number;
+    return xb > xa && yb > ya && !notched(b, (xa + xb) / 2, (ya + yb) / 2);
+  };
+  const all: string[] = [];
+  for (let i = 0; i + 1 < xs.length; i++)
+    for (let j = 0; j + 1 < ys.length; j++) if (clear(i, j)) all.push(`${i},${j}`);
+  if (all.length <= 1) return true;
+  const seen = new Set([all[0] as string]);
+  const todo = [all[0] as string];
+  while (todo.length) {
+    const [i, j] = (todo.pop() as string).split(",").map(Number) as [number, number];
+    for (const [di, dj] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const) {
+      const k = `${i + di},${j + dj}`;
+      if (
+        !seen.has(k) &&
+        i + di >= 0 &&
+        j + dj >= 0 &&
+        i + di + 1 < xs.length &&
+        j + dj + 1 < ys.length &&
+        clear(i + di, j + dj)
+      ) {
+        seen.add(k);
+        todo.push(k);
+      }
+    }
+  }
+  return seen.size === all.length;
 }
 
 /** Does a region's rect share any area with the clear box (its box minus its notches)? */
@@ -303,43 +406,30 @@ function overlaps(b: ClearBox, r: ZoneRect): boolean {
   const y0 = Math.max(r.y0, b.y0);
   const y1 = Math.min(r.y1, b.y1);
   if (!(x1 > x0 && y1 > y0)) return false;
-  // Every cell between the notch edges is either all in a notch or all clear: test each cell's middle.
-  const xs = [
-    ...new Set([x0, x1, b.xc, b.xt, b.xbl, b.xtl].filter((x) => x >= x0 && x <= x1)),
-  ].sort((a, c) => a - c);
-  const ys = [
-    ...new Set([y0, y1, b.yc, b.yt, b.ybl, b.ytl].filter((y) => y >= y0 && y <= y1)),
-  ].sort((a, c) => a - c);
+  const { xs, ys } = cells(b, x0, x1, y0, y1);
   for (let i = 0; i + 1 < xs.length; i++)
     for (let j = 0; j + 1 < ys.length; j++) {
       const xa = xs[i] as number;
       const xb = xs[i + 1] as number;
       const ya = ys[j] as number;
       const yb = ys[j + 1] as number;
-      if (!(xb > xa && yb > ya)) continue;
-      const x = (xa + xb) / 2;
-      const y = (ya + yb) / 2;
-      const notched =
-        (x > b.xc && y > b.yc) ||
-        (x > b.xt && y < b.yt) ||
-        (x < b.xbl && y > b.ybl) ||
-        (x < b.xtl && y < b.ytl);
-      if (!notched) return true;
+      if (xb > xa && yb > ya && !notched(b, (xa + xb) / 2, (ya + yb) / 2)) return true;
     }
   return false;
 }
 
 /** The ways to take one more region out of the cuts: one of the four sides, or one of the four notches. */
 function cutsAround(c: Cuts, r: ZoneRect): Cuts[] {
+  // Notches first, so a tie keeps the notch, as the prototype draws it.
   return [
-    { ...c, y0: Math.max(c.y0, r.y1) },
-    { ...c, y1: Math.min(c.y1, r.y0) },
-    { ...c, xl: Math.max(c.xl, r.x1) },
-    { ...c, xr: Math.min(c.xr, r.x0) },
     { ...c, brX: Math.min(c.brX, r.x0), brY: Math.min(c.brY, r.y0) },
     { ...c, trX: Math.min(c.trX, r.x0), trY: Math.max(c.trY, r.y1) },
     { ...c, blX: Math.max(c.blX, r.x1), blY: Math.min(c.blY, r.y0) },
     { ...c, tlX: Math.max(c.tlX, r.x1), tlY: Math.max(c.tlY, r.y1) },
+    { ...c, y0: Math.max(c.y0, r.y1) },
+    { ...c, y1: Math.min(c.y1, r.y0) },
+    { ...c, xl: Math.max(c.xl, r.x1) },
+    { ...c, xr: Math.min(c.xr, r.x0) },
   ];
 }
 
@@ -347,11 +437,15 @@ function cutsAround(c: Cuts, r: ZoneRect): Cuts[] {
  * The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
  * a rectangle with up to four corner notches.
  *
- * First the prototype's reading of each region: a band trims a side, a right column anchored at the
- * edge notches the bottom-right, a top-right sticker the top-right; not in the prototype, the left
- * corners are notched the same way. Then any region still inside (an inset box, a whole-screen
- * region, a notch that had to give way) is taken out the way that keeps the most area. The built-ins
- * never need that second step, so their shapes are the prototype's.
+ * First each band trims its side, and each box touching a corner (near 0 on both axes) notches that
+ * corner. Then any region still inside (a box away from its corner, such as Reels' button column or
+ * Shorts' shop sticker, an inset box, a whole-screen region) is taken out by whichever corner notch
+ * or side cut keeps the most area, notches first on a tie. On vertical video this gives exactly the
+ * prototype's shapes for the built-ins; the prototype notched every right-anchored box by its edge,
+ * which on other sets could leave almost nothing clear.
+ *
+ * The second step is greedy: it takes regions in the set's order, so two orders of the same regions
+ * can give different (both valid) shapes. The result is still fully determined by its inputs.
  */
 export function clearShape(
   regs: readonly Pick<Region, "id" | "h" | "v">[],
@@ -387,24 +481,36 @@ export function clearShape(
     } else if (!v && h) {
       if (h.edge === "left") c.xl = Math.max(c.xl, r.x1);
       else c.xr = Math.min(c.xr, r.x0);
-    } else if (h && v && v.edge === "top") {
-      if (h.edge === "right") {
+    }
+  }
+  const bands = { ...c };
+  let corners = false;
+  for (const reg of regs) {
+    const r = rectFor(reg.id);
+    const { h, v } = reg;
+    // A box in a corner (touching both its edges) is that corner's notch. Any other box (Reels'
+    // raised column, Shorts' shop sticker, a TV caption box) is left to the next step, which notches
+    // it from its nearest corner only when that keeps more area than a cut.
+    if (r && h && v && !h.near && !v.near) {
+      if (v.edge === "top" && h.edge === "right") {
         c.trX = Math.min(c.trX, r.x0);
         c.trY = Math.max(c.trY, r.y1);
-      } else {
+      } else if (v.edge === "top") {
         c.tlX = Math.max(c.tlX, r.x1);
         c.tlY = Math.max(c.tlY, r.y1);
-      }
-    } else if (h && v && !h.near) {
-      if (h.edge === "right") {
+      } else if (h.edge === "right") {
         c.brX = Math.min(c.brX, r.x0);
         c.brY = Math.min(c.brY, r.y0);
       } else {
         c.blX = Math.max(c.blX, r.x1);
         c.blY = Math.min(c.blY, r.y0);
       }
+      corners = true;
     }
   }
+  // Corner notches that can't share one outline (they split the clear area): start from the bands
+  // and sides alone, and let the next step take the corners out one by one.
+  if (corners && !boxOf(c)) c = bands;
   // Take out whatever is still inside. Each pass clears at least the region it picks; the bound
   // only guards against notches giving way to each other in turn, and then nothing is drawn.
   let shape = boxOf(c);

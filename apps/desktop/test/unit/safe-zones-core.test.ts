@@ -609,6 +609,59 @@ const pathArea = (d: string) => {
   return Math.abs(sum) / 2;
 };
 
+/**
+ * What is wrong with a path's outline, if anything: a segment that doubles back over the one before
+ * it, or two segments that cross or run along each other (two clear pieces joined by a zero-width
+ * edge). Zero-length segments are skipped: the prototype's own path has them.
+ */
+const outlineFaults = (d: string): string[] => {
+  const pts: [number, number][] = [];
+  let x = 0;
+  let y = 0;
+  for (const [, cmd, a, b] of d.matchAll(/([MHV])(-?[\d.e+-]+)(?: (-?[\d.e+-]+))?/g)) {
+    if (cmd === "M") [x, y] = [Number(a), Number(b)];
+    else if (cmd === "H") x = Number(a);
+    else y = Number(a);
+    const last = pts[pts.length - 1];
+    if (!last || last[0] !== x || last[1] !== y) pts.push([x, y]);
+  }
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  if (first && last && pts.length > 1 && first[0] === last[0] && first[1] === last[1]) pts.pop();
+  type Seg = { h: boolean; at: number; lo: number; hi: number; dir: number };
+  const segs: Seg[] = pts.map((p, i) => {
+    const q = pts[(i + 1) % pts.length] as [number, number];
+    const h = p[1] === q[1];
+    const [a, b] = h ? [p[0], q[0]] : [p[1], q[1]];
+    return {
+      h,
+      at: h ? p[1] : p[0],
+      lo: Math.min(a, b),
+      hi: Math.max(a, b),
+      dir: Math.sign(b - a),
+    };
+  });
+  const faults: string[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i] as Seg;
+    const n = segs[(i + 1) % segs.length] as Seg;
+    if (s.h === n.h && s.dir !== n.dir) faults.push(`doubles back at segment ${i}`);
+    for (let j = i + 2; j < segs.length; j++) {
+      if (i === 0 && j === segs.length - 1) continue;
+      const t = segs[j] as Seg;
+      if (s.h === t.h) {
+        if (s.at === t.at && Math.min(s.hi, t.hi) > Math.max(s.lo, t.lo))
+          faults.push(`segments ${i} and ${j} run along each other`);
+      } else {
+        const [H, Vt] = s.h ? [s, t] : [t, s];
+        if (Vt.at > H.lo && Vt.at < H.hi && H.at > Vt.lo && H.at < Vt.hi)
+          faults.push(`segments ${i} and ${j} cross`);
+      }
+    }
+  }
+  return faults;
+};
+
 /** Points strictly inside a rect that lie in the shape (41×41 samples, edges excluded). */
 const pointsInside = (shape: ReturnType<typeof clearShape>, r: ZoneRect) => {
   let n = 0;
@@ -714,6 +767,141 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
     expect(t.safe.area).toBeGreaterThan(t.safest.area);
   });
 
+  it("a box anchored to a far corner doesn't collapse Safe (N1): lower third plus a low top-left caption", () => {
+    const { t } = shapeFor([
+      { id: "lt", h: null, v: { edge: "bottom", near: 0, far: 180 } },
+      {
+        id: "cap",
+        h: { edge: "left", near: 1420, far: 1787 },
+        v: { edge: "top", near: 880, far: 1015 },
+      },
+    ]);
+    // the largest free rectangle is 77.2 % of the frame; the old anchor notch kept 4.2 %
+    expect(t.safe.area / (V.w * V.h)).toBeGreaterThan(0.75);
+  });
+
+  it("a low box anchored top-right keeps Safe above it, not a sliver", () => {
+    const { view, t } = shapeFor([
+      {
+        id: "cap",
+        h: { edge: "right", near: 100, far: 500 },
+        v: { edge: "top", near: 800, far: 1000 },
+      },
+    ]);
+    expect(pointsInside(t.safe, view.rects[0] as ZoneRect)).toBe(0);
+    expect(t.safe.area / (V.w * V.h)).toBeGreaterThan(0.6);
+  });
+
+  it("a notch over the whole height becomes a side cut, so the outline never doubles back (N2)", () => {
+    const shape = clearShape(
+      [
+        {
+          id: "col",
+          h: { edge: "right", near: 0, far: 1 },
+          v: { edge: "bottom", near: 0, far: 1 },
+        },
+      ],
+      () => ({ id: "col", x0: 1500, y0: 0, x1: 1920, y1: 1080 }),
+      0,
+      V,
+    );
+    expect(shape.box && { xr: shape.box.xr, xc: shape.box.xc, yc: shape.box.yc }).toEqual({
+      xr: 1484,
+      xc: 1484,
+      yc: 1064,
+    });
+    expect(outlineFaults(shape.d)).toEqual([]);
+  });
+
+  it("two notches that would split the clear area in two are never drawn as one outline (N2)", () => {
+    // a wide top-right sticker and a wide bottom-left bug that overlap in both directions
+    const regs = [
+      { id: "tr", h: { edge: "right", near: 0, far: 1 }, v: { edge: "top", near: 0, far: 1 } },
+      { id: "bl", h: { edge: "left", near: 0, far: 1 }, v: { edge: "bottom", near: 0, far: 1 } },
+    ] as const;
+    const rects: Record<string, ZoneRect> = {
+      tr: { id: "tr", x0: 600, y0: 0, x1: 1920, y1: 700 },
+      bl: { id: "bl", x0: 0, y0: 500, x1: 1300, y1: 1080 },
+    };
+    const shape = clearShape(regs, (id) => rects[id], 0, V);
+    expect(outlineFaults(shape.d)).toEqual([]);
+    for (const r of Object.values(rects)) expect(pointsInside(shape, r)).toBe(0);
+    expect(shape.area).toBeGreaterThan(0);
+  });
+
+  it("property: corner, edge, inset and whole-screen rects in any mix give a clean outline clear of them all", () => {
+    type Kind =
+      | "top"
+      | "bottom"
+      | "left"
+      | "right"
+      | "tr"
+      | "tl"
+      | "br"
+      | "bl"
+      | "inR"
+      | "inL"
+      | "inT"
+      | "all";
+    const KINDS: Kind[] = [
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "tr",
+      "tl",
+      "br",
+      "bl",
+      "inR",
+      "inL",
+      "inT",
+      "all",
+    ];
+    for (let seed = 1; seed <= 3000; seed++) {
+      const rand = rng(seed);
+      const regs: Reg[] = [];
+      const rects = new Map<string, ZoneRect>();
+      const count = 1 + Math.floor(rand() * 6);
+      for (let i = 0; i < count; i++) {
+        const kind = KINDS[
+          Math.floor(rand() * (rand() < 0.97 ? KINDS.length - 1 : KINDS.length))
+        ] as Kind;
+        const w = 40 + rand() * 600;
+        const h = 30 + rand() * 400;
+        const x = rand() * (V.w - w);
+        const y = rand() * (V.h - h);
+        const ax = (edge: "left" | "right", near: number) => ({ edge, near, far: near + 1 });
+        const ay = (edge: "top" | "bottom", near: number) => ({ edge, near, far: near + 1 });
+        const [hh, vv, rect]: [Region["h"], Region["v"], Omit<ZoneRect, "id">] = {
+          top: [null, ay("top", 0), { x0: 0, x1: V.w, y0: 0, y1: h }],
+          bottom: [null, ay("bottom", 0), { x0: 0, x1: V.w, y0: V.h - h, y1: V.h }],
+          left: [ax("left", 0), null, { x0: 0, x1: w, y0: 0, y1: V.h }],
+          right: [ax("right", 0), null, { x0: V.w - w, x1: V.w, y0: 0, y1: V.h }],
+          tr: [ax("right", 0), ay("top", 0), { x0: V.w - w, x1: V.w, y0: 0, y1: h }],
+          tl: [ax("left", 0), ay("top", 0), { x0: 0, x1: w, y0: 0, y1: h }],
+          br: [ax("right", 0), ay("bottom", 0), { x0: V.w - w, x1: V.w, y0: y, y1: V.h }],
+          bl: [ax("left", 0), ay("bottom", 0), { x0: 0, x1: w, y0: y, y1: V.h }],
+          inR: [ax("right", 5), ay("bottom", 5), { x0: x, x1: x + w, y0: y, y1: y + h }],
+          inL: [ax("left", 5), ay("bottom", 5), { x0: x, x1: x + w, y0: y, y1: y + h }],
+          inT: [ax("left", 5), ay("top", 5), { x0: x, x1: x + w, y0: y, y1: y + h }],
+          all: [null, null, { x0: 0, x1: V.w, y0: 0, y1: V.h }],
+        }[kind] as [Region["h"], Region["v"], Omit<ZoneRect, "id">];
+        regs.push({ id: `r${i}`, h: hh, v: vv });
+        rects.set(`r${i}`, { id: `r${i}`, ...rect });
+      }
+      const shape = clearShape(regs, (id) => rects.get(id), 0, V);
+      expect(
+        clearShape(regs, (id) => rects.get(id), 0, V),
+        `seed ${seed} deterministic`,
+      ).toEqual(shape);
+      if (!shape.box) continue;
+      expect(outlineFaults(shape.d), `seed ${seed} ${shape.d}`).toEqual([]);
+      expect(pathArea(shape.d), `seed ${seed} area`).toBeCloseTo(shape.area, 4);
+      for (const r of rects.values())
+        expect(pointsInside(shape, r), `seed ${seed} ${r.id}`).toBe(0);
+    }
+  });
+
   it("property: for random valid sets no region falls inside Safe or Safest, and paths never fold", () => {
     for (let seed = 1; seed <= 400; seed++) {
       const rand = rng(seed);
@@ -754,8 +942,10 @@ describe("clearShape keeps clear of every region kind the schema accepts (M1)", 
           ["safest", regions],
         ] as const) {
           const shape = t[tier];
-          if (shape.box)
+          if (shape.box) {
             expect(pathArea(shape.d), `seed ${seed} ${tier} area`).toBeCloseTo(shape.area, 4);
+            expect(outlineFaults(shape.d), `seed ${seed} ${tier} ${shape.d}`).toEqual([]);
+          }
           for (const reg of regs) {
             const r = view.rects.find((x) => x.id === reg.id);
             if (r) expect(pointsInside(shape, r), `seed ${seed} ${tier} ${reg.id}`).toBe(0);
@@ -1327,7 +1517,8 @@ describe("core: any video size", () => {
       0,
       V,
     );
-    expect(wideCol.box?.xc).toBe(16);
+    // a notch over the whole width is the bottom cut (N2): no notch is left to draw
+    expect(wideCol.box && [wideCol.box.y1, wideCol.box.xc]).toEqual([764, 1904]);
     expect(wideCol.area).toBe((1904 - 16) * (764 - 16));
     const wideSticker = clearShape(
       [sticker],
@@ -1335,7 +1526,7 @@ describe("core: any video size", () => {
       0,
       V,
     );
-    expect(wideSticker.box?.xt).toBe(16);
+    expect(wideSticker.box && [wideSticker.box.y0, wideSticker.box.xt]).toEqual([316, 1904]);
     expect(wideSticker.area).toBe((1904 - 16) * (1064 - 316));
     // a column over the whole height leaves nothing: drawn as nothing, not a zero-area path
     const all = clearShape([col], () => ({ id: "col", x0: 0, y0: 0, x1: 1920, y1: 1080 }), 0, V);

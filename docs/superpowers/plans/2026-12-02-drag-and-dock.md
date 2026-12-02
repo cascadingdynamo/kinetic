@@ -575,6 +575,11 @@ Steps:
   - `clearShape` keeps clear of every region kind the schema accepts. Left corners get notches that mirror the right ones (`ClearBox` gains `xbl`, `ybl`, `xtl`, `ytl`). Then any region still inside the shape (an inset box, a whole-screen region, a notch that gave way) is taken out by whichever side cut or corner notch keeps the most area. The built-ins never need that second step, so the parity test with the prototype still holds. A property test over 400 seeded random sets checks that no region is inside Safe or Safest and that paths never fold.
   - A set's own device may reuse a built-in phone's id, and inside that set its own device wins. The rejection is gone.
   - Version rule: writers save the lowest `kineticSafeZones` version that holds the file.
+- **Re-review fixes (N1, N2):**
+  - Only a box touching its corner (near 0 on both axes) is notched straight away. Any other box goes to the greedy step, which notches it from a corner only when that keeps more area than a cut. Notches are tried first, so a tie keeps the prototype's notch.
+  - In `boxOf`, a notch (or two notches that meet) covering a whole side becomes that side's cut. A shape whose clear area splits into two pieces is rejected. The property tests check the outline: no segment doubling back, none crossing or running along another. Both property tests failed on the old code.
+  - The shapes match the prototype exactly on vertical video; parity is unchanged. They differ only on square, landscape and tiny video, where the shape is always at least as big and clear of every region (probe `parity2.mts`).
+  - The greedy result depends on region order but is deterministic; the `clearShape` comment says so.
 - **Safe = Safest needs a qualifier:** with no optional regions they are equal on the all-phones view, or with crop marks off. On a single phone with crop marks on, Safest still keeps clear of the widest crop of any phone, as in the prototype.
 
 ### Task 13: The user library (read-only) and the remembered optional-areas toggle
@@ -590,6 +595,7 @@ Does not need the settings registry (#22). Per the owner's Q4, "Show optional ar
   - 256 KiB cap per file and 200 files at most;
   - returns `{ file, json }[]` or `{ file, error }`.
   - strips a leading UTF-8 byte order mark before `JSON.parse` (older Windows Notepad saves one), with a test (Task 12 review, L1).
+  - Phones are looked up per set (`screensOf(set, DEVICES)`), never through one global id→device table: a set's own device may reuse a built-in id and wins only inside that set (Task 12, M2).
 - Modify: the preload bridge and its types (one call, `library.safeZones()`)
 - Create: `apps/desktop/src/ui/safe-zones/library.ts` (the registry: built-ins plus validated user sets with ids `user.<file stem>`; bad files reported once each to Output: "Couldn't read safe zones from <file>: <reason>")
 - Modify: `apps/desktop/src/shared/settings-schema.ts`: `safeZonesShowOptional: z.boolean().default(true)`, next to `layout` (what the app remembers, not a registry setting). When #22 lands, it becomes `kinetic.preview.safeZones.showOptional` (user scope) with a migration of this value; that follow-up is #22's, not this build's.
@@ -615,6 +621,7 @@ Steps:
 
 **Files:**
 - Replace: `apps/desktop/src/ui/panels/preview/SafeArea.tsx` with `SafeZones.tsx` (the drawing, design §8.3, `index.html:1504`–`1563`: veil, hatch pattern, ghosts, Safe and Safest outlines, crop marks; no words, no phone frame). The icon-guard opt-out key moves with the file, and its reason stays "a drawing of the safe area in video pixels, not an icon".
+  - Phones are looked up per set with `screensOf(set, DEVICES)`, never through one global id→device table (Task 12, M2): the phone menu lists the chosen set's screens.
   - Scale with the video (Task 12 review, L2): the 16 px clear-shape margin (`PAD` in `shared/safe-zones/core.ts`) and every drawing constant (`rx 36`, the ghost sizes, ±60, the 40 px crop ticks) are video pixels sized for 1080×1920. Apply one factor, `video.h / 1920`, to all of them together, so 4K and 720p look the same as 1080p.
 - Modify: `apps/desktop/src/ui/store.ts`
   - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; device: string | "all"; crop: boolean }`;
