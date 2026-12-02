@@ -11,12 +11,12 @@ Every Kinetic release comes for Windows and Linux (64-bit Intel or AMD only). Ge
 Your settings and recent projects live outside the app (`%APPDATA%\Kinetic` on Windows, `~/.config/Kinetic` on Linux), so they stay when you update or reinstall.
 
 ## Windows
-1. Double-click `Kinetic-<version>-windows-x64-setup.exe`.
+1. Double-click `Kinetic-<version>-windows-x64-setup.exe`. If Edge or Chrome first says the file "isn't commonly downloaded", open the download's **...** menu and choose **Keep** (Edge may hide it under **Show more**).
 2. Windows may show a blue box: "Windows protected your PC". Kinetic isn't signed with a paid certificate yet, so Windows doesn't recognise it. Click **More info**, then **Run anyway**.
 3. When the installer asks who to install for, keep **Only for me** (already selected). It installs into your own user folder, so Windows doesn't ask for an administrator password. ("Anyone who uses this computer" also works, but asks for one.)
 4. Choose a folder or keep the suggested one, then finish. Kinetic appears in the Start menu and on the desktop.
 
-To update, run the newer setup file; it replaces the old version. To remove Kinetic, open **Settings > Apps > Installed apps**, find Kinetic and choose **Uninstall**.
+To update, run the newer setup file; it replaces the old version. To remove Kinetic, open **Settings > Apps > Installed apps** (Windows 11) or **Settings > Apps > Apps & features** (Windows 10), find Kinetic and choose **Uninstall**.
 
 ## Ubuntu-based
 Use the `.deb` file. It's the recommended way on Ubuntu 22.04, 24.04 and the distros built on them.
@@ -43,15 +43,23 @@ Use the AppImage. An AppImage is the whole app in one file: there's nothing to i
 1. Allow the file to run: right-click it, open **Properties**, and turn on **Allow executing file as program** (GNOME) or **Is executable** (KDE, on the Permissions tab).
 2. Double-click it to start Kinetic.
 
+If the status bar shows a shield with an exclamation mark, your system blocks the sandbox (a hardened kernel, for example). Kinetic still works; the tooltip's advice to install the `.deb` applies only to Ubuntu-based systems.
+
 An AppImage doesn't add itself to your app menu. The easiest way to add it is **Gear Lever**: install it from your software store (Discover, GNOME Software, or Flathub), open it, and drag the AppImage onto it. Gear Lever also helps with updates.
 
-Without Gear Lever, you can add a menu entry yourself: save this as `~/.local/share/applications/kinetic.desktop`, with `Exec` pointing to where you keep the AppImage.
+Without Gear Lever, you can add a menu entry yourself:
+
+1. Rename the download to `Kinetic.AppImage` (or use its full name in `Exec` below).
+2. For the icon, take the logo out of the AppImage: in a terminal in its folder, run `./Kinetic.AppImage --appimage-extract usr/share/icons/hicolor/1024x1024/apps/kinetic.png`, then move `kinetic.png` from the new `squashfs-root` folder next to the AppImage and delete `squashfs-root`.
+3. Save this as `~/.local/share/applications/kinetic.desktop`, with `Exec` and `Icon` pointing to where you keep the files. `StartupWMClass=kinetic` lets the taskbar show the Kinetic icon for the running window.
 
 ```ini
 [Desktop Entry]
 Type=Application
 Name=Kinetic
 Exec=/home/you/Applications/Kinetic.AppImage
+Icon=/home/you/Applications/kinetic.png
+StartupWMClass=kinetic
 Categories=AudioVideo;
 ```
 
@@ -61,12 +69,13 @@ If double-clicking does nothing, the AppImage may be missing `fusermount`, which
 
 ## Build the packages yourself
 <!-- docs-check: ignore-next-line -->
-`npm run package` builds all three files into `apps/desktop/release/out/`. Add `-- --linux` or `-- --win` to build only one platform, or `-- --version 1.2.3` to choose the version in the file names (by default it is the newest git tag).
+`npm run package` builds all three files into `apps/desktop/release/out/`. Add `-- --linux` or `-- --win` to build only one platform, or `-- --version 1.2.3` to choose the version in the file names (otherwise it uses `KINETIC_VERSION`, then the newest git tag, then `0.0.0-dev`).
 
 - Windows packages build on Linux too, but electron-builder needs `wine` on PATH to make the uninstaller. Without wine, the Windows build is skipped with a one-line note, and the Linux builds still run.
 - How it works: `scripts/package/stage.mjs` puts the built app into a small staging folder together with esbuild for the target platform (Kinetic bundles project components with esbuild at run time, so the Windows package must carry the Windows esbuild binary). Then electron-builder packs it using `apps/desktop/electron-builder.config.cjs`.
-- `node scripts/package/verify.mjs apps/desktop/release/out` checks the output: every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, and no test files slipped in.
-- `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4.
+- One app id, so taskbars show the Kinetic icon: `apps/desktop/src/main/app-identity.ts` sets the Windows AppUserModelID to the installer's `appId` (a pinned shortcut and the running window share one button) and the Linux app id (the Wayland app_id and X11 WM_CLASS) to `kinetic` in every launch mode. Each Linux `.desktop` entry, packaged or the dev launcher's, says `StartupWMClass=kinetic`.
+- `node scripts/package/verify.mjs apps/desktop/release/out` checks the output: every file is there, each package carries the right esbuild, the AppImage only turns the sandbox off where the OS blocks it, the Linux packages' `.desktop` entry carries the app id (`StartupWMClass=kinetic`) and icon, and no test files slipped in.
+- `bash scripts/package/smoke.sh --sandbox true -- <launcher>` starts a built package, checks that it opens (see `KINETIC_SMOKE` in the [diagnostics guide](diagnostics.md)) and renders a test project to MP4. It needs `jq`, and `xvfb-run` or a running desktop session.
 - `npm run package:icons` re-renders `apps/desktop/assets/icon.png` from `apps/desktop/assets/icon.svg`.
 
 ## How a release is made
