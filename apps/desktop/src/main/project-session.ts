@@ -8,7 +8,7 @@
  */
 import { type FSWatcher, watch } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Problem } from "@kinetic/project";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
@@ -91,6 +91,36 @@ export class ProjectSession {
     this.remember(loaded);
     const err = this.startWatcher();
     if (err !== undefined) void this.onWatchError(err);
+    this.watchParent();
+  }
+
+  /**
+   * Watches the folder's parent for the folder's own name, so a rename or removal of the folder
+   * is "gone". On Windows a watch on the folder itself never hears of its rename. Only checks
+   * whether the folder is still there: the parent also hears of every write inside it (the
+   * folder's modified time), which must not cause reloads. Best effort: if the parent cannot be
+   * watched, the folder's own watch still sees most of it.
+   */
+  private watchParent(): void {
+    const name = basename(this.dir);
+    try {
+      const w = watch(dirname(this.dir), (_event, n) => {
+        if (n === null || String(n) === name) void this.checkGone();
+      });
+      w.on("error", () => {
+        w.close();
+        if (this.parentWatcher === w) this.parentWatcher = undefined;
+      });
+      this.parentWatcher = w;
+    } catch {
+      // not watchable (permissions, a system limit): the folder's own watch remains
+    }
+  }
+  private parentWatcher: FSWatcher | undefined;
+
+  private async checkGone(): Promise<void> {
+    if (this.closed || this.gone) return;
+    if (!(await exists(this.dir, "dir"))) this.goneNow();
   }
 
   private remember(loaded: LoadedProject): void {
@@ -203,6 +233,8 @@ export class ProjectSession {
     this.retryTimer = undefined;
     this.watcher?.close();
     this.watcher = undefined;
+    this.parentWatcher?.close();
+    this.parentWatcher = undefined;
   }
 
   private async flush(): Promise<void> {
