@@ -14,7 +14,11 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildLoadPayload } from "../../src/main/load-payload.js";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
-import { ProjectSession, projectFsError } from "../../src/main/project-session.js";
+import {
+  ProjectSession,
+  projectFsError,
+  RELOAD_DEBOUNCE_MS,
+} from "../../src/main/project-session.js";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { ipcMessage, isProjectError } from "../../src/shared/project-error.js";
 
@@ -150,14 +154,40 @@ describe("ProjectSession watching", () => {
     sessions.push(s);
     return { dir, got, s };
   }
-  /** Lets real file events arrive, then runs the (fake) debounce and the reload. */
-  async function settle(): Promise<void> {
-    await real(80);
-    await vi.advanceTimersByTimeAsync(400);
-    for (let i = 0; i < 20; i++) await real(25); // the reload itself reads real files
-    await vi.advanceTimersByTimeAsync(400);
+  /**
+   * Waits until `done()`: runs the session's (fake) timers `stepMs` at a time and lets its real
+   * work happen between steps (file events, the existence check, the reload's reads and its
+   * esbuild bundle, which under load can take far longer than any fixed pause). Fails by name.
+   */
+  async function until(
+    what: string,
+    done: () => boolean,
+    stepMs = RELOAD_DEBOUNCE_MS,
+    boundMs = 10_000,
+  ) {
+    const deadline = Date.now() + boundMs; // real time (Date is not faked): a bound, not a pause
+    while (!done()) {
+      if (Date.now() > deadline) throw new Error(`still waiting for ${what}`);
+      await vi.advanceTimersByTimeAsync(stepMs);
+      await real(10); // poll interval
+    }
   }
+  /** The session has nothing more coming: no debounce or retry timer is pending. */
+  const idle = () => vi.getTimerCount() === 0;
   const reloads = (got: ProjectPayload[]) => got.filter((p) => p.reason === "reload");
+
+  it("until waits for an effect slower than any fixed pause, and fails by name", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let ready = false;
+    realSetTimeout(() => {
+      ready = true;
+    }, 700); // the old helper gave a reload about 500 ms of real time
+    await until("the slow effect", () => ready);
+    expect(ready).toBe(true);
+    await expect(until("never", () => false, RELOAD_DEBOUNCE_MS, 200)).rejects.toThrow(
+      "still waiting for never",
+    );
+  });
 
   afterEach(() => {
     for (const s of sessions.splice(0)) s.close();
@@ -172,7 +202,10 @@ describe("ProjectSession watching", () => {
       writeFileSync(file, readJson(dir, i));
       await real(5);
     }
-    await settle();
+    // (the writes' events were all read before the last real(5) ended: each was queued in the
+    // kernel before that timer started, and the loop reads them while it waits for it)
+    await until("a reload", () => reloads(got).length >= 1);
+    expect(idle()).toBe(true); // nothing left to reload
     expect(reloads(got)).toHaveLength(1);
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
     expect(reloads(got)[0]?.load).not.toBeNull();
@@ -184,11 +217,11 @@ describe("ProjectSession watching", () => {
     const file = join(dir, "project.json");
     const full = readJson(dir, 7);
     writeFileSync(file, full.slice(0, 40));
-    await settle();
+    await until("the half-written reload", () => reloads(got).length === 1);
     expect(got.at(-1)?.load).toBeNull();
     expect(got.at(-1)?.problems.some((p) => p.code === "json-syntax")).toBe(true);
     writeFileSync(file, full);
-    await settle();
+    await until("the complete reload", () => reloads(got).length === 2);
     const last = got.at(-1);
     expect(last?.reason).toBe("reload");
     expect(last?.load).not.toBeNull();
@@ -200,7 +233,8 @@ describe("ProjectSession watching", () => {
     const { dir, got } = await openCopy();
     writeFileSync(join(dir, "project.json.tmp"), readJson(dir, 9));
     renameSync(join(dir, "project.json.tmp"), join(dir, "project.json"));
-    await settle();
+    await until("a reload", () => reloads(got).length >= 1);
+    expect(idle()).toBe(true);
     expect(reloads(got)).toHaveLength(1);
     expect(reloads(got)[0]?.changed).toContain("project.json");
   });
@@ -212,9 +246,11 @@ describe("ProjectSession watching", () => {
       join(dir, "components", "Extra.ts"),
       'import { defineComponent } from "kinetic";\nexport default defineComponent({ props: {}, render() {} });\n',
     );
-    await settle();
+    await until("a reload with Extra.ts", () =>
+      reloads(got).some((p) => p.changed.includes("components/Extra.ts")),
+    );
+    await until("no more reloads pending", idle);
     const r = reloads(got);
-    expect(r.length).toBeGreaterThanOrEqual(1);
     expect(r.at(-1)?.changed).toContain("components/Extra.ts");
     expect(r.at(-1)?.load?.componentCode).toContain("Extra");
   });
@@ -223,8 +259,8 @@ describe("ProjectSession watching", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { dir, got, s } = await openCopy();
     rmSync(dir, { recursive: true, force: true });
-    await settle();
-    await settle();
+    await until("'gone'", () => got.some((p) => p.reason === "gone"));
+    expect(idle()).toBe(true);
     const gone = got.filter((p) => p.reason === "gone");
     expect(gone).toHaveLength(1);
     expect(gone[0]?.load).toBeNull();
@@ -237,7 +273,8 @@ describe("ProjectSession watching", () => {
     const { dir, got } = await openCopy();
     renameSync(dir, `${dir}-moved`);
     temps.push(`${dir}-moved`);
-    await settle();
+    await until("'gone'", () => got.some((p) => p.reason === "gone"));
+    expect(idle()).toBe(true);
     expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
   });
 
@@ -252,10 +289,8 @@ describe("ProjectSession watching", () => {
       const got: ProjectPayload[] = [];
       const s = await ProjectSession.open(dir, (p) => got.push(p));
       sessions.push(s);
-      for (let i = 0; i < 8; i++) {
-        await real(30); // the existence check reads the real disk
-        await vi.advanceTimersByTimeAsync(3000);
-      }
+      // each retry's existence check reads the real disk; 3000 ms covers the longest pause
+      await until("the 'can't watch' problem", () => got.length > 1, 3000);
       const after = got.slice(1);
       expect(after).toHaveLength(1);
       expect(after[0]?.load).toBeNull();
@@ -285,11 +320,8 @@ describe("ProjectSession watching", () => {
     chmodSync(asset, 0o000);
     try {
       writeFileSync(join(dir, "project.json"), JSON.stringify({ ...proj, extra: 1 }));
-      await settle();
-      for (let i = 0; i < 4; i++) {
-        await real(30);
-        await vi.advanceTimersByTimeAsync(3000);
-      }
+      await until("the failed reload's report", () => reloads(got).length >= 1);
+      // not retried: no timer left that could run it again
       const r = reloads(got);
       expect(r).toHaveLength(1);
       expect(r[0]?.load).toBeNull();
@@ -305,7 +337,14 @@ describe("ProjectSession watching", () => {
     const { dir, got, s } = await openCopy();
     s.close();
     writeFileSync(join(dir, "project.json"), readJson(dir, 3));
-    await settle();
+    // one turn of the event loop's poll phase: an open watcher would have had the event by now
+    await new Promise((r) => setImmediate(r));
+    // ...and its event would have scheduled the reload debounce. Checked before the timers run:
+    // after them, a reload's real file reads could still be in flight, so `got` alone could miss it.
+    expect(idle()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(s.isWatching).toBe(false);
+    expect(idle()).toBe(true);
     expect(got).toHaveLength(1);
   });
 });

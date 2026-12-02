@@ -13,6 +13,7 @@ import * as versionModule from "../package/version.mjs";
 const yaml = createRequire(import.meta.url)("js-yaml") as { load(text: string): unknown };
 
 interface Step {
+  id?: string;
   name?: string;
   run?: string;
   uses?: string;
@@ -84,9 +85,94 @@ const touchesRelease = (j: Job) =>
   j.steps.some((s) => /\bgh\s+release\b|\bgh\s+api\b/.test(s.run ?? ""));
 
 describe("release workflow", () => {
-  it("runs on pushes to main and by hand (the dry run)", () => {
-    expect(Object.keys(release.on).sort()).toEqual(["push", "workflow_dispatch"]);
-    expect(release.on.push).toEqual({ branches: ["main"] });
+  it("runs after CI completes on main, and by hand (the dry run); never on a push itself", () => {
+    // v0.6.0 shipped from 0fcb36a while CI on that commit was red: release.yml ran on the same
+    // push as ci.yml and never waited for it. Now CI finishing on main is what starts a release.
+    expect(Object.keys(release.on).sort()).toEqual(["workflow_dispatch", "workflow_run"]);
+    expect(release.on.workflow_run).toEqual({
+      workflows: ["CI"],
+      types: ["completed"],
+      branches: ["main"],
+    });
+    // The dry run takes no inputs: nothing typed by hand can steer it.
+    expect(release.on.workflow_dispatch).toBeNull();
+    // workflow_run matches the workflow by its name, so a renamed CI would silently stop releases.
+    expect((load("ci.yml") as unknown as { name: string }).name).toBe("CI");
+  });
+
+  it("releases only after CI succeeded for a push to main in this repo", () => {
+    const words = (e: string | undefined) => (e ?? "").replace(/\s+/g, " ").trim();
+    // A fork's pull request can be named main too, and its CI run also "completes" on main in
+    // workflow_run's branch filter: only a push, in this repository, from main, that passed.
+    expect(words(jobs.draft.if)).toBe(
+      [
+        "github.event_name == 'workflow_run'",
+        "github.event.workflow_run.conclusion == 'success'",
+        "github.event.workflow_run.event == 'push'",
+        "github.event.workflow_run.head_branch == 'main'",
+        "github.event.workflow_run.head_repository.full_name == github.repository",
+      ].join(" && "),
+    );
+    // Every other release job runs only after the gated draft, so it inherits the gate.
+    for (const name of ["package", "smoke", "publish"]) {
+      expect(needs(job(name)), name).toContain("draft");
+      expect(words(job(name).if), name).toBe(
+        "github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'",
+      );
+    }
+  });
+
+  it("queues only runs that pass the gate together; every other run gets its own group", () => {
+    // GitHub keeps one pending run per group and a newer one cancels it. If skipped runs (a fork
+    // PR from a branch named main, a red CI run) shared the group, they could cancel a pending
+    // real release. Dry runs stay one queue of their own (the event name is in the group).
+    const words = (e: string | undefined) => (e ?? "").replace(/\s+/g, " ").trim();
+    const gate = [
+      "github.event.workflow_run.conclusion == 'success'",
+      "github.event.workflow_run.event == 'push'",
+      "github.event.workflow_run.head_branch == 'main'",
+      "github.event.workflow_run.head_repository.full_name == github.repository",
+    ].join(" && ");
+    const concurrency = (release as unknown as { concurrency: Record<string, unknown> })
+      .concurrency;
+    expect(words(String(concurrency.group))).toBe(
+      `release-${expr("github.event_name")}-` +
+        expr(`(github.event_name != 'workflow_run' || (${gate})) && 'gate' || github.run_id`),
+    );
+    expect(concurrency["cancel-in-progress"]).toBe(false);
+    // The same conditions as the draft job's gate, so the two cannot drift apart.
+    expect(words(jobs.draft.if)).toBe(`github.event_name == 'workflow_run' && ${gate}`);
+  });
+
+  it("builds and tags exactly the commit CI passed, not main's tip or GITHUB_SHA", () => {
+    const headSha = expr("github.event.workflow_run.head_sha");
+    for (const name of ["draft", "package", "smoke"]) {
+      const checkouts = job(name).steps.filter((s) => s.uses?.startsWith("actions/checkout@"));
+      expect(checkouts.length, name).toBe(1);
+      expect(checkouts[0]?.with?.ref, name).toBe(headSha);
+    }
+    // GITHUB_SHA is main's tip when the event fired, which may be a newer, untested commit.
+    for (const name of ["draft", "package", "smoke", "publish"]) {
+      expect(runOf(job(name).steps), name).not.toContain("GITHUB_SHA");
+    }
+    const step = jobs.draft.steps.find((s) => s.id === "draft");
+    expect(step?.env?.HEAD_SHA).toBe(headSha);
+    expect(step?.run).toMatch(/gh release create "v\$VERSION" --draft --target "\$HEAD_SHA"/);
+  });
+
+  it("skips a passed commit that is no longer main's tip, before computing a version", () => {
+    // The newer commit's own CI run decides; an older green run would otherwise draft from older
+    // tags. Fails closed: set -e stops the job if main's tip can't be read.
+    const run = runOf(jobs.draft.steps);
+    // git/ref/heads/main names the branch; commits/main would also match a tag named main.
+    const tip = run.indexOf('TIP="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"');
+    const compare = run.search(
+      /if \[ "\$TIP" != "\$HEAD_SHA" \]; then[^\n]*\n[^\n]*\n\s*echo "version=none" >> "\$GITHUB_OUTPUT"\n\s*exit 0/,
+    );
+    const next = run.indexOf("scripts/next-version.sh");
+    expect(tip).toBeGreaterThan(-1);
+    expect(compare).toBeGreaterThan(tip);
+    expect(next).toBeGreaterThan(compare);
   });
 
   it("orders the jobs draft -> package -> smoke -> publish", () => {
@@ -119,7 +205,7 @@ describe("release workflow", () => {
     const create = run.search(/gh release create/);
     expect(del).toBeGreaterThan(-1);
     expect(create).toBeGreaterThan(del);
-    expect(run).toMatch(/gh release create "v\$VERSION" --draft --target "\$GITHUB_SHA"/);
+    expect(run).toMatch(/gh release create "v\$VERSION" --draft --target "\$HEAD_SHA"/);
     // A published release is never deleted: the delete is guarded by isDraft.
     expect(run).toMatch(/isDraft/);
   });
@@ -286,22 +372,25 @@ describe("release workflow", () => {
 
   it("the package job runs where npm run package allows --release; the dry run does not", () => {
     // What GitHub sets for a job of this workflow, from its triggers and the jobs' conditions.
-    const branches = (release.on.push as { branches: string[] }).branches;
+    // A workflow_run run sees main as its ref (GitHub runs it from the default branch).
+    const branches = (release.on.workflow_run as { branches: string[] }).branches;
     expect(branches).toEqual(["main"]);
-    expect(jobs.package.if).toContain("github.event_name == 'push'");
+    expect(jobs.package.if).toContain("github.event_name == 'workflow_run'");
     const envFor = (event: string) => ({
       GITHUB_ACTIONS: "true",
       GITHUB_EVENT_NAME: event,
       GITHUB_REF: `refs/heads/${branches[0]}`,
       GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release.yml@refs/heads/main",
     });
-    expect(releaseJobProblem(envFor("push"))).toBeNull();
+    expect(releaseJobProblem(envFor("workflow_run"))).toBeNull();
     expect(releaseJobProblem(envFor("workflow_dispatch"))).toMatch(/GITHUB_EVENT_NAME/);
+    // A push no longer releases: only CI finishing does.
+    expect(releaseJobProblem(envFor("push"))).toMatch(/GITHUB_EVENT_NAME/);
   });
 
   it("on a manual run only the dry run builds, with read-only access", () => {
     for (const name of ["draft", "package", "smoke", "publish"]) {
-      expect(job(name).if ?? "", name).toContain("github.event_name == 'push'");
+      expect(job(name).if ?? "", name).toContain("github.event_name == 'workflow_run'");
       expect(job(name).if ?? "", name).not.toContain("workflow_dispatch");
     }
     expect(jobs.dryRun.if).toBe("github.event_name == 'workflow_dispatch'");

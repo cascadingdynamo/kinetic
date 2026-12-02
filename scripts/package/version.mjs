@@ -86,14 +86,17 @@ export function buildVersion({ kind, next, latest, run, given }) {
 }
 
 /**
- * Why this environment is not the release workflow's `package` job (a push to main running
- * .github/workflows/release.yml), or null when it is. Anyone can set these variables, so this
+ * Why this environment is not the release workflow's `package` job (CI passed on main, then
+ * .github/workflows/release.yml ran on workflow_run), or null when it is. Anyone can set these variables, so this
  * only stops an accidental `--release`, the way the commit hooks guard versioning.
  */
 export function releaseJobProblem(env) {
   const missing = [];
   if (env.GITHUB_ACTIONS !== "true") missing.push("GITHUB_ACTIONS is not true");
-  if (env.GITHUB_EVENT_NAME !== "push") missing.push("GITHUB_EVENT_NAME is not push");
+  // The release workflow runs when CI completes on main (workflow_run), never on the push itself.
+  if (env.GITHUB_EVENT_NAME !== "workflow_run") {
+    missing.push("GITHUB_EVENT_NAME is not workflow_run");
+  }
   if (env.GITHUB_REF !== "refs/heads/main") missing.push("GITHUB_REF is not refs/heads/main");
   // GITHUB_WORKFLOW_REF is <owner>/<repo>/<workflow path>@<ref>.
   if (!/^[^/]+\/[^/]+\/\.github\/workflows\/release\.yml@/.test(env.GITHUB_WORKFLOW_REF ?? "")) {
@@ -101,7 +104,7 @@ export function releaseJobProblem(env) {
   }
   if (missing.length === 0) return null;
   return (
-    "--release is for only the release workflow's package job (a push to main), and here " +
+    "--release is for only the release workflow's package job (after CI passed on main), and here " +
     `${missing.join(", ")}. A local build gets X.Y.Z-0: run npm run package without --release.`
   );
 }

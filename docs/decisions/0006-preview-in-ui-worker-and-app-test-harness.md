@@ -13,3 +13,8 @@ The preview must match the exported video. App tests must drive real windows on 
 - Pixel comparisons must use hidden windows; offscreen screenshots will not match export pixels.
 - One fewer heavy dependency; the harness is ours to maintain.
 - A stalled worker needs a watchdog (built).
+
+## Later: an input barrier (2026-12, issue #26)
+- `input()` stays fire-and-forget, but the harness gained `settle()`: a marker key sent through the same input queue, swallowed by the page's test hook, then a drawn frame. It resolves only once every earlier input has been handled and drawn, so tests wait for effects instead of sleeping. `expectChange()` and `waitFor({ mustStartFalse })` stop a wait from passing on a state that was already true.
+- A guard (`scripts/test/no-test-sleeps.test.ts`) fails on new sleeps in integration tests; the remaining ones are listed with reasons and may only shrink. `npm run test:integration:stress` runs the tests under full CPU load to find the races that are left.
+- Why: CI failed on drag tests that slept after input and read the state before the input had landed. Details: [the app shell guide, Tests](../guide/app-shell.md#tests).
