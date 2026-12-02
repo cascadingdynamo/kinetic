@@ -34,10 +34,10 @@ export function installSmokeHook(o: SmokeOptions): { ready(): void } | undefined
 }
 
 /**
- * The message that says the UI shell has mounted. App's mount effect (shell/App.tsx) connects
- * the page to its project (connectProject), and the preload then sends this, so it arrives only
- * after React has rendered the shell and run its start-up effects (commands, key handler,
- * project connection). A page that loads but throws in a script, or fails to render, never
+ * The message that says the UI shell has mounted. App's mount effect runs the shell setup
+ * (shell/start.ts), which connects the page to its project (connectProject) as its last step, and
+ * the preload then sends this, so it arrives only after React has rendered the shell and every
+ * start-up setup call (commands, key handler, check sources, settings notice) has run. A page that loads but throws in a script, or fails to render, never
  * sends it: unlike `did-finish-load`, which fires for any page that loaded. It is the message
  * that already tells main the page is ready for a project, so packaged builds need no extra
  * hook.

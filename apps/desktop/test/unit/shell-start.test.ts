@@ -1,0 +1,109 @@
+/**
+ * The shell's mount setup (App's effect). connectProject subscribes to project payloads, and the
+ * preload sends "project:listening" with that subscription: the release smoke check's "the shell
+ * has mounted" signal. So it must come after every other setup call, or a setup that throws on
+ * start in a packaged build would still pass the smoke check.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls: string[] = [];
+let failing: string | undefined;
+
+/** A setup call that records itself, throws when it is the failing one, and returns a disposer. */
+const step =
+  (name: string) =>
+  (..._args: unknown[]) => {
+    calls.push(name);
+    if (failing === name) throw new Error(`${name} failed`);
+    return () => calls.push(`off ${name}`);
+  };
+
+vi.mock("../../src/ui/commands/defaults.js", () => ({
+  registerDefaultCommands: step("registerDefaultCommands"),
+}));
+vi.mock("../../src/ui/commands/project.js", () => ({
+  registerProjectCommands: step("registerProjectCommands"),
+}));
+vi.mock("../../src/ui/panels/preview/commands.js", () => ({
+  registerPlaybackCommands: step("registerPlaybackCommands"),
+}));
+vi.mock("../../src/ui/panels/preview/playback.js", () => ({
+  startPlayback: step("startPlayback"),
+}));
+vi.mock("../../src/ui/command-errors.js", () => ({
+  installCommandErrorReporter: step("installCommandErrorReporter"),
+}));
+vi.mock("../../src/ui/output/events.js", () => ({
+  watchChecksForOutput: step("watchChecksForOutput"),
+}));
+vi.mock("../../src/ui/output/status.js", () => ({
+  registerOutputStatus: step("registerOutputStatus"),
+}));
+vi.mock("../../src/ui/commands/registry.js", () => ({
+  installKeyHandler: step("installKeyHandler"),
+}));
+vi.mock("../../src/ui/checks/builtin-sources.js", () => ({
+  registerBuiltInCheckSources: step("registerBuiltInCheckSources"),
+}));
+vi.mock("../../src/ui/extension-api/host.js", () => ({
+  createKineticApi: (owner: string) => ({ owner }),
+}));
+vi.mock("../../src/ui/project.js", () => ({
+  connectProject: step("connectProject"),
+}));
+
+const { startShell } = await import("../../src/ui/shell/start.js");
+
+beforeEach(() => {
+  calls.length = 0;
+  failing = undefined;
+  vi.stubGlobal("window", {
+    kinetic: {
+      settings: {
+        notice: () => {
+          calls.push("settings.notice");
+          if (failing === "settings.notice") throw new Error("notice failed");
+          return Promise.resolve(undefined);
+        },
+        onNotice: step("settings.onNotice"),
+      },
+    },
+  });
+});
+afterEach(() => vi.unstubAllGlobals());
+
+describe("shell start", () => {
+  it("connects the project (the smoke signal) after every other setup call", () => {
+    startShell(() => {});
+    expect(calls.at(-1)).toBe("connectProject");
+    expect(calls).toEqual(
+      expect.arrayContaining([
+        "registerBuiltInCheckSources",
+        "settings.notice",
+        "settings.onNotice",
+        "installKeyHandler",
+      ]),
+    );
+  });
+
+  it.each([
+    "registerDefaultCommands",
+    "installKeyHandler",
+    "registerBuiltInCheckSources",
+    "settings.notice",
+    "settings.onNotice",
+  ])("sends no smoke signal when %s throws", (name) => {
+    failing = name;
+    expect(() => startShell(() => {})).toThrow(`${name.replace("settings.", "")} failed`);
+    expect(calls).not.toContain("connectProject");
+  });
+
+  it("disposes everything it set up, the project connection first", () => {
+    const stop = startShell(() => {});
+    calls.length = 0;
+    stop();
+    expect(calls[0]).toBe("off connectProject");
+    expect(calls).toContain("off registerDefaultCommands");
+    expect(calls).toContain("off settings.onNotice");
+  });
+});

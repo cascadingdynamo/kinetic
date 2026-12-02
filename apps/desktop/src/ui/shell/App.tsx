@@ -4,24 +4,13 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
-import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
-import { installCommandErrorReporter } from "../command-errors.js";
-import { registerDefaultCommands } from "../commands/defaults.js";
 import { setOverlay, useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
-import { registerProjectCommands } from "../commands/project.js";
-import { installKeyHandler } from "../commands/registry.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
-import { createKineticApi } from "../extension-api/host.js";
 import { KineticMark } from "../look/icons.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { watchChecksForOutput } from "../output/events.js";
-import { registerOutputStatus } from "../output/status.js";
-import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { GoToFrame } from "../panels/preview/GoToFrame.js";
-import { startPlayback } from "../panels/preview/playback.js";
-import { connectProject } from "../project.js";
 import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
@@ -30,6 +19,7 @@ import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
 import { StatusBar } from "./StatusBar.js";
+import { startShell } from "./start.js";
 import { Toasts } from "./Toasts.js";
 import "./shell.css";
 
@@ -46,37 +36,8 @@ export function App({ menuBar, children }: AppProps) {
   const overlay = useOverlay();
   const project = useStore((s) => s.project);
 
-  useEffect(() => {
-    const offCommands = registerDefaultCommands();
-    const offProject = registerProjectCommands();
-    const offPlaybackCommands = registerPlaybackCommands();
-    const offPlayback = startPlayback();
-    const offErrors = installCommandErrorReporter();
-    const offOutputEvents = watchChecksForOutput();
-    const offOutputStatus = registerOutputStatus(createKineticApi("output"));
-    const offKeys = installKeyHandler(window);
-    const offConnect = connectProject();
-    const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
-    // A settings file that could not be read was reset at start: say so once.
-    void window.kinetic.settings
-      .notice()
-      .then((n) => n && toast(n, "warn"))
-      .catch(() => {});
-    const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
-    return () => {
-      offNotice();
-      offChecks();
-      offConnect();
-      offKeys();
-      offErrors();
-      offOutputEvents();
-      offOutputStatus();
-      offPlayback();
-      offPlaybackCommands();
-      offProject();
-      offCommands();
-    };
-  }, [toast]);
+  // The setup, with the project connection (the smoke "shell mounted" signal) last.
+  useEffect(() => startShell(toast), [toast]);
 
   return (
     <div className="k-app">
