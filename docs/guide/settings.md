@@ -44,7 +44,7 @@ Values move as they are; a bad one falls back alone when read. The original is k
 - merges recent projects (0.6's order first, then the newer ones not already in it, at most 10); `lastProject` is 0.6's if it has one;
 - keeps unknown ids, extra fields and the newer version of both;
 - if 0.6 quit without writing a settings.json at all, puts the set-aside v2 file back as it was;
-- then retires every set-aside v2 file it has used: renamed byte for byte to settings.v2.json (then settings.v2.2.json, …, never over another), so 0.6 can't overwrite it and it is never restored again. A later reset (deleting settings.json, or a corrupt file reset with a notice) stays a reset.
+- then retires every set-aside v2 file it has used: renamed byte for byte to settings.v2.json (then settings.v2.2.json, …, never over another), so 0.6 can't overwrite it and it is never restored again. A later reset (deleting settings.json, or a corrupt file reset with a notice) stays a reset. Retiring is best effort: if it fails (a busy file on Windows, a folder in the way), the start goes on normally, the failure goes to the diagnostics log, and the next start tries again.
 
 Known limits: a value deliberately set back to its default in 0.6 looks the same as one never touched, so the newer value comes back; and a project removed from recent in 0.6 comes back if the newer build still lists it. Both follow from keeping everything without a record of changes.
 

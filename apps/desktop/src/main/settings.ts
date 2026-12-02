@@ -9,7 +9,12 @@ import type { AnySettingDef } from "../shared/settings/types.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
-import { planMigration, readV1, runMigrationIfNeeded } from "./settings-migrate.js";
+import {
+  type MigrationLog,
+  planMigration,
+  readV1,
+  runMigrationIfNeeded,
+} from "./settings-migrate.js";
 import { StateStore } from "./state.js";
 
 export type { SettingsIo };
@@ -41,8 +46,12 @@ export const SettingsStores = {
    * migration can't write, this session runs on the migrated values in memory and the files stay
    * as they were, so the next start tries again.
    */
-  async load(dir: string, io: Partial<SettingsIo> = {}): Promise<LoadedStores> {
-    const { stores, notices } = await loadFiles(dir, io);
+  async load(
+    dir: string,
+    io: Partial<SettingsIo> = {},
+    log: MigrationLog = () => {},
+  ): Promise<LoadedStores> {
+    const { stores, notices } = await loadFiles(dir, io, log);
     const badIds = CORE_SETTINGS.filter((def) => {
       const values = fileOf(stores, def)?.values();
       return (
@@ -60,9 +69,10 @@ export const SettingsStores = {
 async function loadFiles(
   dir: string,
   io: Partial<SettingsIo>,
+  log: MigrationLog,
 ): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: string[] }> {
   try {
-    await runMigrationIfNeeded(dir, io);
+    await runMigrationIfNeeded(dir, io, log);
   } catch (e) {
     // the same merge as on disk, in memory: the files stay as they were for the next start
     const plan = await planMigration(dir, (await readV1(dir))?.v1);

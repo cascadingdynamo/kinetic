@@ -1,8 +1,16 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LegacySettingsView, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
@@ -427,6 +435,52 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(readFileSync(join(dir, "settings.v2.json")).equals(first)).toBe(true);
     expect(readFileSync(join(dir, "settings.v2.2.json")).equals(second)).toBe(true);
     expect(readdirSync(dir).filter((f) => f.startsWith("settings.json.bad"))).toEqual([]);
+  });
+
+  const epermOnRetire = {
+    rename: async (from: string, to: string) => {
+      if (to.includes("settings.v2")) throw Object.assign(new Error("busy"), { code: "EPERM" });
+      await realRename(from, to);
+    },
+  };
+
+  it("a cleanup that fails never fails the start; the next start finishes it (R8, F1)", async () => {
+    await upgradeThenUse();
+    runV06NoWrite();
+    const log = vi.fn();
+    const r = await SettingsStores.load(dir, epermOnRetire, log);
+    expect(r.notices).toEqual([]);
+    expect(log).toHaveBeenCalledWith("Could not retire a set-aside settings file", {
+      file: "settings.json.bad",
+      error: expect.stringContaining("busy"),
+    });
+    expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
+    await r.user.set("kinetic.output.runsKept", 43);
+    expect(readJson("settings.json").values["kinetic.output.runsKept"]).toBe(43);
+    expect(existsSync(join(dir, "settings.json.bad"))).toBe(true);
+    await SettingsStores.load(dir);
+    expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
+    expect(existsSync(join(dir, "settings.v2.json"))).toBe(true);
+  });
+
+  it("after a migration whose cleanup failed, memory matches the disk (R8, F2)", async () => {
+    await upgradeThenUse();
+    runV06({ uiScale: 1.5 });
+    const r = await SettingsStores.load(dir, epermOnRetire);
+    expect(r.notices).toEqual([]);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.5);
+    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.5);
+  });
+
+  it("a folder at the backup name is skipped, never making starts memory-only (R8, F3)", async () => {
+    await upgradeThenUse();
+    const v2 = runV06NoWrite();
+    mkdirSync(join(dir, "settings.v2.json"));
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    await r.user.set("kinetic.output.runsKept", 44);
+    expect(readJson("settings.json").values["kinetic.output.runsKept"]).toBe(44);
+    expect(readFileSync(join(dir, "settings.v2.2.json")).equals(v2)).toBe(true);
   });
 
   it("a session that can't write merges the same way, in memory (R4, probe P-k)", async () => {

@@ -125,7 +125,7 @@ export async function writeNewFile(
 const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
 const RETRY_MS = [50, 100, 200];
 
-async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
+export async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await io.rename(from, to);

@@ -22,6 +22,7 @@ import {
   ioOf,
   type KeyedContent,
   parseKeyed,
+  renameWithRetry,
   type SettingsIo,
   writeJsonAtomic,
 } from "./keyed-file.js";
@@ -254,7 +255,7 @@ async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "r
  * a used set-aside is then never restored again, so a later reset (deleting settings.json, or a
  * corrupt file reset with a notice) stays a reset, and v0.6 can't overwrite it.
  */
-async function retireSetAsides(dir: string, io: SettingsIo): Promise<void> {
+async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
   let names: string[];
   try {
     names = await fsp.readdir(dir);
@@ -262,30 +263,37 @@ async function retireSetAsides(dir: string, io: SettingsIo): Promise<void> {
     return;
   }
   for (const name of names.filter((n) => n.startsWith("settings.json.bad"))) {
-    const from = join(dir, name);
-    let bytes: Buffer;
     try {
-      bytes = await fsp.readFile(from);
-      if (parseKeyed(JSON.parse(bytes.toString("utf8"))) === undefined) continue;
-    } catch {
-      continue; // not JSON, or unreadable: a reset's .bad copy, not ours to retire
+      await retireOne(dir, name, io);
+    } catch (e) {
+      // best effort: settings.json is already right, and the next start tries again
+      log("Could not retire a set-aside settings file", { file: name, error: String(e) });
     }
-    for (let n = 1; n < 1000; n++) {
-      const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
-      let existing: Buffer | undefined;
-      try {
-        existing = await fsp.readFile(to);
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
-      }
-      if (existing === undefined) {
-        await io.rename(from, to);
-        break;
-      }
-      if (existing.equals(bytes)) {
-        await fsp.rm(from);
-        break;
-      }
+  }
+}
+
+async function retireOne(dir: string, name: string, io: SettingsIo): Promise<void> {
+  const from = join(dir, name);
+  let bytes: Buffer;
+  try {
+    bytes = await fsp.readFile(from);
+    if (parseKeyed(JSON.parse(bytes.toString("utf8"))) === undefined) return;
+  } catch {
+    return; // not JSON, or unreadable: a reset's .bad copy, not ours to retire
+  }
+  for (let n = 1; n < 1000; n++) {
+    const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
+    let existing: Buffer;
+    try {
+      existing = await fsp.readFile(to);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") continue; // a folder, say: next number
+      await renameWithRetry(io, from, to);
+      return;
+    }
+    if (existing.equals(bytes)) {
+      await fsp.rm(from);
+      return;
     }
   }
 }
@@ -327,6 +335,9 @@ export async function planMigration(dir: string, v1Json: unknown): Promise<Migra
   };
 }
 
+/** Where the migration reports what it couldn't do but needn't stop for (the diagnostics log). */
+export type MigrationLog = (message: string, data?: Record<string, unknown>) => void;
+
 const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
 
 /**
@@ -337,12 +348,13 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
 export async function runMigrationIfNeeded(
   dir: string,
   ioPart: Partial<SettingsIo> = {},
+  log: MigrationLog = () => {},
 ): Promise<"none" | "migrated" | "restored"> {
   const io = ioOf(ioPart);
   const found = await readV1(dir);
   if (found === undefined) {
     const restored = await restoreSetAside(dir, io);
-    await retireSetAsides(dir, io);
+    await retireSetAsides(dir, io, log);
     return restored;
   }
   const plan = await planMigration(dir, found.v1);
@@ -350,6 +362,6 @@ export async function runMigrationIfNeeded(
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);
   await writeJsonAtomic(dir, "settings.json", keyedJson(plan.user), io);
-  await retireSetAsides(dir, io);
+  await retireSetAsides(dir, io, log);
   return "migrated";
 }

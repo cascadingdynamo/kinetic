@@ -70,7 +70,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
-  const stores = await SettingsStores.load(app.getPath("userData"));
+  const stores = await SettingsStores.load(app.getPath("userData"), {}, (message, data) =>
+    diagnostics.log("warn", message, data),
+  );
   const { notices } = stores;
   for (const n of notices) diagnostics.log("warn", n);
   if (stores.badIds.length > 0)
