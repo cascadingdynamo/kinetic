@@ -1,39 +1,49 @@
-# Handoff: packaging in progress (branch `packaging`)
+# Handoff: packaging (branch `packaging`)
 
-Start here, then read `2026-12-02-after-v0.5.0.md` for the background and the order of work after packaging. This file covers only what changed since then. The session that wrote it was cut short by an accidental Ctrl+C mid-Task 5, then resumed. Nothing was lost.
+Start here, then read `2026-12-02-after-v0.5.0.md` for background and for the order of work after packaging. This file only covers what changed since then. The detailed log is `.superpowers/sdd/2026-12-02-packaging/progress.md`. It is untracked and holds every task's reviews, rulings and deferred minors, so **read it before continuing**.
 
-## Where things stand
-- **Branch `packaging`**, pushed to origin and clean. Plan: `docs/superpowers/plans/2026-12-02-packaging.md`, built task by task with subagents (implementer → separate reviewer). The detailed log is in `.superpowers/sdd/2026-12-02-packaging/progress.md` (untracked; it holds every task's reviews, rulings and deferred minors, so **read it before continuing**).
-- **Done and reviewed:** Tasks 1, 2, 3, 3b, 4, 5 (Task 5 also had a fix round: gh errors can no longer be swallowed by `$(…)` inside `[ ]`, a read-only `package-dry-run` job, update metadata `latest.yml` / `latest-linux.yml` required by `verify.mjs`, a 24.04 smoke hint). `npm run check` green on `4feb57e`: 791 unit, 240 integration.
-- **Local packages:** `npm run package` builds all three (Windows setup.exe through the Proton wine shim, AppImage, .deb) into `apps/desktop/release/out`. The owner launched the AppImage on the Deck: it runs.
+## Where things stand (2026-12-02, overnight)
+- **Built and reviewed:** every plan task, plus these fix rounds:
+  - **1–5:** packages, verify, release workflow, smoke tests.
+  - **4b:** sandbox badge, option F (`ShieldAlertIcon`).
+  - **6:** docs, the install guide and ADR 0008.
+  - **6b:** one app id `kinetic` and Windows AUMID `io.github.cascadingdynamo.kinetic`. KDE taskbar icon confirmed by the owner. Windows icon and pin test confirmed by the owner.
+  - **6c:** main merged in. LICENSE, THIRD_PARTY_NOTICES.md and Electron's licence files ship next to the executable, and verify requires them. The output folder is cleared per target. Stage folders are allow-listed by real path, with the `.kinetic-stage` marker.
+  - **6d:** honest build versions, enforced (see below).
+  - **6e:** the example button removed everywhere (owner decision).
+- **Final whole-branch review:** done (`.superpowers/sdd/2026-12-02-packaging/final-review.md`), with no Critical findings. The release path is sound:
+  - a failure anywhere leaves only a private draft;
+  - verify gates the upload;
+  - permissions are least-privilege;
+  - workflows have no `${{ }}` inside `run:`;
+  - fork PRs can't reach packaging.
+- **Its two Important findings are closed:**
+  - I1 (scripts silently doing nothing when started through a linked path) is fixed in 0c12bb6, together with the chosen minors: a5cbe2c (true-404 handling, prune cap), 2e7ae2c (.deb metadata) and 3d01f8b (smoke waits for the UI shell). The fixes were re-reviewed in `final-rereview.md`.
+  - I2 (a stale handoff) is fixed by this rewrite.
+- **CI dry run:** run 46824359822 passed at 875440f and built `0.6.0-9` on the real runner, Windows through wine included.
+
+## Owner decisions (2026-12-01 night)
+- **Build versions:**
+  - A release is a plain `X.Y.Z`, built only by the release workflow's package job; `--release` is refused anywhere else.
+  - Every other build is `X.Y.Z-N`, where X.Y.Z is the computed next version and N is the GitHub run number, or 0 locally.
+  - **No words in versions** ("test", "dev", "pre").
+  - Enforced by `scripts/package/version.mjs`, `verify.mjs --kind` and the release-workflow tests.
+  - Open question for the owner: the dev and test fallbacks `0.0.0-dev` and `0.0.0-test` (never packaged) still contain words. Should they follow the rule?
+- **Example project:** no example in the app, and the button is removed. Optional later: fresh installs list an example under Recent (#31, not a priority).
+- **Release before milestone 3**, so M3 is its own focus.
+- **Merging:** I may merge after the final review passes and all required checks are green, using a merge commit only. Report each merge and release.
 
 ## Remaining, in order
-1. ~~Task 4b: sandbox badge icon~~ **Done** (99be5f1, ac55e68, both reviewed). The owner compared options and chose **F: `ShieldAlertIcon`, a shield with "!"** (no slash; stem and dot as in ErrorIcon), icon only. Don't bring back the slashed shield.
-2. **Task 6: docs**, as in the plan, plus:
-   - **Licences:** do NOT write LICENSE or THIRD_PARTY_NOTICES here: PR #28 (below) adds both to main. After #28 merges, merge main into `packaging`, then wire both files into the package (electron-builder `extraFiles`/`extraResources`) and make `verify.mjs` check that they and Electron's `LICENSE` + `LICENSES.chromium.html` are in the Windows and Linux output.
-   - Generalize the local machine paths (scratch and checkout folders) in `docs/superpowers/spikes/2026-12-02-packaging-spike.md` (that file is only on this branch, so #28 skipped it).
-   - Install guide: an AppImage doesn't add itself to the app menu; mention Gear Lever (Discover) for that.
-   - Add `.claude/worktrees/` to `.gitignore` (agent worktrees live there; `git add -A` would stage one) — after #28 merges, since #28 also edits `.gitignore`.
-3. **Dry run on GitHub, once:** `workflow_dispatch` on release.yml → runs only `package-dry-run` (proves wine + the Windows build on the real runner). Costs Actions minutes; run exactly once, just before opening the PR.
-4. **Final whole-branch review:** `/code-review` + security pass. Must-fix carried from Task 2: `stage.mjs` `rm(out)` has no guard against `--out .` or `apps/desktop` (a typo would delete the repo). Other deferred minors are listed in progress.md; decide each.
-5. **PR + owner review page** (laptop-first artifact): decisions A–C, the badge, release flow. No open issue covers packaging, so no `Closes`; link ADR 0008. Merge only after owner approval; then archive the plan to `docs/archive/<version>/`, issue sweep (#27 updater: say update metadata now ships), branch cleanup.
+1. Small follow-ups from `final-rereview.md` (m2 to m5), then **PR** `packaging` → main. ADR 0008 is linked. No issue closes. In the body, reference #27 (update metadata now ships; see the note on #27 about `allowPrerelease`).
+2. **Merge** when CI is green. That makes a real release with packages. Then:
+   - archive the plan to `docs/archive/<version>/`;
+   - do an issue sweep;
+   - delete the branch.
+3. **Test reliability** (#26) runs in parallel on branch `test-reliability` (worktree `../kinetic-worktrees/test-reliability`; the plan is on that branch only, at `docs/superpowers/plans/2026-12-02-test-reliability.md`). Tasks 1 and 2 are reviewed. Task 3 (no-sleep guard plus root-causing the load-sensitive tests) is in progress, then Task 4, then its own PR.
+4. Then: settings registry #22 and strings #21, the drag-and-dock build, a **release**, and milestone 3.
 
-## PR #28: going public prep (separate from packaging)
-https://github.com/cascadingdynamo/kinetic/pull/28, branch `public-prep` from main: GPL-3.0-or-later LICENSE, THIRD_PARTY_NOTICES.md, Actions hardening (sticky-comment action pinned to a SHA, `permissions`, `persist-credentials: false`, head SHA via env), `.gitignore` additions, local paths replaced. CI green (check, integration, preview). Independent review **Approved**, no Critical/Important (`.superpowers/sdd/pr-28-review.md`; it re-walked the lockfile and byte-compared all 23 licence texts). Waiting for owner approval to merge. Optional minors, not yet fixed (each push costs a CI run; ask the owner whether to batch them into #28 or a later PR):
-  - THIRD_PARTY_NOTICES lists build-time-only packages (@electron/get tree incl. graceful-fs, @types/*, the Inter font of the example project) that the packaged app doesn't ship; harmless, could be marked "not shipped / build-time".
-  - It calls Electron's licence "`LICENSE`"; electron-builder names it `LICENSE.electron.txt`.
-  - README line 5 "Early development (foundation milestone)." duplicates the new line 3 and is outdated.
-- The agent's worktree is still at `.claude/worktrees/agent-…` (branch `worktree-agent-…`; the real branch `public-prep` is pushed). Remove it with `git worktree remove` once #28 is merged. Its 5 commits carry Co-Authored-By lines written before the owner said to stop adding attribution (2026-12-01); not rewritten.
-- Known: 2 kit snapshot tests (kit-rest, kit-focus) fail locally on main because the baseline shows the app version; Task 3b on `packaging` already fixes this ("pin the app version in kit snapshots"). Not a #28 problem.
-
-## Owner decisions and notes from this session (2026-12-01 evening)
-- **Issue #29** (idea): click the transport's frame number to type a frame; G focuses it instead of opening the Go to frame dialog. Open questions listed there; best after or with the drag-and-dock build.
-- **No attribution lines** in commits or PR descriptions from now on.
-- **License: GPL-3.0-or-later**, copyright holder "cascadingdynamo" (never a real name).
-- **AppImage launcher** (a menu entry on the Deck): nice-to-have, not a priority; after real releases exist, pointing at a fixed name like `~/Applications/Kinetic.AppImage`.
-- **Windows installer test:** the owner tests `setup.exe` on Windows tomorrow or later (copy at `~/Desktop/kinetic-test/`); it doesn't block the PR.
-
-## Tooling changed on the machine (not in the repo)
-- **TypeScript LSP:** `typescript-language-server` + `typescript` installed globally under nvm, with a wrapper at `~/.local/bin/typescript-language-server` (Claude Code's PATH lacks nvm). Active after the Claude Code restart.
-- **Typecheck hook:** user-level PostToolUse hook (`~/.claude/settings.json` → `~/.claude/hooks/kinetic-typecheck.sh`) runs `npm run typecheck` after any TS/JS edit in a Kinetic checkout (main or agent worktree) and returns errors to the editing agent (exit 2). One run at a time per checkout. Expect transient errors mid multi-file change.
-- **Subagent shells** don't have node on PATH; prefix with `PATH=$HOME/.nvm/versions/node/v26.14.0/bin:$PATH` or source `~/.nvm/nvm.sh`.
+## Tooling on the machine (not in the repo)
+- **TypeScript LSP:** `tsc --lsp --stdio` through the wrapper `~/.local/bin/typescript-language-server`. TS 7 has no tsserver.
+- **Typecheck hook:** `~/.claude/hooks/kinetic-typecheck.sh` runs after every TS/JS edit in a Kinetic checkout.
+- **Subagent shells** have no node on PATH. Run `export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"` first.
+- **The git stash is shared across worktrees:** never run a plain `git stash`.
