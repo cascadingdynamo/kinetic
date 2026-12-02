@@ -155,7 +155,23 @@ export const UNITS_IN_CAPS: readonly string[] = ["fps"];
  * list to extend. A word of 2 to 5 capitals with at most one vowel (PDF, GIF, HEVC, URL, HTTP)
  * passes without being listed; any other all-caps word is shouting ("IMPORTANT", "READ").
  */
-export const ACRONYMS: readonly string[] = ["API", "UI", "IO", "OS", "AAC", "AVIF", "OEM"];
+export const ACRONYMS: readonly string[] = [
+  "AI",
+  "API",
+  "UI",
+  "GUI",
+  "IO",
+  "OS",
+  "AAC",
+  "AVI",
+  "AVIF",
+  "EXIF",
+  "HEIC",
+  "ICO",
+  "IEEE",
+  "OEM",
+  "UUID",
+];
 
 /** 2 to 5 capitals with at most one vowel: PDF, GIF, HEVC, but not READ or IMPORTANT. */
 function looksLikeAcronym(letters: string): boolean {
@@ -176,8 +192,15 @@ export const KEY_NAMES: readonly string[] = [
   "Alt",
   "Cmd",
   "Esc",
+  "Escape",
   "Tab",
   "Enter",
+  "Return",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+  ...Array.from({ length: 12 }, (_, i) => `F${i + 1}`),
   "Space",
   "Delete",
   "Backspace",

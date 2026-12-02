@@ -508,6 +508,11 @@ describe("capitals, console quotes, abbreviations and key names", () => {
       "Step with the arrow keys or Space.",
       "Press J, K or L to shuttle.",
       "Pans the view on Space+Drag.",
+      "Saves with Tab and Escape.",
+      "Press Home or End to jump.",
+      "Press PageUp or PageDown to page.",
+      "Press F5 or F12 to reload.",
+      "Press Return to confirm.",
     ])
       expect(lint("description", text), text).toEqual([]);
     expect(rules("errorWhat", "Couldn't Delete the preset.")).toEqual(["case"]);
@@ -523,6 +528,8 @@ describe("capitals, console quotes, abbreviations and key names", () => {
     ])
       expect(lint("description", text), text).toEqual([]);
     expect(ACRONYMS).toContain("API");
+    for (const text of ["Drafts captions with AI.", "Reads the EXIF date.", "Shows the clip UUID."])
+      expect(lint("description", text), text).toEqual([]);
     expect(rules("description", "This is IMPORTANT for you.")).toEqual(["case"]);
     expect(rules("errorWhat", "Couldn't READ the file.")).toEqual(["case"]);
   });
