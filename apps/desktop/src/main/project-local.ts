@@ -15,7 +15,7 @@
  * cause goes to the caller's log.
  */
 import * as fsp from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { KeyedFile, type SettingsIo } from "./keyed-file.js";
@@ -69,6 +69,13 @@ async function openFile(
   return { file: r.file };
 }
 
+/**
+ * The last write queued for each folder (by resolved path), across instances: a project opened
+ * again while the last session's write is still running reads the file only after that write,
+ * so neither write is lost.
+ */
+const lastWrite = new Map<string, Promise<unknown>>();
+
 export class ProjectLocalPrefs {
   private constructor(
     private readonly folder: string,
@@ -87,7 +94,8 @@ export class ProjectLocalPrefs {
     projectDir: string,
     io: Partial<SettingsIo> = {},
   ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
-    const folder = join(projectDir, LOCAL_DIR);
+    const folder = resolve(projectDir, LOCAL_DIR);
+    await lastWrite.get(folder);
     const r = await openFile(folder, io);
     const prefs = new ProjectLocalPrefs(folder, r.file, io);
     return r.notice ? { prefs, notice: r.notice } : { prefs };
@@ -104,7 +112,12 @@ export class ProjectLocalPrefs {
    */
   set(id: string, value: unknown): Promise<void> {
     const run = this.queue.then(() => this.setNow(id, value));
-    this.queue = run.catch(() => {});
+    const settled = run.catch(() => {});
+    this.queue = settled;
+    lastWrite.set(this.folder, settled);
+    void settled.then(() => {
+      if (lastWrite.get(this.folder) === settled) lastWrite.delete(this.folder);
+    });
     return run;
   }
 

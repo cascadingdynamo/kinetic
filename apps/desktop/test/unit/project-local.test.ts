@@ -223,4 +223,16 @@ describe("ProjectLocalPrefs", () => {
     await Promise.all([p1.set("test.view.a", 1), p2.set("test.view.b", 2)]);
     expect(existsSync(local("prefs.json"))).toBe(true);
   });
+
+  it("a reopen while the last session's write is in flight: both writes end up in the file", async () => {
+    const first = await open();
+    const old = first.set("test.view.old", 7); // still running when the project opens again
+    const again = await open();
+    await again.set("test.view.new", 1);
+    await old;
+    expect(readJson(local("prefs.json")).values).toEqual({
+      "test.view.old": 7,
+      "test.view.new": 1,
+    });
+  });
 });
