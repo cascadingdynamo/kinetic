@@ -1,9 +1,10 @@
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures are source text that holds template literals
 /**
  * The key-usage check (#21, docs/guide/strings.md): every key the code uses is in the English
- * strings file, and every key there is used. A key is used by a `t("…")` call (`api.t(` too) or
- * as a key-shaped literal in a text prop or key (`title: "settings.section.video"`: registries
- * keep keys and `t` reads them later). It reads every script under `src/ui` and `src/shared`.
+ * strings file, and every key there is used. A key is used by a `t("…")` call (`api.t(`,
+ * `t?.(` and `t("…" as StringKey)` too) or as a key-shaped value of a text object key
+ * (`title: "settings.section.video"`: registries keep keys and `t` reads them later). A raw key in
+ * a JSX attribute is not a use: it would show the key itself, and the literal-text guard reports it. It reads every script under `src/ui` and `src/shared`.
  * A computed key (`t(key)`) names no key here; the literal-text guard reports it.
  */
 import { readFileSync } from "node:fs";
@@ -39,8 +40,8 @@ export function usedKeys(src: string): string[] {
     ...new Set([
       ...keyCalls(src).flatMap((c) => (c.key === null ? [] : [c.key])),
       ...textLiterals(src)
-        .map((h) => h.text)
-        .filter((text) => KEY_SHAPE.test(text)),
+        .filter((h) => h.where === "key" && KEY_SHAPE.test(h.text))
+        .map((h) => h.text),
     ]),
   ];
 }
@@ -59,9 +60,16 @@ describe("usedKeys", () => {
     expect(usedKeys('const s = { title: "settings.section.video" };')).toEqual([
       "settings.section.video",
     ]);
-    expect(usedKeys('<Row label="settings.output.runsKept.title" />')).toEqual([
-      "settings.output.runsKept.title",
+    expect(usedKeys('const s = { title: "settings." + "section.video" };')).toEqual([
+      "settings.section.video",
     ]);
+    expect(usedKeys('<b title={t?.("a.b")} />')).toEqual(["a.b"]);
+    expect(usedKeys('t("a.b" as StringKey)')).toEqual(["a.b"]);
+    expect(usedKeys("t(`a.b`)")).toEqual(["a.b"]);
+  });
+
+  it("counts no raw key in a JSX attribute as used: the guard reports it", () => {
+    expect(usedKeys('<Row label="settings.output.runsKept.title" />')).toEqual([]);
   });
 
   it("names no key for a computed key or for words", () => {

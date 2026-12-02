@@ -5,14 +5,23 @@
  *
  * It reads every UI source (`uiSources`, look-scan.ts) and reports:
  *  - text between JSX tags and literals that are JSX children (`jsxTexts`);
- *  - literals given as shown text: `title`, `aria-label`, `placeholder`, `label` and the other
- *    TEXT_PROPS, the object keys TEXT_PROPS and TEXT_KEYS, and the first argument of `toast(` and
- *    `notice(` (`textLiterals`; a key-shaped literal is a key, not text);
+ *  - literals given as shown text (`textLiterals`): the TEXT_PROPS attributes (`title`,
+ *    `aria-label`, `aria-valuetext`, `placeholder`, `label`, `heading`, `children`, `text`,
+ *    `valueText`…), the object keys (the same, plus `description`, `message`, `category`), the
+ *    first argument of TEXT_CALLS (`toast(`, `notice(`, `confirm(`, `alert(`, `fail(`, `notify(`,
+ *    `setError(`), `textContent`/`innerText`/`document.title` assignments and `parts.push(…)`.
+ *    A key-shaped literal is a key only as an object key's value (a registry entry); anywhere else
+ *    it would show the raw key, so it is a finding;
+ *  - CSS `content` with words (`cssTexts`);
  *  - a computed key: `t(key)`, `` t(`a.${b}`) `` (`keyCalls`);
- *  - code that builds or re-cases text: `.join(" · ")`, `plural(`/`count(`, `=== 1 ? "" : "s"`,
- *    `toUpperCase`, and `text-transform` in CSS (`textBuilders`).
- * Known limits: text in a plain constant (`const MSG = "Saved"` passed on by name), text built in
- * a variable, and `index.html` (outside `uiSources`).
+ *  - code that builds or re-cases text (`textBuilders`): `.join(" · ")`, `plural(`/`count(`, a
+ *    choice on 1, words glued with " · ", `toUpperCase`/`toLowerCase`, `textTransform`, and
+ *    `text-transform` in CSS.
+ * Known limits: text in a plain constant or a function's return value passed on by name
+ * (`const MSG = "Saved"`, `INTERNAL_ERROR` in command-errors.ts), text in a type (the
+ * `CommandCategory` union; its uses as `category:` are counted), an array of words as a child
+ * (`{["Save", " ", "file"]}`), a thrown `Error` message shown to the user, text built in a
+ * variable, and `index.html` (outside `uiSources`).
  *
  * Until the sweep (plan Tasks 19 and 20), files that still hold literals are listed in
  * NOT_YET_SWEPT with their exact count of findings. A listed file may not gain a finding, and
@@ -24,9 +33,11 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
+  cssTexts,
   finding,
   hasText,
   jsxTexts,
+  KEY_SHAPE,
   keyCalls,
   type OptOut,
   rel,
@@ -43,6 +54,11 @@ const EXEMPT_FILES: Record<string, string> = {
 };
 
 const CLASS_LIST = "joins class names, not words";
+const KEY_MATCH = "compares key names case-blind for a shortcut, not words";
+const SEARCH = "case-blind matching for the palette search, not words";
+const OUTPUT = "an Output log line, English by design (owner decision 3)";
+const REPORT =
+  "lines of the crash report's log and Output, shown and copied as is, English by design";
 /**
  * Findings that are not shown text: `"<path>: <source line>": "<reason>"` (or `{ reason, count }`
  * for several identical lines). A stale entry fails, so each goes when its line does.
@@ -71,7 +87,27 @@ const OPT_OUTS: Record<string, OptOut> = {
       count: 2,
     },
   'commands/keys.ts: return key.length === 1 && key.toUpperCase() === key.toLowerCase() && key !== " ";':
-    "tests whether a key has case (a letter), not words",
+    { reason: "tests whether a key has case (a letter), not words", count: 2 },
+  "commands/keys.ts: const alias = KEY_ALIASES[key.toLowerCase()];": KEY_MATCH,
+  "commands/keys.ts: const m = MODIFIER_ALIASES[p.toLowerCase()];": KEY_MATCH,
+  'commands/Palette.tsx: } else if (e.ctrlKey && e.key.toLowerCase() === "k") {': KEY_MATCH,
+  'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
+  "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
+  'look/motion.ts: return Math.round(Number(m[1]) * (m[2]?.toLowerCase() === "s" ? 1000 : 1));':
+    "reads a CSS time unit (s or ms), not words",
+  'command-errors.ts: .join("\\n");':
+    "the error's stack lines for the Output log, English by design",
+  'output/log.ts: .join("\\n")}`;': OUTPUT,
+  'output/log.ts: .join("\\n");': OUTPUT,
+  'project.ts: appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });':
+    OUTPUT,
+  'shell/ReportViewer.tsx: <ScrollText label="Recent edits" text={r.recentOperations.map(line).join("\\n")} />':
+    REPORT,
+  'shell/ReportViewer.tsx: `${e.level} ${e.source} ${e.text}${e.detail ? `\\n  ${e.detail.split("\\n").join("\\n  ")}` : ""}`,':
+    { reason: REPORT, count: 2 },
+  'shell/ReportViewer.tsx: .join("\\n")}': { reason: REPORT, count: 2 },
+  'shell/ReportViewer.tsx: .map((e) => `${e.t} ${e.level} ${e.msg}${e.data ? ` ${JSON.stringify(e.data)}` : ""}`)':
+    REPORT,
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
 };
@@ -83,53 +119,53 @@ const OPT_OUTS: Record<string, OptOut> = {
  */
 const NOT_YET_SWEPT: Record<string, number> = {
   "checks/builtin-sources.ts": 3,
-  "command-errors.ts": 3,
+  "command-errors.ts": 2,
   "commands/Palette.tsx": 6,
   "commands/ShortcutList.tsx": 3,
-  "commands/defaults.ts": 5,
-  "commands/keys.ts": 1,
-  "commands/project.ts": 4,
+  "commands/defaults.ts": 10,
+  "commands/project.ts": 8,
   "extension-api/host.ts": 1,
   "extensions/check-count/CheckCount.tsx": 5,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
   "layout/api.ts": 5,
-  "layout/commands.ts": 5,
-  "layout/drag.ts": 2,
+  "layout/commands.ts": 13,
+  "layout/drag.ts": 4,
   "layout/validate.ts": 1,
   "look/kit/Dialog.tsx": 1,
   "look/kit/Toast.tsx": 3,
   "output/OutputPanel.tsx": 6,
-  "output/log.ts": 2,
-  "panels/Checks.tsx": 5,
+  "output/status.tsx": 1,
+  "panels/Checks.tsx": 7,
   "panels/PanelErrorBoundary.tsx": 3,
   "panels/builtins.tsx": 5,
-  "panels/preview/GoToFrame.tsx": 3,
+  "panels/preview/GoToFrame.tsx": 4,
   "panels/preview/PreviewPanel.tsx": 6,
   "panels/preview/SafeArea.tsx": 2,
-  "panels/preview/Transport.tsx": 11,
-  "panels/preview/commands.ts": 18,
+  "panels/preview/Transport.tsx": 13,
+  "panels/preview/commands.ts": 36,
   "panels/preview/format.ts": 2,
-  "project.ts": 4,
+  "project.ts": 14,
   "shell/App.tsx": 4,
   "shell/CrashDialog.tsx": 10,
-  "shell/Dock.tsx": 10,
+  "shell/Dock.tsx": 12,
   "shell/FileDropOverlay.tsx": 6,
   "shell/PlaybackStatus.tsx": 4,
-  "shell/ReportViewer.tsx": 26,
-  "shell/SettingsDialog.tsx": 16,
+  "shell/ReportViewer.tsx": 22,
+  "shell/SettingsDialog.tsx": 17,
   "shell/StartScreen.tsx": 6,
   "store.ts": 2,
 };
 
 /** Every finding of the guard in one file (script or CSS), in the shared finding format. */
 export function textFindings(file: string, src: string): string[] {
-  if (file.endsWith(".css")) return textBuilders(src, "css").map((b) => finding(file, b.line));
+  if (file.endsWith(".css"))
+    return [...cssTexts(src), ...textBuilders(src, "css")].map((b) => finding(file, b.line));
   const jsx = /\.[jt]sx$/.test(file) ? jsxTexts(src) : [];
   return [
     ...jsx.map((h) => finding(file, h.line)),
     ...textLiterals(src)
-      .filter((h) => hasText(h.text))
+      .filter((h) => hasText(h.text) || (KEY_SHAPE.test(h.text) && h.where !== "key"))
       .map((h) => finding(file, h.line)),
     ...keyCalls(src)
       .filter((c) => c.key === null)
@@ -159,6 +195,36 @@ describe("the literal-text guard finds", () => {
     ["a description", 'const s = { description: "Kinetic fills in the file." };'],
     ["a notice", 'notice("Settings reset");'],
     ["a multi-line title", 'const c = {\n  title:\n    "Open Project",\n};'],
+    ["a joined child, text first", '<p>{"Frame " + n}</p>'],
+    ["a joined child, text last", '<p>{n + " clips"}</p>'],
+    ["a joined child after a call", '<p>{String(n) + " clips"}</p>'],
+    ["a value text", "<Slider aria-valuetext={`Frame ${f}`} />"],
+    ["a description attribute", '<b aria-description="Opens it" />'],
+    ["a role description", '<b aria-roledescription="slide" />'],
+    ["an aria placeholder", '<b aria-placeholder="Search" />'],
+    ["a value text function", "<Slider valueText={(v) => `${v} percent`} />"],
+    ["a heading", '<Dialog heading="Settings" />'],
+    ["children as an attribute", '<b children="Save" />'],
+    ["children as a key", 'const p = { children: "Save" };'],
+    ["a heading key", 'const p = { heading: "Settings" };'],
+    ["a text key", 'return { text: "Project reloaded" };'],
+    ["a text attribute", '<IconButton text="Fit" />'],
+    ["a content attribute", '<Meta content="Kinetic" />'],
+    ["an image alt", '<img alt="Logo" />'],
+    ["a menu category", 'registerCommand({ id: "a.b", category: "File" });'],
+    ["a confirm", 'confirm("Delete it?");'],
+    ["an alert", 'window.alert("Done");'],
+    ["a failure helper", 'fail("Couldn\'t show it");'],
+    ["a notify helper", 'deps.notify("Can\'t use it");'],
+    ["an error line", 'setError("Type a name.");'],
+    ["text content", 'el.textContent = "Save";'],
+    ["the window title", 'document.title = "Kinetic";'],
+    ["a pushed part", 'parts.push("project.json reloaded");'],
+    ["a quoted object key", 'const s = { "label": "Save" };'],
+    ["a one-word label", 'const s = { label: "fps" };'],
+    ["JSX after return", "function f() {\n  return <p>Save</p>;\n}"],
+    ["a raw key in an attribute", '<Row title="settings.section.video" />'],
+    ["text in an attribute's nested element", '<Button title={<b title="Open" />} />'],
   ])("%s", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
   });
@@ -180,6 +246,13 @@ describe("the literal-text guard finds", () => {
     ["upper case in code", "const s = title.toUpperCase();"],
     ["a cache key join (needs an opt-out)", 'const k = ids.join(",");'],
     ["a plus join", 'const s = keys.join("+");'],
+    ["a word choice on 1", 'const s = n === 1 ? "clip" : "clips";'],
+    ["a choice on more than 1", 'const s = n > 1 ? "clips" : "clip";'],
+    ["lower case in code", "const s = name.toLowerCase();"],
+    ["locale upper case", "const s = name.toLocaleUpperCase();"],
+    ["a textTransform style", '<b style={{ textTransform: "uppercase" }} />'],
+    ["a textTransform write", 'el.style.textTransform = "uppercase";'],
+    ["words glued with a middle dot", "const s = `${name} · Kinetic`;"],
   ])("%s (text builder)", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
   });
@@ -196,12 +269,18 @@ describe("the literal-text guard finds", () => {
     expect(css(".a { text-transform: capitalize; }")).toHaveLength(1);
     expect(css(".a { text-transform: none; }")).toEqual([]);
   });
+
+  it("words in CSS content, but not symbols", () => {
+    const css = (s: string): string[] => textFindings(join(UI_DIR, "x.css"), s);
+    expect(css('.a::after { content: "Loading"; }')).toHaveLength(1);
+    expect(css('.a::after { content: ""; }')).toEqual([]);
+    expect(css('.a::after { content: "·"; }')).toEqual([]);
+  });
 });
 
 describe("the literal-text guard leaves alone", () => {
   it.each([
     ["a key through t", '<Button title={t("app.open")} />'],
-    ["a key-shaped title", '<Row title="kinetic.appearance.uiScale" />'],
     ["a class name", '<div className="k-x" />'],
     ["a value child", "<p>{name}</p>"],
     ["a label from a value", "<IconButton aria-label={label} />"],
@@ -218,6 +297,15 @@ describe("the literal-text guard leaves alone", () => {
     ["nested elements", "<p>\n  <Icon />\n  {label}\n</p>"],
     ["a JSX prop that is not text", '<Icon size="sm" tone="bad" />'],
     ["an apostrophe in a nested child", '<p>{on && <b>{t("a.b")}</b>}</p>'],
+    ["a generic arrow function", "const id = <T,>(a: T) => a;"],
+    ["a console object", 'console.log({ title: "debug" });'],
+    ["a console message", "console.error(`Command ${id} failed`, e);"],
+    ["a key map", 'const names = { alt: "Alt" };'],
+    ["an empty join", 'const s = chars.join("");'],
+    ["a key joined in a registry", 'const s = { title: "settings." + "section.video" };'],
+    ["an optional t", '<b title={t?.("a.b")} />'],
+    ["a cast key", '<b title={t("a.b" as StringKey)} />'],
+    ["a symbol in a value", "<Row aria-valuetext={`${a} / ${b}`} />"],
   ])("%s", (_what, src) => {
     expect(fixture(src), src).toEqual([]);
   });

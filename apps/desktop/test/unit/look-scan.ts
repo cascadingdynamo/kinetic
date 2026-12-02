@@ -393,6 +393,11 @@ export function kitClasses(): Set<string> {
 export interface TextHit {
   line: string;
   text: string;
+  /**
+   * Where `textLiterals` found it: a JSX attribute, an object key's value (a registry entry may
+   * hold a key there), or a call's argument, an assignment or a pushed part.
+   */
+  where?: "attr" | "key" | "call";
 }
 
 /** The strings-key shape (plan Global Constraints): dotted, lower-case first letter. */
@@ -465,6 +470,8 @@ function prevChar(text: string, i: number): string {
  */
 function startsJsx(text: string, i: number): boolean {
   if (!/[A-Za-z>]/.test(text[i + 1] ?? "")) return false;
+  // a generic arrow function: <T,>(a: T) => a, <T extends X>(…)
+  if (/^<[A-Za-z_$][\w$]*\s*(?:,|extends\b)/.test(text.slice(i, i + 80))) return false;
   const before = prevChar(text, i);
   if (before === "" || "(,=?:[{};&|>!".includes(before)) return true;
   return /\b(?:return|yield|default)\s*$/.test(text.slice(Math.max(0, i - 12), i));
@@ -489,9 +496,9 @@ function valueLiterals(expr: string, offset: number): { index: number; text: str
     // a value starts the expression, follows ?, :, ??, || or &&, or opens a group (not a call)
     const opensValue =
       before === "" ||
-      /(?:\?|:|\?\?|\|\||&&)$/.test(before) ||
+      /(?:\?|:|\?\?|\|\||&&|\+)$/.test(before) ||
       /(?:^|[^\w$)\]\s])\s*\($/.test(before);
-    const closesValue = after === "" || /^(?::|\)|\?\?|\|\|)/.test(after);
+    const closesValue = after === "" || /^(?::|\)|\?\?|\|\||\+)/.test(after);
     if (opensValue && closesValue) out.push({ index: offset + at, text: m[0].slice(1, -1) });
   }
   return out;
@@ -614,26 +621,51 @@ export function jsxTexts(src: string): TextHit[] {
     .map((t) => ({ line: lineAt(text, t.index), text: t.text }));
 }
 
-/** Props whose value is shown text: as JSX attributes and as object keys. */
+/** JSX attributes whose value is shown text. */
 export const TEXT_PROPS = [
   "title",
   "aria-label",
   "ariaLabel",
+  "aria-valuetext",
+  "ariaValueText",
+  "aria-description",
+  "ariaDescription",
+  "aria-roledescription",
+  "ariaRoleDescription",
+  "aria-placeholder",
+  "ariaPlaceholder",
   "placeholder",
   "label",
   "hint",
   "tooltip",
   "alt",
   "legend",
+  "heading",
+  "children",
+  "text",
+  "content",
+  "valueText",
 ];
-/** Object keys whose value is shown text (besides TEXT_PROPS). */
-export const TEXT_KEYS = ["description", "message"];
-/** Calls whose first argument is shown text. */
-export const TEXT_CALLS = ["toast", "notice"];
+/**
+ * Object keys whose value is shown text: the props above except `alt` and `content` (as keys they
+ * are a key map and CSS), and these.
+ */
+export const TEXT_KEYS = ["description", "message", "category"];
+const OBJECT_TEXT_KEYS = [
+  ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),
+  ...TEXT_KEYS,
+];
+/** Calls whose arguments are shown text (`window.confirm(`, `deps.notify(` too). */
+export const TEXT_CALLS = ["toast", "notice", "confirm", "alert", "fail", "notify", "setError"];
+/** Arrays whose pushed parts are shown text (`parts.push("project.json reloaded")`). */
+export const TEXT_ARRAYS = ["parts"];
+/** A `t(` call just before a literal: the literal is a key, read by keyCalls. */
+const KEY_ARG = /(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(\s*$/;
 
 /** Literals in a value (an attribute's, an object key's or an argument's) except comparisons. */
 function literalsIn(
   text: string,
+  where: NonNullable<TextHit["where"]>,
   start: number,
   end: number,
   value: string = text.slice(start, end),
@@ -644,7 +676,19 @@ function literalsIn(
     const before = value.slice(0, at).trimEnd();
     const after = value.slice(at + m[0].length).trimStart();
     if (/[!=]==?$/.test(before) || /^[!=]==?/.test(after)) continue;
-    out.push({ line: lineAt(text, start + at), text: m[0].slice(1, -1) });
+    if (KEY_ARG.test(value.slice(0, at))) continue;
+    out.push({ line: lineAt(text, start + at), text: m[0].slice(1, -1), where });
+  }
+  return out;
+}
+
+/** `text` with every `console.*(…)` call blanked: debug output, never shown in the app. */
+function withoutConsole(text: string): string {
+  let out = text;
+  for (const m of text.matchAll(/(?<![\w$.])console\s*\.\s*\w+\s*\(/g)) {
+    const start = m.index ?? 0;
+    const end = skipBalanced(text, start + m[0].length, ")");
+    out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, " ") + out.slice(end);
   }
   return out;
 }
@@ -663,29 +707,50 @@ function valueEnd(text: string, i: number): number {
 }
 
 /**
- * Every string or template literal given as shown text: the value of a TEXT_PROPS attribute
- * (`title="Open"`, `aria-label={"Close"}`, `title={"Open " + name}`), of a TEXT_PROPS or
- * TEXT_KEYS object key (`label: "Interface size"`), and the first argument of `toast(` or
- * `notice(` (`.toast(` too). All literals are returned, key-shaped ones included (the usage check
- * reads those); the guard keeps the ones that `hasText`. A literal compared with `===` is not text.
+ * Every string or template literal given as shown text, with where it was found:
+ * - "attr": the value of a TEXT_PROPS attribute (`title="Open"`, `aria-label={"Close"}`,
+ *   `title={"Open " + name}`, `valueText={(v) => \`${v} percent\`}`);
+ * - "key": the value of an OBJECT_TEXT_KEYS key (`label: "Interface size"`, `"label": …`);
+ * - "call": the first argument of a TEXT_CALLS call (`toast(`, `.toast(`, `confirm(`…), a value
+ *   assigned to `textContent`, `innerText` or `document.title`, and a part pushed to `parts`.
+ * Key-shaped literals are returned too (the usage check reads those as keys). Not returned: a
+ * literal compared with `===`, a `t("…")` argument (keyCalls reads it), and anything inside a
+ * `console.*(…)` call.
  */
 export function textLiterals(src: string): TextHit[] {
-  const text = prepare(src);
+  const text = withoutConsole(prepare(src));
   const out: TextHit[] = [];
   const jsx = scanJsx(text);
   for (const a of jsx.attrs)
     if (TEXT_PROPS.includes(a.name))
-      out.push(...literalsIn(text, a.start, a.end, jsx.own(a.start, a.end)));
-  const keys = [...TEXT_PROPS, ...TEXT_KEYS].map((k) => k.replace(/-/g, "\\-")).join("|");
+      out.push(...literalsIn(text, "attr", a.start, a.end, jsx.own(a.start, a.end)));
+  const keys = OBJECT_TEXT_KEYS.map((k) => k.replace(/-/g, "\\-")).join("|");
   for (const m of text.matchAll(new RegExp(`(?<![\\w$.-])(["']?)(?:${keys})\\1\\s*:(?!:)`, "g"))) {
     const start = (m.index ?? 0) + m[0].length;
-    out.push(...literalsIn(text, start, valueEnd(text, start)));
+    out.push(...literalsIn(text, "key", start, valueEnd(text, start)));
   }
   for (const m of text.matchAll(new RegExp(`(?<![\\w$])(?:${TEXT_CALLS.join("|")})\\s*\\(`, "g"))) {
     const start = (m.index ?? 0) + m[0].length;
-    out.push(...literalsIn(text, start, valueEnd(text, start)));
+    out.push(...literalsIn(text, "call", start, valueEnd(text, start)));
+  }
+  const pushed = new RegExp(`(?<![\\w$])(?:${TEXT_ARRAYS.join("|")})\\s*\\.\\s*push\\s*\\(`, "g");
+  for (const m of text.matchAll(pushed)) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "call", start, skipBalanced(text, start, ")") - 1));
+  }
+  const assigned = /(?:\.\s*(?:textContent|innerText)|(?<![\w$.])document\s*\.\s*title)\s*=(?!=)/g;
+  for (const m of text.matchAll(assigned)) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "call", start, valueEnd(text, start)));
   }
   return out;
+}
+
+/** Literal text in CSS: a `content` declaration whose quoted value holds a letter. */
+export function cssTexts(css: string): TextHit[] {
+  return cssDeclarations(css)
+    .filter((d) => d.prop === "content" && /["'][^"']*\p{L}/u.test(d.value))
+    .map((d) => ({ line: d.line, text: d.value }));
 }
 
 /**
@@ -695,9 +760,13 @@ export function textLiterals(src: string): TextHit[] {
 export function keyCalls(src: string): { line: string; key: string | null }[] {
   const text = prepare(src);
   const out: { line: string; key: string | null }[] = [];
-  for (const m of text.matchAll(/(?<![\w$])t\s*(?:<[^<>()]*>\s*)?\(/g)) {
+  for (const m of text.matchAll(/(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(/g)) {
     const start = (m.index ?? 0) + m[0].length;
-    const arg = text.slice(start, valueEnd(text, start)).trim();
+    // `t("a.b" as StringKey)` names its key: the cast changes nothing
+    const arg = text
+      .slice(start, valueEnd(text, start))
+      .trim()
+      .replace(/\s+as\s+[\w$.]+$/, "");
     const lit = /^(["'`])((?:(?!\1)[^\\])*)\1$/.exec(arg);
     const key =
       lit && !(lit[1] === "`" && (lit[2] as string).includes("${")) ? (lit[2] as string) : null;
@@ -707,10 +776,12 @@ export function keyCalls(src: string): { line: string; key: string | null }[] {
 }
 
 /**
- * Code that builds or re-cases text instead of using one message. Scripts: `.join(` with a literal
- * separator, calls to `plural(`, `pluralize(` or `count(`, the `=== 1 ? "" : "s"` family, and
- * `.toUpperCase(` / `.toLocaleUpperCase(`. CSS: a `text-transform` other than `none`. The scan
- * cannot tell text from, say, a cache key: those are opt-outs with their reason.
+ * Code that builds or re-cases text instead of using one message. Scripts: `.join(` with a
+ * non-empty literal separator, calls to `plural(`, `pluralize(` or `count(`, a choice on 1
+ * (`n === 1 ? "" : "s"`, `n === 1 ? "clip" : "clips"`, `n > 1 ? …`), words glued with " · " in a
+ * literal (`` `${name} · Kinetic` ``), `.toUpperCase(`, `.toLowerCase(` and their locale forms,
+ * and a `textTransform` style. CSS: a `text-transform` other than `none`. The scan cannot tell
+ * text from, say, a cache key: those are opt-outs with their reason.
  */
 export function textBuilders(
   src: string,
@@ -726,16 +797,22 @@ export function textBuilders(
     for (const m of text.matchAll(re)) out.push({ index: m.index ?? 0, what: what(m) });
   };
   add(
-    /\.\s*join\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.)*)\1\s*\)/g,
+    /\.\s*join\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.)+)\1\s*\)/g,
     (m) => `join(${m[1]}${m[2]}${m[1]})`,
   );
   add(/(?<![\w$.])(plural|pluralize|count)\s*\(/g, (m) => `${m[1]}(`);
+  const lit = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/.source;
   add(
-    /(?:[!=]==?|[<>]=?)\s*1\s*\?\s*(["'`])\w{0,3}\1\s*:\s*(["'`])\w{0,3}\2/g,
-    () => '=== 1 ? "" : "s"',
+    new RegExp(`(?:[!=]==?|[<>]=?)\\s*1\\s*\\?\\s*(?:${lit})\\s*:\\s*(?:${lit})`, "g"),
+    () => "a choice on 1",
   );
-  add(/\.\s*(to(?:Locale)?UpperCase)\s*\(/g, (m) => `${m[1]}(`);
+  add(new RegExp(lit, "g"), (m) =>
+    /\p{L}/u.test(literalWords(m[0])) && / · /.test(m[0]) ? "glue" : "",
+  );
+  add(/\.\s*(to(?:Locale)?(?:Upper|Lower)Case)\s*\(/g, (m) => `${m[1]}(`);
+  add(/\btextTransform\s*(?::|=(?!=))\s*(?!["'`]none["'`])\S/g, () => "textTransform");
   return out
+    .filter((o) => o.what !== "")
     .sort((a, b) => a.index - b.index)
     .map((o) => ({ line: lineAt(text, o.index), what: o.what }));
 }
