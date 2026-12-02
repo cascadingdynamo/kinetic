@@ -267,18 +267,22 @@ describe("checks", () => {
 
   it("the status bar count opens the Live Checks panel", async () => {
     const { a } = await open("problems");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe("1"),
-    );
+    // The one error is Boom's clip error: it exists only once the preview worker has bundled and
+    // drawn the component (0.2-1 s at load 28 alone, longer beside other launches), so the wait
+    // gets the bound this file gives that first draw everywhere else, not vi.waitFor's 1 s.
+    await a.waitFor("document.querySelector('[data-status=checks]')?.dataset.count === '1'", {
+      label: "the status bar counts Boom's clip error",
+      timeoutMs: 15_000,
+    });
     expect(
       await a.ui(
         "document.querySelector('[data-status=checks] button').getAttribute('aria-label')",
       ),
     ).toBe("1 error");
     await a.ui("document.querySelector('[data-status=checks] button').click()");
-    await vi.waitFor(async () =>
-      expect(await a.ui("!!document.querySelector('[data-panel-body=checks]')")).toBe(true),
-    );
+    await a.waitFor("!!document.querySelector('[data-panel-body=checks]')", {
+      label: "the Live Checks panel open",
+    });
   });
 
   it("hanging draw() in playback: clip shows placeholder, playback continues, UI responds within 200 ms", async () => {
