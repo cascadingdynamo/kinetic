@@ -11,8 +11,14 @@
  */
 
 export interface HeartbeatOptions {
-  /** Silence longer than this means the page is frozen. */
+  /** Silence longer than this means the page is frozen (once warm, see `warm()`). */
   timeoutMs: number;
+  /**
+   * The limit until `warm()`: while the host has not drawn a frame yet, Chromium may hold the
+   * page's main thread until the GPU process has started, which from a cold disk takes seconds.
+   * Default: `timeoutMs`.
+   */
+  coldTimeoutMs?: number;
   /** How often `tick()` is called. */
   tickMs: number;
   /** Monotonic clock in ms. Default: performance.now. */
@@ -23,6 +29,7 @@ export class HeartbeatMonitor {
   private readonly now: () => number;
   private lastBeat: number;
   private lastTick: number;
+  private warmed = false;
 
   constructor(private readonly o: HeartbeatOptions) {
     this.now = o.now ?? (() => performance.now());
@@ -33,6 +40,14 @@ export class HeartbeatMonitor {
   /** A heartbeat (or any sign of life) arrived. */
   beat(): void {
     this.lastBeat = this.now();
+  }
+
+  /**
+   * The host has drawn a frame, so the GPU process is up: the normal limit applies from now on,
+   * for every later page too (a new page does not restart the GPU process).
+   */
+  warm(): void {
+    this.warmed = true;
   }
 
   /** Start counting afresh (new window, system resume). */
@@ -52,7 +67,8 @@ export class HeartbeatMonitor {
       return undefined;
     }
     const silent = t - this.lastBeat;
-    return silent >= this.o.timeoutMs ? silent : undefined;
+    const limit = this.warmed ? this.o.timeoutMs : (this.o.coldTimeoutMs ?? this.o.timeoutMs);
+    return silent >= limit ? silent : undefined;
   }
 }
 

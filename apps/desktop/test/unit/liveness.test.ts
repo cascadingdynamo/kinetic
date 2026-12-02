@@ -49,6 +49,38 @@ describe("HeartbeatMonitor", () => {
     expect(run(m, c, 500)).toBe(5000);
   });
 
+  // Until the host has drawn its first frame, Chromium may hold the page's main thread while the
+  // GPU process starts. From a cold disk that took 5 to 9 s on Ubuntu 24.04 runners (v0.6.0's
+  // release smoke): a 5 s limit killed a healthy page and the export failed with exit 70.
+  it("allows the longer cold limit until warm(), then the normal one", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    expect(run(m, c, 29500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(30000);
+    m.reset();
+    m.warm();
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
+  it("stays warm across reset(): the GPU process outlives a page", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.warm();
+    m.reset();
+    expect(run(m, c, 5000)).toBe(5000);
+  });
+
   it("reset() starts the count afresh", () => {
     const c = clock();
     const m = new HeartbeatMonitor({ timeoutMs: 5000, tickMs: 500, now: c.now });
