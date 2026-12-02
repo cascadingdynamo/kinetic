@@ -195,7 +195,7 @@ All changes, from timeline, inspector, CLI or AI, go through **edit operations**
 ### 7.5 Outside agents (AI first-class)
 
 - **File watching.** The app watches `project.json` and `components/`. External edits are validated. A valid change is applied as one history entry, so it can be undone in the UI. An invalid one is shown as a clear error banner while the last good state keeps running. The app never overwrites a newer external edit with stale in-memory state (detect the conflict, then reload).
-- **CLI** (`video-app` command, from `packages/project` + engine) for agents and scripts:
+- **CLI** (`video-app` command, from `packages/project` + engine) for agents and scripts. As built (v0.1.0), the CLI lives in `apps/desktop`, because validation needs the render worker:
   - `validate <project>`: full check with precise error paths.
   - `apply <project> <ops.json>`: apply edit operations exactly as the UI would.
   - `render-frame <project> --frame N --out f.png`: lets an agent *look* at its work.
@@ -248,7 +248,7 @@ Expected problems (bad project data, broken components, frozen draws) are handle
 - **Crash capture:** uncaught exceptions and unhandled rejections in every process, renderer/worker/child-process deaths, and native crashes via Electron's crash reporter with **uploading off** (dumps saved into `crashes/`).
 - **Crash report bundle:** one folder per crash holding `report.json` (versioned format: what happened, stack, app version, OS, Electron/Chromium/GPU info, recent edit operations, never project content) and the last log lines, plus the native dump if any.
 - **Local-first:** nothing leaves the machine by default. **Destinations** are pluggable sinks on the diagnostics module (local folder first; later "hand to Claude" via MCP, a GitHub issue on the owner's repo, or a crash service). Anything sent off-machine redacts home-directory paths.
-- **Surfaces:** the CLI `diagnostics` command (list/show/path) now. The "closed unexpectedly last time" dialog and report viewer come with the app shell (M2). MCP `get_crash_reports` comes with M7.
+- **Surfaces:** the CLI `diagnostics` command (list/show/path) now. The "closed unexpectedly last time" dialog and report viewer come with the app shell (M2). MCP `get_crash_reports` comes with the MCP server (M7 AI part 1, right after M3).
 
 ## 7.7 Built for change (extension points)
 
@@ -288,24 +288,8 @@ The foundation is judged on not breaking. Tests are part of every milestone:
 
 ## 9. Build order (milestones)
 
-Each milestone ends with something the owner can see and react to.
-
-**Status (2026-12-01):** milestones 0 and 1 shipped as **Kinetic v0.1.0**. As built, the CLI lives in `apps/desktop` (validation needs the render worker), not in `packages/project` as §7.5 first said.
-
-**Status (2026-12-01):** milestone 2 (app shell) shipped as **Kinetic v0.2.0**. Next: a drag-and-dock redesign round (prototype first), then milestone 3. Adding the app to Steam is not a priority for the owner.
-
-**Status (2026-12-01):** agreed order: this extension-API + fixes PR; then packaging (M5) and the drag-and-dock redesign (Option A, Quiet look) as their own PRs, both before M3; then M3; the MCP server right after M3 (moved from M7, as already allowed); then M4. Decision: [0007](../../decisions/0007-extension-api.md).
-
-**Status (2026-12-02):** packaging (M5) built: every release carries a Windows installer, a Linux AppImage and a `.deb` (x64 only; macOS dropped), smoke-tested on Ubuntu 22.04 and 24.04 before it is published. Linux is named by family (Ubuntu-based, Arch-based). Guide: [packaging](../../guide/packaging.md). Decision: [0008](../../decisions/0008-packaging-and-release.md).
-
-0. **Spikes (throwaway):** WebCodecs H.264 + AAC export inside Electron on the Steam Deck; font loading determinism; a docking-library bug hunt (reproduce what the owner hit).
-1. **Engine + project format, no UI:** schema, validation, built-in components, the component contract, resolve/render, the CLI with `validate`, `render-frame` and `export`. Result: an agent can make a real MP4 from a project folder.
-2. **App shell:** Electron window, panel system + layout persistence, Preview with playback, open project, file watching + hot reload, Problems panel.
-3. **Editing:** edit operations + history wired to Timeline and Inspector, keyframes in the UI, autosave, the `apply` CLI command.
-4. **Media + export UI:** assets panel, audio clips + mixing, export dialog with progress/cancel.
-5. **Packaging:** AppImage for Linux with a desktop entry (launch without a terminal, addable to Steam). Windows/macOS builds configured.
-6. **Hardware-adaptive performance:** capability probe, encoder ranking with verified test encodes, adaptive preview/render settings, Performance settings section.
-7. **AI integration:** MCP server, generated `AGENTS.md`, `inspect` command, example projects, then the in-app AI panel driving local Claude Code. (The MCP server can move earlier, right after milestone 3, since it's also the best way for an agent to test the app.)
+The current order, status and scope of every milestone live in the roadmap: [ROADMAP.md](../../../ROADMAP.md). Update that file, not this section.
+The original numbered M0–M7 list and its dated status notes are in git history (this section before 2026-12-02).
 
 ## 10. Open items
 
@@ -329,7 +313,7 @@ The owner agreed to these during milestone 1. Each needs its own design pass bef
   - **Edit linting** as Problems: reading time vs. text on screen, safe areas, extreme shot lengths, a hook in the first second, beat alignment, text contrast.
   - **Taste memory:** the owner's feedback is saved into the style guide.
   - **Variants:** the AI makes 2–3 versions and the owner picks one.
-- **Candidate AI tools (M7):** `describe_frame`, `render_contact_sheet`, `render_clip`, `preview_operations` (dry run), safe-area check, text measuring, and asset waveform / beat markers.
+- **Candidate AI tools (MCP server, M7 AI part 1; see the [roadmap](../../../ROADMAP.md)):** `describe_frame`, `render_contact_sheet`, `render_clip`, `preview_operations` (dry run), safe-area check, text measuring, and asset waveform / beat markers.
 - **Origin use case: interesting video from still images, cheap path first.**
   - Parallax from layered images (works today with `Image` and transform keyframes; needs a preset).
   - "Text behind subject".

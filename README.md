@@ -1,6 +1,6 @@
 # Kinetic
 
-Early development: not yet usable as an app.
+Early development: not yet usable as an app. What is done and what comes next: [ROADMAP.md](ROADMAP.md).
 
 A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder.
 
