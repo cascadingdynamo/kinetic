@@ -32,14 +32,16 @@ const STAGE_NAMES = [STAGE_MARKER, "dist", "node_modules", "package.json", "pack
 
 /**
  * Whether `name` (a path under apps/desktop/dist) goes into the package: not the test-only
- * entries, the test and source folders, or TypeScript's build cache (.tsbuildinfo).
+ * entries, the test and source folders, TypeScript's build cache (.tsbuildinfo), or the build
+ * stamp the dev launcher reads (build-mode.json, apps/desktop/bin/stale.mjs).
  */
 export function shipsFromDist(name) {
   return !(
     /^test-[^/\\]*\.cjs$/.test(name) ||
     name === "test" ||
     name === "src" ||
-    name === ".tsbuildinfo"
+    name === ".tsbuildinfo" ||
+    name === "build-mode.json"
   );
 }
 
