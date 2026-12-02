@@ -294,38 +294,38 @@ body.k-dragging * {
     background-color var(--k-dur-fast) var(--k-ease);
 }
 .k-drag-home.is-on {
-  border-color: var(--k-keep);
+  border-color: var(--k-drag-home-on);
   background: var(--k-drag-home-fill);
 }
 /* a tab target's body */
 .k-drag-wash {
   background: var(--k-drag-wash);
 }
-/* the planned group's exact box. Its side on the seam has no border and square corners: the bar
-   (as thick as the gutter) is that edge, so the slot reads as growing out of it. (The prototype
-   adds a 2px accent line there; a left or right one would be an accent side stripe.) */
+/* the planned group's exact box. Its side on the seam is a 2px edge with square corners: an
+   indicator of where the panel opens (the owner's call, 2026-12-02; look-stripes.test.ts exempts
+   exactly its left and right lines). */
 .k-drag-slot {
   border: var(--k-line-w) solid var(--k-slot-line);
   border-radius: var(--k-radius-dock);
   background: var(--k-slot-fill);
 }
 .k-drag-slot[data-edge="top"] {
-  border-width: 0 var(--k-line-w) var(--k-line-w);
+  border-top: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
   border-top-left-radius: 0;
   border-top-right-radius: 0;
 }
 .k-drag-slot[data-edge="bottom"] {
-  border-width: var(--k-line-w) var(--k-line-w) 0;
+  border-bottom: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
   border-bottom-left-radius: 0;
   border-bottom-right-radius: 0;
 }
 .k-drag-slot[data-edge="left"] {
-  border-width: var(--k-line-w) var(--k-line-w) var(--k-line-w) 0;
+  border-left: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
   border-top-left-radius: 0;
   border-bottom-left-radius: 0;
 }
 .k-drag-slot[data-edge="right"] {
-  border-width: var(--k-line-w) 0 var(--k-line-w) var(--k-line-w);
+  border-right: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
 }
@@ -337,16 +337,17 @@ body.k-dragging * {
 .k-drag-keep {
   border: 0 dashed var(--k-keep);
 }
+/* the 2px line drawn as two 1px dashed halves, top and bottom (or left and right) alike */
 .k-drag-keep[data-o="h"] {
-  border-top-width: var(--k-line-w-strong);
+  border-width: calc(var(--k-line-w-strong) / 2) 0;
 }
 .k-drag-keep[data-o="v"] {
-  border-width: 0 0 0 var(--k-line-w-strong);
+  border-width: 0 calc(var(--k-line-w-strong) / 2);
 }
 /* the selected segments, as thick as the gutter, so the slot's edge touches it */
 .k-drag-bar {
   border-radius: var(--k-radius-dock);
-  background: var(--k-accent);
+  background: var(--k-drag-bar);
 }
 /* while sliding along a seam, the bar and the slot move */
 .k-drag-slot.is-live,
@@ -384,9 +385,9 @@ body.k-dragging * {
   align-items: center;
   padding: 0 var(--k-tab-pad);
   overflow: hidden;
-  background: var(--k-accent-fill);
-  box-shadow: var(--k-shadow-tab-underline-active);
-  color: var(--k-text);
+  background: var(--k-drag-chip-fill);
+  box-shadow: var(--k-shadow-drag-chip);
+  color: var(--k-drag-chip-text);
   white-space: nowrap;
   animation: k-drag-chip-in var(--k-dur-fast) var(--k-ease);
 }
@@ -411,9 +412,9 @@ body.k-dragging * {
   height: var(--k-tab-h);
   padding: 0 var(--k-tab-pad);
   border-radius: var(--k-radius-dock);
-  background: var(--k-panel-2);
+  background: var(--k-drag-ghost-bg);
   box-shadow: var(--k-shadow-drag-ghost);
-  color: var(--k-text);
+  color: var(--k-drag-ghost-text);
   white-space: nowrap;
   transition: opacity var(--k-dur-fast) var(--k-ease);
 }

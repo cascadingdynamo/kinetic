@@ -156,6 +156,46 @@ function SlotMark({ slot }: { slot: Slot }) {
   );
 }
 
+/** Plays a CSS animation class again on the same element: off, a layout, on. */
+export function replay(
+  el: { classList: Pick<DOMTokenList, "add" | "remove">; offsetWidth: number },
+  cls: string,
+): void {
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+
+/** The bar. One element for the whole drag, so it keeps its transition; a new bump (a new
+    `bumps`) replays the nudge on it. */
+function BarMark({
+  bar,
+  live,
+  bump,
+}: {
+  bar: NonNullable<OverlayView["bar"]>;
+  live: boolean;
+  bump: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const played = useRef(bar.bumps);
+  useLayoutEffect(() => {
+    if (!bump || bar.bumps === played.current) return;
+    played.current = bar.bumps;
+    if (ref.current) replay(ref.current, "is-bump");
+  }, [bump, bar.bumps]);
+  return (
+    <div
+      ref={ref}
+      className={cx("k-drag-mark k-drag-bar", live && "is-live", bump && "is-bump")}
+      data-o={bar.o}
+      data-bump={bar.bump}
+      data-rect={rectAttr(bar)}
+      style={boxStyle(bar)}
+    />
+  );
+}
+
 /** The chip in the target strip, as wide as the dragged tab; the tabs from its index on make
     room for it. Placed after the first render, once the strip has been read. */
 function ChipMark({ chip, strip }: { chip: Chip; strip: OverlayDeps["strip"] }) {
@@ -260,21 +300,7 @@ export function DragLayer({
               style={boxStyle(view.keep)}
             />
           )}
-          {view.bar && (
-            <div
-              // a new bump is a new element, so its nudge plays again even when it looks the same
-              key={bump ? `bump${view.bar.bumps}` : "bar"}
-              className={cx(
-                "k-drag-mark k-drag-bar",
-                !view.slot?.fresh && "is-live",
-                bump && "is-bump",
-              )}
-              data-o={view.bar.o}
-              data-bump={view.bar.bump}
-              data-rect={rectAttr(view.bar)}
-              style={boxStyle(view.bar)}
-            />
-          )}
+          {view.bar && <BarMark bar={view.bar} live={!view.slot?.fresh} bump={bump} />}
           {view.chip && <ChipMark chip={view.chip} strip={strip} />}
           {view.ghost && (
             <div

@@ -802,6 +802,32 @@ describe.each([
     `${MARKS("k-seam-band")}.find((b) => (${v} ? b.h > b.w : b.w > b.h) &&
       ${x} >= b.x && ${x} <= b.x + b.w && ${y} >= b.y && ${y} <= b.y + b.h) ?? null`;
 
+  it("a toast shown before a drag that outlasts its time is still there after the drop; one raised during the drag joins after it", async () => {
+    // ours only (the window may also show its own, such as the Compact layout hint)
+    const TOASTS = `[...document.querySelectorAll('.k-toast-text')].map((t) => t.textContent)
+      .filter((t) => t.endsWith("the drag"))`;
+    const say = (text: string) =>
+      ui(`window.__kineticPreview.store.getState().toast(${JSON.stringify(text)}, "info")`);
+    await say("Before the drag");
+    await until(`${TOASTS}.includes("Before the drag")`, "toast shown");
+    const p = await pickUp("inspector");
+    expect(
+      await ui<string>("getComputedStyle(document.querySelector('.k-toasts')).visibility"),
+    ).toBe("hidden");
+    await say("During the drag");
+    // longer than the toast's 5 s: the drag is the point, so the time is too
+    await new Promise((r) => setTimeout(r, 6000));
+    expect(await ui<string[]>(TOASTS)).toEqual(["Before the drag"]);
+    const gone = change("!document.body.hasAttribute('data-dragging')", "dropped");
+    up(p);
+    await gone;
+    await until(`${TOASTS}.includes("During the drag")`, "late toast shown");
+    expect(await ui<string[]>(TOASTS)).toContain("Before the drag");
+    expect(
+      await ui<string>("getComputedStyle(document.querySelector('.k-toasts')).visibility"),
+    ).toBe("visible");
+  });
+
   it("at pick-up: scrims, bands and faint tracks on the seams and the side and bottom edges, the dashed home; Esc clears it all", async () => {
     const before = await ui<string>(SIG);
     // Inspector: Timeline alone can't use the bottom edge (that is today's layout), Inspector can

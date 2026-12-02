@@ -38,6 +38,12 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
       "the test cannot ask too; it needs a test hook saying the page has its answer.",
     lines: Array(6).fill("await new Promise((r) => setTimeout(r, 1500));"),
   },
+  "apps/desktop/test/integration/app-drag.test.ts": {
+    reason:
+      "deliberate timing, where the time is the point: a panel is held mid-drag for 6 s, longer " +
+      "than a toast's 5 s, to show the toast's timer waits for the drop.",
+    lines: ["await new Promise((r) => setTimeout(r, 6000));"],
+  },
   "apps/desktop/test/integration/app-kit-snapshots.test.ts": {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
     lines: ["await new Promise((r) => setTimeout(r, 500));"],

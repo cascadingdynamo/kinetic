@@ -69,7 +69,8 @@
     var(--k-text) 70%,
     transparent
   ); /* the safe-area outline */
-  /* The panel drag's track grammar (drag-and-dock design §2, Overlay.tsx). Shapes only: each
+  /* The panel drag's track grammar (drag-and-dock design §2, Overlay.tsx). Every mark has its
+     own token, so a theme can recolour the drag alone (look.md lists them). Shapes only: each
      panel's body dimmed, a band (the hit lane) around each faint track, the hovered seam's reach
      brighter with caps, the dashed home and keep (dashed means only "stays"), the accent slot,
      the neighbours' hairlines and the wash over a tab target's body. */
@@ -83,11 +84,20 @@
   --k-reach-cap: color-mix(in oklab, var(--k-text) 80%, transparent);
   --k-keep: color-mix(in oklab, var(--k-text) 85%, transparent);
   --k-drag-home: color-mix(in oklab, var(--k-text) 38%, transparent);
+  --k-drag-home-on: var(--k-keep); /* the home outline, lit: the drop keeps things */
   --k-drag-home-fill: color-mix(in oklab, var(--k-bg) 25%, transparent);
   --k-after: color-mix(in oklab, var(--k-text) 30%, transparent);
   --k-slot-fill: color-mix(in oklab, var(--k-accent) 15%, transparent);
   --k-slot-line: color-mix(in oklab, var(--k-accent) 50%, transparent);
+  --k-drag-slot-edge: var(--k-accent); /* the slot's 2px edge on the seam: where it opens */
+  --k-drag-bar: var(--k-accent); /* the selected segments on the seam */
   --k-drag-wash: color-mix(in oklab, var(--k-accent) 9%, transparent);
+  --k-drag-chip-fill: var(--k-accent-fill); /* the chip in a target strip */
+  --k-drag-chip-line: var(--k-accent); /* its underline */
+  --k-drag-chip-text: var(--k-text);
+  --k-drag-ghost-bg: var(--k-panel-2); /* the ghost: the tab, lifted */
+  --k-drag-ghost-line: var(--k-accent); /* its underline */
+  --k-drag-ghost-text: var(--k-text);
   /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
   --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
   /* the preview's safe-area overlay: a light veil over the covered bands (reads on dark video) */
@@ -108,8 +118,10 @@
   --k-shadow-tab-underline: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-tab-underline);
   --k-shadow-tab-underline-active: inset 0 calc(var(--k-line-w-strong) * -1) 0
     var(--k-tab-underline-active);
-  /* the drag's ghost: a tab lifted off its strip, with the focused tab's accent underline */
-  --k-shadow-drag-ghost: var(--k-shadow-tab-underline-active), var(--k-shadow);
+  /* the drag's chip and ghost: an underline like the focused tab's, and the ghost lifted */
+  --k-shadow-drag-chip: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-chip-line);
+  --k-shadow-drag-ghost:
+    inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-ghost-line), var(--k-shadow);
   --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
 
   /* Line widths */

@@ -43,7 +43,7 @@ vi.mock("react-dom/client", () => ({
   }),
 }));
 
-const { boxStyle, DragLayer, growStart, makeRoom, slotStart, createOverlay } = await import(
+const { boxStyle, DragLayer, growStart, makeRoom, replay, slotStart, createOverlay } = await import(
   "../../src/ui/layout/Overlay.js"
 );
 
@@ -356,6 +356,23 @@ describe("overlay: motion", () => {
     expect(has(calm, "is-bump")).toBe(false);
   });
 
+  it("a new bump replays the nudge on the same bar element (it keeps its transition)", () => {
+    const log: string[] = [];
+    const el = {
+      classList: {
+        remove: (c: string) => log.push(`-${c}`),
+        add: (c: string) => log.push(`+${c}`),
+      },
+      get offsetWidth() {
+        log.push("layout");
+        return 10;
+      },
+    };
+    replay(el, "is-bump");
+    // off, a layout in between so the browser sees the class leave, then on again
+    expect(log).toEqual(["-is-bump", "layout", "+is-bump"]);
+  });
+
   it("snapBack hides at once under reduced motion", () => {
     reduced = true;
     vi.stubGlobal("document", {
@@ -484,5 +501,122 @@ describe("overlay: the compass is gone", () => {
     const lines = [...units.matchAll(/"layout\/Overlay\.tsx: ([^"]*)"/g)].map((m) => m[1]);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toMatch(/^transform: `translate\(\$\{r\.x\}px, \$\{r\.y\}px\)`,$/);
+  });
+});
+
+describe("overlay: every mark is theme-able", () => {
+  const css = readFileSync(join(UI_DIR, "layout", "layout.css"), "utf8").replace(
+    /\/\*[\s\S]*?\*\//g,
+    "",
+  );
+  /** The overlay's rules: every rule whose selector names a .k-drag-* or .k-seam-* class. */
+  const rules = [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter((m) => /\.k-(drag|seam)-/.test(m[1] as string))
+    .map((m) => ({ sel: (m[1] as string).trim(), decls: cssDeclarations(`a{${m[2]}}`) }));
+  const PAINT =
+    /^(color|background(-color)?|border(-(top|right|bottom|left))?(-color)?|box-shadow|outline(-color)?|fill|stroke)$/;
+  /** A drag token (a theme recolours the drag alone through these), or a line width. */
+  const DRAG_TOKEN =
+    /^--k-(drag-[\w-]+|seam-[\w-]+|track(-[\w-]+)?|reach(-[\w-]+)?|keep|slot-[\w-]+|after|shadow-drag-[\w-]+|line-w(-[\w-]+)?)$/;
+
+  it("each colour, background, border colour and shadow is a drag token", () => {
+    const paint = rules.flatMap((r) =>
+      r.decls.filter((d) => PAINT.test(d.prop)).map((d) => ({ sel: r.sel, ...d })),
+    );
+    expect(paint.length).toBeGreaterThan(20);
+    const bad = paint.filter((d) => {
+      const vars = [...d.value.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1] as string);
+      const rest = d.value
+        .replace(/var\([^)]*\)/g, "")
+        .replace(/\b(solid|dashed|none|0|inset)\b/g, "");
+      return vars.some((v) => !DRAG_TOKEN.test(v)) || /[#(]|\b[a-z]{3,}\b/i.test(rest);
+    });
+    expect(bad.map((d) => `${d.sel} { ${d.prop}: ${d.value} }`)).toEqual([]);
+  });
+
+  it("the drag tokens are listed in look.md as theme-able", () => {
+    const tokens = readFileSync(join(UI_DIR, "look", "tokens.css"), "utf8");
+    const names = [...tokens.matchAll(/^\s*(--k-[\w-]+)\s*:/gm)]
+      .map((m) => m[1] as string)
+      .filter((n) => DRAG_TOKEN.test(n) && !n.startsWith("--k-line-w") && n !== "--k-drag-bump");
+    const used = new Set([...css.matchAll(/var\(\s*(--k-[\w-]+)/g)].map((m) => m[1]));
+    const guide = readFileSync(
+      join(UI_DIR, "..", "..", "..", "..", "docs", "guide", "look.md"),
+      "utf8",
+    );
+    for (const n of names) {
+      expect(used.has(n) || tokens.includes(`var(${n})`), `${n} is used`).toBe(true);
+      expect(guide, `${n} in look.md`).toContain(`\`${n}\``);
+    }
+  });
+});
+
+describe("overlay: the marks that must be seen meet 3:1 (WCAG 1.4.11)", () => {
+  const tokens = readFileSync(join(UI_DIR, "look", "tokens.css"), "utf8");
+  const raw = (name: string): string => {
+    const m = new RegExp(`${name}:\\s*([^;]+);`).exec(tokens);
+    if (!m) throw new Error(`no token ${name}`);
+    return (m[1] as string).replace(/\s+/g, " ").trim();
+  };
+  type Rgba = { r: number; g: number; b: number; a: number };
+  /** A token as a colour: a base hex, an alias, or a mix with transparent (an alpha). */
+  const colour = (name: string): Rgba => {
+    const v = raw(name);
+    const hex = /^#([0-9a-f]{6})$/i.exec(v);
+    if (hex) {
+      const n = Number.parseInt(hex[1] as string, 16);
+      return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255, a: 1 };
+    }
+    const alias = /^var\((--k-[\w-]+)\)$/.exec(v);
+    if (alias) return colour(alias[1] as string);
+    const mix = /^color-mix\(in oklab, var\((--k-[\w-]+)\) ([\d.]+)%, transparent\)$/.exec(v);
+    if (mix) return { ...colour(mix[1] as string), a: Number(mix[2]) / 100 };
+    throw new Error(`can't read ${name}: ${v}`);
+  };
+  const over = (fg: Rgba, bg: Rgba): Rgba => ({
+    r: fg.r * fg.a + bg.r * (1 - fg.a),
+    g: fg.g * fg.a + bg.g * (1 - fg.a),
+    b: fg.b * fg.a + bg.b * (1 - fg.a),
+    a: 1,
+  });
+  const lum = ({ r, g, b }: Rgba) => {
+    const f = (c: number) => {
+      const s = c / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+  };
+  const contrast = (a: Rgba, b: Rgba) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x) as [number, number];
+    return (hi + 0.05) / (lo + 0.05);
+  };
+
+  it("reach, bar, keep, home (at rest and lit) and the slot's edge on every surface they lie on", () => {
+    const scrim = colour("--k-drag-scrim");
+    const grounds: Record<string, Rgba> = {
+      bg: colour("--k-bg"),
+      panel: colour("--k-panel"),
+      "panel-2": colour("--k-panel-2"),
+      "dimmed panel": over(scrim, colour("--k-panel")),
+      "dimmed panel-2": over(scrim, colour("--k-panel-2")),
+      "lit band on a dimmed panel": over(
+        colour("--k-seam-band-on"),
+        over(scrim, colour("--k-panel")),
+      ),
+    };
+    const low: string[] = [];
+    for (const mark of [
+      "--k-reach",
+      "--k-drag-bar",
+      "--k-keep",
+      "--k-drag-home",
+      "--k-drag-home-on",
+      "--k-drag-slot-edge",
+    ])
+      for (const [g, ground] of Object.entries(grounds)) {
+        const c = contrast(over(colour(mark), ground), ground);
+        if (c < 3) low.push(`${mark} on ${g}: ${c.toFixed(2)}`);
+      }
+    expect(low).toEqual([]);
   });
 });
