@@ -40,6 +40,9 @@ describe("dev launcher", () => {
     expect(text).toContain("[Desktop Entry]");
     expect(text).toContain("Name=Kinetic (dev)");
     expect(text).toContain("Terminal=false");
+    // The app sets its Wayland app_id / X11 WM_CLASS to "kinetic" (app-identity.ts); the taskbar
+    // finds this entry, and its icon, through this line.
+    expect(text).toContain("\nStartupWMClass=kinetic\n");
     expect(text).toContain(
       `Exec=env ELECTRON_RUN_AS_NODE=1 "${f.electron}" "${join(f.root, "apps/desktop/bin/launch-dev.mjs")}"`,
     );

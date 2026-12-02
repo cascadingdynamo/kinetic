@@ -48,6 +48,8 @@ export interface AppHarness {
   title(): Promise<string>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
+  /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
+  desktopName(): Promise<string | null>;
   /** Sends one phase of a native drag of these files or folders over the window. */
   dragFiles(
     phase: "dragEnter" | "dragOver" | "drop" | "dragCancel",
@@ -153,6 +155,9 @@ export async function launchApp(o: {
     },
     async nativeMenu() {
       return await driver.call<boolean>({ cmd: "nativeMenu" });
+    },
+    async desktopName() {
+      return await driver.call<string | null>({ cmd: "desktopName" });
     },
     async dragFiles(phase, files) {
       await driver.call({ cmd: "dragFiles", phase, files });

@@ -4,7 +4,10 @@
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
 // and no test-*.cjs ships. The AppImage's AppRun must turn the sandbox off only when
-// `unshare -Ur true` fails (Decision B). The update metadata (latest.yml, latest-linux.yml; a
+// `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
+// .deb must say Name=Kinetic, Icon=kinetic and StartupWMClass=kinetic (the app's Wayland app_id /
+// X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
+// generic icon. The update metadata (latest.yml, latest-linux.yml; a
 // future updater reads them, issue #27) must exist and name this build's installer and AppImage.
 // Every tool runs with an argument array, never a shell.
 import { spawn } from "node:child_process";
@@ -103,6 +106,19 @@ async function asarFiles(file) {
   }
 }
 
+/** The lines the packaged .desktop entry must hold (each a whole line). */
+const DESKTOP_LINES = ["Name=Kinetic", "Icon=kinetic", "StartupWMClass=kinetic"];
+
+/** Checks the .desktop entry at `rel` under `root`. */
+async function checkDesktop(root, rel, label) {
+  const file = join(root, rel);
+  if (!existsSync(file)) return [`${label}: no ${rel}`];
+  const lines = (await readFile(file, "utf8")).split(/\r?\n/);
+  return DESKTOP_LINES.filter((l) => !lines.includes(l)).map(
+    (l) => `${label}: kinetic.desktop has no ${l}`,
+  );
+}
+
 const isTestFile = (p) => /(^|\/)test-[^/]*\.cjs$/.test(p);
 
 /** Checks one installed app folder (the one holding resources/app.asar). */
@@ -149,6 +165,7 @@ async function checkAppImage(file, tmp, label) {
   await mustRun(resolve(file), ["--appimage-extract"], tmp);
   const root = join(tmp, "squashfs-root");
   const problems = await checkApp(root, "linux", label);
+  problems.push(...(await checkDesktop(root, "kinetic.desktop", label)));
   const appRun = join(root, "AppRun");
   const text = existsSync(appRun) ? await readFile(appRun, "utf8") : "";
   if (!APPRUN_GUARD.test(text)) {
@@ -166,7 +183,10 @@ async function checkDeb(file, tmp, label) {
   const root = join(tmp, "data");
   await mkdir(root);
   await mustRun("tar", ["-xf", join(parts, data), "-C", root]);
-  return checkApp(root, "linux", label);
+  return [
+    ...(await checkApp(root, "linux", label)),
+    ...(await checkDesktop(root, "usr/share/applications/kinetic.desktop", label)),
+  ];
 }
 
 /** Update metadata electron-builder writes, and the package kind its `path:` must name. */

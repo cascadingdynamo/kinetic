@@ -23,6 +23,7 @@ type Cmd =
   | { id: number; cmd: "title" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
+  | { id: number; cmd: "desktopName" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -90,6 +91,10 @@ startWindowApp({
         return app.window.getTitle();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "desktopName":
+        // app.setDesktopName() writes it here, and Chromium takes the Wayland app_id and the X11
+        // WM_CLASS from it (the name without ".desktop"). Electron has no getter.
+        return process.env.CHROME_DESKTOP ?? null;
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
         if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");

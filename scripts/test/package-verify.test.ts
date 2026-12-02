@@ -24,6 +24,17 @@ fi
 exec "$BIN" "\${NO_SANDBOX[@]}" "\${args[@]}"
 `;
 
+/** The .desktop entry electron-builder writes (Name, Icon, StartupWMClass are what verify reads). */
+const DESKTOP_OK = `[Desktop Entry]
+Name=Kinetic
+Exec=AppRun %U
+Terminal=false
+Type=Application
+Icon=kinetic
+StartupWMClass=kinetic
+Categories=AudioVideo;
+`;
+
 const dirs: string[] = [];
 const temp = (name: string) => {
   const d = mkdtempSync(join(tmpdir(), `kinetic-verify-${name}-`));
@@ -78,6 +89,8 @@ function asar(files: string[]): Buffer {
 
 interface AppTree {
   esbuild: "win32-x64" | "linux-x64";
+  /** The embedded kinetic.desktop (Linux packages; default DESKTOP_OK, null for none). */
+  desktop?: string | null;
   extra?: string[];
   asarFiles?: string[];
 }
@@ -128,6 +141,8 @@ function fakeOut(f: Fake = GOOD): string {
     const app = join(work, "appimage-root");
     appTree(app, f.appImage);
     put(app, "AppRun", f.appImage.appRun ?? APPRUN_OK);
+    const entry = f.appImage.desktop === undefined ? DESKTOP_OK : f.appImage.desktop;
+    if (entry !== null) put(app, "kinetic.desktop", entry);
     const file = join(out, "Kinetic-1.2.3-linux-x64.AppImage");
     writeFileSync(
       file,
@@ -138,6 +153,8 @@ function fakeOut(f: Fake = GOOD): string {
   if (f.deb) {
     const data = join(work, "deb-data");
     appTree(join(data, "opt", "Kinetic"), f.deb);
+    const entry = f.deb.desktop === undefined ? DESKTOP_OK : f.deb.desktop;
+    if (entry !== null) put(data, "usr/share/applications/kinetic.desktop", entry);
     const parts = join(work, "deb-parts");
     mkdirSync(parts);
     writeFileSync(join(parts, "debian-binary"), "2.0\n");
@@ -209,6 +226,36 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       }),
     );
     expect(problems.join("\n")).toMatch(/AppRun.*unshare -Ur true/);
+  }, 60_000);
+
+  it("requires each Linux package's .desktop entry to name the app id, the name and the icon", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        appImage: {
+          esbuild: "linux-x64",
+          desktop: DESKTOP_OK.replace(/^StartupWMClass=.*\n/m, ""),
+        },
+        deb: { esbuild: "linux-x64", desktop: null },
+      }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-linux-x64.AppImage: kinetic.desktop has no StartupWMClass=kinetic",
+      "kinetic_1.2.3_amd64.deb: no usr/share/applications/kinetic.desktop",
+    ]);
+    const renamed = await check(
+      fakeOut({
+        ...GOOD,
+        deb: {
+          esbuild: "linux-x64",
+          desktop: DESKTOP_OK.replace("Name=Kinetic", "Name=kinetic").replace(/^Icon=.*\n/m, ""),
+        },
+      }),
+    );
+    expect(renamed).toEqual([
+      "kinetic_1.2.3_amd64.deb: kinetic.desktop has no Name=Kinetic",
+      "kinetic_1.2.3_amd64.deb: kinetic.desktop has no Icon=kinetic",
+    ]);
   }, 60_000);
 
   it("requires the update metadata, naming this build's packages", async () => {

@@ -60,6 +60,9 @@ const lines = [
   `Exec=env ELECTRON_RUN_AS_NODE=1 ${quote(electron)} ${quote(launchDev)}`,
   "Terminal=false",
   "Categories=AudioVideo;Video;",
+  // The app's Wayland app_id / X11 WM_CLASS (WM_CLASS in apps/desktop/src/main/app-identity.ts):
+  // the taskbar finds this entry, and its icon, through it.
+  "StartupWMClass=kinetic",
 ];
 if (existsSync(icon)) lines.push(`Icon=${icon}`);
 const text = `${lines.join("\n")}\n`;

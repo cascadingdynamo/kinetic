@@ -4,6 +4,8 @@
 // (scripts/package/stage.mjs) and runs electron-builder with this file from the repo root.
 // Why each key: docs/superpowers/spikes/2026-12-02-packaging-spike.md.
 module.exports = {
+  // APP_ID in apps/desktop/src/main/app-identity.ts: the app sets the same id as its Windows
+  // AppUserModelID (a unit test keeps the two equal).
   appId: "io.github.cascadingdynamo.kinetic",
   productName: "Kinetic",
   copyright: "Kinetic",
@@ -24,6 +26,10 @@ module.exports = {
     // The deb's AppArmor profile and launcher are named after this.
     executableName: "kinetic",
     syncDesktopName: true,
+    // WM_CLASS in app-identity.ts: the window's Wayland app_id / X11 WM_CLASS, so the taskbar
+    // matches the running window to this entry and its icon. electron-builder would derive the
+    // same from desktopName; written out so verify.mjs and the unit test have one fixed value.
+    desktop: { entry: { StartupWMClass: "kinetic" } },
     maintainer: "Kinetic <noreply@users.noreply.github.com>",
     synopsis: "Code-first video editor",
     description: "Kinetic is a code-first, Remotion-like desktop video app.",
