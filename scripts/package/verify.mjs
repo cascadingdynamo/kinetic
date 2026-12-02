@@ -1,10 +1,15 @@
 // Checks the release packages in a folder before anyone installs them.
-// Usage: node scripts/package/verify.mjs <dir>   (prints each problem; exit 1 if any)
+// Usage: node scripts/package/verify.mjs <dir> --kind release|build
+//        (prints each problem; exit 1 if any)
+//
+// Versions (docs/VERSIONING.md "Build versions"): every package file name and the `version:` of
+// latest.yml / latest-linux.yml must fit the kind. A release is the plain next version
+// (`npm run version:next`); any other build is <next>-<N>. All of them must state one version.
 //
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
-// and no test-*.cjs ships. The AppImage's AppRun must turn the sandbox off only when
-// `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
+// and no test-*.cjs ships. The AppImage's AppRun must turn the sandbox off only
+// when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
 // .deb must say Name=Kinetic, Icon=kinetic and StartupWMClass=kinetic (the app's Wayland app_id /
 // X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
 // generic icon. The update metadata (latest.yml, latest-linux.yml; a
@@ -18,22 +23,31 @@ import { mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { checkVersion, gitVersions } from "./version.mjs";
 
 const MB = 1024 * 1024;
 
+/** Each package: its kind, the target that builds it, and its file name (the version is $1). */
 const PACKAGES = [
   {
     kind: "win",
-    pattern: /^Kinetic-.+-windows-x64-setup\.exe$/,
+    target: "win",
+    pattern: /^Kinetic-(.+)-windows-x64-setup\.exe$/,
     name: "Kinetic-<v>-windows-x64-setup.exe",
   },
   {
     kind: "appimage",
-    pattern: /^Kinetic-.+-linux-x64\.AppImage$/,
+    target: "linux",
+    pattern: /^Kinetic-(.+)-linux-x64\.AppImage$/,
     name: "Kinetic-<v>-linux-x64.AppImage",
   },
-  { kind: "deb", pattern: /^kinetic_.+_amd64\.deb$/, name: "kinetic_<v>_amd64.deb" },
+  {
+    kind: "deb",
+    target: "linux",
+    pattern: /^kinetic_(.+)_amd64\.deb$/,
+    name: "kinetic_<v>_amd64.deb",
+  },
 ];
 
 /** The esbuild package each target must carry, and the file inside it. */
@@ -209,9 +223,52 @@ async function checkDeb(file, tmp, label) {
 
 /** Update metadata electron-builder writes, and the package kind its `path:` must name. */
 const METADATA = [
-  { file: "latest.yml", kind: "win" },
-  { file: "latest-linux.yml", kind: "appimage" },
+  { file: "latest.yml", kind: "win", target: "win" },
+  { file: "latest-linux.yml", kind: "appimage", target: "linux" },
 ];
+
+/** The `name:` value of a small YAML file (electron-builder's update metadata), or "". */
+const yamlField = (text, name) =>
+  new RegExp(`^${name}:\\s*['"]?(.+?)['"]?\\s*$`, "m").exec(text)?.[1] ?? "";
+
+/**
+ * Problems with the versions of `targets`' packages and update metadata in `dir`: each must fit
+ * `expected` ({ kind: "release" | "build", next, latest }; see version.mjs) and all must state
+ * one version. `missing: false` leaves out "missing ..." (verify reports those itself).
+ */
+export async function versionProblems(
+  dir,
+  expected,
+  targets = ["linux", "win"],
+  { missing = true } = {},
+) {
+  const names = existsSync(dir) ? readdirSync(dir) : [];
+  const problems = [];
+  const seen = new Map();
+  const fits = (v, source, label) => {
+    const why = checkVersion(v, expected);
+    if (why) problems.push(`${label}${why}`);
+    else seen.set(v, [...new Set([...(seen.get(v) ?? []), source])]);
+  };
+  for (const p of PACKAGES.filter((p) => targets.includes(p.target))) {
+    const found = names.filter((n) => p.pattern.test(n));
+    if (found.length === 0 && missing) problems.push(`missing ${p.name}`);
+    for (const n of found) fits(p.pattern.exec(n)[1], "packages", `${n}: `);
+  }
+  for (const m of METADATA.filter((m) => targets.includes(m.target))) {
+    if (!names.includes(m.file)) {
+      if (missing) problems.push(`missing ${m.file} (update metadata)`);
+      continue;
+    }
+    const text = await readFile(join(dir, m.file), "utf8");
+    fits(yamlField(text, "version"), m.file, `${m.file}: version `);
+  }
+  if (seen.size > 1) {
+    const list = [...seen].map(([v, from]) => `${v} (${from.join(", ")})`).join(", ");
+    problems.push(`versions differ: ${list}`);
+  }
+  return problems;
+}
 
 /** Problems with the update metadata; `found` maps a package kind to its file name. */
 async function checkMetadata(dir, names, found) {
@@ -224,7 +281,7 @@ async function checkMetadata(dir, names, found) {
     const want = found[m.kind];
     if (!want) continue; // the missing package is already reported
     const text = await readFile(join(dir, m.file), "utf8");
-    const path = /^path:\s*['"]?(.+?)['"]?\s*$/m.exec(text)?.[1] ?? "";
+    const path = yamlField(text, "path");
     if (path !== want) problems.push(`${m.file}: path is "${path}", expected "${want}"`);
   }
   return problems;
@@ -233,10 +290,12 @@ async function checkMetadata(dir, names, found) {
 const CHECKS = { win: checkWin, appimage: checkAppImage, deb: checkDeb };
 
 /**
- * The problems with the packages in `dir` (empty = ok). `minBytes` is the size floor (50 MB; the
+ * The problems with the packages in `dir` (empty = ok). `expected` is the version rule they must
+ * fit ({ kind, next, latest }, see versionProblems). `minBytes` is the size floor (50 MB; the
  * tests lower it for their tiny fakes).
  */
-export async function verify(dir, { minBytes = 50 * MB } = {}) {
+export async function verify(dir, { minBytes = 50 * MB, expected } = {}) {
+  if (!expected) throw new Error("verify needs the expected version: { kind, next, latest }");
   const problems = [];
   const names = existsSync(dir) ? readdirSync(dir) : [];
   const byKind = {};
@@ -265,6 +324,7 @@ export async function verify(dir, { minBytes = 50 * MB } = {}) {
     }
   }
   problems.push(...(await checkMetadata(dir, names, byKind)));
+  problems.push(...(await versionProblems(dir, expected, ["linux", "win"], { missing: false })));
   // electron-builder's own unpacked trees (absent when only the packages were copied somewhere).
   for (const tree of ["win-unpacked", "linux-unpacked"]) {
     const root = join(dir, tree);
@@ -274,13 +334,27 @@ export async function verify(dir, { minBytes = 50 * MB } = {}) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
-  const dir = process.argv[2];
-  if (!dir) {
-    console.error("usage: node scripts/package/verify.mjs <dir>");
+  const args = process.argv.slice(2);
+  const dir = args[0];
+  const kind = args[args.indexOf("--kind") + 1];
+  if (
+    !dir ||
+    dir.startsWith("--") ||
+    !args.includes("--kind") ||
+    !["release", "build"].includes(kind)
+  ) {
+    console.error("usage: node scripts/package/verify.mjs <dir> --kind release|build");
     process.exit(2);
   }
-  const problems = await verify(dir);
+  const repo = resolve(fileURLToPath(import.meta.url), "../../..");
+  const expected = { kind, ...gitVersions(repo) };
+  console.log(
+    `Expecting ${kind} versions: next ${expected.next}, latest tag ${expected.latest ?? "none"}`,
+  );
+  const problems = await verify(dir, { expected });
   for (const p of problems) console.error(`problem: ${p}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`ok: ${PACKAGES.length} packages and their update metadata in ${dir}`);
+  console.log(
+    `ok: ${PACKAGES.length} packages and their update metadata in ${dir}, ${kind} versions`,
+  );
 }

@@ -6,7 +6,7 @@ name: Release
 # Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` runs, with a read-only
 # token, and the files are kept as a short-lived workflow artifact. It never touches releases.
 # Both package jobs build with .github/actions/build-packages, so the dry run builds what a
-# release builds.
+# release builds; only its version differs (docs/VERSIONING.md "Build versions").
 on:
   push:
     branches: [main]
@@ -119,8 +119,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The only release build: the plain version the draft was created for.
       - uses: ./.github/actions/build-packages
         with:
+          kind: release
           version: ${{ needs.draft.outputs.version }}
       - name: Upload to the draft
         env:
@@ -155,7 +157,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # A build, never a release: <next version>-<run number>, e.g. 0.6.0-42.
       - uses: ./.github/actions/build-packages
+        with:
+          kind: build
+          run: ${{ github.run_number }}
       - uses: actions/upload-artifact@v7
         with:
           name: kinetic-packages

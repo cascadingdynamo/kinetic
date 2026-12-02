@@ -1,15 +1,20 @@
 // Builds the release packages into apps/desktop/release/out.
-// Usage: npm run package [-- --linux] [-- --win] [-- --version <x.y.z>]   (default: both)
-// The version comes from --version, then KINETIC_VERSION, then the latest git tag (without its
-// "v"), then 0.0.0-dev. The release workflow passes the version it is about to publish.
+// Usage: npm run package [-- --linux] [-- --win] [-- --run <N>] [-- --release --version <x.y.z>]
+// (default: both targets). The version follows docs/VERSIONING.md "Build versions" (version.mjs):
+// a build is <next>-<N> (N = --run, 0 by default; the dry run passes the GitHub run number), a
+// release (--release, only the release workflow's package job) is the plain next version.
+// --version is checked against that rule, never trusted. After building, each package's version
+// is checked again (verify.mjs versionProblems).
 // Windows needs wine on PATH (electron-builder runs the NSIS uninstaller generator under it);
 // without wine it is skipped with one line saying why.
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { realPath, stage, within } from "./stage.mjs";
+import { versionProblems } from "./verify.mjs";
+import { buildVersion, gitVersions, packageArgs, windowsFileVersion } from "./version.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const staged = join(repo, "apps/desktop/release/app");
@@ -65,37 +70,36 @@ function onPath(name) {
     .some((dir) => dir && exts.some((e) => existsSync(join(dir, name + e))));
 }
 
-const SEMVER = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
+/** CI build-number variables electron-builder would otherwise append to the version. */
+const CI_BUILD_NUMBERS = [
+  "BUILD_NUMBER",
+  "TRAVIS_BUILD_NUMBER",
+  "APPVEYOR_BUILD_NUMBER",
+  "CIRCLE_BUILD_NUM",
+  "BUILD_BUILDNUMBER",
+  "CI_PIPELINE_IID",
+];
 
 /**
- * The version to build: `--version <v>`, then KINETIC_VERSION, then the latest tag without its
- * "v" (the same rule as apps/desktop/build.mjs), then 0.0.0-dev. A given value must be semver.
+ * electron-builder's environment for `target`: KINETIC_VERSION (build.mjs bakes it into the app,
+ * so the app shows the version it ships as), and for Windows the four-number file version
+ * (electron-builder.config.cjs reads KINETIC_WINDOWS_FILE_VERSION). No CI build number leaks in.
  */
-export function packageVersion(args, env, describeTag) {
-  const i = args.indexOf("--version");
-  const given = i >= 0 ? (args[i + 1] ?? "") : env.KINETIC_VERSION;
-  if (given !== undefined && given !== "") {
-    if (!SEMVER.test(given)) throw new Error(`"${given}" is not a version (x.y.z)`);
-    return given;
+export function builderEnv(env, target, version, platform = process.platform) {
+  const out = { ...env, KINETIC_VERSION: version };
+  for (const k of CI_BUILD_NUMBERS) delete out[k];
+  delete out.KINETIC_WINDOWS_FILE_VERSION;
+  if (target === "win") {
+    out.KINETIC_WINDOWS_FILE_VERSION = windowsFileVersion(version);
+    // From Linux/macOS: use the wine already on PATH (the bundled wine is not relied on).
+    if (platform !== "win32") out.USE_SYSTEM_WINE = "true";
   }
-  if (i >= 0) throw new Error('"" is not a version (x.y.z)');
-  try {
-    const v = describeTag().trim().replace(/^v/, "");
-    return SEMVER.test(v) ? v : "0.0.0-dev";
-  } catch {
-    return "0.0.0-dev";
-  }
+  return out;
 }
 
-const gitDescribe = () =>
-  execFileSync("git", ["describe", "--tags", "--abbrev=0"], {
-    cwd: repo,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "ignore"],
-  });
-
 async function build(target, version) {
-  // build.mjs bakes KINETIC_VERSION into the bundle, so the app shows the version it ships as.
+  const env = builderEnv(process.env, target, version);
+  // build.mjs (run by stage) bakes KINETIC_VERSION into the bundle.
   process.env.KINETIC_VERSION = version;
   await stage({ target, out: staged, version });
   const cli = join(repo, "node_modules/electron-builder/cli.js");
@@ -108,9 +112,6 @@ async function build(target, version) {
     "--publish",
     "never",
   ];
-  const env = { ...process.env };
-  // Windows from Linux/macOS: use the wine already on PATH (the bundled wine is not relied on).
-  if (target === "win" && process.platform !== "win32") env.USE_SYSTEM_WINE = "true";
   // Node runs electron-builder's JS entry directly: no shell, so no path is ever re-parsed.
   await new Promise((resolveRun, reject) => {
     const child = spawn(process.execPath, args, { cwd: repo, env, stdio: "inherit" });
@@ -125,11 +126,13 @@ async function build(target, version) {
 
 async function main() {
   const args = process.argv.slice(2);
+  const { kind, run, given } = packageArgs(args);
+  const { next, latest } = gitVersions(repo);
+  const version = buildVersion({ kind, next, latest, run, given });
+  console.log(`Packaging Kinetic ${version} (${kind})`);
   const wantLinux = args.includes("--linux");
   const wantWin = args.includes("--win");
   const both = !wantLinux && !wantWin;
-  const version = packageVersion(args, process.env, gitDescribe);
-  console.log(`Packaging Kinetic ${version}`);
   const targets = [];
   if (both || wantLinux) targets.push("linux");
   if (both || wantWin) {
@@ -145,6 +148,17 @@ async function main() {
   const cleared = await clearOutput(output, { targets });
   if (cleared.length > 0) console.log(`Cleared the old build output: ${cleared.join(", ")}`);
   for (const target of targets) await build(target, version);
+  const problems = await versionProblems(output, { kind, next, latest }, targets);
+  if (problems.length > 0) {
+    throw new Error(`the packages do not carry ${version}:\n${problems.join("\n")}`);
+  }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    await main();
+  } catch (e) {
+    console.error(`npm run package: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
+}

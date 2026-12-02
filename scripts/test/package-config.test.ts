@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const config = createRequire(import.meta.url)("../../apps/desktop/electron-builder.config.cjs") as {
@@ -79,5 +81,30 @@ describe("electron-builder config", () => {
       { from: "LICENSE", to: "LICENSE" },
       { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
     ]);
+  });
+});
+
+describe("electron-builder config: Windows file version", () => {
+  const load = (env: Record<string, string>) => {
+    const r = spawnSync(
+      process.execPath,
+      [
+        "-e",
+        'const c = require("./apps/desktop/electron-builder.config.cjs"); console.log(JSON.stringify({ v: c.buildVersion ?? null, n: c.buildNumber ?? null }))',
+      ],
+      {
+        cwd: join(import.meta.dirname, "../.."),
+        env: { ...process.env, ...env },
+        encoding: "utf8",
+      },
+    );
+    expect(r.status, r.stderr).toBe(0);
+    return JSON.parse(r.stdout) as { v: string | null; n: string | null };
+  };
+  it("uses the four numbers npm run package passes for the Windows build", () => {
+    expect(load({ KINETIC_WINDOWS_FILE_VERSION: "0.6.0.42" })).toEqual({ v: "0.6.0.42", n: "42" });
+  });
+  it("leaves the Linux build's version alone", () => {
+    expect(load({ KINETIC_WINDOWS_FILE_VERSION: "" })).toEqual({ v: null, n: null });
   });
 });

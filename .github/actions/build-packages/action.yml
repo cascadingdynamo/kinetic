@@ -5,14 +5,19 @@ description: >-
   job and the dry run, so the dry run builds exactly what a release builds. Needs a checkout with
   tags (fetch-depth 0).
 inputs:
+  kind:
+    description: >-
+      "release" (only the release workflow's package job; the packages are the plain next version)
+      or "build" (any other build; the packages are <next>-<run>). See docs/VERSIONING.md.
+    required: true
   version:
-    description: The version to build. Empty means the version this branch would release (or 0.0.0).
+    description: For a release, the version the draft was created for (npm run package checks it).
     required: false
     default: ""
-outputs:
-  version:
-    description: The version built.
-    value: ${{ steps.version.outputs.version }}
+  run:
+    description: For a build, its number (the GitHub run number).
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -33,30 +38,36 @@ runs:
     # electron-builder fetches its own Electron zips, so npm ci downloads no Electron here.
     - shell: bash
       run: npm ci
-    - name: Choose the version
-      id: version
-      shell: bash
-      env:
-        GIVEN: ${{ inputs.version }}
-      run: |
-        set -euo pipefail
-        if [ -n "$GIVEN" ]; then
-          VERSION="$GIVEN"
-        else
-          # Dry run: the version this branch would release, so the file names look real.
-          VERSION="$(bash scripts/next-version.sh)"
-          [ "$VERSION" != none ] || VERSION=0.0.0
-        fi
-        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+    # npm run package chooses the version (scripts/package/version.mjs) and checks it; verify
+    # checks every package and latest*.yml against the same rule.
     - name: Build the packages
       shell: bash
       env:
-        VERSION: ${{ steps.version.outputs.version }}
+        KIND: ${{ inputs.kind }}
+        VERSION: ${{ inputs.version }}
+        RUN: ${{ inputs.run }}
         WINEDEBUG: -all
         # No Mono/Gecko install prompts in a headless wine prefix.
         WINEDLLOVERRIDES: mscoree,mshtml=
-      run: npm run package -- --version "$VERSION"
+      run: |
+        set -euo pipefail
+        case "$KIND" in
+          release)
+            [ -n "$VERSION" ] || { echo "a release needs its version" >&2; exit 1; }
+            npm run package -- --release --version "$VERSION"
+            ;;
+          build)
+            [ -n "$RUN" ] || { echo "a build needs its run number" >&2; exit 1; }
+            npm run package -- --run "$RUN"
+            ;;
+          *)
+            echo "unknown kind \"$KIND\" (release or build)" >&2
+            exit 1
+            ;;
+        esac
     # Also requires latest.yml and latest-linux.yml naming these packages.
     - name: Verify the packages
       shell: bash
-      run: node scripts/package/verify.mjs "apps/desktop/release/out"
+      env:
+        KIND: ${{ inputs.kind }}
+      run: node scripts/package/verify.mjs apps/desktop/release/out --kind "$KIND"

@@ -3,7 +3,20 @@
 // electron-builder config for the release packages. `npm run package` stages the app folder
 // (scripts/package/stage.mjs) and runs electron-builder with this file from the repo root.
 // Why each key: docs/superpowers/spikes/2026-12-02-packaging-spike.md.
+
+// Windows file versions are four numbers. For the Windows build `npm run package` sets
+// KINETIC_WINDOWS_FILE_VERSION to X.Y.Z.N (0.6.0-42 -> 0.6.0.42, a release 0.6.0 -> 0.6.0.0;
+// scripts/package/version.mjs). Kinetic.exe's file and product versions and the installer's
+// file version become those four numbers; the full version (0.6.0-42) stays in the file names,
+// the installer's product version and the uninstall entry. The Linux build leaves both unset
+// (a build number would become the .deb's revision), so electron-builder uses the version as is.
+const windowsFileVersion = process.env.KINETIC_WINDOWS_FILE_VERSION || "";
+
 module.exports = {
+  ...(windowsFileVersion && {
+    buildVersion: windowsFileVersion,
+    buildNumber: windowsFileVersion.split(".")[3],
+  }),
   // APP_ID in apps/desktop/src/main/app-identity.ts: the app sets the same id as its Windows
   // AppUserModelID (a unit test keeps the two equal).
   appId: "io.github.cascadingdynamo.kinetic",

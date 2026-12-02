@@ -12,9 +12,23 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as verifier from "../package/verify.mjs";
 
-const { verify } = verifier as {
-  verify: (dir: string, opts?: { minBytes?: number }) => Promise<string[]>;
+interface Expected {
+  kind: "release" | "build";
+  next: string;
+  latest: string | null;
+}
+const { verify, versionProblems } = verifier as {
+  verify: (dir: string, opts: { minBytes?: number; expected: Expected }) => Promise<string[]>;
+  versionProblems: (
+    dir: string,
+    expected: Expected,
+    targets?: ("linux" | "win")[],
+  ) => Promise<string[]>;
 };
+
+/** The fakes default to a release of 1.2.3 after v1.2.2. */
+const RELEASE: Expected = { kind: "release", next: "1.2.3", latest: "1.2.2" };
+const BUILD: Expected = { kind: "build", next: "1.2.3", latest: "1.2.2" };
 
 const APPRUN_OK = `#!/bin/bash
 NO_SANDBOX=()
@@ -120,20 +134,26 @@ interface Fake {
   deb?: AppTree;
   /** The update metadata files and the `path:` each names (default: the 1.2.3 packages). */
   metadata?: Partial<Record<"latest.yml" | "latest-linux.yml", string | null>>;
+  /** The version in the file names and update metadata (default 1.2.3). */
+  version?: string;
+  /** The `version:` the update metadata states (default: `version`). */
+  metadataVersion?: string;
 }
 
-const METADATA = {
-  "latest.yml": "Kinetic-1.2.3-windows-x64-setup.exe",
-  "latest-linux.yml": "Kinetic-1.2.3-linux-x64.AppImage",
-};
+const metadataFor = (v: string) => ({
+  "latest.yml": `Kinetic-${v}-windows-x64-setup.exe`,
+  "latest-linux.yml": `Kinetic-${v}-linux-x64.AppImage`,
+});
 
-const GOOD: Required<Omit<Fake, "metadata">> = {
+const GOOD: Required<Pick<Fake, "win" | "appImage" | "deb">> = {
   win: { esbuild: "win32-x64" },
   appImage: { esbuild: "linux-x64" },
   deb: { esbuild: "linux-x64" },
 };
 
 function fakeOut(f: Fake = GOOD): string {
+  const v = f.version ?? "1.2.3";
+  const METADATA = metadataFor(v);
   const out = temp("out");
   const work = temp("work");
   if (f.win) {
@@ -142,11 +162,7 @@ function fakeOut(f: Fake = GOOD): string {
     const nsis = join(work, "nsis");
     mkdirSync(join(nsis, "$PLUGINSDIR"), { recursive: true });
     run(sevenZip, ["a", "-bd", "-t7z", join(nsis, "$PLUGINSDIR", "app-64.7z"), "."], app);
-    run(
-      sevenZip,
-      ["a", "-bd", "-t7z", join(out, "Kinetic-1.2.3-windows-x64-setup.exe"), "."],
-      nsis,
-    );
+    run(sevenZip, ["a", "-bd", "-t7z", join(out, `Kinetic-${v}-windows-x64-setup.exe`), "."], nsis);
   }
   if (f.appImage) {
     const app = join(work, "appimage-root");
@@ -154,7 +170,7 @@ function fakeOut(f: Fake = GOOD): string {
     put(app, "AppRun", f.appImage.appRun ?? APPRUN_OK);
     const entry = f.appImage.desktop === undefined ? DESKTOP_OK : f.appImage.desktop;
     if (entry !== null) put(app, "kinetic.desktop", entry);
-    const file = join(out, "Kinetic-1.2.3-linux-x64.AppImage");
+    const file = join(out, `Kinetic-${v}-linux-x64.AppImage`);
     writeFileSync(
       file,
       `#!/bin/sh\n[ "$1" = --appimage-extract ] || exit 2\ncp -R '${app}' squashfs-root\n`,
@@ -173,13 +189,7 @@ function fakeOut(f: Fake = GOOD): string {
     run("tar", ["-cJf", join(parts, "data.tar.xz"), "-C", data, "."]);
     run(
       "ar",
-      [
-        "rc",
-        join(out, "kinetic_1.2.3_amd64.deb"),
-        "debian-binary",
-        "control.tar.xz",
-        "data.tar.xz",
-      ],
+      ["rc", join(out, `kinetic_${v}_amd64.deb`), "debian-binary", "control.tar.xz", "data.tar.xz"],
       parts,
     );
   }
@@ -187,12 +197,15 @@ function fakeOut(f: Fake = GOOD): string {
     const path =
       f.metadata && name in f.metadata ? f.metadata[name as keyof typeof METADATA] : dflt;
     if (path)
-      writeFileSync(join(out, name), `version: 1.2.3\nfiles:\n  - url: ${path}\npath: ${path}\n`);
+      writeFileSync(
+        join(out, name),
+        `version: ${f.metadataVersion ?? v}\nfiles:\n  - url: ${path}\npath: ${path}\n`,
+      );
   }
   return out;
 }
 
-const check = (out: string) => verify(out, { minBytes: 0 });
+const check = (out: string, expected = RELEASE) => verify(out, { minBytes: 0, expected });
 
 describe.skipIf(process.platform !== "linux")("verify", () => {
   it("passes correct packages", async () => {
@@ -314,8 +327,100 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
 
   it("names a missing package and one too small", async () => {
     const out = fakeOut({ win: GOOD.win, appImage: GOOD.appImage });
-    const problems = await verify(out);
+    const problems = await verify(out, { expected: RELEASE });
     expect(problems.join("\n")).toMatch(/missing.*amd64\.deb/);
     expect(problems.join("\n")).toMatch(/windows-x64-setup\.exe.*50 MB/);
   }, 60_000);
+});
+
+/** An output folder of empty files with these names (version checks read only names and yml). */
+function namesOnly(files: Record<string, string>): string {
+  const out = temp("names");
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(out, name), body);
+  return out;
+}
+const yml = (v: string, path: string) => `version: ${v}\npath: ${path}\n`;
+const fakeNames = (v: string, meta = v) =>
+  namesOnly({
+    [`Kinetic-${v}-windows-x64-setup.exe`]: "",
+    [`Kinetic-${v}-linux-x64.AppImage`]: "",
+    [`kinetic_${v}_amd64.deb`]: "",
+    "latest.yml": yml(meta, `Kinetic-${v}-windows-x64-setup.exe`),
+    "latest-linux.yml": yml(meta, `Kinetic-${v}-linux-x64.AppImage`),
+  });
+
+describe("package versions (the build-version rule)", () => {
+  it("a release must be the plain next version", async () => {
+    expect(await versionProblems(fakeNames("1.2.3"), RELEASE)).toEqual([]);
+    const problems = await versionProblems(fakeNames("1.2.3-42"), RELEASE);
+    expect(problems).toEqual([
+      'Kinetic-1.2.3-42-windows-x64-setup.exe: "1.2.3-42": a release must be 1.2.3',
+      'Kinetic-1.2.3-42-linux-x64.AppImage: "1.2.3-42": a release must be 1.2.3',
+      'kinetic_1.2.3-42_amd64.deb: "1.2.3-42": a release must be 1.2.3',
+      'latest.yml: version "1.2.3-42": a release must be 1.2.3',
+      'latest-linux.yml: version "1.2.3-42": a release must be 1.2.3',
+    ]);
+  });
+
+  it("a build must be next-<number>", async () => {
+    expect(await versionProblems(fakeNames("1.2.3-42"), BUILD)).toEqual([]);
+    expect(await versionProblems(fakeNames("1.2.3-0"), BUILD)).toEqual([]);
+    const plain = await versionProblems(fakeNames("1.2.3"), BUILD);
+    expect(plain).toHaveLength(5);
+    expect(plain[0]).toBe(
+      'Kinetic-1.2.3-windows-x64-setup.exe: "1.2.3": a build must be 1.2.3-<number>',
+    );
+    const old = await versionProblems(fakeNames("1.2.2-5"), BUILD);
+    expect(old[0]).toMatch(/a build must be 1\.2\.3-<number>/);
+  });
+
+  it("refuses words", async () => {
+    const problems = await versionProblems(fakeNames("1.2.3-dev"), BUILD);
+    expect(problems).toHaveLength(5);
+    for (const p of problems) expect(p).toMatch(/no words/);
+  });
+
+  it("refuses a next version that is not greater than the latest tag", async () => {
+    const problems = await versionProblems(fakeNames("1.2.2-1"), {
+      kind: "build",
+      next: "1.2.2",
+      latest: "1.2.2",
+    });
+    expect(problems[0]).toMatch(/not greater than the latest tag v1\.2\.2/);
+  });
+
+  it("requires every package and the update metadata to state one version", async () => {
+    const problems = await versionProblems(fakeNames("1.2.3-42", "1.2.3-41"), BUILD);
+    expect(problems).toEqual([
+      "versions differ: 1.2.3-42 (packages), 1.2.3-41 (latest.yml, latest-linux.yml)",
+    ]);
+  });
+
+  it("checks only the given targets (npm run package -- --linux)", async () => {
+    const out = namesOnly({
+      "Kinetic-1.2.3-0-linux-x64.AppImage": "",
+      "kinetic_1.2.3-0_amd64.deb": "",
+      "latest-linux.yml": yml("1.2.3-0", "Kinetic-1.2.3-0-linux-x64.AppImage"),
+      // An earlier Windows build stays when only Linux is built.
+      "Kinetic-1.2.2-0-windows-x64-setup.exe": "",
+    });
+    expect(await versionProblems(out, BUILD, ["linux"])).toEqual([]);
+    expect(await versionProblems(out, BUILD, ["win"])).toEqual([
+      'Kinetic-1.2.2-0-windows-x64-setup.exe: "1.2.2-0": a build must be 1.2.3-<number>',
+      "missing latest.yml (update metadata)",
+    ]);
+  });
+
+  it.skipIf(process.platform !== "linux")(
+    "verify fails packages of the wrong kind and needs the expected kind",
+    async () => {
+      const out = fakeOut({ ...GOOD, version: "1.2.3-7" });
+      expect(await check(out, BUILD)).toEqual([]);
+      expect((await check(out, RELEASE)).join("\n")).toMatch(/a release must be 1\.2\.3/);
+      await expect(
+        verify(out, { minBytes: 0 } as unknown as { expected: Expected }),
+      ).rejects.toThrow(/expected/);
+    },
+    60_000,
+  );
 });

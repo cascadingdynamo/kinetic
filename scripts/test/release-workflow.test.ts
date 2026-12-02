@@ -134,6 +134,63 @@ describe("release workflow", () => {
     expect(jobs.package.steps.some((s) => s.uses === BUILD_ACTION)).toBe(true);
   });
 
+  it("only the package job builds a release; the dry run is a build numbered by the run", () => {
+    // GitHub expressions, written without "${" so the linter does not read them as templates.
+    const expr = (e: string) => `$${"{{"} ${e} }}`;
+    const withOf = (j: Job) => j.steps.find((s) => s.uses === BUILD_ACTION)?.with;
+    expect(withOf(jobs.package)).toEqual({
+      kind: "release",
+      version: expr("needs.draft.outputs.version"),
+    });
+    expect(withOf(jobs.dryRun)).toEqual({ kind: "build", run: expr("github.run_number") });
+    for (const [name, j] of Object.entries(release.jobs)) {
+      if (name === "package" || name === "package-dry-run") continue;
+      expect(
+        j.steps.some((s) => s.uses === BUILD_ACTION),
+        name,
+      ).toBe(false);
+    }
+    expect((buildAction.inputs?.kind as { required?: boolean } | undefined)?.required).toBe(true);
+  });
+
+  it("the build action passes the kind to npm run package and to verify", () => {
+    const steps = buildAction.runs.steps.filter((s) =>
+      /npm run package|scripts\/package\/verify\.mjs/.test(s.run ?? ""),
+    );
+    expect(steps.length).toBeGreaterThan(0);
+    const runSteps = (env: Record<string, string>) => {
+      const stub = 'npm() { echo "npm $*"; }\nnode() { echo "node $*"; }\n';
+      const out: string[] = [];
+      for (const s of steps) {
+        const r = spawnSync("bash", ["-c", stub + (s.run ?? "")], {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH, KIND: "", VERSION: "", RUN: "", ...env },
+        });
+        if (r.status !== 0) return { ok: false, out };
+        out.push(...r.stdout.trim().split("\n"));
+      }
+      return { ok: true, out };
+    };
+    expect(runSteps({ KIND: "release", VERSION: "0.6.0" })).toEqual({
+      ok: true,
+      out: [
+        "npm run package -- --release --version 0.6.0",
+        "node scripts/package/verify.mjs apps/desktop/release/out --kind release",
+      ],
+    });
+    expect(runSteps({ KIND: "build", RUN: "42" })).toEqual({
+      ok: true,
+      out: [
+        "npm run package -- --run 42",
+        "node scripts/package/verify.mjs apps/desktop/release/out --kind build",
+      ],
+    });
+    // A release needs its version, a build its run number, and no other kind exists.
+    expect(runSteps({ KIND: "release" }).ok).toBe(false);
+    expect(runSteps({ KIND: "build" }).ok).toBe(false);
+    expect(runSteps({ KIND: "dev", RUN: "1" }).ok).toBe(false);
+  });
+
   it("smoke-tests on exactly Ubuntu 22.04 and 24.04 without loosening AppArmor", () => {
     expect(jobs.smoke.strategy?.matrix?.os).toEqual(["ubuntu-22.04", "ubuntu-24.04"]);
     for (const s of jobs.smoke.steps) {
