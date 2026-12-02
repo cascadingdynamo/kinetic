@@ -66,7 +66,7 @@ describe("golden frame comparison", () => {
   });
 
   it("the CI tolerance still allows a sliver of differing pixels and no more", () => {
-    expect(CROSS_MACHINE.maxDiffRatio).toBe(0.001);
+    expect(CROSS_MACHINE).toEqual({ threshold: 0.1, includeAA: false, maxDiffRatio: 0.001 });
     expect(compareFrame(flat([0, 0, 0], [255, 255, 255]), flat([0, 0, 0]), CROSS_MACHINE).ok).toBe(
       false,
     );

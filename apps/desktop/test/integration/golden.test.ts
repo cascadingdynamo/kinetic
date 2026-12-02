@@ -27,6 +27,9 @@ const goldenDir = join(here, "..", "golden", inCi ? `${process.platform}-ci` : p
 const softInCi = inCi && !existsSync(goldenDir) && !process.env.UPDATE_GOLDEN;
 const FRAMES = [0, 45, 200, 420];
 const tolerance = inCi ? CROSS_MACHINE : EXACT;
+/** Local references are exact, so a new GPU driver, font or machine fails as well as a code change. */
+const REGENERATE =
+  ". If main fails the same way here and the frames look right, the machine changed: rewrite the references with UPDATE_GOLDEN=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts (docs/guide/rendering.md, Tests)";
 
 let d: Driver;
 beforeAll(async () => {
@@ -68,7 +71,7 @@ describe("hello-short golden frames", () => {
         const out = join(goldenDir, `hello-short-${frame}.diff.png`);
         writeFileSync(out, PNG.sync.write(cmp.diff));
         throw new Error(
-          `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ (max ${tolerance.maxDiffRatio * 100} %); diff image: ${out}`,
+          `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ (max ${tolerance.maxDiffRatio * 100} %); diff image: ${out}${inCi ? "" : REGENERATE}`,
         );
       }
     });
