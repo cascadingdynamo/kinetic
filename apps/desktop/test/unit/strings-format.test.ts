@@ -232,6 +232,14 @@ describe("checkMessage", () => {
     ).toEqual(["n", "track"]);
   });
 
+  it("gives each placeholder's kinds and each plural's selectors", () => {
+    const r = checkMessage(
+      "{n, plural, =0 {none} one {# clip in {track}} other {# clips in {track}}} {n, number}",
+    );
+    expect(r.kinds).toEqual({ n: ["number", "plural"], track: ["arg"] });
+    expect(r.plurals).toEqual([{ name: "n", selectors: ["=0", "one", "other"] }]);
+  });
+
   it("does not count quoted braces as placeholders", () => {
     expect(checkMessage("Kinetic fills in '{file}' and '{line}'.").placeholders).toEqual([]);
   });

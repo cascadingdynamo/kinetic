@@ -156,6 +156,8 @@ export async function launchApp(o: {
   openTimeoutMs?: number;
   /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
   openDelayMs?: number;
+  /** The folder of `<code>.json` language files main reads instead of its own (test hooks only). */
+  localesDir?: string;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
@@ -176,6 +178,7 @@ export async function launchApp(o: {
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
+      ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
     },
   }).catch((e: unknown) => {
     dropOwnDir();

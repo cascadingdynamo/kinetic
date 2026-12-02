@@ -37,6 +37,10 @@ const bridge: KineticBridge = {
       return () => ipcRenderer.off("app:notice", on);
     },
   },
+  strings: {
+    locales: () => ipcRenderer.invoke("strings:locales"),
+    load: (code) => ipcRenderer.invoke("strings:load", code),
+  },
   state: {
     get: () => ipcRenderer.invoke("state:get"),
     update: (patch) => ipcRenderer.invoke("state:update", patch),

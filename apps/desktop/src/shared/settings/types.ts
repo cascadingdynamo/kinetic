@@ -26,8 +26,15 @@ export type NumberKind = {
   step: number;
   unit?: "%" | "MB";
 };
-/** One of `options`; each option's `title` is a strings key. */
-export type EnumKind = { type: "enum"; options: readonly { value: string; title: string }[] };
+/**
+ * One option of an enum: its `title` is a strings key, or, for a name that is the same in every
+ * language (a language's own name, "Deutsch"), `name` is shown as is and never translated.
+ */
+export type EnumOption =
+  | { value: string; title: string; name?: never }
+  | { value: string; name: string; title?: never };
+/** One of `options`. */
+export type EnumKind = { type: "enum"; options: readonly EnumOption[] };
 export type StringKind = { type: "string"; maxLength: number };
 /** Any JSON, checked by the setting's own `schema`. It has no control: shown nowhere. */
 export type JsonKind = { type: "json" };

@@ -32,6 +32,7 @@ import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
 import {
@@ -56,6 +57,8 @@ export interface BridgeServices {
   lastSession?: LastSession | undefined;
   /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
   onCrashSeen?: (() => void) | undefined;
+  /** Where the language files are (`localesDirFor`); none means English only. */
+  localesDir?: string | undefined;
 }
 
 export interface BridgeHandlers {
@@ -79,6 +82,8 @@ const CHANNELS = [
   "settings:notice",
   "state:get",
   "state:update",
+  "strings:locales",
+  "strings:load",
   "window:setZoom",
   "window:setFullScreen",
   "window:isFullScreen",
@@ -146,6 +151,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (wc) wc.send("settings:changed", scope, id);
   });
   ipcMain.handle("state:get", () => services.settings.state.get());
+  // The language files: read-only, from the one folder, by a checked code (locales.ts).
+  const localesDir = services.localesDir;
+  ipcMain.handle("strings:locales", () =>
+    localesDir === undefined ? ["en"] : listLocales(localesDir),
+  );
+  ipcMain.handle("strings:load", (_e, code: unknown) =>
+    localesDir === undefined || typeof code !== "string" ? null : loadLocale(localesDir, code),
+  );
   ipcMain.handle("state:update", (e, patch: unknown) => {
     requireUi(e, "state:update");
     return services.settings.state.update(checkStatePatch(patch));

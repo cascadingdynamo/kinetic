@@ -1,5 +1,5 @@
 import { en } from "./en.js";
-import { checkMessage, formatMessage } from "./format.js";
+import { checkMessage, formatMessage, type PlaceholderKind } from "./format.js";
 import type { Slot, StringEntry } from "./types.js";
 
 /**
@@ -22,6 +22,7 @@ export interface LintFinding {
     | "note"
     | "placeholders"
     | "unknown-key"
+    | "plural-forms"
     | "empty"
     | "quotes"
     | "sentences";
@@ -217,6 +218,7 @@ export const KEY_NAMES: readonly string[] = [
 /** Capitalised inside sentence case too. */
 export const PROPER_NOUNS: readonly string[] = [
   "Kinetic",
+  "English",
   "Kate",
   "VS Code",
   "TikTok",
@@ -606,10 +608,32 @@ export function lintOptOuts(
   return out;
 }
 
+/** Whether a placeholder takes text or a number: a number and a plural both take a number. */
+const VALUE_CLASS: Record<PlaceholderKind, "text" | "number"> = {
+  arg: "text",
+  number: "number",
+  plural: "number",
+};
+
+/** The plural forms a language uses for the counts 0 to 1000 (`Intl.PluralRules`). */
+function countForms(code: string): Set<string> | null {
+  try {
+    const rules = new Intl.PluralRules(code);
+    const forms = new Set<string>();
+    for (let n = 0; n <= 1000; n++) forms.add(rules.select(n));
+    return forms;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * A language file against English: every key must exist in English and use exactly its
- * placeholder names (quoted braces are text). Case, ellipsis and the English word rules are
- * English-only and not run here.
+ * A language file against English: every key must exist in English; its text must not be empty;
+ * it must use exactly English's placeholder names, each taking what English gives it (a plain
+ * value stays plain: English may pass it a name; a number and a plural both take a number); and
+ * a plural that has any form besides `other` must have every form the language uses for counts
+ * from 0 to 1000 (Polish: one, few, many). A plural with only `other` says the same for every
+ * count, on purpose. Case, ellipsis and the English word rules are English-only and not run here.
  */
 export function lintLocale(
   code: string,
@@ -617,32 +641,58 @@ export function lintLocale(
   base: Record<string, StringEntry>,
 ): LintFinding[] {
   const out: LintFinding[] = [];
-  const namesIn = (text: string): string[] | string => {
+  const parsed = (text: string) => {
     try {
-      return [...checkMessage(text).placeholders].sort();
+      return checkMessage(text);
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
     }
   };
+  /** name -> what it takes, as "text" / "number" joined: "n:number", "track:text". */
+  const signature = (kinds: Record<string, PlaceholderKind[]>) =>
+    Object.keys(kinds)
+      .sort()
+      .map((name) => {
+        const classes = new Set((kinds[name] ?? []).map((k) => VALUE_CLASS[k]));
+        return `{${name}}${classes.has("text") ? "" : " as a number"}`;
+      });
+  const forms = countForms(code);
   for (const [key, text] of Object.entries(table)) {
     const entry = Object.hasOwn(base, key) ? base[key] : undefined;
     if (entry === undefined) {
       out.push({ key, rule: "unknown-key", message: `${code}: no English entry has this key` });
       continue;
     }
-    const local = namesIn(text);
+    if (typeof text !== "string" || text.trim() === "") {
+      out.push({ key, rule: "empty", message: `${code}: the translation is empty` });
+      continue;
+    }
+    const local = parsed(text);
     if (typeof local === "string") {
       out.push({ key, rule: "placeholders", message: `${code}: doesn't parse: ${local}` });
       continue;
     }
-    const english = namesIn(entry.text);
-    const want = typeof english === "string" ? [] : english;
-    if (local.join(",") !== want.join(","))
+    const english = parsed(entry.text);
+    const want = signature(typeof english === "string" ? {} : english.kinds);
+    const got = signature(local.kinds);
+    if (got.join(", ") !== want.join(", "))
       out.push({
         key,
         rule: "placeholders",
-        message: `${code}: placeholders {${local.join("}, {")}} differ from English {${want.join("}, {")}}`,
+        message: `${code}: placeholders ${got.join(", ") || "(none)"} differ from English ${want.join(", ") || "(none)"}`,
       });
+    if (!forms) continue;
+    for (const p of local.plurals) {
+      const has = new Set(p.selectors.filter((sel) => !sel.startsWith("=")));
+      if (has.size === 1 && has.has("other")) continue;
+      const missing = [...forms].filter((f) => !has.has(f));
+      if (missing.length > 0)
+        out.push({
+          key,
+          rule: "plural-forms",
+          message: `${code}: the plural {${p.name}} has no ${missing.join(", ")} form`,
+        });
+    }
   }
   return out;
 }

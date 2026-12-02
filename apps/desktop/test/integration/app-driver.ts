@@ -99,6 +99,10 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // the driver's own setting (from the harness), honoured by the app only with the test hooks
+  ...(process.env.KINETIC_TEST_LOCALES_DIR
+    ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
+    : {}),
 }).then((app) => {
   if (delayOpen) {
     // the path a later launch's folder takes (the first instance's second-instance event)

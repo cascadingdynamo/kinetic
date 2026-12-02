@@ -223,19 +223,40 @@ export function formatMessage(pattern: string, values: Values, locale: string): 
   return render(parse(pattern), values, locale, null);
 }
 
+/** How a placeholder is used: a plain value, a number, or a plural (`checkMessage`). */
+export type PlaceholderKind = "arg" | "number" | "plural";
+
 /**
  * Parses a message without formatting it: throws MessageError on bad syntax, else returns the
- * placeholder names in order of first use (quoted braces are text, not placeholders).
+ * placeholder names in order of first use (quoted braces are text, not placeholders), each name's
+ * kinds, and each plural's selectors (`one`, `few`, `=0`...).
  */
-export function checkMessage(pattern: string): { placeholders: string[] } {
-  const names = new Set<string>();
+export function checkMessage(pattern: string): {
+  placeholders: string[];
+  kinds: Record<string, PlaceholderKind[]>;
+  plurals: { name: string; selectors: string[] }[];
+} {
+  const kinds = new Map<string, Set<PlaceholderKind>>();
+  const plurals: { name: string; selectors: string[] }[] = [];
   const walk = (nodes: Node[]): void => {
     for (const node of nodes) {
       if (node.kind === "text" || node.kind === "pound") continue;
-      names.add(node.name);
-      if (node.kind === "plural") for (const b of node.branches.values()) walk(b);
+      let set = kinds.get(node.name);
+      if (!set) {
+        set = new Set();
+        kinds.set(node.name, set);
+      }
+      set.add(node.kind);
+      if (node.kind === "plural") {
+        plurals.push({ name: node.name, selectors: [...node.branches.keys()] });
+        for (const b of node.branches.values()) walk(b);
+      }
     }
   };
   walk(parse(pattern));
-  return { placeholders: [...names] };
+  return {
+    placeholders: [...kinds.keys()],
+    kinds: Object.fromEntries([...kinds].map(([name, set]) => [name, [...set].sort()])),
+    plurals,
+  };
 }

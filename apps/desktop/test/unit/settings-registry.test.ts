@@ -52,11 +52,32 @@ describe("defineSetting", () => {
         id: "kinetic.a.b",
         kind: {
           type: "enum",
-          options: [{ value: "en", title: "settings.appearance.language.en" }],
+          options: [{ value: "en", title: "settings.appearance.language.title" }],
         },
         default: "de",
       }),
     ).toThrow(/default/);
+  });
+
+  it("refuses an enum option twice, or one with neither or both of a title and a name", () => {
+    const withOptions = (options: unknown) => () =>
+      defineSetting({
+        ...base,
+        id: "kinetic.a.b",
+        kind: { type: "enum", options: options as { value: string; name: string }[] },
+        default: "en",
+      });
+    expect(withOptions([{ value: "en", name: "English" }])).not.toThrow();
+    expect(
+      withOptions([
+        { value: "en", name: "English" },
+        { value: "en", name: "English" },
+      ]),
+    ).toThrow(/twice/);
+    expect(withOptions([{ value: "en" }])).toThrow(/title key or a name/);
+    expect(withOptions([{ value: "en", name: "English", title: "a.b" }])).toThrow(
+      /title key or a name/,
+    );
   });
 
   it("refuses a default its own check rejects", () => {
@@ -315,17 +336,27 @@ describe("the core settings", () => {
     }
   });
 
-  it("name only strings keys: titles, descriptions, options and check messages", () => {
+  it("name only strings keys: titles, descriptions, option titles and check messages", () => {
     const keys = [
       ...CORE_SECTIONS.map((s) => s.title),
       ...CORE_SETTINGS.flatMap((s) => [
         s.title,
         ...(s.description ? [s.description] : []),
-        ...(s.kind.type === "enum" ? s.kind.options.map((o) => o.title) : []),
+        ...(s.kind.type === "enum"
+          ? s.kind.options.flatMap((o) => (o.title === undefined ? [] : [o.title]))
+          : []),
       ]),
       editor.check?.("code --goto"),
     ];
     for (const key of keys) expect(Object.hasOwn(en, key as string), String(key)).toBe(true);
+  });
+
+  it("name each language in itself, never by a strings key (no language file can rename one)", () => {
+    const language = byId("kinetic.appearance.language");
+    expect(language.kind).toEqual({ type: "enum", options: [{ value: "en", name: "English" }] });
+    expect(Object.keys(en).filter((k) => k.startsWith("settings.appearance.language."))).toEqual([
+      "settings.appearance.language.title",
+    ]);
   });
 
   it("give the editor command exemplar E29 as its description", () => {

@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { en, type Slot, type StringEntry } from "../../src/shared/strings/index.js";
 import {
@@ -344,6 +346,74 @@ describe("lintLocale", () => {
     expect(lintLocale("fr", { "a.open": "Ouvrir {name" }, base).map((f) => f.rule)).toEqual([
       "placeholders",
     ]);
+  });
+
+  it("fails an empty translation (the UI would show nothing)", () => {
+    expect(lintLocale("de", { "a.open": "" }, base).map((f) => f.rule)).toEqual(["empty"]);
+    expect(lintLocale("de", { "a.open": "  " }, base).map((f) => f.rule)).toEqual(["empty"]);
+  });
+
+  it("fails a placeholder of another kind: a plain value can't become a number or a plural", () => {
+    const b = {
+      "a.n": entry("description", "Frame {frame}."),
+      "a.num": entry("description", "Frame {frame, number}."),
+      "a.p": entry("description", "{n, plural, one {# clip} other {# clips}}."),
+    };
+    expect(lintLocale("de", { "a.n": "Bild {frame, number}." }, b).map((f) => f.rule)).toEqual([
+      "placeholders",
+    ]);
+    expect(
+      lintLocale("de", { "a.n": "{frame, plural, one {# Bild} other {# Bilder}}" }, b).map(
+        (f) => f.rule,
+      ),
+    ).toEqual(["placeholders"]);
+    expect(lintLocale("de", { "a.num": "Bild {frame}." }, b).map((f) => f.rule)).toEqual([
+      "placeholders",
+    ]);
+    // a number and a plural both take a number: either may stand for the other
+    expect(lintLocale("ja", { "a.p": "クリップ {n, number} 個" }, b)).toEqual([]);
+    expect(
+      lintLocale("de", { "a.num": "{frame, plural, one {# Bild} other {# Bilder}}" }, b),
+    ).toEqual([]);
+  });
+
+  it("fails a plural that lacks a form the language uses for counts", () => {
+    const b = { "a.p": entry("description", "{n, plural, one {# clip} other {# clips}}.") };
+    const polishShort = "{n, plural, one {# klip} other {# klipów}}";
+    const polish = "{n, plural, one {# klip} few {# klipy} many {# klipów} other {# klipu}}";
+    expect(lintLocale("pl", { "a.p": polishShort }, b).map((f) => f.rule)).toEqual([
+      "plural-forms",
+    ]);
+    expect(lintLocale("pl", { "a.p": polish }, b)).toEqual([]);
+    // only "other": the same words for every count, on purpose
+    expect(lintLocale("pl", { "a.p": "{n, plural, other {Klipy: #}}" }, b)).toEqual([]);
+    // French "many" is only for millions: counts up to 1000 need one and other
+    expect(lintLocale("fr", { "a.p": "{n, plural, one {# clip} other {# clips}}" }, b)).toEqual([]);
+    // =N branches don't stand in for a form
+    expect(
+      lintLocale("pl", { "a.p": "{n, plural, =2 {dwa} one {# klip} other {# klipów}}" }, b).map(
+        (f) => f.rule,
+      ),
+    ).toEqual(["plural-forms"]);
+  });
+});
+
+describe("the language files", () => {
+  const folder = resolve(__dirname, "../../src/shared/strings/locales");
+  const files = readdirSync(folder).filter((f) => f.endsWith(".json"));
+  const english = en as Record<string, StringEntry>;
+
+  it.each(files.length > 0 ? files : ["(none yet)"])("%s passes lintLocale", (file) => {
+    if (file === "(none yet)") return;
+    const table = JSON.parse(readFileSync(join(folder, file), "utf8"));
+    expect(lintLocale(file.replace(/\.json$/, ""), table, english)).toEqual([]);
+  });
+
+  it("the test pseudo-locale passes lintLocale", () => {
+    const table = JSON.parse(
+      readFileSync(resolve(__dirname, "../fixtures/locales/xx.json"), "utf8"),
+    );
+    expect(lintLocale("xx", table, english)).toEqual([]);
   });
 });
 

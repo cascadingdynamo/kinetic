@@ -1,5 +1,6 @@
 /**
- * The notices main hands the UI (`settings.notice`, `settings.onNotice`): one toast each. Main sends
+ * The notices main hands the UI (`settings.notice`, `settings.onNotice`), and the page's own
+ * language notice (ui/settings/language.ts): one toast each. Main sends
  * strings keys, never text, so the UI shows them in its own language (owner decision 3 of the
  * settings plan). `noticeText` is the only place a notice becomes words. Shared by main, preload
  * and UI: no Node, no electron.
@@ -16,7 +17,9 @@ export type Notice =
   | { key: "settings.notice.notUpdated"; reason?: string }
   | { key: "settings.notice.badValues" }
   | { key: "settings.notice.saveFailed" }
-  | { key: "app.notice.restarted" };
+  | { key: "app.notice.restarted" }
+  // from the page itself (ui/settings/language.ts): `language` is that language's own name
+  | { key: "settings.notice.languageUnavailable"; language: string };
 
 /** The same notice (its log reason aside): one already waiting isn't queued twice. */
 export function sameNotice(a: Notice, b: Notice): boolean {
@@ -38,5 +41,7 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":
       return t("app.notice.restarted");
+    case "settings.notice.languageUnavailable":
+      return t("settings.notice.languageUnavailable", { language: n.language });
   }
 }

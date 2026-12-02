@@ -121,6 +121,21 @@ export function schemaOf(def: AnySettingDef): z.ZodType {
  * Checks a declaration and returns it. Throws on an id that isn't `<owner>.<section>.<name>`, a
  * `json` kind without a schema, and a default that fails its own kind or check.
  */
+/** Each option has a value of its own and either a `title` (a strings key) or a `name`. */
+function checkEnumKind(id: string, kind: EnumSetting["kind"]): void {
+  const seen = new Set<string>();
+  for (const o of kind.options) {
+    if (seen.has(o.value)) throw new Error(`setting ${id}: the option "${o.value}" is there twice`);
+    seen.add(o.value);
+    const title = typeof o.title === "string" && o.title !== "";
+    const name = typeof o.name === "string" && o.name !== "";
+    if (title === name)
+      throw new Error(
+        `setting ${id}: the option "${o.value}" needs a title key or a name, not both`,
+      );
+  }
+}
+
 export function defineSetting(def: BooleanSetting): BooleanSetting;
 export function defineSetting(def: NumberSetting): NumberSetting;
 export function defineSetting(def: EnumSetting): EnumSetting;
@@ -131,6 +146,7 @@ export function defineSetting(def: AnySettingDef): AnySettingDef {
   if (!SETTING_ID.test(def.id))
     throw new Error(`setting id "${def.id}" is not <owner>.<section>.<name>`);
   if (isKind(def, "number")) checkNumberKind(def.id, def.kind);
+  if (isKind(def, "enum")) checkEnumKind(def.id, def.kind);
   const result = schemaOf(def).safeParse(def.default);
   if (!result.success)
     throw new Error(`setting ${def.id}: the default fails its own rules (${result.error.message})`);

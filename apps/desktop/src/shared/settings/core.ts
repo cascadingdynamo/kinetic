@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { languageOptions } from "../strings/languages.js";
 import { defineSetting, isKind, type SettingOfKind } from "./define.js";
 import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 
@@ -44,8 +45,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     id: "kinetic.appearance.language",
     section: "appearance",
     scope: "user",
-    // the locale files fill these at run time (only English ships)
-    kind: { type: "enum", options: [{ value: "en", title: "settings.appearance.language.en" }] },
+    // English only here: `coreSettings(codes)` puts this build's locale files on it (Task 8)
+    kind: { type: "enum", options: languageOptions(["en"]) },
     default: "en",
     title: "settings.appearance.language.title",
     keywords: ["locale", "translation"],
@@ -137,4 +138,22 @@ export function coreSetting<K extends SettingKind["type"]>(id: string, kind: K):
   const def = CORE_SETTINGS.find((d) => d.id === id);
   if (!def || !isKind(def, kind)) throw new Error(`no core ${kind} setting ${id}`);
   return def;
+}
+
+/** The language setting's id: its options are the locale files a build has. */
+export const LANGUAGE_ID = "kinetic.appearance.language";
+
+/**
+ * The language setting with these languages as its options (`languageOptions`: each named in
+ * itself, English always there). A new declaration: `CORE_SETTINGS` is never changed.
+ */
+export function withLanguages(codes: readonly string[]): SettingOfKind<"enum"> {
+  const def = coreSetting(LANGUAGE_ID, "enum");
+  return defineSetting({ ...def, kind: { type: "enum", options: languageOptions(codes) } });
+}
+
+/** `CORE_SETTINGS` with the language setting's options from this build's locale files. */
+export function coreSettings(codes: readonly string[]): AnySettingDef[] {
+  const language = withLanguages(codes);
+  return CORE_SETTINGS.map((d) => (d.id === LANGUAGE_ID ? language : d));
 }

@@ -16,6 +16,7 @@ import { registerOutputStatus } from "../output/status.js";
 import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
+import { takeLanguageNotice } from "../settings/language.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
 export function startShell(toast: (text: string, tone: "warn") => void): () => void {
@@ -28,7 +29,10 @@ export function startShell(toast: (text: string, tone: "warn") => void): () => v
   const offOutputStatus = registerOutputStatus(createKineticApi("output"));
   const offKeys = installKeyHandler(window);
   const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
-  // What went wrong at start (a settings file reset, say): one toast per notice, each once.
+  // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
+  // page's own language notice comes first.
+  const language = takeLanguageNotice();
+  if (language) toast(noticeText(language), "warn");
   const nextNotice = (): Promise<void> =>
     window.kinetic.settings.notice().then((n) => {
       if (!n) return;

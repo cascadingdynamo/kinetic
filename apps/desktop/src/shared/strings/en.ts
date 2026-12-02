@@ -42,11 +42,6 @@ export const en = {
     slot: "label",
     note: "Settings row label: the language of the interface; applies after a restart.",
   },
-  "settings.appearance.language.en": {
-    text: "English",
-    slot: "label",
-    note: "Option in the Language list: English. Each language is named in itself.",
-  },
   "settings.editing.editorCommand.title": {
     text: "Editor Command",
     slot: "label",
@@ -97,6 +92,11 @@ export const en = {
     text: "Couldn't save settings; recent changes revert on restart",
     slot: "toast",
     note: "Warning toast, shown once a session, when a settings or app state file couldn't be written (a full disk, say).",
+  },
+  "settings.notice.languageUnavailable": {
+    text: "Language “{language}” isn't available; using English",
+    slot: "toast",
+    note: "Warning toast at start: the chosen interface language has no usable file in this build (removed or damaged), so the interface is in English. {language} is that language's name in itself (Deutsch, polski), or its code. The setting keeps the choice.",
   },
   "app.notice.restarted": {
     text: "The window stopped responding and was restarted",

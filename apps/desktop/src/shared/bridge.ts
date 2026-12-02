@@ -69,6 +69,14 @@ export interface KineticBridge {
         couldn't be saved); returns the unsubscribe function. */
     onNotice(cb: (notice: Notice) => void): () => void;
   };
+  /** The interface languages (docs/guide/strings.md): this build's language files. */
+  strings: {
+    /** The language codes this build has a file for, sorted; English always. */
+    locales(): Promise<string[]>;
+    /** One language's texts by key; null for English, an unknown code or a file that can't be
+        used (missing, over 1 MiB, invalid JSON, a value that isn't text). */
+    load(code: string): Promise<Record<string, string> | null>;
+  };
   /** What the app remembers on its own (state.json): window, recent projects, layout, hints. */
   state: {
     get(): Promise<AppState>;

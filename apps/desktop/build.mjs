@@ -9,6 +9,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { strictStrings } from "./build-defines.mjs";
+import { copyLocales } from "./build-locales.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -151,3 +152,5 @@ await Promise.all([
 ]);
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
+// The language files (English is built into the bundles): dist/locales, read by main (locales.ts).
+copyLocales(join(root, "src/shared/strings/locales"), join(dist, "locales"));

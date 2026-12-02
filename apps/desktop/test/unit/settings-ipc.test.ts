@@ -335,3 +335,65 @@ describe("bridge promises, pinned (review M6)", () => {
     expect(changes()).toEqual([]);
   });
 });
+
+describe("the language setting and the locale files (plan Task 8)", () => {
+  const LANGUAGE = "kinetic.appearance.language";
+  const FIXTURES = join(__dirname, "../fixtures/locales");
+
+  async function startWithLocales(stored: Record<string, unknown> = {}) {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 2, values: stored }));
+    const { coreSettings } = await import("../../src/shared/settings/core.js");
+    const { listLocales } = await import("../../src/main/locales.js");
+    const loaded = await SettingsStores.load(
+      dir,
+      {},
+      () => {},
+      coreSettings(await listLocales(FIXTURES)),
+    );
+    service = new SettingsService(loaded);
+    const h = registerBridgeHandlers({
+      settings: service,
+      localesDir: FIXTURES,
+      getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+    });
+    dispose = () => h.dispose();
+    return loaded;
+  }
+
+  it("lists and loads the locale files", async () => {
+    await startWithLocales();
+    expect(await call("strings:locales", ui)).toEqual(["en", "xx"]);
+    const table = (await call("strings:load", ui, "xx")) as Record<string, string>;
+    expect(table["settings.section.appearance"]).toBe("Xx Àppéàràncé");
+    expect(await call("strings:load", ui, "../locales/xx")).toBeNull();
+    expect(await call("strings:load", ui, 42)).toBeNull();
+    expect(await call("strings:load", ui, "zz")).toBeNull();
+  });
+
+  it("accepts a language this build has a file for, and refuses one it hasn't", async () => {
+    await startWithLocales();
+    await call("settings:set", ui, "user", LANGUAGE, "xx");
+    expect(readJson("settings.json").values[LANGUAGE]).toBe("xx");
+    await expect(call("settings:set", ui, "user", LANGUAGE, "zz")).rejects.toThrow();
+  });
+
+  it("a stored language with a file is not a bad value", async () => {
+    const loaded = await startWithLocales({ [LANGUAGE]: "xx" });
+    expect(loaded.badIds).toEqual([]);
+    expect(loaded.notices).toEqual([]);
+  });
+
+  it("a stored language whose file is gone is the page's own notice, not a bad value", async () => {
+    const loaded = await startWithLocales({ [LANGUAGE]: "zz" });
+    expect(loaded.badIds).toEqual([]);
+    expect(loaded.notices).toEqual([]);
+    // kept as stored
+    expect(service.all().user[LANGUAGE]).toBe("zz");
+  });
+
+  it("a stored language that is no language code is a bad value", async () => {
+    const loaded = await startWithLocales({ [LANGUAGE]: 42 });
+    expect(loaded.badIds).toEqual([LANGUAGE]);
+    expect(loaded.notices).toEqual([{ key: "settings.notice.badValues" }]);
+  });
+});

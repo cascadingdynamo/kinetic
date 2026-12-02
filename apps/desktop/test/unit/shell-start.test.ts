@@ -52,6 +52,15 @@ vi.mock("../../src/ui/project.js", () => ({
   connectProject: step("connectProject"),
 }));
 
+let languageNotice: unknown = null;
+vi.mock("../../src/ui/settings/language.js", () => ({
+  takeLanguageNotice: () => {
+    const n = languageNotice;
+    languageNotice = null;
+    return n;
+  },
+}));
+
 const { startShell } = await import("../../src/ui/shell/start.js");
 
 beforeEach(() => {
@@ -96,6 +105,15 @@ describe("shell start", () => {
     failing = name;
     expect(() => startShell(() => {})).toThrow(`${name.replace("settings.", "")} failed`);
     expect(calls).not.toContain("connectProject");
+  });
+
+  it("toasts the page's own language notice first, once", () => {
+    languageNotice = { key: "settings.notice.languageUnavailable", language: "Deutsch" };
+    const toasts: string[] = [];
+    startShell((text) => toasts.push(text));
+    expect(toasts).toEqual(["Language “Deutsch” isn't available; using English"]);
+    startShell((text) => toasts.push(text));
+    expect(toasts).toHaveLength(1);
   });
 
   it("disposes everything it set up, the project connection first", () => {

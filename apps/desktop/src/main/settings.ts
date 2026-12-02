@@ -6,10 +6,11 @@
 
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { isPlainJson } from "../shared/plain-json.js";
-import { CORE_SETTINGS } from "../shared/settings/core.js";
+import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
 import type { AnySettingDef, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
+import { isLocaleCode } from "../shared/strings/languages.js";
 import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
 import {
   type MigrationLog,
@@ -33,6 +34,8 @@ export interface LoadedStores {
   notices: Notice[];
   /** Core settings whose stored value is bad (they use their default). */
   badIds: string[];
+  /** Kinetic's settings as this build declares them (`coreSettings`: its languages included). */
+  core: readonly AnySettingDef[];
 }
 
 /** The keyed file a core setting of user or machine scope lives in. */
@@ -46,24 +49,30 @@ export const SettingsStores = {
   /**
    * Migrates a v1 file if there is one, then loads the three files. Never throws. If the
    * migration can't write, this session runs on the migrated values in memory and the files stay
-   * as they were, so the next start tries again.
+   * as they were, so the next start tries again. `core` is Kinetic's settings as this build
+   * declares them (`coreSettings(listLocales(...))`, so a language with a file is a valid value).
+   * A stored language code without a file is not a bad value here: the page says so in its own
+   * notice (it uses English and keeps the setting).
    */
   async load(
     dir: string,
     io: Partial<SettingsIo> = {},
     log: MigrationLog = () => {},
+    core: readonly AnySettingDef[] = CORE_SETTINGS,
   ): Promise<LoadedStores> {
     const { stores, notices } = await loadFiles(dir, io, log);
-    const badIds = CORE_SETTINGS.filter((def) => {
-      const values = fileOf(stores, def)?.values();
-      return (
-        values !== undefined && resolveValue(def, values[def.id], Object.hasOwn(values, def.id)).bad
-      );
-    })
+    const badIds = core
+      .filter((def) => {
+        const values = fileOf(stores, def)?.values();
+        if (values === undefined || !Object.hasOwn(values, def.id)) return false;
+        const raw = values[def.id];
+        if (def.id === LANGUAGE_ID && isLocaleCode(raw)) return false;
+        return resolveValue(def, raw, true).bad;
+      })
       .map((def) => def.id)
       .sort();
     if (badIds.length > 0) notices.push(BAD_VALUES_NOTICE);
-    return { ...stores, notices, badIds };
+    return { ...stores, notices, badIds, core };
   },
 };
 
@@ -135,12 +144,13 @@ export function checkSettingWrite(
   scope: unknown,
   id: unknown,
   write: { value: unknown } | undefined,
+  core: readonly AnySettingDef[] = CORE_SETTINGS,
 ): asserts scope is FileScope {
   if (typeof scope !== "string" || !SCOPES.includes(scope as FileScope))
     throw new Error("the scope must be user or machine");
   if (typeof id !== "string") throw new Error("a setting id must be a string");
   if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
-  const def = CORE_SETTINGS.find((d) => d.id === id);
+  const def = core.find((d) => d.id === id);
   if (write) checkPlainJson(write.value, def ? MAX_CORE_VALUE_BYTES : MAX_VALUE_BYTES, id);
   if (def) {
     if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
@@ -163,7 +173,14 @@ export class SettingsService {
   private failedCb: ((e: unknown) => void) | undefined;
   private readonly listeners = new Set<(scope: FileScope, id: string) => void>();
 
-  constructor(private readonly stores: Pick<LoadedStores, "user" | "machine" | "state">) {
+  /** Kinetic's settings as this build declares them (its languages included). */
+  private readonly core: readonly AnySettingDef[];
+
+  constructor(
+    private readonly stores: Pick<LoadedStores, "user" | "machine" | "state"> &
+      Partial<Pick<LoadedStores, "core">>,
+  ) {
+    this.core = stores.core ?? CORE_SETTINGS;
     const once = (e: unknown) => {
       if (this.saveFailed) return;
       this.saveFailed = true;
@@ -205,14 +222,14 @@ export class SettingsService {
 
   /** Checks (`checkSettingWrite`), then stores `value` as given. Rejects with the reason. */
   async set(scope: unknown, id: unknown, value: unknown): Promise<void> {
-    checkSettingWrite(scope, id, { value });
+    checkSettingWrite(scope, id, { value }, this.core);
     await this.file(scope).set(id as string, value);
     this.emit(scope, id as string);
   }
 
   /** Removes the stored value, so the default applies. */
   async reset(scope: unknown, id: unknown): Promise<void> {
-    checkSettingWrite(scope, id, undefined);
+    checkSettingWrite(scope, id, undefined, this.core);
     await this.file(scope).remove(id as string);
     this.emit(scope, id as string);
   }

@@ -10,7 +10,12 @@
  * their defaults and a write rejects with "no project open".
  */
 import { isPlainJson } from "../../shared/plain-json.js";
-import { CORE_SECTIONS, CORE_SETTINGS } from "../../shared/settings/core.js";
+import {
+  CORE_SECTIONS,
+  CORE_SETTINGS,
+  LANGUAGE_ID,
+  withLanguages,
+} from "../../shared/settings/core.js";
 import { defineSetting, resolveValue, schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/settings/types.js";
 import { sendDiag } from "../diagnostics.js";
@@ -68,6 +73,17 @@ export function registerSetting(def: AnySettingDef): Unregister {
     settings.delete(def.id);
     settingsChanged();
   };
+}
+
+/**
+ * Puts this build's languages on the language setting (`withLanguages`: each named in itself,
+ * English always): an updated declaration in place of the registered one, never a change to
+ * `CORE_SETTINGS`. Its stored value is untouched; a language without a file reads as English.
+ */
+export function setLanguageOptions(codes: readonly string[]): void {
+  if (!settings.has(LANGUAGE_ID)) return;
+  settings.set(LANGUAGE_ID, withLanguages(codes));
+  settingsChanged();
 }
 
 /** Adds a section of the Settings dialog. Throws on an id already registered. */
@@ -133,6 +149,18 @@ export function isChanged(id: string): boolean {
   const r = resolve(id);
   if (!def || !r) return false;
   return JSON.stringify(r.value) !== JSON.stringify(def.default);
+}
+
+/**
+ * The value as stored (in the user or machine file), whether or not the setting can use it;
+ * undefined when none is. For a reader that must tell "nothing stored" from "stored but unusable"
+ * (the language: a code whose file is gone). Never write it back as is.
+ */
+export function storedValue(id: string): unknown {
+  const def = settings.get(id);
+  const scope = def ? fileScope(def.scope) : undefined;
+  if (!scope || !Object.hasOwn(stored[scope], id)) return undefined;
+  return stored[scope][id];
 }
 
 /** True when a value is stored that its setting can't use, so the default is in use. */

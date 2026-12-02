@@ -2,11 +2,13 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
+import { dirname } from "node:path";
+import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
-import { coreSetting } from "../shared/settings/core.js";
+import { coreSetting, coreSettings } from "../shared/settings/core.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -15,6 +17,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
@@ -35,6 +38,8 @@ export interface WindowAppOptions {
   testHooks?: boolean;
   /** Called with the folder of a later launch (the first instance keeps running). */
   onFolder?: (folder: string) => void;
+  /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
+  localesDir?: string;
 }
 
 export interface WindowApp {
@@ -72,8 +77,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
-  const stores = await SettingsStores.load(app.getPath("userData"), {}, (message, data) =>
-    diagnostics.log("warn", message, data),
+  // The languages this build has decide which language settings are valid (main and page alike).
+  const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
+  const stores = await SettingsStores.load(
+    app.getPath("userData"),
+    {},
+    (message, data) => diagnostics.log("warn", message, data),
+    coreSettings(await listLocales(localesDir)),
   );
   const { notices } = stores;
   for (const n of notices) diagnostics.log("warn", "Settings notice", { ...n });
@@ -114,6 +124,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsNotices: notices,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
+    localesDir,
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {

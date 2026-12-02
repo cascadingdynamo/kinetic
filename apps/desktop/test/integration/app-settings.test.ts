@@ -2,10 +2,11 @@
  * The Settings dialog in the real window (Ctrl+,). Set KINETIC_LOOK_SHOTS=<folder> to save a
  * screenshot of it.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp, newProfileDir } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -102,5 +103,52 @@ describe("settings dialog", () => {
     }
     press(app, "Escape");
     await until(app, `!${DIALOG}`);
+  });
+});
+
+describe("the language (plan Task 8)", () => {
+  const LOCALES = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
+  const LANGUAGE = "kinetic.appearance.language";
+  const toasts = (words: string) =>
+    `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes(${JSON.stringify(words)})).length`;
+
+  /** A profile whose settings.json holds `values`; removed after the test. */
+  function profile(values: Record<string, unknown>): string {
+    const dir = newProfileDir();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 2, values }));
+    return dir;
+  }
+
+  it("starts in the stored language: the first toast is already in it", async () => {
+    // a bad Interface Size gives main's "unusable values" toast, which the pseudo-locale translates
+    const dir = profile({ [LANGUAGE]: "xx", "kinetic.appearance.uiScale": "huge" });
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: LOCALES });
+      await until(app, `${toasts("Xx: sömé séttîngs wéré ünüsàblé")} === 1`);
+      expect(await app.ui(toasts("Some settings had unusable values"))).toBe(0);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("a language whose file is gone: English, one notice, and the setting is kept", async () => {
+    const dir = profile({ [LANGUAGE]: "zz" });
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: LOCALES });
+      await until(app, `${toasts("“zz”")} === 1`);
+      // main had nothing to say: no "unusable values" toast for a missing language file
+      expect(await app.ui("window.kinetic.settings.notice()")).toBeNull();
+      expect(await app.ui(toasts("unusable values"))).toBe(0);
+      await app.quit();
+      app = undefined;
+      const stored = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+      expect(stored.values[LANGUAGE]).toBe("zz");
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

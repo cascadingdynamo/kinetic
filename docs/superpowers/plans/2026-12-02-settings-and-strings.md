@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (the owner's standing choice) to implement this plan task by task. Each task gets a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks it against this plan, the spec and the issue comments before the next task starts. A whole-branch review runs at the end: the code-review plugin **plus a security pass** (Task 10 writes `project.json`, Task 11 reads a file the user picks, Task 8 reads locale files). UI tasks load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing), and the brief to every UI subagent says so. Copy tasks also load ux-writing. Steps use checkbox (`- [ ]`) syntax.
 
+**Risk tiers (owner, 2026-12-02):** High = full adversarial review until clean; Medium = full review plus one re-review; Low = grouped review gate. Reviewers fix trivial items directly.
+
 **Goal:** One settings registry (type, default, scope, validation, agent-access field) with four homes, settings split from state, import/export, a fixed-size Settings dialog with App and Project tabs, an extension door and a generated doc; and one strings file per locale with a copy lint, a literal-text guard, typed text slots in the kit and a sweep that moves all UI text into it.
 
 **Architecture:**
@@ -391,6 +393,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 ### Task 8: Locale files and the language setting
 
+**Risk:** Medium. Shared strings and settings infrastructure, with a visible language choice.
+
 "Adding a language = adding a file, no code changes" (owner, #21).
 
 **Files:**
@@ -426,7 +430,22 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 
 **Review note (from Task 4):** language names are autonyms ("English", "Deutsch") and are not translatable. `settings.appearance.language.en` is a key today, so a German file could carry "Englisch". When the options are filled at run time, take each option's title from its own locale file (each locale names itself), or keep the keys and mark their notes "do not translate" and have the lint or the locale loader refuse a translation. Decide here and pin it with a test.
+**As built (Task 8):**
+- **Main:** `main/locales.ts`: `listLocales(dir)`, `loadLocale(dir, code)` as planned (null also for `"en"`: English is built in, an `en.json` is never read; a `__proto__` key stays data), `MAX_LOCALE_BYTES`, and `localesDirFor(bundleDir, o)`: `locales` next to `main.cjs`, or `WindowAppOptions.localesDir` **only with the test hooks**. The app reads no new environment variable; only the test driver turns the harness's `launchApp({ localesDir })` into that option (`KINETIC_TEST_LOCALES_DIR`, driver-only). Bridge `strings.locales()` / `strings.load(code)` (channels `strings:locales`, `strings:load`; reads, so not `requireUi`, like `settings:all`).
+- **Build:** `apps/desktop/build-locales.mjs` `copyLocales(from, to)` empties `dist/locales/` and copies the `.json` files (a removed language must not linger in `dist/`); `stage.mjs` already ships `dist/` subfolders (assertion added in `package-output.test.ts`). The source folder holds only `.gitkeep`.
+- **Language names (the Task 4 review note, decided):** autonyms from `Intl.DisplayNames([code]).of(code)` (`shared/strings/languages.ts`: `languageName`, `languageOptions`, `isLocaleCode`), never strings keys. `EnumOption` is now `{ value, title }` (a key) **or** `{ value, name }` (shown as is); `defineSetting` refuses an option with neither or both, and a value twice. `settings.appearance.language.en` is deleted. Pinned in `settings-registry.test.ts` and `locales.test.ts`. Task 12's doc generator and Task 16's dialog must show `name` as is.
+- **Options at run time without mutating `CORE_SETTINGS`:** `coreSettings(codes)` / `withLanguages(codes)` in `shared/settings/core.ts` return new declarations (`LANGUAGE_ID` exported). Main lists the files at start and passes `coreSettings(...)` to `SettingsStores.load(dir, io, log, core)`; `LoadedStores.core` feeds `SettingsService`, so `checkSettingWrite` accepts a language that has a file. The page calls `setLanguageOptions(codes)` (registry: swaps in the new declaration).
+- **Missing language, one notice:** a stored, well-formed code with no file is **not** a bad value to main (no "unusable values" toast; a non-code value still is). The page (`ui/settings/language.ts`, `loadLanguage`, run in `main.tsx` right after `loadSettings`) uses English, keeps the setting, and queues `{ key: "settings.notice.languageUnavailable", language: <its own name> }` (a new member of `Notice`); `start.ts` toasts it first, once. A file that exists but can't be used gives the same notice. `storedValue(id)` (registry) reads the raw stored value for this.
+- **Late main:** `loadLanguage` waits at most 3 s (`LANGUAGE_WAIT_MS`) per call, never rejects, and on a late or failed answer renders in English **for that session** (logged). It does not switch later: the setting is `applies: "restart"`, and nothing re-renders the `t` calls (Task 7 review's locale-flash note: no flash at all, English stays).
+- **`lintLocale`** now also: `empty` (empty or non-text translation); placeholder kinds by what they take (a plain `{x}` stays plain, since English may pass it a word; `number` and `plural` are interchangeable, both numeric); `plural-forms` (new rule): a plural with any form besides `other` needs every form `Intl.PluralRules(code)` selects for counts 0–1000 (Polish one/few/many; French "many" is only for millions, so not required). **Deviation:** a hard finding, not a warning; a plural with only `other` is exempt (same words for every count, on purpose). `checkMessage` now also returns `kinds` and `plurals`. The optional length cap is not done.
+- **Deviation, fixture:** `xx.json` has no plural: English has no plural key yet, and a plural on a key English gives a plain value is refused by the kinds rule. Plurals are covered by the lint unit tests (inline tables).
+- **Tests:** `test/unit/locales.test.ts` (new), `settings-ipc.test.ts` (language block), `strings-lint.test.ts` (new rules, every file in the locales folder, the fixture), `strings-format.test.ts`, `settings-registry.test.ts`, `shell-start.test.ts`, `scripts/test/build-locales.test.ts` (new), integration `app-settings.test.ts` ("the language": the first toast in `xx`; `zz` gives English, one notice, the setting kept).
+- **New owner-facing text:** `settings.notice.languageUnavailable` (toast): "Language “{language}” isn't available; using English" ({language} is the language's own name, e.g. "Deutsch"). "English" joined the lint's `PROPER_NOUNS`.
+- **What Task 9 must know:** nothing in `packages/project` changed. `isPlainJson` (`apps/desktop/src/shared/plain-json.ts`) is desktop-side; `packages/project` can't import it, so `setProjectPref`'s JSON check needs its own (or a move down into `project`).
+
 ### Task 9: Project prefs, the minimal JSON edit and `setProjectPref`
+
+**Risk:** High. Writes project files.
 
 **Files:**
 - Modify: `packages/project/src/schema.ts` (`prefs: z.record(z.string(), z.unknown()).optional()` on `projectSchema`; `Project.prefs?: Record<string, unknown>`), `packages/project/src/serialize.ts` (`prefs` after `tracks`, keys sorted)
@@ -460,6 +479,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 ### Task 10: Project and project-local scopes in the app, and Undo/Redo
 
+**Risk:** High. Project scopes, undo and redo.
+
 **Files:**
 - Create: `apps/desktop/src/main/project-write.ts`, `apps/desktop/src/main/project-local.ts`
 - Modify: `apps/desktop/src/main/ipc.ts`, bridge, preload (`project.applyOperation`, `project.localPrefs`, `project.setLocalPref`)
@@ -486,6 +507,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 5: Commit** `feat(settings): project and project-local scopes, with undo and redo`.
 
 ### Task 11: Settings import and export
+
+**Risk:** High. Imports and exports settings files.
 
 **Files:**
 - Create: `apps/desktop/src/main/settings-transfer.ts`
@@ -516,6 +539,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 ### Task 12: The generated settings doc
 
+**Risk:** Low. The generated settings doc.
+
 **Files:**
 - Modify: `scripts/docs/generate.ts` (a generator for `docs/generated/settings.md`)
 - Create: `docs/generated/settings.md` (by `npm run docs:gen`, never by hand); doc map (desktop area)
@@ -536,6 +561,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 ## ▲ Boundary: everything below waits until drag-dock has merged to main ▲
 
 ### Task 13: Merge main after drag-dock
+
+**Risk:** High. Merges main after drag-dock.
 
 **Precondition:** `git log origin/main` contains the drag-dock merge. If it does not, stop and report; do not merge `origin/drag-dock` directly.
 
@@ -562,6 +589,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - After merging drag-dock, every layout that is saved (state `layout`, presets, and any new persisted snapshot such as a safe-zone or focus layout) must go through `layout.serialize()` or `plainLayout()`; main refuses `toJSON()` output with `undefined` in it. Conflicts at f2873da are only in the kit (Tooltip.tsx, look-kit.test.ts, look.md, kit-focus and kit-rest PNGs); `layout/api.ts` merges cleanly.
 
 ### Task 14: The extension API door (kineticApi 0.4.0)
+
+**Risk:** High. The extension API's security boundary.
 
 **Files:**
 - Modify: `apps/desktop/src/ui/extension-api/index.ts`, `apps/desktop/src/ui/extension-api/host.ts`; `npm run api:snapshot`
@@ -592,6 +621,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 ### Task 15: Kit: typed text slots and the segmented control
 
+**Risk:** Medium. Kit text slots and the segmented control.
+
 **Files:**
 - Create: `apps/desktop/src/ui/look/kit/text.ts` (`Text<S>`), `apps/desktop/src/ui/look/kit/SegmentedControl.tsx`
 - Modify kit props: `Button.tsx` (`tooltip`), `IconButton.tsx` (`label`), `Dialog.tsx` (`title`; its close label from `t`), `EmptyState.tsx` (`title`, **`body` becomes `hint`**, `action`), `Toast.tsx` (`text`, action `label`), `Notice.tsx` (`text: Text<"notice">`, or `{ what: Text<"errorWhat">; fix?: Text<"errorFix"> }` for `tone="bad"`), `Tooltip.tsx` (`title`), `TextField.tsx`, `NumberField.tsx`, `Slider.tsx`, `Select.tsx`, `Checkbox.tsx`, `Toggle.tsx`, `Fieldset.tsx`, `Menu.tsx` (labels, hints, placeholders, errors)
@@ -616,6 +647,10 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 5: Commit** `feat(look): typed text slots and a segmented control in the kit`.
 
 ### Task 16: The Settings dialog: tabs, sections and rows
+
+**Risk:** Medium. The Settings dialog, built from the owner's option A (see below).
+
+**Owner decision (2026-12-02, issue #22): option A, the section list.** Build from the mock the owner picked: look page https://claude.ai/artifact/BWsjSAvJQWZUsGPhjgvuPb, saved at `video-app/.superpowers/sdd/settings-strings/settings-dialog-look.html`.
 
 UI task: load the design skills. The dialog replaces today's two bespoke sections.
 
@@ -652,6 +687,8 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 **Review note (from Task 4):** the App tab's Layout section holds only `kinetic.layout.presets`, a `json` kind with no control, so it would show as an empty titled section. Decide here: a small custom control (the preset names, each with Delete) or hiding a section with no visible rows. Pin the choice with a test either way.
 ### Task 17: Settings search, filters and palette entries
 
+**Risk:** Medium. Search, filters and palette entries.
+
 **Files:**
 - Modify: `apps/desktop/src/ui/shell/SettingsDialog.tsx`; Create: `apps/desktop/src/ui/settings/search.ts`
 - Modify: `apps/desktop/src/ui/commands/defaults.ts` (one palette entry per visible setting: "<title>" in category File, running `openSettings({ settingId })`)
@@ -670,6 +707,8 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 - [ ] **Step 5: Commit** `feat(settings): search, filters and a palette entry per setting`.
 
 ### Task 18: Safe-zone settings
+
+**Risk:** Low. Safe-zone settings.
 
 The drag-dock build remembers "Show optional areas" as `safeZonesShowOptional` in state (its Q4). It becomes a registered setting here, as that plan and #22's comment promise.
 
@@ -690,6 +729,8 @@ The drag-dock build remembers "Show optional areas" as `safeZonesShowOptional` i
 - [ ] **Step 5: Commit** `feat(preview): safe-zone choices as registered settings`.
 
 ### Task 19: Strings sweep 1: shell, start screen, menus, commands and dialogs
+
+**Risk:** Low. Strings sweep; Tasks 19 and 20 share ONE review gate, after Task 20.
 
 **Precondition:** this branch contains `docs/guide/copy.md` (from main, or from the merge before Task 1). The exemplars are in this plan's appendix, all kept by the owner.
 
@@ -718,6 +759,8 @@ Rules for the sweep:
 
 ### Task 20: Strings sweep 2: panels, layout, preview, extensions and the kit; full enforcement
 
+**Risk:** Low. Strings sweep; Tasks 19 and 20 share ONE review gate (this task ends it).
+
 **Files:**
 - Exemplars applied here: E03, E04, E08, E09 (drag-dock moved the dock tab's close label to `layout/DockTabContent.tsx`; apply it there), E10, E11, E12, E13, E14, E18 (main/editor.ts, through keys), E27, E30.
 - Modify: `apps/desktop/src/ui/panels/**`, `apps/desktop/src/ui/layout/**` (drag-dock's tab content and menus included), `apps/desktop/src/ui/preview/**`, `apps/desktop/src/ui/safe-zones/**`, `apps/desktop/src/ui/checks/**`, `apps/desktop/src/ui/output/**`, `apps/desktop/src/ui/extensions/**`, the kit's own words
@@ -734,6 +777,8 @@ Rules for the sweep:
 - [ ] **Step 5: Commit** `refactor(strings): all ui text from the strings file, enforced everywhere`.
 
 ### Task 21: Docs, owner review, issue sweep and the PR
+
+**Risk:** Low. Docs, owner review and the PR.
 
 **Files:**
 - Modify: `docs/guide/settings.md`, `docs/guide/strings.md`, `docs/guide/look.md`, `docs/guide/app-shell.md`, `docs/README.md` (anything left, present tense); `docs/superpowers/specs/2026-12-01-settings-design.md` (status: built; anything that changed during the build)

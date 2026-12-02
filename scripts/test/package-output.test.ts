@@ -239,7 +239,7 @@ describe("stage folder guard", () => {
   });
 
   it("copies only what the app runs from dist: no tests, sources or .tsbuildinfo", () => {
-    for (const name of ["main.cjs", "ui.js", "ui.css", "host.html"])
+    for (const name of ["main.cjs", "ui.js", "ui.css", "host.html", "locales", "locales/de.json"])
       expect(shipsFromDist(name), name).toBe(true);
     for (const name of [".tsbuildinfo", "test-driver.cjs", "test", "src"])
       expect(shipsFromDist(name), name).toBe(false);
