@@ -1,4 +1,0 @@
-# The git identity every commit in this repo is made with (the owner's). The pre-commit hook's
-# git-config guard (git-config-guard.sh) refuses a commit made with anything else.
-name=cascade
-email=94256104+cascadingdynamo@users.noreply.github.com

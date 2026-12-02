@@ -21,5 +21,7 @@ Several branches can be worked on at once, each in its own git worktree with its
 - Test profile folders live in one `kinetic-test-profiles` folder in the temp folder. The integration runner removes ones older than 6 hours that no live process names.
 
 ## Committing and pushing
-- Before `check:fast`, the pre-commit hook runs a git-config guard (`.githooks/git-config-guard.sh`). It refuses the commit if `core.bare` is true or `user.name` / `user.email` differ from `.githooks/expected-identity`, and prints the command that fixes it. Why: a hook once leaked `GIT_DIR` into a test helper, which set `core.bare=true` and a junk identity in the git config shared by every worktree, and junk commits followed.
+- Before `check:fast`, the pre-commit hook runs a git-config guard (`.githooks/git-config-guard.sh`). Why: a hook once leaked `GIT_DIR` into a test helper, which set `core.bare=true` and a junk identity in the git config shared by every worktree, and junk commits followed.
+  - It always refuses a commit when `core.bare` is true, and prints the fix.
+  - The identity check is opt-in, for your own machines: set your expected identity in your global git config with `git config --global kinetic.expectedName "<your name>"` and `git config --global kinetic.expectedEmail "<your email>"`. The guard then refuses a commit whose author or committer (as `git var` reports them, environment variables included) differs. Unset, nothing is checked. It lives outside the repo's shared config, so the accident that damages one cannot rewrite the other.
 - Push only when a task ends: CI minutes are scarce.
