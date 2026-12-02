@@ -11,7 +11,7 @@ import {
   phonesOf,
   resetZoneLibrary,
   subscribeZoneSets,
-  userSetId,
+  userSetIds,
   zoneSet,
   zoneSets,
 } from "../../src/ui/safe-zones/library.js";
@@ -43,8 +43,9 @@ beforeEach(() => {
   resetZoneLibrary();
 });
 
-describe("userSetId", () => {
-  const id = (file: string, taken = new Set<string>()) => userSetId(file, taken);
+describe("userSetIds", () => {
+  const id = (file: string) => userSetIds([file])[0];
+  const HASHED = /^user\.(.+)-[0-9a-f]{6}$/;
   it("is user.<file stem>", () => {
     expect(id("tv-16x9.json")).toBe("user.tv-16x9");
     expect(id("TV.JSON")).toBe("user.TV");
@@ -52,8 +53,8 @@ describe("userSetId", () => {
   it("spaces and other marks become dashes; letters and digits of any script stay", () => {
     expect(id("My TV  set.json")).toBe("user.My-TV-set");
     expect(id("Шорты 9×16.json")).toBe("user.Шорты-9-16");
-    expect(id("café.json")).toBe("user.café"); // NFC: one é
-    expect(id("a‮b.json")).toBe("user.a-b"); // no text-direction controls
+    expect(id("cafe\u0301.json")).toBe("user.caf\u00e9"); // NFC: one é
+    expect(id("a\u202Eb.json")).toBe("user.a-b"); // no text-direction controls
     expect(id("  -x- .json")).toBe("user.x");
   });
   it("a stem with nothing usable left is 'set'", () => {
@@ -61,22 +62,47 @@ describe("userSetId", () => {
     expect(id(".json")).toBe("user.set");
   });
   it("is at most 64 characters after 'user.'", () => {
-    const long = id(`${"a".repeat(300)}.json`);
-    expect(long).toBe(`user.${"a".repeat(64)}`);
+    expect(id(`${"a".repeat(300)}.json`)).toBe(`user.${"a".repeat(64)}`);
   });
   it("a cut never leaves half of a letter outside the BMP", () => {
-    const astral = id(`a${"𝒜".repeat(40)}.json`);
-    expect(astral).toBe(`user.a${"𝒜".repeat(31)}`);
-    const taken = new Set([astral]);
-    expect(userSetId(`a${"𝒜".repeat(40)}.json`, taken)).toBe(`user.a${"𝒜".repeat(30)}-2`);
+    expect(id(`a${"𝒜".repeat(40)}.json`)).toBe(`user.a${"𝒜".repeat(31)}`);
+    const [x, y] = userSetIds([`x y${"𝒜".repeat(40)}.json`, `x?y${"𝒜".repeat(40)}.json`]);
+    for (const v of [x, y]) {
+      expect(v).toMatch(HASHED);
+      expect((v as string).length - "user.".length).toBeLessThanOrEqual(64);
+      expect(v).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+    }
   });
-  it("two files that clean up to the same id get -2, -3 (taken ids are skipped)", () => {
-    const taken = new Set<string>();
-    expect(userSetId("my set.json", taken)).toBe("user.my-set");
-    expect(userSetId("my-set.json", taken)).toBe("user.my-set-2");
-    expect(userSetId("my_set.json", taken)).toBe("user.my_set");
-    expect(userSetId("my?set.json", taken)).toBe("user.my-set-3");
-    expect([...taken]).toEqual(["user.my-set", "user.my-set-2", "user.my_set", "user.my-set-3"]);
+
+  it("a clean name keeps its own id whatever else is in the folder, in either order", () => {
+    expect(userSetIds(["a-b.json"])).toEqual(["user.a-b"]);
+    const [spaced, clean] = userSetIds(["a b.json", "a-b.json"]);
+    const [clean2, spaced2] = userSetIds(["a-b.json", "a b.json"]);
+    expect(clean).toBe("user.a-b");
+    expect(clean2).toBe("user.a-b");
+    // The name that needed cleaning moves aside, with a suffix from its own name only.
+    expect(spaced).toMatch(/^user\.a-b-[0-9a-f]{6}$/);
+    expect(spaced2).toBe(spaced);
+  });
+
+  it("a name that needs cleaning keeps the plain cleaned id when nothing collides", () => {
+    expect(userSetIds(["my set.json", "other.json"])).toEqual(["user.my-set", "user.other"]);
+  });
+
+  it("names that clean up the same both take a suffix from their own name, in any order", () => {
+    const a = userSetIds(["my set.json", "my?set.json"]);
+    const b = userSetIds(["my?set.json", "my set.json"]);
+    expect(a[0]).toMatch(/^user\.my-set-[0-9a-f]{6}$/);
+    expect(a[1]).toMatch(/^user\.my-set-[0-9a-f]{6}$/);
+    expect(a[0]).not.toBe(a[1]);
+    expect(b).toEqual([a[1], a[0]]);
+  });
+
+  it("every id is unique, even for a .json and a .JSON of one stem", () => {
+    const ids = userSetIds(["a.json", "a.JSON", "a b.json", "a?b.json", "a-b.json"]);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids[0]).toBe("user.a");
+    expect(ids[4]).toBe("user.a-b");
   });
 });
 
@@ -138,14 +164,29 @@ describe("the zone registry", () => {
         { file: "my-set.json", json: TV },
       ]),
     );
-    expect(zoneSet("user.my-set-2")).toMatchObject({ name: "TV" });
-    expect(zoneSet("user.my-set")).toBeUndefined();
+    expect(zoneSet("user.my-set")).toMatchObject({ name: "TV" });
+    await loadZoneLibrary(read([{ file: "my-set.json", json: TV }]));
+    expect(zoneSet("user.my-set")).toMatchObject({ name: "TV" });
   });
 
   it("a reload replaces the user sets (a removed file's set goes)", async () => {
     await loadZoneLibrary(read([{ file: "tv.json", json: TV }]));
     await loadZoneLibrary(read([]));
     expect(zoneSet("user.tv")).toBeUndefined();
+  });
+
+  it("two loads at once can't interleave: the newer one's result stands", async () => {
+    let release: (f: SafeZoneFile[]) => void = () => {};
+    const slow = () => new Promise<SafeZoneFile[]>((r) => (release = r));
+    const first = loadZoneLibrary(slow);
+    await loadZoneLibrary(read([]));
+    release([
+      { file: "tv.json", json: TV },
+      { file: "stale.json", error: "The file is empty." },
+    ]);
+    await first;
+    expect(zoneSet("user.tv")).toBeUndefined();
+    expect(listOutput()).toHaveLength(0);
   });
 
   it("tells subscribers when the sets change", async () => {

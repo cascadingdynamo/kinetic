@@ -13,13 +13,16 @@
  *   link after the check fails to open) and without blocking (a FIFO can't hang the read), then
  *   the open handle must be a regular file;
  * - at most 256 KiB is read from the handle, so a file that grows after it was listed is still
- *   refused; at most 200 files are read, in name order.
+ *   refused; at most 200 files are read, in name order;
+ * - parsed JSON nested more than 64 levels is refused, and every entry is checked to pass to the
+ *   page, so one odd file is that file's error, never a failure of the whole call.
  *
  * Reasons are one plain sentence each, ready for "Couldn't read safe zones from <file>: <reason>".
  */
 import { constants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import path from "node:path";
+import { serialize } from "node:v8";
 import type { SafeZoneFile } from "../shared/bridge.js";
 
 export type { SafeZoneFile };
@@ -44,6 +47,12 @@ const TOO_BIG = "It's bigger than 256 KB, the most Kinetic reads from one safe-z
 const UTF16 = "It's saved as UTF-16. Save it as UTF-8 and Kinetic will read it.";
 const NOT_UTF8 = "It isn't saved as UTF-8. Save it as UTF-8 and Kinetic will read it.";
 const EMPTY = "The file is empty.";
+const TOO_DEEP = "It's nested too deeply to be a safe-zone file.";
+const NO_CLONE = "Kinetic couldn't pass it on to the window.";
+
+/** The deepest nesting of { } and [ ] read. The format needs about 5; Electron can't pass on a
+    value a few thousand levels deep, and that would fail the whole call, not just this file. */
+export const SAFE_ZONES_MAX_DEPTH = 64;
 
 /** On Windows these flags don't exist (Node gives undefined): there they are simply left out. */
 const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
@@ -119,10 +128,40 @@ export function parseSafeZoneBytes(bytes: Uint8Array): { json: unknown } | { err
     return { error: NOT_UTF8 };
   }
   if (text.trim() === "") return { error: EMPTY };
+  let json: unknown;
   try {
-    return { json: JSON.parse(text) };
+    json = JSON.parse(text);
   } catch (e) {
     return { error: jsonReason(text, e) };
+  }
+  return deeperThan(json, SAFE_ZONES_MAX_DEPTH) ? { error: TOO_DEEP } : { json };
+}
+
+/** True when `value` nests objects or arrays more than `max` levels deep. No recursion, so a
+    deep value can't overflow the stack here. */
+function deeperThan(value: unknown, max: number): boolean {
+  const stack: [unknown, number][] = [[value, 0]];
+  for (let top = stack.pop(); top; top = stack.pop()) {
+    const [v, depth] = top;
+    if (v === null || typeof v !== "object") continue;
+    if (depth + 1 > max) return true;
+    for (const child of Object.values(v)) stack.push([child, depth + 1]);
+  }
+  return false;
+}
+
+/**
+ * The entry as it is when Electron can pass it to the page (the same structured clone, done
+ * here first), else that one file's error. One value that can't be passed must not fail the call,
+ * which would hide every other set.
+ */
+export function clonableOrError(entry: SafeZoneFile): SafeZoneFile {
+  if (!("json" in entry)) return entry;
+  try {
+    serialize(entry.json);
+    return entry;
+  } catch {
+    return { file: entry.file, error: NO_CLONE };
   }
 }
 
@@ -189,11 +228,14 @@ export async function readSafeZoneFile(
 }
 
 const isSetName = (n: string) => !n.startsWith(".") && /\.json$/i.test(n);
-/** Code-unit order: the same on every machine, whatever its locale. */
-const byName = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const codeUnits = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+/** Name order ignoring case (as file managers show it), then code-unit order to break a tie:
+    the same on every machine, whatever its locale. */
+const byName = (a: string, b: string) =>
+  codeUnits(a.toLowerCase(), b.toLowerCase()) || codeUnits(a, b);
 
 /**
- * Lists and reads the safe-zone files in `dir`, in name order. A missing folder gives an empty
+ * Lists and reads the safe-zone files in `dir`, in name order (ignoring case). A missing folder gives an empty
  * list (it is not created). Rejects with a plain message when the folder can't be listed.
  * `hooks.afterList` runs between listing and reading (tests change files there).
  */
@@ -220,7 +262,7 @@ export async function listSafeZoneSets(
   const out: SafeZoneFile[] = [];
   for (const name of sets.slice(0, SAFE_ZONES_FILES_MAX)) {
     const r = await readSafeZoneFile(realRoot, name);
-    if (r) out.push(r);
+    if (r) out.push(clonableOrError(r));
   }
   const extra = sets.length - SAFE_ZONES_FILES_MAX;
   const first = sets[SAFE_ZONES_FILES_MAX];

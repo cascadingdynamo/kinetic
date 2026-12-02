@@ -22,31 +22,72 @@ let all: readonly ZoneSet[] = BUILTIN_SETS;
 /** What Output was already told, so a reload doesn't say it again ("<file>\0<reason>"). */
 const reported = new Set<string>();
 const listeners = new Set<() => void>();
+/** Each load takes a number; one that is no longer the newest when its read ends is dropped. */
+let latest = 0;
+
+const cutBmp = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
+
+/** `user.` plus the stem cleaned into one tidy token (see `userSetIds`), and whether the stem
+    was already that token. */
+function cleanId(file: string): { clean: string; already: boolean } {
+  const stem = file.replace(/\.json$/i, "");
+  const clean =
+    cutBmp(
+      stem
+        .normalize("NFC")
+        .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
+        .replace(/-{2,}/g, "-")
+        .replace(/^[-._]+|[-._]+$/g, ""),
+      LIMITS.id,
+    ) || "set";
+  return { clean, already: clean === stem };
+}
+
+/** Six hex digits from the file name itself (FNV-1a), so a suffix never depends on other files. */
+function nameHash(file: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < file.length; i++) {
+    h ^= file.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0").slice(0, 6);
+}
 
 /**
- * The id of a user's set: `user.` plus the file's stem, cleaned so it is one tidy token. Letters
- * and digits of any script stay (NFC); dots, dashes and underscores stay; anything else (spaces,
- * symbols, control or text-direction characters) becomes a dash. At most 64 characters after
- * `user.`. A stem with nothing left is "set". An id already in `taken` gets -2, -3 and so on;
- * the id is added to `taken`.
+ * The ids of the user's sets, one per file name, in the same order. No id depends on the order
+ * of the files, and a clean name's id doesn't depend on the other files at all:
+ * - The id is `user.` plus the file's stem, cleaned into one token: letters, marks and digits of
+ *   any script stay (NFC), as do dots, dashes and underscores; anything else (spaces, symbols,
+ *   control or text-direction characters) becomes a dash. At most 64 characters after `user.`
+ *   (never cutting a letter in half). A stem with nothing left is "set".
+ * - A stem that is already such a token claims its own id (`a-b.json` is always `user.a-b`).
+ *   Of `a.json` and `a.JSON`, the lower-case `.json` one claims it.
+ * - A name that needed cleaning (or lost that claim) gets the plain cleaned id when nothing else
+ *   wants it, else `user.<cleaned>-<6 hex digits of a hash of its own file name>`.
  */
-export function userSetId(file: string, taken: Set<string>): string {
-  const stem = file.replace(/\.json$/i, "").normalize("NFC");
-  const clean =
-    stem
-      .replace(/[^\p{L}\p{M}\p{N}._-]+/gu, "-")
-      .replace(/-{2,}/g, "-")
-      .replace(/^[-._]+|[-._]+$/g, "")
-      .slice(0, LIMITS.id)
-      // A cut through a letter outside the BMP would leave half of it (a lone surrogate).
-      .replace(/[\uD800-\uDBFF]$/, "") || "set";
-  let id = `user.${clean}`;
-  for (let n = 2; taken.has(id); n++) {
-    const suffix = `-${n}`;
-    id = `user.${clean.slice(0, LIMITS.id - suffix.length).replace(/[\uD800-\uDBFF]$/, "")}${suffix}`;
-  }
-  taken.add(id);
-  return id;
+export function userSetIds(files: readonly string[]): string[] {
+  const parts = files.map((f) => ({ file: f, ...cleanId(f) }));
+  const claims = new Map<string, number>();
+  for (const p of parts) if (p.already) claims.set(p.clean, (claims.get(p.clean) ?? 0) + 1);
+  const owns = (p: (typeof parts)[number]) =>
+    p.already && (claims.get(p.clean) === 1 || p.file.endsWith(".json"));
+  const owned = new Set(parts.filter(owns).map((p) => p.clean));
+  const wanted = new Map<string, number>();
+  for (const p of parts) if (!owns(p)) wanted.set(p.clean, (wanted.get(p.clean) ?? 0) + 1);
+  const taken = new Set<string>([...owned].map((c) => `user.${c}`));
+  return parts.map((p) => {
+    if (owns(p)) return `user.${p.clean}`;
+    let id = `user.${p.clean}`;
+    if (owned.has(p.clean) || (wanted.get(p.clean) ?? 0) > 1) {
+      const suffix = `-${nameHash(p.file)}`;
+      id = `user.${cutBmp(p.clean, LIMITS.id - suffix.length)}${suffix}`;
+    }
+    // Only a hash clash or a file literally named like another's suffixed id gets here.
+    const base = id;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  });
 }
 
 /** Every set, in the chooser's order: the built-ins, then the user's sets by file name. */
@@ -82,24 +123,27 @@ function report(key: string, text: string): void {
 export async function loadZoneLibrary(
   read: () => Promise<SafeZoneFile[]> = () => window.kinetic.library.safeZones(),
 ): Promise<void> {
+  const mine = ++latest;
   let files: SafeZoneFile[];
   try {
     files = await read();
   } catch (e) {
+    if (mine !== latest) return;
     const reason = ipcMessage(e);
     report(`\0folder\0${reason}`, `Couldn't read the safe-zones folder: ${reason}`);
     return;
   }
-  const taken = new Set<string>(BUILTIN_SETS.map((s) => s.id));
+  // A newer load started while this one waited: its result stands, this one is dropped whole.
+  if (mine !== latest) return;
+  // Every file takes its id, readable or not, so a set's id doesn't move when another file
+  // breaks or is fixed.
+  const ids = userSetIds(files.map((f) => f.file));
   const next: ZoneSet[] = [];
-  for (const f of files) {
-    // Every file takes its id, readable or not, so a set's id doesn't move when another file
-    // whose name cleans up the same way breaks or is fixed.
-    const id = userSetId(f.file, taken);
+  for (const [i, f] of files.entries()) {
     let reason: string;
     if ("error" in f) reason = f.error;
     else {
-      const r = readZoneSetFile(f.json, id, DEVICES);
+      const r = readZoneSetFile(f.json, ids[i] as string, DEVICES);
       if (r.ok) {
         next.push(r.set);
         continue;

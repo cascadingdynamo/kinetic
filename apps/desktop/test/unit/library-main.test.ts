@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  clonableOrError,
   isInside,
   listSafeZoneSets,
   readSafeZoneFile,
@@ -97,6 +98,16 @@ describe("listSafeZoneSets", () => {
       "a.json",
       "b.json",
       "c.json",
+    ]);
+  });
+
+  it("lists in name order ignoring case, with a stable tiebreak", async () => {
+    for (const n of ["b.json", "B.json", "a.json", "C.json"]) put(n);
+    expect((await listSafeZoneSets(lib)).map((e) => e.file)).toEqual([
+      "a.json",
+      "B.json",
+      "b.json",
+      "C.json",
     ]);
   });
 
@@ -184,6 +195,30 @@ describe("listSafeZoneSets", () => {
     expect(errorOf(r, "words.json")).toMatch(/^It isn't valid JSON/);
     for (const e of r)
       expect("error" in e ? e.error : "").not.toMatch(/position|Unexpected|SyntaxError/);
+  });
+
+  it("a file nested deeper than 64 levels is that file's error; the good file next to it loads", async () => {
+    put("deep.json", `${"[".repeat(20_000)}${"]".repeat(20_000)}`);
+    put("deep-object.json", `${'{"a":'.repeat(65)}1${"}".repeat(65)}`);
+    put("edge.json", `${"[".repeat(64)}${"]".repeat(64)}`);
+    put("good.json");
+    const r = await listSafeZoneSets(lib);
+    expect(errorOf(r, "deep.json")).toBe("It's nested too deeply to be a safe-zone file.");
+    expect(errorOf(r, "deep-object.json")).toBe("It's nested too deeply to be a safe-zone file.");
+    expect(r.find((e) => e.file === "edge.json")).toMatchObject({ file: "edge.json" });
+    expect(errorOf(r, "edge.json")).toBeUndefined();
+    expect(r.find((e) => e.file === "good.json")).toEqual({ file: "good.json", json: SET });
+  });
+
+  it("a value that can't be cloned to the page becomes that one file's error", () => {
+    const good = { file: "good.json", json: SET };
+    expect(clonableOrError(good)).toBe(good);
+    expect(clonableOrError({ file: "f.json", json: { f: () => 1 } })).toEqual({
+      file: "f.json",
+      error: "Kinetic couldn't pass it on to the window.",
+    });
+    const bad = { file: "e.json", error: "The file is empty." };
+    expect(clonableOrError(bad)).toBe(bad);
   });
 
   it("a schema failure is not the reader's business: the JSON is handed on as it is", async () => {
