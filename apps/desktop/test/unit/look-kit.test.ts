@@ -1019,11 +1019,14 @@ const PLACEMENT =
  * component counts, not only kit imports: a local wrapper (`MenuButton` in Transport.tsx) hands its
  * `className` on to a kit component.
  */
-export function kitCallerClasses(src: string): string[] {
-  const text = fold(src);
-  const out = new Set<string>();
+/**
+ * Every component opening tag (`<Name ...>`, braces and quotes balanced) in folded source, with
+ * `top`: the same text with whatever is nested inside a prop's braces blanked, so an attribute
+ * found in `top` belongs to this tag (not to JSX passed in a prop, `footer={<div className=...>}`).
+ */
+function componentTags(text: string): { tag: string; top: string; index: number }[] {
+  const out: { tag: string; top: string; index: number }[] = [];
   for (const m of text.matchAll(/<[A-Z][\w.]*(?=[\s/>])/g)) {
-    // the opening tag, braces and quotes balanced
     let depth = 0;
     let quote = "";
     let i = m.index + m[0].length;
@@ -1038,15 +1041,24 @@ export function kitCallerClasses(src: string): string[] {
       else if (c === ">" && depth <= 0) break;
     }
     const tag = text.slice(m.index, i);
-    // its own attributes only: JSX nested in a prop (`footer={<div className=...>}`) is blanked
     let d = 0;
-    const top = [...tag].map((ch) => {
-      if (ch === "{") d++;
-      const kept = d === 0 || (d === 1 && ch === "{") ? ch : " ";
-      if (ch === "}") d--;
-      return kept;
-    });
-    const at = /\bclassName\s*=\s*/.exec(top.join(""));
+    const top = [...tag]
+      .map((ch) => {
+        if (ch === "{") d++;
+        const kept = d === 0 || (d === 1 && ch === "{") ? ch : " ";
+        if (ch === "}") d--;
+        return kept;
+      })
+      .join("");
+    out.push({ tag, top, index: m.index });
+  }
+  return out;
+}
+
+export function kitCallerClasses(src: string): string[] {
+  const out = new Set<string>();
+  for (const { tag, top } of componentTags(fold(src))) {
+    const at = /\bclassName\s*=\s*/.exec(top);
     if (!at) continue;
     let rest = tag.slice(at.index + at[0].length);
     if (rest.startsWith("{")) {
@@ -1158,5 +1170,51 @@ describe("a kit component's className places it, never restyles it", () => {
       expect(key, key).toMatch(/^[\w./-]+: \.\S/);
       expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// The error tone has one shape
+
+/**
+ * The lines where a component in the error tone (`tone="bad"`) is given the warning triangle. An
+ * error is an octagon (`ErrorIcon`) everywhere, so the shape says "error" without colour (WCAG 1.4.1).
+ */
+export function errorShapeFindings(file: string, src: string): string[] {
+  const text = fold(src);
+  const found: string[] = [];
+  for (const { tag, top, index } of componentTags(text)) {
+    const tone = /\btone\s*=\s*/.exec(top);
+    const value = tone ? tag.slice(tone.index + tone[0].length) : "";
+    if (!/^(?:["']bad["']|\{\s*["'`]bad["'`]\s*\})/.test(value)) continue;
+    const at = /\bicon\s*=\s*\{/.exec(top);
+    if (at && /^\{\s*\(?\s*<AlertIcon\b/.test(tag.slice(at.index + at[0].length - 1)))
+      found.push(finding(file, lineAt(text, index)));
+  }
+  return found;
+}
+
+describe("the error tone has one shape", () => {
+  it("no error-toned component shows the warning triangle", () => {
+    const found = outsideKit(SCRIPT).flatMap((f) => errorShapeFindings(f, read(f)));
+    expect(found).toEqual([]);
+  });
+
+  it("the guard catches its samples", () => {
+    const f = (src: string): string[] => errorShapeFindings("x.tsx", src);
+    for (const bad of [
+      '<Badge name="output" tone="bad" icon={<AlertIcon />} count={n} />',
+      '<Notice tone="bad" icon={<AlertIcon />} live={false}>x</Notice>',
+      '<EmptyState\n  icon={<AlertIcon />}\n  title={t}\n  tone="bad"\n/>',
+      "<Notice tone={'bad'} icon={ <AlertIcon size=\"sm\" /> }>x</Notice>",
+    ])
+      expect(f(bad), bad).toHaveLength(1);
+    for (const ok of [
+      '<Badge name="error" tone="bad" icon={<ErrorIcon />} count={n} />',
+      '<Badge name="warning" tone="warn" icon={<AlertIcon />} count={n} />',
+      '<EmptyState icon={<AlertIcon />} title="All checks pass" />',
+      '<Dialog tone="bad" footer={<Badge tone="warn" icon={<AlertIcon />} />} />',
+    ])
+      expect(f(ok), ok).toEqual([]);
   });
 });

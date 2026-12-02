@@ -18,7 +18,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { runCommand } from "../../commands/registry.js";
-import { AlertIcon, FolderIcon } from "../../look/icons.js";
+import { ErrorIcon, FolderIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Notice } from "../../look/kit/Notice.js";
@@ -214,7 +214,7 @@ function PreviewBody({ full }: { full: boolean }) {
         </div>
         {error && (
           <div className="k-preview-error">
-            <Notice tone="bad" icon={<AlertIcon />} live={false}>
+            <Notice tone="bad" icon={<ErrorIcon />} live={false}>
               Couldn't draw this frame: {error}
             </Notice>
           </div>
