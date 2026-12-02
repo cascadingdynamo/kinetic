@@ -1,3 +1,5 @@
+> Historical: shipped in v0.5.0. Current behaviour: see [the look guide](../../guide/look.md).
+
 # UI drift guard, Live Checks badge and enforced API versioning: Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (owner's choice) to implement this plan task by task: one task at a time, a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks the task against this plan before the next task starts, and a whole-branch review at the end. Steps use checkbox (`- [ ]`) syntax for tracking. Tasks marked **UI** require **both** the implementer and the reviewer to load `design-skills:design-systems`, `design-skills:interaction-design`, `frontend-design:frontend-design` and `design-skills:accessibility-audit` with the Skill tool before touching code or reviewing (and `design-skills:ux-writing` where the task changes words a user reads or hears, per CLAUDE.md).
