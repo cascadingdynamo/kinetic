@@ -197,7 +197,8 @@ textarea {
 .k-iconbtn:active {
   background: var(--k-press);
 }
-.k-iconbtn[aria-pressed="true"] {
+.k-iconbtn[aria-pressed="true"],
+.k-iconbtn.k-iconbtn--on {
   background: var(--k-accent-fill);
   color: var(--k-accent);
 }
@@ -226,9 +227,6 @@ textarea {
 
 .k-tip-anchor {
   display: inline-flex;
-}
-.k-tip-anchor--stretch {
-  align-items: stretch;
 }
 .k-tip {
   position: fixed;
@@ -338,6 +336,10 @@ textarea {
   display: flex;
   flex-direction: column;
   animation: k-rise var(--k-dur) var(--k-ease);
+}
+.k-dialog--inline {
+  position: static;
+  margin: 0;
 }
 .k-dialog::backdrop {
   background: var(--k-scrim);

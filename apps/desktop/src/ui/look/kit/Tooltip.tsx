@@ -16,12 +16,10 @@ export function tooltipText(title: string, shortcut?: string): string {
 export interface TooltipProps {
   title: string;
   shortcut?: string | undefined;
-  /** The anchor stretches to its parent's height (a control in the status bar). */
-  stretch?: boolean;
   children: ReactNode;
 }
 
-export function Tooltip({ title, shortcut, stretch = false, children }: TooltipProps) {
+export function Tooltip({ title, shortcut, children }: TooltipProps) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -56,7 +54,7 @@ export function Tooltip({ title, shortcut, stretch = false, children }: TooltipP
     // biome-ignore lint/a11y/noStaticElementInteractions: it listens to events bubbling up from the control it wraps
     <span
       ref={anchor}
-      className={stretch ? "k-tip-anchor k-tip-anchor--stretch" : "k-tip-anchor"}
+      className="k-tip-anchor"
       aria-describedby={open ? id : undefined}
       onPointerEnter={() => show(HOVER_DELAY_MS)}
       onPointerLeave={hide}

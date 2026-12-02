@@ -18,34 +18,48 @@ export interface DialogProps {
   wide?: boolean;
   /** Lets many footer buttons wrap onto a second row instead of overflowing. */
   footerWrap?: boolean;
+  /** Shown in place, open and not modal (the showcase): it never takes the page's focus. */
+  inline?: boolean;
 }
 
-export function Dialog({ open, title, onClose, children, footer, wide, footerWrap }: DialogProps) {
+export function Dialog({
+  open,
+  title,
+  onClose,
+  children,
+  footer,
+  wide,
+  footerWrap,
+  inline = false,
+}: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
 
   useEffect(() => {
     const d = ref.current;
-    if (!d) return;
+    if (!d || inline) return;
     if (open && !d.open) {
       d.showModal();
       // Focus starts on the safe, closing action (not the close icon, which would show a tooltip).
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
     if (!open && d.open) d.close();
-  }, [open]);
+  }, [open, inline]);
 
   return (
     <dialog
       ref={ref}
-      className={wide ? "k-dialog k-dialog--wide" : "k-dialog"}
+      className={["k-dialog", wide && "k-dialog--wide", inline && "k-dialog--inline"]
+        .filter(Boolean)
+        .join(" ")}
+      open={inline || undefined}
       aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
       }}
     >
-      {open && (
+      {(open || inline) && (
         <>
           <header className="k-dialog-head">
             <h2 id={titleId} className="k-dialog-title">

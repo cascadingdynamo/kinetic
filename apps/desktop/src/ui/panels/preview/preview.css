@@ -187,10 +187,6 @@
   gap: var(--k-space-1);
   min-width: 0;
 }
-.k-transport-tools [data-on="true"] {
-  background: var(--k-accent-fill);
-  color: var(--k-accent);
-}
 .k-zoom-btn {
   width: auto;
   min-width: var(--k-control-h);

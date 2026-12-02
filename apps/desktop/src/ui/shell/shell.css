@@ -69,7 +69,7 @@
   align-items: stretch;
 }
 /* The playback items are wrapped only to be found by tests and tools. */
-.k-statusbar [data-status] {
+.k-status-group {
   display: contents;
 }
 
@@ -338,7 +338,4 @@
   justify-content: start;
   align-items: end;
   gap: var(--k-space-3);
-}
-.k-settings-section > p {
-  margin: 0;
 }

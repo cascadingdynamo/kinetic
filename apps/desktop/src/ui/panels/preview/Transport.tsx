@@ -142,7 +142,7 @@ function MenuButton({
         {...(className === undefined ? {} : { className })}
         aria-haspopup="menu"
         aria-expanded={at !== null}
-        {...(pressed === undefined ? {} : { "data-on": pressed })}
+        on={pressed === true}
         onMouseDown={keepFocus}
         onClick={(e) => {
           const r = e.currentTarget.getBoundingClientRect();

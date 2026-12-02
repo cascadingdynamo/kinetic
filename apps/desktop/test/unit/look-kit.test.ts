@@ -503,6 +503,24 @@ const KIT_TAGS = new Set([
   "kbd",
   "dialog",
   "summary",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "p",
+  "section",
+  "header",
+  "footer",
+  "nav",
+  "span",
+  "div",
+  "ul",
+  "li",
+  "a",
+  "figure",
+  "figcaption",
 ]);
 
 /** The element types a selector names (`button.k-x`, `.k-row > svg`), attribute values and pseudo-classes aside. */
@@ -519,8 +537,10 @@ function selectorTags(sel: string): string[] {
 
 /**
  * The CSS rules outside the kit that reach into the kit: a selector that names a kit class
- * (`.k-iconbtn`, `[class*="k-btn"]`), a piece of one (`[class*="iconbtn"]`, `[class^=k-ic]`), or an
- * element a kit control is made of (`.k-output-row button`, `svg`).
+ * (`.k-iconbtn`, `[class*="k-btn"]`), a piece of one (`[class*="iconbtn"]`, `[class^=k-ic]`), or
+ * anything a kit component renders without a class of the caller's own: an element type
+ * (`.k-output-row button`, `.k-panel-error h2`, `span`), the universal selector (`.k-x *`) or a bare
+ * attribute selector (`[type=checkbox]`). Style your own markup through your own class.
  */
 export function kitClassCssFindings(file: string, rawCss: string, kit: Set<string>): string[] {
   const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
@@ -541,7 +561,11 @@ export function kitClassCssFindings(file: string, rawCss: string, kit: Set<strin
       return [...kit].some((k) => k.includes(v) || (v.length > 0 && v.includes(k)));
     });
     const tags = selectorTags(sel).some((t) => KIT_TAGS.has(t));
-    if (named || inAttr || tags) found.push(finding(file, sel));
+    const noClass = sel.replace(/"[^"]*"|'[^']*'/g, "");
+    // *, and [attr] with nothing of the caller's own before it
+    const bareStar = /(?<![\w\]-])\*/.test(noClass.replace(/\[[^\]]*\]/g, " "));
+    const bareAttr = /(?:^|[\s>+~,(&])\[/.test(noClass);
+    if (named || inAttr || tags || bareStar || bareAttr) found.push(finding(file, sel));
   }
   return found;
 }
@@ -575,6 +599,10 @@ const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
 };
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
+  "layout/layout.css: body.k-dragging, body.k-dragging *":
+    "a drag locks the cursor and text selection over the whole window, whatever is under the pointer",
+  "shell/shell.css: .k-status-slot > *":
+    "a slot hosts any extension's status component and keeps it flush with the bar's height",
   "output/output.css: .k-output-row > .k-tip-anchor":
     "places the chevron's tooltip anchor in the row (top-aligned, negative margin); becomes a placement prop on IconButton when a second row needs it",
 };
@@ -904,20 +932,35 @@ describe("kit classes in markup", () => {
       "input[type=text] { top: 0; }",
       ".row label:hover { top: 0; }",
       "a, select { top: 0; }",
+      // anything else a kit component is made of, and the selectors that reach all of it
+      ".k-panel-error h2 { top: 0; }",
+      ".k-x > span { top: 0; }",
+      ".k-x section { top: 0; }",
+      ".k-x > div { top: 0; }",
+      ".k-x p { top: 0; }",
+      ".k-x * { top: 0; }",
+      ".k-x > * { top: 0; }",
+      "body.k-dragging, body.k-dragging * { top: 0; }",
+      "[type=checkbox] { top: 0; }",
+      '[role="button"] { top: 0; }',
+      ".k-x [data-k] { top: 0; }",
+      '[class*="output"] { top: 0; }',
+      "[data-k-iconbtn] { top: 0; }",
+      '[class*=" k-b"] { top: 0; }',
+      '[class*="  k-iconbtn "] { top: 0; }',
+      '[class~=" "] { top: 0; }',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
       ".k-output-row { top: 0; }",
       ".k-iconbtn-like { top: 0; }",
-      "[data-k-iconbtn] { top: 0; }",
-      '[class*="output"] { top: 0; }',
-      '[class*="k-output"] { top: 0; }',
-      ".k-output-row div, .k-output-row > p, dd { top: 0; }",
+      ".k-output-row dd, .k-output-row dt { top: 0; }",
+      '.k-row[data-kind="button"]:hover { top: 0; }',
+      '.k-row[class*="k-output"] { top: 0; }',
       '.k-row[data-kind="button"] { top: 0; }',
       ".k-row:not(.k-on) { top: 0; }",
-      "body.k-dragging, body.k-dragging * { top: 0; }",
-      "/* .k-iconbtn */ a { top: 0; }",
-      "a { content: '.k-iconbtn'; }",
+      "/* .k-iconbtn */ em { top: 0; }",
+      "em { content: '.k-iconbtn'; }",
     ])
       expect(f(ok), ok).toEqual([]);
   });

@@ -102,6 +102,28 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
     { label: "Reset layout", disabled: true, onSelect: () => {} },
   ];
 
+  const dialogFooter = (close: () => void) => (
+    <>
+      <Button onClick={close}>Cancel</Button>
+      <Button variant="primary" onClick={close}>
+        Save
+      </Button>
+    </>
+  );
+  const dialogBody = (
+    <>
+      <NumberField
+        label="Interface size"
+        value={100}
+        onChange={() => {}}
+        min={80}
+        max={200}
+        unit="%"
+      />
+      <Toggle label="Reopen the last project" checked onChange={() => {}} />
+    </>
+  );
+
   return (
     <div className="k-kit">
       <section className="k-kit-panel" aria-label="Transport and buttons">
@@ -377,28 +399,20 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         </div>
       </section>
 
+      <section className="k-kit-panel k-kit-wide" aria-label="Dialog">
+        <h3 className="k-kit-head">Dialog</h3>
+        <Dialog inline open title="Settings" onClose={() => {}} footer={dialogFooter(() => {})}>
+          {dialogBody}
+        </Dialog>
+      </section>
+
       <Dialog
         open={dialog}
         title="Settings"
         onClose={() => setDialog(false)}
-        footer={
-          <>
-            <Button onClick={() => setDialog(false)}>Cancel</Button>
-            <Button variant="primary" onClick={() => setDialog(false)}>
-              Save
-            </Button>
-          </>
-        }
+        footer={dialogFooter(() => setDialog(false))}
       >
-        <NumberField
-          label="Interface size"
-          value={100}
-          onChange={() => {}}
-          min={80}
-          max={200}
-          unit="%"
-        />
-        <Toggle label="Reopen the last project" checked onChange={() => {}} />
+        {dialogBody}
       </Dialog>
     </div>
   );

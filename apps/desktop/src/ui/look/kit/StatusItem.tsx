@@ -40,7 +40,7 @@ export function StatusItem({
     </span>
   );
   return tooltip ? (
-    <Tooltip title={tooltip} shortcut={shortcut} stretch>
+    <Tooltip title={tooltip} shortcut={shortcut}>
       {item}
     </Tooltip>
   ) : (
