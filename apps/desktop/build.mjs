@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { strictStrings } from "./build-defines.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -28,7 +29,10 @@ function appVersion() {
   }
 }
 
-const define = { __APP_VERSION__: JSON.stringify(appVersion()) };
+const define = {
+  __APP_VERSION__: JSON.stringify(appVersion()),
+  __KINETIC_STRICT_STRINGS__: JSON.stringify(strictStrings(process.env)),
+};
 
 // CJS bundles have no import.meta; modules that use import.meta.url (createRequire) get the file URL.
 const nodeCjs = {

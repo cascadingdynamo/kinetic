@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  checkMessage,
   currentLocale,
   en,
   formatMessage,
@@ -12,8 +13,13 @@ import {
 
 afterEach(() => {
   setLocale("en", null);
-  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
+
+/** The shipped app's mode: build.mjs defines __KINETIC_STRICT_STRINGS__ false for package builds. */
+function shipped(): void {
+  vi.stubGlobal("__KINETIC_STRICT_STRINGS__", false);
+}
 
 describe("formatMessage: placeholders", () => {
   it("fills a named placeholder", () => {
@@ -156,11 +162,51 @@ describe("formatMessage: apostrophe quoting", () => {
   });
 });
 
-describe("formatMessage in production", () => {
+describe("formatMessage in the shipped app (lenient)", () => {
   it("renders a missing value as its placeholder instead of throwing", () => {
-    vi.stubEnv("NODE_ENV", "production");
+    shipped();
     expect(formatMessage("Open {name}", {}, "en")).toBe("Open {name}");
     expect(formatMessage("{n, plural, one {# clip} other {# clips}}", {}, "en")).toBe("{n}");
+  });
+
+  it("renders a non-number value for number or plural as its placeholder", () => {
+    shipped();
+    expect(formatMessage("Frame {n, number}", { n: "lots" }, "en")).toBe("Frame {n}");
+    expect(formatMessage("{n, plural, one {# clip} other {# clips}}", { n: "x" }, "en")).toBe(
+      "{n}",
+    );
+  });
+
+  it("is strict when the build constant is true or absent (tests)", () => {
+    expect(() => formatMessage("Open {name}", {}, "en")).toThrow(MessageError);
+    vi.stubGlobal("__KINETIC_STRICT_STRINGS__", true);
+    expect(() => formatMessage("Open {name}", {}, "en")).toThrow(MessageError);
+  });
+
+  it("ignores NODE_ENV, so the user's environment cannot change it", () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect(() => formatMessage("Open {name}", {}, "en")).toThrow(MessageError);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
+describe("checkMessage", () => {
+  it("lists the placeholder names, including those in plural branches, once each", () => {
+    expect(
+      checkMessage("{n, plural, one {# clip in {track}} other {# clips in {track}}} {n, number}")
+        .placeholders,
+    ).toEqual(["n", "track"]);
+  });
+
+  it("does not count quoted braces as placeholders", () => {
+    expect(checkMessage("Kinetic fills in '{file}' and '{line}'.").placeholders).toEqual([]);
+  });
+
+  it("throws on bad syntax", () => {
+    expect(() => checkMessage("Open {folder")).toThrow(MessageError);
   });
 });
 
@@ -198,6 +244,52 @@ describe("t and the locale table", () => {
     expect(String(t(key))).toBe(formatMessage(en[key].text, {}, "en"));
   });
 
+  it("formats locale text with that locale's number rules", () => {
+    setLocale("fr", { [key]: "{n, number} et {m}" });
+    const fr = new Intl.NumberFormat("fr");
+    expect(String(t(key, { n: 1234.5, m: 9876 }))).toBe(
+      `${fr.format(1234.5)} et ${fr.format(9876)}`,
+    );
+  });
+
+  it("formats locale text with that locale's plural rules", () => {
+    setLocale("pl", {
+      [key]: "{n, plural, one {# plik} few {# pliki} many {# plików} other {# pliku}}",
+    });
+    expect(String(t(key, { n: 3 }))).toBe("3 pliki");
+    expect(String(t(key, { n: 5 }))).toBe("5 plików");
+    setLocale("ar", {
+      [key]: "{n, plural, zero {z} one {o} two {t} few {f} many {m} other {x}}",
+    });
+    expect([0, 1, 2, 3, 11, 100].map((n) => String(t(key, { n })))).toEqual([
+      "z",
+      "o",
+      "t",
+      "f",
+      "m",
+      "x",
+    ]);
+  });
+
+  it("treats a malformed locale tag as English", () => {
+    setLocale("en_US", { [key]: "{n, number}" });
+    expect(currentLocale()).toBe("en");
+    expect(String(t(key))).toBe(formatMessage(en[key].text, {}, "en"));
+  });
+
+  it("stores the canonical form of a locale tag", () => {
+    setLocale("de-de", {});
+    expect(currentLocale()).toBe("de-DE");
+  });
+
+  it("never throws in the shipped app", () => {
+    shipped();
+    setLocale("xx", { [key]: "Broken {" });
+    expect(String(t(key))).toBe(formatMessage(en[key].text, {}, "en"));
+    setLocale("xx", { [key]: "{n, number}" });
+    expect(String(t(key, { n: "lots" }))).toBe("{n}");
+  });
+
   it("treats a null table as English", () => {
     setLocale("xx", null);
     expect(currentLocale()).toBe("en");
@@ -220,14 +312,28 @@ describe("the English strings file", () => {
   });
 
   it("has entries that all parse", () => {
-    const broken = Object.entries(en).filter(([, e]) => {
+    expect(unparsable(en)).toEqual([]);
+  });
+
+  it("the parse check accepts real placeholders and reports bad syntax", () => {
+    const sample = {
+      ok: { text: "Couldn't open {folder}." },
+      plural: { text: "{n, plural, one {# clip} other {# clips}}" },
+      bad: { text: "Couldn't open {folder." },
+    };
+    expect(unparsable(sample)).toEqual(["bad"]);
+  });
+});
+
+function unparsable(entries: Record<string, { text: string }>): string[] {
+  return Object.entries(entries)
+    .filter(([, e]) => {
       try {
-        formatMessage(e.text, new Proxy({}, { get: () => 1, has: () => true }), "en");
+        checkMessage(e.text);
         return false;
       } catch {
         return true;
       }
-    });
-    expect(broken).toEqual([]);
-  });
-});
+    })
+    .map(([k]) => k);
+}

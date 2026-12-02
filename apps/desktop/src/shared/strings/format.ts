@@ -159,20 +159,22 @@ function parse(pattern: string): Node[] {
   return nodes;
 }
 
+/** Set by build.mjs: false in the builds `npm run package` makes, true in dev and test builds. */
+declare const __KINETIC_STRICT_STRINGS__: boolean | undefined;
+
 /**
- * Lenient outside tests and dev: in the shipped app a missing value prints its placeholder rather
- * than breaking the UI. Strict when NODE_ENV is "test" or "development" (vitest sets "test").
+ * Strict (throws MessageError) in dev and test builds and under vitest, where the constant is not
+ * defined. Lenient in the shipped app: a missing or unusable value prints its placeholder, so the
+ * UI keeps working. Read from a build constant, never the environment, so a user cannot change it.
  */
-function strict(): boolean {
-  const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process
-    ?.env?.NODE_ENV;
-  return env === "test" || env === "development";
+export function strict(): boolean {
+  return typeof __KINETIC_STRICT_STRINGS__ === "boolean" ? __KINETIC_STRICT_STRINGS__ : true;
 }
 
-function toNumber(name: string, v: string | number): number {
+/** The value as a number, or null when it is not one ("" and "lots" are not). */
+function toNumber(v: string | number): number | null {
   const n = typeof v === "number" ? v : v.trim() === "" ? Number.NaN : Number(v);
-  if (!Number.isFinite(n)) throw new MessageError(`"${name}" needs a number, got "${v}"`);
-  return n;
+  return Number.isFinite(n) ? n : null;
 }
 
 function render(nodes: Node[], values: Values, locale: string, pound: number | null): string {
@@ -186,18 +188,23 @@ function render(nodes: Node[], values: Values, locale: string, pound: number | n
       out += new Intl.NumberFormat(locale).format(pound as number);
       continue;
     }
-    if (!Object.hasOwn(values, node.name)) {
+    const v = Object.hasOwn(values, node.name) ? values[node.name] : undefined;
+    if (v === undefined) {
       if (strict()) throw new MessageError(`missing value for placeholder "${node.name}"`);
       out += `{${node.name}}`;
       continue;
     }
-    const v = values[node.name] as string | number;
     if (node.kind === "arg") {
       out += typeof v === "number" ? new Intl.NumberFormat(locale).format(v) : v;
+      continue;
+    }
+    const n = toNumber(v);
+    if (n === null) {
+      if (strict()) throw new MessageError(`"${node.name}" needs a number, got "${v}"`);
+      out += `{${node.name}}`;
     } else if (node.kind === "number") {
-      out += new Intl.NumberFormat(locale).format(toNumber(node.name, v));
+      out += new Intl.NumberFormat(locale).format(n);
     } else {
-      const n = toNumber(node.name, v);
       const branch =
         node.branches.get(`=${n}`) ??
         node.branches.get(new Intl.PluralRules(locale).select(n)) ??
@@ -208,7 +215,27 @@ function render(nodes: Node[], values: Values, locale: string, pound: number | n
   return out;
 }
 
-/** Formats one ICU message. Throws MessageError on bad syntax, and on a missing value in tests and dev. */
+/**
+ * Formats one ICU message. Throws MessageError on bad syntax; in strict builds also on a missing
+ * value or a non-number value for `number` or `plural`.
+ */
 export function formatMessage(pattern: string, values: Values, locale: string): string {
   return render(parse(pattern), values, locale, null);
+}
+
+/**
+ * Parses a message without formatting it: throws MessageError on bad syntax, else returns the
+ * placeholder names in order of first use (quoted braces are text, not placeholders).
+ */
+export function checkMessage(pattern: string): { placeholders: string[] } {
+  const names = new Set<string>();
+  const walk = (nodes: Node[]): void => {
+    for (const node of nodes) {
+      if (node.kind === "text" || node.kind === "pound") continue;
+      names.add(node.name);
+      if (node.kind === "plural") for (const b of node.branches.values()) walk(b);
+    }
+  };
+  walk(parse(pattern));
+  return { placeholders: [...names] };
 }

@@ -126,10 +126,17 @@ export function chooseTargets(args, { platform = process.platform, hasWine }) {
   return { targets, skipped };
 }
 
+/**
+ * What build.mjs (run by stage) reads from the environment for a package build: KINETIC_VERSION,
+ * baked into the app, and KINETIC_PACKAGE_BUILD, which makes strings lenient (build-defines.mjs).
+ */
+export function packageBuildEnv(version) {
+  return { KINETIC_VERSION: version, KINETIC_PACKAGE_BUILD: "1" };
+}
+
 async function build(target, version) {
   const env = builderEnv(process.env, target, version);
-  // build.mjs (run by stage) bakes KINETIC_VERSION into the bundle.
-  process.env.KINETIC_VERSION = version;
+  Object.assign(process.env, packageBuildEnv(version));
   await stage({ target, out: staged, version });
   const cli = join(repo, "node_modules/electron-builder/cli.js");
   const args = [

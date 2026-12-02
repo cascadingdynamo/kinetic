@@ -1,9 +1,9 @@
 import { en } from "./en.js";
-import { formatMessage, MessageError } from "./format.js";
+import { formatMessage, MessageError, strict } from "./format.js";
 import type { UiText, Values } from "./types.js";
 
 export { en } from "./en.js";
-export { formatMessage, MessageError } from "./format.js";
+export { checkMessage, formatMessage, MessageError } from "./format.js";
 export type { Slot, StringEntry, UiText, Values } from "./types.js";
 
 export type StringKey = keyof typeof en;
@@ -12,10 +12,19 @@ export type SlotOf<K extends StringKey> = (typeof en)[K]["slot"];
 let locale = "en";
 let table: Partial<Record<string, string>> | null = null;
 
-/** Switches the UI language. `table` holds that language's texts by key; null means English. */
+/**
+ * Switches the UI language. `table` holds that language's texts by key; null means English. A
+ * malformed language tag also means English, so number and plural formatting never throw.
+ */
 export function setLocale(code: string, next: Partial<Record<string, string>> | null): void {
-  table = next;
-  locale = next === null ? "en" : code;
+  let canonical: string | undefined;
+  try {
+    canonical = Intl.getCanonicalLocales(code)[0];
+  } catch {
+    canonical = undefined;
+  }
+  table = next === null || canonical === undefined ? null : next;
+  locale = table === null ? "en" : (canonical as string);
 }
 
 export function currentLocale(): string {
@@ -24,7 +33,8 @@ export function currentLocale(): string {
 
 /**
  * The text for a key in the current language, with its placeholders filled. A key the language
- * lacks, or whose text does not parse, falls back to English.
+ * lacks, or whose text there does not parse or format, falls back to English. In the shipped app
+ * (lenient) it never throws: as a last resort it returns the English text unformatted.
  */
 export function t<K extends StringKey>(key: K, values: Values = {}): UiText<SlotOf<K>> {
   const local = table?.[key];
@@ -32,10 +42,16 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
     try {
       return formatMessage(local, values, locale) as UiText<SlotOf<K>>;
     } catch (e) {
-      if (!(e instanceof MessageError)) throw e;
+      if (strict() && !(e instanceof MessageError)) throw e;
     }
   }
-  return formatMessage(en[key].text, values, "en") as UiText<SlotOf<K>>;
+  const text: string = en[key].text;
+  if (strict()) return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+  try {
+    return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+  } catch {
+    return text as UiText<SlotOf<K>>;
+  }
 }
 
 /** The user's own data (file, clip and project names): shown as is, never translated. */

@@ -24,7 +24,7 @@ Every word the app window shows comes from one strings file per language. How th
 - `t("settings.output.runsKept.title")` returns the text in the current language as `UiText<slot>`. `t(key, { project: name })` fills placeholders.
 - `userText(name)` marks the user's own data (file, clip and project names), shown as is and never translated.
 - A key the current language lacks, or whose text there does not parse, falls back to English.
-- `setLocale(code, table)` switches language: `table` maps keys to that language's texts; `null` means English.
+- `setLocale(code, table)` switches language: `table` maps keys to that language's texts; `null`, or a malformed language tag, means English. Locale text is formatted with that language's number and plural rules.
 
 ## Placeholders, numbers and plurals
 The formatter is a small ICU subset (`apps/desktop/src/shared/strings/format.ts`, no dependency):
@@ -32,7 +32,8 @@ The formatter is a small ICU subset (`apps/desktop/src/shared/strings/format.ts`
 - `{frame, number}`: a number with the language's separators (`Intl.NumberFormat`).
 - `{count, plural, =0 {No clips} one {# clip} other {# clips}}`: `=N` wins, then the language's plural category (`Intl.PluralRules`: `zero`, `one`, `two`, `few`, `many`), then `other`, which is required. `#` is the number. A plural inside a plural is refused; write two plurals side by side.
 - Quoting: an apostrophe before a brace starts quoted text, so `'{file}'` prints `{file}`. `''` prints one apostrophe. A lone apostrophe (`Couldn't`) stays as is.
-- Bad syntax always throws `MessageError`. A missing value throws only when `NODE_ENV` is `test` or `development` (vitest sets `test`); elsewhere, including the app as built, it prints its placeholder (`{project}`) so the UI keeps working.
+- Bad syntax always throws `MessageError`; `checkMessage(text)` parses without formatting and returns the placeholder names (quoted braces are text).
+- A missing value, or a non-number value for `number` or `plural`, throws in dev and test builds and under vitest. In the builds `npm run package` makes it prints its placeholder (`{project}`) instead, and `t` never throws. The switch is the build constant `__KINETIC_STRICT_STRINGS__` (`apps/desktop/build-defines.mjs`), never the environment.
 
 ## Adding a key
 1. Add the entry to the English file with its slot and note, worded by [copy.md](copy.md).
