@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,6 +42,8 @@ function expectEveryValueInItsHome(): void {
     safeZonesShowOptional: v1.safeZonesShowOptional,
   });
   expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(fixtureText);
+  // a crash retry finds its own backup: no second copy
+  expect(existsSync(join(dir, "settings.v1.2.json"))).toBe(false);
 }
 
 describe("migrateV1", () => {
@@ -250,5 +252,107 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 
   it("a missing file has nothing to migrate", async () => {
     expect(await runMigrationIfNeeded(dir)).toBe("none");
+  });
+});
+
+describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything", () => {
+  /** What v0.6 does with a v2 settings.json: keeps it as .bad, then writes a v1 file of its
+      defaults plus what that session changed. It never reads machine.json or state.json. */
+  function runV06(changes: Record<string, unknown>): string {
+    const v2 = readFileSync(join(dir, "settings.json"));
+    writeFileSync(join(dir, "settings.json.bad"), v2);
+    rmSync(join(dir, "settings.json"));
+    const text = `${JSON.stringify(
+      {
+        version: 1,
+        window: { width: 1280, height: 800, maximized: false },
+        recent: [],
+        uiScale: 1,
+        userPresets: [],
+        dismissedCompactHint: false,
+        ...changes,
+      },
+      null,
+      2,
+    )}\n`;
+    writeFileSync(join(dir, "settings.json"), text);
+    return text;
+  }
+
+  async function upgradeThenUse(): Promise<void> {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const r = await SettingsStores.load(dir);
+    await r.user.set("kinetic.output.runsKept", 42);
+    await r.state.update({ recent: ["/new/a", "/new/b"] });
+  }
+
+  it("brings back v2-only values, keeps v2 values v0.6 only had as defaults, merges recent", async () => {
+    await upgradeThenUse();
+    const v06Text = runV06({ recent: ["/old/x", "/new/b"] });
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    // both backups, byte for byte; the first is never overwritten
+    expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(fixtureText);
+    expect(readFileSync(join(dir, "settings.v1.2.json"), "utf8")).toBe(v06Text);
+    expect(r.user.values()).toEqual({
+      "kinetic.appearance.uiScale": v1.uiScale,
+      "kinetic.layout.presets": v1.userPresets,
+      "kinetic.output.runsKept": 42,
+      futureThing: { a: 1 },
+    });
+    expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
+    expect(r.state.get()).toMatchObject({
+      recent: ["/old/x", "/new/b", "/new/a"],
+      lastProject: v1.lastProject,
+      window: v1.window,
+      layout: v1.layout,
+      dismissedCompactHint: true,
+    });
+  });
+
+  it("lets what the old app changed win, since it is the most recent", async () => {
+    await upgradeThenUse();
+    runV06({ uiScale: 1.5, lastProject: "/old/x", editorCommand: "code -g {file}" });
+    const r = await SettingsStores.load(dir);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.5);
+    expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
+    expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe("code -g {file}");
+    expect(r.state.get().lastProject).toBe("/old/x");
+  });
+
+  it("keeps unknown ids and extra fields of both, and the newer version", async () => {
+    writeFileSync(
+      join(dir, "settings.json.bad"),
+      JSON.stringify({
+        version: 3,
+        profile: "p",
+        values: { "acme.x.y": 1, "kinetic.output.runsKept": 7 },
+      }),
+    );
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, oldThing: true }));
+    await SettingsStores.load(dir);
+    expect(readJson("settings.json")).toEqual({
+      version: 3,
+      profile: "p",
+      values: { "acme.x.y": 1, "kinetic.output.runsKept": 7, oldThing: true },
+    });
+  });
+
+  it("is idempotent, and a crash retry writes no second backup", async () => {
+    await upgradeThenUse();
+    runV06({});
+    await SettingsStores.load(dir);
+    const files = readdirSync(dir).sort();
+    const settings = readFileSync(join(dir, "settings.json"), "utf8");
+    const state = readFileSync(join(dir, "state.json"), "utf8");
+    expect(await runMigrationIfNeeded(dir)).toBe("none");
+    await SettingsStores.load(dir);
+    expect(readdirSync(dir).sort()).toEqual(files);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
+    expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(state);
+    expect(files.filter((f) => f.startsWith("settings.v1"))).toEqual([
+      "settings.v1.2.json",
+      "settings.v1.json",
+    ]);
   });
 });

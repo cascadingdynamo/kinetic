@@ -13,6 +13,7 @@ Settings grew by hand: `uiScale`, `editorCommand` and `userPresets` were fields 
 - **Tolerant, per key.** Each value is checked alone: a bad value falls back to its default (`resolveValue` says `bad`) and stays in the file until the user changes that setting. Unknown ids and fields are kept on every write; a file from a newer version is read per key and keeps its version. No setting is ever lost.
 - **Project prefs are written as an operation now** (`setProjectPref`, with a minimal Undo and Redo on Ctrl+Z and Ctrl+Shift+Z), before M3 brings the full history. Writing one changes only the `prefs` member; every other byte of `project.json` stays as the user wrote it.
 - **No `schemaVersion` bump for `prefs`** (owner decision 1). The member is optional and additive, and older readers keep it untouched, so it is an exception to the format-change rule.
+- **A downgrade and back keeps everything** (owner decision, 2026-12-02: "Keep everything, merge"). The v1 file v0.6 writes is migrated onto what it set aside (`settings.json.bad*` as a v2 file) and what it never read (machine.json, state.json): v1 values win where they differ from v0.6's defaults, recent projects merge, and backups are numbered, never overwritten. The alternative, a new name for the v2 user file, was not taken: the spec fixes `settings.json`.
 - **Agent access is a field only.** `agent: "allowed" | "ask" | "blocked"`, default `"ask"`. Nothing enforces or shows it yet; the generated doc lists it. Enforcement waits for the MCP design.
 
 ## Why now

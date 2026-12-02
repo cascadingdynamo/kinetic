@@ -110,8 +110,106 @@ async function existingState(dir: string): Promise<Record<string, unknown>> {
 }
 
 /**
+ * The newest v2 (or later) settings file v0.6 set aside as `settings.json.bad*` when it found it:
+ * the base a re-upgrade after a downgrade starts from, so v2-only values come back.
+ */
+async function setAsideV2(dir: string) {
+  let names: string[];
+  try {
+    names = (await fsp.readdir(dir)).filter((n) => n.startsWith("settings.json.bad"));
+  } catch {
+    return undefined;
+  }
+  let best: { mtime: number; content: NonNullable<ReturnType<typeof parseKeyed>> } | undefined;
+  for (const name of names) {
+    const content = await existingKeyed(dir, name);
+    if (content === undefined) continue;
+    const mtime = (await fsp.stat(join(dir, name))).mtimeMs;
+    if (best === undefined || mtime >= best.mtime) best = { mtime, content };
+  }
+  return best?.content;
+}
+
+/** v0.6's defaults, by their new names: a v1 value equal to one of these is no change of the user's. */
+const V06_DEFAULTS = new Map<string, unknown>([
+  ["kinetic.appearance.uiScale", 1],
+  ["kinetic.layout.presets", []],
+  ["window", { width: 1280, height: 800, maximized: false }],
+  ["recent", []],
+  ["dismissedCompactHint", false],
+]);
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a);
+  const kb = Object.keys(b);
+  return (
+    ka.length === kb.length &&
+    ka.every(
+      (k) =>
+        Object.hasOwn(b, k) &&
+        sameJson((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k]),
+    )
+  );
+}
+
+/**
+ * `top` (the v1 file's values) over `base` (what a newer build left). A v1 value wins, being the
+ * most recent, unless it is only v0.6's default for a key the base already holds: plain defaults
+ * never clobber newer values. Unknown keys of both are kept.
+ */
+function overlay(
+  base: Record<string, unknown>,
+  top: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(base)) put(out, k, v);
+  for (const [k, v] of Object.entries(top)) {
+    if (Object.hasOwn(base, k) && sameJson(v, V06_DEFAULTS.get(k))) continue;
+    put(out, k, v);
+  }
+  return out;
+}
+
+/** Recent projects of both: v1's order first, then the newer build's not already in it, capped. */
+function mergeRecent(v1: unknown, base: unknown): unknown {
+  const list = (x: unknown) =>
+    Array.isArray(x) ? x.filter((d): d is string => typeof d === "string") : [];
+  if (!Array.isArray(v1) || !Array.isArray(base)) return Array.isArray(v1) ? v1 : base;
+  return [...new Set([...list(v1), ...list(base)])].slice(0, MAX_RECENT);
+}
+const MAX_RECENT = 10;
+
+/**
+ * Keeps the v1 file byte for byte as `settings.v1.json`, never over an earlier backup (then
+ * `settings.v1.2.json`, …). A backup with the same bytes already there (a crash retry) is enough.
+ */
+async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+  for (let n = 1; n < 1000; n++) {
+    const path = join(dir, n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`);
+    let existing: Buffer;
+    try {
+      existing = await fsp.readFile(path);
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e;
+      await io.writeFile(path, bytes);
+      return;
+    }
+    if (existing.equals(bytes)) return;
+  }
+  throw new Error("too many settings.v1 backups");
+}
+
+/**
  * Migrates `<dir>/settings.json` if it is a v1 file. Throws if a write fails; the v1 file is then
  * still in place, and the next start tries again.
+ *
+ * A v1 file after a v2 one (a downgrade to v0.6 and back, owner decision 2026-12-02) loses
+ * nothing: the v2 file v0.6 set aside as `settings.json.bad*` is the base for user values, and
+ * the files v0.6 never read (machine.json, state.json) are the base for theirs. On each base the
+ * v1 values go on top where they differ from v0.6's defaults; recent projects are merged.
  */
 export async function runMigrationIfNeeded(
   dir: string,
@@ -121,25 +219,33 @@ export async function runMigrationIfNeeded(
   const found = await readV1(dir);
   if (found === undefined) return "none";
   const { user, machine, state } = migrateV1(found.v1);
-  await io.writeFile(join(dir, "settings.v1.json"), found.bytes);
+  await backUpV1(dir, found.bytes, io);
   const oldMachine = await existingKeyed(dir, "machine.json");
   await writeJsonAtomic(
     dir,
     "machine.json",
     {
       version: oldMachine?.version ?? 2,
-      values: { ...oldMachine?.values, ...machine },
+      values: overlay(oldMachine?.values ?? {}, machine),
       ...oldMachine?.rest,
     },
     io,
   );
   const oldState = await existingState(dir);
+  const nextState = overlay(oldState, state);
+  if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
+    put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
+  await writeJsonAtomic(dir, "state.json", { ...nextState, version: oldState.version ?? 1 }, io);
+  const oldUser = await setAsideV2(dir);
   await writeJsonAtomic(
     dir,
-    "state.json",
-    { ...oldState, version: oldState.version ?? 1, ...state },
+    "settings.json",
+    {
+      version: oldUser?.version ?? 2,
+      values: overlay(oldUser?.values ?? {}, user),
+      ...oldUser?.rest,
+    },
     io,
   );
-  await writeJsonAtomic(dir, "settings.json", { version: 2, values: user }, io);
   return "migrated";
 }

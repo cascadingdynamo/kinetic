@@ -37,7 +37,14 @@ Kinetic 0.6 and earlier kept everything in one v1 settings.json. On the first st
 | `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint`, `safeZonesShowOptional` | state, same name |
 | anything else | user values, under its own name (kept, unused) |
 
-Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. The test with a real 0.6 file is `apps/desktop/test/unit/settings-migrate.test.ts`.
+Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. **A downgrade and back keeps everything** (owner decision, 2026-12-02). Kinetic 0.6 sets a v2 settings.json aside as settings.json.bad and writes a v1 file of its defaults plus what that session changed; it never reads machine.json or state.json. The next upgrade then:
+- never overwrites a backup: the new v1 file is kept as settings.v1.2.json (then .3, …), byte for byte; a backup with the same bytes already there is enough;
+- starts user values from the newest settings.json.bad* that is a v2 (or later) file, so v2-only values come back, and starts machine and state values from the files 0.6 left alone;
+- puts each v1 value on top only where it differs from 0.6's default: what the old app changed wins, being the most recent, and its plain defaults never clobber newer values;
+- merges recent projects (0.6's order first, then the newer ones not already in it, at most 10); `lastProject` is 0.6's if it has one;
+- keeps unknown ids, extra fields and the newer version of both.
+
+The test with a real 0.6 file is `apps/desktop/test/unit/settings-migrate.test.ts`.
 
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.
