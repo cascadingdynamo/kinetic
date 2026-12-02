@@ -52,3 +52,11 @@ jobs:
       - run: npm ci
       - name: Integration tests
         run: xvfb-run -a -s "-screen 0 2560x1600x24" npm run test:integration -- --silent=false
+      # The kit snapshot report and the actual images (what seeds a linux-ci baseline folder later).
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: kit-snapshots
+          path: apps/desktop/test/kit-snapshots/out/
+          if-no-files-found: ignore
+          retention-days: 7

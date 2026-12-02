@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -220,9 +220,8 @@ describe.skipIf(!shots).each([
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('.k-kit')")).toBe(true),
       );
-      // Keyboard focus on the first control (Play): shows the focus ring and its tooltip.
-      app.input({ type: "keyDown", keyCode: "Tab" });
-      app.input({ type: "keyUp", keyCode: "Tab" });
+      // Keyboard focus on the first control of the showcase (Play; the menu bar comes before it): shows the focus ring and its tooltip.
+      await tabInto(app, ".k-kit");
       await vi.waitFor(async () =>
         expect(await app?.ui("!!document.querySelector('[role=tooltip]')")).toBe(true),
       );
