@@ -7,14 +7,17 @@
  * and GPU differ on CI runners. In CI (the CI variable is set) frames are compared against
  * test/golden/<platform>-ci instead; while that folder does not exist the comparison is skipped
  * and logged (the frames are still rendered and must have no problems or clip errors).
+ *
+ * Local references are compared exactly (golden-compare.ts, EXACT): one pixel one colour unit off
+ * fails. Only the CI set keeps a small tolerance (CROSS_MACHINE), see docs/guide/rendering.md.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Driver, startDriver } from "./electron-harness.js";
+import { CROSS_MACHINE, compareFrame, EXACT } from "./golden-compare.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
@@ -23,8 +26,7 @@ const goldenDir = join(here, "..", "golden", inCi ? `${process.platform}-ci` : p
 /** CI without CI-specific references: render and check, but do not compare. */
 const softInCi = inCi && !existsSync(goldenDir) && !process.env.UPDATE_GOLDEN;
 const FRAMES = [0, 45, 200, 420];
-/** Share of pixels allowed to differ (beyond pixelmatch's per-pixel threshold). */
-const MAX_DIFF_RATIO = 0.001;
+const tolerance = inCi ? CROSS_MACHINE : EXACT;
 
 let d: Driver;
 beforeAll(async () => {
@@ -61,21 +63,12 @@ describe("hello-short golden frames", () => {
       const actual = PNG.sync.read(bytes);
       const expected = PNG.sync.read(readFileSync(file));
       expect([actual.width, actual.height]).toEqual([expected.width, expected.height]);
-      const diff = new PNG({ width: actual.width, height: actual.height });
-      const differing = pixelmatch(
-        actual.data,
-        expected.data,
-        diff.data,
-        actual.width,
-        actual.height,
-        { threshold: 0.1 },
-      );
-      const ratio = differing / (actual.width * actual.height);
-      if (ratio > MAX_DIFF_RATIO) {
+      const cmp = compareFrame(actual, expected, tolerance);
+      if (!cmp.ok) {
         const out = join(goldenDir, `hello-short-${frame}.diff.png`);
-        writeFileSync(out, PNG.sync.write(diff));
+        writeFileSync(out, PNG.sync.write(cmp.diff));
         throw new Error(
-          `frame ${frame}: ${(ratio * 100).toFixed(3)} % of pixels differ (max ${MAX_DIFF_RATIO * 100} %); diff image: ${out}`,
+          `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ (max ${tolerance.maxDiffRatio * 100} %); diff image: ${out}`,
         );
       }
     });
