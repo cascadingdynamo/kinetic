@@ -2,7 +2,7 @@
  * How a rendered golden frame is compared with its reference PNG (golden.test.ts). Kept apart so
  * a unit test (test/unit/golden-compare.test.ts) holds the settings without rendering anything.
  */
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
 
@@ -16,7 +16,8 @@ export interface GoldenTolerance {
 }
 
 /**
- * This machine's own references (test/golden/<platform>-local, gitignored): exact. Renders are
+ * References made on this machine: the committed set when its machine.txt names this machine, else
+ * this machine's own set (test/golden/<platform>-local, gitignored). Exact. Renders are
  * pixel-identical run to run on one machine, so any differing pixel is a change, even one colour
  * unit, and an anti-aliased edge pixel counts too. A threshold of 0.1 (used before, issue #43)
  * let a small colour change pass.
@@ -25,7 +26,7 @@ export const EXACT: GoldenTolerance = { threshold: 0, includeAA: true, maxDiffRa
 
 /**
  * References made on another machine: the committed set (test/golden/<platform>) on a machine
- * without its own set, and the CI set (<platform>-ci) on whichever runner CI gets. Font
+ * that neither made it nor has its own set, and the CI set (<platform>-ci) on whichever runner CI gets. Font
  * rasterizing and the GPU path differ a little between machines, so a small tolerance. It lets a
  * slight colour change through; the exact comparison against a machine's own set catches it.
  */
@@ -60,29 +61,44 @@ export interface GoldenEnv {
   CI?: string;
   /** Rewrite this machine's own references (`<platform>-local`, gitignored). Never the committed ones. */
   UPDATE_GOLDEN?: string;
-  /** Rewrite the committed references (`<platform>`), and this machine's own set with them. */
+  /** Rewrite the committed references (`<platform>`) and their machine.txt. */
   UPDATE_GOLDEN_COMMITTED?: string;
 }
 
+/** The salt of the machine hash in a golden set's machine.txt (machine-id.ts). */
+export const GOLDEN_SALT = "kinetic-golden";
+
+/** The machine.txt of the committed set: the hash of the machine that made it. */
+export const stampFile = (root: string, platform: string) => join(root, platform, "machine.txt");
+
 /** What golden.test.ts does with one rendered frame. */
 export type FramePlan =
-  /** Write the frame to every file in `files` (the first is the one named in messages). */
-  | { kind: "write"; files: string[] }
-  /** Write the frame to `file` and fail: a new committed reference wants a person to review it. */
+  /** Write the frame to `file`; with `stamp`, write this machine's hash there too. */
+  | { kind: "write"; file: string; stamp?: string }
+  /** Write the frame to `file` and fail: a new CI reference wants a person to review it. */
   | { kind: "create"; file: string }
-  /** Write the frame to this machine's set and skip: no reference exists to compare with. */
-  | { kind: "create-local"; file: string; why: string }
   | { kind: "skip"; why: string }
-  | { kind: "compare"; file: string; tolerance: GoldenTolerance; local: boolean };
+  | {
+      kind: "compare";
+      file: string;
+      tolerance: GoldenTolerance;
+      from: "committed" | "local" | "other";
+    };
+
+/** Where the references a plan compares with were made. */
+export type ReferenceSource = Extract<FramePlan, { kind: "compare" }>["from"];
 
 /**
- * Where a frame's reference comes from, and how exact the comparison is.
- * - Locally, this machine's own set (`<root>/<platform>-local/`, gitignored) is compared exactly.
- *   Without it, the committed set (`<root>/<platform>/`, made on another machine) is compared with
- *   the CROSS_MACHINE tolerance, so another machine's fonts and GPU do not fail `npm run check`.
- * - `UPDATE_GOLDEN` writes only the local set; `UPDATE_GOLDEN_COMMITTED` writes the committed
- *   set (and the local one, which matches it on this machine).
- * - In CI, the `<platform>-ci` set with the tolerance; while it is missing the comparison is skipped.
+ * Where a frame's reference comes from, and how exact the comparison is. Locally, in order:
+ * 1. The committed set (`<root>/<platform>/`), exactly, when its machine.txt names this machine
+ *    (`machine`, the hash of machine-id.ts): the machine that made the references, in every
+ *    worktree, with nothing to set up.
+ * 2. This machine's own set (`<root>/<platform>-local/`, gitignored), exactly, when it exists.
+ * 3. The committed set with the CROSS_MACHINE tolerance, so another machine's fonts and GPU do
+ *    not fail `npm run check`; golden.test.ts prints how to make an own set.
+ * No set is ever written by a comparison: a passing loose run must not become a reference.
+ * `UPDATE_GOLDEN` writes only the own set; `UPDATE_GOLDEN_COMMITTED` writes the committed set and
+ * its machine.txt. In CI, the `<platform>-ci` set with the tolerance; skipped while it is missing.
  */
 export function planFrame(
   root: string,
@@ -90,11 +106,13 @@ export function planFrame(
   name: string,
   env: GoldenEnv,
   exists: (path: string) => boolean,
+  machine: string,
+  stamp: string | undefined,
 ): FramePlan {
   if (env.CI) {
     const dir = join(root, `${platform}-ci`);
     const file = join(dir, name);
-    if (env.UPDATE_GOLDEN) return { kind: "write", files: [file] };
+    if (env.UPDATE_GOLDEN) return { kind: "write", file };
     if (!exists(dir)) {
       return {
         kind: "skip",
@@ -102,24 +120,28 @@ export function planFrame(
       };
     }
     if (!exists(file)) return { kind: "create", file };
-    return { kind: "compare", file, tolerance: CROSS_MACHINE, local: false };
+    return { kind: "compare", file, tolerance: CROSS_MACHINE, from: "other" };
   }
   const committed = join(root, platform, name);
   const local = join(root, `${platform}-local`, name);
-  if (env.UPDATE_GOLDEN_COMMITTED) return { kind: "write", files: [committed, local] };
-  if (env.UPDATE_GOLDEN) return { kind: "write", files: [local] };
-  if (exists(local)) return { kind: "compare", file: local, tolerance: EXACT, local: true };
+  if (env.UPDATE_GOLDEN_COMMITTED) {
+    return { kind: "write", file: committed, stamp: stampFile(root, platform) };
+  }
+  if (env.UPDATE_GOLDEN) return { kind: "write", file: local };
+  if (exists(committed) && stamp === machine) {
+    return { kind: "compare", file: committed, tolerance: EXACT, from: "committed" };
+  }
+  if (exists(local)) return { kind: "compare", file: local, tolerance: EXACT, from: "local" };
   if (exists(committed)) {
-    return { kind: "compare", file: committed, tolerance: CROSS_MACHINE, local: false };
+    return { kind: "compare", file: committed, tolerance: CROSS_MACHINE, from: "other" };
   }
   return {
-    kind: "create-local",
-    file: local,
-    why: `golden comparison skipped for ${name}: no references for ${platform}; this machine's own were made in ${dirname(local)} and are compared exactly from the next run`,
+    kind: "skip",
+    why: `golden comparison skipped for ${name}: no ${platform} references (UPDATE_GOLDEN=1 makes this machine's own; UPDATE_GOLDEN_COMMITTED=1 makes committed ones)`,
   };
 }
 
-/** The one line a run without this machine's own set prints. */
+/** The one line a run that compares with another machine's references prints. */
 export function localSetHint(root: string, platform: string): string {
-  return `golden frames compared with the cross-machine tolerance against ${join(root, platform)}; for an exact comparison make this machine's own set (${platform}-local, not committed): UPDATE_GOLDEN=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts`;
+  return `golden frames compared with the cross-machine tolerance: the references in ${join(root, platform)} were made on another machine. For an exact comparison make this machine's own set (${platform}-local, not committed) from a build you trust, such as main: UPDATE_GOLDEN=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts`;
 }

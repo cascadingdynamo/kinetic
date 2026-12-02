@@ -1,15 +1,14 @@
 /**
  * Golden frames: renders frames of examples/hello-short and compares them to reference PNGs in
  * test/golden/. Which set, and how exact, is planFrame in golden-compare.ts:
- * - This machine's own set, test/golden/<platform>-local (gitignored), is compared exactly: one
- *   pixel one colour unit off fails. `UPDATE_GOLDEN=1` writes it, and only it.
- * - Without it, the committed set test/golden/<platform> (made on the owner's machine) is compared
- *   with the cross-machine tolerance, so another machine's fonts and GPU don't fail the check.
- *   `UPDATE_GOLDEN_COMMITTED=1` rewrites the committed set (then look at the frames and commit).
- * - With no reference at all, this machine's own set is made and the comparison skipped.
- * - In CI (the CI variable is set) the set is test/golden/<platform>-ci, with the tolerance; while
- *   it does not exist the comparison is skipped and logged (the frames are still rendered and must
- *   have no problems or clip errors). See docs/guide/rendering.md, Tests.
+ * 1. The committed set test/golden/<platform>, exactly, on the machine its machine.txt names.
+ * 2. Else this machine's own set test/golden/<platform>-local (gitignored), exactly.
+ * 3. Else the committed set with the cross-machine tolerance, and one line on making an own set.
+ * `UPDATE_GOLDEN=1` writes only the own set. `UPDATE_GOLDEN_COMMITTED=1` rewrites the committed
+ * set and its machine.txt (then look at the frames and commit them). A comparison never writes a
+ * reference. In CI (the CI variable is set) the set is test/golden/<platform>-ci, with the
+ * tolerance; while it does not exist the comparison is skipped and logged (the frames are still
+ * rendered and must have no problems or clip errors). See docs/guide/rendering.md, Tests.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -17,17 +16,21 @@ import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Driver, startDriver } from "./electron-harness.js";
-import { compareFrame, localSetHint, planFrame } from "./golden-compare.js";
+import { compareFrame, GOLDEN_SALT, localSetHint, planFrame, stampFile } from "./golden-compare.js";
+import { machineId } from "./machine-id.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
 const root = join(here, "..", "golden");
 const FRAMES = [0, 45, 200, 420];
+const machine = machineId(GOLDEN_SALT);
+const stampPath = stampFile(root, process.platform);
+const stamp = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : undefined;
 /** Local references are exact, so a new GPU driver, font or machine fails as well as a code change. */
 const REWRITE_LOCAL =
   ". If main fails the same way here and the frames look right, this machine's rendering changed: rewrite its own references with UPDATE_GOLDEN=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts (docs/guide/rendering.md, Tests)";
 const REWRITE_COMMITTED =
-  ". If the change is intended, rewrite the committed references with UPDATE_GOLDEN_COMMITTED=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts, look at them and commit them (docs/guide/rendering.md, Tests)";
+  ". If the change is intended (or main fails the same way here: this machine's rendering changed), rewrite the committed references with UPDATE_GOLDEN_COMMITTED=1 npm run test:integration -- apps/desktop/test/integration/golden.test.ts, look at them and commit them (docs/guide/rendering.md, Tests)";
 
 let d: Driver;
 let hinted = false;
@@ -60,6 +63,8 @@ describe("hello-short golden frames", () => {
         `hello-short-${frame}.png`,
         process.env,
         existsSync,
+        machine,
+        stamp,
       );
       switch (plan.kind) {
         case "skip":
@@ -67,18 +72,14 @@ describe("hello-short golden frames", () => {
           ctx.skip(plan.why);
           return;
         case "write":
-          for (const f of plan.files) write(f, bytes);
+          write(plan.file, bytes);
+          if (plan.stamp) write(plan.stamp, Buffer.from(`${machine}\n`));
           return;
         case "create":
           write(plan.file, bytes);
           throw new Error(`golden created, review and commit it: ${plan.file}`);
-        case "create-local":
-          write(plan.file, bytes);
-          console.warn(plan.why);
-          ctx.skip(plan.why);
-          return;
       }
-      if (!plan.local && !process.env.CI && !hinted) {
+      if (plan.from === "other" && !process.env.CI && !hinted) {
         hinted = true;
         // Straight to stderr: vitest hides the console output of a test that passes.
         writeSync(2, `${localSetHint(root, process.platform)}\n`);
@@ -90,7 +91,11 @@ describe("hello-short golden frames", () => {
       if (!cmp.ok) {
         const out = plan.file.replace(/\.png$/, ".diff.png");
         writeFileSync(out, PNG.sync.write(cmp.diff));
-        const how = process.env.CI ? "" : plan.local ? REWRITE_LOCAL : REWRITE_COMMITTED;
+        const how = process.env.CI
+          ? ""
+          : plan.from === "committed"
+            ? REWRITE_COMMITTED
+            : REWRITE_LOCAL;
         throw new Error(
           `frame ${frame}: ${cmp.differing} pixels (${(cmp.ratio * 100).toFixed(3)} %) differ from ${plan.file} (max ${plan.tolerance.maxDiffRatio * 100} %); diff image: ${out}${how}`,
         );
