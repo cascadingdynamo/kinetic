@@ -1,3 +1,5 @@
+> Historical: shipped in v0.6.0. Current behaviour: see [the packaging guide](../../guide/packaging.md).
+
 # Packaging (Windows + Linux on every release) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (owner's choice) to implement this plan task by task: a fresh **implementer** subagent per task, then a separate fresh **reviewer** subagent that checks the task against this plan before the next task starts, and a whole-branch review at the end (code-review plugin **plus a security pass**: this branch writes files, spawns processes and changes what runs with which sandbox). Steps use checkbox (`- [ ]`) syntax for tracking.
