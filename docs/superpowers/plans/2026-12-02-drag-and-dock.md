@@ -20,7 +20,7 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-02-drag-and-dock-design.md` (the design; section numbers below refer to it), `docs/superpowers/specs/2026-11-30-m2-app-shell-design.md` §8.3–8.4, and the addendum of `docs/decisions/0004-docking-drag-model.md`. Behavioural truth: `spikes/dock-option-a/index.html` and its tests.
 
-**Branch:** `drag-dock` from `origin/main`, in `kinetic-worktrees/drag-dock`. Its first commit holds the design and this plan. Before Task 2, merge `main` once it has PR #34 (test reliability) and the settings registry (#22, needed from Task 13). PR body: `Closes` the dock-redesign issue if one exists, and `Part of #8` (safe zones; editing comes later).
+**Branch:** `drag-dock` from `origin/main`, in `kinetic-worktrees/drag-dock`. Its first commit holds the design and this plan. Before Task 2, merge `main` once it has PR #34 (test reliability). That is the only merge-order constraint: no task waits for the settings registry (#22), because of the owner's Q4 answer. PR body: `Closes` the dock-redesign issue if one exists, and `Part of #8` (safe zones; editing comes later).
 
 ## Global Constraints
 - **The prototype is the truth.** Each task cites the prototype lines it ports. A behaviour the prototype shows and this plan doesn't mention is ported as shown, not reinvented. A deliberate difference is listed in the design doc with its reason.
@@ -38,10 +38,11 @@
 - **Commits:** Conventional Commits with lowercase subjects and no attribution lines. The pre-commit `check:fast` is never skipped. Run the full `npm run check` before each task ends.
 - **Shell:** node needs `export NVM_DIR="$HOME/.nvm"; . "$NVM_DIR/nvm.sh"` in every Bash call.
 - **Owner review is remote:** look changes go to the owner as a published artifact page (laptop browser first). Kit snapshot changes come with the `npm run kit:snapshots` report published.
-- **Open questions** (design §10) default to the recommended answer. If the owner answers otherwise before the affected task, that task follows the answer:
-  - Q1 → Task 5;
-  - Q2 → Task 7;
-  - Q3 → Task 14.
+- **Owner decisions** (design §10, all decided 2026-12-02 by the owner):
+  - Q1, the warm neutrals apply to the whole app → Task 5;
+  - Q2, one Live Checks tab badge with the most severe count, both counts in the tooltip and name → Task 7;
+  - Q3, in-app editing of safe zones waits for #8; this build ships built-ins plus library files → Task 14;
+  - Q4, "Show optional areas" is a chooser toggle remembered with the layout, not a setting (until #22 lands) → Tasks 13 and 14.
 
 ## Review Focus
 1. **The drawn slot versus where the panel lands.** The pure geometry must match Dockview's real layout: gap, rounding, sash width and minimum constraints. The bound is 2 px. Task 1 measures it, and Task 10's property test holds it at both sizes.
@@ -182,7 +183,7 @@ Steps:
 
 **Files:**
 - Modify: `apps/desktop/src/ui/look/tokens.css`
-  - base block: the warm neutrals (design §3; Q1). If the owner chose dock-only, define them as dock tokens used only by `.k-dockview` instead.
+  - base block: the warm neutrals for the whole app (design §3; Q1, decided by the owner).
   - new tokens: `--k-dock-gap` 4px, `--k-radius-dock` 2px, `--k-dock-ring`, `--k-tab-underline`, `--k-tab-underline-active`, `--k-sash-hover`, `--k-sash-active`
 - Modify: `apps/desktop/src/ui/layout/layout.css` (the Quiet rules, `index.html:221`–`230`), `apps/desktop/src/ui/layout/dockview-adapter.ts` (`THEME.gap` from the token, read once at mount)
 - Test:
@@ -240,7 +241,7 @@ Steps:
 - Modify: `apps/desktop/src/ui/look/kit/BadgeGroup.tsx` and `apps/desktop/src/ui/look/kit.css` (`place="tab"`), `apps/desktop/src/ui/look/KitShowcase.tsx` (show it)
 - Modify: `apps/desktop/src/ui/panels/registry.ts` (`tabBadge?: FC`), `apps/desktop/src/ui/layout/DockTabContent.tsx` (renders it in the slot)
 - Modify: `apps/desktop/src/ui/panels/builtins.tsx`
-  - Live Checks: one slot holding the most severe non-zero count (Q2);
+  - Live Checks: one badge holding the most severe non-zero count; both counts in its tooltip and the tab's name (Q2, decided by the owner);
   - Output: the unseen errors.
 - Modify: `apps/desktop/src/ui/extension-api/index.ts` (`ApiPanel.minSize`, `ApiPanel.tabBadge: FC<{ api }>`; `KINETIC_API_VERSION` 0.3.0), `npm run api:snapshot`
 - Test:
@@ -422,9 +423,9 @@ Steps:
 - [ ] **Step 4:** Pass, then the full `npm run check`.
 - [ ] **Step 5:** Commit `feat(preview): safe-zone core and built-in sets`.
 
-### Task 13: The user library (read-only) and its settings
+### Task 13: The user library (read-only) and the remembered optional-areas toggle
 
-Needs the settings registry (#22) on `main`, merged in.
+Does not need the settings registry (#22). Per the owner's Q4, "Show optional areas" is not a setting in this build: it is remembered per user with the layout.
 
 **Files:**
 - Create: `apps/desktop/src/main/library.ts` (`listSafeZoneSets(dir)`, read-only)
@@ -434,8 +435,8 @@ Needs the settings registry (#22) on `main`, merged in.
   - returns `{ file, json }[]` or `{ file, error }`.
 - Modify: the preload bridge and its types (one call, `library.safeZones()`)
 - Create: `apps/desktop/src/ui/safe-zones/library.ts` (the registry: built-ins plus validated user sets with ids `user.<file stem>`; bad files reported once each to Output: "Couldn't read safe zones from <file>: <reason>")
-- Settings: register `kinetic.preview.safeZones.showOptional` (user scope, default true) in the settings registry.
-- Test: `apps/desktop/test/unit/library-main.test.ts`, `apps/desktop/test/unit/safe-zones-library.test.ts`
+- Modify: `apps/desktop/src/shared/settings-schema.ts`: `safeZonesShowOptional: z.boolean().default(true)`, next to `layout` (what the app remembers, not a registry setting). When #22 lands, it becomes `kinetic.preview.safeZones.showOptional` (user scope) with a migration of this value; that follow-up is #22's, not this build's.
+- Test: `apps/desktop/test/unit/library-main.test.ts`, `apps/desktop/test/unit/safe-zones-library.test.ts`, `apps/desktop/test/unit/settings.test.ts` (extend)
 
 Steps:
 
@@ -445,7 +446,7 @@ Steps:
   - nothing is ever written;
   - a missing folder gives an empty list (it is not created);
   - Output gets one line per bad file, not repeated on a reload;
-  - the setting is registered with its scope and default.
+  - `safeZonesShowOptional` defaults to true, an old `settings.json` without it parses, and a stored `false` survives a reload.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement. Update `docs/guide/app-shell.md` (where the library lives) in the same commit.
 - [ ] **Step 4:** Pass, then the full `npm run check`.
@@ -459,7 +460,7 @@ Steps:
   - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; device: string | "all"; crop: boolean }`;
   - a saved choice that no longer exists becomes none.
 - Modify: `apps/desktop/src/ui/panels/preview/commands.ts` and the Preview toolbar menu
-  - commands for each library set, viewer, phone, "Crop marks" and "Show optional areas" (the last writes the setting);
+  - commands for each library set, viewer, phone, "Crop marks" and "Show optional areas". The chooser owns the last toggle: it reads and writes `safeZonesShowOptional` (Task 13) through `window.kinetic.settings.update`, so it is remembered with the layout, not in project view state;
   - the toolbar button and menu have fixed widths.
 - Test:
   - `apps/desktop/test/unit/safe-zones-draw.test.ts`;
@@ -471,12 +472,12 @@ Steps:
   - Unit: for Reels on the iPhone 17 Pro Max, the drawn paths equal `core.ts`'s rects (veil count, hatched count with optional on, zero with it off), the Safe and Safest paths, and two crop lines on a taller phone. There is no `<text>`, and no warning colour token.
   - Integration, at both sizes:
     - choosing Reels from the menu draws the overlay over the picture;
-    - toggling optional areas adds and removes hatched shapes;
+    - toggling optional areas adds and removes hatched shapes, and the choice is still there after a relaunch (remembered with the layout);
     - the Preview toolbar's and the picture's rects are identical across None, TikTok, Shorts, Reels, every phone and both toggles (no content shift);
     - no Live Check appears (guidance only);
     - a user set file in the test's library folder appears in the menu.
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement. If Q3 was answered "now", stop and re-plan the editor as its own task rather than growing this one.
+- [ ] **Step 3:** Implement. In-app editing ("Adjust values", Export) is out of scope (Q3: it waits for #8).
 - [ ] **Step 4:** Pass, then the full `npm run check`.
 - [ ] **Step 5:** Commit `feat(preview): safe zones from the library`.
 
@@ -501,5 +502,5 @@ Steps:
   - Reels safe zones with and without optional areas.
 
   Each one sits beside the matching prototype state. Include the kit snapshot report.
-- [ ] **Step 3:** Issue sweep. Comment on #8 (what shipped, what's left: the editor and fit vs cover) and on #24 if a guard changed. Open `idea` issues for tab reordering inside a strip and for moving `safe-zones/core.ts` to `packages/project` for the MCP server, each with its dependency chain.
+- [ ] **Step 3:** Issue sweep. Comment on #8 (what shipped, what's left: the editor and fit vs cover), on #22 (`safeZonesShowOptional` becomes `kinetic.preview.safeZones.showOptional` with a migration when the registry lands; Q4) and on #24 if a guard changed. Open `idea` issues for tab reordering inside a strip and for moving `safe-zones/core.ts` to `packages/project` for the MCP server, each with its dependency chain.
 - [ ] **Step 4:** The full `npm run check`, then commit `docs(dock): guides for the drag-and-dock build`, push, and open the PR (`Part of #8`). The whole-branch review runs next.
