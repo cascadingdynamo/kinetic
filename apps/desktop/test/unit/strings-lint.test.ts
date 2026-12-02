@@ -262,8 +262,10 @@ describe("notes and placeholders", () => {
     expect(rules("label", "Open {project")).toEqual(["placeholders"]);
   });
 
-  it("needs named placeholders", () => {
-    expect(rules("errorWhat", "Couldn't open {0}.")).toEqual(["placeholders"]);
+  it("needs named placeholders: the parser refuses {0}", () => {
+    const found = lint("errorWhat", "Couldn't open {0}.");
+    expect(found.map((f) => f.rule)).toEqual(["placeholders"]);
+    expect(found[0]?.message).toContain("doesn't parse");
   });
 });
 
@@ -332,6 +334,11 @@ describe("lintLocale", () => {
     ]);
   });
 
+  it("lets a translation reorder placeholders", () => {
+    const two = { "a.two": entry("description", "{first} then {second}.") };
+    expect(lintLocale("ja", { "a.two": "{second}、{first}。" }, two)).toEqual([]);
+  });
+
   it("fails text that does not parse", () => {
     expect(lintLocale("fr", { "a.open": "Ouvrir {name" }, base).map((f) => f.rule)).toEqual([
       "placeholders",
@@ -398,6 +405,53 @@ describe("more of the guide", () => {
     expect(lint("tooltip", "Shows the frame size.")).toEqual([]);
     expect(rules("tooltip", "Shows the frame size. Click to copy it.")).toEqual(["sentences"]);
     expect(lint("tooltip", "Opens project.json in the editor.")).toEqual([]);
+  });
+});
+
+describe("edge cases", () => {
+  it("allows a capital after a question mark", () => {
+    expect(lint("description", "Replace it? Then save.")).toEqual([]);
+  });
+
+  it('avoids "Error:" only as a prefix', () => {
+    expect(lint("description", "Shows the error: what failed.")).toEqual([]);
+    expect(rules("description", "Error: what failed.")).toEqual(["avoid"]);
+  });
+
+  it("checks an =N branch with its own number", () => {
+    expect(rules("status", "{n, plural, =7 {Seven Frames} other {# frames}}")).toEqual(["case"]);
+  });
+
+  it("measures numbers with their thousands separator", () => {
+    // 100 shows as 23 characters, 1,000 as 25.
+    expect(rules("button", "Render Frames Up to {n, number}")).toEqual(["length"]);
+  });
+
+  it("counts characters, not UTF-16 units", () => {
+    const text = "Show Diagnostics Folder𝐬";
+    expect(text.length).toBe(25);
+    expect(lint("button", text)).toEqual([]);
+  });
+
+  it("measures a text placeholder as its {name}", () => {
+    expect(lint("button", "Reopen {projectNameHere}")).toEqual([]);
+    expect(rules("button", "Reopen {projectNameHereX}")).toEqual(["length"]);
+  });
+
+  it("matches the longest quoted name first", () => {
+    // "Include Output" is a label; "Output" alone would leave "Include" capitalised.
+    expect(lint("errorFix", "Turn on Include Output in Settings.")).toEqual([]);
+  });
+
+  it('keeps "via" low in Title Case', () => {
+    expect(titleCase("export via command line")).toBe("Export via Command Line");
+  });
+
+  it("forms mixed branches when two plurals sit side by side", () => {
+    // Same-number samples give at most 21 characters; one + other gives 38.
+    const text =
+      "{a, plural, one {Long Name Here One} other {X}} {b, plural, one {Y} other {Other Long Name Two}}";
+    expect(rules("label", text)).toEqual(["length"]);
   });
 });
 

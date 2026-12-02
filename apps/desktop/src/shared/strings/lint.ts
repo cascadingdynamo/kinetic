@@ -324,10 +324,14 @@ function sentenceCaseErrors(text: string, names: readonly string[]): string[] {
 const SAMPLES = [0, 1, 2, 3, 5, 11, 21, 100, 1000];
 const MARK = "";
 
+/** The most number combinations shownVariants tries (3 plurals side by side fit). */
+const MAX_COMBINATIONS = 1000;
+
 /**
- * The texts a user can see for a message: one per sample number, with every number or plural
- * placeholder set to it and every text placeholder shown as `{name}`. Uses the formatter, so
- * plural branches are read as it reads them.
+ * The texts a user can see for a message. Each number or plural placeholder takes every sample
+ * number, in every combination with the others (so one plural's `one` branch meets another's
+ * `other`), up to MAX_COMBINATIONS; past that, all take the same sample. Text placeholders are
+ * shown as `{name}`. Uses the formatter, so plural branches are read as it reads them.
  */
 function shownVariants(text: string, placeholders: string[]): string[] {
   const samples = [...SAMPLES];
@@ -344,12 +348,22 @@ function shownVariants(text: string, placeholders: string[]): string[] {
   const textNames = placeholders.filter((p) =>
     samples.some((n) => tryFormat({ ...withAll(n), [p]: MARK })?.includes(MARK)),
   );
+  const numberNames = placeholders.filter((p) => !textNames.includes(p));
+  const shown: Record<string, string | number> = Object.fromEntries(
+    textNames.map((p) => [p, `{${p}}`]),
+  );
+  let combos: Record<string, number>[] = samples.map((n) =>
+    Object.fromEntries(numberNames.map((p) => [p, n])),
+  );
+  if (samples.length ** numberNames.length <= MAX_COMBINATIONS) {
+    combos = [{}];
+    for (const p of numberNames)
+      combos = combos.flatMap((c) => samples.map((n) => ({ ...c, [p]: n })));
+  }
   const out = new Set<string>();
-  for (const n of samples) {
-    const values = withAll(n);
-    for (const p of textNames) values[p] = `{${p}}`;
-    const shown = tryFormat(values);
-    if (shown !== null) out.add(shown);
+  for (const c of combos) {
+    const variant = tryFormat({ ...c, ...shown });
+    if (variant !== null) out.add(variant);
   }
   return [...out];
 }
@@ -413,8 +427,6 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
     add("placeholders", `doesn't parse: ${e instanceof Error ? e.message : String(e)}`);
     return out;
   }
-  for (const p of placeholders)
-    if (/^\d+$/.test(p)) add("placeholders", `{${p}}: name a placeholder for what it holds`);
 
   const caps = SLOT_CAPS[slot];
   const range = WORD_RANGE[slot];

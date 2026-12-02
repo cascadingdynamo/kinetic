@@ -334,6 +334,7 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 
 **Notes from the Task 1 review:**
 - `lintLocale` must require each locale text to use exactly the English entry's placeholder names (`checkMessage` from `format.ts` lists them, quoting-aware). Otherwise a wrong name falls back to English silently in tests but renders the raw `{name}` in the shipped app, so tests cannot show what users see.
+- From the Task 2 review, `lintLocale` should also: reject an empty translation (the UI would show nothing); check each plural's branches against `new Intl.PluralRules(code).resolvedOptions().pluralCategories` (Polish with only `one`/`other` is wrong for 2–4 and 5+; a warning is enough); and compare placeholder kinds as well as names (English `{n}` against a locale's `{n, number}`). Optional: a relative length cap (for example 1.6× the English shown length) to protect fixed-size layouts.
 - The locale guide (`docs/guide/strings.md`, how to add a language) notes that there is no `select`: a translation that needs gender or other variants can't use it, and a text that tries falls back to English.
 
 - [ ] **Step 1: Write the failing tests**
