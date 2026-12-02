@@ -205,6 +205,42 @@ describe("kit behaviour", () => {
   });
 });
 
+describe("palette contrast", () => {
+  it("every palette row's text meets 4.5:1 on its row, the highlighted one included", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    app.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
+    app.input({ type: "char", keyCode: "K", modifiers: ["control"] });
+    app.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    await app.waitFor(
+      "!!document.querySelector('[data-palette] .k-palette-item--active .k-palette-cat')",
+      {
+        label: "the palette with a highlighted row",
+      },
+    );
+    // Composites each text's colour over every background from the window down to it, as drawn.
+    const rows = (await app.ui(`(() => {
+      const c = document.createElement('canvas'); c.width = c.height = 1;
+      const ctx = c.getContext('2d', { willReadFrequently: true });
+      const px = (layers) => { ctx.clearRect(0, 0, 1, 1);
+        for (const l of layers) { ctx.fillStyle = l; ctx.fillRect(0, 0, 1, 1); }
+        return [...ctx.getImageData(0, 0, 1, 1).data].slice(0, 3); };
+      const f = (x) => (x /= 255) <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      const lum = ([r, g, b]) => 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+      const ratio = (p, q) => { const [x, y] = [lum(p), lum(q)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+      const bgs = (e) => { const out = []; for (let n = e; n; n = n.parentElement) {
+        const b = getComputedStyle(n).backgroundColor; if (b !== 'rgba(0, 0, 0, 0)') out.unshift(b); } return out; };
+      return [...document.querySelectorAll('[data-palette] .k-palette-item')].slice(0, 4).flatMap(item =>
+        [...item.querySelectorAll('.k-palette-title, .k-palette-cat')].map(t => {
+          const under = bgs(t);
+          return { text: t.className + (item.classList.contains('k-palette-item--active') ? ' (highlighted)' : ''),
+            ratio: Math.round(ratio(px([...under, getComputedStyle(t).color]), px(under)) * 100) / 100 };
+        }));
+    })()`)) as { text: string; ratio: number }[];
+    expect(rows.some((r) => r.text.includes("k-palette-cat (highlighted)"))).toBe(true);
+    expect(rows.filter((r) => !(r.ratio >= 4.5))).toEqual([]);
+  });
+});
+
 describe("menu highlight", () => {
   const FIRST = `(() => { const b = document.querySelector('[role=menu] [role=menuitem]');
     return b ? { focused: document.activeElement === b, bg: getComputedStyle(b).backgroundColor } : null; })()`;
