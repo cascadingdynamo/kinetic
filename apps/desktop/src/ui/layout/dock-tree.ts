@@ -203,9 +203,13 @@ function floorAlong(
 
 /** The gross whole px a child of a split needs along that split's axis, where its gap share is
     `share` (rounded up). A group's floor bounds its gross size (Dockview applies a minimum to the
-    size including the gap; spike, Step 3). A nested split's children split its DRAWN length,
-    gross − share, so its floor gets that share added. Never below the share itself, so nothing
-    is drawn below zero. */
+    size including the gap; spike, Step 3). A split child runs across the axis (the tree is
+    normalized), so its need is the largest of its children's:
+    - a group child's floor already holds this split's share (its nearest split along the
+      axis is this one; `floorsFor`), so it is taken as it is, as Dockview's `BranchNode`
+      minimum takes the largest of its children's with no share added;
+    - a split child's children share k's DRAWN length, gross − share, so that share is added.
+    Never below the share itself, so nothing is drawn below zero. */
 function grossFloor(
   k: DockTree,
   axis: "w" | "h",
@@ -213,8 +217,11 @@ function grossFloor(
   gap: number,
   floorOf: (g: string) => Floor,
 ): number {
-  const own = floorAlong(k, axis, gap, floorOf);
-  return Math.max(share, k.t === "split" ? own + share : own);
+  if (k.t === "leaf") return Math.max(share, floorAlong(k, axis, gap, floorOf));
+  const own = Math.max(
+    ...k.kids.map((c) => floorAlong(c, axis, gap, floorOf) + (c.t === "split" ? share : 0)),
+  );
+  return Math.max(share, own);
 }
 
 /** How a split spends `length` along its axis. The one computation behind both `layoutRects` and

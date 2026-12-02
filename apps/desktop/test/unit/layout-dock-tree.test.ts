@@ -787,9 +787,26 @@ describe("converters: details", () => {
         [0.8, 0.2],
       );
       expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floorOf)).slice(0, 2)).toEqual([
-        878,
-        402, // b's 400 plus the col's own 2 px share: the col is drawn at gross − 2
+        880,
+        400, // b's 400 is a gross floor relative to the row, as Dockview reads it
       ]);
+    });
+
+    it("a group in a column holds its floor's share once, as Dockview's branch minimum does", () => {
+      // row[a, col[g, x], b], the col squeezed to 1 %: g's floor is 100 + the row's 8/3 share.
+      // Dockview's BranchNode minimum is the largest of its children's, with no share added,
+      // so the col stops at 103 gross, g drawn at 100.33 (not 106 gross, 103.33 drawn).
+      const minOf = (pid: string) =>
+        pid === "g" ? { width: 100, height: 60 } : { width: 60, height: 60 };
+      const t = split(
+        "row",
+        [leaf("a", ["a"]), split("col", [leaf("g", ["g"]), leaf("x", ["x"])]), leaf("b", ["b"])],
+        [0.6, 0.01, 0.39],
+      );
+      const floors = floorsFor(t, minOf, GAP);
+      expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floors))[1]).toBe(103);
+      const g = layoutRects(t, AREA, GAP, floors).get("g") as Rect;
+      expect(g.w).toBeCloseTo(103 - 8 / 3, 9);
     });
 
     it("a tiny share is raised to the floor, and never drawn negative even with no floors", () => {

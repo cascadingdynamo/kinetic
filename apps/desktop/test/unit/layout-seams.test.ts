@@ -492,6 +492,58 @@ describe("test-tree.cjs: invariants over random layouts (seeded)", () => {
   }, 30_000);
 });
 
+describe("a plan that meets every minimum lands where it is drawn", () => {
+  it("floored == raw for every offered plan whose raw layout meets the minimums (seeded)", () => {
+    // Task 4's floors only prop up a group below its minimum; when none is, they must move
+    // nothing, or the slot drawn from the raw sizes and the layout loaded would differ. Each
+    // plan is checked at the tightest minimum it meets (its smallest box, in whole px), so some
+    // group always sits right at its floor.
+    const { rand, jig } = lcg(23);
+    const A = { x: 0, y: 0, w: 1280, h: 744 };
+    const G = 4;
+    let checked = 0;
+    let worst = 0;
+    let ex = "";
+    for (let it = 0; it < 40; it++) {
+      let tree: DockTree = (it % 2 ? compact : edit)();
+      let uid = 0;
+      for (let step = 0; step < 4; step++) {
+        if (rand() < 0.5) jig(tree);
+        const plans: DockTree[] = [];
+        for (const pid of PIDS)
+          for (const L of seamLines(tree, A, G))
+            for (const c of L.cands) {
+              const r = planSplit(tree, pid, c, `n${++uid}`, A, G, MIN60);
+              if (!r.plan) continue;
+              plans.push(r.plan);
+              const raw = layoutRects(r.plan, A, G);
+              const m = Math.floor(Math.min(...[...raw.values()].map((b) => Math.min(b.w, b.h))));
+              const tight = (): Floor => ({ width: m, height: m });
+              checked++;
+              const floored = layoutRects(r.plan, A, G, floorsFor(r.plan, tight, G));
+              for (const [id, b] of raw) {
+                const f = floored.get(id) as Rect;
+                const d = Math.max(
+                  Math.abs(f.x - b.x),
+                  Math.abs(f.y - b.y),
+                  Math.abs(f.w - b.w),
+                  Math.abs(f.h - b.h),
+                );
+                if (d > worst + 1e-9) {
+                  worst = d;
+                  ex = `${pid} ${c.side} of ${c.W} at min ${m}: ${id} moved ${d.toFixed(2)} px`;
+                }
+              }
+            }
+        if (!plans.length) break;
+        tree = plans[Math.floor(rand() * plans.length)] as DockTree;
+      }
+    }
+    expect(checked).toBeGreaterThan(1000);
+    expect(`${worst.toFixed(6)} ${ex}`).toBe("0.000000 ");
+  }, 30_000);
+});
+
 describe("test-tree.cjs: removal collapse keeps orientation", () => {
   it("remove Timeline from Edit", () => {
     expect(shape(removePanel(edit(), "timeline").tree as DockTree)).toBe(
