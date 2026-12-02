@@ -2,41 +2,41 @@
 
 Kinetic is licensed under the GNU General Public License v3.0 or later; see [LICENSE](LICENSE). Copyright (C) 2026 cascadingdynamo.
 
-Kinetic ships with the third-party software listed below. This list covers the production dependencies of the desktop app (`apps/desktop`) and its workspace packages (`packages/engine`, `packages/project`), with versions resolved from `package-lock.json`, plus the bundled Inter font. Each component remains under its own license; the full license text is reproduced for each one (or linked, where noted).
+This list covers the production dependencies of the desktop app (`apps/desktop`) and its workspace packages (`packages/engine`, `packages/project`), with versions resolved from `package-lock.json`, plus the Inter font bundled with the example project. The last column says which of them end up in the packaged app; the others are only used while building it and are listed for completeness. Each component remains under its own license; the full license text is reproduced for each one (or linked, where noted).
 
 ## Summary
 
-| Component | Version | License | Source |
-|---|---|---|---|
-| @electron-internal/extract-zip | 1.0.10 | MIT | https://github.com/electron/extract-zip |
-| @electron/get | 5.1.0 | MIT | https://github.com/electron/get |
-| @types/dom-mediacapture-transform | 0.1.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
-| @types/dom-webcodecs | 0.1.13 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
-| @types/node | 24.19.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped |
-| debug | 4.4.3 | MIT | https://github.com/debug-js/debug |
-| dockview-core | 8.11.0 | MIT | https://github.com/dockview/dockview |
-| electron | 45.5.0 | MIT | https://github.com/electron/electron |
-| env-paths | 3.0.0 | MIT | https://github.com/sindresorhus/env-paths |
-| esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild |
-| graceful-fs | 4.2.12 | BlueOak-1.0.0 | https://github.com/isaacs/node-graceful-fs |
-| mediabunny | 1.66.5 | MPL-2.0 | https://github.com/Vanilagy/mediabunny |
-| ms | 2.1.3 | MIT | https://github.com/vercel/ms |
-| progress | 2.0.3 | MIT | https://github.com/visionmedia/node-progress |
-| react | 19.3.1 | MIT | https://github.com/react/react |
-| react-dom | 19.3.1 | MIT | https://github.com/react/react |
-| scheduler | 0.28.0 | MIT | https://github.com/react/react |
-| semver | 7.8.6 | ISC | https://github.com/npm/node-semver |
-| sumchecker | 3.0.1 | Apache-2.0 | https://github.com/malept/sumchecker |
-| undici | 7.30.2 | MIT | https://github.com/nodejs/undici |
-| undici-types | 7.24.6 | MIT | https://github.com/nodejs/undici |
-| zod | 4.6.7 | MIT | https://github.com/colinhacks/zod |
-| zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand |
-| @esbuild/* platform binary (one per OS/CPU) | 0.28.2 | MIT | https://github.com/evanw/esbuild |
-| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter |
+| Component | Version | License | Source | In the packaged app |
+|---|---|---|---|---|
+| @electron-internal/extract-zip | 1.0.10 | MIT | https://github.com/electron/extract-zip | no (installed with the `electron` npm package; build time only) |
+| @electron/get | 5.1.0 | MIT | https://github.com/electron/get | no (installed with the `electron` npm package; build time only) |
+| @types/dom-mediacapture-transform | 0.1.12 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
+| @types/dom-webcodecs | 0.1.13 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (type definitions; build time only) |
+| @types/node | 24.19.4 | MIT | https://github.com/DefinitelyTyped/DefinitelyTyped | no (installed with the `electron` npm package; build time only) |
+| debug | 4.4.3 | MIT | https://github.com/debug-js/debug | no (installed with the `electron` npm package; build time only) |
+| dockview-core | 8.11.0 | MIT | https://github.com/dockview/dockview | yes |
+| electron | 45.5.0 | MIT | https://github.com/electron/electron | yes (runtime, added by the packager) |
+| env-paths | 3.0.0 | MIT | https://github.com/sindresorhus/env-paths | no (installed with the `electron` npm package; build time only) |
+| esbuild | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
+| graceful-fs | 4.2.12 | BlueOak-1.0.0 | https://github.com/isaacs/node-graceful-fs | no (installed with the `electron` npm package; build time only) |
+| mediabunny | 1.66.5 | MPL-2.0 | https://github.com/Vanilagy/mediabunny | yes |
+| ms | 2.1.3 | MIT | https://github.com/vercel/ms | no (installed with the `electron` npm package; build time only) |
+| progress | 2.0.3 | MIT | https://github.com/visionmedia/node-progress | no (installed with the `electron` npm package; build time only) |
+| react | 19.3.1 | MIT | https://github.com/react/react | yes |
+| react-dom | 19.3.1 | MIT | https://github.com/react/react | yes |
+| scheduler | 0.28.0 | MIT | https://github.com/react/react | yes |
+| semver | 7.8.6 | ISC | https://github.com/npm/node-semver | no (installed with the `electron` npm package; build time only) |
+| sumchecker | 3.0.1 | Apache-2.0 | https://github.com/malept/sumchecker | no (installed with the `electron` npm package; build time only) |
+| undici | 7.30.2 | MIT | https://github.com/nodejs/undici | no (installed with the `electron` npm package; build time only) |
+| undici-types | 7.24.6 | MIT | https://github.com/nodejs/undici | no (installed with the `electron` npm package; build time only) |
+| zod | 4.6.7 | MIT | https://github.com/colinhacks/zod | yes |
+| zustand | 5.1.0 | MIT | https://github.com/pmndrs/zustand | yes |
+| @esbuild/* platform binary (one per OS/CPU) | 0.28.2 | MIT | https://github.com/evanw/esbuild | yes |
+| Inter font (Inter-Bold.ttf) | as bundled | OFL-1.1 | https://github.com/rsms/inter | no (example project only) |
 
 ## Electron, Chromium and FFmpeg
 
-Kinetic runs on [Electron](https://github.com/electron/electron) (MIT). Electron bundles Chromium, whose components are under a range of open-source licenses, and FFmpeg, which Electron builds and ships under the GNU Lesser General Public License v2.1 (LGPL-2.1). Electron's own `LICENSE` file and `LICENSES.chromium.html` (the full license texts for Chromium and everything it bundles, FFmpeg included) ship with the packaged app, next to the Kinetic executable.
+Kinetic runs on [Electron](https://github.com/electron/electron) (MIT). Electron bundles Chromium, whose components are under a range of open-source licenses, and FFmpeg, which Electron builds and ships under the GNU Lesser General Public License v2.1 (LGPL-2.1). Electron's own license (`LICENSE.electron.txt` in the packaged app) and `LICENSES.chromium.html` (the full license texts for Chromium and everything it bundles, FFmpeg included) ship with the packaged app, next to the Kinetic executable.
 
 ## mediabunny
 

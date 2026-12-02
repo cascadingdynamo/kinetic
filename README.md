@@ -2,7 +2,7 @@
 
 Early development: not yet usable as an app.
 
-A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder. Early development (foundation milestone).
+A code-first, Remotion-like desktop video app: videos are described as data and components, rendered by a pure engine, and exported by an encoder.
 
 ## Run it
 - `npm ci` installs everything and activates the git hooks.
