@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { globSync, readFileSync } from "node:fs";
 import { matchesGlob } from "node:path";
-import { pathToFileURL } from "node:url";
 
 export type Finding = { file: string; line: number; problem: string };
 export type Area = { name: string; code: string[]; docs: string[] };
@@ -51,9 +50,8 @@ export function scannedDocs(root: string): string[] {
   );
 }
 
-export function isMain(metaUrl: string): boolean {
-  return process.argv[1] !== undefined && metaUrl === pathToFileURL(process.argv[1]).href;
-}
+/** Whether the module at `metaUrl` is the script being run, also through a linked path. */
+export { isMain } from "../is-main.mjs";
 
 export function arg(name: string): string | undefined {
   const i = process.argv.indexOf(name);

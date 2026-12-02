@@ -1,6 +1,7 @@
 // Stages the minimal app folder electron-builder packs: package.json, the esbuild output
 // (without test-only files) and production node_modules for ONE target platform.
-// Usage: node scripts/package/stage.mjs --target linux|win [--out <dir>] [--version <semver>]
+// Usage: node scripts/package/stage.mjs [--target linux|win] [--out <dir>]
+//        [--release | --run <N> | --version <v>]  (the version rule of npm run package)
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -8,6 +9,8 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isMain } from "../is-main.mjs";
+import { buildVersion, gitVersions, packageArgs } from "./version.mjs";
 
 const run = promisify(execFile);
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -156,17 +159,39 @@ export async function stage({ target, out, version, build = buildApp }) {
   );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const args = process.argv.slice(2);
-  const opt = (name, dflt) => {
+/**
+ * The options of a direct `node scripts/package/stage.mjs` run: --target linux|win (default this
+ * platform's), --out <dir> (default apps/desktop/release/app) and the version flags of
+ * `npm run package` (--release, --run <N>, --version <v>), which choose and check the version
+ * the same way (version.mjs). `versions` gives { next, latest } from the tags; it is read only
+ * once every flag has been checked. A flag without a
+ * value is refused, so a typo never falls back to a default folder or version.
+ */
+export function stageArgs(args, versions, env = process.env) {
+  const value = (name, dflt) => {
     const i = args.indexOf(`--${name}`);
-    return i >= 0 ? args[i + 1] : dflt;
+    if (i < 0) return dflt;
+    const v = args[i + 1];
+    if (v === undefined || v.startsWith("--")) throw new Error(`--${name} needs a value`);
+    return v;
   };
-  const rootPkg = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
-  const target = opt("target", process.platform === "win32" ? "win" : "linux");
-  await stage({
-    target,
-    out: resolve(opt("out", join(repo, "apps/desktop/release/app"))),
-    version: opt("version", rootPkg.version ?? "0.0.0"),
-  });
+  const target = value("target", process.platform === "win32" ? "win" : "linux");
+  if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
+  const out = resolve(value("out", join(repo, "apps/desktop/release/app")));
+  const { kind, run, given } = packageArgs(args, env);
+  const version = buildVersion({ kind, ...versions(), run, given });
+  return { target, out, version };
+}
+
+if (isMain(import.meta.url)) {
+  try {
+    const args = process.argv.slice(2);
+    // Every flag and the version are checked before anything is built or deleted.
+    const o = stageArgs(args, () => gitVersions(repo));
+    console.log(`Staging Kinetic ${o.version} for ${o.target} in ${o.out}`);
+    await stage(o);
+  } catch (e) {
+    console.error(`stage: ${e instanceof Error ? e.message : String(e)}`);
+    process.exit(1);
+  }
 }

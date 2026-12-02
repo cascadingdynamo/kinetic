@@ -18,7 +18,7 @@ import { createRequire } from "node:module";
 import { connect as netConnect } from "node:net";
 import { constants as osConstants } from "node:os";
 import { delimiter, dirname, isAbsolute, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isMain } from "./is-main.mjs";
 
 // Larger than the biggest test window (2259x1271).
 const WIDTH = 2600;
@@ -367,7 +367,7 @@ function runXvfb(xvfb, extra) {
   child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   const extra = process.argv.slice(2);
   const choice = chooseDisplay({
     platform: process.platform,

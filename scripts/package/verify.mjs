@@ -23,7 +23,8 @@ import { mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+import { isMain } from "../is-main.mjs";
 import { checkVersion, gitVersions } from "./version.mjs";
 
 const MB = 1024 * 1024;
@@ -334,7 +335,7 @@ export async function verify(dir, { minBytes = 50 * MB, expected } = {}) {
   return problems;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+if (isMain(import.meta.url)) {
   const args = process.argv.slice(2);
   const dir = args[0];
   const kind = args[args.indexOf("--kind") + 1];
@@ -347,12 +348,24 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
     console.error("usage: node scripts/package/verify.mjs <dir> --kind release|build");
     process.exit(2);
   }
-  const repo = resolve(fileURLToPath(import.meta.url), "../../..");
-  const expected = { kind, ...gitVersions(repo) };
-  console.log(
-    `Expecting ${kind} versions: next ${expected.next}, latest tag ${expected.latest ?? "none"}`,
-  );
-  const problems = await verify(dir, { expected });
+  // Only an "ok:" line means the packages passed: every other way out prints a problem.
+  if (!existsSync(dir) || !statSync(dir).isDirectory()) {
+    console.error(
+      `problem: ${resolve(dir)} ${existsSync(dir) ? "is not a folder" : "does not exist"}`,
+    );
+    process.exit(1);
+  }
+  let problems;
+  try {
+    const repo = resolve(fileURLToPath(import.meta.url), "../../..");
+    const expected = { kind, ...gitVersions(repo) };
+    console.log(
+      `Expecting ${kind} versions: next ${expected.next}, latest tag ${expected.latest ?? "none"}`,
+    );
+    problems = await verify(dir, { expected });
+  } catch (e) {
+    problems = [`verify could not run: ${e instanceof Error ? e.message : String(e)}`];
+  }
   for (const p of problems) console.error(`problem: ${p}`);
   if (problems.length > 0) process.exit(1);
   console.log(

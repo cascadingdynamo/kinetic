@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { lstat, readdir, rm } from "node:fs/promises";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMain } from "../is-main.mjs";
 import { realPath, stage, within } from "./stage.mjs";
 import { versionProblems } from "./verify.mjs";
 import { buildVersion, gitVersions, packageArgs, windowsFileVersion } from "./version.mjs";
@@ -172,7 +173,7 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMain(import.meta.url)) {
   try {
     await main();
   } catch (e) {

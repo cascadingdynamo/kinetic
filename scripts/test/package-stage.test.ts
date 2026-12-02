@@ -5,8 +5,13 @@ import { afterAll, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as stager from "../package/stage.mjs";
 
-const { stage } = stager as {
+const { stage, stageArgs } = stager as {
   stage: (o: { target: "linux" | "win"; out: string; version: string }) => Promise<void>;
+  stageArgs: (
+    args: string[],
+    versions: () => { next: string; latest: string | null },
+    env?: Record<string, string | undefined>,
+  ) => { target: string; out: string; version: string };
 };
 
 const net = process.env.KINETIC_NET_TESTS === "1";
@@ -48,4 +53,35 @@ describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
     });
     expect(pkg.dependencies.esbuild).toMatch(/^\d+\.\d+\.\d+$/);
   }, 240_000);
+});
+
+describe("stage.mjs run directly (stageArgs)", () => {
+  const tags = { next: "1.2.3", latest: "1.2.2" };
+  const parse = (...args: string[]) => stageArgs(args, () => tags, {});
+
+  it("refuses a flag given without a value", () => {
+    expect(() => parse("--out")).toThrow("--out needs a value");
+    expect(() => parse("--target", "--out", join(tmpdir(), "x"))).toThrow("--target needs a value");
+    expect(() => parse("--version")).toThrow("--version needs a value");
+  });
+
+  it("refuses an unknown target", () => {
+    expect(() => parse("--target", "mac")).toThrow('unknown target "mac"');
+  });
+
+  it("applies the version rule of npm run package", () => {
+    expect(parse().version).toBe("1.2.3-0");
+    expect(parse("--run", "7").version).toBe("1.2.3-7");
+    expect(parse("--version", "1.2.3-4").version).toBe("1.2.3-4");
+    expect(() => parse("--version", "1.2.3-dev")).toThrow(/no words/);
+    expect(() => parse("--version", "1.2.3")).toThrow(/a build must be 1\.2\.3-<number>/);
+    expect(() => parse("--version", "0.0.1-0")).toThrow(/a build must be/);
+    expect(() => parse("--release")).toThrow(/--release is for only the release workflow/);
+  });
+
+  it("defaults to this platform's target and apps/desktop/release/app", () => {
+    const o = parse();
+    expect(o.target).toBe(process.platform === "win32" ? "win" : "linux");
+    expect(o.out).toBe(join(import.meta.dirname, "../../apps/desktop/release/app"));
+  });
 });
