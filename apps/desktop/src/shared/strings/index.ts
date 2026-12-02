@@ -34,7 +34,8 @@ export function currentLocale(): string {
 /**
  * The text for a key in the current language, with its placeholders filled. A key the language
  * lacks, or whose text there does not parse or format, falls back to English. In the shipped app
- * (lenient) it never throws: as a last resort it returns the English text unformatted.
+ * (lenient) it never throws: as a last resort it returns the English text unformatted, and a key
+ * English lacks comes back as the key itself.
  */
 export function t<K extends StringKey>(key: K, values: Values = {}): UiText<SlotOf<K>> {
   const local = table?.[key];
@@ -44,6 +45,11 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
     } catch (e) {
       if (strict() && !(e instanceof MessageError)) throw e;
     }
+  }
+  // Extensions pass keys at run time (api.t), so the types cannot rule out a key English lacks.
+  if (!Object.hasOwn(en, key)) {
+    if (strict()) throw new Error(`unknown string key "${key}"`);
+    return key as string as UiText<SlotOf<K>>;
   }
   const text: string = en[key].text;
   if (strict()) return formatMessage(text, values, "en") as UiText<SlotOf<K>>;

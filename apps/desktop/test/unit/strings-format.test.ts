@@ -321,6 +321,29 @@ describe("t and the locale table", () => {
     expect(String(t(key, { n: "lots" }))).toBe("{n}");
   });
 
+  it("returns an unknown key as is in the shipped app, and names it in tests", () => {
+    // Extensions pass their keys at run time (api.t), so the types cannot rule this out.
+    const unknown = "ext.missing.key" as StringKey;
+    expect(() => t(unknown)).toThrow(/unknown string key "ext\.missing\.key"/);
+    shipped();
+    expect(String(t(unknown))).toBe("ext.missing.key");
+    setLocale("xx", { [unknown]: "Xx {n}" });
+    expect(String(t(unknown, { n: 1 }))).toBe("Xx 1");
+  });
+
+  it("never throws in the shipped app when a value cannot become text", () => {
+    // Untyped callers (extensions) can pass anything; a symbol makes string concatenation throw
+    // a TypeError, which is not a MessageError. Strict builds let it through; the shipped app
+    // falls back to English. (The English path's own catch-all is unreachable while no English
+    // text has a placeholder; it is the same guard.)
+    const bad = { folder: Symbol("x") } as unknown as Record<string, string>;
+    const key = "settings.editing.editorCommand.title" as StringKey;
+    setLocale("xx", { [key]: "Xx {folder}" });
+    expect(() => t(key, bad)).toThrow(TypeError);
+    shipped();
+    expect(String(t(key, bad))).toBe(en[key].text);
+  });
+
   it("treats a null table as English", () => {
     setLocale("xx", null);
     expect(currentLocale()).toBe("en");

@@ -331,6 +331,7 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
   - `loadLocale(dir: string, code: string): Promise<Record<string, string> | null>` (null for a bad code, a missing file, over 1 MiB, invalid JSON or a non-string value; never throws)
   - Bridge: `strings.locales(): Promise<string[]>`; `strings.load(code: string): Promise<Record<string, string> | null>`
   - Language options are `{ value: code, title: <the language's own name from Intl.DisplayNames(code)> }`.
+
 **Notes from the Task 1 review:**
 - `lintLocale` must require each locale text to use exactly the English entry's placeholder names (`checkMessage` from `format.ts` lists them, quoting-aware). Otherwise a wrong name falls back to English silently in tests but renders the raw `{name}` in the shipped app, so tests cannot show what users see.
 - The locale guide (`docs/guide/strings.md`, how to add a language) notes that there is no `select`: a translation that needs gender or other variants can't use it, and a text that tries falls back to English.

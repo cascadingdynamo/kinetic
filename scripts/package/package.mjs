@@ -128,10 +128,10 @@ export function chooseTargets(args, { platform = process.platform, hasWine }) {
 
 /**
  * What build.mjs (run by stage) reads from the environment for a package build: KINETIC_VERSION,
- * baked into the app, and KINETIC_PACKAGE_BUILD, which makes strings lenient (build-defines.mjs).
+ * baked into the app. stage() itself adds KINETIC_PACKAGE_BUILD (stageBuildEnv in stage.mjs).
  */
 export function packageBuildEnv(version) {
-  return { KINETIC_VERSION: version, KINETIC_PACKAGE_BUILD: "1" };
+  return { KINETIC_VERSION: version };
 }
 
 async function build(target, version) {

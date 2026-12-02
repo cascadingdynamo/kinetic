@@ -23,7 +23,7 @@ Every word the app window shows comes from one strings file per language. How th
 ## Using a string
 - `t("settings.output.runsKept.title")` returns the text in the current language as `UiText<slot>`. `t(key, { project: name })` fills placeholders.
 - `userText(name)` marks the user's own data (file, clip and project names), shown as is and never translated.
-- A key the current language lacks, or whose text there does not parse, falls back to English.
+- A key the current language lacks, or whose text there does not parse or format, falls back to English. A key English lacks too (an extension's typo) throws in dev and test builds and shows as the key itself in the builds `npm run package` makes.
 - `setLocale(code, table)` switches language: `table` maps keys to that language's texts; `null`, or a malformed language tag, means English. Locale text is formatted with that language's number and plural rules.
 
 ## Placeholders, numbers and plurals
