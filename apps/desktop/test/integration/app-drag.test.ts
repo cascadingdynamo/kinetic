@@ -624,6 +624,54 @@ describe.each([
     await settled();
   });
 
+  it("a second slide on a group is not ended by the first slide's fallback timer", async () => {
+    // Two slides on one group less than a fallback (~400 ms) apart. The page holds the fallback
+    // timer each slide sets on preview's group (the timer slideFrom sets right after that
+    // group's transitionend listener), so the test fires them itself, in order, with no sleep.
+    const pv = await ui<string>(GROUP_OF("preview"));
+    const r = await ui<{ s0: boolean; afterFirst: boolean; afterSecond: boolean } | string>(
+      `new Promise((res) => {
+        const g = document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-groupview');
+        const realTimer = window.setTimeout;
+        const held = [];
+        let armed = false;
+        g.addEventListener = function (type, ...rest) {
+          if (type === 'transitionend') armed = true;
+          return EventTarget.prototype.addEventListener.call(this, type, ...rest);
+        };
+        window.setTimeout = function (fn, ...rest) {
+          if (armed) { armed = false; held.push(fn); return 0; }
+          return realTimer.call(window, fn, ...rest);
+        };
+        const restore = () => { window.setTimeout = realTimer; delete g.addEventListener; };
+        const once = (n, then) => {
+          let frames = 0;
+          const tick = () => {
+            if (held.length >= n) then();
+            else if (++frames > 120) { restore(); res('slide ' + n + ' set no fallback timer'); }
+            else requestAnimationFrame(tick);
+          };
+          tick();
+        };
+        ${L}.applyChoice('inspector', { k: 'stack', group: ${JSON.stringify(pv)} });
+        once(1, () => {
+          ${L}.applyChoice('checks', { k: 'stack', group: ${JSON.stringify(pv)} });
+          once(2, () => {
+            restore();
+            const sliding = () => g.classList.contains('k-sliding');
+            const s0 = sliding();
+            held[0]();
+            const afterFirst = sliding();
+            held[1]();
+            res({ s0, afterFirst, afterSecond: sliding() });
+          });
+        });
+      })`,
+    );
+    expect(r).toEqual({ s0: true, afterFirst: true, afterSecond: false });
+    await settled();
+  });
+
   it("hovering a choice in the move chooser shows its preview", async () => {
     const [x, y] = await ui<Pt>(tabPoint("inspector"));
     a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });

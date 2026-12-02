@@ -21,6 +21,9 @@ import { removePanel, type SerializedLayout } from "./tree.js";
 /** Extra wait after the slide before it is finished by hand (a transition that never ends). */
 const SLIDE_GRACE_MS = 180;
 
+/** The running slide of each group element, by the function that cancels it (see slideFrom). */
+const slides = new WeakMap<HTMLElement, () => void>();
+
 /** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var. */
 export const THEME: DockviewTheme = {
   name: "kinetic",
@@ -351,23 +354,36 @@ export class Dock {
       const n = R(g.element);
       if (!o || !n.width || !n.height) continue;
       const el = g.element;
+      // A new slide on this group replaces the one still running: the old one's frames, listener
+      // and fallback timer must not touch it (its timer would end this slide early)
+      slides.get(el)?.();
+      let live = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const cancel = () => {
+        live = false;
+        clearTimeout(timer);
+        el.removeEventListener("transitionend", done);
+        if (slides.get(el) === cancel) slides.delete(el);
+      };
+      // transitionend bubbles: a tab's close button or a scrollbar fading inside this group
+      // ends long before the slide does, and must not end it (the origin would jump)
+      const done = (e?: TransitionEvent) => {
+        if (!live || (e && (e.target !== el || e.propertyName !== "transform"))) return;
+        cancel();
+        el.classList.remove("k-sliding");
+        el.style.transformOrigin = "";
+      };
+      slides.set(el, cancel);
       el.classList.remove("k-sliding");
       el.style.transformOrigin = "0 0";
       el.style.transform = `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})`;
       requestAnimationFrame(() =>
         requestAnimationFrame(() => {
+          if (!live) return;
           el.classList.add("k-sliding");
           el.style.transform = "";
-          // transitionend bubbles: a tab's close button or a scrollbar fading inside this group
-          // ends long before the slide does, and must not end it (the origin would jump)
-          const done = (e?: TransitionEvent) => {
-            if (e && (e.target !== el || e.propertyName !== "transform")) return;
-            el.classList.remove("k-sliding");
-            el.style.transformOrigin = "";
-            el.removeEventListener("transitionend", done);
-          };
           el.addEventListener("transitionend", done);
-          setTimeout(() => done(), motionMs("--k-dur") + SLIDE_GRACE_MS);
+          timer = setTimeout(() => done(), motionMs("--k-dur") + SLIDE_GRACE_MS);
         }),
       );
     }
