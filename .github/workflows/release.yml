@@ -3,8 +3,9 @@ name: Release
 # (install and start each Linux package on Ubuntu 22.04 and 24.04) -> publish. A failure leaves
 # the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
 # merging again computes the same version and replaces the draft.
-# Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` runs, with a read-only
-# token, and the files are kept as a short-lived workflow artifact. It never touches releases.
+# Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` and `smoke-dry-run` run,
+# with read-only tokens; the files are kept as a short-lived workflow artifact and smoke-tested
+# like a release's. It never touches releases.
 # Both package jobs build with .github/actions/build-packages, so the dry run builds what a
 # release builds; only its version differs (docs/VERSIONING.md "Build versions").
 on:
@@ -175,7 +176,6 @@ jobs:
       contents: write # a draft release is visible only to a token with push access
     env:
       VERSION: ${{ needs.draft.outputs.version }}
-      MATRIX_OS: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -189,34 +189,37 @@ jobs:
           mkdir -p "$RUNNER_TEMP/pkg"
           gh release download "v$VERSION" --dir "$RUNNER_TEMP/pkg" \
             --pattern "Kinetic-$VERSION-linux-x64.AppImage" --pattern "kinetic_${VERSION}_amd64.deb"
-          chmod +x "$RUNNER_TEMP/pkg/Kinetic-$VERSION-linux-x64.AppImage"
-      # Like a desktop install: apt pulls the .deb's dependencies; a desktop already has a display,
-      # ALSA, GBM and FUSE (the AppImage mounts itself). The AppArmor setting stays as shipped.
-      - name: Install the .deb
-        run: |
-          set -euo pipefail
-          sudo apt-get update
-          if apt-cache show libasound2t64 >/dev/null 2>&1; then ALSA=libasound2t64; else ALSA=libasound2; fi
-          extra=()
-          if ! command -v fusermount3 >/dev/null && ! command -v fusermount >/dev/null; then extra+=(fuse3); fi
-          sudo apt-get install -y xvfb jq libgbm1 "$ALSA" "${extra[@]}" "$RUNNER_TEMP/pkg/kinetic_${VERSION}_amd64.deb"
-          command -v kinetic
-      # The .deb's AppArmor profile keeps the sandbox on everywhere.
-      - name: Smoke the .deb
-        run: bash scripts/package/smoke.sh --sandbox true -- kinetic
-      # The AppImage's AppRun turns the sandbox off where unprivileged namespaces are blocked (24.04).
-      # On 24.04 that relies on GitHub's image keeping AppArmor's restriction on unprivileged user
-      # namespaces, as Ubuntu ships it (ci.yml has to turn it off for the integration tests).
-      - name: Smoke the AppImage
-        run: |
-          set -euo pipefail
-          if [ "$MATRIX_OS" = ubuntu-24.04 ]; then
-            WANT=false
-            export SMOKE_SANDBOX_HINT="The AppImage kept its sandbox on Ubuntu 24.04. Likely cause: GitHub's ubuntu-24.04 runner image no longer restricts unprivileged user namespaces (AppArmor), so the package is probably fine. Check that setting on the runner and update the 24.04 expectation in release.yml. The draft is left unpublished."
-          else
-            WANT=true
-          fi
-          bash scripts/package/smoke.sh --sandbox "$WANT" -- "$RUNNER_TEMP/pkg/Kinetic-$VERSION-linux-x64.AppImage"
+      - uses: ./.github/actions/smoke-packages
+        with:
+          dir: ${{ runner.temp }}/pkg
+          os: ${{ matrix.os }}
+
+  # The dry run's smoke test: the same checks as `smoke`, on the packages package-dry-run built.
+  smoke-dry-run:
+    needs: package-dry-run
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: kinetic-packages
+          path: ${{ runner.temp }}/pkg
+      # Only the Linux packages: the action expects one .deb and one AppImage in its folder.
+      - run: rm -f "$RUNNER_TEMP"/pkg/*.exe "$RUNNER_TEMP"/pkg/latest*.yml
+      - uses: ./.github/actions/smoke-packages
+        with:
+          dir: ${{ runner.temp }}/pkg
+          os: ${{ matrix.os }}
 
   publish:
     needs: [draft, smoke]
