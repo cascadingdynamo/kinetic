@@ -232,7 +232,8 @@ function worstShortfall(t: DockTree, area: Rect, gap: number, minOf: MinOf): num
     Kept per (tree object, `minOf`, gap, area). That relies on a contract every caller keeps:
     **a tree is never changed in place once it has been planned on** (every tree function here
     and in dock-tree.ts returns a new tree). A tree whose sizes or structure changed since it
-    was cached is refused with an error, so a broken contract shows up instead of a stale plan. */
+    was cached is refused with an error, so a broken contract shows up instead of a stale plan.
+    `sigOf` does not include `active`: a group's active tab changed in place is not caught. */
 type Memo = {
   sig: string;
   shape: string;

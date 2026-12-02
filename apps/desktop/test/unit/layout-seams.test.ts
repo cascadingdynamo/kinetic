@@ -878,10 +878,20 @@ describe("planSplit: its cache", () => {
 
   it("keys on the gap and the area", () => {
     const t = compact();
+    const low = { ...A, h: 200 };
+    const answers = (area: Rect) =>
+      PIDS.flatMap((pid) =>
+        seamLines(t, A, 24).flatMap((L) =>
+          L.cands.map((c) => sig(planSplit(structuredClone(t), pid, c, "nX", area, 24, big))),
+        ),
+      ).join("\n");
+    expect(answers(low)).not.toBe(answers(A)); // the case tells the two heights apart
     for (const [area, gap] of [
       [A, 0],
       [A, 24],
       [{ ...A, w: 900 }, 24],
+      [low, 24],
+      [A, 24],
       [A, 0],
     ] as const)
       expect(agree(t, area, gap, big).differ).toBe(0);
