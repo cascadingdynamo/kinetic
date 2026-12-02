@@ -25,7 +25,7 @@ Every change to the project is an operation (`packages/project/src/operations/`)
 - `applyOperationToText(text, call)` runs an operation on the file's text and rewrites only what changed: inside `prefs`, only the one pref's member, down to the keys of an object value that changed. Every other byte stays as the user wrote it: indent (spaces or tabs), line endings (LF or CRLF), key order, spacing, a BOM and the final newline. A new member copies the layout of the member written last in its object. The result must parse to exactly the operation's document, or nothing is returned but the reason.
 - It refuses text that is not valid JSON (comments included), not an object, or that has a key twice in an object the edit goes through. The reasons are plain English for the log; the app shows its own text.
 - `setTopLevelMember(text, key, value)` is the same edit for one top-level member.
-- A pref that the edit rewrites is written as JSON prints it (`1.0` becomes `1`, a number beyond double precision loses digits); prefs it doesn't touch keep their text.
+- A pref that the edit rewrites is written as JSON prints it (`1.0` becomes `1`, a number beyond double precision loses digits); prefs it doesn't touch keep their text. Undo restores the value, not the layout: an undone removal comes back as the last member, and a hand-written empty `"prefs": {}` is gone after a set and its undo (the inverse can't tell an empty `prefs` from none).
 
 ## Saved form
 `serializeProject` writes a fixed key order (`prefs` last, its keys sorted), sorted `props` and `transform` keys, 2-space indent and a trailing newline, so diffs stay small and a load/save round trip is byte-identical.
