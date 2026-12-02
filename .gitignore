@@ -14,3 +14,17 @@ spikes/*/out*.mp4
 apps/desktop/test/golden/**/*.diff.png
 apps/desktop/test/kit-snapshots/**/*.diff.png
 apps/desktop/release/
+
+# Secrets, signing keys and certificates
+.env
+.env.*
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+
+# Logs and OS clutter
+*.log
+.DS_Store
+Thumbs.db
