@@ -63,6 +63,26 @@ describe("defineSetting", () => {
     expect(() => defineSetting({ ...editor, default: "code --goto" })).toThrow(/default/);
   });
 
+  it("refuses a number kind that can't work", () => {
+    const num = (kind: { min: number; max: number; step: number }) => () =>
+      defineSetting({
+        ...base,
+        id: "kinetic.a.b",
+        kind: { type: "number", ...kind },
+        default: kind.min,
+      });
+    expect(num({ min: 0, max: 1, step: 0 })).toThrow(/step must be above 0/);
+    expect(num({ min: 0, max: 1, step: -0.1 })).toThrow(/step must be above 0/);
+    expect(num({ min: 0, max: 1, step: Number.NaN })).toThrow(/step must be above 0/);
+    expect(num({ min: Number.NaN, max: 1, step: 0.1 })).toThrow(/min and max must be numbers/);
+    expect(num({ min: 0, max: Number.POSITIVE_INFINITY, step: 1 })).toThrow(
+      /min and max must be numbers/,
+    );
+    expect(num({ min: 2, max: 1, step: 0.1 })).toThrow(/min is above max/);
+    expect(num({ min: 0, max: 1, step: 0.3 })).toThrow(/max 1 is not on a step/);
+    expect(num({ min: 0.8, max: 2, step: 0.05 })).not.toThrow();
+  });
+
   it("refuses a json kind without a schema", () => {
     expect(() =>
       // @ts-expect-error a json kind needs a schema; an extension in plain JS can still forget it
@@ -96,6 +116,33 @@ describe("resolveValue", () => {
     const runsKept = byId("kinetic.output.runsKept");
     expect(resolveValue(runsKept, 2.5, true)).toEqual({ value: 10, bad: true });
     expect(resolveValue(runsKept, 100, true)).toEqual({ value: 100, bad: false });
+  });
+
+  it("counts steps from min, with a tolerance relative to the step count (D19)", () => {
+    const odd = defineSetting({
+      ...base,
+      id: "kinetic.a.odd",
+      kind: { type: "number", min: 1, max: 9, step: 2 },
+      default: 1,
+    });
+    expect(resolveValue(odd, 3, true)).toEqual({ value: 3, bad: false });
+    expect(resolveValue(odd, 2, true)).toEqual({ value: 1, bad: true });
+    const fine = defineSetting({
+      ...base,
+      id: "kinetic.a.fine",
+      kind: { type: "number", min: 0, max: 1e7, step: 0.01 },
+      default: 0,
+    });
+    const rejected = Array.from({ length: 2001 }, (_, i) => (9e8 + i) * 0.01).filter(
+      (v) => resolveValue(fine, v, true).bad,
+    );
+    expect(rejected).toEqual([]);
+    expect(resolveValue(fine, 12.345, true).bad).toBe(true);
+  });
+
+  it("snaps a value within the tolerance onto its step", () => {
+    expect(resolveValue(uiScale, 120 * 0.01, true)).toEqual({ value: 1.2, bad: false });
+    expect(resolveValue(uiScale, 0.8 + 0.05 * 7, true)).toEqual({ value: 1.15, bad: false });
   });
 
   it("keeps unknown fields of a preset, so a newer build's data survives a write-back", () => {
@@ -281,6 +328,12 @@ describe("the core settings", () => {
 });
 
 describe("the setting types", () => {
+  it("isKind answers each kind (D21)", () => {
+    for (const def of CORE_SETTINGS)
+      for (const type of ["boolean", "number", "enum", "string", "json"] as const)
+        expect(isKind(def, type), `${def.id} ${type}`).toBe(def.kind.type === type);
+  });
+
   it("let only a narrowed setting run its check", () => {
     const raw: unknown = 5;
     const def: AnySettingDef = editor;

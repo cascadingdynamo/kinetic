@@ -5,6 +5,7 @@ import type {
   BooleanSetting,
   EnumSetting,
   JsonSetting,
+  NumberKind,
   NumberSetting,
   SettingKind,
   StringSetting,
@@ -29,12 +30,43 @@ export function isKind<K extends SettingKind["type"]>(
 }
 
 /**
- * True when `v` is `min` plus a whole number of `step`s. The tolerance absorbs float noise
- * (0.8 + 7 × 0.05 is 1.1500000000000001) and nothing a user could type.
+ * The step index of `v` (`v` = `min` + n × `step`), or undefined when `v` is off the steps. The
+ * tolerance absorbs float noise (0.8 + 7 × 0.05 is 1.1500000000000001), grows with the step count
+ * so a range of 10⁹ steps still works, and lets through nothing a user could type.
  */
-function onStep(v: number, min: number, step: number): boolean {
-  const n = (v - min) / step;
-  return Math.abs(n - Math.round(n)) < 1e-9;
+function stepIndex(v: number, kind: NumberKind): number | undefined {
+  const n = (v - kind.min) / kind.step;
+  const whole = Math.round(n);
+  return Math.abs(n - whole) < 1e-9 + Math.abs(n) * 1e-12 ? whole : undefined;
+}
+
+/** `v` moved exactly onto its step, rounded to the step's decimals: 1.2000000000000002 → 1.2. */
+function snap(v: number, kind: NumberKind): number {
+  const n = stepIndex(v, kind);
+  if (n === undefined) return v;
+  const exact = kind.min + n * kind.step;
+  const decimals = Math.max(decimalsOf(kind.min), decimalsOf(kind.step));
+  return Math.min(kind.max, Number(exact.toFixed(Math.min(decimals, 20))));
+}
+
+function decimalsOf(x: number): number {
+  const [mantissa = "", exponent] = String(x).split("e");
+  const places = (mantissa.split(".")[1] ?? "").length - Number(exponent ?? 0);
+  return Math.max(0, places);
+}
+
+/** Throws when a number kind can't work: a step that isn't above 0, bad bounds, an unreachable max. */
+function checkNumberKind(id: string, kind: NumberKind): void {
+  if (!(kind.step > 0) || !Number.isFinite(kind.step))
+    throw new Error(`setting ${id}: step must be above 0 (got ${kind.step})`);
+  if (!Number.isFinite(kind.min) || !Number.isFinite(kind.max))
+    throw new Error(`setting ${id}: min and max must be numbers (got ${kind.min}, ${kind.max})`);
+  if (kind.min > kind.max)
+    throw new Error(`setting ${id}: min is above max (${kind.min} > ${kind.max})`);
+  if (stepIndex(kind.max, kind) === undefined)
+    throw new Error(
+      `setting ${id}: max ${kind.max} is not on a step of ${kind.step} from ${kind.min}`,
+    );
 }
 
 /** The zod schema of a setting: from its kind, plus its check (whose key is the issue message). */
@@ -51,7 +83,7 @@ export function schemaOf(def: AnySettingDef): z.ZodType {
         .number()
         .min(kind.min)
         .max(kind.max)
-        .refine((v) => onStep(v, kind.min, kind.step), `not on a step of ${kind.step}`);
+        .refine((v) => stepIndex(v, kind) !== undefined, `not on a step of ${kind.step}`);
       break;
     case "enum": {
       const values = kind.options.map((o) => o.value);
@@ -91,6 +123,7 @@ export function defineSetting(def: AnySettingDef): AnySettingDef;
 export function defineSetting(def: AnySettingDef): AnySettingDef {
   if (!SETTING_ID.test(def.id))
     throw new Error(`setting id "${def.id}" is not <owner>.<section>.<name>`);
+  if (isKind(def, "number")) checkNumberKind(def.id, def.kind);
   const result = schemaOf(def).safeParse(def.default);
   if (!result.success)
     throw new Error(`setting ${def.id}: the default fails its own rules (${result.error.message})`);
@@ -100,7 +133,8 @@ export function defineSetting(def: AnySettingDef): AnySettingDef {
 /**
  * The value to use. Absent: the default, not bad. Present but invalid: the default, and bad (the
  * stored value stays in its file until the user changes the setting). The only way a stored value
- * reaches a `check`.
+ * reaches a `check`. A number is snapped exactly onto its step (1.2000000000000002 → 1.2); the
+ * schema stays a plain check, with no transform.
  */
 export function resolveValue<D extends AnySettingDef>(
   def: D,
@@ -110,7 +144,10 @@ export function resolveValue<D extends AnySettingDef>(
   const fallback = def.default as ValueOf<D>;
   if (!present) return { value: fallback, bad: false };
   const result = schemaOf(def).safeParse(raw);
-  return result.success ? { value: result.data, bad: false } : { value: fallback, bad: true };
+  if (!result.success) return { value: fallback, bad: true };
+  // a number within the step tolerance is stored as it came, and used exactly on its step
+  const value = isKind(def, "number") ? snap(result.data as number, def.kind) : result.data;
+  return { value: value as ValueOf<D>, bad: false };
 }
 
 export function agentAccessOf(def: AnySettingDef): AgentAccess {
