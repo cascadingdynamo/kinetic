@@ -19,6 +19,7 @@
     "@swc/core": "^1.16.22",
     "@types/node": "^26.6.11",
     "dependency-cruiser": "^18.9.0",
+    "electron-builder": "26.18.1",
     "esbuild": "^0.28.2",
     "git-cliff": "^2.14.2",
     "tsx": "^4.23.15",
@@ -48,6 +49,8 @@
     "precli": "npm run ensure:electron",
     "cli": "node apps/desktop/bin/kinetic.mjs",
     "desktop:dev": "npm run ensure:electron && npm run build -w @kinetic/desktop && node apps/desktop/bin/kinetic.mjs",
-    "desktop:install-launcher": "npm run ensure:electron && npm run build -w @kinetic/desktop && node scripts/install-dev-launcher.mjs"
+    "desktop:install-launcher": "npm run ensure:electron && npm run build -w @kinetic/desktop && node scripts/install-dev-launcher.mjs",
+    "package": "node scripts/package/package.mjs",
+    "package:icons": "node scripts/package/icons.mjs"
   }
 }

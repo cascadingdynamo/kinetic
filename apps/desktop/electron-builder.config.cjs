@@ -1,0 +1,40 @@
+// electron-builder config for the release packages. `npm run package` stages the app folder
+// (scripts/package/stage.mjs) and runs electron-builder with this file from the repo root.
+// Why each key: docs/superpowers/spikes/2026-12-02-packaging-spike.md.
+module.exports = {
+  appId: "io.github.cascadingdynamo.kinetic",
+  productName: "Kinetic",
+  copyright: "Kinetic",
+  directories: {
+    app: "apps/desktop/release/app",
+    // Outside the staged folder, or electron-builder would pack its own output.
+    output: "apps/desktop/release/out",
+  },
+  asar: true,
+  // esbuild runs as a child process, so its binary cannot stay inside the asar.
+  asarUnpack: ["node_modules/esbuild/**", "node_modules/@esbuild/**"],
+  icon: "apps/desktop/assets/icon.png",
+  // The static AppImage runtime: no libfuse2 needed on the user's machine.
+  toolsets: { appimage: "1.0.3" },
+  linux: {
+    target: ["AppImage", "deb"],
+    category: "AudioVideo",
+    // The deb's AppArmor profile and launcher are named after this.
+    executableName: "kinetic",
+    maintainer: "Kinetic <noreply@users.noreply.github.com>",
+    synopsis: "Code-first video editor",
+    description: "Kinetic is a code-first, Remotion-like desktop video app.",
+  },
+  appImage: { artifactName: "Kinetic-${version}-linux-x64.AppImage" },
+  deb: {
+    artifactName: "kinetic_${version}_amd64.deb",
+    // The default after-install template stays: it installs the AppArmor profile.
+  },
+  win: { target: ["nsis"] },
+  nsis: {
+    oneClick: false,
+    perMachine: false,
+    allowToChangeInstallationDirectory: true,
+    artifactName: "Kinetic-${version}-windows-x64-setup.exe",
+  },
+};

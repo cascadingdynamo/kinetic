@@ -17,6 +17,7 @@ import {
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { clampBounds, SettingsStore } from "./settings.js";
+import { installSmokeHook } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -139,6 +140,17 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();
+  const smoke = installSmokeHook({
+    env: process.env,
+    userData,
+    sandbox: !app.commandLine.hasSwitch("no-sandbox"),
+    print: (line) => process.stdout.write(`${line}\n`),
+    exit: (code) => {
+      // Let stdout drain before ending the process.
+      process.stdout.write("", () => app.exit(code));
+    },
+  });
+  window.webContents.once("did-finish-load", () => smoke?.ready());
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
   currentWindow = window;
