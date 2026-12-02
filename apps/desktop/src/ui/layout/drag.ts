@@ -123,8 +123,9 @@ export interface OverlayView {
   home: Rect & { on: boolean };
   /** a tab target's body */
   wash: Rect | null;
-  /** the planned group's box; `edge` is its side on the seam; `fresh` on its first frame on a
-      seam (it grows out of the bar) */
+  /** the planned group's box; `edge` is its side on the seam; `fresh` when this slot is the first
+      on its seam (it grows out of the bar). The same slot object, `fresh` still true, is reused
+      by every later frame that only moves the ghost: grow once per slot object, not per render */
   slot: (Rect & { edge: SlotEdge; fresh: boolean }) | null;
   /** every other group whose box changes: a hairline at each new edge */
   afters: AfterLine[];

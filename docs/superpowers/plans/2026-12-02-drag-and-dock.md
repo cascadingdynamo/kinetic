@@ -345,6 +345,8 @@ Steps:
   - `api.ts`' `applyDragDrop` (a tab drop by `stack`, a split loaded through `toSerialized` with `floorsFor(plan)`) stands in for Task 10's `applyDrop`.
   - `strips` is `[]` until the adapter's `strips()` (Task 10). So in the app no strip is a target yet, and a drop on a body adds the panel as the last tab.
   - The 19 compass tests of `app-drag.test.ts` are `it.skip` with `// replaced in task 10`.
+- **Hand-off to Task 9 (Task 8 review):** `slot.fresh` stays true on every frame that reuses the first slot object (a move that only shifts the ghost), so the overlay starts the grow once per slot object, not on each render that says `fresh`.
+- **Hand-off to Task 10 (Task 8 review):** five of the skipped tests are not about the compass and guard behaviour the new drag keeps. Port them to the track grammar, don't delete them: "slide animation completes … and ends at the outline", "settled is false while a group still moves…", "a panel's own transition ending does not end its group's slide", "reload restores the dragged layout" and "a layout change mid-drag cancels it…".
 - The bump test uses its own tree (Problems beside a column of three, Timeline under both). No bump exists in the Edit, Compact or bStart presets with the default minimums.
 
 ### Task 9: The overlay (and the compass goes)
