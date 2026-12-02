@@ -4,7 +4,7 @@
  * fail loudly instead of passing on a state that was already there.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -192,6 +192,19 @@ describe("app harness", () => {
       y: last[1],
     });
     expect(await a.ui("window.__kineticTest.input.markers")).toBe(1);
+  });
+
+  it("settle bounds its marker and frame waits by the harness's one wait bound", async () => {
+    // A wait after settle() allows INPUT_WAIT_MS for the effect; settle itself must not give up
+    // sooner on the same loaded page (the bound covers both "marker seen" and "frame drawn").
+    const a = await start();
+    await a.ui(`(() => {
+      const i = window.__kineticTest.input, real = i.whenMarker.bind(i);
+      window.__bounds = [];
+      i.whenMarker = (n, ms) => { window.__bounds.push(ms); return real(n, ms); };
+      return true; })()`);
+    await a.settle();
+    expect(await a.ui("window.__bounds")).toEqual([INPUT_WAIT_MS]);
   });
 
   it("a normal launch has no barrier listener, and settle says why", async () => {

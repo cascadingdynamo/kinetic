@@ -45,9 +45,10 @@ const MOVED = `(() => { const b = document.querySelector('.k-drag-box[data-kind=
   return { x, y, w, h, label: b.textContent }; })()`;
 const OVERLAY = `!!document.querySelector('.k-drag-scrim, .k-drag-box, .k-compass-btn, .k-drag-ghost')`;
 /** The dock's own slide (layout/dockview-adapter.ts slideFrom): a group is sliding from the moment
-    the drop sets its start transform until the slide ends and clears its class. */
-const SLIDING = `[...document.querySelectorAll('[data-dock] .dv-groupview')].some((g) =>
-  g.classList.contains('k-sliding') || g.style.transform !== '')`;
+    the drop sets its start transform until the slide ends and clears its class. The one
+    definition of "sliding", in the page: `IS_SLIDING(g)` for a group element. */
+const IS_SLIDING = `((g) => g.classList.contains('k-sliding') || g.style.transform !== '')`;
+const SLIDING = `[...document.querySelectorAll('[data-dock] .dv-groupview')].some(${IS_SLIDING})`;
 /** The overlay has drawn the pointer at `p` (its ghost follows the pointer, offset). */
 const AT = (p: Pt) =>
   `document.querySelector('.k-drag-ghost')?.dataset.at === "${p[0] + GHOST_OFFSET.x},${p[1] + GHOST_OFFSET.y}"`;
@@ -99,10 +100,10 @@ describe.each([
     for (const p of path(from, to, n)) move(p);
   };
   const esc = () => a.input({ type: "keyDown", keyCode: "Escape" });
-  /** Waits for `js`, failing loudly (10 s: under CPU load a frame can take a while). */
-  const until = (js: string, label: string) => a.waitFor(js, { label, timeoutMs: 10_000 });
+  /** Waits for `js`, failing loudly (the harness's one bound, INPUT_WAIT_MS). */
+  const until = (js: string, label: string) => a.waitFor(js, { label });
   /** Waits for `js` to become true, and fails if it already is (call before the input). */
-  const change = (js: string, label: string) => a.expectChange(js, { label, timeoutMs: 10_000 });
+  const change = (js: string, label: string) => a.expectChange(js, { label });
 
   /** After a release: every input has been handled, the overlay is gone and no slide is running. */
   async function settled() {
@@ -165,15 +166,14 @@ describe.each([
     }
     up(to);
     await settled();
-    if (moved && !opts.esc) {
-      const m = JSON.stringify(moved);
-      await until(
-        `(() => { const r = ${groupRect(panel)}, m = ${m}; return !!r && Math.max(Math.abs(r.x - m.x),
-          Math.abs(r.y - m.y), Math.abs(r.w - m.w), Math.abs(r.h - m.h)) <= 6; })()`,
-        `${panel} reaches the outline it was shown (${m})`,
-      );
-    }
     const after = await ui<Rect>(groupRect(panel));
+    // settled(): no slide is running, so where the panel is now is where it ends up
+    if (moved && !opts.esc) {
+      expect(
+        off(after, moved),
+        `${panel} reaches the outline it was shown (${JSON.stringify(moved)}), at ${JSON.stringify(after)}`,
+      ).toBeLessThanOrEqual(6);
+    }
     return {
       missing: false as const,
       btns: btns.map((b) => b.k),
@@ -476,22 +476,43 @@ describe.each([
 
   it("native file drag over the window shows no docking overlay", async () => {
     // A real OS file drag can't be sent to an off-screen window; these are the events Chromium
-    // fires for one (with a file in the DataTransfer), sent at the dock and at a tab.
+    // fires for one (with a file in the DataTransfer), sent at the dock and at a tab. The events
+    // are handled as they are dispatched; two frames later whatever they made has rendered.
+    // The control: the same events with a folder-shaped item do show the window's own "Open
+    // project" overlay by then, so "nothing shown" is read after the handlers' work has drawn.
     const before = await ui<string>(SIG);
-    const any = await ui<boolean>(`(async () => {
-      const dt = new DataTransfer();
-      dt.items.add(new File(['x'], 'clip.mp4', { type: 'video/mp4' }));
+    const seen = await ui<{
+      docking: boolean;
+      folderOverlay: boolean;
+      cleared: boolean;
+    }>(`(async () => {
+      const frames = () => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const dock = document.querySelector('[data-dock]').getBoundingClientRect();
       const tab = document.querySelector('[data-dock] .k-tab');
-      const at = { clientX: dock.left + dock.width / 2, clientY: dock.top + dock.height / 2, bubbles: true, cancelable: true, dataTransfer: dt };
-      for (const el of [document.elementFromPoint(at.clientX, at.clientY), tab]) {
-        for (const t of ['dragenter', 'dragover', 'dragover']) el.dispatchEvent(new DragEvent(t, at));
-      }
-      await new Promise((r) => setTimeout(r, 200));
-      const shown = ${OVERLAY} || !!document.querySelector('.dv-drop-target-dropzone, .dv-drop-target-selection');
-      for (const el of [document.elementFromPoint(at.clientX, at.clientY), tab]) el.dispatchEvent(new DragEvent('dragleave', at));
-      return shown; })()`);
-    expect(any).toBe(false);
+      const drag = async (file) => {
+        const dt = new DataTransfer();
+        dt.items.add(file);
+        const at = { clientX: dock.left + dock.width / 2, clientY: dock.top + dock.height / 2, bubbles: true, cancelable: true, dataTransfer: dt };
+        const els = [document.elementFromPoint(at.clientX, at.clientY), tab];
+        for (const el of els) {
+          for (const t of ['dragenter', 'dragover', 'dragover']) el.dispatchEvent(new DragEvent(t, at));
+        }
+        await frames();
+        const drawn = { docking: ${OVERLAY} || !!document.querySelector('.dv-drop-target-dropzone, .dv-drop-target-selection'),
+          folderOverlay: !!document.querySelector('[data-drop-overlay]') };
+        for (const el of els) el.dispatchEvent(new DragEvent('dragleave', at));
+        return drawn;
+      };
+      const file = await drag(new File(['x'], 'clip.mp4', { type: 'video/mp4' }));
+      const folder = await drag(new File([], 'project', { type: '' }));
+      await frames();
+      return { docking: file.docking || folder.docking, folderOverlay: folder.folderOverlay,
+        cleared: !document.querySelector('[data-drop-overlay]') }; })()`);
+    expect(seen.folderOverlay, "control: a folder-shaped drag shows the open-project overlay").toBe(
+      true,
+    );
+    expect(seen.docking).toBe(false);
+    expect(seen.cleared).toBe(true);
     expect(await ui(SIG)).toBe(before);
   });
 
@@ -524,8 +545,7 @@ describe.each([
         off();
         const t0 = performance.now();
         const tick = () => {
-          const groups = [...document.querySelectorAll('[data-dock] .dv-groupview')];
-          const sliding = groups.some((g) => g.classList.contains('k-sliding') || getComputedStyle(g).transform !== 'none');
+          const sliding = ${SLIDING};
           if (!sliding && performance.now() - t0 > 30) {
             const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-groupview').getBoundingClientRect();
             res({ ms: performance.now() - t0, rect: { x: g.left, y: g.top, w: g.width, h: g.height } });

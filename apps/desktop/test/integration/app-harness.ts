@@ -23,8 +23,16 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
+/**
+ * The one bound on "the page has handled the input and drawn it": `waitFor`'s default, and both
+ * of `settle()`'s own waits (marker seen, then frames drawn). One number, so a settle() never
+ * gives up on a loaded page sooner than the wait right after it would. 10 s: under CPU load a
+ * frame can take seconds; a bound only decides how long a real failure takes to report.
+ */
+export const INPUT_WAIT_MS = 10_000;
+
 export interface WaitOptions {
-  /** How long to poll before failing (default 5000 ms). */
+  /** How long to poll before failing (default INPUT_WAIT_MS). */
   timeoutMs?: number;
   /** Fail at once if `js` is already true: the wait must be for the effect of what comes next. */
   mustStartFalse?: boolean;
@@ -152,7 +160,7 @@ export async function launchApp(o: {
   };
   const barrier = () => {
     unsettled = false;
-    return driver.call({ cmd: "barrier" });
+    return driver.call({ cmd: "barrier", timeoutMs: INPUT_WAIT_MS });
   };
   const input = (ev: AppInput) => {
     if (held) after(() => send(ev));
@@ -164,7 +172,7 @@ export async function launchApp(o: {
     await barrier();
   };
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
-    const timeoutMs = opts.timeoutMs ?? 5000;
+    const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
     const label = opts.label ?? js;
     if (opts.mustStartFalse) {
       // Behind any input already held (another expectChange's), and after every input sent so

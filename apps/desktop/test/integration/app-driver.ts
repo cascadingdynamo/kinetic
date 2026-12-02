@@ -18,7 +18,7 @@ type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
-  | { id: number; cmd: "barrier" }
+  | { id: number; cmd: "barrier"; timeoutMs: number }
   | { id: number; cmd: "capture" }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
@@ -75,7 +75,7 @@ startWindowApp({
   // that arrives after its barrier timed out cannot satisfy the next one.
   let barriers: Promise<unknown> = Promise.resolve();
   const ids = barrierIds();
-  const barrier = async () => {
+  const barrier = async (timeoutMs: number) => {
     const state = (await wc.executeJavaScript(
       "(() => { const i = window.__kineticTest?.input; return i ? { page: i.page, markers: i.markers } : null; })()",
     )) as { page: string; markers: number } | null;
@@ -86,7 +86,7 @@ startWindowApp({
     const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
     wc.sendInputEvent({ type: "keyDown", ...marker });
     wc.sendInputEvent({ type: "keyUp", ...marker });
-    return await wc.executeJavaScript(`window.__kineticTest.input.whenMarker(${n})`);
+    return await wc.executeJavaScript(`window.__kineticTest.input.whenMarker(${n}, ${timeoutMs})`);
   };
   const handle = async (c: Cmd): Promise<unknown> => {
     switch (c.cmd) {
@@ -96,7 +96,8 @@ startWindowApp({
         wc.sendInputEvent(c.ev);
         return { ok: true };
       case "barrier": {
-        const run = barriers.then(barrier, barrier);
+        const go = () => barrier(c.timeoutMs);
+        const run = barriers.then(go, go);
         barriers = run.catch(() => {});
         return await run;
       }
