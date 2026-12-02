@@ -3,11 +3,16 @@
  * the tab menu, the Compact suggestion and the dividers. Set KINETIC_LOOK_SHOTS=<folder> to save
  * screenshots of the Edit preset and of the open tab menu.
  */
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  newProfileDir,
+} from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -40,7 +45,7 @@ async function shot(a: AppHarness, name: string) {
   writeFileSync(join(shots, name), await a.capture());
 }
 const tmpUserData = () => {
-  const d = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+  const d = newProfileDir();
   dirs.push(d);
   return d;
 };

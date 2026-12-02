@@ -15,6 +15,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
   - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.
+  - [parallel-work](guide/parallel-work.md): rules for running several worktrees and agents on one machine at once (heavy-job lock, memory floor, git-config guard).
   - [packaging](guide/packaging.md): installing on Windows, Ubuntu-based and Arch-based Linux; building the packages; how a release is made.
 
 ## Other folders

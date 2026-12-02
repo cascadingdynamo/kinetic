@@ -8,6 +8,7 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
+- **Several worktrees at once:** follow `docs/guide/parallel-work.md` (own worktree and `npm ci`, no plain `git stash`, heavy jobs take turns, the git-config guard).
 - **Issues:** a PR says `Closes #N` for each issue it resolves and `Part of #N` for partial work (`.github/pull_request_template.md`). Every handoff does an issue sweep (close, link or comment on what the work touched) and a branch cleanup: delete merged branches, and before deleting a branch that docs point at, copy what they need onto the main line first.
 
 ## UI rules (from the owner)

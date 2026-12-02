@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
@@ -330,5 +331,14 @@ describe("killRecorded", () => {
     const n = world({ [f]: good }, procs, false);
     expect(killRecorded("/r", 5, n.d)).toBe(0);
     expect(n.kills).toEqual([]);
+  });
+});
+
+describe("test profiles", () => {
+  it("every integration test makes its profile with newProfileDir (in the run's temp folder)", () => {
+    const dir = join(__dirname, "../../apps/desktop/test/integration");
+    for (const f of readdirSync(dir).filter((n) => n.endsWith(".ts"))) {
+      expect(readFileSync(join(dir, f), "utf8"), f).not.toContain('"kinetic-userdata-"');
+    }
   });
 });

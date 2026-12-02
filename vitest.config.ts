@@ -7,6 +7,8 @@ export default defineConfig({
       {
         test: {
           name: "unit",
+          // every run gets its own temp folder; a test that leaves anything there fails the run
+          globalSetup: ["scripts/test/tmp-guard.ts"],
           include: [
             "packages/*/test/**/*.test.ts",
             "apps/desktop/test/unit/**/*.test.ts",
@@ -19,6 +21,7 @@ export default defineConfig({
         test: {
           // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
           name: "contract",
+          globalSetup: ["scripts/test/tmp-guard.ts"],
           include: ["apps/desktop/test/contract/**/*.contract.test.ts"],
         },
       },
@@ -28,7 +31,10 @@ export default defineConfig({
           include: ["apps/desktop/test/integration/**/*.test.ts"],
           passWithNoTests: true,
           // builds the desktop bundles once, before the files run in parallel
-          globalSetup: ["apps/desktop/test/integration/global-setup.ts"],
+          globalSetup: [
+            "scripts/test/tmp-guard.ts",
+            "apps/desktop/test/integration/global-setup.ts",
+          ],
           // these tests launch Electron and render/encode real frames
           testTimeout: 60000,
           hookTimeout: 60000,

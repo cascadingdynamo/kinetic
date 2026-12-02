@@ -96,7 +96,13 @@ function run(
 ): Promise<{ code: number | null; signal: string | null; out: string; reports: Report[] }> {
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [RUNNER, ...args], {
-      env: { ...process.env, KINETIC_STRESS_COMMAND: command, ...env },
+      // the fake runs need no machine-wide lock (heavy-lock.test.ts tests it)
+      env: {
+        ...process.env,
+        KINETIC_HEAVY_LOCK_HELD: "test",
+        KINETIC_STRESS_COMMAND: command,
+        ...env,
+      },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let out = "";
