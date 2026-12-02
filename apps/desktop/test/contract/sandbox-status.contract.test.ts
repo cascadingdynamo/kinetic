@@ -62,8 +62,14 @@ describe("sandboxStatus extension", () => {
     expect(html).toContain("k-badge--warn");
     expect(html).toContain(`aria-label="${LABEL}"`);
     expect(html).toContain("<button");
-    // The words are not on screen: only the label (and no visible text node).
-    expect(html.replace(/<[^>]+>/g, "")).toBe("");
+    // The words are not on screen: only the label, and the tooltip's hidden copy that describes
+    // the button for a screen reader (no visible text node).
+    expect(html).toContain(`<span id="`);
+    const visible = html.replace(
+      /<span id="[^"]*" class="k-visually-hidden" aria-hidden="true">[^<]*<\/span>/g,
+      "",
+    );
+    expect(visible.replace(/<[^>]+>/g, "")).toBe("");
   });
 
   it("draws a shield with an exclamation mark", () => {

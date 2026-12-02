@@ -3,7 +3,6 @@
 import { testInput } from "./test-input.js";
 import "./look/index.css";
 import { createRoot } from "react-dom/client";
-import { setOverlay } from "./commands/overlays.js";
 import { installUiDiagnostics } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
@@ -23,7 +22,6 @@ exposeForTests("__kineticPreview", {
   PreviewWorker,
   load: () => useStore.getState().project?.load,
   store: useStore,
-  goTo: () => setOverlay("goto"),
 });
 exposeForTests("__kineticTest", {
   registerPanel,

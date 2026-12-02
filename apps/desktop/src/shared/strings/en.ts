@@ -92,4 +92,30 @@ export const en = {
     slot: "label",
     note: "Checkbox label in the crash report viewer and Settings: add the OS and graphics summary to a copied report.",
   },
+  // Preview: the frame number in the transport (#29)
+  "preview.frame.value": {
+    text: "Frame {frame}",
+    slot: "aria",
+    note: "Accessible name of the frame number under the Preview, a button that opens an editor. {frame} is the current frame number, as shown.",
+  },
+  "preview.frame.edit": {
+    text: "Go to Frame",
+    slot: "aria",
+    note: "Accessible name of the field that replaces the frame number while the user types a frame to go to.",
+  },
+  "preview.frame.hint": {
+    text: "Double-click to edit",
+    slot: "tooltip",
+    note: "Tooltip on the frame number under the Preview. The app adds the shortcut after it in brackets: (G).",
+  },
+  "preview.frame.invalid.what": {
+    text: "Not a frame or time.",
+    slot: "errorWhat",
+    note: "Shown above the frame field when Enter is pressed on text that is neither a frame number nor a time.",
+  },
+  "preview.frame.invalid.fix": {
+    text: "Type {first}–{last}, or a time like 0:02.10.",
+    slot: "errorFix",
+    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
+  },
 } as const satisfies Record<string, StringEntry>;

@@ -1,0 +1,507 @@
+/**
+ * Go to frame (#29, option B) in the real window. The Preview's frame number looks as it always
+ * did; double-click, G, or Enter/Space on it with the keyboard turns it into an editor in place.
+ * Pinned here: nothing moves (the box, "/ N" and the timecode keep their rects at rest, on hover,
+ * while editing and on an invalid entry, and from frame 99 to 100), a single click only shows the
+ * tip, every way in and out, the seek, the pause, the names a screen reader hears, and the
+ * narrow Preview, where the editor opens over the timecode.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
+
+let app: AppHarness | undefined;
+afterEach(async () => {
+  await app?.quit();
+  app = undefined;
+});
+
+const STORE = "window.__kineticPreview.store.getState()";
+const BOX = "[data-frame-readout] .k-inline-num";
+const VALUE = "[data-frame-readout] .k-inline-num-value";
+const INPUT = "[data-frame-readout] .k-inline-num-input";
+const TOTAL = ".k-timecode-total";
+const TIMECODE = "[data-timecode]";
+
+type Rect = [number, number, number, number];
+const rect = async (a: AppHarness, sel: string) =>
+  (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)})?.getBoundingClientRect();
+    return r ? [r.x, r.y, r.width, r.height] : null; })()`)) as Rect;
+const centre = async (a: AppHarness, sel: string): Promise<[number, number]> => {
+  const r = await rect(a, sel);
+  return [Math.round(r[0] + r[2] / 2), Math.round(r[1] + r[3] / 2)];
+};
+/** The rects that must never move: the number's box, "/ N" and the timecode. */
+const layout = async (a: AppHarness) => ({
+  box: await rect(a, BOX),
+  total: await rect(a, TOTAL),
+  timecode: await rect(a, TIMECODE),
+});
+
+function press(a: AppHarness, keyCode: string) {
+  a.input({ type: "keyDown", keyCode });
+  if (keyCode.length === 1) a.input({ type: "char", keyCode });
+  a.input({ type: "keyUp", keyCode });
+}
+const type = (a: AppHarness, text: string) => {
+  for (const ch of text) press(a, ch);
+};
+function click(a: AppHarness, [x, y]: [number, number], count = 1) {
+  a.input({ type: "mouseMove", x, y });
+  for (let n = 1; n <= count; n++) {
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: n });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: n });
+  }
+}
+const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
+const editing = (a: AppHarness) =>
+  a.ui(`document.activeElement?.matches(${JSON.stringify(INPUT)})`);
+/** The text of everything the focused element's own aria-describedby names. */
+const DESCRIPTION = `(document.activeElement.getAttribute('aria-describedby') ?? '').split(/\\s+/)
+  .filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')`;
+const tipText = (a: AppHarness) =>
+  a.ui("document.querySelector('[role=tooltip]')?.textContent ?? null");
+
+async function open(size: [number, number] = [1280, 800]): Promise<AppHarness> {
+  const a = await launchApp({ size, folder: EXAMPLE_PROJECT });
+  app = a;
+  await a.waitFor(`${STORE}.project?.name === "hello-short"`, {
+    timeoutMs: 15000,
+    label: "the project loaded",
+  });
+  await a.waitFor("document.querySelector('[data-preview-canvas]')?.dataset.shown === '0'", {
+    timeoutMs: 15000,
+    label: "the preview drew its first frame",
+  });
+  return a;
+}
+async function setFrame(a: AppHarness, f: number) {
+  await a.ui(`${STORE}.setFrame(${f})`);
+  await a.waitFor(`document.querySelector(${JSON.stringify(VALUE)})?.textContent === "${f}"`, {
+    label: `the readout shows ${f}`,
+  });
+}
+
+describe("go to frame: the readout", () => {
+  it("keeps its box and '/ N' fixed as the number grows (9 → 10, 99 → 100, the last frame)", async () => {
+    const a = await open();
+    await setFrame(a, 0);
+    const rest = await layout(a);
+    for (const f of [9, 10, 99, 100, 449]) {
+      await setFrame(a, f);
+      expect(await layout(a), `frame ${f}`).toEqual(rest);
+    }
+  });
+
+  it("is a named button in the Tab order; its tip says how to edit; Enter and Space open it", async () => {
+    const a = await open();
+    await setFrame(a, 42);
+    await tabInto(a, "[data-frame-readout]");
+    expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(VALUE)})`)).toBe(true);
+    expect(await a.ui("document.activeElement.tagName")).toBe("BUTTON");
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 42");
+    // Keyboard focus shows the tip at once, and the readout is described by it.
+    await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"));
+    // The focused button itself is described by the hint, and names its shortcut.
+    expect(await a.ui(DESCRIPTION)).toBe("Double-click to edit (G)");
+    expect(await a.ui("document.activeElement.getAttribute('aria-keyshortcuts')")).toBe("G");
+
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Go to Frame");
+    expect(await a.ui("document.activeElement.value")).toBe("42");
+    press(a, "Escape");
+    // Back on the readout, where the keyboard was.
+    await vi.waitFor(async () =>
+      expect(await a.ui(`document.activeElement?.matches(${JSON.stringify(VALUE)})`)).toBe(true),
+    );
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    // Space opened the editor: it did not start playback.
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    press(a, "Escape");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+  });
+
+  it("hover: an I-beam, then the tip after a pause, and nothing moves", async () => {
+    const a = await open();
+    const rest = await layout(a);
+    expect(
+      await a.ui(`getComputedStyle(document.querySelector(${JSON.stringify(VALUE)})).cursor`),
+    ).toBe("text");
+    const [x, y] = await centre(a, VALUE);
+    a.input({ type: "mouseMove", x, y });
+    await vi.waitFor(async () => expect(await tipText(a)).toBe("Double-click to edit (G)"));
+    expect(await layout(a)).toEqual(rest);
+    // The tip sits next to the number, not somewhere else in the window.
+    const tip = await rect(a, "[role=tooltip]");
+    const box = rest.box;
+    const gap = Math.min(
+      Math.abs(tip[1] - (box[1] + box[3])),
+      Math.abs(box[1] - (tip[1] + tip[3])),
+    );
+    expect(gap).toBeLessThan(16);
+    expect(tip[0]).toBeLessThan(box[0] + box[2]);
+    expect(tip[0] + tip[2]).toBeGreaterThan(box[0]);
+  });
+
+  it("a single click shows the tip at once and changes nothing else", async () => {
+    const a = await open();
+    await setFrame(a, 30);
+    const rest = await layout(a);
+    const focused = await a.ui("window.__before = document.activeElement; true");
+    expect(focused).toBe(true);
+    click(a, await centre(a, VALUE));
+    await a.settle(); // well under the hover delay: only the click can have opened the tip
+    expect(await tipText(a)).toBe("Double-click to edit (G)");
+    expect(await a.ui("document.querySelector('.k-inline-num-input') === null")).toBe(true);
+    expect(await a.ui("document.activeElement === window.__before")).toBe(true);
+    expect(await frame(a)).toBe(30);
+    expect(await layout(a)).toEqual(rest);
+    // A click leaves Space to the player, as the transport's buttons do.
+    press(a, "Space");
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
+    press(a, "Space");
+  });
+});
+
+describe("go to frame: the editor", () => {
+  it("double-click opens it in place with the number selected, pauses playback, Enter seeks", async () => {
+    const a = await open();
+    const rest = await layout(a);
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing && ${STORE}.playback.frame > 3`, {
+      label: "playing",
+    });
+    click(a, await centre(a, VALUE), 2);
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    const at = await frame(a);
+    expect(await a.ui("document.activeElement.value")).toBe(String(at));
+    expect(
+      await a.ui(
+        "document.activeElement.selectionStart === 0 && document.activeElement.selectionEnd === document.activeElement.value.length",
+      ),
+    ).toBe(true);
+    // Same box, same right edge; nothing beside it moved; no tip over the editor.
+    expect(await layout(a)).toEqual(rest);
+    const input = await rect(a, INPUT);
+    expect(input[0] + input[2]).toBeCloseTo(rest.box[0] + rest.box[2], 1);
+    expect(input[1]).toBeCloseTo(rest.box[1], 1);
+    expect(input[3]).toBeCloseTo(rest.box[3], 1);
+    expect(await tipText(a)).toBe(null);
+
+    type(a, "120");
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(120));
+    await vi.waitFor(async () =>
+      expect(await a.ui(`!!document.querySelector(${JSON.stringify(INPUT)})`)).toBe(false),
+    );
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    expect(await layout(a)).toEqual(rest);
+  });
+
+  it("G opens it from anywhere; frames, m:ss.ff and seconds go there, clamped", async () => {
+    const a = await open();
+    for (const [text, want] of [
+      ["0:02.10", 70],
+      ["2s", 60],
+      ["9999", 449],
+      ["15", 15],
+    ] as const) {
+      press(a, "G");
+      await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+      type(a, text);
+      press(a, "Enter");
+      await vi.waitFor(async () => expect(await frame(a)).toBe(want));
+      await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+    }
+  });
+
+  it("G pauses playback", async () => {
+    const a = await open();
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`, { label: "playing" });
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    expect(await a.ui(`${STORE}.playback.playing`)).toBe(false);
+    press(a, "Escape");
+  });
+
+  it("Esc and a click away leave the frame as it was", async () => {
+    const a = await open();
+    await setFrame(a, 40);
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "5");
+    press(a, "Escape");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+    expect(await frame(a)).toBe(40);
+    expect(await a.ui(`document.querySelector(${JSON.stringify(VALUE)}).textContent`)).toBe("40");
+
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "5");
+    click(a, await centre(a, "[data-preview-canvas]"));
+    await vi.waitFor(async () =>
+      expect(await a.ui(`!!document.querySelector(${JSON.stringify(INPUT)})`)).toBe(false),
+    );
+    expect(await frame(a)).toBe(40);
+  });
+
+  it("an invalid entry is shown in place: the field stays open, named invalid, nothing moves", async () => {
+    const a = await open();
+    await setFrame(a, 12);
+    const rest = await layout(a);
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    const input = await rect(a, INPUT);
+    type(a, "1x");
+    press(a, "Enter");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-invalid')")).toBe("true"),
+    );
+    expect(await frame(a)).toBe(12);
+    expect(await editing(a)).toBe(true);
+    const said = (await a.ui(
+      "document.getElementById(document.activeElement.getAttribute('aria-describedby'))?.textContent",
+    )) as string;
+    expect(said).toContain("Not a frame or time.");
+    expect(said).toContain("0–449");
+    expect(await a.ui("document.querySelector('[role=alert]')?.textContent")).toBe(said);
+    expect(await layout(a)).toEqual(rest);
+    expect(await rect(a, INPUT)).toEqual(input);
+    // Typing again clears the error; a good entry goes there.
+    press(a, "Backspace");
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-invalid')")).toBe(null),
+    );
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(1));
+  });
+
+  it("a long entry grows left over the timecode, as an overlay", async () => {
+    const a = await open();
+    const rest = await layout(a);
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "0:02.10");
+    await a.settle();
+    const input = await rect(a, INPUT);
+    expect(input[2]).toBeGreaterThan(rest.box[2]);
+    expect(input[0]).toBeLessThan(rest.box[0]);
+    expect(input[0] + input[2]).toBeCloseTo(rest.box[0] + rest.box[2], 1);
+    expect(await layout(a)).toEqual(rest);
+    // The editor is on top: the point left of the box is the input, not the timecode.
+    expect(
+      await a.ui(
+        `document.elementFromPoint(${input[0] + 2}, ${input[1] + input[3] / 2})?.matches(${JSON.stringify(INPUT)})`,
+      ),
+    ).toBe(true);
+    press(a, "Escape");
+  });
+});
+
+describe("go to frame: review fixes", () => {
+  /** The error tip shows what and fix on two lines, inside its bubble. */
+  async function errorFits(a: AppHarness) {
+    return (await a.ui(`(() => {
+      const b = document.querySelector('.k-inline-num-error');
+      const r = b.getBoundingClientRect();
+      const lines = [...b.querySelectorAll('.k-inline-num-error-text > span')].map((x) => x.getBoundingClientRect());
+      return {
+        scroll: b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight,
+        inside: lines.every((l) => l.left >= r.left - 0.5 && l.right <= r.right + 0.5 && l.bottom <= r.bottom + 0.5),
+        twoLines: lines.length === 2 && lines[1].top >= lines[0].bottom - 0.5,
+      };
+    })()`)) as { scroll: boolean; inside: boolean; twoLines: boolean };
+  }
+
+  it("the error tip holds its text on two lines (last frame 449 and 99999)", async () => {
+    const a = await open();
+    const fits = { scroll: true, inside: true, twoLines: true };
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "x");
+    press(a, "Enter");
+    await a.waitFor("!!document.querySelector('[role=alert]')", { label: "the error shows" });
+    await a.settle();
+    expect(await a.ui("document.querySelector('[role=alert]').textContent")).toContain("0–449");
+    expect(await errorFits(a)).toEqual(fits);
+    press(a, "Escape");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+
+    await a.ui(
+      `window.__kineticPreview.store.setState((s) => ({ project: { ...s.project, durationFrames: 100000 } }))`,
+    );
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    type(a, "x");
+    press(a, "Enter");
+    await a.waitFor("document.querySelector('[role=alert]')?.textContent.includes('0–99999')", {
+      label: "the error names the longer range",
+    });
+    await a.settle();
+    expect(await errorFits(a)).toEqual(fits);
+  });
+
+  it("a fractional frame or a comma shows the invalid state instead of rounding", async () => {
+    const a = await open();
+    await setFrame(a, 7);
+    for (const text of ["12.5", "1,000"]) {
+      press(a, "G");
+      await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+      type(a, text);
+      press(a, "Enter");
+      await vi.waitFor(async () =>
+        expect(await a.ui("document.activeElement.getAttribute('aria-invalid')")).toBe("true"),
+      );
+      expect(await frame(a)).toBe(7);
+      press(a, "Escape");
+      await vi.waitFor(async () => expect(await editing(a)).toBe(false));
+    }
+  });
+
+  it("holding Enter on the readout opens the editor and leaves it open", async () => {
+    const a = await open();
+    await setFrame(a, 21);
+    await tabInto(a, "[data-frame-readout]");
+    a.input({ type: "keyDown", keyCode: "Enter" });
+    for (let i = 0; i < 3; i++)
+      a.input({ type: "keyDown", keyCode: "Enter", modifiers: ["isautorepeat"] });
+    a.input({ type: "keyUp", keyCode: "Enter" });
+    await a.settle();
+    expect(await editing(a)).toBe(true);
+    expect(await a.ui("document.activeElement.value")).toBe("21");
+    expect(await frame(a)).toBe(21);
+    press(a, "Escape");
+  });
+
+  it("the focused readout's name holds still while playing and catches up on pause", async () => {
+    const a = await open();
+    await tabInto(a, "[data-frame-readout]");
+    await a.ui(`window.__labels = 0; new MutationObserver((m) => { window.__labels += m.length; })
+      .observe(document.activeElement, { attributes: true, attributeFilter: ['aria-label'] }); true`);
+    await a.ui(`${STORE}.play()`);
+    await a.waitFor(`${STORE}.playback.frame > 20`, { label: "played on past frame 20" });
+    expect(await a.ui("window.__labels")).toBe(0);
+    await a.ui(`${STORE}.pause()`);
+    const f = await frame(a);
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe(`Frame ${f}`),
+    );
+    // A seek while paused updates it too.
+    await a.ui(`${STORE}.setFrame(3)`);
+    await vi.waitFor(async () =>
+      expect(await a.ui("document.activeElement.getAttribute('aria-label')")).toBe("Frame 3"),
+    );
+  });
+});
+
+describe("tooltips: what a screen reader hears", () => {
+  /** What `sel`'s aria-describedby names, as text ("" when it names nothing). */
+  const describedAs = (a: AppHarness, sel: string) =>
+    a.ui(`(() => { const e = document.querySelector(${JSON.stringify(sel)});
+      return (e.getAttribute('aria-describedby') ?? '').split(/\\s+/).filter(Boolean)
+        .map((id) => document.getElementById(id)?.textContent ?? '').join(' '); })()`);
+  const attr = (a: AppHarness, sel: string, name: string) =>
+    a.ui(`document.querySelector(${JSON.stringify(sel)}).getAttribute(${JSON.stringify(name)})`);
+
+  it("a tip that only repeats the name is not read again; its shortcut is aria-keyshortcuts", async () => {
+    const a = await open();
+    const play = '.k-transport [aria-label="Play"]';
+    expect(await attr(a, play, "aria-describedby")).toBe(null);
+    expect(await attr(a, play, "aria-keyshortcuts")).toBe("Space");
+    expect(await attr(a, '.k-transport [aria-label="Back one frame"]', "aria-keyshortcuts")).toBe(
+      "ArrowLeft",
+    );
+    expect(await attr(a, '.k-transport [aria-label="Loop playback"]', "aria-keyshortcuts")).toBe(
+      "Shift+L",
+    );
+    // No control anywhere is described by its own name again.
+    const repeats = await a.ui(`[...document.querySelectorAll('[aria-describedby]')].filter((e) => {
+      const name = (e.getAttribute('aria-label') ?? e.textContent ?? '').trim();
+      const desc = e.getAttribute('aria-describedby').split(/\\s+/)
+        .map((id) => document.getElementById(id)?.textContent ?? '').join(' ').trim();
+      return desc === name || desc.startsWith(name + ' (');
+    }).map((e) => e.getAttribute('aria-label') ?? e.textContent)`);
+    expect(repeats).toEqual([]);
+  });
+
+  it("a tip that adds something still describes the control, from a copy hidden from browsing", async () => {
+    const a = await open();
+    expect(await describedAs(a, VALUE)).toBe("Double-click to edit (G)");
+    // The copy is read through aria-describedby only, never as page text of its own.
+    expect(
+      await a.ui(`[...document.querySelectorAll('.k-tip-anchor > .k-visually-hidden')]
+        .every((e) => e.getAttribute('aria-hidden') === 'true')`),
+    ).toBe(true);
+  });
+
+  it("keeps the description when the control rewrites its own aria-describedby", async () => {
+    const a = await open();
+    // As a wrapped field with its own hint does when it re-renders.
+    await a.ui(
+      `document.querySelector(${JSON.stringify(VALUE)}).setAttribute('aria-describedby', 'own-hint'), true`,
+    );
+    await vi.waitFor(async () =>
+      expect(await attr(a, VALUE, "aria-describedby")).toMatch(/^own-hint \S+-desc$/),
+    );
+  });
+
+  it("a long tip wraps inside its maximum width", async () => {
+    const a = await open();
+    const fits = await a.ui(`(() => {
+      const t = document.createElement('div');
+      t.className = 'k-tip';
+      t.textContent = 'A tip long enough to need more than one line, because it explains rather more than a tip usually should';
+      document.body.append(t);
+      const max = parseFloat(getComputedStyle(t).maxWidth);
+      const r = { w: t.getBoundingClientRect().width, h: t.getBoundingClientRect().height,
+        line: parseFloat(getComputedStyle(t).lineHeight), over: t.scrollWidth > t.clientWidth };
+      t.remove();
+      return { ...r, max };
+    })()`);
+    const f = fits as { w: number; h: number; line: number; over: boolean; max: number };
+    expect(f.over).toBe(false);
+    expect(f.w).toBeLessThanOrEqual(f.max);
+    expect(f.h).toBeGreaterThan(f.line * 1.5);
+  });
+});
+
+describe("go to frame: a narrow Preview", () => {
+  it("hides the frame number; G opens the editor over the timecode without moving anything", async () => {
+    const a = await open([520, 700]);
+    await a.waitFor(
+      "document.querySelector('[data-transport-bar]').getBoundingClientRect().width < 460",
+      {
+        label: "the preview is narrow",
+      },
+    );
+    await a.waitFor(
+      `getComputedStyle(document.querySelector('[data-frame-readout]')).display === "none"`,
+      {
+        label: "the frame number is hidden",
+      },
+    );
+    const timecode = await rect(a, TIMECODE);
+    const controls = await rect(a, ".k-transport-controls");
+    press(a, "G");
+    await vi.waitFor(async () => expect(await editing(a)).toBe(true));
+    const input = await rect(a, INPUT);
+    // Over the timecode: it overlaps the timecode's box and stays left of the play controls.
+    expect(input[0]).toBeLessThan(timecode[0] + timecode[2]);
+    expect(input[0] + input[2]).toBeGreaterThan(timecode[0]);
+    expect(input[0] + input[2]).toBeLessThanOrEqual(controls[0]);
+    expect(input[2]).toBeGreaterThan(0);
+    expect(await rect(a, TIMECODE)).toEqual(timecode);
+    expect(await rect(a, ".k-transport-controls")).toEqual(controls);
+    type(a, "33");
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await frame(a)).toBe(33));
+    await vi.waitFor(async () =>
+      expect(
+        await a.ui(`getComputedStyle(document.querySelector('[data-frame-readout]')).display`),
+      ).toBe("none"),
+    );
+  });
+});

@@ -71,6 +71,7 @@
   --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
   --k-shadow-tab-active: inset 0 var(--k-line-w-strong) 0 var(--k-accent); /* the active tab's top edge */
   --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
+  --k-shadow-inline-edit: 0 0 0 var(--k-focus-offset) var(--k-panel-2); /* an in-place editor's fill, out to its focus ring */
 
   /* Line widths */
   --k-line-w: 1px; /* borders, dividers, rings */

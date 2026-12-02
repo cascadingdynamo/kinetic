@@ -149,7 +149,8 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
-    await a.ui("document.querySelector('.k-dock [aria-haspopup=menu]').focus()");
+    // Reached by keyboard: Space opens a control's menu only when the keyboard put the focus there.
+    await tabInto(a, ".k-dock [aria-haspopup=menu]");
     key(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"));
     expect(await focused(a)).toEqual({
@@ -349,7 +350,7 @@ describe("menu highlight", () => {
 
   it("opened by keyboard: the first item is highlighted", async () => {
     const a = await open();
-    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    await tabInto(a, ".k-menubar-btn");
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
     await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));

@@ -35,6 +35,7 @@ import { Dialog } from "./kit/Dialog.js";
 import { EmptyState } from "./kit/EmptyState.js";
 import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
+import { InlineNumber } from "./kit/InlineNumber.js";
 import { Kbd } from "./kit/Kbd.js";
 import { Menu } from "./kit/Menu.js";
 import { Notice } from "./kit/Notice.js";
@@ -83,6 +84,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [loop, setLoop] = useState(true);
   const [name, setName] = useState("hello-short");
   const [fps, setFps] = useState(30);
+  const [frame, setFrame] = useState(124);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
@@ -193,6 +195,20 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         <div className="k-kit-row">
           <Toggle label="Snap to frames" checked={snap} onChange={setSnap} />
           <Toggle label="Show safe area" checked={false} onChange={() => {}} />
+          <span className="k-kit-frame">
+            <InlineNumber
+              value={frame}
+              min={0}
+              max={1439}
+              onCommit={setFrame}
+              valueLabel={`Frame ${frame}`}
+              label="Go to Frame"
+              hint="Double-click to edit"
+              shortcut="G"
+              error={{ what: "Not a frame.", fix: "Type 0–1439." }}
+            />
+            <span className="k-kit-frame-total"> / 1439</span>
+          </span>
         </div>
         <h3 className="k-kit-head">Choices</h3>
         <div className="k-kit-grid">

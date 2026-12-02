@@ -5,7 +5,14 @@
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
 
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -21,12 +28,15 @@ import {
   ToStartIcon,
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
+import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { safeAreaMenu, useVideoSize } from "./format.js";
+import { onFrameEditRequest } from "./frame-edit.js";
+import { parseFrameInput } from "./frame-input.js";
 import { usePreviewUi } from "./playback.js";
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
@@ -119,6 +129,57 @@ export function ScrubBar() {
   );
 }
 
+/**
+ * The frame number: plain text at rest, an editor in place on double-click, G (the
+ * `playback.goTo` command) or Enter/Space with keyboard focus (#29). Opening pauses playback;
+ * Enter seeks. In a narrow Preview the number is hidden, and the editor opens over the timecode.
+ */
+function FrameReadout({
+  frame,
+  fps,
+  last,
+  onEditingChange,
+}: {
+  frame: number;
+  fps: number;
+  last: number;
+  onEditingChange: (editing: boolean) => void;
+}) {
+  const editor = useRef<InlineNumberHandle>(null);
+  useEffect(() => onFrameEditRequest(() => editor.current?.edit()), []);
+  // The accessible name holds still while playing (a name that changes 30 times a second gets
+  // read out on the focused button); it catches up on pause or a seek.
+  const playing = useStore((s) => s.playback.playing);
+  // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
+  const named = useRef(frame);
+  if (!playing) named.current = frame;
+  const goTo = getCommands().find((c) => c.id === "playback.goTo");
+  return (
+    <InlineNumber
+      ref={editor}
+      className="k-timecode-num"
+      value={frame}
+      min={0}
+      max={last}
+      parse={(text) => parseFrameInput(text, { fps, last })}
+      onCommit={(n) => useStore.getState().setFrame(n)}
+      onEditingChange={(on) => {
+        const s = useStore.getState();
+        if (on && s.playback.playing) s.pause();
+        onEditingChange(on);
+      }}
+      valueLabel={t("preview.frame.value", { frame: String(named.current) })}
+      label={t("preview.frame.edit")}
+      hint={t("preview.frame.hint")}
+      shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
+      error={{
+        what: t("preview.frame.invalid.what"),
+        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
+      }}
+    />
+  );
+}
+
 /** A small icon button, or one showing a short value (`text`), that opens a menu above itself. */
 function MenuButton({
   label,
@@ -163,6 +224,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeArea = useStore((s) => s.view.safeArea);
   const { full } = usePreviewUi();
+  const [editingFrame, setEditingFrame] = useState(false);
   const { width, height } = useVideoSize();
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
@@ -189,12 +251,16 @@ export function Transport({ fitScale }: { fitScale: number }) {
       <ScrubBar />
       <div className="k-transport-row">
         <Announce>{dropping ? "Dropping frames" : ""}</Announce>
-        <div className="k-transport-time">
+        <div
+          className={
+            editingFrame ? "k-transport-time k-transport-time--editing" : "k-transport-time"
+          }
+        >
           <span className="k-timecode" data-timecode>
             {formatTime(frame, fps)}
           </span>
-          <span className="k-timecode-frame">
-            {frame}
+          <span className="k-timecode-frame" data-frame-readout>
+            <FrameReadout frame={frame} fps={fps} last={last} onEditingChange={setEditingFrame} />
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}

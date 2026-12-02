@@ -4,7 +4,9 @@
  * Tab closes; the first enabled item takes focus on open and focus returns to the opener on close.
  * A click outside closes it.
  */
+
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 
 export type MenuEntry =
@@ -36,20 +38,9 @@ export interface MenuProps {
 
 const EDGE = 4;
 
-/**
- * How the user last gave input: a menu opened by the keyboard shows which item has focus; one
- * opened with the mouse shows nothing until the pointer hovers (as native menus do). Focus moves
- * in either way, for assistive tech.
- */
-let lastKeyboard = false;
-let tracking = false;
-function trackInput() {
-  if (tracking || typeof window === "undefined") return;
-  tracking = true;
-  window.addEventListener("keydown", () => (lastKeyboard = true), true);
-  window.addEventListener("pointerdown", () => (lastKeyboard = false), true);
-}
-trackInput();
+// How the user last gave input (the shared tracker): a menu opened by the keyboard shows which
+// item has focus; one opened with the mouse shows nothing until the pointer hovers (as native
+// menus do). Focus moves in either way, for assistive tech.
 
 export function Menu({
   at,
@@ -62,7 +53,7 @@ export function Menu({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
-  const [keys, setKeys] = useState(lastKeyboard);
+  const [keys, setKeys] = useState(lastModality() === "keyboard");
   const openedByKeys = useRef(keys);
 
   useLayoutEffect(() => {
@@ -87,16 +78,16 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!placed || inline || !el) return;
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = document.activeElement;
+    const how = focusModality(opener);
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
     if (openedByKeys.current) enabledItems(el)[0]?.focus();
     else el.focus();
     return () => {
-      if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
-        opener.focus();
-      }
+      // Reached as it was before: a button clicked to open the menu still lets Space play.
+      if (!document.activeElement || el.contains(document.activeElement)) restoreFocus(opener, how);
     };
   }, [placed, inline]);
 

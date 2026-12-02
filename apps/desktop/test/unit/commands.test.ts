@@ -9,6 +9,7 @@ import {
   searchCommands,
   setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
+import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 
 const undo: (() => void)[] = [];
 function reg(c: Parameters<typeof registerCommand>[0]) {
@@ -130,11 +131,8 @@ describe("command registry", () => {
     off();
   });
 
-  it("Space and Enter on a focused button press the button, not the shortcut", () => {
-    const play = vi.fn();
-    const stop = vi.fn();
-    reg(cmd("play", { shortcut: "Space", run: play }));
-    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+  /** Installs the handler on a fake window; returns the handler. */
+  function handlerFor(): [(e: KeyboardEvent) => void, () => void] {
     let handler: (e: KeyboardEvent) => void = () => {};
     const off = installKeyHandler({
       addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
@@ -142,18 +140,179 @@ describe("command registry", () => {
       },
       removeEventListener: () => {},
     } as unknown as Window);
-    const button = { tagName: "BUTTON" };
-    const e = key(" ", {}, button);
-    handler(e);
-    handler(key("Enter", {}, button));
-    handler(key(" ", {}, { tagName: "DIV", getAttribute: () => "menuitem" }));
+    return [(e) => handler(e), off];
+  }
+  const el = (tagName: string, attrs: Record<string, string> = {}, extra: object = {}) => ({
+    tagName,
+    type: attrs.type ?? "",
+    getAttribute: (n: string) => attrs[n] ?? null,
+    ...extra,
+  });
+
+  it("Space and Enter go to a keyboard-focused control that uses them, not the shortcut", () => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+    const [handle, off] = handlerFor();
+    const controls = [
+      el("BUTTON"),
+      el("A"),
+      el("SELECT"),
+      el("SUMMARY"),
+      el("INPUT", { type: "checkbox" }),
+      el("INPUT", { type: "radio" }),
+      ...[
+        "button",
+        "menuitem",
+        "menuitemcheckbox",
+        "option",
+        "switch",
+        "checkbox",
+        "tab",
+        "combobox",
+      ].map((role) => el("DIV", { role })),
+    ];
+    for (const c of controls) {
+      noteFocus(c, "keyboard");
+      const e = key(" ", {}, c);
+      handle(e);
+      handle(key("Enter", {}, c));
+      expect(e.preventDefault, JSON.stringify(c)).not.toHaveBeenCalled();
+    }
     expect(play).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
-    expect(e.preventDefault).not.toHaveBeenCalled();
-    handler(key(" ", {}, { tagName: "DIV" }));
-    handler(key("Enter", {}, { tagName: "BODY" }));
+    off();
+  });
+
+  it("after a mouse click, Space and Enter on the clicked control run the shortcut (Space plays)", () => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+    const [handle, off] = handlerFor();
+    const clicked = [
+      el("BUTTON"),
+      el("SELECT"),
+      el("INPUT", { type: "checkbox" }),
+      el("DIV", { role: "switch" }),
+    ];
+    for (const c of clicked) {
+      noteFocus(c, "pointer");
+      const e = key(" ", {}, c);
+      handle(e);
+      handle(key("Enter", {}, c));
+      // The shortcut takes the key, so the control does not also act on it.
+      expect(e.preventDefault).toHaveBeenCalled();
+    }
+    // Focus the tracker never saw (none recorded) counts as not by keyboard.
+    handle(key(" ", {}, el("BUTTON")));
+    expect(play).toHaveBeenCalledTimes(5);
+    expect(stop).toHaveBeenCalledTimes(4);
+    off();
+  });
+
+  it("Space plays on a keyboard-focused slider or scroll region (Space means nothing there)", () => {
+    const play = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    for (const c of [
+      el("DIV", { role: "slider" }),
+      el("INPUT", { type: "range" }),
+      el("SECTION", { tabindex: "0" }),
+    ]) {
+      noteFocus(c, "keyboard");
+      handle(key(" ", {}, c));
+    }
+    expect(play).toHaveBeenCalledTimes(3);
+    off();
+  });
+
+  it("a text field takes Space and Enter however it got focus; other inputs do not block shortcuts", () => {
+    const play = vi.fn();
+    const loop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("loop", { shortcut: "L", run: loop }));
+    const [handle, off] = handlerFor();
+    for (const c of [
+      el("INPUT"),
+      el("INPUT", { type: "text" }),
+      el("INPUT", { type: "search" }),
+      el("INPUT", { type: "number" }),
+      el("TEXTAREA"),
+      el("DIV", {}, { isContentEditable: true }),
+    ]) {
+      noteFocus(c, "pointer");
+      handle(key(" ", {}, c));
+      handle(key("l", {}, c));
+    }
+    expect(play).not.toHaveBeenCalled();
+    expect(loop).not.toHaveBeenCalled();
+    const box = el("INPUT", { type: "checkbox" });
+    noteFocus(box, "pointer");
+    handle(key("l", {}, box));
+    expect(loop).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("arrows and paging keys stay with a focused native range or select", () => {
+    const step = vi.fn();
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    const [handle, off] = handlerFor();
+    for (const c of [el("INPUT", { type: "range" }), el("SELECT")]) {
+      noteFocus(c, "keyboard");
+      handle(key("ArrowRight", {}, c));
+    }
+    expect(step).not.toHaveBeenCalled();
+    // The scrub bar (a role="slider" div) has no keys of its own: the step command moves it.
+    handle(key("ArrowRight", {}, el("DIV", { role: "slider" })));
+    expect(step).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("a focused select keeps its type-ahead letters; date and time fields keep their keys", () => {
+    const loop = vi.fn();
+    const step = vi.fn();
+    const play = vi.fn();
+    reg(cmd("loop", { shortcut: "L", run: loop }));
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    // A select, however it got focus: a letter picks an option, it does not run L.
+    for (const how of ["keyboard", "pointer"] as const) {
+      const select = el("SELECT");
+      noteFocus(select, how);
+      const e = key("l", {}, select);
+      handle(e);
+      expect(e.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(loop).not.toHaveBeenCalled();
+    // A mouse-focused select still lets Space play (the Space rule).
+    const clicked = el("SELECT");
+    noteFocus(clicked, "pointer");
+    handle(key(" ", {}, clicked));
     expect(play).toHaveBeenCalledTimes(1);
-    expect(stop).toHaveBeenCalledTimes(1);
+    // Date and time fields are typed into: their arrows, digits and letters stay with them.
+    for (const type of ["date", "time", "month", "week", "datetime-local"]) {
+      const f = el("INPUT", { type });
+      noteFocus(f, "keyboard");
+      handle(key("ArrowRight", {}, f));
+      handle(key("l", {}, f));
+    }
+    expect(step).not.toHaveBeenCalled();
+    expect(loop).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("inside an open dialog, plain shortcuts stay off whatever has focus", () => {
+    const play = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    const inDialog = el("BUTTON", {}, { closest: (q: string) => (q === "dialog" ? {} : null) });
+    noteFocus(inDialog, "pointer");
+    handle(key(" ", {}, inDialog));
+    handle(key(" ", {}, el("DIV", {}, { closest: () => ({}) })));
+    expect(play).not.toHaveBeenCalled();
     off();
   });
 

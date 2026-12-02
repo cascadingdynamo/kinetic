@@ -4,6 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
+import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 
@@ -80,5 +81,47 @@ describe("Slider name", () => {
   it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
     expect(slider("Interface size")).toContain('aria-label="Interface size"');
     expect(slider()).not.toContain("aria-label");
+  });
+});
+
+describe("InlineNumber at rest", () => {
+  const html = renderToStaticMarkup(
+    h(InlineNumber, {
+      value: 124,
+      min: 0,
+      max: 1439,
+      onCommit: () => {},
+      valueLabel: "Frame 124",
+      label: "Go to Frame",
+      hint: "Double-click to edit",
+      shortcut: "G",
+      error: { what: "Not a frame.", fix: "Type 0–1439." },
+    }),
+  );
+  it("shows only the number: no field until it is opened", () => {
+    expect(html).not.toContain("<input");
+    expect(html).toMatch(/>124<\/button>/);
+    expect(html).not.toContain("Not a frame");
+  });
+  it("is a named button in the Tab order (Enter, Space or a click from a screen reader opens it)", () => {
+    expect(html).toContain('<button type="button"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-label="Frame 124"');
+  });
+  it("reserves room for the widest value, so its neighbours never move", () => {
+    expect(html).toContain("--k-inline-num-ch:4");
+    expect(reservedDigits(0, 1439, 7)).toBe(4);
+    expect(reservedDigits(0, 99, 7)).toBe(2);
+    expect(reservedDigits(-100, 99, 7)).toBe(4);
+    expect(reservedDigits(-Infinity, Infinity, 12345)).toBe(5);
+    expect(reservedDigits(0, 0, 0)).toBe(1);
+  });
+  it("clamps what a custom parse reads, as it clamps a plain number", () => {
+    const loose = (t: string) => (t === "?" ? undefined : Number(t));
+    expect(readEntry("500", 0, 100, loose)).toBe(100);
+    expect(readEntry("-5", 0, 100, loose)).toBe(0);
+    expect(readEntry("42", 0, 100, loose)).toBe(42);
+    expect(readEntry("?", 0, 100, loose)).toBeUndefined();
+    expect(readEntry("500", 0, 100)).toBe(100);
   });
 });

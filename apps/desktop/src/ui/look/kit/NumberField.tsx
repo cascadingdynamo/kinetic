@@ -17,11 +17,16 @@ export interface NumberFieldProps {
   disabled?: boolean;
 }
 
+/** `n` kept inside min..max. */
+export function clampNumber(n: number, min = -Infinity, max = Infinity): number {
+  return Math.min(max, Math.max(min, n));
+}
+
 /** Parses `text` and clamps it; returns undefined when it is not a number. */
 export function parseNumber(text: string, min = -Infinity, max = Infinity): number | undefined {
   const n = Number(text.trim().replace(",", "."));
   if (text.trim() === "" || !Number.isFinite(n)) return undefined;
-  return Math.min(max, Math.max(min, n));
+  return clampNumber(n, min, max);
 }
 
 export function NumberField({

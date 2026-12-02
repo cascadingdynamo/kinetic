@@ -1,10 +1,12 @@
 /**
  * Dialog: a modal sheet for a focused task (settings, crash report, shortcut list). Built on the
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
- * close button and `onClose` all close it; focus returns to what had it before. An element marked `data-autofocus` gets focus first.
+ * close button and `onClose` all close it; focus returns to what had it before, reached as it was
+ * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
  */
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { CloseIcon } from "../icons.js";
+import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { IconButton } from "./IconButton.js";
 
 export interface DialogProps {
@@ -34,16 +36,29 @@ export function Dialog({
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const opener = useRef<{ el: Element | null; how: Modality | undefined }>({
+    el: null,
+    how: undefined,
+  });
 
   useEffect(() => {
     const d = ref.current;
     if (!d || inline) return;
     if (open && !d.open) {
+      opener.current = { el: document.activeElement, how: focusModality(document.activeElement) };
       d.showModal();
       // Focus starts on the safe, closing action (not the close icon, which would show a tooltip).
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
-    if (!open && d.open) d.close();
+    if (!open && d.open) {
+      d.close();
+      // The browser puts focus back on the opener (or nowhere); unless something else took it,
+      // the opener gets it back as it was reached.
+      const now = document.activeElement;
+      if (now === null || now === document.body || now === opener.current.el)
+        restoreFocus(opener.current.el, opener.current.how);
+      opener.current = { el: null, how: undefined };
+    }
   }, [open, inline]);
 
   return (

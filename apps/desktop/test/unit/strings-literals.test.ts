@@ -137,7 +137,6 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "panels/Checks.tsx": 7,
   "panels/PanelErrorBoundary.tsx": 3,
   "panels/builtins.tsx": 5,
-  "panels/preview/GoToFrame.tsx": 4,
   "panels/preview/PreviewPanel.tsx": 6,
   "panels/preview/SafeArea.tsx": 2,
   "panels/preview/Transport.tsx": 13,
