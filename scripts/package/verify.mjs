@@ -12,7 +12,8 @@
 // when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
 // .deb must say Name=Kinetic, Icon=kinetic and StartupWMClass=kinetic (the app's Wayland app_id /
 // X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
-// generic icon. The update metadata (latest.yml, latest-linux.yml; a
+// generic icon. The .deb's control file must say Version: X.Y.Z~N for build X.Y.Z-N (X.Y.Z for
+// a release) and License: GPL-3.0-or-later. The update metadata (latest.yml, latest-linux.yml; a
 // future updater reads them, issue #27) must exist and name this build's installer and AppImage.
 // Every package, and the win-unpacked / linux-unpacked trees electron-builder leaves, must carry
 // the licence files next to the executable (LICENCES below).
@@ -220,7 +221,40 @@ async function checkDeb(file, tmp, label) {
   return [
     ...(await checkApp(root, "linux", label)),
     ...(await checkDesktop(root, "usr/share/applications/kinetic.desktop", label)),
+    ...(await checkDebControl(parts, tmp, label)),
   ];
+}
+
+/** The .deb's licence (the repo's, staged by stage.mjs into the app's package.json). */
+const DEB_LICENSE = "GPL-3.0-or-later";
+
+/**
+ * The .deb control Version for package version `v`: a build's -N becomes ~N (0.6.0-7 ->
+ * 0.6.0~7, which dpkg sorts before the 0.6.0 release), a release stays X.Y.Z.
+ */
+export const debVersion = (v) => v.replace(/-(\d+)$/, "~$1");
+
+/** Checks the control file's Version (it must match the file name's version) and License. */
+async function checkDebControl(parts, tmp, label) {
+  const tarball = readdirSync(parts).find((f) => f.startsWith("control.tar"));
+  if (!tarball) return [`${label}: no control.tar.* inside`];
+  const dir = join(tmp, "control");
+  await mkdir(dir);
+  await mustRun("tar", ["-xf", join(parts, tarball), "-C", dir]);
+  const file = join(dir, "control");
+  if (!existsSync(file)) return [`${label}: no control file in control.tar.*`];
+  const text = await readFile(file, "utf8");
+  const field = (name) => new RegExp(`^${name}:[ \\t]*(.*?)\\s*$`, "m").exec(text)?.[1] ?? "";
+  const problems = [];
+  const want = debVersion(PACKAGES.find((p) => p.kind === "deb").pattern.exec(label)[1]);
+  const version = field("Version");
+  if (version !== want)
+    problems.push(`${label}: control Version is "${version}", expected "${want}"`);
+  const license = field("License");
+  if (license !== DEB_LICENSE) {
+    problems.push(`${label}: control License is "${license}", expected "${DEB_LICENSE}"`);
+  }
+  return problems;
 }
 
 /** Update metadata electron-builder writes, and the package kind its `path:` must name. */

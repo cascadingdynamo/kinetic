@@ -3,7 +3,7 @@
 // Usage: node scripts/package/stage.mjs [--target linux|win] [--out <dir>]
 //        [--release | --run <N> | --version <v>]  (the version rule of npm run package)
 import { execFile } from "node:child_process";
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -118,6 +118,26 @@ export async function clearStage(out) {
   for (const n of STAGE_NAMES) await rm(join(out, n), { recursive: true, force: true });
 }
 
+/**
+ * The staged app's package.json. electron-builder reads its metadata: `license` and `homepage`
+ * become the .deb control file's License and Homepage (the maintainer and copyright are in
+ * electron-builder.config.cjs). The licence is the repo's own (the root package.json).
+ */
+export function stagedPackageJson({ version, esbuild }) {
+  const root = JSON.parse(readFileSync(join(repo, "package.json"), "utf8"));
+  return {
+    name: "kinetic",
+    productName: "Kinetic",
+    version,
+    license: root.license,
+    homepage: "https://github.com/cascadingdynamo/kinetic",
+    main: "dist/main.cjs",
+    // The window's app_id on Wayland/KDE/GNOME: matches the installed kinetic.desktop.
+    desktopName: "kinetic.desktop",
+    dependencies: { esbuild },
+  };
+}
+
 /** Builds the desktop app into apps/desktop/dist. */
 async function buildApp() {
   // shell:true is needed for npm.cmd on Windows; the arguments are fixed strings, no paths.
@@ -140,15 +160,7 @@ export async function stage({ target, out, version, build = buildApp }) {
     recursive: true,
     filter: (src) => shipsFromDist(src.slice(join(desktop, "dist").length + 1)),
   });
-  const pkg = {
-    name: "kinetic",
-    productName: "Kinetic",
-    version,
-    main: "dist/main.cjs",
-    // The window's app_id on Wayland/KDE/GNOME: matches the installed kinetic.desktop.
-    desktopName: "kinetic.desktop",
-    dependencies: { esbuild: await esbuildVersion() },
-  };
+  const pkg = stagedPackageJson({ version, esbuild: await esbuildVersion() });
   await writeFile(join(out, "package.json"), `${JSON.stringify(pkg, null, 2)}\n`);
   // Marks the folder as a stage, so the next stage() may delete it (assertSafeStageDir).
   await writeFile(join(out, STAGE_MARKER), "Kinetic staging folder, recreated by stage.mjs\n");

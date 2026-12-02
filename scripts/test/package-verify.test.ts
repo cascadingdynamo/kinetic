@@ -138,7 +138,20 @@ interface Fake {
   version?: string;
   /** The `version:` the update metadata states (default: `version`). */
   metadataVersion?: string;
+  /** The .deb's control file (default: debControl(version); null for none). */
+  control?: string | null;
 }
+
+/** The control file electron-builder writes into the .deb (a build's -N becomes ~N). */
+const debControl = (v: string, license = "GPL-3.0-or-later") => `Package: kinetic
+Version: ${v.replace(/-(\d+)$/, "~$1")}
+License: ${license}
+Vendor: cascadingdynamo <cascadingdynamo@users.noreply.github.com>
+Architecture: amd64
+Maintainer: cascadingdynamo <cascadingdynamo@users.noreply.github.com>
+Homepage: https://github.com/cascadingdynamo/kinetic
+Description: Code-first video editor
+`;
 
 const metadataFor = (v: string) => ({
   "latest.yml": `Kinetic-${v}-windows-x64-setup.exe`,
@@ -185,7 +198,11 @@ function fakeOut(f: Fake = GOOD): string {
     const parts = join(work, "deb-parts");
     mkdirSync(parts);
     writeFileSync(join(parts, "debian-binary"), "2.0\n");
-    run("tar", ["-cJf", join(parts, "control.tar.xz"), "-C", data, "."]);
+    const control = join(work, "deb-control");
+    mkdirSync(control);
+    const text = f.control === undefined ? debControl(v) : f.control;
+    if (text !== null) writeFileSync(join(control, "control"), text);
+    run("tar", ["-cJf", join(parts, "control.tar.xz"), "-C", control, "."]);
     run("tar", ["-cJf", join(parts, "data.tar.xz"), "-C", data, "."]);
     run(
       "ar",
@@ -334,6 +351,27 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     expect(await check(out)).toEqual([
       "win-unpacked: no LICENSE next to the executable",
       "linux-unpacked: no THIRD_PARTY_NOTICES.md next to the executable",
+    ]);
+  }, 60_000);
+
+  it("checks the .deb control file's Version and License", async () => {
+    expect(await check(fakeOut({ ...GOOD, control: debControl("1.2.3", "unknown") }))).toEqual([
+      'kinetic_1.2.3_amd64.deb: control License is "unknown", expected "GPL-3.0-or-later"',
+    ]);
+    expect(await check(fakeOut({ ...GOOD, control: debControl("1.2.3-5") }))).toEqual([
+      'kinetic_1.2.3_amd64.deb: control Version is "1.2.3~5", expected "1.2.3"',
+    ]);
+    expect(await check(fakeOut({ ...GOOD, control: null }))).toEqual([
+      "kinetic_1.2.3_amd64.deb: no control file in control.tar.*",
+    ]);
+  }, 60_000);
+
+  it("expects a build's .deb Version as X.Y.Z~N", async () => {
+    const out = fakeOut({ ...GOOD, version: "1.2.3-7", control: debControl("1.2.3-7") });
+    expect(await check(out, BUILD)).toEqual([]);
+    const wrong = fakeOut({ ...GOOD, version: "1.2.3-7", control: debControl("1.2.3") });
+    expect(await check(wrong, BUILD)).toEqual([
+      'kinetic_1.2.3-7_amd64.deb: control Version is "1.2.3", expected "1.2.3~7"',
     ]);
   }, 60_000);
 

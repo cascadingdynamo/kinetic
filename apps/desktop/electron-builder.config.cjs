@@ -21,7 +21,8 @@ module.exports = {
   // AppUserModelID (a unit test keeps the two equal).
   appId: "io.github.cascadingdynamo.kinetic",
   productName: "Kinetic",
-  copyright: "Kinetic",
+  // The public GitHub handle, as in README.md and THIRD_PARTY_NOTICES.md.
+  copyright: "Copyright (C) 2026 cascadingdynamo",
   directories: {
     app: "apps/desktop/release/app",
     // Outside the staged folder, or electron-builder would pack its own output.
@@ -52,7 +53,9 @@ module.exports = {
     // matches the running window to this entry and its icon. electron-builder would derive the
     // same from desktopName; written out so verify.mjs and the unit test have one fixed value.
     desktop: { entry: { StartupWMClass: "kinetic" } },
-    maintainer: "Kinetic <noreply@users.noreply.github.com>",
+    // The .deb's Maintainer (and Vendor, which defaults to it). License and Homepage come from
+    // the staged package.json (stage.mjs).
+    maintainer: "cascadingdynamo <cascadingdynamo@users.noreply.github.com>",
     synopsis: "Code-first video editor",
     description: "Kinetic is a code-first, Remotion-like desktop video app.",
   },

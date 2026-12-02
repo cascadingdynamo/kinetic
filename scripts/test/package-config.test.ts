@@ -1,7 +1,14 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error plain .mjs script
+import * as stager from "../package/stage.mjs";
+
+const { stagedPackageJson } = stager as {
+  stagedPackageJson: (o: { version: string; esbuild: string }) => Record<string, unknown>;
+};
 
 const config = createRequire(import.meta.url)("../../apps/desktop/electron-builder.config.cjs") as {
   appId: string;
@@ -9,7 +16,15 @@ const config = createRequire(import.meta.url)("../../apps/desktop/electron-build
   asar: boolean;
   asarUnpack: string[];
   toolsets: { appimage: string };
-  linux: { target: string[]; category: string; executableName: string; artifactName?: string };
+  copyright: string;
+  linux: {
+    target: string[];
+    category: string;
+    executableName: string;
+    artifactName?: string;
+    maintainer: string;
+    vendor?: string;
+  };
   appImage: { artifactName: string };
   deb: { depends?: string[]; afterInstall?: string; artifactName: string };
   win: { target: string[] };
@@ -81,6 +96,37 @@ describe("electron-builder config", () => {
       { from: "LICENSE", to: "LICENSE" },
       { from: "THIRD_PARTY_NOTICES.md", to: "THIRD_PARTY_NOTICES.md" },
     ]);
+  });
+});
+
+describe("package metadata (the .deb control file, the Windows file properties)", () => {
+  it("names the maintainer and the copyright holder by the public GitHub handle", () => {
+    expect(config.linux.maintainer).toBe(
+      "cascadingdynamo <cascadingdynamo@users.noreply.github.com>",
+    );
+    expect(config.linux.vendor ?? config.linux.maintainer).toContain("cascadingdynamo");
+    expect(config.copyright).toBe("Copyright (C) 2026 cascadingdynamo");
+  });
+
+  it("stages the licence and the homepage electron-builder copies into the .deb", () => {
+    const pkg = stagedPackageJson({ version: "1.2.3-4", esbuild: "0.28.2" });
+    expect(pkg).toMatchObject({
+      name: "kinetic",
+      productName: "Kinetic",
+      version: "1.2.3-4",
+      license: "GPL-3.0-or-later",
+      homepage: "https://github.com/cascadingdynamo/kinetic",
+      main: "dist/main.cjs",
+      desktopName: "kinetic.desktop",
+      dependencies: { esbuild: "0.28.2" },
+    });
+  });
+
+  it("stages the repo's own licence", () => {
+    const root = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../package.json"), "utf8"),
+    ) as { license: string };
+    expect(stagedPackageJson({ version: "1.2.3", esbuild: "0" }).license).toBe(root.license);
   });
 });
 
