@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
 import { browserNodeEnv } from "./build-defines.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
@@ -99,6 +100,8 @@ const drivers = process.argv.flatMap((a, i) =>
 );
 
 mkdirSync(dist, { recursive: true });
+// The stamp names the mode of a complete build (bin/stale.mjs): gone while building, written last.
+clearBuildStamp(root);
 await Promise.all([
   build({
     ...nodeCjs,
@@ -150,3 +153,4 @@ await Promise.all([
 ]);
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
+writeBuildStamp(root, process.env);

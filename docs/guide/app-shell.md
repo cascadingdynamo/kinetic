@@ -4,7 +4,7 @@ How the Kinetic window is put together: panels, commands, layout, the store, the
 
 ## Launching
 - `npm run desktop:dev` builds the desktop app and opens the window.
-- `npm run desktop:install-launcher` adds a **Kinetic (dev)** entry to the app menu. It runs `apps/desktop/bin/launch-dev.mjs` under Electron's own Node, so it needs no nvm. It rebuilds when the build is stale, starts the app and writes a log at `~/.local/state/kinetic/launcher.log`. If the build or startup fails it shows a dialog (kdialog, zenity or notify-send) that names the log.
+- `npm run desktop:install-launcher` adds a **Kinetic (dev)** entry to the app menu. It runs `apps/desktop/bin/launch-dev.mjs` under Electron's own Node, so it needs no nvm. It rebuilds when the build is stale (`apps/desktop/bin/stale.mjs`, which the `kinetic` CLI uses too: the built main.cjs is missing or older than a source, `apps/desktop/build.mjs` or `apps/desktop/build-defines.mjs`, or the build was made in another mode, such as the production build `npm run package` leaves behind; the build records its mode in build-mode.json next to main.cjs), starts the app and writes a log at `~/.local/state/kinetic/launcher.log`. If the build or startup fails it shows a dialog (kdialog, zenity or notify-send) that names the log.
 - `kinetic` with no arguments opens the window; with a folder it opens that project. Opening a second time hands the folder to the running window.
 
 ## Pieces at a glance
