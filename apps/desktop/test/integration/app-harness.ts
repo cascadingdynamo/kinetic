@@ -24,10 +24,11 @@ export const EXAMPLE_PROJECT = join(
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
 /**
- * The one bound on "the page has handled the input and drawn it": `waitFor`'s default, and both
- * of `settle()`'s own waits (marker seen, then frames drawn). One number, so a settle() never
- * gives up on a loaded page sooner than the wait right after it would. 10 s: under CPU load a
- * frame can take seconds; a bound only decides how long a real failure takes to report.
+ * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
+ * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
+ * take up to twice this before it fails. One number, so a settle() never gives up on a loaded
+ * page sooner than the wait right after it would. 10 s: under CPU load a frame can take seconds;
+ * a bound only decides how long a real failure takes to report.
  */
 export const INPUT_WAIT_MS = 10_000;
 

@@ -12,10 +12,10 @@ type Violation = { rule: { name: string }; from: string; to: string };
 type Cruise = { summary: { violations: Violation[]; error: number } };
 
 /**
- * The bound on one whole-tree cruise. It is real work: about 1.3 s (1.8 s of CPU) for this repo
- * on an idle 8-core machine, and it grows with CPU contention (6.9 s measured with the unit
- * tests running beside 28 busy loops), so vitest's 5 s default, which nobody chose for it, was
- * too tight. 30 s only bounds a hung depcruise; it says nothing about how fast it must be.
+ * The bound on one cruise (here, of the rule fixtures). A cruise is real work: the whole repo
+ * took about 1.3 s (1.8 s of CPU) on an idle 8-core machine and 6.9 s with the unit tests running
+ * beside 28 busy loops, so vitest's 5 s default, which nobody chose for it, was too tight. 30 s
+ * only bounds a hung depcruise; it says nothing about how fast it must be.
  */
 const CRUISE_MS = 30_000;
 
@@ -30,12 +30,42 @@ function cruise(cwd: string): Cruise {
       timeout: CRUISE_MS,
     },
   );
-  // (depcruise exits non-zero when it finds violations, so the exit code alone says nothing)
-  if (r.error || !r.stdout) {
-    throw new Error(`depcruise in ${cwd} failed: ${r.error?.message ?? ""}\n${r.stderr}`);
+  return cruiseResult(cwd, r);
+}
+
+/**
+ * The cruise's JSON, or a clear error. depcruise exits non-zero when it finds violations, so the
+ * exit code alone says nothing; but a spawn error, a signal (the timeout, or the OOM killer, which
+ * can leave half the output behind) or no output means there is no result to read.
+ */
+function cruiseResult(
+  cwd: string,
+  r: { error?: Error; signal: NodeJS.Signals | null; stdout: string; stderr: string },
+): Cruise {
+  if (r.error || r.signal || !r.stdout) {
+    const why = r.error?.message ?? (r.signal ? `killed by ${r.signal}` : "no output");
+    throw new Error(`depcruise in ${cwd} failed: ${why}\n${r.stderr}`);
   }
   return JSON.parse(r.stdout) as Cruise;
 }
+
+describe("cruiseResult", () => {
+  it("fails by name on a killed cruise, not on its half-written JSON", () => {
+    expect(() =>
+      cruiseResult("x", { signal: "SIGKILL", stdout: '{"summary": {"viol', stderr: "" }),
+    ).toThrow(/depcruise in x failed: killed by SIGKILL/);
+    expect(() => cruiseResult("x", { signal: null, stdout: "", stderr: "boom" })).toThrow(
+      /no output\nboom/,
+    );
+    expect(
+      cruiseResult("x", {
+        signal: null,
+        stdout: '{"summary":{"violations":[],"error":0}}',
+        stderr: "",
+      }),
+    ).toEqual({ summary: { violations: [], error: 0 } });
+  });
+});
 
 describe("architecture guardrails (real rules)", () => {
   let tmp: string;
@@ -119,10 +149,6 @@ describe("architecture guardrails (real rules)", () => {
     const fired = new Set(fixture.summary.violations.map((v) => v.rule.name));
     for (const rule of mod.default.forbidden) expect(fired, rule.name).toContain(rule.name);
   });
-
-  it("the real tree has zero violations", { timeout: CRUISE_MS }, () => {
-    const real = cruise(repo);
-    expect(real.summary.violations).toEqual([]);
-    expect(real.summary.error).toBe(0);
-  });
+  // The real tree's own cruise is `npm run arch`, a step of check:fast (and of CI): the same
+  // command and config, so a test running it again only added a second heavy cruise.
 });

@@ -196,7 +196,7 @@ describe("app harness", () => {
 
   it("settle bounds its marker and frame waits by the harness's one wait bound", async () => {
     // A wait after settle() allows INPUT_WAIT_MS for the effect; settle itself must not give up
-    // sooner on the same loaded page (the bound covers both "marker seen" and "frame drawn").
+    // sooner on the same loaded page (each of "marker seen" and "frame drawn" gets the bound).
     const a = await start();
     await a.ui(`(() => {
       const i = window.__kineticTest.input, real = i.whenMarker.bind(i);

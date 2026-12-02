@@ -321,7 +321,10 @@ describe("redactPaths", () => {
 });
 
 describe("process capture", () => {
-  function crashChild(body: string, env: Record<string, string> = {}) {
+  /** The bound on one child: a child that never exits must fail the test, not block the worker
+      (a synchronous spawn cannot be interrupted by the test's own timeout). */
+  const CHILD_MS = 15_000;
+  function crashChild(body: string, env: Record<string, string> = {}, timeoutMs = CHILD_MS) {
     const script = join(dir, "child.ts");
     const mod = resolve(import.meta.dirname, "../../../src/diagnostics/index.ts");
     writeFileSync(
@@ -334,6 +337,7 @@ describe("process capture", () => {
       env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: dir, ...env },
       cwd: resolve(import.meta.dirname, "../../../../.."),
       encoding: "utf8",
+      timeout: timeoutMs,
     });
     // A child that died before it could crash on purpose says why, not "no crashes folder".
     if (r.error || !existsSync(join(dir, "crashes"))) {
@@ -351,6 +355,12 @@ describe("process capture", () => {
       : "";
     return { status: r.status, reports, logs };
   }
+
+  it("a child that never exits is stopped at the bound and fails by name", () => {
+    expect(() => crashChild("setInterval(() => {}, 1000);", {}, 1500)).toThrow(
+      /the child exited SIGTERM without a crash report: .*ETIMEDOUT/,
+    );
+  });
 
   it("uncaught exception exits 70 and leaves a report", () => {
     const { status, reports } = crashChild(`setTimeout(() => { throw new Error("kaboom"); }, 0);`);

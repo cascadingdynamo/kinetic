@@ -339,6 +339,9 @@ describe("ProjectSession watching", () => {
     writeFileSync(join(dir, "project.json"), readJson(dir, 3));
     // one turn of the event loop's poll phase: an open watcher would have had the event by now
     await new Promise((r) => setImmediate(r));
+    // ...and its event would have scheduled the reload debounce. Checked before the timers run:
+    // after them, a reload's real file reads could still be in flight, so `got` alone could miss it.
+    expect(idle()).toBe(true);
     await vi.advanceTimersByTimeAsync(1000);
     expect(s.isWatching).toBe(false);
     expect(idle()).toBe(true);
