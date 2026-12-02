@@ -58,24 +58,28 @@ describe("SettingsStore.load", () => {
     expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
   });
 
-  it("a settings file that can't be read (permission denied) → defaults + notice, never a throw", async () => {
-    const file = join(dir, "settings.json");
-    writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
-    chmodSync(file, 0o000);
-    try {
-      const r = await SettingsStore.load(dir);
-      expect(r.notice).toBe(
-        "Settings couldn't be read (permission denied). Using defaults for this session.",
-      );
-      expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
-      // Changes work for this session but never overwrite the file it couldn't read.
-      await r.store.update({ uiScale: 1.25 });
-      expect(r.store.get().uiScale).toBe(1.25);
-    } finally {
-      chmodSync(file, 0o644);
-    }
-    expect(JSON.parse(readFileSync(file, "utf8")).uiScale).toBe(1.5);
-  });
+  // chmod 0o000 makes nothing unreadable on Windows (nor for root)
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a settings file that can't be read (permission denied) → defaults + notice, never a throw",
+    async () => {
+      const file = join(dir, "settings.json");
+      writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
+      chmodSync(file, 0o000);
+      try {
+        const r = await SettingsStore.load(dir);
+        expect(r.notice).toBe(
+          "Settings couldn't be read (permission denied). Using defaults for this session.",
+        );
+        expect(r.store.get()).toEqual(DEFAULT_SETTINGS);
+        // Changes work for this session but never overwrite the file it couldn't read.
+        await r.store.update({ uiScale: 1.25 });
+        expect(r.store.get().uiScale).toBe(1.25);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+      expect(JSON.parse(readFileSync(file, "utf8")).uiScale).toBe(1.5);
+    },
+  );
 
   it("a folder named settings.json → defaults + notice, never a throw", async () => {
     mkdirSync(join(dir, "settings.json"));

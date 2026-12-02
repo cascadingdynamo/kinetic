@@ -278,33 +278,38 @@ describe("ProjectSession watching", () => {
     expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
   });
 
-  it("a folder that cannot be watched: bounded retries, then one clear problem, no loop", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    const dir = join(temp(), "proj");
-    cpSync(fx("ok"), dir, { recursive: true });
-    const locked = join(dir, "components", "locked");
-    mkdirSync(locked);
-    chmodSync(locked, 0o000);
-    try {
-      const got: ProjectPayload[] = [];
-      const s = await ProjectSession.open(dir, (p) => got.push(p));
-      sessions.push(s);
-      // each retry's existence check reads the real disk; 3000 ms covers the longest pause
-      await until("the 'can't watch' problem", () => got.length > 1, 3000);
-      const after = got.slice(1);
-      expect(after).toHaveLength(1);
-      expect(after[0]?.load).toBeNull();
-      expect(after[0]?.problems.map((p) => p.message).join()).toContain(
-        "Kinetic can't watch this folder for changes",
-      );
-      expect(s.isWatching).toBe(false);
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      chmodSync(locked, 0o755);
-    }
-  });
+  // chmod 0o000 makes nothing unreadable on Windows (nor for root)
+  it.skipIf(!canChmod)(
+    "a folder that cannot be watched: bounded retries, then one clear problem, no loop",
+    async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const dir = join(temp(), "proj");
+      cpSync(fx("ok"), dir, { recursive: true });
+      const locked = join(dir, "components", "locked");
+      mkdirSync(locked);
+      chmodSync(locked, 0o000);
+      try {
+        const got: ProjectPayload[] = [];
+        const s = await ProjectSession.open(dir, (p) => got.push(p));
+        sessions.push(s);
+        // each retry's existence check reads the real disk; 3000 ms covers the longest pause
+        await until("the 'can't watch' problem", () => got.length > 1, 3000);
+        const after = got.slice(1);
+        expect(after).toHaveLength(1);
+        expect(after[0]?.load).toBeNull();
+        expect(after[0]?.problems.map((p) => p.message).join()).toContain(
+          "Kinetic can't watch this folder for changes",
+        );
+        expect(s.isWatching).toBe(false);
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
 
-  it("a reload that throws is reported once and not retried", async () => {
+  // chmod 0o000 makes nothing unreadable on Windows (nor for root)
+  it.skipIf(!canChmod)("a reload that throws is reported once and not retried", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const dir = join(temp(), "proj");
     cpSync(fx("ok"), dir, { recursive: true });

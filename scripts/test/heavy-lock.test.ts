@@ -29,7 +29,7 @@ describe("lockFile", () => {
   const none = { uid: 1000, dirExists: () => false };
   it("is one path for the whole machine, whatever the checkout, cwd or TMPDIR", () => {
     const env = { XDG_RUNTIME_DIR: "/run/user/1000", TMPDIR: "/tmp/elsewhere" };
-    expect(lockFile(env, none)).toBe("/run/user/1000/kinetic-heavy.lock");
+    expect(lockFile(env, none)).toBe(join("/run/user/1000", "kinetic-heavy.lock"));
     expect(lockFile(env, none)).not.toContain(CHECKOUT);
   });
   it("without XDG_RUNTIME_DIR uses the user's runtime folder if there is one", () => {

@@ -6,7 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const repo = resolve(import.meta.dirname, "../..");
 const config = join(repo, ".dependency-cruiser.cjs");
-const depcruise = join(repo, "node_modules/.bin/depcruise");
+// its script, run with node: node_modules/.bin/depcruise is a shell script that Windows cannot
+// start (there it is depcruise.cmd)
+const depcruise = join(repo, "node_modules/dependency-cruiser/bin/dependency-cruiser.mjs");
 
 type Violation = { rule: { name: string }; from: string; to: string };
 type Cruise = { summary: { violations: Violation[]; error: number } };
@@ -21,8 +23,8 @@ const CRUISE_MS = 30_000;
 
 function cruise(cwd: string): Cruise {
   const r = spawnSync(
-    depcruise,
-    ["packages", "apps", "--config", config, "--output-type", "json"],
+    process.execPath,
+    [depcruise, "packages", "apps", "--config", config, "--output-type", "json"],
     {
       cwd,
       encoding: "utf8",
