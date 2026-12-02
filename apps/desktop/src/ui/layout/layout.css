@@ -86,10 +86,12 @@
   box-shadow: var(--k-shadow-tab-underline-active);
 }
 /* Keyboard focus (WCAG 2.4.7, 2.4.11): the standard ring, drawn inside the tab, because the strip
-   clips anything outside it. Dockview's own 1 px ring on ::after is switched off. */
+   clips anything outside it, and a line width clear of the 2 px underline, so on the focused
+   group's tab (both accent) the two never join into one bar. Dockview's own 1 px ring on
+   ::after is switched off. */
 .k-dockview .dv-tab:focus-visible {
   outline: var(--k-focus);
-  outline-offset: calc((var(--k-focus-offset) + var(--k-line-w-strong)) * -1);
+  outline-offset: calc((var(--k-focus-offset) + var(--k-line-w-strong) + var(--k-line-w)) * -1);
 }
 .k-dockview .dv-tab:is(:focus-visible, :has(:focus-visible))::after {
   content: none;

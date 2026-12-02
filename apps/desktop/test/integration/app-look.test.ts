@@ -532,6 +532,9 @@ describe.each([
         accent: (${RESOLVE})('color', 'var(--k-accent)'),
         inTab: inside(box, tr), inStrip: inside(box, clip),
         otherRing: after.content !== 'none' && after.outlineStyle !== 'none',
+        // the shown tab's underline: its height, and the room between it and the ring's band
+        under: Math.abs(parseFloat((s.boxShadow.match(/-?[0-9.]+px/g) || [])[1] || '0')),
+        ringBottom: tr.bottom - box.b,
       };
     })()`)) as Record<string, unknown>;
     expect(r).toMatchObject({
@@ -544,6 +547,9 @@ describe.each([
     expect(r.width as number).toBeGreaterThanOrEqual(2);
     expect(r.color).toBe(r.accent);
     expect(r.otherRing).toBe(false); // Dockview's own 1 px ring does not draw over it
+    // the ring never touches the underline (on the focused group's tab both are the accent)
+    expect(r.under as number).toBeGreaterThan(0);
+    expect((r.ringBottom as number) - (r.under as number)).toBeGreaterThanOrEqual(1);
   });
 
   it("a mouse click on a tab leaves the focus where it was", async () => {
