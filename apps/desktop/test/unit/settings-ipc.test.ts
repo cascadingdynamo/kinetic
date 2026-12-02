@@ -472,11 +472,11 @@ describe("settings import and export (plan Task 11)", () => {
     };
     expect(r.applied).toEqual([UI]);
     expect(readJson("settings.json").values[UI]).toBe(1.25);
-    expect(changes()).toEqual([["settings:changed", "user", UI]]);
+    expect(changes()).toEqual([["settings:changed", "user", undefined]]);
     sent = [];
-    await call("settings:restore", ui, r.previous);
+    expect(await call("settings:restore", ui, r.previous)).toEqual({ left: [] });
     expect(readJson("settings.json").values).toEqual({});
-    expect(changes()).toEqual([["settings:changed", "user", UI]]);
+    expect(changes()).toEqual([["settings:changed", "user", undefined]]);
     // once: the same undo again is refused
     await expect(call("settings:restore", ui, r.previous)).rejects.toThrow("previous values");
   });

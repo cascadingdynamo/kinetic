@@ -26,7 +26,7 @@ const bridge: KineticBridge = {
     set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
     reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
     onChanged(cb) {
-      const on = (_e: unknown, scope: "user" | "machine", id: string) => cb(scope, id);
+      const on = (_e: unknown, scope: "user" | "machine", id?: string) => cb(scope, id);
       ipcRenderer.on("settings:changed", on);
       return () => ipcRenderer.off("settings:changed", on);
     },

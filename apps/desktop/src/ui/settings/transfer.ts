@@ -4,11 +4,14 @@
  * `settings.restore` (its own undo: the project history and Ctrl+Z are for project changes only).
  * Each skipped and kept id is one Output line; Output stays English (owner decision 3).
  */
+
+import { isSettingId } from "../../shared/settings/define.js";
 import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
 import { settingsFileText } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { appendOutput } from "../output/log.js";
 import { useStore } from "../store.js";
+import { listSettings } from "./registry.js";
 
 const toast = (...args: Parameters<ReturnType<typeof useStore.getState>["toast"]>) =>
   useStore.getState().toast(...args);
@@ -23,33 +26,72 @@ export async function exportSettingsToFile(): Promise<void> {
   else toast(t("settings.export.done"), "ok");
 }
 
-/** One Output line per id the import didn't apply as a Kinetic setting. */
-function report(r: ImportResult): void {
-  const source = "Settings";
-  for (const id of r.kept)
-    appendOutput({
-      level: "info",
-      source,
-      text: `Settings import kept ${id} for an extension that isn't installed`,
-    });
-  for (const s of r.skipped)
-    appendOutput({
-      level: "warn",
-      source,
-      text: `Settings import skipped ${s.id}: ${s.reason}`,
-    });
-  if (r.previous.length === 0 && r.skipped.length === 0)
-    appendOutput({ level: "warn", source, text: "Settings import: the file holds no settings" });
+/** The most Output lines one import (or its undo) writes; the rest are one summary line. */
+export const MAX_IMPORT_LINES = 20;
+/** Ids longer than this are cut in Output lines. */
+const MAX_ID_SHOWN = 80;
+
+/** An id as an Output line shows it: cut at 80 characters, control characters escaped, so a
+    crafted id can't fill Output or forge a line of its own. */
+function shown(id: string): string {
+  const chars = [...id];
+  const cut = chars.length > MAX_ID_SHOWN ? `${chars.slice(0, MAX_ID_SHOWN).join("")}…` : id;
+  let out = "";
+  for (const c of cut) {
+    const n = c.codePointAt(0) ?? 0;
+    const control = n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029;
+    out += !control ? c : c === "\n" ? "\\n" : `\\u${n.toString(16).padStart(4, "0")}`;
+  }
+  return out;
 }
 
-/** Undo of one import: puts back exactly what it changed. */
+type Line = { level: "info" | "warn"; text: string };
+
+/** Writes `lines` to Output, at most `MAX_IMPORT_LINES` of them, then one line for the rest. */
+function writeLines(lines: readonly Line[]): void {
+  const source = "Settings";
+  for (const l of lines.slice(0, MAX_IMPORT_LINES)) appendOutput({ ...l, source });
+  const more = lines.length - MAX_IMPORT_LINES;
+  if (more > 0) appendOutput({ level: "warn", source, text: `Settings import: …and ${more} more` });
+}
+
+/** The Output lines of an import: each kept id that no installed extension declares, and each
+    skipped id with its reason. */
+function report(r: ImportResult): void {
+  const registered = new Set(listSettings().map((d) => d.id));
+  const lines: Line[] = [];
+  for (const id of r.kept) {
+    if (registered.has(id)) continue; // an installed extension's setting: simply imported
+    lines.push({
+      level: "info",
+      text: isSettingId(id)
+        ? `Settings import kept ${shown(id)} for an extension that isn't installed`
+        : `Settings import kept ${shown(id)} from an older Kinetic`,
+    });
+  }
+  for (const s of r.skipped)
+    lines.push({ level: "warn", text: `Settings import skipped ${shown(s.id)}: ${s.reason}` });
+  if (r.previous.length === 0 && r.skipped.length === 0)
+    lines.push({ level: "warn", text: "Settings import: the file holds no settings" });
+  writeLines(lines);
+}
+
+/** Undo of one import: puts back what it changed, except settings changed since (kept, listed). */
 async function undoImport(r: ImportResult): Promise<void> {
+  let left: readonly string[];
   try {
-    await window.kinetic.settings.restore(r.previous);
-    toast(t("settings.import.undone"), "ok");
+    ({ left } = await window.kinetic.settings.restore(r.previous));
   } catch {
     toast(settingsFileText(RESTORE_FAILED), "bad");
+    return;
   }
+  writeLines(
+    left.map((id) => ({
+      level: "info",
+      text: `Settings import undo kept ${shown(id)}: changed since the import`,
+    })),
+  );
+  toast(left.length > 0 ? t("settings.import.undonePartly") : t("settings.import.undone"), "ok");
 }
 
 /** Asks for a file, imports it, and says how it went (with Undo when anything changed). */

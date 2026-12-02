@@ -209,8 +209,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "settings:exportTo");
     const path = await pickers.chooseExport(winOf(e));
     if (!path) return { cancelled: true };
+    const out = transfer.exportText();
+    if ("problem" in out) return out;
     try {
-      await writeExportFile(path, transfer.exportText());
+      await writeExportFile(path, out.text);
       return { path };
     } catch (err) {
       services.diagnostics?.log("warn", "Settings weren't exported", { error: String(err) });
@@ -230,7 +232,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");
-    await transfer.restore(previous);
+    return await transfer.restore(previous);
   });
   const offChanged = services.settings.onChanged((scope, id) => {
     const wc = uiContents();

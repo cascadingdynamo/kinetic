@@ -300,7 +300,7 @@ export const en = {
     note: "Toast after every setting in the chosen file was imported. It has an Undo button that puts the settings back as they were.",
   },
   "settings.import.partial": {
-    text: "Settings imported; the skipped ones are listed in Output",
+    text: "Some settings imported; Output lists the skipped ones",
     slot: "toast",
     note: "Toast after an import where some settings in the file were not used (set on each computer, or a value this version can't use); each skipped one and why is a line in the Output panel. It has an Undo button.",
   },
@@ -314,6 +314,11 @@ export const en = {
     slot: "button",
     note: "Button on the 'Settings imported' toast: puts every setting the import changed back as it was.",
   },
+  "settings.import.undonePartly": {
+    text: "Import undone; settings changed since were kept",
+    slot: "toast",
+    note: "Toast after Undo on 'Settings imported' when some of the imported settings were changed again after the import: those keep their newer value (each is listed in Output), the rest are back as they were.",
+  },
   "settings.import.undone": {
     text: "Import undone",
     slot: "toast",
@@ -323,6 +328,21 @@ export const en = {
     text: "That file is too large to be a settings file.",
     slot: "errorWhat",
     note: "Error toast, first sentence: the file chosen to import is over 1 MB, so it isn't read. Nothing changed.",
+  },
+  "settings.import.tooMany.what": {
+    text: "That file holds too many settings to import.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the file chosen to import holds over 1000 settings, more than any file Kinetic writes, so none is imported. Nothing changed.",
+  },
+  "settings.export.tooLarge.what": {
+    text: "Couldn't export settings, as together they're over 1 MB.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the user's settings are too large for one settings file (a file over 1 MB can't be imported again), so none was written. Saved layout presets are what grows.",
+  },
+  "settings.export.tooLarge.fix": {
+    text: "Delete some saved layout presets, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't export settings, as together they're over 1 MB.'.",
   },
   "settings.import.notSettings.what": {
     text: "That file isn't a Kinetic settings file.",

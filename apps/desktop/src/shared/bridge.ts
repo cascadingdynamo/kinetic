@@ -65,8 +65,9 @@ export interface KineticBridge {
     set(scope: "user" | "machine", id: string, value: unknown): Promise<void>;
     /** Removes the stored value, so the default applies. */
     reset(scope: "user" | "machine", id: string): Promise<void>;
-    /** Calls `cb` after each accepted `set` or `reset`; returns the unsubscribe function. */
-    onChanged(cb: (scope: "user" | "machine", id: string) => void): () => void;
+    /** Calls `cb` after each accepted `set` or `reset`, and once (no `id`) after an import or its
+        undo; returns the unsubscribe function. */
+    onChanged(cb: (scope: "user" | "machine", id?: string) => void): () => void;
     /** The next notice for the user, each given once (null when none is left): a settings file
         that was reset or couldn't be read, or the window having been restarted after a crash.
         Call until null; each is its own toast (`noticeText`). */
@@ -81,9 +82,10 @@ export interface KineticBridge {
     /** Asks for a file (at most 1 MiB) and imports the settings in it, each id checked on its
         own: only ids in the file change, all in one write. Skipped ids come with their reason. */
     importFrom(): Promise<ImportResult | { cancelled: true } | { problem: SettingsFileProblem }>;
-    /** Undoes one import: `previous` must be that import's answer. Rejects otherwise, or if the
-        write fails. */
-    restore(previous: PreviousValue[]): Promise<void>;
+    /** Undoes one import: `previous` must be that import's answer (once). Settings changed
+        since the import keep their value and are listed in `left`. Rejects for any other list, or
+        if the write fails. */
+    restore(previous: PreviousValue[]): Promise<{ left: string[] }>;
   };
   /** The interface languages (docs/guide/strings.md): this build's language files. */
   strings: {

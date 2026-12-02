@@ -106,6 +106,15 @@ const OPT_OUTS: Record<string, OptOut> = {
   'shell/ReportViewer.tsx: .join("\\n")}': { reason: REPORT, count: 2 },
   'shell/ReportViewer.tsx: .map((e) => `${e.t} ${e.level} ${e.msg}${e.data ? ` ${JSON.stringify(e.data)}` : ""}`)':
     REPORT,
+  "settings/transfer.ts: ? `Settings import kept ${shown(id)} for an extension that isn't installed`":
+    OUTPUT,
+  "settings/transfer.ts: : `Settings import kept ${shown(id)} from an older Kinetic`,": OUTPUT,
+  'settings/transfer.ts: lines.push({ level: "warn", text: `Settings import skipped ${shown(s.id)}: ${s.reason}` });':
+    OUTPUT,
+  'settings/transfer.ts: lines.push({ level: "warn", text: "Settings import: the file holds no settings" });':
+    OUTPUT,
+  "settings/transfer.ts: text: `Settings import undo kept ${shown(id)}: changed since the import`,":
+    OUTPUT,
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
 };

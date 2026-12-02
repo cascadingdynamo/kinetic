@@ -224,10 +224,10 @@ export class WriteQueue {
   /** Called the first time a save fails (once per session), so the user can be told once. */
   onSaveFailed: ((e: unknown) => void) | undefined;
 
-  run(job: () => Promise<void>): Promise<void> {
+  run<T>(job: () => Promise<T>): Promise<T> {
     const run = this.queue.then(async () => {
       try {
-        await job();
+        return await job();
       } catch (e) {
         if (!this.failed) {
           this.failed = true;
@@ -345,20 +345,42 @@ export class KeyedFile {
   }
 
   /** Sets `patch` and removes `removed` in one write. Rejects, changing nothing, if the write fails. */
-  setMany(patch: Record<string, unknown>, removed: string[] = []): Promise<void> {
+  setMany(patch: Record<string, unknown>, removed: readonly string[] = []): Promise<void> {
+    return this.writes.run(() => this.write(patch, removed));
+  }
+
+  /**
+   * Runs `fn` on the values as they are once every earlier write has landed (in the write queue,
+   * so no write in flight can make what it sees stale), then writes the `patch` and `removed` it
+   * gives in one write, if there are any. Resolves with its `result`; rejects, changing nothing,
+   * if the write fails.
+   */
+  update<T>(
+    fn: (values: Readonly<Record<string, unknown>>) => {
+      patch?: Record<string, unknown>;
+      removed?: readonly string[];
+      result: T;
+    },
+  ): Promise<T> {
     return this.writes.run(async () => {
-      const values = { ...this.content.values, ...patch };
-      for (const id of removed) delete values[id];
-      const next = { ...this.content, values };
-      if (!this.memoryOnly) {
-        await writeJsonAtomic(
-          this.dir,
-          this.name,
-          { version: next.version, values: next.values, ...next.rest },
-          this.io,
-        );
-      }
-      this.content = next;
+      const { patch = {}, removed = [], result } = fn(this.content.values);
+      if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
+      return result;
     });
+  }
+
+  private async write(patch: Record<string, unknown>, removed: readonly string[]): Promise<void> {
+    const values = { ...this.content.values, ...patch };
+    for (const id of removed) delete values[id];
+    const next = { ...this.content, values };
+    if (!this.memoryOnly) {
+      await writeJsonAtomic(
+        this.dir,
+        this.name,
+        { version: next.version, values: next.values, ...next.rest },
+        this.io,
+      );
+    }
+    this.content = next;
   }
 }

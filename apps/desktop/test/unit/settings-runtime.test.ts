@@ -458,3 +458,46 @@ describe("the project scopes (plan Task 10)", () => {
     expect(rt.getValue("test.view.secret")).toBe(2);
   });
 });
+
+describe("re-reads after main's changes (Task 11 review I1)", () => {
+  it("a burst of change events gives at most one read in flight and one more after it", async () => {
+    bridge.settings.all.mockClear();
+    bridge.files.user["kinetic.output.runsKept"] = 20;
+    for (let i = 0; i < 500; i++) bridge.emit("user", `acme.a.n${i}`);
+    for (let i = 0; i < 5; i++) await flush();
+    expect(bridge.settings.all.mock.calls.length).toBeLessThanOrEqual(2);
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(20);
+  });
+
+  it("a change that lands while a read is in flight is read once more", async () => {
+    let release: (() => void) | undefined;
+    const real = bridge.settings.all.getMockImplementation();
+    bridge.settings.all.mockClear();
+    bridge.settings.all.mockImplementationOnce(async () => {
+      const snapshot = structuredClone(bridge.files);
+      await new Promise<void>((r) => {
+        release = r;
+      });
+      return snapshot;
+    });
+    bridge.emit("user", "x.y.z"); // first read starts, sees the old files
+    await flush();
+    bridge.files.user["kinetic.output.runsKept"] = 30;
+    bridge.emit("user", "kinetic.output.runsKept");
+    bridge.emit("user", "kinetic.output.runsKept");
+    release?.();
+    for (let i = 0; i < 5; i++) await flush();
+    expect(bridge.settings.all.mock.calls.length).toBe(2);
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(30);
+    if (real) bridge.settings.all.mockImplementation(real);
+  });
+
+  it("a change with no id (an import, its undo) reads everything once", async () => {
+    bridge.settings.all.mockClear();
+    bridge.files.user["kinetic.output.runsKept"] = 40;
+    (bridge.emit as (scope: Scope, id?: string) => void)("user");
+    for (let i = 0; i < 3; i++) await flush();
+    expect(bridge.settings.all).toHaveBeenCalledTimes(1);
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(40);
+  });
+});

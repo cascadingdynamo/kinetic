@@ -392,6 +392,33 @@ async function readAll(): Promise<void> {
   announce();
 }
 
+/** The re-read after main's changes now running, and whether another change came meanwhile. */
+let rereading: Promise<void> | undefined;
+let readAgainAfter = false;
+
+/**
+ * Reads every value again after main announced a change. A burst of changes (an import) costs at
+ * most one read in flight plus one after it, never one read each: a change that lands during a
+ * read asks for one more read when it ends.
+ */
+function readAgain(): Promise<void> {
+  if (rereading) {
+    readAgainAfter = true;
+    return rereading;
+  }
+  rereading = (async () => {
+    try {
+      do {
+        readAgainAfter = false;
+        await readAll();
+      } while (readAgainAfter);
+    } finally {
+      rereading = undefined;
+    }
+  })();
+  return rereading;
+}
+
 /** A warning in the diagnostics log (the page's own lines, proc "ui"). */
 function warn(msg: string, error?: unknown): void {
   sendDiag({
@@ -419,7 +446,7 @@ export async function loadSettings(waitMs = LOAD_WAIT_MS): Promise<void> {
     listening = true;
     try {
       window.kinetic.settings.onChanged(() => {
-        void readAll().catch((e) => warn("Settings: couldn't read them again", e));
+        void readAgain().catch((e) => warn("Settings: couldn't read them again", e));
       });
     } catch (e) {
       warn("Settings: can't follow changes", e);

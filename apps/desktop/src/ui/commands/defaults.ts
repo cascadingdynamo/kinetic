@@ -54,6 +54,8 @@ export function registerDefaultCommands(): () => void {
         return t("command.app.settings.export");
       },
       category: "File",
+      // their own section, after the project items (Open, recent projects)
+      group: 1,
       run: exportSettingsToFile,
     },
     {
@@ -62,6 +64,7 @@ export function registerDefaultCommands(): () => void {
         return t("command.app.settings.import");
       },
       category: "File",
+      group: 1,
       run: importSettingsFromFile,
     },
     {

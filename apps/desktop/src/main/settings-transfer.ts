@@ -37,6 +37,11 @@ export const SETTINGS_FILE_KIND = "kinetic-settings";
 export const EXPORT_VERSION = 1;
 /** The largest file import reads. */
 export const MAX_IMPORT_BYTES = 1024 * 1024;
+/** The most ids one file may hold: Kinetic has a handful, so this leaves room for many
+    extensions while a crafted file can't flood settings.json, the page or Output. */
+export const MAX_IMPORT_IDS = 1000;
+/** The most imports whose Undo is kept. */
+export const MAX_RESTORABLE = 20;
 /** The deepest value import accepts (the same bound as a project pref). */
 export const MAX_IMPORT_DEPTH = 100;
 export const DEFAULT_EXPORT_NAME = "kinetic-settings.json";
@@ -46,7 +51,15 @@ export type ImportProblem = Extract<SettingsFileProblem, { key: `settings.import
 
 export type { ImportResult, PreviousValue };
 
-export type ImportOutcome = ImportResult | { problem: ImportProblem };
+/** An import as main keeps it: the page's result, plus each applied and kept id's value as
+    written (JSON), so Undo can tell whether it changed since. */
+export interface ImportDone extends ImportResult {
+  written: Record<string, string>;
+}
+
+export type ImportOutcome = ImportDone | { problem: ImportProblem };
+
+export type ExportOutcome = { text: string } | { problem: { key: "settings.export.tooLarge" } };
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
@@ -92,19 +105,22 @@ function exportable(id: string, raw: unknown, core: readonly AnySettingDef[]): b
     return !r.bad && !sameJson(r.value, def.default);
   }
   if (isSettingId(id)) return true;
-  return BARE_KEY.test(id) && !isObjectMember(id);
+  // a 0.6 name with a new home (`recent`, `lastProject`) is never exported, as never imported
+  return BARE_KEY.test(id) && !isObjectMember(id) && !isMovedV1Key(id);
 }
 
 /**
  * The export file's text: `{ kind, version, app, values }` with every stored user value that
  * differs from its default (Kinetic's own settings in use, extension ids, bare keys an older
  * Kinetic left), ids sorted. UTF-8, LF, a final newline. Machine values, state and project
- * prefs never get here; a stored value its setting can't use is left out.
+ * prefs never get here; a stored value its setting can't use is left out. An export is always
+ * importable: when the pretty-printed text would be over the import cap it is written compact,
+ * on one line, and when even that is over the cap the export is refused.
  */
 export function exportSettings(
   stores: { user: KeyedFile; core?: readonly AnySettingDef[] },
   appVersion: string,
-): string {
+): ExportOutcome {
   const core = stores.core ?? CORE_SETTINGS;
   const stored = stores.user.values();
   const values: Record<string, unknown> = {};
@@ -112,7 +128,11 @@ export function exportSettings(
     if (exportable(id, stored[id], core)) put(values, id, stored[id]);
   }
   const file = { kind: SETTINGS_FILE_KIND, version: EXPORT_VERSION, app: appVersion, values };
-  return `${JSON.stringify(file, null, 2)}\n`;
+  const pretty = `${JSON.stringify(file, null, 2)}\n`;
+  if (Buffer.byteLength(pretty, "utf8") <= MAX_IMPORT_BYTES) return { text: pretty };
+  const compact = `${JSON.stringify(file)}\n`;
+  if (Buffer.byteLength(compact, "utf8") <= MAX_IMPORT_BYTES) return { text: compact };
+  return { problem: { key: "settings.export.tooLarge" } };
 }
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -134,13 +154,20 @@ function verdict(
     return { reason: "an old Kinetic 0.6 name; that setting has a new id now" };
   if (!def && !bare && ownerOf(id) === "kinetic")
     return { reason: "not a setting in this version of Kinetic" };
+  // a well-formed language code is the user's choice even where this build has no file for it
+  // (main loads it the same way; the page falls back to English with one notice)
+  if (def?.id === LANGUAGE_ID && isLocaleCode(value)) return "apply";
   if (tooDeep(value, MAX_IMPORT_DEPTH))
     return { reason: `its value is nested too deep (over ${MAX_IMPORT_DEPTH} levels)` };
   try {
     if (bare) checkPlainJson(value, MAX_VALUE_BYTES, id);
     else checkScopedWrite("user", id, { value }, core);
   } catch (e) {
-    return { reason: `its value can't be used here (${message(e)})` };
+    // the checks name the id first; the Output line names it already
+    const m = message(e);
+    return {
+      reason: `its value can't be used here (${m.startsWith(`${id}: `) ? m.slice(id.length + 2) : m})`,
+    };
   }
   return def ? "apply" : "keep";
 }
@@ -173,43 +200,58 @@ export async function importSettings(
     return { problem: { key: "settings.import.tooLarge" } };
   const values = valuesOf(text);
   if (!values) return { problem: { key: "settings.import.notSettings" } };
+  const entries = Object.entries(values);
+  if (entries.length > MAX_IMPORT_IDS) return { problem: { key: "settings.import.tooMany" } };
   const core = stores.core ?? CORE_SETTINGS;
-  const current = stores.user.values();
-  const result: ImportResult = { applied: [], kept: [], skipped: [], previous: [] };
+  const done: ImportDone = { applied: [], kept: [], skipped: [], previous: [], written: {} };
   const patch: Record<string, unknown> = {};
-  for (const [id, value] of Object.entries(values)) {
+  for (const [id, value] of entries) {
     const v = verdict(id, value, core);
     if (typeof v === "object") {
-      result.skipped.push({ id, reason: v.reason });
+      done.skipped.push({ id, reason: v.reason });
       continue;
     }
-    (v === "apply" ? result.applied : result.kept).push(id);
-    const had = Object.hasOwn(current, id);
-    result.previous.push(had ? { id, had, value: current[id] } : { id, had });
+    (v === "apply" ? done.applied : done.kept).push(id);
     put(patch, id, value);
+    put(done.written, id, JSON.stringify(value));
   }
-  if (result.previous.length === 0) return result;
+  if (Object.keys(patch).length === 0) return done;
   try {
-    await stores.user.setMany(patch);
+    // "before" is read in the write queue, after every earlier write has landed
+    done.previous = await stores.user.update((current) => ({
+      patch,
+      result: Object.keys(patch).map((id) =>
+        Object.hasOwn(current, id) ? { id, had: true, value: current[id] } : { id, had: false },
+      ),
+    }));
   } catch {
     return { problem: { key: "settings.import.failed" } };
   }
-  return result;
+  return done;
 }
 
-/** Puts back what an import changed (`ImportResult.previous`): each value as it was stored, and
-    an id that wasn't there is removed. One atomic write; rejects, changing nothing, if it fails. */
+/**
+ * Undoes an import: each id that still holds the value the import wrote goes back to what it was
+ * (or is removed if it had none). An id changed or reset since is left as it is, and listed in
+ * `left`: Undo never throws away a later change. Decided in the write queue, then one atomic
+ * write; rejects, changing nothing, if it fails.
+ */
 export function restoreSettings(
   user: KeyedFile,
-  previous: readonly PreviousValue[],
-): Promise<void> {
-  const patch: Record<string, unknown> = {};
-  const removed: string[] = [];
-  for (const p of previous) {
-    if (p.had) put(patch, p.id, p.value);
-    else removed.push(p.id);
-  }
-  return user.setMany(patch, removed);
+  done: Pick<ImportDone, "previous" | "written">,
+): Promise<{ left: string[] }> {
+  return user.update((current) => {
+    const patch: Record<string, unknown> = {};
+    const removed: string[] = [];
+    const left: string[] = [];
+    for (const p of done.previous) {
+      const now = Object.hasOwn(current, p.id) ? JSON.stringify(current[p.id]) : undefined;
+      if (now === undefined || now !== done.written[p.id]) left.push(p.id);
+      else if (p.had) put(patch, p.id, p.value);
+      else removed.push(p.id);
+    }
+    return { patch, removed, result: { left } };
+  });
 }
 
 /** O_NONBLOCK where the system has it: opening a FIFO for reading then never waits for a writer. */
@@ -278,29 +320,38 @@ export function writeExportFile(
  * list main itself handed out (once), never values the page made up.
  */
 export class SettingsTransfer {
-  /** Each import's `previous` not yet restored, with its JSON to compare against. */
-  private readonly restorable: { json: string; previous: PreviousValue[] }[] = [];
+  /** The newest imports not yet undone (at most `MAX_RESTORABLE`), with their `previous` as JSON
+      to compare against what the page sends back. */
+  private readonly restorable: { json: string; done: ImportDone }[] = [];
 
   constructor(
     private readonly service: SettingsService,
     private readonly appVersion: string,
   ) {}
 
-  exportText(): string {
+  exportText(): ExportOutcome {
     return exportSettings(this.service.userStore, this.appVersion);
   }
 
-  async importText(text: string): Promise<ImportOutcome> {
+  /** Imports `text`; the page gets the result only (never the written values). One change
+      event for the whole import. */
+  async importText(text: string): Promise<ImportResult | { problem: ImportProblem }> {
     const r = await importSettings(this.service.userStore, text);
-    if ("problem" in r || r.previous.length === 0) return r;
-    this.restorable.push({ json: JSON.stringify(r.previous), previous: r.previous });
-    this.service.announce("user", [...r.applied, ...r.kept]);
-    return r;
+    if ("problem" in r) return r;
+    const { written: _, ...result } = r;
+    if (r.previous.length === 0) return result;
+    this.restorable.push({ json: JSON.stringify(r.previous), done: r });
+    if (this.restorable.length > MAX_RESTORABLE) this.restorable.shift();
+    this.service.announce("user");
+    return result;
   }
 
-  /** Undoes one import: `previous` must be what that import answered. Rejects otherwise, or if
-      the write fails (it can then be tried again). */
-  async restore(previous: unknown): Promise<void> {
+  /**
+   * Undoes one import: `previous` must be what that import answered (once). Ids changed since
+   * the import are left alone and listed in `left`. Rejects for any other list, or if the write
+   * fails (then it can be tried again).
+   */
+  async restore(previous: unknown): Promise<{ left: string[] }> {
     let json: string | undefined;
     try {
       json = Array.isArray(previous) ? JSON.stringify(previous) : undefined;
@@ -310,11 +361,16 @@ export class SettingsTransfer {
     const i = this.restorable.findIndex((r) => r.json === json);
     const found = this.restorable[i];
     if (!found) throw new Error("settings:restore expects the previous values of an import");
-    await restoreSettings(this.service.userStore.user, found.previous);
-    this.restorable.splice(this.restorable.indexOf(found), 1);
-    this.service.announce(
-      "user",
-      found.previous.map((p) => p.id),
-    );
+    // out before the write: the same list sent twice can't both pass
+    this.restorable.splice(i, 1);
+    let r: { left: string[] };
+    try {
+      r = await restoreSettings(this.service.userStore.user, found.done);
+    } catch (e) {
+      this.restorable.push(found);
+      throw e;
+    }
+    this.service.announce("user");
+    return r;
   }
 }

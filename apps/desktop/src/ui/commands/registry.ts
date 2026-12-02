@@ -18,6 +18,9 @@ export interface Command {
   altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
+  /** The menu section it goes in: 0 (the default) first, then each higher one after a
+      separator. Within a section, registration order. */
+  group?: number;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -92,6 +95,17 @@ export function registerCommand(c: Command): () => void {
 
 export function getCommands(): Command[] {
   return [...commands.values()];
+}
+
+/** One menu's commands in sections (by `group`, lowest first; registration order within one). */
+export function menuSections(category: CommandCategory): Command[][] {
+  const byGroup = new Map<number, Command[]>();
+  for (const c of commands.values()) {
+    if (c.category !== category) continue;
+    const g = c.group ?? 0;
+    byGroup.set(g, [...(byGroup.get(g) ?? []), c]);
+  }
+  return [...byGroup.entries()].sort((a, b) => a[0] - b[0]).map(([, cs]) => cs);
 }
 
 /** Commands that can run right now (`when` allows them). */

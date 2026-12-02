@@ -185,7 +185,8 @@ export function checkScopedWrite(
 export class SettingsService {
   private saveFailed = false;
   private failedCb: ((e: unknown) => void) | undefined;
-  private readonly listeners = new Set<(scope: FileScope, id: string) => void>();
+  /** `id` is absent for a batch (an import or its undo). */
+  private readonly listeners = new Set<(scope: FileScope, id?: string) => void>();
 
   /** Kinetic's settings as this build declares them (its languages included). */
   private readonly core: readonly AnySettingDef[];
@@ -254,13 +255,14 @@ export class SettingsService {
     return { user: this.stores.user, core: this.core };
   }
 
-  /** Tells the listeners about ids written outside `set` and `reset` (an import, its undo). */
-  announce(scope: FileScope, ids: readonly string[]): void {
-    for (const id of ids) this.emit(scope, id);
+  /** Tells the listeners, once, that values of `scope` were written outside `set` and `reset`
+      (an import, its undo): one event with no id, however many ids changed. */
+  announce(scope: FileScope): void {
+    for (const l of this.listeners) l(scope);
   }
 
   /** Calls `cb` after each accepted write; returns the unsubscribe function. */
-  onChanged(cb: (scope: FileScope, id: string) => void): () => void {
+  onChanged(cb: (scope: FileScope, id?: string) => void): () => void {
     this.listeners.add(cb);
     return () => this.listeners.delete(cb);
   }

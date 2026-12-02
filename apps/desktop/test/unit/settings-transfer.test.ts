@@ -17,18 +17,21 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile } from "../../src/main/keyed-file.js";
+import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   DEFAULT_EXPORT_NAME,
   exportSettings,
+  type ImportDone,
   type ImportOutcome,
-  type ImportResult,
   importSettings,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_DEPTH,
+  MAX_IMPORT_IDS,
   readImportFile,
   restoreSettings,
+  SettingsTransfer,
   writeExportFile,
 } from "../../src/main/settings-transfer.js";
 import { coreSettings } from "../../src/shared/settings/core.js";
@@ -37,7 +40,10 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-transfer-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(() => {
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const UI = "kinetic.appearance.uiScale";
 const RUNS = "kinetic.output.runsKept";
@@ -59,11 +65,17 @@ const onDisk = (name = "settings.json") =>
   JSON.parse(readFileSync(join(dir, name), "utf8")).values as Record<string, unknown>;
 const file = (values: unknown, extra: Record<string, unknown> = {}) =>
   JSON.stringify({ kind: "kinetic-settings", version: 1, app: "0.7.0", values, ...extra });
-function result(r: ImportOutcome): ImportResult {
+function result(r: ImportOutcome): ImportDone {
   if ("problem" in r) throw new Error(`refused: ${r.problem.key}`);
   return r;
 }
-const reasonOf = (r: ImportResult, id: string) => r.skipped.find((s) => s.id === id)?.reason;
+/** The export's text (it must not be refused). */
+function exported(...args: Parameters<typeof exportSettings>): string {
+  const r = exportSettings(...args);
+  if ("problem" in r) throw new Error(`refused: ${r.problem.key}`);
+  return r.text;
+}
+const reasonOf = (r: ImportDone, id: string) => r.skipped.find((s) => s.id === id)?.reason;
 
 describe("exportSettings", () => {
   it("writes the non-default user values only: never machine values, state or defaults", async () => {
@@ -79,7 +91,7 @@ describe("exportSettings", () => {
       { [EDITOR]: "kate --line {line} {file}" },
     );
     writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/secret"] }));
-    const text = exportSettings(s, "0.7.0");
+    const text = exported(s, "0.7.0");
     const json = JSON.parse(text);
     expect(json).toEqual({
       kind: "kinetic-settings",
@@ -99,7 +111,7 @@ describe("exportSettings", () => {
 
   it("is UTF-8 JSON with LF line ends and a final newline, ids in a fixed order", async () => {
     const s = await stores({ [REPORT]: false, [UI]: 1.5, "zeta.a.b": "ü" });
-    const text = exportSettings(s, "1.0.0");
+    const text = exported(s, "1.0.0");
     expect(text).not.toContain("\r");
     expect(text.endsWith("}\n")).toBe(true);
     expect(Object.keys(JSON.parse(text).values)).toEqual([UI, REPORT, "zeta.a.b"]);
@@ -111,15 +123,17 @@ describe("exportSettings", () => {
       "": 1,
       "__proto__.a.b": 1,
       "bad key": 2,
+      lastProject: "/home/x/proj", // a 0.6 name: never exported, like import never takes it
+      recent: ["/a"],
       [LANGUAGE]: "zz", // a well-formed language this build lacks: still the user's choice
     });
-    const values = JSON.parse(exportSettings(s, "1.0.0")).values;
+    const values = JSON.parse(exported(s, "1.0.0")).values;
     expect(values).toEqual({ [LANGUAGE]: "zz" });
   });
 
   it("an empty profile exports an empty values object", async () => {
     const s = await stores();
-    expect(JSON.parse(exportSettings(s, "1.0.0")).values).toEqual({});
+    expect(JSON.parse(exported(s, "1.0.0")).values).toEqual({});
   });
 
   it("the default file name", () => {
@@ -130,7 +144,7 @@ describe("exportSettings", () => {
 describe("importSettings", () => {
   it("round trip: change three, export, reset all, import → the same values; previous restores", async () => {
     const s = await stores({ [UI]: 1.25, [RUNS]: 20, [PRESETS]: [{ name: "Wide", layout: {} }] });
-    const text = exportSettings(s, "0.7.0");
+    const text = exported(s, "0.7.0");
     await s.user.setMany({}, [UI, RUNS, PRESETS]);
     await s.user.set(REPORT, false); // changed after the export: not in the file, so untouched
     const r = result(await importSettings(s, text));
@@ -144,7 +158,7 @@ describe("importSettings", () => {
       [PRESETS]: [{ name: "Wide", layout: {} }],
     });
     // the state before the import: all three were absent
-    await restoreSettings(s.user, r.previous);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [] });
     expect(onDisk()).toEqual({ [REPORT]: false });
   });
 
@@ -154,7 +168,7 @@ describe("importSettings", () => {
       await importSettings(s, file({ [UI]: 1.5, [RUNS]: 7, "acme.a.b": 1, "acme.new.c": true })),
     );
     expect(onDisk()).toEqual({ [UI]: 1.5, [RUNS]: 7, "acme.a.b": 1, "acme.new.c": true });
-    await restoreSettings(s.user, r.previous);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [] });
     expect(onDisk()).toEqual({ [UI]: "huge", [RUNS]: 5, "acme.a.b": { deep: [1, 2] } });
     expect(Object.hasOwn(onDisk(), "acme.new.c")).toBe(false);
   });
@@ -300,7 +314,7 @@ describe("importSettings", () => {
           [RUNS]: 3.5,
           [REPORT]: "yes",
           [PRESETS]: { name: "x" },
-          [LANGUAGE]: "xx", // no file for it in this build
+          [LANGUAGE]: "not a code", // a well-formed code without a file is accepted (below)
           "acme.a.big": "y".repeat(70 * 1024),
         }),
       ),
@@ -368,7 +382,7 @@ describe("importSettings", () => {
     const s = await stores({ [UI]: 1.1 });
     const before = statSync(join(dir, "settings.json")).mtimeMs;
     const r = result(await importSettings(s, file({})));
-    expect(r).toEqual({ applied: [], kept: [], skipped: [], previous: [] });
+    expect(r).toEqual({ applied: [], kept: [], skipped: [], previous: [], written: {} });
     expect(statSync(join(dir, "settings.json")).mtimeMs).toBe(before);
   });
 
@@ -492,5 +506,229 @@ describe("writeExportFile", () => {
     const p = join(dir, "nope", "out.json");
     await expect(writeExportFile(p, "x")).rejects.toThrow();
     expect(existsSync(join(dir, "nope"))).toBe(false);
+  });
+});
+
+describe("Task 11 review fixes", () => {
+  const ids = (n: number, mk = (i: number) => `acme.a.n${i}`) =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [mk(i), i]));
+
+  it("I1: more than 1000 ids refuses the whole file; 1000 are fine", async () => {
+    expect(MAX_IMPORT_IDS).toBe(1000);
+    const s = await stores({ [UI]: 1.1 });
+    expect(await importSettings(s, file(ids(1001)))).toEqual({
+      problem: { key: "settings.import.tooMany" },
+    });
+    expect(onDisk()).toEqual({ [UI]: 1.1 });
+    expect(result(await importSettings(s, file(ids(1000)))).kept).toHaveLength(1000);
+  });
+
+  it("I1 (the review's many.mts): a 1 MiB file of 96 000 ids is refused at once; later writes stay fast", async () => {
+    for (const mk of [
+      (i: number) => `"_${i}":0`,
+      (i: number) => `"k${i}":0`,
+      (i: number) => `"a.b.${i}":0`,
+      (i: number) => `"kinetic.a.${i}":0`,
+    ]) {
+      const parts: string[] = [];
+      let len = 80;
+      for (let i = 0; len < MAX_IMPORT_BYTES - 20; i++) {
+        const p = mk(i);
+        parts.push(p);
+        len += p.length + 1;
+      }
+      const text = `{"kind":"kinetic-settings","version":1,"values":{${parts.join(",")}}}`;
+      const s = await stores();
+      const started = performance.now();
+      expect(await importSettings(s, text)).toEqual({
+        problem: { key: "settings.import.tooMany" },
+      });
+      expect(performance.now() - started).toBeLessThan(2000);
+      expect(onDisk()).toEqual({});
+      const t1 = performance.now();
+      await Promise.all(Array.from({ length: 20 }, (_, k) => s.user.set(`z.z.z${k}`, k)));
+      expect(performance.now() - t1).toBeLessThan(2000);
+    }
+  });
+
+  it("I2: a change made after the import survives Undo, and is reported", async () => {
+    const s = await stores({ [UI]: 1.1, [RUNS]: 5 });
+    const r = result(await importSettings(s, file({ [UI]: 2, [RUNS]: 7 })));
+    await s.user.set(UI, 1.25);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [UI] });
+    expect(onDisk()).toEqual({ [UI]: 1.25, [RUNS]: 5 });
+  });
+
+  it("I2: a setting reset after the import stays reset on Undo", async () => {
+    const s = await stores({ [UI]: 1.1 });
+    const r = result(await importSettings(s, file({ [UI]: 2 })));
+    await s.user.remove(UI);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [UI] });
+    expect(onDisk()).toEqual({});
+  });
+
+  it("I2: two imports undone in either order: each undoes only what is still its own", async () => {
+    // A then B undone: B's value is no longer A's, so A leaves it; B then puts A's back
+    let s = await stores({ [UI]: 1 });
+    let a = result(await importSettings(s, file({ [UI]: 1.5 })));
+    let b = result(await importSettings(s, file({ [UI]: 2 })));
+    expect(await restoreSettings(s.user, a)).toEqual({ left: [UI] });
+    expect(onDisk()).toEqual({ [UI]: 2 });
+    expect(await restoreSettings(s.user, b)).toEqual({ left: [] });
+    expect(onDisk()).toEqual({ [UI]: 1.5 });
+    // B then A: back to where it all started
+    s = await stores({ [UI]: 1 });
+    a = result(await importSettings(s, file({ [UI]: 1.5 })));
+    b = result(await importSettings(s, file({ [UI]: 2 })));
+    expect(await restoreSettings(s.user, b)).toEqual({ left: [] });
+    expect(await restoreSettings(s.user, a)).toEqual({ left: [] });
+    expect(onDisk()).toEqual({ [UI]: 1 });
+  });
+
+  it("I2: an import racing a write records the value that write left", async () => {
+    const s = await stores();
+    const write = s.user.set(UI, 1.5); // not landed yet when the import starts
+    const r = result(await importSettings(s, file({ [UI]: 2 })));
+    await write;
+    expect(r.previous).toEqual([{ id: UI, had: true, value: 1.5 }]);
+    expect(await restoreSettings(s.user, r)).toEqual({ left: [] });
+    expect(onDisk()).toEqual({ [UI]: 1.5 });
+  });
+
+  it("I2: two imports started together each record what the other left", async () => {
+    const s = await stores();
+    const [a, b] = await Promise.all([
+      importSettings(s, file({ [UI]: 1.5 })),
+      importSettings(s, file({ [UI]: 2 })),
+    ]);
+    expect(result(a).previous).toEqual([{ id: UI, had: false }]);
+    expect(result(b).previous).toEqual([{ id: UI, had: true, value: 1.5 }]);
+  });
+
+  it("M2: an export too big pretty-printed is written compact, and imports back", async () => {
+    // 50 presets of long number lists: about 700 KB compact, several MB pretty-printed
+    const presets = Array.from({ length: 50 }, (_, i) => ({
+      name: `P${i}`,
+      layout: { cells: Array.from({ length: 7000 }, () => 0) },
+    }));
+    const s = await stores({ [PRESETS]: presets, [UI]: 1.5 });
+    const text = exported(s, "1.0.0");
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(MAX_IMPORT_BYTES);
+    expect(text.endsWith("}\n")).toBe(true);
+    expect(text.split("\n")).toHaveLength(2); // one line, then the final newline
+    await s.user.setMany({}, [PRESETS, UI]);
+    const r = result(await importSettings(s, text));
+    expect(r.applied.sort()).toEqual([PRESETS, UI].sort());
+    expect(onDisk()[PRESETS]).toEqual(presets);
+  });
+
+  it("M2: an export over the cap even compact is refused with its own problem", async () => {
+    const presets = [{ name: "Huge", layout: "x".repeat(1000 * 1000) }];
+    const s = await stores({ [PRESETS]: presets, "acme.a.b": "y".repeat(60 * 1024) });
+    expect(exportSettings(s, "1.0.0")).toEqual({ problem: { key: "settings.export.tooLarge" } });
+  });
+
+  it("M3: a well-formed language code is imported even without its file (as main loads it)", async () => {
+    const s = await stores();
+    const r = result(await importSettings(s, file({ [LANGUAGE]: "zz" })));
+    expect(r.applied).toEqual([LANGUAGE]);
+    expect(onDisk()).toEqual({ [LANGUAGE]: "zz" });
+  });
+
+  it("M4: a skip reason never repeats the id", async () => {
+    const s = await stores();
+    const id = "acme.a.big";
+    const r = result(await importSettings(s, file({ [id]: "y".repeat(70 * 1024) })));
+    expect(reasonOf(r, id)).not.toContain(id);
+  });
+});
+
+describe("SettingsTransfer (the bridge's session object)", () => {
+  async function session() {
+    const service = new SettingsService(await SettingsStores.load(dir));
+    const events: unknown[][] = [];
+    service.onChanged((...a) => events.push(a));
+    return { service, events, transfer: new SettingsTransfer(service, "1.0.0") };
+  }
+  const ok = (r: Awaited<ReturnType<SettingsTransfer["importText"]>>) => {
+    if ("problem" in r) throw new Error(r.problem.key);
+    return r;
+  };
+
+  it("I1: one change event per import and per undo, however many ids", async () => {
+    const { transfer, events } = await session();
+    const values = Object.fromEntries(Array.from({ length: 500 }, (_, i) => [`acme.a.n${i}`, i]));
+    const r = ok(await transfer.importText(file(values)));
+    expect(events).toEqual([["user"]]);
+    await transfer.restore(r.previous);
+    expect(events).toEqual([["user"], ["user"]]);
+  });
+
+  it("the page never gets the written values, only the result", async () => {
+    const { transfer } = await session();
+    const r = ok(await transfer.importText(file({ [UI]: 2 })));
+    expect(Object.keys(r).sort()).toEqual(["applied", "kept", "previous", "skipped"]);
+  });
+
+  it("I2: a restore after a restart (a new session) is refused cleanly, nothing written", async () => {
+    const first = await session();
+    const r = ok(await first.transfer.importText(file({ [UI]: 2 })));
+    const second = await session();
+    await expect(second.transfer.restore(r.previous)).rejects.toThrow("previous values");
+    expect(onDisk()).toEqual({ [UI]: 2 });
+  });
+
+  it("I2: restore answers which ids it left because they changed since", async () => {
+    const { transfer, service } = await session();
+    const r = ok(await transfer.importText(file({ [UI]: 2, [RUNS]: 7 })));
+    await service.set("user", UI, 1.25);
+    expect(await transfer.restore(r.previous)).toEqual({ left: [UI] });
+    expect(onDisk()).toEqual({ [UI]: 1.25 });
+  });
+
+  it("M1: the same list restored twice at once: one succeeds, the other is refused, other imports untouched", async () => {
+    const { transfer } = await session();
+    const r1 = ok(await transfer.importText(file({ [UI]: 2 })));
+    const r2 = ok(await transfer.importText(file({ [RUNS]: 7 })));
+    const both = await Promise.allSettled([
+      transfer.restore(r1.previous),
+      transfer.restore(r1.previous),
+    ]);
+    expect(both.map((b) => b.status).sort()).toEqual(["fulfilled", "rejected"]);
+    await expect(transfer.restore(r2.previous)).resolves.toEqual({ left: [] });
+    expect(onDisk()).toEqual({});
+  });
+
+  it("M1: a restore whose write fails can be tried again", async () => {
+    const { transfer, service } = await session();
+    const r = ok(await transfer.importText(file({ [UI]: 2 })));
+    const user = service.userStore.user;
+    const real = user.update.bind(user);
+    let fail = true;
+    vi.spyOn(user, "update").mockImplementation((fn) => {
+      if (fail) {
+        fail = false;
+        return Promise.reject(new Error("disk full"));
+      }
+      return real(fn);
+    });
+    await expect(transfer.restore(r.previous)).rejects.toThrow("disk full");
+    await expect(transfer.restore(r.previous)).resolves.toEqual({ left: [] });
+  });
+
+  it("N5: only the last 20 imports can be undone", async () => {
+    const { transfer } = await session();
+    const results = [];
+    for (let i = 0; i < 21; i++)
+      results.push(ok(await transfer.importText(file({ [`acme.a.n${i}`]: i }))));
+    await expect(transfer.restore(results[0]?.previous)).rejects.toThrow("previous values");
+    await expect(transfer.restore(results[1]?.previous)).resolves.toEqual({ left: [] });
+  });
+
+  it("M2: an export too large for one file is refused", async () => {
+    const { transfer, service } = await session();
+    await service.userStore.user.set(PRESETS, [{ name: "Huge", layout: "x".repeat(1000 * 1000) }]);
+    await service.userStore.user.set("acme.a.b", "y".repeat(60 * 1024));
+    expect(transfer.exportText()).toEqual({ problem: { key: "settings.export.tooLarge" } });
   });
 });

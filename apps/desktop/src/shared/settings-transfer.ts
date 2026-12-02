@@ -9,6 +9,8 @@ import { t, type UiText } from "./strings/index.js";
 export type SettingsFileProblem =
   /** The import file is over 1 MiB. */
   | { key: "settings.import.tooLarge" }
+  /** The import file holds more than 1000 ids. */
+  | { key: "settings.import.tooMany" }
   /** The import file isn't a settings export (not UTF-8 JSON of its shape, not a regular file). */
   | { key: "settings.import.notSettings" }
   /** The import file couldn't be opened (missing, no permission). */
@@ -17,6 +19,8 @@ export type SettingsFileProblem =
   | { key: "settings.import.failed" }
   /** The export file couldn't be written. */
   | { key: "settings.export.failed" }
+  /** The settings are over 1 MiB even written compact: a file import couldn't read back. */
+  | { key: "settings.export.tooLarge" }
   /** Undo of an import couldn't write the old values back. */
   | { key: "settings.import.restoreFailed" };
 
@@ -47,6 +51,8 @@ export function settingsFileParts(p: SettingsFileProblem): {
   switch (p.key) {
     case "settings.import.tooLarge":
       return { what: t("settings.import.tooLarge.what"), fix: t("settings.import.chooseExport") };
+    case "settings.import.tooMany":
+      return { what: t("settings.import.tooMany.what"), fix: t("settings.import.chooseExport") };
     case "settings.import.notSettings":
       return {
         what: t("settings.import.notSettings.what"),
@@ -61,6 +67,8 @@ export function settingsFileParts(p: SettingsFileProblem): {
       return { what: t("settings.import.failed.what"), fix: t("settings.save.fix") };
     case "settings.import.restoreFailed":
       return { what: t("settings.import.restoreFailed.what"), fix: t("settings.save.fix") };
+    case "settings.export.tooLarge":
+      return { what: t("settings.export.tooLarge.what"), fix: t("settings.export.tooLarge.fix") };
     case "settings.export.failed":
       return { what: t("settings.export.failed.what"), fix: t("settings.export.failed.fix") };
   }

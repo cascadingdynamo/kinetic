@@ -114,6 +114,9 @@ export interface AppHarness {
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
+      `getBoundingClientRect` point by it. */
+  zoom(): Promise<number>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
@@ -292,6 +295,9 @@ export async function launchApp(o: {
     },
     async title() {
       return await driver.call<string>({ cmd: "title" });
+    },
+    async zoom() {
+      return await driver.call<number>({ cmd: "zoom" });
     },
     async nativeMenu() {
       return await driver.call<boolean>({ cmd: "nativeMenu" });

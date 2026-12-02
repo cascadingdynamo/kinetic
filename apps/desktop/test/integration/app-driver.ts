@@ -26,6 +26,7 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
@@ -286,6 +287,8 @@ startWindowApp({
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "zoom":
+        return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "desktopName":

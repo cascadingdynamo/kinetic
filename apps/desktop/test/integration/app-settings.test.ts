@@ -24,13 +24,16 @@ const until = (a: AppHarness, js: string) => a.waitFor(js);
 const DIALOG = "!!document.querySelector('[data-settings]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
 
-/** Clicks the control whose text or label matches, as a pointer would (real events, real hit test). */
+/** Clicks the control whose text or label matches, as a pointer would (real events, real hit test).
+    The page's coordinates are zoomed by Interface Size; input events take window coordinates. */
 async function click(a: AppHarness, selector: string) {
-  const r = (await a.ui(`(() => {
+  const css = (await a.ui(`(() => {
     const r = document.querySelector(${JSON.stringify(selector)})?.getBoundingClientRect();
     return r ? [r.x + r.width / 2, r.y + r.height / 2] : null;
   })()`)) as [number, number] | null;
-  if (!r) throw new Error(`nothing to click: ${selector}`);
+  if (!css) throw new Error(`nothing to click: ${selector}`);
+  const zoom = await a.zoom();
+  const r = [css[0] * zoom, css[1] * zoom] as const;
   a.input({ type: "mouseMove", x: r[0], y: r[1] });
   a.input({ type: "mouseDown", x: r[0], y: r[1], button: "left", clickCount: 1 });
   a.input({ type: "mouseUp", x: r[0], y: r[1], button: "left", clickCount: 1 });
@@ -155,8 +158,8 @@ describe("the language (plan Task 8)", () => {
 });
 
 describe("settings import and export (plan Task 11)", () => {
-  // not Interface Size: it zooms the page, and the pointer clicks in window coordinates
-  const UI = "kinetic.output.runsKept";
+  // Interface Size zooms the page: the Undo click below checks the helper's zoom scaling too
+  const UI = "kinetic.appearance.uiScale";
   const REPORT = "kinetic.output.reportIncludeOutput";
   const EDITOR = "kinetic.editing.editorCommand";
   const toastText = (words: string) =>
@@ -170,7 +173,7 @@ describe("settings import and export (plan Task 11)", () => {
     const file = join(out, "kinetic-settings.json");
     writeFileSync(
       join(dir, "settings.json"),
-      JSON.stringify({ version: 2, values: { [UI]: 20, [REPORT]: false } }),
+      JSON.stringify({ version: 2, values: { [UI]: 1.25, [REPORT]: false } }),
     );
     writeFileSync(
       join(dir, "machine.json"),
@@ -185,7 +188,7 @@ describe("settings import and export (plan Task 11)", () => {
         kind: "kinetic-settings",
         version: 1,
         app: "0.0.0-test",
-        values: { [UI]: 20, [REPORT]: false },
+        values: { [UI]: 1.25, [REPORT]: false },
       });
       // back to defaults, then import the file
       await app.ui(
@@ -194,9 +197,9 @@ describe("settings import and export (plan Task 11)", () => {
       await until(app, `${stored("user", UI)}.then(v => v === "null")`);
       await app.ui("window.__kineticTest.api.runCommand('app.settings.import').then(() => 0)");
       await until(app, toastText("Settings imported"));
-      await until(app, `${stored("user", UI)}.then(v => v === "20")`);
+      await until(app, `${stored("user", UI)}.then(v => v === "1.25")`);
       // the page's settings follow at once (main announced each id)
-      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 20`);
+      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 1.25`);
       await until(app, `window.__kineticTest.settings.getValue("${REPORT}") === false`);
       expect(await app.ui(stored("machine", EDITOR))).toBe('"kate --line {line} {file}"');
       // Undo on the toast puts back exactly what was there: nothing
@@ -211,7 +214,7 @@ describe("settings import and export (plan Task 11)", () => {
       await click(app, "[data-test-undo]");
       await until(app, toastText("Import undone"));
       await until(app, `${stored("user", UI)}.then(v => v === "null")`);
-      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 10`);
+      await until(app, `window.__kineticTest.settings.getValue("${UI}") === 1`);
       expect(await app.ui(stored("user", REPORT))).toBe("null");
     } finally {
       await app?.quit();

@@ -9,8 +9,8 @@ import {
   availableCommands,
   CATEGORY_ORDER,
   type CommandCategory,
-  getCommands,
   getCommandsVersion,
+  menuSections,
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
@@ -59,16 +59,17 @@ export function MenuBar() {
 
   const items = (category: CommandCategory): MenuEntry[] => {
     void version;
-    return getCommands()
-      .filter((c) => c.category === category)
-      .map((c) => ({
+    return menuSections(category).flatMap((section, i): MenuEntry[] => [
+      ...(i > 0 ? [{ separator: true as const }] : []),
+      ...section.map((c) => ({
         label: c.title,
         ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
         disabled: c.when?.() === false,
         onSelect: () => {
           void runCommand(c.id);
         },
-      }));
+      })),
+    ]);
   };
 
   return (

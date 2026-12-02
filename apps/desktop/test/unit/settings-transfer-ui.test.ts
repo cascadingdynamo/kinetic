@@ -69,7 +69,7 @@ describe("Import Settings…", () => {
     bridge.importFrom.mockResolvedValue(
       result({ applied: ["kinetic.appearance.uiScale"], previous }),
     );
-    bridge.restore.mockResolvedValue(undefined);
+    bridge.restore.mockResolvedValue({ left: [] });
     await transfer.importSettingsFromFile();
     const [toast] = toasts();
     expect(toast?.text).toBe("Settings imported");
@@ -92,7 +92,7 @@ describe("Import Settings…", () => {
     );
     await transfer.importSettingsFromFile();
     expect(toasts().map((t) => t.text)).toEqual([
-      "Settings imported; the skipped ones are listed in Output",
+      "Some settings imported; Output lists the skipped ones",
     ]);
     expect(lines()).toEqual([
       "info Settings: Settings import kept acme.a.b for an extension that isn't installed",
@@ -147,6 +147,88 @@ describe("Import Settings…", () => {
         "Couldn't undo the import. Check that the disk has space and isn't read-only.",
       ),
     );
+  });
+});
+
+describe("Output lines (Task 11 review I1, M4)", () => {
+  it("kept ids: an installed extension's setting gets no line; a bare key says where it came from", async () => {
+    const rt = await import("../../src/ui/settings/registry.js");
+    const { defineSetting } = await import("../../src/shared/settings/define.js");
+    rt.registerSetting(
+      defineSetting({
+        id: "acme.view.zoom",
+        section: "acme",
+        scope: "user",
+        kind: { type: "boolean" },
+        default: false,
+        title: "acme.view.zoom.title",
+        since: "1.0.0",
+      }),
+    );
+    bridge.importFrom.mockResolvedValue(
+      result({
+        kept: ["acme.view.zoom", "other.a.b", "futureThing"],
+        previous: [{ id: "acme.view.zoom", had: false }],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    expect(lines()).toEqual([
+      "info Settings: Settings import kept other.a.b for an extension that isn't installed",
+      "info Settings: Settings import kept futureThing from an older Kinetic",
+    ]);
+    expect(toasts().map((t) => t.text)).toEqual(["Settings imported"]);
+  });
+
+  it("at most 20 lines per import, then one line for the rest", async () => {
+    const skipped = Array.from({ length: 1000 }, (_, i) => ({
+      id: `x${i}`,
+      reason: "not a setting id",
+    }));
+    bridge.importFrom.mockResolvedValue(result({ skipped }));
+    await transfer.importSettingsFromFile();
+    const out = lines();
+    expect(out).toHaveLength(21);
+    expect(out[19]).toBe("warn Settings: Settings import skipped x19: not a setting id");
+    expect(out[20]).toBe("warn Settings: Settings import: …and 980 more");
+  });
+
+  it("ids are printed safely: control characters escaped, long ids cut at 80 characters", async () => {
+    const long = `acme.a.${"b".repeat(200)}`;
+    bridge.importFrom.mockResolvedValue(
+      result({
+        skipped: [
+          { id: "a\nwarn Fake: forged line\u0007", reason: "not a setting id" },
+          { id: long, reason: "the id is too long" },
+        ],
+      }),
+    );
+    await transfer.importSettingsFromFile();
+    const out = log.listOutput().map((e) => e.text);
+    expect(out[0]).toBe(
+      "Settings import skipped a\\nwarn Fake: forged line\\u0007: not a setting id",
+    );
+    expect(out[0]).not.toContain("\n");
+    expect(out[1]).toBe(`Settings import skipped ${long.slice(0, 80)}…: the id is too long`);
+  });
+
+  it("Undo that left settings changed since: its own toast, and each one in Output", async () => {
+    bridge.importFrom.mockResolvedValue(
+      result({
+        applied: ["kinetic.appearance.uiScale"],
+        previous: [{ id: "kinetic.appearance.uiScale", had: false }],
+      }),
+    );
+    bridge.restore.mockResolvedValue({ left: ["kinetic.appearance.uiScale"] });
+    await transfer.importSettingsFromFile();
+    toasts()[0]?.actions?.[0]?.run();
+    await vi.waitFor(() =>
+      expect(toasts().map((t) => t.text)).toContain(
+        "Import undone; settings changed since were kept",
+      ),
+    );
+    expect(lines()).toEqual([
+      "info Settings: Settings import undo kept kinetic.appearance.uiScale: changed since the import",
+    ]);
   });
 });
 
