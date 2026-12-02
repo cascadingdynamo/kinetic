@@ -132,10 +132,10 @@ describe("checkVersion (what verify.mjs applies to each package)", () => {
 });
 
 describe("npm run package arguments", () => {
-  /** What GitHub sets in the release workflow's package job (a push to main). */
+  /** What GitHub sets in the release workflow's package job (CI passed on main). */
   const releaseJob = {
     GITHUB_ACTIONS: "true",
-    GITHUB_EVENT_NAME: "push",
+    GITHUB_EVENT_NAME: "workflow_run",
     GITHUB_REF: "refs/heads/main",
     GITHUB_WORKFLOW_REF: "owner/kinetic/.github/workflows/release.yml@refs/heads/main",
   };
@@ -180,6 +180,7 @@ describe("npm run package arguments", () => {
       ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: undefined }],
       ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: "workflow_dispatch" }],
       ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: "pull_request" }],
+      ["GITHUB_EVENT_NAME", { ...releaseJob, GITHUB_EVENT_NAME: "push" }],
       ["GITHUB_REF", { ...releaseJob, GITHUB_REF: undefined }],
       ["GITHUB_REF", { ...releaseJob, GITHUB_REF: "refs/heads/packaging" }],
       ["GITHUB_REF", { ...releaseJob, GITHUB_REF: "refs/heads/main-old" }],

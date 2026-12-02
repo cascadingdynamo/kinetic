@@ -24,3 +24,20 @@ Until now a release was only a tag and a changelog; using Kinetic meant cloning 
 - On Ubuntu 24.04 the AppImage runs with less protection; the badge says so and points to the `.deb`.
 - A release takes longer (build plus two smoke machines) and costs Actions minutes, but only on merges into `main`.
 - The smoke test on 24.04 relies on GitHub's runner image keeping Ubuntu's AppArmor restriction on. If GitHub changes that, the AppImage check fails with a hint saying so, and the release stays a draft.
+
+## Addendum (2026-12-02): a release waits for CI
+**Incident.** v0.6.0 was published from commit `0fcb36a` on `main` although CI on that same commit had failed (the `integration` job failed on a drag test). `release.yml` ran on `push` to `main`, in parallel with `ci.yml`, and never looked at its result. The owner's rule: a release never ships from a commit whose CI is red.
+
+**Decision: `release.yml` is triggered by `workflow_run` on the `CI` workflow (`types: [completed]`, `branches: [main]`), not by `push`.**
+- The `draft` job is the gate; every other release job needs it. It runs only when all of these hold: the event is `workflow_run`, the CI run's `conclusion` is `success`, the CI run's `event` is `push`, its `head_branch` is `main`, and its `head_repository.full_name` is this repository. Pull-request CI runs never qualify. A fork's pull request can come from a branch named `main`, which `branches: [main]` alone would let through, so the event and repository checks are required, not decoration.
+- Every release job checks out `github.event.workflow_run.head_sha`, and the draft targets it. `GITHUB_SHA` in a `workflow_run` run is `main`'s tip when the event fired, which can be a newer, untested commit, so the release jobs never use it.
+- **Only main's tip is released.** Before computing the version, the draft reads `main`'s tip from the API (failing closed if it can't). If CI passed on a commit that is no longer the tip, the draft skips (version `none`), and the newer commit's own CI run decides. Releasing the older commit would be safe by the owner's rule (its CI is green) but it would compute a version from older tags and could race the newer commit's release; the newer commit contains it anyway. The cost: if the newer commit's CI fails, nothing is released until a green commit lands, which is the rule working as intended.
+- `workflow_dispatch` stays the dry run: no inputs, `package-dry-run` and `smoke-dry-run` only, read-only tokens, never touching releases. `npm run package --release` now requires `GITHUB_EVENT_NAME=workflow_run` (`scripts/package/version.mjs`).
+- No `${{ }}` expression appears in a `run:` script (values such as `head_sha` reach the shell through `env:`), and every checkout keeps `persist-credentials: false`. `scripts/test/release-workflow.test.ts` pins the trigger, the gate, the `head_sha` checkout, the tip check and the read-only dry run.
+
+**Rejected: polling check runs from the push-triggered draft job** (`gh api repos/{repo}/commits/{sha}/check-runs` for `check` and `integration`). It would keep a runner busy waiting for CI (Actions minutes), needs a timeout and a hard-coded list of job names that silently weakens when CI gains a job, and checks job names that any workflow could also report. `workflow_run` reads the outcome of the whole `CI` workflow, costs nothing while CI runs, and has a payload GitHub writes.
+
+**Limits.**
+- Re-running a failed *release* run reuses the original `workflow_run` payload, so the gate still holds (it was a green CI run), and the tip check runs again: a re-run after a newer commit reached `main` skips. Re-running failed *CI* jobs until they pass starts a new release run.
+- `workflow_run` matches the workflow by name: renaming `CI` in `ci.yml` would stop releases silently, so the workflow test pins the name.
+- `workflow_run` always runs the `release.yml` from the default branch, so a change to the release workflow takes effect only once it is on `main`.

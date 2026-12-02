@@ -1,4 +1,8 @@
 name: Release
+# A release starts only when CI has passed on main for a pushed commit (workflow_run), and it
+# builds exactly that commit (head_sha), never main's tip: v0.6.0 shipped from a commit whose CI
+# was red because this workflow ran on the same push, in parallel with CI. A commit that is no
+# longer main's tip when its CI passes is skipped; the newer commit's own CI run decides.
 # A merge to main releases through a draft: draft -> package (build, verify, upload) -> smoke
 # (install and start each Linux package on Ubuntu 22.04 and 24.04) -> publish. A failure leaves
 # the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
@@ -9,7 +13,9 @@ name: Release
 # Both package jobs build with .github/actions/build-packages, so the dry run builds what a
 # release builds; only its version differs (docs/VERSIONING.md "Build versions").
 on:
-  push:
+  workflow_run:
+    workflows: [CI] # ci.yml's name
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 permissions: {}
@@ -18,7 +24,14 @@ concurrency:
   cancel-in-progress: false
 jobs:
   draft:
-    if: github.event_name == 'push'
+    # The release gate. A fork's pull request can come from a branch named main, so the event,
+    # the branch and the repository are all checked, not only the conclusion.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -28,6 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v7
@@ -41,8 +55,18 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           set -euo pipefail
+          # Release only main's tip. An older commit whose CI passed late is left to the newer
+          # commit's CI run, which releases everything up to it; drafting from the older commit
+          # would compute a version from older tags.
+          TIP="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          if [ "$TIP" != "$HEAD_SHA" ]; then
+            echo "CI passed on $HEAD_SHA, but main is now at $TIP; that commit's CI run decides."
+            echo "version=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Whether tag $1 exists on GitHub: "yes" or "no". Any other gh error stops the run.
           tag_state() {
             if gh api "repos/$GH_REPO/git/ref/tags/$1" >/dev/null 2>"$RUNNER_TEMP/gh.err"; then
@@ -85,12 +109,12 @@ jobs:
           fi
 
           RUST_LOG=error npx --no -- git-cliff --config cliff.toml --unreleased --tag "$TAG" --strip header > notes.md
-          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" --title "$TAG" --notes-file notes.md
+          gh release create "v$VERSION" --draft --target "$HEAD_SHA" --title "$TAG" --notes-file notes.md
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
   package:
     needs: draft
-    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
+    if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -98,6 +122,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           fetch-depth: 0
           persist-credentials: false
       # The same tags the draft computed the version from, so npm run package recomputes it.
@@ -165,7 +190,7 @@ jobs:
 
   smoke:
     needs: [draft, package]
-    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
+    if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     strategy:
       fail-fast: false
       matrix:
@@ -179,6 +204,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - name: Download the packages from the draft
         env:
@@ -223,7 +249,7 @@ jobs:
 
   publish:
     needs: [draft, smoke]
-    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
+    if: github.event_name == 'workflow_run' && needs.draft.outputs.version != 'none'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
