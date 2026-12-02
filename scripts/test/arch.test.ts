@@ -11,6 +11,14 @@ const depcruise = join(repo, "node_modules/.bin/depcruise");
 type Violation = { rule: { name: string }; from: string; to: string };
 type Cruise = { summary: { violations: Violation[]; error: number } };
 
+/**
+ * The bound on one whole-tree cruise. It is real work: about 1.3 s (1.8 s of CPU) for this repo
+ * on an idle 8-core machine, and it grows with CPU contention (6.9 s measured with the unit
+ * tests running beside 28 busy loops), so vitest's 5 s default, which nobody chose for it, was
+ * too tight. 30 s only bounds a hung depcruise; it says nothing about how fast it must be.
+ */
+const CRUISE_MS = 30_000;
+
 function cruise(cwd: string): Cruise {
   const r = spawnSync(
     depcruise,
@@ -19,8 +27,13 @@ function cruise(cwd: string): Cruise {
       cwd,
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      timeout: CRUISE_MS,
     },
   );
+  // (depcruise exits non-zero when it finds violations, so the exit code alone says nothing)
+  if (r.error || !r.stdout) {
+    throw new Error(`depcruise in ${cwd} failed: ${r.error?.message ?? ""}\n${r.stderr}`);
+  }
   return JSON.parse(r.stdout) as Cruise;
 }
 
@@ -48,7 +61,7 @@ describe("architecture guardrails (real rules)", () => {
     mkdirSync(join(nm, "@kinetic"), { recursive: true });
     symlinkSync(join(tmp, "packages/engine"), join(nm, "@kinetic/engine"), "dir");
     fixture = cruise(tmp);
-  });
+  }, CRUISE_MS);
 
   afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
@@ -107,7 +120,7 @@ describe("architecture guardrails (real rules)", () => {
     for (const rule of mod.default.forbidden) expect(fired, rule.name).toContain(rule.name);
   });
 
-  it("the real tree has zero violations", () => {
+  it("the real tree has zero violations", { timeout: CRUISE_MS }, () => {
     const real = cruise(repo);
     expect(real.summary.violations).toEqual([]);
     expect(real.summary.error).toBe(0);
