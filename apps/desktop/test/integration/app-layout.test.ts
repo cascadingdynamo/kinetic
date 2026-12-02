@@ -310,6 +310,58 @@ describe.each([
     press(a, "F10", ["shift"]);
     await until(a, "!!document.querySelector('[role=menu]')");
     expect(await menuLabels(a)).toContain("Close");
+    // the menu's Close names the key that closes a focused tab
+    expect(
+      await a.ui(`[...document.querySelectorAll('[role=menu] [role=menuitem]')]
+        .find(b => b.firstChild.textContent === 'Close')?.querySelector('.k-kbd')?.textContent`),
+    ).toBe("Delete");
+  });
+
+  it("Delete on a focused tab closes it; focus goes to the tab its group now shows", async () => {
+    const a = await start();
+    // Compact stacks Live Checks and Inspector in one group
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.settle();
+    const stack = (await a.ui(
+      `[...document.querySelector('.k-tab[data-panel="checks"]').closest('.dv-groupview').querySelectorAll('.k-tab')].map(t => t.dataset.panel)`,
+    )) as string[];
+    expect(stack.slice().sort()).toEqual(["checks", "inspector"]);
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
+    );
+    press(a, "Delete");
+    await until(a, `!${L}.openPanels().includes("checks")`);
+    await until(a, "!!document.activeElement?.closest('.dv-tab')");
+    expect(
+      await a.ui(`(() => { const t = document.activeElement.closest('.dv-tab');
+        return [t.querySelector('.k-tab').dataset.panel, t.classList.contains('dv-active-tab'), t === document.activeElement]; })()`),
+    ).toEqual(["inspector", true, true]);
+  });
+
+  it("Delete on a group's last tab: focus goes to the nearest group's shown tab, never to the page", async () => {
+    const a = await start();
+    // the group nearest Preview's, measured centre to centre before the close
+    const nearest = (await a.ui(`(() => {
+      const c = (e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+      const own = document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-groupview');
+      const [x, y] = c(own);
+      const others = [...document.querySelectorAll('[data-dock] .dv-groupview')].filter(g => g !== own)
+        .map(g => { const [gx, gy] = c(g); return { g, d: Math.hypot(gx - x, gy - y) }; }).sort((p, q) => p.d - q.d);
+      return others[0].g.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel; })()`)) as string;
+    const panels = (await a.ui(
+      `[...document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-groupview').querySelectorAll('.k-tab')].length`,
+    )) as number;
+    expect(panels).toBe(1);
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-tab').focus()`,
+    );
+    press(a, "Delete");
+    await until(a, `!${L}.openPanels().includes("preview")`);
+    await until(a, "!!document.activeElement?.closest('.dv-tab')");
+    expect(
+      await a.ui(`(() => { const t = document.activeElement;
+        return [t.querySelector('.k-tab')?.dataset.panel, t.matches('.dv-tab.dv-active-tab')]; })()`),
+    ).toEqual([nearest, true]);
   });
 
   it("double-click tab maximises, again restores", async () => {

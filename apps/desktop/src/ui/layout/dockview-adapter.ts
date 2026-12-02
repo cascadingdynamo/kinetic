@@ -243,6 +243,36 @@ export class Dock {
       opts.tabs.menu(id, r.left, r.bottom);
     };
     el.addEventListener("keydown", this.onKey);
+    // Delete or Backspace on a focused tab closes it (Dockview's tablist), and Dockview moves
+    // focus to a neighbouring tab in the strip. On a group's last tab there is none, and focus
+    // would fall to the page: close it here instead and focus the nearest group's shown tab.
+    this.onDelete = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tabEl =
+        e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+      const id = tabEl?.querySelector<HTMLElement>(".k-tab")?.dataset.panel;
+      const panel = id === undefined ? undefined : this.api.getPanel(id);
+      if (!panel) return;
+      if (panel.group.panels.length !== 1) return; // Dockview handles a stacked tab
+      e.preventDefault();
+      e.stopPropagation();
+      const centre = (g: { element: HTMLElement }) => {
+        const r = R(g.element);
+        return [r.left + r.width / 2, r.top + r.height / 2] as const;
+      };
+      const [x, y] = centre(panel.group);
+      const others = this.api.groups
+        .filter((g) => g !== panel.group)
+        .map((g) => {
+          const [gx, gy] = centre(g);
+          return { id: g.id, d: Math.hypot(gx - x, gy - y) };
+        })
+        .sort((a, b) => a.d - b.d);
+      panel.api.close();
+      const near = others.map((o) => this.api.getGroup(o.id)).find((g) => g?.activePanel);
+      if (near?.activePanel) this.focusShownTab(near.activePanel.id);
+    };
+    el.addEventListener("keydown", this.onDelete, true);
     // A mouse click on a tab does not focus it: a focused dockview tab keeps Space, Enter,
     // arrows, Home/End and Delete for itself, so playback keys would stop working after an
     // ordinary click. Tab and the keyboard still reach the tabs.
@@ -261,9 +291,22 @@ export class Dock {
 
   private readonly onKey: (e: KeyboardEvent) => void;
 
+  private readonly onDelete: (e: KeyboardEvent) => void;
+
+  /** Keyboard focus on panel `panelId`'s tab (Dockview's `.dv-tab`, where the focus ring is),
+      on the next frame if the tab is not in the DOM yet. */
+  private focusShownTab(panelId: string, retry = true): void {
+    const tab = this.el
+      .querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`)
+      ?.closest<HTMLElement>(".dv-tab");
+    if (tab) tab.focus({ preventScroll: true });
+    else if (retry) requestAnimationFrame(() => this.focusShownTab(panelId, false));
+  }
+
   dispose(): void {
     this.el.removeEventListener("dblclick", this.onDoubleClick);
     this.el.removeEventListener("keydown", this.onKey);
+    this.el.removeEventListener("keydown", this.onDelete, true);
     this.el.removeEventListener("mousedown", this.onMouseDown);
     this.api.dispose();
     this.shadow?.dispose();

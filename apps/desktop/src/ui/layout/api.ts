@@ -372,7 +372,7 @@ function tabMenuItems(
       run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
       shortcut: "Double-click",
     },
-    { label: "Close", enabled: true, run: () => layout.closePanel(panelId) },
+    { label: "Close", enabled: true, run: () => layout.closePanel(panelId), shortcut: "Delete" },
     {
       label: "Close others",
       enabled: group.panels.length > 1,
