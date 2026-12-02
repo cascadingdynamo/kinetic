@@ -29,6 +29,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { listSafeZoneSets } from "./library.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
@@ -48,6 +49,9 @@ export interface BridgeServices {
   lastSession?: LastSession | undefined;
   /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
   onCrashSeen?: (() => void) | undefined;
+  /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
+      library is empty. */
+  safeZonesDir?: string | undefined;
 }
 
 export interface BridgeHandlers {
@@ -73,6 +77,7 @@ const CHANNELS = [
   "window:isFullScreen",
   "window:setTitle",
   "clipboard:writeText",
+  "library:safeZones",
   "project:openDialog",
   "project:open",
   "project:close",
@@ -145,6 +150,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("clipboard:writeText expects text up to 1 MB");
     }
     clipboard.writeText(text);
+  });
+
+  // ---- library ----
+  // Read-only: the page gets each file's name and parsed JSON, never a path, and can't choose
+  // what is read (the folder is fixed here; see main/library.ts for the confinement).
+  ipcMain.handle("library:safeZones", async (e) => {
+    requireUi(e, "library:safeZones");
+    return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
 
   // ---- diagnostics ----

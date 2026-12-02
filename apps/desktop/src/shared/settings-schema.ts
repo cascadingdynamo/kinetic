@@ -24,6 +24,10 @@ export const SettingsSchema = z.object({
   editorCommand: z.string().optional(),
   /** Docking layout; validated by the layout module, not here. */
   layout: z.unknown().optional(),
+  /** The safe-zone chooser's "Show optional areas" toggle, remembered with the layout. It is not
+      a registry setting in this build: when the settings registry (#22) lands, it becomes
+      `kinetic.preview.safeZones.showOptional` (user scope), carrying this value over. */
+  safeZonesShowOptional: z.boolean().default(true),
   userPresets: z.array(z.object({ name: z.string(), layout: z.unknown() })).default([]),
   dismissedCompactHint: z.boolean().default(false),
 });

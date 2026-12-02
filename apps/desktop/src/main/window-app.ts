@@ -13,6 +13,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import { safeZonesDir } from "./library.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsStore } from "./settings.js";
@@ -104,6 +105,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsNotice: notice,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
+    safeZonesDir: safeZonesDir(userData),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {

@@ -15,6 +15,7 @@ import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
+import { loadZoneLibrary } from "./safe-zones/library.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
@@ -59,6 +60,8 @@ exposeForTests("__kineticToasts", {
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);
+// The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
+void loadZoneLibrary();
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);

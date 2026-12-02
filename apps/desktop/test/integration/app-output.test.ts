@@ -1,11 +1,19 @@
 /**
  * The Output run log: saved to the diagnostics folder for agents, and included in crash reports.
  */
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, newProfileDir } from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 const temps: string[] = [];
@@ -27,6 +35,58 @@ const lines = (file: string) =>
     : [];
 
 describe("Output run log", () => {
+  it("a bad safe-zone file in the user library is named once in Output; a good one is read", async () => {
+    const diagnosticsDir = temp();
+    const userDataDir = newProfileDir();
+    temps.push(userDataDir);
+    const lib = join(userDataDir, "library", "safe-zones");
+    mkdirSync(lib, { recursive: true });
+    writeFileSync(join(lib, "broken.json"), '{\n  "name": "TV",\n}\n');
+    const good = {
+      kineticSafeZones: 1,
+      name: "TV",
+      fit: "contain",
+      basis: "estimate",
+      summary: "A test set.",
+      screens: ["tv"],
+      devices: [
+        {
+          id: "tv",
+          name: "A TV",
+          w: 1920,
+          h: 1080,
+          insets: { top: 0, right: 0, bottom: 0, left: 0 },
+          src: "estimate",
+        },
+      ],
+      regions: [
+        {
+          id: "bug",
+          label: "Bug",
+          h: null,
+          v: { edge: "bottom", near: 0, far: 100 },
+          src: "estimate",
+        },
+      ],
+    };
+    writeFileSync(join(lib, "tv.json"), JSON.stringify(good));
+    const app = await launchApp({ size: [1280, 800], diagnosticsDir, userDataDir });
+    apps.push(app);
+    const latest = join(diagnosticsDir, "output", "latest.jsonl");
+    const wanted =
+      "Couldn't read safe zones from broken.json: It isn't valid JSON: the first mistake is on line 3, column 1.";
+    await vi.waitFor(() => expect(lines(latest).map((l) => l.text)).toContain(wanted));
+    // The bridge call itself: names and parsed JSON only, and a second read adds no Output line.
+    const files = (await app.ui(
+      "window.kinetic.library.safeZones().then((f) => f.map((e) => [e.file, 'json' in e]))",
+    )) as [string, boolean][];
+    expect(files).toEqual([
+      ["broken.json", false],
+      ["tv.json", true],
+    ]);
+    expect(lines(latest).filter((l) => l.text === wanted)).toHaveLength(1);
+  }, 60000);
+
   it("opening a project adds 'Opened <name>', saved to the run file and latest.jsonl", async () => {
     const diagnosticsDir = temp();
     const app = await launchApp({ size: [1280, 800], diagnosticsDir, folder: EXAMPLE_PROJECT });
