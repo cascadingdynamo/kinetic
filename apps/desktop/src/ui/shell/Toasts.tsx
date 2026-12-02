@@ -10,6 +10,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
+import { createToastTimers } from "./toast-timers.js";
 
 export interface ToastEntry {
   id: number;
@@ -20,6 +21,22 @@ export interface ToastEntry {
 }
 
 export const TOAST_MS = 5000;
+
+/** Every timed toast's timer (`toast-timers.ts`), on the window's clock. */
+export const toastTimers = createToastTimers(TOAST_MS, {
+  now: () => performance.now(),
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (h) => window.clearTimeout(h as number),
+});
+
+/** Holds the timers paused for `reason` while `on`. */
+function usePause(reason: string, on: boolean): void {
+  useEffect(() => {
+    if (!on) return;
+    toastTimers.pause(reason);
+    return () => toastTimers.resume(reason);
+  }, [reason, on]);
+}
 
 export interface ToastsProps {
   toasts: ToastEntry[];
@@ -50,30 +67,27 @@ export function Toasts({ toasts, onDismiss }: ToastsProps) {
   const held = useRef<Set<number> | null>(null);
   if (dragging && !held.current) held.current = new Set(toasts.map((t) => t.id));
   if (!dragging) held.current = null;
-  const paused = hovered || dragging;
+  usePause("hover", hovered);
+  usePause("drag", dragging);
   return (
     <ToastStack onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
       {shownToasts(toasts, held.current).map((t) => (
-        <TimedToast key={t.id} entry={t} paused={paused} onDismiss={onDismiss} />
+        <TimedToast key={t.id} entry={t} onDismiss={onDismiss} />
       ))}
     </ToastStack>
   );
 }
 
-function TimedToast({
-  entry,
-  paused,
-  onDismiss,
-}: {
-  entry: ToastEntry;
-  paused: boolean;
-  onDismiss: (id: number) => void;
-}) {
+function TimedToast({ entry, onDismiss }: { entry: ToastEntry; onDismiss: (id: number) => void }) {
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
+  const timed = !entry.actions?.length;
   useEffect(() => {
-    if (paused || entry.actions?.length) return;
-    const t = setTimeout(() => onDismiss(entry.id), TOAST_MS);
-    return () => clearTimeout(t);
-  }, [paused, entry.id, entry.actions, onDismiss]);
+    if (!timed) return;
+    const id = entry.id;
+    toastTimers.add(id, () => dismiss.current(id));
+    return () => toastTimers.remove(id);
+  }, [timed, entry.id]);
   return (
     <Toast
       text={entry.text}

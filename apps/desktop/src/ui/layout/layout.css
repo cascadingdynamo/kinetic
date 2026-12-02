@@ -337,12 +337,13 @@ body.k-dragging * {
 .k-drag-keep {
   border: 0 dashed var(--k-keep);
 }
-/* the 2px line drawn as two 1px dashed halves, top and bottom (or left and right) alike */
+/* one 2px dashed side; on a vertical seam it is an indicator the side-stripe guard exempts
+   (look-stripes.test.ts, the owner's call of 2026-12-02) */
 .k-drag-keep[data-o="h"] {
-  border-width: calc(var(--k-line-w-strong) / 2) 0;
+  border-top-width: var(--k-line-w-strong);
 }
 .k-drag-keep[data-o="v"] {
-  border-width: 0 calc(var(--k-line-w-strong) / 2);
+  border-left-width: var(--k-line-w-strong);
 }
 /* the selected segments, as thick as the gutter, so the slot's edge touches it */
 .k-drag-bar {

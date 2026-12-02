@@ -18,15 +18,17 @@ const SIDE_LIST = /(?:^|[\s;{])border-(width|style|color)\s*:\s*([^;}]*)/i;
 const INLINE_LIST = /(?:^|[\s;{])border-inline-(?:width|style|color)\s*:\s*([^;}]*)/i;
 
 /**
- * The one exemption, by the owner's decision of 2026-12-02: the drag slot's 2px edge on the seam
- * is a functional indicator (it marks where the dragged panel will open), not a decorative
- * accent stripe. Exactly these lines, each only inside its own rule; nothing else.
+ * The exemptions, by the owner's decision of 2026-12-02: the drag overlay's indicators are
+ * functional marks, not decorative accent stripes. The slot's 2px edge on the seam marks where
+ * the dragged panel opens; the keep's 2px dashed line on a vertical seam marks a drop that
+ * changes nothing (and is not accent). Exactly these lines, each only inside its own rule.
  */
 export const INDICATORS: Record<string, string> = {
   "layout/layout.css: border-left: var(--k-line-w-strong) solid var(--k-drag-slot-edge);":
     '.k-drag-slot[data-edge="left"]',
   "layout/layout.css: border-right: var(--k-line-w-strong) solid var(--k-drag-slot-edge);":
     '.k-drag-slot[data-edge="right"]',
+  "layout/layout.css: border-left-width: var(--k-line-w-strong);": '.k-drag-keep[data-o="v"]',
 };
 
 /** Splits on spaces outside parentheses. */
@@ -89,8 +91,8 @@ describe("no accent side stripes", () => {
     expect(uiSources("css").map(rel)).toContain("look/kit.css");
   });
 
-  it("the indicator exemption holds exactly the slot's left and right edge lines, each inside its own rule", () => {
-    expect(Object.keys(INDICATORS)).toHaveLength(2);
+  it("the indicator exemption holds exactly the slot's left and right edges and the vertical keep, each inside its own rule", () => {
+    expect(Object.keys(INDICATORS)).toHaveLength(3);
     const css = stripComments(readFileSync(join(UI_DIR, "layout", "layout.css"), "utf8"), "css");
     for (const [key, selector] of Object.entries(INDICATORS)) {
       const line = key.replace(/^layout\/layout\.css: /, "");

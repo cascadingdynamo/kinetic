@@ -1,6 +1,6 @@
 /** Test handles on `window`: only the integration driver, or KINETIC_TEST_HOOKS=1, turns them on. */
 
-type HookName = "__kineticLayout" | "__kineticPreview" | "__kineticTest";
+type HookName = "__kineticLayout" | "__kineticPreview" | "__kineticTest" | "__kineticToasts";
 type HookTarget = { kinetic?: { app?: { testHooks?: boolean } } } & object;
 
 /** Puts `value` on the window as `name`, only when the bridge says test hooks are on. */

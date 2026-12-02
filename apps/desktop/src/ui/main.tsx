@@ -17,6 +17,7 @@ import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
+import { toastTimers } from "./shell/Toasts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
 
@@ -46,6 +47,14 @@ exposeForTests("__kineticTest", {
   get lastPointer() {
     return testInput?.lastPointer ?? null;
   },
+});
+
+// The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
+// test itself, `advance` makes time pass, `pauses` lists the pauses in force.
+exposeForTests("__kineticToasts", {
+  hold: (on: boolean) => (on ? toastTimers.pause("test") : toastTimers.resume("test")),
+  advance: (ms: number) => toastTimers.advance(ms),
+  pauses: () => toastTimers.pauses(),
 });
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
