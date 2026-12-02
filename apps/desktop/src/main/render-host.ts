@@ -11,12 +11,13 @@
  *   stopped stay disabled here until the component code changes.
  *
  * Liveness: the host page sends a heartbeat every second from its own main thread. If none
- * arrives for `heartbeatTimeoutMs` (`coldHeartbeatTimeoutMs` until the host has drawn its first
- * frame: Chromium holds the page while a cold GPU process starts), pending jobs fail, the renderer is killed and a fresh window
- * is loaded, without waiting for Electron's render-process-gone (which can take over a minute
- * on SteamOS while the system collects a core dump). Silence is measured on a monotonic clock and
- * ignored across a suspend (see liveness.ts). A window that never becomes ready (frozen, or its
- * process died) is retried with backoff, then the host is marked broken and jobs fail with "render host failed to start".
+ * arrives for `heartbeatTimeoutMs` (`coldHeartbeatTimeoutMs` for the first window until the host
+ * has drawn its first frame: Chromium holds the page while a cold GPU process starts), pending
+ * jobs fail, the renderer is killed and a fresh window is loaded, without waiting for Electron's
+ * render-process-gone (which can take over a minute on SteamOS while the system collects a core
+ * dump). Silence is measured on a monotonic clock and ignored across a suspend (see liveness.ts).
+ * A window that never becomes ready (frozen, or its process died) is retried with backoff, then
+ * the host is marked broken and jobs fail with "render host failed to start".
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -229,7 +230,7 @@ export class RenderHost {
     });
 
     this.windowReady = false;
-    this.heartbeat.reset();
+    this.heartbeat.newPage();
     const releaseOld = this.markReady;
     this.ready = new Promise<void>((res, rej) => {
       this.markReady = res;

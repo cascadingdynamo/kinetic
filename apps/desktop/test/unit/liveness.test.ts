@@ -81,6 +81,40 @@ describe("HeartbeatMonitor", () => {
     expect(run(m, c, 5000)).toBe(5000);
   });
 
+  // Every start retry used to get the cold limit again: a page that never became ready took
+  // 4 x 30 s + backoff (about 127 s) to give up instead of about 27 s.
+  it("gives only the first page the cold limit; later pages get the normal one", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    expect(run(m, c, 29500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(30000);
+    // a retry, still without a frame drawn
+    m.newPage();
+    expect(run(m, c, 4500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(5000);
+  });
+
+  it("a resume during the first page keeps its cold limit", () => {
+    const c = clock();
+    const m = new HeartbeatMonitor({
+      timeoutMs: 5000,
+      coldTimeoutMs: 30000,
+      tickMs: 500,
+      now: c.now,
+    });
+    m.newPage();
+    run(m, c, 2000);
+    m.reset();
+    expect(run(m, c, 29500)).toBeUndefined();
+    expect(run(m, c, 500)).toBe(30000);
+  });
+
   it("reset() starts the count afresh", () => {
     const c = clock();
     const m = new HeartbeatMonitor({ timeoutMs: 5000, tickMs: 500, now: c.now });

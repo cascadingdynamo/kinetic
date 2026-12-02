@@ -14,9 +14,10 @@ export interface HeartbeatOptions {
   /** Silence longer than this means the page is frozen (once warm, see `warm()`). */
   timeoutMs: number;
   /**
-   * The limit until `warm()`: while the host has not drawn a frame yet, Chromium may hold the
-   * page's main thread until the GPU process has started, which from a cold disk takes seconds.
-   * Default: `timeoutMs`.
+   * The limit for the host's first page until `warm()`: while the host has not drawn a frame yet,
+   * Chromium may hold the page's main thread until the GPU process has started, which from a cold
+   * disk takes seconds. Later pages (start retries) get `timeoutMs`, so a page that never becomes
+   * ready still gives up in under a minute. Default: `timeoutMs`.
    */
   coldTimeoutMs?: number;
   /** How often `tick()` is called. */
@@ -30,6 +31,7 @@ export class HeartbeatMonitor {
   private lastBeat: number;
   private lastTick: number;
   private warmed = false;
+  private pages = 0;
 
   constructor(private readonly o: HeartbeatOptions) {
     this.now = o.now ?? (() => performance.now());
@@ -50,7 +52,16 @@ export class HeartbeatMonitor {
     this.warmed = true;
   }
 
-  /** Start counting afresh (new window, system resume). */
+  /**
+   * A new page (window) opens: count afresh. Only the first page gets the cold limit; by the time
+   * a retry opens, the GPU process has had the whole cold limit to start.
+   */
+  newPage(): void {
+    if (this.pages++ > 0) this.warmed = true;
+    this.reset();
+  }
+
+  /** Start counting afresh (system resume; `newPage()` for a new window). */
   reset(): void {
     this.lastBeat = this.now();
     this.lastTick = this.lastBeat;
