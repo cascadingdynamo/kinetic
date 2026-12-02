@@ -173,7 +173,7 @@ api.settings.get(id) / api.settings.subscribe(id, fn)   // read any setting, inc
   - Resets apply at once with an **Undo toast**, not an "Are you sure?" dialog. Project resets are operations, so Ctrl+Z works too.
 - **Unavailable settings** (no hardware encoder, no project open, an extension turned off) stay visible and in place, disabled, with a badge. The reason is in the tooltip and is exposed to agents through `availability`.
 - **Live apply, no Save button.** This keeps today's "Done" behaviour. Text fields save when valid, on blur or Enter (today's pattern). An invalid value never saves, and the last good value keeps working.
-- **Import/export** (⋯ menu): exports non-default **user** settings as JSON (never machine settings or secrets), or a shareable "profile" later. Import validates per key and reports skipped keys in Output.
+- **Import/export** (⋯ menu), **from the first registry build** (owner decision, see the addendum): exports non-default **user** settings as a JSON file (never machine settings, state or secrets). Import validates per key, keeps the current value for a key it cannot read, and reports skipped keys in Output. Anything tied to one computer, such as a folder path, is a machine setting and stays out, so the file moves between Windows and Linux and doubles as a backup. Named profiles can come later on top of it.
 
 ---
 
@@ -234,7 +234,8 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
      3. move Interface size and Editor into the registry;
      4. a generated dialog with search, changed markers and reset;
      5. Output retention and crash defaults as the first new settings;
-     6. the CLI `settings` command and the generated doc.
+     6. the CLI `settings` command and the generated doc;
+     7. settings export and import (user scope, one JSON file), with tests for a round trip, for a file with unknown or bad keys, and for one written on the other OS.
    - *Why before the dock redesign:* that PR brings the safe-zones port. Without a registry, safe-zone choices become another `view.*` store field and a bespoke dialog section: the "last-minute settings" the owner fears.
    - *Why alongside #21:* registry titles should be strings-file keys from day one, so no literals need migrating later.
 3. **The extension API door (`registerSetting`, `registerSettingsSection`, `api.settings`), in the same PR or right after, before API 1.0.** *Why:* ADR 0007 makes 1.0 depend on features living behind the API unchanged. A settings door added after 1.0 forces a breaking change, and themes (#18) and every extension with options need it.
@@ -254,7 +255,7 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
    - The minimal hardware probe feeds `availability`, which gives the greyed-out-with-reason behaviour #17 asks for.
    - *Why:* the export dialog is the first place where availability changes per machine.
 8. **M6: the Performance section.** Pure registry entries in machine scope. No new mechanism if steps 2 and 7 happened.
-9. **Later, cheap once the registry exists:** customizable shortcuts, theme registry and theme setting, language (after #21), settings import/export or profiles, plugin sources and pins (#18).
+9. **Later, cheap once the registry exists:** customizable shortcuts, theme registry and theme setting, language (after #21), named settings profiles (import/export itself is in step 2), plugin sources and pins (#18).
 
 **Rule to add to CLAUDE.md** (extension-points table): "New setting → **Settings registry**: `registerSetting({ id, scope, schema, default, ... })`. Never add a field to `SettingsSchema` or a section to `SettingsDialog` by hand. Test: default, invalid value rejected, reset, and that it is listed by the generated doc."
 
@@ -294,15 +295,17 @@ Scope key: U user · M machine · P project (`project.json` prefs, an operation)
 
 ## 8. Open questions for the owner
 
-1. Should the safe-zone **targets** travel with the project (the agent and the edit-lint checks see them), or stay a personal view choice? This proposal assumes they travel.
-2. Should the panel layout stay per user (today), or should a project be able to remember its own?
-3. Should agent access be per command (fine-grained), or per category with optional per-command overrides? This proposal generates per-command rows but leads with per-category controls.
-4. Should an "Ask first" action wait as a badge in the AI panel (proposed), or interrupt with a prompt?
-5. Should settings export start now as a JSON file, or wait for a sync or profile idea?
-6. Should Settings stay a dialog (proposed, larger and fixed size) or become a dockable panel?
+1. *(Answered: no, safe zones are a library; see the addendum.)* Should the safe-zone **targets** travel with the project (the agent and the edit-lint checks see them), or stay a personal view choice? This proposal assumes they travel.
+2. *(Answered: per user; see the addendum.)* Should the panel layout stay per user (today), or should a project be able to remember its own?
+3. *(Deferred to the MCP design; see the addendum.)* Should agent access be per command (fine-grained), or per category with optional per-command overrides? This proposal generates per-command rows but leads with per-category controls.
+4. *(Deferred to the MCP design: "Ask first" is an inline card in the conversation, #23.)* Should an "Ask first" action wait as a badge in the AI panel (proposed), or interrupt with a prompt?
+5. *(Answered: now, in the first registry build; see the addendum.)* Should settings export start now as a JSON file, or wait for a sync or profile idea?
+6. *(Answered: a fixed-size dialog with App and Project tabs; see the addendum.)* Should Settings stay a dialog (proposed, larger and fixed size) or become a dockable panel?
 
 ## Addendum: owner decisions (2026-12-01)
 
 - **Safe zones are a library, not a project setting.** Safe-zone sets are reusable assets in the user's library, like brushes in Photoshop. The library holds the built-in sets (TikTok, Reels, Shorts, each with its viewers and devices) and user-made sets (#8) for any aspect ratio. Showing a set is optional and chosen per view. A project stores at most an optional reference to the set it last showed; it never stores the definitions. Settings hold only the library location and defaults such as "show optional areas". This answers open question 1: safe-zone targets do not travel with the project.
 - **The dock layout is per user.** Each user has their own preferred work layout, and presets and saved layouts make switching cheap. The layout stays in user state and is not in Settings.
-- **Agent permissions are deferred** to the MCP design. The owner worries that per-action permissions would be too granular. The suggested direction is to set them per category (editing, exporting, publishing, files outside the project, spending money), with per-action overrides under "advanced". Whether "Ask first" shows as a badge, a request queue or a pop-up is decided at the same time.
+- **Agent permissions are deferred** to the MCP design, and with them "Ask first" (open questions 3 and 4). The owner worries that per-action permissions would be too granular. The suggested direction is to set them per category (editing, exporting, publishing, files outside the project, spending money), with per-action overrides under "advanced". "Ask first" is shown as an inline card in the agent conversation, where the request is made, not as a badge, queue or pop-up (#23).
+- **Import/export exists from the start.** It is part of the first registry build (§6 step 2), not a later extra, so moving between Windows and an Arch-based Linux, or keeping a backup, works from day one. It covers user settings only; machine settings, state and secrets stay on the computer. This answers open question 5.
+- **Settings stays a fixed-size dialog with App and Project tabs.** The owner's reference is Unity: app and engine settings live in a dialog, while project work happens in panels. Settings is not a dockable panel. This answers open question 6.
