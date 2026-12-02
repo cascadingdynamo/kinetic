@@ -8,6 +8,7 @@ import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
+import { loadSettings } from "./settings/registry.js";
 import { App } from "./shell/App.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { useStore } from "./store.js";
@@ -40,5 +41,7 @@ exposeForTests("__kineticTest", {
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);
 
+// The stored settings load first, so the first render already uses them (never rejects: on a
+// failure the defaults are in use).
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+if (root) void loadSettings().then(() => createRoot(root).render(<App menuBar={<MenuBar />} />));

@@ -1,0 +1,252 @@
+/**
+ * The UI settings runtime (`ui/settings/registry.ts`): the registry the dialog, the extension
+ * door and every reader use. The bridge is faked; each test gets a fresh module.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
+import { defineSetting } from "../../src/shared/settings/define.js";
+
+type Scope = "user" | "machine";
+type Runtime = typeof import("../../src/ui/settings/registry.js");
+
+/** A fake `window.kinetic.settings` that keeps values like main does (stored as given). */
+function fakeBridge(initial: Partial<Record<Scope, Record<string, unknown>>> = {}) {
+  const files: Record<Scope, Record<string, unknown>> = {
+    user: { ...initial.user },
+    machine: { ...initial.machine },
+  };
+  const listeners = new Set<(scope: Scope, id: string) => void>();
+  const emit = (scope: Scope, id: string) => {
+    for (const l of listeners) l(scope, id);
+  };
+  const settings = {
+    all: vi.fn(async () => structuredClone(files)),
+    set: vi.fn(async (scope: Scope, id: string, value: unknown) => {
+      files[scope][id] = structuredClone(value);
+      emit(scope, id);
+    }),
+    reset: vi.fn(async (scope: Scope, id: string) => {
+      delete files[scope][id];
+      emit(scope, id);
+    }),
+    onChanged: vi.fn((cb: (scope: Scope, id: string) => void) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    }),
+  };
+  return { files, settings, emit };
+}
+
+let bridge: ReturnType<typeof fakeBridge>;
+let rt: Runtime;
+
+async function start(initial?: Partial<Record<Scope, Record<string, unknown>>>) {
+  bridge = fakeBridge(initial);
+  vi.stubGlobal("window", { kinetic: { settings: bridge.settings } });
+  vi.resetModules();
+  rt = await import("../../src/ui/settings/registry.js");
+  await rt.loadSettings();
+}
+
+/** Waits for promise callbacks queued by the runtime (a re-read after a change). */
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+const ACME = defineSetting({
+  id: "acme.a.b",
+  section: "acme",
+  scope: "user",
+  kind: { type: "number", min: 0, max: 10, step: 1 },
+  default: 2,
+  title: "acme.a.b.title",
+  since: "1.0.0",
+});
+
+beforeEach(() => start());
+afterEach(() => vi.unstubAllGlobals());
+
+describe("the settings runtime", () => {
+  it("lists the core settings and sections at start", () => {
+    expect(rt.listSettings().map((d) => d.id)).toEqual(CORE_SETTINGS.map((d) => d.id));
+    expect(rt.listSections("app").map((s) => s.id)).toEqual(
+      CORE_SECTIONS.filter((s) => s.tab === "app").map((s) => s.id),
+    );
+    expect(rt.listSections("project").map((s) => s.id)).toEqual(["video"]);
+    expect(rt.listSections()).toHaveLength(CORE_SECTIONS.length);
+  });
+
+  it("gives the default when nothing is stored", () => {
+    expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);
+    expect(rt.isChanged("kinetic.appearance.uiScale")).toBe(false);
+    expect(rt.isBad("kinetic.appearance.uiScale")).toBe(false);
+  });
+
+  it("rejects an invalid value without calling the bridge", async () => {
+    await expect(rt.setValue("kinetic.appearance.uiScale", 3)).rejects.toThrow();
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+    expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);
+  });
+
+  it("rejects a check failure with the check's strings key", async () => {
+    await expect(rt.setValue("kinetic.editing.editorCommand", "code")).rejects.toThrow(
+      "settings.editing.editorCommand.fileMissing",
+    );
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+  });
+
+  it("rejects a value that isn't plain JSON without calling the bridge", async () => {
+    await expect(
+      rt.setValue("kinetic.layout.presets", [{ name: "a", layout: { x: undefined } }]),
+    ).rejects.toThrow();
+    await expect(
+      rt.setValue("kinetic.layout.presets", [{ name: "a", layout: Number.NaN }]),
+    ).rejects.toThrow();
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+  });
+
+  it("rejects an id it doesn't know", async () => {
+    await expect(rt.setValue("acme.nope.x", 1)).rejects.toThrow();
+    await expect(rt.resetValue("acme.nope.x")).rejects.toThrow();
+    expect(rt.getValue("acme.nope.x")).toBeUndefined();
+  });
+
+  it("routes a user setting to settings.set('user', …) and isChanged flips", async () => {
+    await rt.setValue("kinetic.appearance.uiScale", 1.5);
+    expect(bridge.settings.set).toHaveBeenCalledWith("user", "kinetic.appearance.uiScale", 1.5);
+    expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1.5);
+    expect(rt.isChanged("kinetic.appearance.uiScale")).toBe(true);
+  });
+
+  it("routes a machine setting to settings.set('machine', …)", async () => {
+    await rt.setValue("kinetic.editing.editorCommand", "kate {file}");
+    expect(bridge.settings.set).toHaveBeenCalledWith(
+      "machine",
+      "kinetic.editing.editorCommand",
+      "kate {file}",
+    );
+  });
+
+  it("shows a new value at once, and the old one again when the write is refused", async () => {
+    bridge.settings.set.mockImplementationOnce(async () => {
+      throw new Error("disk full");
+    });
+    const write = rt.setValue("kinetic.output.reportIncludeSystem", false);
+    expect(rt.getValue("kinetic.output.reportIncludeSystem")).toBe(false);
+    await expect(write).rejects.toThrow("disk full");
+    expect(rt.getValue("kinetic.output.reportIncludeSystem")).toBe(true);
+  });
+
+  it("resetValue calls settings.reset and the default applies", async () => {
+    await start({ user: { "kinetic.output.runsKept": 5 } });
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(5);
+    expect(rt.isChanged("kinetic.output.runsKept")).toBe(true);
+    await rt.resetValue("kinetic.output.runsKept");
+    expect(bridge.settings.reset).toHaveBeenCalledWith("user", "kinetic.output.runsKept");
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+    expect(rt.isChanged("kinetic.output.runsKept")).toBe(false);
+  });
+
+  it("a stored bad value gives the default and isBad", async () => {
+    await start({ user: { "kinetic.appearance.uiScale": "big" } });
+    expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);
+    expect(rt.isBad("kinetic.appearance.uiScale")).toBe(true);
+    expect(rt.isChanged("kinetic.appearance.uiScale")).toBe(false);
+  });
+
+  it("an extension setting keeps its stored value across unregister and register", async () => {
+    const off = rt.registerSetting(ACME);
+    expect(rt.getValue("acme.a.b")).toBe(2);
+    await rt.setValue("acme.a.b", 7);
+    expect(bridge.settings.set).toHaveBeenCalledWith("user", "acme.a.b", 7);
+    off();
+    expect(rt.listSettings().some((d) => d.id === "acme.a.b")).toBe(false);
+    expect(rt.getValue("acme.a.b")).toBeUndefined();
+    expect(bridge.settings.reset).not.toHaveBeenCalled();
+    expect(bridge.files.user["acme.a.b"]).toBe(7);
+    rt.registerSetting(ACME);
+    expect(rt.getValue("acme.a.b")).toBe(7);
+  });
+
+  it("a value stored before its extension registers is used once it does", async () => {
+    await start({ user: { "acme.a.b": 4 } });
+    rt.registerSetting(ACME);
+    expect(rt.getValue("acme.a.b")).toBe(4);
+  });
+
+  it("registering a duplicate id or a bad declaration throws", () => {
+    expect(() => rt.registerSetting(CORE_SETTINGS[0] as (typeof CORE_SETTINGS)[number])).toThrow();
+    rt.registerSetting(ACME);
+    expect(() => rt.registerSetting(ACME)).toThrow();
+    expect(() => rt.registerSetting({ ...ACME, id: "nope" })).toThrow();
+    expect(() => rt.registerSetting({ ...ACME, id: "acme.a.c", default: 99 })).toThrow();
+  });
+
+  it("an unregister function removes only its own registration", () => {
+    const off = rt.registerSetting(ACME);
+    off();
+    rt.registerSetting(ACME);
+    off();
+    expect(rt.listSettings().some((d) => d.id === "acme.a.b")).toBe(true);
+  });
+
+  it("sections register, sort by order within a tab, and unregister", () => {
+    const off = rt.registerSettingsSection({
+      id: "acme",
+      title: "acme.section",
+      tab: "app",
+      order: 15,
+    });
+    expect(rt.listSections("app").map((s) => s.id)).toEqual([
+      "appearance",
+      "acme",
+      "editing",
+      "layout",
+      "output",
+    ]);
+    expect(() =>
+      rt.registerSettingsSection({ id: "acme", title: "acme.section", tab: "app", order: 1 }),
+    ).toThrow();
+    off();
+    expect(rt.listSections("app").some((s) => s.id === "acme")).toBe(false);
+  });
+
+  it("a project setting rejects until a project is open, and reads its default", async () => {
+    rt.registerSetting({ ...ACME, id: "acme.p.q", scope: "project" });
+    expect(rt.getValue("acme.p.q")).toBe(2);
+    await expect(rt.setValue("acme.p.q", 3)).rejects.toThrow("no project open");
+    await expect(rt.resetValue("acme.p.q")).rejects.toThrow("no project open");
+    expect(bridge.settings.set).not.toHaveBeenCalled();
+  });
+
+  it("a change made elsewhere (main, another caller) is read again and announced", async () => {
+    const heard = vi.fn();
+    const off = rt.subscribeSettings(heard);
+    bridge.files.user["kinetic.output.runSizeMb"] = 5;
+    bridge.emit("user", "kinetic.output.runSizeMb");
+    await flush();
+    expect(rt.getValue("kinetic.output.runSizeMb")).toBe(5);
+    expect(heard).toHaveBeenCalled();
+    off();
+    heard.mockClear();
+    await rt.setValue("kinetic.output.runSizeMb", 6);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("getValue gives the same object while nothing changed (useSyncExternalStore)", async () => {
+    await start({ user: { "kinetic.layout.presets": [{ name: "a", layout: {} }] } });
+    const a = rt.getValue("kinetic.layout.presets");
+    expect(rt.getValue("kinetic.layout.presets")).toBe(a);
+    await rt.setValue("kinetic.output.runsKept", 4);
+    expect(rt.getValue("kinetic.layout.presets")).toStrictEqual(a);
+  });
+
+  it("reads before loadSettings give defaults; a failed load leaves the defaults", async () => {
+    bridge = fakeBridge({ user: { "kinetic.output.runsKept": 3 } });
+    bridge.settings.all.mockRejectedValueOnce(new Error("no bridge"));
+    vi.stubGlobal("window", { kinetic: { settings: bridge.settings } });
+    vi.resetModules();
+    rt = await import("../../src/ui/settings/registry.js");
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+    await rt.loadSettings();
+    expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
+  });
+});

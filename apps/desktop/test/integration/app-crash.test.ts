@@ -237,12 +237,41 @@ describe("closed unexpectedly", () => {
       await second.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());
     }
+    // The choices are settings: untick system info, quit, and the next launch remembers it.
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(false);
+    const settingsFile = join(userDataDir, "settings.json");
+    await vi.waitFor(
+      () =>
+        expect(
+          existsSync(settingsFile) &&
+            (JSON.parse(readFileSync(settingsFile, "utf8")) as { values: Record<string, unknown> })
+              .values["kinetic.output.reportIncludeSystem"],
+        ).toBe(false),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // A second window error, then killed again (the setting is on disk already), so the next
+    // launch has a report to view.
+    await second.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui", "ui"]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    await second.kill();
+
+    const third = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
+    expect(await clickButton(third, "View report")).toBe(true);
+    await third.waitFor(
+      `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
+      { label: "the viewer shows the report again" },
+    );
+    expect(await third.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, false]);
     // Close goes back to the dialog; Dismiss ends it.
-    expect(await clickButton(second, "Close")).toBe(true);
-    await second.waitFor(`!!${DIALOG}`, { label: "back to the dialog" });
-    expect(await clickButton(second, "Dismiss")).toBe(true);
-    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
-  }, 90000);
+    expect(await clickButton(third, "Close")).toBe(true);
+    await third.waitFor(`!!${DIALOG}`, { label: "back to the dialog" });
+    expect(await clickButton(third, "Dismiss")).toBe(true);
+    await third.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
+  }, 120000);
 
   it("a window error in a session that then quit cleanly → no dialog", async () => {
     const userDataDir = temp();

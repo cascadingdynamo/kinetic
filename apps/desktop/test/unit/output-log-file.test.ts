@@ -10,7 +10,8 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { REPORT_OUTPUT_LINES, startOutputRun } from "../../src/main/output-log.js";
+import { outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "../../src/main/output-log.js";
+import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   OUTPUT_DETAIL_MAX,
   OUTPUT_TEXT_MAX,
@@ -104,7 +105,7 @@ describe("the output run file", () => {
 describe("the size of a run file", () => {
   it("stops at the cap with one final 'truncated' line", () => {
     const dir = temp();
-    const run = startOutputRun(dir, new Date(), 1, 600);
+    const run = startOutputRun(dir, new Date(), 1, { maxBytes: 600 });
     for (let i = 1; i <= 20; i++) run.append(entry(i, "x".repeat(40)));
     const saved = readFileSync(run.path, "utf8").trimEnd().split("\n");
     expect(saved.length).toBeLessThan(20);
@@ -114,6 +115,60 @@ describe("the size of a run file", () => {
       readFileSync(join(dir, "output", "latest.jsonl"), "utf8"),
     );
     expect(statSync(run.path).size).toBeLessThan(900);
+  });
+});
+
+describe("retention from the settings (kinetic.output.runsKept, runSizeMb)", () => {
+  /** A settings service on a temp folder with `values` set in settings.json. */
+  async function settingsWith(values: Record<string, unknown>) {
+    const service = new SettingsService(await SettingsStores.load(temp()));
+    for (const [id, v] of Object.entries(values)) await service.set("user", id, v);
+    return service;
+  }
+
+  it("defaults: 10 runs of 2 MB, as before the settings", async () => {
+    expect(outputLimits(await settingsWith({}))).toEqual({
+      keepRuns: 10,
+      maxBytes: 2 * 1024 * 1024,
+    });
+  });
+
+  it("with runsKept 3, a fourth run prunes the oldest", async () => {
+    const limits = outputLimits(await settingsWith({ "kinetic.output.runsKept": 3 }));
+    const dir = temp();
+    for (let i = 0; i < 4; i++)
+      startOutputRun(dir, new Date(Date.UTC(2026, 11, 1, 10, i)), 100 + i, limits);
+    const files = readdirSync(join(dir, "output"))
+      .filter((f) => f.startsWith("run-"))
+      .sort();
+    expect(files).toEqual([
+      "run-2026-12-01T10-01-00.000Z-101.jsonl",
+      "run-2026-12-01T10-02-00.000Z-102.jsonl",
+      "run-2026-12-01T10-03-00.000Z-103.jsonl",
+    ]);
+  });
+
+  it("with runSizeMb 1, a run stops at 1 MB", async () => {
+    const limits = outputLimits(await settingsWith({ "kinetic.output.runSizeMb": 1 }));
+    expect(limits.maxBytes).toBe(1024 * 1024);
+    const run = startOutputRun(temp(), new Date(), 1, limits);
+    const text = "x".repeat(1000);
+    for (let i = 1; i <= 1200; i++) run.append(entry(i, text));
+    const size = statSync(run.path).size;
+    expect(size).toBeLessThanOrEqual(1024 * 1024);
+    expect(size).toBeGreaterThan(1024 * 1024 - 2 * 1100);
+    const saved = readFileSync(run.path, "utf8").trimEnd().split("\n");
+    expect(JSON.parse(saved.at(-1) as string).text).toContain("truncated");
+  });
+
+  it("a bad stored value uses the default", async () => {
+    const stores = await SettingsStores.load(temp());
+    await stores.user.set("kinetic.output.runsKept", 0);
+    await stores.user.set("kinetic.output.runSizeMb", "big");
+    expect(outputLimits(new SettingsService(stores))).toEqual({
+      keepRuns: 10,
+      maxBytes: 2 * 1024 * 1024,
+    });
   });
 });
 

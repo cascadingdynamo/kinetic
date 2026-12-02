@@ -15,7 +15,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
-import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
@@ -96,7 +96,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // This run's Output file. Without it Output still works on screen; only the saving is lost.
   let outputRun: OutputRun | undefined;
   try {
-    outputRun = startOutputRun(diagnosticsDir());
+    outputRun = startOutputRun(diagnosticsDir(), new Date(), process.pid, outputLimits(settings));
     const run = outputRun;
     diagnostics.setOutputTail(() => run.tail(REPORT_OUTPUT_LINES));
   } catch (e) {

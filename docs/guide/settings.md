@@ -61,6 +61,17 @@ The page reads and writes the files through `window.kinetic` (`apps/desktop/src/
 - `state.get()` and `state.update(patch)` read and write state.json; a patch may hold only known fields (not `version`), each checked.
 - Every write (`set`, `reset`, `state.update`) is only for the app's own window.
 
+## In the window: the settings runtime
+The page reads and writes settings only through `apps/desktop/src/ui/settings/registry.ts`, never the bridge directly (the Dock and the Settings dialog move to it with the dialog work).
+- `loadSettings()` runs once in `apps/desktop/src/ui/main.tsx`, before the first render: the first frame already uses the stored values. It never rejects; if main can't answer, the defaults are in use. After each change main announces, it reads every value again.
+- `getValue(id)` is the value in use (`resolveValue`: the stored one if valid, else the default), the same object until that setting changes; undefined for an id not registered. `useSetting<T>(id)` (`apps/desktop/src/ui/settings/use-setting.ts`) is the same in a component, kept current.
+- `isChanged(id)`: the value in use differs from the default. `isBad(id)`: a stored value the setting can't use, so the default is in use (not a change).
+- `setValue(id, value)` checks plain JSON, then `schemaOf` (a check's message is its strings key), and rejects without calling main when either fails. Then it routes by scope: user and machine to `settings.set`, project and project-local to the project (until project prefs arrive these reject with "no project open"). The new value is in use at once; a read of every value that lands meanwhile keeps it; if main refuses or can't save it, the old value is back when the promise rejects. `resetValue(id)` does the same with `settings.reset`.
+- A failed save is announced by main's own notice (`settings.notice.saveFailed`), once a session; `setValue` itself shows nothing.
+- `registerSetting(def)` and `registerSettingsSection(def)` add one at run time (an extension, later through the extension API); both throw on an id already registered, and `registerSetting` checks the declaration with `defineSetting`. Each returns its unregister function: it hides the setting and **keeps its stored value**, so registering it again gives the value back. `listSettings()` and `listSections(tab?)` (by `order`) list them; `subscribeSettings(fn)` hears any change.
+
+**Read when used:** main reads the Output retention settings (`kinetic.output.runsKept`, `kinetic.output.runSizeMb`) when a run starts (`outputLimits`), so a change applies from the next launch. The report viewer's two checkboxes are `kinetic.output.reportIncludeOutput` and `kinetic.output.reportIncludeSystem`.
+
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.
 

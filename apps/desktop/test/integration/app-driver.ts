@@ -6,11 +6,13 @@
 import {
   clipboard,
   app as electronApp,
+  ipcMain,
   type KeyboardInputEvent,
   Menu,
   type MouseInputEvent,
   type MouseWheelInputEvent,
 } from "electron";
+import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 
@@ -57,6 +59,33 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/**
+ * The shell has mounted (its key handler and commands are live) this many times: once per page
+ * load. The page renders only after its settings load, so did-finish-load comes before the
+ * shell can take input; the driver says ready (and a reload ends) only after the mount. Listened
+ * for before the app starts, so the first one can't be missed.
+ */
+let mounts = 0;
+const mountWaiters = new Set<() => void>();
+ipcMain.on(SHELL_MOUNTED_CHANNEL, () => {
+  mounts++;
+  for (const w of [...mountWaiters]) w();
+});
+/**
+ * Resolves once more than `seen` mounts have happened. Unbounded here: the harness gives up on a
+ * launch that never says ready ("driver did not start", 30 s), and a reload runs in pageBound.
+ */
+const mountedAfter = (seen: number) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (mounts <= seen) return;
+      mountWaiters.delete(check);
+      resolve();
+    };
+    mountWaiters.add(check);
+    check();
+  });
 
 startWindowApp({
   onFolder: (f) => folders.push(f),
@@ -277,8 +306,10 @@ startWindowApp({
         // navigation, which the window refuses (will-navigate).
         return await pageBound("reload", c.timeoutMs, false, async () => {
           const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
+          const mounted = mountedAfter(mounts);
           wc.reload();
           await loaded;
+          await mounted;
           return { ok: true };
         });
       }
@@ -298,5 +329,5 @@ startWindowApp({
       (e: unknown) => send({ id: m.id, error: errInfo(e) }),
     );
   });
-  send({ ready: true });
+  void mountedAfter(0).then(() => send({ ready: true }));
 });

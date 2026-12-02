@@ -9,6 +9,8 @@ import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { Notice } from "../look/kit/Notice.js";
+import { setValue } from "../settings/registry.js";
+import { useSetting } from "../settings/use-setting.js";
 import { useStore } from "../store.js";
 
 const KIND: Record<CrashReport["kind"], string> = {
@@ -28,11 +30,35 @@ const PART: Record<CrashReport["proc"], string> = {
   worker: "Render worker",
 };
 
+const INCLUDE_OUTPUT = "kinetic.output.reportIncludeOutput" as const;
+const INCLUDE_SYSTEM = "kinetic.output.reportIncludeSystem" as const;
+type Choice = typeof INCLUDE_OUTPUT | typeof INCLUDE_SYSTEM;
+
 export function ReportViewer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const toast = useStore((s) => s.toast);
-  // Both choices are remembered while the app runs, not saved.
-  const [includeOutput, setIncludeOutput] = useState(true);
-  const [includeSystem, setIncludeSystem] = useState(true);
+  // Both choices are settings (Settings, Output), so the next report starts from them. If one
+  // can't be saved (main's own notice says so), the choice still holds here: excluding system
+  // info must work on a full disk too.
+  const [unsaved, setUnsaved] = useState<Partial<Record<Choice, boolean>>>({});
+  const choose = (which: Choice) => (v: boolean) => {
+    setUnsaved((u) => ({ ...u, [which]: v }));
+    void setValue(which, v).then(
+      // saved: the setting shows it now, unless a later click is still on its way
+      () =>
+        setUnsaved((u) => {
+          if (u[which] !== v) return u;
+          const { [which]: _, ...rest } = u;
+          return rest;
+        }),
+      () => {},
+    );
+  };
+  const savedOutput = useSetting<boolean>(INCLUDE_OUTPUT);
+  const savedSystem = useSetting<boolean>(INCLUDE_SYSTEM);
+  const includeOutput = unsaved[INCLUDE_OUTPUT] ?? savedOutput;
+  const includeSystem = unsaved[INCLUDE_SYSTEM] ?? savedSystem;
+  const setIncludeOutput = choose(INCLUDE_OUTPUT);
+  const setIncludeSystem = choose(INCLUDE_SYSTEM);
   const [state, setState] = useState<
     { id: string; report: CrashReport } | { id: string; error: string } | null
   >(null);
