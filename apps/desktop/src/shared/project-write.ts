@@ -25,7 +25,33 @@ export type ProjectWriteProblem =
   /** The change can't be undone (hard rule 3): the pref's current value can't be written back. */
   | { key: "project.write.undoImpossible"; id: string }
   /** Any other refusal (a bad id, a value too large): the reason is in Output. */
-  | { key: "project.write.refused" };
+  | { key: "project.write.refused" }
+  // project-local prefs (main/project-local.ts): the message of a rejected `setLocalPref`
+  /** `.kinetic/prefs.json` is broken or can't be read, so it isn't written over. */
+  | { key: "project.local.unreadable" }
+  /** `.kinetic` (or prefs.json in it) is a link, or `.kinetic` is a file. */
+  | { key: "project.local.notFolder" }
+  /** The write itself failed (no permission, a full disk). */
+  | { key: "project.local.failed" };
+
+const KEYS = new Set<string>([
+  "project.write.noProject",
+  "project.write.unreadable",
+  "project.write.hasErrors",
+  "project.write.readOnly",
+  "project.write.failed",
+  "project.write.changedOutside",
+  "project.write.prefsNotObject",
+  "project.write.refused",
+  "project.local.unreadable",
+  "project.local.notFolder",
+  "project.local.failed",
+]);
+
+/** The problem a key names (a rejected call's message), or undefined for any other text. */
+export function projectWriteProblemOf(key: string): ProjectWriteProblem | undefined {
+  return KEYS.has(key) ? ({ key } as ProjectWriteProblem) : undefined;
+}
 
 /** The two sentences of a problem: what failed, then what to do. */
 export function projectWriteParts(p: ProjectWriteProblem): {
@@ -57,6 +83,12 @@ export function projectWriteParts(p: ProjectWriteProblem): {
       };
     case "project.write.refused":
       return { what: t("project.write.save.what"), fix: t("project.write.refused.fix") };
+    case "project.local.unreadable":
+      return { what: t("project.local.save.what"), fix: t("project.local.unreadable.fix") };
+    case "project.local.notFolder":
+      return { what: t("project.local.save.what"), fix: t("project.local.notFolder.fix") };
+    case "project.local.failed":
+      return { what: t("project.local.save.what"), fix: t("project.local.failed.fix") };
   }
 }
 

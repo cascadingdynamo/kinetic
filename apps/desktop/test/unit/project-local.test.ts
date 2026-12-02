@@ -4,12 +4,15 @@
  * anything, and a `.kinetic` that is a link or a file is never written through.
  */
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,17 +27,20 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const local = (...p: string[]) => join(dir, ".kinetic", ...p);
+const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+/** Loads the prefs and returns them (the load notice aside). */
+const open = async (d = dir) => (await ProjectLocalPrefs.load(d)).prefs;
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
 
 describe("ProjectLocalPrefs", () => {
   it("loading a project without .kinetic creates nothing", async () => {
-    const prefs = await ProjectLocalPrefs.load(dir);
+    const prefs = await open();
     expect(prefs.values()).toEqual({});
     expect(existsSync(local())).toBe(false);
   });
 
   it("the first write creates .kinetic/prefs.json and a .gitignore of *", async () => {
-    const prefs = await ProjectLocalPrefs.load(dir);
+    const prefs = await open();
     await prefs.set("test.view.zoom", 2);
     expect(readJson(local("prefs.json"))).toEqual({
       version: 2,
@@ -50,7 +56,7 @@ describe("ProjectLocalPrefs", () => {
       local("prefs.json"),
       JSON.stringify({ version: 2, values: { "acme.a.b": [1], "test.x.y": 1 }, extra: true }),
     );
-    const prefs = await ProjectLocalPrefs.load(dir);
+    const prefs = await open();
     expect(prefs.values()).toEqual({ "acme.a.b": [1], "test.x.y": 1 });
     await prefs.set("test.x.y", undefined);
     expect(readJson(local("prefs.json"))).toEqual({
@@ -63,7 +69,7 @@ describe("ProjectLocalPrefs", () => {
   it("leaves a .gitignore the user wrote alone", async () => {
     mkdirSync(local());
     writeFileSync(local(".gitignore"), "prefs.json\n");
-    const prefs = await ProjectLocalPrefs.load(dir);
+    const prefs = await open();
     await prefs.set("test.view.zoom", 1);
     expect(readFileSync(local(".gitignore"), "utf8")).toBe("prefs.json\n");
   });
@@ -76,8 +82,8 @@ describe("ProjectLocalPrefs", () => {
       const proj = join(dir, "proj");
       mkdirSync(proj);
       symlinkSync(elsewhere, join(proj, ".kinetic"));
-      const prefs = await ProjectLocalPrefs.load(proj);
-      await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow(/link/);
+      const prefs = await open(proj);
+      await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow("project.local.notFolder");
       expect(existsSync(join(elsewhere, "prefs.json"))).toBe(false);
       expect(existsSync(join(elsewhere, ".gitignore"))).toBe(false);
     },
@@ -90,17 +96,88 @@ describe("ProjectLocalPrefs", () => {
       const target = join(dir, "target.json");
       writeFileSync(target, JSON.stringify({ version: 2, values: {} }));
       symlinkSync(target, local("prefs.json"));
-      const prefs = await ProjectLocalPrefs.load(dir);
-      await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow(/link/);
+      const prefs = await open();
+      await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow("project.local.notFolder");
       expect(readJson(target)).toEqual({ version: 2, values: {} });
     },
   );
 
   it("a .kinetic that is a file: writes are refused, the file stays", async () => {
     writeFileSync(local(), "not a folder");
-    const prefs = await ProjectLocalPrefs.load(dir);
+    const prefs = await open();
     expect(prefs.values()).toEqual({});
-    await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow(/folder/);
+    await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow("project.local.notFolder");
     expect(readFileSync(local(), "utf8")).toBe("not a folder");
+  });
+
+  it("a file with a UTF-8 BOM (a Windows editor) loads as written", async () => {
+    mkdirSync(local());
+    writeFileSync(
+      local("prefs.json"),
+      `\uFEFF${JSON.stringify({ version: 2, values: { "test.x.y": 3 } })}`,
+    );
+    const { prefs, notice } = await ProjectLocalPrefs.load(dir);
+    expect(notice).toBeUndefined();
+    expect(prefs.values()).toEqual({ "test.x.y": 3 });
+    expect(readdirSync(local())).toEqual(["prefs.json"]);
+  });
+
+  it("a broken prefs.json: a notice, no values, the file never moved, writes refused until fixed", async () => {
+    mkdirSync(local());
+    writeFileSync(local("prefs.json"), "{ hand edited, broken");
+    const { prefs, notice } = await ProjectLocalPrefs.load(dir);
+    expect(notice).toEqual({ key: "project.local.notice.damaged" });
+    expect(prefs.values()).toEqual({});
+    expect(readdirSync(local())).toEqual(["prefs.json"]);
+    await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow("project.local.unreadable");
+    expect(readFileSync(local("prefs.json"), "utf8")).toBe("{ hand edited, broken");
+    // the user fixes the file: the next write reads it again and keeps what it holds
+    writeFileSync(local("prefs.json"), JSON.stringify({ version: 2, values: { "test.x.y": 1 } }));
+    await prefs.set("test.view.zoom", 1);
+    expect(readJson(local("prefs.json")).values).toEqual({ "test.x.y": 1, "test.view.zoom": 1 });
+  });
+
+  it.skipIf(isRoot)(
+    "an unreadable prefs.json: a notice, and writes reject instead of pretending",
+    async () => {
+      mkdirSync(local());
+      writeFileSync(local("prefs.json"), JSON.stringify({ version: 2, values: { "test.x.y": 1 } }));
+      chmodSync(local("prefs.json"), 0o000);
+      try {
+        const { prefs, notice } = await ProjectLocalPrefs.load(dir);
+        expect(notice).toEqual({ key: "project.local.notice.unreadable" });
+        await expect(prefs.set("test.view.zoom", 1)).rejects.toThrow("project.local.unreadable");
+      } finally {
+        chmodSync(local("prefs.json"), 0o644);
+      }
+      expect(readJson(local("prefs.json")).values).toEqual({ "test.x.y": 1 });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a linked prefs.json removed after loading: the next write reads again and writes a real file",
+    async () => {
+      mkdirSync(local());
+      const target = join(dir, "target.json");
+      writeFileSync(target, JSON.stringify({ version: 2, values: {} }));
+      symlinkSync(target, local("prefs.json"));
+      const prefs = await open();
+      unlinkSync(local("prefs.json"));
+      await prefs.set("test.view.zoom", 2);
+      expect(readJson(local("prefs.json")).values).toEqual({ "test.view.zoom": 2 });
+      expect(readJson(target)).toEqual({ version: 2, values: {} });
+    },
+  );
+
+  it.skipIf(isRoot)("a write that fails rejects with its key", async () => {
+    const prefs = await open();
+    await prefs.set("test.view.zoom", 1);
+    chmodSync(local(), 0o555);
+    try {
+      await expect(prefs.set("test.view.zoom", 2)).rejects.toThrow("project.local.failed");
+    } finally {
+      chmodSync(local(), 0o755);
+    }
+    expect(readJson(local("prefs.json")).values).toEqual({ "test.view.zoom": 1 });
   });
 });

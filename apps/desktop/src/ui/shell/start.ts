@@ -7,7 +7,6 @@
 import { noticeText } from "../../shared/notices.js";
 import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { installCommandErrorReporter } from "../command-errors.js";
-import { registerDefaultCommands } from "../commands/defaults.js";
 import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { createKineticApi } from "../extension-api/host.js";
@@ -20,7 +19,6 @@ import { takeLanguageNotice } from "../settings/language.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
 export function startShell(toast: (text: string, tone: "warn") => void): () => void {
-  const offCommands = registerDefaultCommands();
   const offProject = registerProjectCommands();
   const offPlaybackCommands = registerPlaybackCommands();
   const offPlayback = startPlayback();
@@ -55,6 +53,5 @@ export function startShell(toast: (text: string, tone: "warn") => void): () => v
     offPlayback();
     offPlaybackCommands();
     offProject();
-    offCommands();
   };
 }

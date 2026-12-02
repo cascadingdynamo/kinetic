@@ -22,6 +22,8 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { applyProjectOperation } from "../../src/main/project-write.js";
+import { checkScopedWrite } from "../../src/main/settings.js";
+import { defineSetting } from "../../src/shared/settings/define.js";
 
 const example = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -254,5 +256,49 @@ describe("applyProjectOperation", () => {
     expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
     expect((r as { reason: string }).reason).toMatch(/id/i);
     expect(read()).toBe(SAMPLE);
+  });
+
+  it("two calls at once in one process: both changes land", async () => {
+    writeFileSync(file(), SAMPLE);
+    const [a, b] = await Promise.all([
+      applyProjectOperation(dir, set("test.prefs.a", 1)),
+      applyProjectOperation(dir, set("test.prefs.b", 2)),
+    ]);
+    expect("inverse" in a && "inverse" in b).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a change whose undo main would refuse (a hand-written value failing its schema) is refused first", async () => {
+    // a core project setting whose stored value is a number from 0 to 10
+    const core = [
+      defineSetting({
+        id: "kinetic.video.level",
+        section: "video",
+        scope: "project",
+        kind: { type: "number", min: 0, max: 10, step: 1 },
+        default: 2,
+        title: "settings.section.video",
+        since: "0.7.0",
+      }),
+    ];
+    const hand = SAMPLE.replace(
+      /\n}\s*$/,
+      ',\n  "prefs": {\n    "kinetic.video.level": "huge"\n  }\n}\n',
+    );
+    writeFileSync(file(), hand);
+    const r = await applyProjectOperation(dir, set("kinetic.video.level", 3), {}, (inverse) => {
+      const p = inverse.payload as { id: string; value?: unknown };
+      try {
+        checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined, core);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    });
+    expect(r).toMatchObject({
+      problem: { key: "project.write.undoImpossible", id: "kinetic.video.level" },
+    });
+    expect(read()).toBe(hand);
   });
 });

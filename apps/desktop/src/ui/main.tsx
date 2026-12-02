@@ -3,6 +3,7 @@
 import { testInput } from "./test-input.js";
 import "./look/index.css";
 import { createRoot } from "react-dom/client";
+import { registerDefaultCommands } from "./commands/defaults.js";
 import { installUiDiagnostics } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
@@ -40,6 +41,10 @@ exposeForTests("__kineticTest", {
     return testInput?.lastPointer ?? null;
   },
 });
+
+// The default commands (Undo and Redo among them) come before any extension, so an extension can
+// never take their keys; they live as long as the page.
+registerDefaultCommands();
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);

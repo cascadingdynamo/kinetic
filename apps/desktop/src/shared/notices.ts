@@ -18,6 +18,9 @@ export type Notice =
   | { key: "settings.notice.badValues" }
   | { key: "settings.notice.saveFailed" }
   | { key: "app.notice.restarted" }
+  // the open project's .kinetic/prefs.json (main/project-local.ts), left as it is
+  | { key: "project.local.notice.damaged" }
+  | { key: "project.local.notice.unreadable" }
   // from the page itself (ui/settings/language.ts): `language` is that language's own name
   | { key: "settings.notice.languageUnavailable"; language: string };
 
@@ -41,6 +44,10 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.saveFailed");
     case "app.notice.restarted":
       return t("app.notice.restarted");
+    case "project.local.notice.damaged":
+      return t("project.local.notice.damaged");
+    case "project.local.notice.unreadable":
+      return t("project.local.notice.unreadable");
     case "settings.notice.languageUnavailable":
       return t("settings.notice.languageUnavailable", { language: n.language });
   }

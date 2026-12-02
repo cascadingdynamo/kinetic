@@ -67,18 +67,29 @@ export type JsonRead<T> =
   /** Couldn't be read: use defaults in memory, never write the file. */
   | { kind: "unreadable"; notice: Notice }
   /** Broken and set aside as `<name>.bad` (or, if that failed, left alone and never written). */
-  | { kind: "reset"; notice: Notice; memoryOnly: boolean };
+  | { kind: "reset"; notice: Notice; memoryOnly: boolean }
+  /** Broken, and left where it is (`setAside: false`): never written until it reads again. */
+  | { kind: "broken" };
+
+/** How `readJsonFile` treats the folder and a broken file. */
+export interface ReadOptions {
+  /** False: a missing folder is a missing file, never created by a read (project-local prefs). */
+  createDir?: boolean;
+  /** False: a broken file stays where it is ("broken") instead of moving to `<name>.bad`. */
+  setAside?: boolean;
+}
 
 /**
- * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A broken file is copied to
- * `<name>.bad` and removed; if that fails, it is left alone and the caller must not write it.
+ * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A leading UTF-8 BOM (some
+ * Windows editors save one) is ignored. A broken file is copied to `<name>.bad` and removed; if
+ * that fails, it is left alone and the caller must not write it. With `setAside: false` a broken
+ * file is never moved: "broken".
  */
 export async function readJsonFile<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  /** False: a missing folder is a missing file, never created by a read (project-local prefs). */
-  createDir = true,
+  { createDir = true, setAside = true }: ReadOptions = {},
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
   let bytes: Buffer;
@@ -91,11 +102,13 @@ export async function readJsonFile<T>(
   }
   let value: T | undefined;
   try {
-    value = parse(JSON.parse(bytes.toString("utf8")));
+    const text = bytes.toString("utf8");
+    value = parse(JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text));
   } catch {
     // corrupt JSON: handled below
   }
   if (value !== undefined) return { kind: "ok", value };
+  if (!setAside) return { kind: "broken" };
   try {
     await writeNewFile((n) => (n === 1 ? `${file}.bad` : `${file}.bad.${n}`), bytes);
     await fsp.rm(file, { force: true });
@@ -258,25 +271,38 @@ export class KeyedFile {
     dir: string,
     name: KeyedFileName,
     ioPart: Partial<SettingsIo> = {},
-    /** False: a missing `dir` is not created by loading (see `readJsonFile`). */
-    createDir = true,
-  ): Promise<{ file: KeyedFile; notice?: Notice }> {
+    /** How the folder and a broken file are treated (see `readJsonFile`). */
+    options: ReadOptions = {},
+  ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, name, parseKeyed, createDir);
+    const read = await readJsonFile(dir, name, parseKeyed, options);
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
       case "ok":
-        return { file: new KeyedFile(dir, name, read.value, io, false) };
+        return { file: new KeyedFile(dir, name, read.value, io, false), read: read.kind };
       case "missing":
-        return { file: new KeyedFile(dir, name, empty(), io, false) };
+        return { file: new KeyedFile(dir, name, empty(), io, false), read: read.kind };
       case "unreadable":
-        return { file: new KeyedFile(dir, name, empty(), io, true), notice: read.notice };
+        return {
+          file: new KeyedFile(dir, name, empty(), io, true),
+          notice: read.notice,
+          read: read.kind,
+        };
       case "reset":
         return {
           file: new KeyedFile(dir, name, empty(), io, read.memoryOnly),
           notice: read.notice,
+          read: read.kind,
         };
+      case "broken":
+        // left where it is: never written over until it reads again (the caller says so)
+        return { file: new KeyedFile(dir, name, empty(), io, true), read: read.kind };
     }
+  }
+
+  /** True when changes stay in memory and are never written (see `load`). */
+  get isMemoryOnly(): boolean {
+    return this.memoryOnly;
   }
 
   /** In memory only, never written: for a session whose files couldn't be updated. */

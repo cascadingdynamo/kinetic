@@ -18,9 +18,6 @@ const step =
     return () => calls.push(`off ${name}`);
   };
 
-vi.mock("../../src/ui/commands/defaults.js", () => ({
-  registerDefaultCommands: step("registerDefaultCommands"),
-}));
 vi.mock("../../src/ui/commands/project.js", () => ({
   registerProjectCommands: step("registerProjectCommands"),
 }));
@@ -96,7 +93,7 @@ describe("shell start", () => {
   });
 
   it.each([
-    "registerDefaultCommands",
+    "registerProjectCommands",
     "installKeyHandler",
     "registerBuiltInCheckSources",
     "settings.notice",
@@ -121,7 +118,10 @@ describe("shell start", () => {
     calls.length = 0;
     stop();
     expect(calls[0]).toBe("off connectProject");
-    expect(calls).toContain("off registerDefaultCommands");
+    expect(calls).toContain("off registerProjectCommands");
+    // the default commands (Undo, Redo...) live for the page: main.tsx registers them before
+    // any extension starts, so an extension can't take their keys
+    expect(calls).not.toContain("off registerDefaultCommands");
     expect(calls).toContain("off settings.onNotice");
   });
 });

@@ -14,6 +14,8 @@ export interface Command {
   category: CommandCategory;
   /** Like "Ctrl+K", "Shift+ArrowLeft" or "Space". */
   shortcut?: string;
+  /** More keys that run it, not shown in menus (Ctrl+Y for Redo). Same rules as `shortcut`. */
+  altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
@@ -21,10 +23,22 @@ export interface Command {
   run: () => void | Promise<void>;
 }
 
-/** Keys the editor keeps for itself (split, delete). No command may bind them. Ctrl+Z and
-    Ctrl+Shift+Z were kept the same way until Undo and Redo took them (`app.undo`, `app.redo`). */
-export const RESERVED_SHORTCUTS = ["S", "Delete"] as const;
+/**
+ * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
+ * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts).
+ */
+export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
 const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
+const KEY_OWNERS = new Map<string, string>(
+  (
+    [
+      ["Ctrl+Z", "app.undo"],
+      ["Ctrl+Shift+Z", "app.redo"],
+      ["Ctrl+Y", "app.redo"],
+    ] as const
+  ).map(([k, id]) => [canonicalShortcut(k), id]),
+);
 
 /** Menu order; categories with no available command are left out of the menu bar. */
 export const CATEGORY_ORDER: CommandCategory[] = [
@@ -50,26 +64,28 @@ function changed() {
 /** Registers a command; returns a function that removes it again. */
 export function registerCommand(c: Command): () => void {
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
-  let key: string | undefined;
-  if (c.shortcut !== undefined) {
-    key = canonicalShortcut(c.shortcut);
-    if (RESERVED.has(key)) {
-      throw new Error(
-        `Shortcut "${c.shortcut}" is reserved and cannot be bound (command "${c.id}")`,
-      );
+  const keys: string[] = [];
+  for (const shortcut of [
+    ...(c.shortcut !== undefined ? [c.shortcut] : []),
+    ...(c.altShortcuts ?? []),
+  ]) {
+    const key = canonicalShortcut(shortcut);
+    if (RESERVED.has(key) && KEY_OWNERS.get(key) !== c.id) {
+      throw new Error(`Shortcut "${shortcut}" is reserved and cannot be bound (command "${c.id}")`);
     }
-    const holder = byShortcut.get(key);
+    const holder = byShortcut.get(key) ?? (keys.includes(key) ? c : undefined);
     if (holder) {
-      throw new Error(`Shortcut "${c.shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
+      throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
     }
+    keys.push(key);
   }
   commands.set(c.id, c);
-  if (key !== undefined) byShortcut.set(key, c);
+  for (const key of keys) byShortcut.set(key, c);
   changed();
   return () => {
     if (commands.get(c.id) !== c) return;
     commands.delete(c.id);
-    if (key !== undefined && byShortcut.get(key) === c) byShortcut.delete(key);
+    for (const key of keys) if (byShortcut.get(key) === c) byShortcut.delete(key);
     changed();
   };
 }

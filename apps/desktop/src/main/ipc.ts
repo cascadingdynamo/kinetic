@@ -34,7 +34,7 @@ import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
-import { ProjectLocalPrefs } from "./project-local.js";
+import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
 import { applyProjectOperation } from "./project-write.js";
 import {
@@ -347,7 +347,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
     session?.close();
     session = next;
-    local = ProjectLocalPrefs.load(next.dir);
+    // a damaged or unreadable .kinetic/prefs.json is left as it is, with one toast
+    local = ProjectLocalPrefs.load(next.dir).then((r) => {
+      if (r.notice) notifyUi(r.notice);
+      return r.prefs;
+    });
     lastPayload = payload;
     wc.send("project:payload", payload);
     await services.settings.state
@@ -366,6 +370,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   const uiContents = (): WebContents | undefined => {
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
+  };
+  /** A toast now, or when the page next starts if it isn't listening yet. */
+  const notifyUi = (notice: Notice) => {
+    const wc = uiContents();
+    if (wc && listening) wc.send("app:notice", notice);
+    else queue(notice);
   };
 
   async function runRequest(dir: string, restore: boolean): Promise<void> {
@@ -466,7 +476,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const run = projectWrites.then(async () => {
       if (!dir || session?.dir !== dir)
         return { problem: { key: "project.write.noProject" as const } };
-      const r = await applyProjectOperation(dir, op);
+      // hard rule 3: the undo of this change must pass the same check as this change
+      const r = await applyProjectOperation(dir, op, {}, (inverse) => {
+        const p = inverse.payload as { id?: unknown; value?: unknown } | null;
+        if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
+        try {
+          checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
+          return null;
+        } catch (err) {
+          return err instanceof Error ? err.message : String(err);
+        }
+      });
       if ("inverse" in r) return { inverse: r.inverse };
       services.diagnostics?.log("warn", "A project change wasn't saved", {
         type: op.type,
@@ -489,11 +509,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     try {
       await prefs.set(id as string, value);
     } catch (err) {
+      const cause = err instanceof LocalPrefsError ? err.cause : err;
       services.diagnostics?.log("warn", "A project-local setting wasn't saved", {
         id,
-        error: String(err),
+        error: String(cause ?? err),
       });
-      throw err;
+      // the page gets the strings key (`projectWriteProblemOf`), never raw English
+      throw new Error(err instanceof LocalPrefsError ? err.key : "project.local.failed");
     }
   });
 
@@ -502,9 +524,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       queue(notice);
     },
     notify(notice) {
-      const wc = uiContents();
-      if (wc && listening) wc.send("app:notice", notice);
-      else queue(notice);
+      notifyUi(notice);
     },
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;

@@ -56,12 +56,32 @@ describe("command registry", () => {
   });
 
   it("reserved shortcut throws", () => {
-    // Ctrl+Z and Ctrl+Shift+Z are Undo and Redo now (commands/defaults.ts, plan Task 10)
-    expect(RESERVED_SHORTCUTS).toEqual(["S", "Delete"]);
+    // Undo and Redo keep their keys for app.undo and app.redo only (plan Task 10)
+    expect(RESERVED_SHORTCUTS).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"]);
     for (const s of RESERVED_SHORTCUTS) {
       expect(() => registerCommand(cmd(`r.${s}`, { shortcut: s }))).toThrow(/reserved/);
+      expect(() => registerCommand(cmd(`r.alt.${s}`, { altShortcuts: [s] }))).toThrow(/reserved/);
     }
-    expect(() => registerCommand(cmd("r.undo", { shortcut: "Ctrl+Z" }))).not.toThrow();
+    expect(() => registerCommand(cmd("r.shift", { shortcut: "Shift+Ctrl+Z" }))).toThrow(/reserved/);
+  });
+
+  it("app.undo and app.redo may take their keys; Ctrl+Y is a second Redo", () => {
+    reg(cmd("app.undo", { shortcut: "Ctrl+Z" }));
+    reg(cmd("app.redo", { shortcut: "Ctrl+Shift+Z", altShortcuts: ["Ctrl+Y"] }));
+    expect(matchShortcut(key("z", { ctrlKey: true }))?.id).toBe("app.undo");
+    expect(matchShortcut(key("Z", { ctrlKey: true, shiftKey: true }))?.id).toBe("app.redo");
+    expect(matchShortcut(key("y", { ctrlKey: true }))?.id).toBe("app.redo");
+    expect(() => registerCommand(cmd("app.undo2", { shortcut: "Ctrl+Y" }))).toThrow(/reserved/);
+    expect(() => registerCommand(cmd("app.redo", { shortcut: "Ctrl+Z" }))).toThrow();
+  });
+
+  it("an alternative shortcut is freed with its command, and can't take a bound key", () => {
+    reg(cmd("a.one", { shortcut: "G" }));
+    expect(() => registerCommand(cmd("a.two", { altShortcuts: ["g"] }))).toThrow(/already bound/);
+    const off = registerCommand(cmd("a.three", { altShortcuts: ["H"] }));
+    expect(matchShortcut(key("h"))?.id).toBe("a.three");
+    off();
+    expect(matchShortcut(key("h"))).toBeUndefined();
   });
 
   it("unregister frees the id and the shortcut", () => {

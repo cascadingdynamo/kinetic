@@ -15,6 +15,7 @@
  * back (hard rule 3).
  */
 import { isPlainJson } from "@kinetic/project";
+import { ipcMessage } from "../../shared/project-error.js";
 import {
   CORE_SECTIONS,
   CORE_SETTINGS,
@@ -249,6 +250,14 @@ export function setProjectValues(prefs: Record<string, unknown>): void {
   announce();
 }
 
+/**
+ * A project is open (every open payload, even one whose project.json gave no prefs): the project
+ * scopes can be written, and main says why if it refuses.
+ */
+export function markProjectOpen(): void {
+  projectOpen = true;
+}
+
 /** The project's project-local prefs (`.kinetic/prefs.json`), read when it opens. */
 export function setLocalValues(values: Record<string, unknown>): void {
   let next: Stored = { ...stored, "project-local": keepEqual(stored["project-local"], values) };
@@ -306,9 +315,14 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
   stored = withValue(stored, scope, id, next);
   announce();
   try {
-    if (scope === "project-local")
-      await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
-    else if (next) await window.kinetic.settings.set(scope, id, next.value);
+    if (scope === "project-local") {
+      try {
+        await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);
+      } catch (e) {
+        // main's reason is a strings key (`projectWriteProblemOf`); drop Electron's wrapper
+        throw new Error(ipcMessage(e));
+      }
+    } else if (next) await window.kinetic.settings.set(scope, id, next.value);
     else await window.kinetic.settings.reset(scope, id);
   } catch (e) {
     // a later write to the same setting owns its value now

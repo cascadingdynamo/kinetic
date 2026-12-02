@@ -68,6 +68,9 @@ export class StateStore {
           store: new StateStore(dir, defaults(), {}, io, read.memoryOnly),
           notice: read.notice,
         };
+      case "broken":
+        // not asked for here (state.json is set aside); kept whole and never written
+        return { store: new StateStore(dir, defaults(), {}, io, true) };
     }
   }
 

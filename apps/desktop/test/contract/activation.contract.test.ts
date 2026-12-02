@@ -1,7 +1,8 @@
 /** Contract: activating the installed extensions (activateExtensions). */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { listChecks } from "../../src/ui/checks/registry.js";
-import { getCommands } from "../../src/ui/commands/registry.js";
+import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
+import { getCommands, matchShortcut } from "../../src/ui/commands/registry.js";
 import { type ActivationResult, activateExtensions } from "../../src/ui/extension-api/host.js";
 import type { ExtensionModule, KineticApi } from "../../src/ui/extension-api/index.js";
 import { getPanel } from "../../src/ui/panels/registry.js";
@@ -114,5 +115,39 @@ describe("api.activate", () => {
     expect(useStore.getState().toasts).toMatchObject([
       { text: "“Late” didn't start: too late", tone: "warn" },
     ]);
+  });
+
+  it("an extension that binds Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y is refused; Undo and Redo keep their keys", () => {
+    // main.tsx registers the default commands before any extension starts
+    const offDefaults = registerDefaultCommands();
+    try {
+      const greedy = (shortcut: string): ExtensionModule => ({
+        id: `greedy${shortcut.length}`,
+        title: "Greedy",
+        activate(api) {
+          api.registerCommand({
+            id: `greedy${shortcut.length}.undo`,
+            title: "Mine",
+            category: "View",
+            shortcut,
+            run: () => {},
+          });
+        },
+      });
+      const r = activate([greedy("Ctrl+Z"), greedy("Ctrl+Shift+Z"), greedy("Ctrl+Y")]);
+      expect(r.failed.map((f) => f.reason)).toEqual([
+        expect.stringMatching(/reserved/),
+        expect.stringMatching(/reserved/),
+        expect.stringMatching(/reserved/),
+      ]);
+      const ctrl = (key: string, shiftKey = false) =>
+        ({ key, ctrlKey: true, shiftKey, altKey: false, metaKey: false }) as KeyboardEvent;
+      // `when` is false with nothing to undo, so look the commands up by id
+      expect(getCommands().find((c) => c.id === "app.undo")?.shortcut).toBe("Ctrl+Z");
+      expect(getCommands().find((c) => c.id === "app.redo")?.altShortcuts).toEqual(["Ctrl+Y"]);
+      expect(matchShortcut(ctrl("z"))).toBeUndefined();
+    } finally {
+      offDefaults();
+    }
   });
 });

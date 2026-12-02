@@ -3,16 +3,36 @@
  * settings.json (`{ "version": 2, "values": { "<setting id>": value } }`; unknown ids and fields
  * kept, atomic writes). They belong to this computer and this project, so they are never shared:
  * creating `.kinetic` also writes `.kinetic/.gitignore` containing `*`, whatever the project's own
- * ignore file says. Loading never creates anything. A `.kinetic` or `prefs.json` that is a link
- * (or a `.kinetic` that is a file) is never written through: a shared project can't make Kinetic
- * write outside its folder.
+ * ignore file says.
+ *
+ * Loading never creates, moves or changes anything: a broken prefs.json stays where it is (the
+ * user may be editing it), with a notice, and so does one Kinetic can't read. While the file isn't
+ * usable no write pretends to succeed: each write reads the file again first, and rejects if it
+ * still can't be used. A `.kinetic` or `prefs.json` that is a link (or a `.kinetic` that is a file)
+ * is never written through: a shared project can't make Kinetic write outside its folder.
+ *
+ * Every rejection's message is a strings key (`ProjectWriteProblem`, shared/project-write.ts); the
+ * cause goes to the caller's log.
  */
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
+import type { Notice } from "../shared/notices.js";
+import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { KeyedFile, type SettingsIo } from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
+
+/** A refused project-local write: its message is the strings key; `cause` is for the log. */
+export class LocalPrefsError extends Error {
+  constructor(
+    readonly key: Extract<ProjectWriteProblem["key"], `project.local.${string}`>,
+    readonly cause?: unknown,
+  ) {
+    super(key);
+    this.name = "LocalPrefsError";
+  }
+}
 
 /** What is at `path` without following a link: "missing", "dir", "file" or "link". */
 async function kindOf(path: string): Promise<"missing" | "dir" | "file" | "link"> {
@@ -26,30 +46,48 @@ async function kindOf(path: string): Promise<"missing" | "dir" | "file" | "link"
   }
 }
 
+/**
+ * Opens the file without changing anything on disk. `usable` false: no values, never written (a
+ * link or a file in the way, a file that is broken or can't be read).
+ */
+async function openFile(
+  folder: string,
+  io: Partial<SettingsIo>,
+): Promise<{ file: KeyedFile; notice?: Notice }> {
+  const none = () => ({ file: KeyedFile.inMemory(folder, LOCAL_FILE, {}) });
+  try {
+    const kind = await kindOf(folder);
+    if (kind === "link" || kind === "file") return none();
+    if (kind === "dir" && (await kindOf(join(folder, LOCAL_FILE))) === "link") return none();
+  } catch {
+    return { ...none(), notice: { key: "project.local.notice.unreadable" } };
+  }
+  const r = await KeyedFile.load(folder, LOCAL_FILE, io, { createDir: false, setAside: false });
+  if (r.read === "broken") return { file: r.file, notice: { key: "project.local.notice.damaged" } };
+  if (r.read === "unreadable")
+    return { file: r.file, notice: { key: "project.local.notice.unreadable" } };
+  return { file: r.file };
+}
+
 export class ProjectLocalPrefs {
   private constructor(
     private readonly folder: string,
-    private readonly file: KeyedFile,
+    private file: KeyedFile,
+    private readonly io: Partial<SettingsIo>,
   ) {}
 
-  /** Loads `<projectDir>/.kinetic/prefs.json`. Never throws: anything unusable reads as no values. */
-  static async load(projectDir: string, io: Partial<SettingsIo> = {}): Promise<ProjectLocalPrefs> {
+  /**
+   * Loads `<projectDir>/.kinetic/prefs.json`. Never throws and never writes. `notice`: the file is
+   * there but broken or unreadable (one toast), so its values aren't in use.
+   */
+  static async load(
+    projectDir: string,
+    io: Partial<SettingsIo> = {},
+  ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
     const folder = join(projectDir, LOCAL_DIR);
-    let usable: boolean;
-    try {
-      const kind = await kindOf(folder);
-      // a missing folder is made on the first write (`ensureFolder`)
-      usable =
-        kind === "missing" ||
-        (kind === "dir" && (await kindOf(join(folder, LOCAL_FILE))) !== "link");
-    } catch {
-      usable = false;
-    }
-    // not usable: no values, and every write is refused by `ensureFolder`
-    const file = usable
-      ? (await KeyedFile.load(folder, LOCAL_FILE, io, false)).file
-      : KeyedFile.inMemory(folder, LOCAL_FILE, {});
-    return new ProjectLocalPrefs(folder, file);
+    const r = await openFile(folder, io);
+    const prefs = new ProjectLocalPrefs(folder, r.file, io);
+    return r.notice ? { prefs, notice: r.notice } : { prefs };
   }
 
   /** The stored values, as in the file (unchecked: read them through `resolveValue`). */
@@ -57,25 +95,42 @@ export class ProjectLocalPrefs {
     return this.file.values();
   }
 
-  /** Stores `value` (undefined removes it). Rejects, changing nothing, if it can't be written. */
+  /**
+   * Stores `value` (undefined removes it). Rejects with a `LocalPrefsError`, changing nothing, when
+   * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails.
+   */
   async set(id: string, value: unknown): Promise<void> {
     await this.ensureFolder();
-    if (value === undefined) await this.file.remove(id);
-    else await this.file.set(id, value);
+    if (this.file.isMemoryOnly) {
+      // the file wasn't usable when it was read: read it again (the user may have fixed it)
+      const again = await openFile(this.folder, this.io);
+      if (again.file.isMemoryOnly) throw new LocalPrefsError("project.local.unreadable");
+      this.file = again.file;
+    }
+    try {
+      if (value === undefined) await this.file.remove(id);
+      else await this.file.set(id, value);
+    } catch (e) {
+      throw new LocalPrefsError("project.local.failed", e);
+    }
   }
 
   /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place. */
   private async ensureFolder(): Promise<void> {
-    const kind = await kindOf(this.folder);
-    if (kind === "link") throw new Error(`${LOCAL_DIR} is a link; Kinetic won't write through it`);
-    if (kind === "file") throw new Error(`${LOCAL_DIR} is a file, not a folder`);
-    if (kind === "missing") await fsp.mkdir(this.folder);
-    if ((await kindOf(join(this.folder, LOCAL_FILE))) === "link")
-      throw new Error(`${LOCAL_DIR}/${LOCAL_FILE} is a link; Kinetic won't write through it`);
     try {
-      await fsp.writeFile(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
+      const kind = await kindOf(this.folder);
+      if (kind === "link" || kind === "file")
+        throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${kind}`);
+      if (kind === "missing") await fsp.mkdir(this.folder);
+      if ((await kindOf(join(this.folder, LOCAL_FILE))) === "link")
+        throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
+      try {
+        await fsp.writeFile(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      throw e instanceof LocalPrefsError ? e : new LocalPrefsError("project.local.failed", e);
     }
   }
 }

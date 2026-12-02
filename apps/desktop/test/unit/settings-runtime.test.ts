@@ -402,4 +402,27 @@ describe("the project scopes (plan Task 10)", () => {
     expect(project.setLocalPref).toHaveBeenLastCalledWith("test.view.zoom", undefined);
     expect(project.applyOperation).not.toHaveBeenCalled();
   });
+
+  it("an open project without prefs in its payload is still open: writes reach main", async () => {
+    rt.registerSetting(FLAG);
+    rt.registerSetting(LOCAL);
+    const project = stubProject(() => ({ problem: { key: "project.write.hasErrors" } }));
+    rt.markProjectOpen();
+    await rt.setValue("test.view.zoom", 4);
+    expect(project.setLocalPref).toHaveBeenCalledWith("test.view.zoom", 4);
+    // main's own refusal (has errors), not "no project open"
+    await expect(rt.setValue("test.prefs.flag", 5)).rejects.toThrow("wasn't saved");
+    expect(project.applyOperation).toHaveBeenCalled();
+  });
+
+  it("a project-local write main refuses rejects with the bare strings key", async () => {
+    rt.registerSetting(LOCAL);
+    const project = stubProject(() => null);
+    project.setLocalPref.mockRejectedValueOnce(
+      new Error("Error invoking remote method 'project:setLocalPref': Error: project.local.failed"),
+    );
+    rt.markProjectOpen();
+    await expect(rt.setValue("test.view.zoom", 4)).rejects.toThrow(/^project\.local\.failed$/);
+    expect(rt.getValue("test.view.zoom")).toBe(2);
+  });
 });

@@ -13,6 +13,7 @@
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
  */
+import { randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -25,6 +26,8 @@ import {
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
 import { ioOf, reasonOf, renameWithRetry, type SettingsIo, syncFolder } from "./keyed-file.js";
+
+let tmpCount = 0;
 
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
@@ -77,22 +80,50 @@ function prefIdOf(call: OperationCall): string {
   return typeof id === "string" ? id : "";
 }
 
+/** Writes in flight, by real file path: calls on one file in this process run one at a time. */
+const inFlight = new Map<string, Promise<unknown>>();
+
+/**
+ * Why the caller would refuse the undo of a change (`inverse`), or null. The forward write is then
+ * refused as `undoImpossible` (hard rule 3): main's own checks, such as a core setting's schema,
+ * run on every call, so an undo that would fail them must stop the change first.
+ */
+export type InverseCheck = (inverse: OperationCall) => string | null;
+
 /**
  * Runs `call` on `<dir>/project.json` and writes the result. Never throws: every failure is a
- * problem (a strings key for the toast) plus a plain reason for the log.
+ * problem (a strings key for the toast) plus a plain reason for the log. Calls on the same file
+ * run one at a time, so two at once both land.
  */
 export async function applyProjectOperation(
   dir: string,
   call: OperationCall,
   ioPart: Partial<SettingsIo> = {},
+  checkInverse?: InverseCheck,
 ): Promise<ProjectWriteResult> {
-  const io = ioOf(ioPart);
   let file = join(dir, "project.json");
   try {
     file = await fsp.realpath(file);
   } catch {
     // missing (or a dangling link): the read below says so
   }
+  const before = inFlight.get(file) ?? Promise.resolve();
+  const run = before.then(() => applyNow(file, call, ioOf(ioPart), checkInverse));
+  const settled = run.catch(() => {});
+  inFlight.set(file, settled);
+  try {
+    return await run;
+  } finally {
+    if (inFlight.get(file) === settled) inFlight.delete(file);
+  }
+}
+
+async function applyNow(
+  file: string,
+  call: OperationCall,
+  io: ReturnType<typeof ioOf>,
+  checkInverse: InverseCheck | undefined,
+): Promise<ProjectWriteResult> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
     let text: string;
@@ -111,6 +142,12 @@ export async function applyProjectOperation(
         return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);
       return refuse({ key: "project.write.refused" }, r.problem);
     }
+    const undo = checkInverse?.(r.inverse) ?? null;
+    if (undo !== null)
+      return refuse(
+        { key: "project.write.undoImpossible", id: prefIdOf(call) },
+        `This change couldn't be undone: ${undo}`,
+      );
     const written = await replaceIfUnchanged(file, bytes, r.text, io);
     if (written === "written") return { inverse: r.inverse };
     if (written !== "changed") return written;
@@ -141,7 +178,8 @@ async function replaceIfUnchanged(
       return refuse({ key: "project.write.readOnly" }, "project.json is read-only");
     return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
   }
-  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  // unique per write, so two writes never share a temp file
+  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
     await io.writeFile(tmp, text);
     await fsp.chmod(tmp, mode).catch(() => {});

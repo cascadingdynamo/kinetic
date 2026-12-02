@@ -192,19 +192,19 @@ export const en = {
     note: "Error toast, first sentence: saving a project setting needs the file read first, and it couldn't be (missing, no permission, not text).",
   },
   "project.write.unreadable.fix": {
-    text: "Check that it exists and is a text file, then try again.",
+    text: "Check that it exists and is UTF-8 text, then try again.",
     slot: "errorFix",
     note: "Follows 'Couldn't read project.json.'.",
   },
   "project.write.changedOutside.what": {
-    text: "project.json kept changing while Kinetic saved.",
+    text: "project.json changed again while saving.",
     slot: "errorWhat",
     note: "Error toast, first sentence: another program (an editor, a sync tool) kept rewriting project.json, so Kinetic didn't write over it and the change wasn't saved. project.json is a file name: keep it as is, lower case.",
   },
   "project.write.changedOutside.fix": {
     text: "Wait for the other program to finish, then try again.",
     slot: "errorFix",
-    note: "Follows 'project.json kept changing while Kinetic saved.'.",
+    note: "Follows 'project.json changed again while saving.'.",
   },
   "project.write.undoImpossible.what": {
     text: "Couldn't change “{id}”: undo can't put its current value back.",
@@ -225,6 +225,37 @@ export const en = {
     text: "Open the project, then try again.",
     slot: "errorFix",
     note: "Follows 'Couldn't save the change.'.",
+  },
+  // The open project's local settings, .kinetic/prefs.json (main/project-local.ts)
+  "project.local.notice.damaged": {
+    text: "This project's local settings file is damaged; using defaults",
+    slot: "toast",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is and uses defaults until it is fixed.",
+  },
+  "project.local.notice.unreadable": {
+    text: "This project's local settings couldn't be read; using defaults",
+    slot: "toast",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). Defaults are in use and the file isn't written.",
+  },
+  "project.local.save.what": {
+    text: "Couldn't save this project's local setting.",
+    slot: "errorWhat",
+    note: "Error, first sentence: a setting kept only on this computer for this project (in .kinetic/prefs.json) wasn't saved. The next sentence says what to do.",
+  },
+  "project.local.unreadable.fix": {
+    text: "Fix or delete .kinetic/prefs.json, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': the file is damaged or can't be read, so Kinetic doesn't write over it. .kinetic/prefs.json is a path: keep it as is.",
+  },
+  "project.local.notFolder.fix": {
+    text: "Make .kinetic in the project a plain folder, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': .kinetic (or the prefs.json in it) is a link, or .kinetic is a file; Kinetic doesn't write through links. .kinetic is a folder name: keep it as is.",
+  },
+  "project.local.failed.fix": {
+    text: "Check that .kinetic can be written to and the disk has space.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': the write failed (no permission, a full disk). The cause goes to the diagnostics log.",
   },
   // The Edit menu (plan Task 10)
   "command.app.undo": {

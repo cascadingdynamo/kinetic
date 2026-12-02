@@ -254,6 +254,17 @@ describe("StateStore.update", () => {
 });
 
 describe("KeyedFile", () => {
+  it("a file saved with a UTF-8 BOM (a Windows editor) reads as written, with no notice", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      `\uFEFF${JSON.stringify({ version: 2, values: { "kinetic.appearance.uiScale": 1.25 } })}`,
+    );
+    const { file, notice } = await KeyedFile.load(dir, "settings.json");
+    expect(notice).toBeUndefined();
+    expect(file.values()).toEqual({ "kinetic.appearance.uiScale": 1.25 });
+    expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
+  });
+
   it("missing file → no values, no notice; a set writes version 2", async () => {
     const { file, notice } = await KeyedFile.load(dir, "settings.json");
     expect(notice).toBeUndefined();

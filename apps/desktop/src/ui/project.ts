@@ -10,7 +10,12 @@ import { reportFailure } from "./command-errors.js";
 import { clearHistory } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
-import { clearProjectValues, setLocalValues, setProjectValues } from "./settings/registry.js";
+import {
+  clearProjectValues,
+  markProjectOpen,
+  setLocalValues,
+  setProjectValues,
+} from "./settings/registry.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -196,6 +201,7 @@ export function connectProject(): () => void {
     if (p.reason === "open") {
       clearHistory();
       clearProjectValues();
+      markProjectOpen();
       void loadLocalPrefs(p.dir);
     }
     if (p.prefs) setProjectValues(p.prefs);

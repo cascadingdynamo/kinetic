@@ -50,7 +50,10 @@ export function registerDefaultCommands(): () => void {
       // Undo and Redo of project changes (ui/history.ts). In a text field the field's own undo
       // runs instead: the key handler leaves typing keys to it.
       id: "app.undo",
-      title: t("command.app.undo"),
+      // read when shown: these register before the language loads (main.tsx)
+      get title() {
+        return t("command.app.undo");
+      },
       category: "Edit",
       shortcut: "Ctrl+Z",
       when: canUndo,
@@ -58,9 +61,13 @@ export function registerDefaultCommands(): () => void {
     },
     {
       id: "app.redo",
-      title: t("command.app.redo"),
+      get title() {
+        return t("command.app.redo");
+      },
       category: "Edit",
       shortcut: "Ctrl+Shift+Z",
+      // the Windows convention, harmless elsewhere
+      altShortcuts: ["Ctrl+Y"],
       when: canRedo,
       run: redo,
     },
