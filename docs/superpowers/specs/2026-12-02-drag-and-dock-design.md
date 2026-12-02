@@ -258,7 +258,7 @@ Every duration is a `--k-dur*` token, so `0ms` under `prefers-reduced-motion` (l
 - **The ghost does not fly back.** It disappears (`snapBack` already does this).
 - **The band brightens without a fade.**
 
-The prototype does the same with a 1 ms override (`index.html:318`–`320`). The app gets it from the tokens, plus `reducedMotion()` in TS. The bump's keyframe uses `--k-dur-fast`, so it is zeroed too, and its class is not added when `reducedMotion()` is true.
+The prototype does the same with a 1 ms override (`index.html:318`–`320`). The app gets it from the tokens, plus `reducedMotion()` in TS. The bump's keyframe uses `--k-dur-snap` (180 ms), so it is zeroed too, and its class is not added when `reducedMotion()` is true.
 
 ## 8. Safe zones as a user library
 

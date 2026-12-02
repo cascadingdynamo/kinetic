@@ -63,7 +63,7 @@
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
   --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
-  --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* panels dimmed mid-drag */
+  --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* the safe-area labels */
   --k-outline-strong: color-mix(
     in oklab,
     var(--k-text) 70%,
@@ -203,7 +203,7 @@
   /* Motion: short and quiet; answers the user's action, never decorates */
   --k-dur-fast: 120ms;
   --k-dur: 220ms;
-  --k-dur-snap: 180ms; /* outlines settling, a dragged panel snapping back */
+  --k-dur-snap: 180ms; /* the drag bar's bump, a dragged panel snapping back */
   --k-ease: cubic-bezier(0.2, 0, 0, 1);
   --k-ease-in: cubic-bezier(0.42, 0, 1, 1); /* the ease-in curve: a ghost flying back */
 }
