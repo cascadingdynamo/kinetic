@@ -94,14 +94,15 @@ git commit -m "docs(dock): dockview gap and size spike findings"
 - `type DockSplit = { t: "split"; dir: "row" | "col"; kids: DockTree[]; sizes: number[] }` (sizes are fractions that sum to 1)
 - `type DockTree = DockLeaf | DockSplit`
 - `normalize`, `removePanel(tree, pid) → { tree: DockTree | null; lone: string | null }`, `addTab(tree, gid, pid, index)`, `wrapLeaves(tree, W, side, leaf, share)`, `shape(tree)`, `leavesOf`, `groupOf`. These are ported from `index.html:692`–`774`, behaviour unchanged.
-- `layoutRects(tree, area: Rect, gap: number) → Map<string, Rect>` (group id → box), using the formula from Task 1 (`docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`): in a split of n children, each child's drawn length is its gross px size − gap·(n − 1)/n, and child i starts at the sum of the gross sizes before it + i·gap/n. Gross px come from the same largest-remainder function as `toSerialized`, so the drawn slot and the loaded layout are one computation.
+- `layoutRects(tree, area: Rect, gap: number, floorOf?) → Map<string, Rect>` (group id → box; `floorOf` as for `toSerialized`, so a group at its floor is drawn where it lands), using the formula from Task 1 (`docs/superpowers/spikes/2026-12-02-dock-geometry-spike.md`): in a split of n children, each child's drawn length is its gross px size − gap·(n − 1)/n, and child i starts at the sum of the gross sizes before it + i·gap/n. Gross px come from the same largest-remainder function as `toSerialized`, so the drawn slot and the loaded layout are one computation.
 - `fromSerialized(j: SerializedLayout, gap: number): DockTree`
   - Dockview's `toJSON` sizes are **net** of the gap (siblings sum to parent − (n − 1)·gap). Add the share back before making fractions: `gross_i = size_i + gap·(n − 1)/n`, `fraction_i = gross_i / Σ gross`. Without it the fractions are biased by up to ~1.8 px at 1280 px.
-- `toSerialized(tree, size: { width; height }, gap: number, panels: SerializedLayout["panels"], floorOf: (groupId) => { width: number; height: number }) → SerializedLayout`
+- `toSerialized(tree, size: { width; height }, gap: number, panels: SerializedLayout["panels"], floorOf: (groupId) => { width: number; height: number }, activeGroup?: string) → SerializedLayout`
   - Sizes are **gross** whole px (they include the gap share), by largest remainder, summing exactly to the split's length along its axis. That length is the parent's orthogonal drawn length, which can be fractional: round it before splitting. Dockview rounds fractional sizes itself, so floats would drift by up to 1 px.
   - The root's `size` is the dock's orthogonal length; `grid.width`/`grid.height` are the dock's size.
   - Every `panels` entry gets `minimumWidth` **and** `minimumHeight` from `floorOf` of its group (Task 4 supplies `floorOf`; until then tests pass a constant). Old stamps in the input are replaced.
-  - `activeGroup` is kept when that group still exists.
+  - `activeGroup` (the optional last parameter: a `DockTree` holds none) is kept when that group still exists.
+  - Added in the Task 2 review: the tree is normalized first; no size goes below its group's floor (raised, the px taken from the siblings, the last first) unless the dock is too small for the floors; a nested split's sub-px rest (`L − round(L)`) goes to its last child in `layoutRects`, as Dockview's `distributeEmptySpace` does.
 - **Always go through the converters.** Never load Dockview's own `toJSON` output back with `fromJSON` directly: the net sizes are rescaled and drift by up to ~1.8 px a round trip. Every load is `toSerialized(fromSerialized(j, gap), …)`.
 
 Steps:
@@ -360,6 +361,9 @@ Steps:
   - add: `strips()`, `setMakingRoom` on `KTab`, and the fresh-group fade in `slideFrom`;
   - delete: `measure`, `measureStack`, `lift`, the twins and the inert tab.
 - Delete: `apps/desktop/src/ui/layout/tree.ts` and its tests. Move `presets.ts` onto `dock-tree.ts` through the converters, so presets are built as trees and serialised.
+  - **Hand-off from Task 2:** until then, preset JSON holds GROSS sizes and is read with `fromSerialized(j, 0)`. Never read it with the real gap: that biases every preset by 1–3 px with no error. Once presets are trees, gap 0 has no caller left; drop that reading from the doc comment.
+  - Move `SerializedLayout` into `dock-tree.ts` (it comes from `tree.ts` today) and update the imports test's allowed list. Point `regions.ts`' `Rect` users at `dock-tree`'s `Rect`.
+  - `dragDeps` calls `fromSerialized(toJSON(), gap)` on Dockview's live JSON, which is not validated: an empty group would be dropped silently, so the pure boxes would disagree.
 - Rewrite: `apps/desktop/test/integration/app-drag.test.ts`
 - Modify: `apps/desktop/src/ui/test-hooks.ts` (layout hook: `targets`, `previewDrop`, `onDropHover`)
 

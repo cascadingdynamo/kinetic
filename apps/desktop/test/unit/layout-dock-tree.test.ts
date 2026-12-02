@@ -162,8 +162,84 @@ function randomTree(rand: () => number): DockTree {
   return mk(rand() < 0.5 ? "row" : "col", 0, maxGroups);
 }
 
-const rectsOf = (t: DockTree, area: Rect, gap: number) => layoutRects(t, area, gap);
+const rectsOf = (t: DockTree, area: Rect, gap: number) => layoutRects(t, area, gap, FLOOR);
 const AREA: Rect = { x: 0, y: 0, w: DOCK.width, h: DOCK.height };
+
+/** A tree from JSON whose sizes are already gross (presets.ts writes gross sizes): with gap 0
+    nothing is added back. */
+const fromGross = (j: SerializedLayout) => fromSerialized(j, 0);
+
+/** Dockview's own layout of a loaded JSON, written from its source (dockview-core.js), not from
+    dock-tree.ts: `Splitview` saves proportions from the loaded sizes (constructor, 1451–1462),
+    `layout` sets each view to round(proportion × length) (1655–1680), `distributeEmptySpace` gives
+    what is left to the views from the LAST one back (1690–1713, no clamps here: every size is
+    above its minimum), and `layoutViews` spends the margin (1742–1789). A branch child is laid
+    out with its drawn size and its parent's orthogonal size, and its own splitview runs along that
+    orthogonal size (`BranchNode.layout`). Also records, per branch, the length its splitview got,
+    so the JSON's sizes can be checked against it. */
+function dockviewLayout(j: SerializedLayout, gap: number) {
+  const boxes = new Map<string, Rect>();
+  const splits: { sizes: number[]; length: number }[] = [];
+  const lay = (
+    n: JNode,
+    length: number,
+    ortho: number,
+    horizontal: boolean,
+    x: number,
+    y: number,
+  ) => {
+    const ks = kidsOf(n);
+    const sizes = ks.map((k) => k.size ?? 0);
+    splits.push({ sizes, length });
+    const total = sizes.reduce((a, b) => a + b, 0);
+    const items = sizes.map((s) => Math.round((s / total) * length));
+    let delta = length - items.reduce((a, b) => a + b, 0);
+    for (let i = items.length - 1; delta !== 0 && i >= 0; i--) {
+      items[i] = (items[i] as number) + delta;
+      delta = 0;
+    }
+    const margin = (gap * (ks.length - 1)) / ks.length;
+    let left = 0;
+    ks.forEach((k, i) => {
+      const drawn = (items[i] as number) - margin;
+      const off = i === 0 ? 0 : left + (i / (ks.length - 1)) * margin;
+      left += items[i] as number;
+      const bx = horizontal ? x + off : x;
+      const by = horizontal ? y : y + off;
+      if (k.type === "leaf")
+        boxes.set(
+          (k.data as JLeafData).id,
+          horizontal ? { x: bx, y: by, w: drawn, h: ortho } : { x: bx, y: by, w: ortho, h: drawn },
+        );
+      else lay(k, ortho, drawn, !horizontal, bx, by);
+    });
+  };
+  const h = j.grid.orientation === "HORIZONTAL";
+  lay(rootOf(j), h ? j.grid.width : j.grid.height, h ? j.grid.height : j.grid.width, h, 0, 0);
+  return { boxes, splits };
+}
+
+const nearRects = (got: Map<string, Rect>, want: Map<string, Rect>, eps: number, what: string) => {
+  expect([...got.keys()].sort(), what).toEqual([...want.keys()].sort());
+  for (const [id, r] of want)
+    for (const k of ["x", "y", "w", "h"] as const)
+      expect(Math.abs((got.get(id) as Rect)[k] - r[k]), `${what} ${id}.${k}`).toBeLessThanOrEqual(
+        eps,
+      );
+};
+
+/** row[a, col[b, row[c, d]], e] with Edit's shares: the inner row splits the col's drawn width,
+    1280·0.56 → 717 gross − 8/3 = 714.33 px, which is fractional. */
+const nested = () =>
+  split(
+    "row",
+    [
+      leaf("a", ["a"]),
+      split("col", [leaf("b", ["b"]), split("row", [leaf("c", ["c"]), leaf("d", ["d"])])]),
+      leaf("e", ["e"]),
+    ],
+    [0.2, 0.56, 0.24],
+  );
 
 describe("dock tree: removal (test-tree.cjs 194–198)", () => {
   it("remove Timeline from Edit", () => {
@@ -192,6 +268,15 @@ describe("dock tree: removal (test-tree.cjs 194–198)", () => {
     const { tree, lone } = removePanel(t, "y");
     expect(lone).toBeNull();
     expect(groupOf(tree as DockTree, "x")).toEqual(leaf("a", ["x", "z"], "x"));
+  });
+
+  it("removing a panel that is not in the tree gives an equal copy and no lone group", () => {
+    const t = edit();
+    const before = JSON.stringify(t);
+    const r = removePanel(t, "nope");
+    expect(r).toEqual({ tree: t, lone: null });
+    expect(r.tree).not.toBe(t);
+    expect(JSON.stringify(t)).toBe(before);
   });
 
   it("removing the only panel leaves no tree", () => {
@@ -374,6 +459,30 @@ describe("layoutRects (Task 1 measurements)", () => {
     expect(c.x + c.w).toBeCloseTo(4 + 1280, 9);
   });
 
+  it("a nested split's leftover sub-px goes to its last child, as Dockview's distributeEmptySpace does", () => {
+    const r = rectsOf(nested(), AREA, GAP);
+    // the inner row splits 714.33: gross 357 + 357 (= round), and the 1/3 px left goes to d
+    const col = 717 - 8 / 3;
+    expect((r.get("c") as Rect).w).toBeCloseTo(357 - 2, 9);
+    expect((r.get("d") as Rect).w).toBeCloseTo(col - 357 - 2, 9); // 355.33
+    expect((r.get("d") as Rect).w).toBeCloseTo(1066 / 3, 9);
+    expect((r.get("d") as Rect).x + (r.get("d") as Rect).w).toBeCloseTo(256 + 4 / 3 + col, 9); // the col starts at 256 + 1·4/3;
+    nearRects(
+      r,
+      dockviewLayout(toSerialized(nested(), DOCK, GAP, panelsFor(nested()), FLOOR), GAP).boxes,
+      1e-6,
+      "nested",
+    );
+  });
+
+  it("the root is laid out at whole px, as Dockview's grid is", () => {
+    const r = rectsOf(edit(), { x: 4, y: 4, w: 1279.6, h: 743.4 }, GAP);
+    const g3 = r.get("g3") as Rect;
+    const g4 = r.get("g4") as Rect;
+    expect(g3.x + g3.w).toBeCloseTo(4 + 1280, 9);
+    expect(g4.y + g4.h).toBeCloseTo(4 + 743, 9);
+  });
+
   it("a root holding one leaf fills the area", () => {
     expect(rectsOf(leaf("1", ["preview"]), AREA, GAP).get("1")).toEqual(AREA);
   });
@@ -412,6 +521,11 @@ describe("converters: net → gross", () => {
     } as unknown as SerializedLayout;
     const t = fromSerialized(j, GAP) as DockSplit;
     expect(t.dir).toBe("row");
+    [256, 717, 307].forEach((g, i) => {
+      expect(Math.abs((t.sizes[i] as number) - g / 1280), `fraction ${i}`).toBeLessThanOrEqual(
+        1e-5,
+      );
+    });
     const out = toSerialized(t, DOCK, GAP, j.panels, FLOOR);
     const sizes = allSizes(out);
     expect(sizes).toEqual([256, 717, 307]);
@@ -458,10 +572,6 @@ describe("converters: built-in presets", () => {
     expect(allSizes(out)).toEqual([521, 256, 717, 307, 223]);
   });
 });
-
-/** A tree from JSON whose sizes are already gross (presets.ts writes gross sizes): with gap 0
-    nothing is added back. */
-const fromGross = (j: SerializedLayout) => fromSerialized(j, 0);
 
 describe("converters: details", () => {
   it("a root holding one leaf converts both ways", () => {
@@ -584,6 +694,99 @@ describe("converters: details", () => {
     expect(drawn).toBeGreaterThan(0);
   });
 
+  it("a split nested under a three-child split splits its rounded drawn length", () => {
+    const out = toSerialized(nested(), DOCK, GAP, panelsFor(nested()), FLOOR);
+    const col = kidsOf(rootOf(out))[1] as JNode;
+    expect(col.size).toBe(717);
+    expect(kidsOf(col).reduce((a, k) => a + (k.size ?? 0), 0)).toBe(744);
+    const inner = kidsOf(col)[1] as JNode;
+    const sizes = kidsOf(inner).map((k) => k.size ?? 0);
+    for (const s of sizes) expect(Number.isInteger(s)).toBe(true);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBe(714); // round(717 − 8/3)
+  });
+
+  it("a panel missing from `panels` gets a default entry with both minimums", () => {
+    const out = toSerialized(leaf("1", ["x"]), DOCK, GAP, {}, FLOOR);
+    expect(out.panels).toEqual({
+      x: { id: "x", contentComponent: "x", minimumWidth: 60, minimumHeight: 60 },
+    });
+  });
+
+  it("normalizes the tree first, so Dockview's alternating orientations always hold", () => {
+    const flat = split(
+      "row",
+      [leaf("a", ["a"]), split("row", [leaf("b", ["b"]), leaf("c", ["c"])], [0.5, 0.5])],
+      [0.5, 0.5],
+    );
+    const p = panelsFor(flat);
+    const out = toSerialized(flat, DOCK, GAP, p, FLOOR);
+    expect(out).toEqual(toSerialized(normalize(flat), DOCK, GAP, p, FLOOR));
+    expect(allSizes(out)).toEqual([640, 320, 320]);
+    const lone = split("col", [split("row", [leaf("a", ["a"]), leaf("b", ["b"])])], [1]);
+    const out2 = toSerialized(lone, DOCK, GAP, panelsFor(lone), FLOOR);
+    expect(out2.grid.orientation).toBe("HORIZONTAL");
+    expect(validateLayout(out2, ["a", "b"])).toBe(true);
+    nearRects(rectsOf(lone, AREA, GAP), rectsOf(normalize(lone), AREA, GAP), 0, "lone");
+  });
+
+  describe("sizes never go negative or below the stamped floor", () => {
+    const row3 = (sizes: number[]) =>
+      split("row", [leaf("a", ["a"]), leaf("b", ["b"]), leaf("c", ["c"])], sizes);
+
+    it("a group below its floor takes the space from its siblings, the last one first", () => {
+      // spike, Step 3: Checks at min 300 took the space from Inspector (to its own min), then Preview
+      const floorOf = (g: string) =>
+        g === "a" ? { width: 300, height: 60 } : { width: 60, height: 60 };
+      const t = row3([0.05, 0.75, 0.2]); // 64, 960, 256
+      const out = toSerialized(t, DOCK, GAP, panelsFor(t), floorOf);
+      expect(allSizes(out)).toEqual([300, 920, 60]);
+      const r = layoutRects(t, AREA, GAP, floorOf);
+      expect((r.get("a") as Rect).w).toBeCloseTo(300 - 8 / 3, 9);
+      nearRects(r, dockviewLayout(out, GAP).boxes, 1e-6, "clamped");
+    });
+
+    it("a fractional floor is met with whole px", () => {
+      const floorOf = (g: string) =>
+        g === "a" ? { width: 240.5, height: 60 } : { width: 60, height: 60 };
+      const t = row3([0.05, 0.75, 0.2]);
+      expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floorOf))[0]).toBe(241);
+    });
+
+    it("a split's floor is its children's: summed along its axis, the largest across it", () => {
+      const floorOf = (g: string) =>
+        g === "b" ? { width: 400, height: 60 } : { width: 60, height: 60 };
+      const t = split(
+        "row",
+        [leaf("a", ["a"]), split("col", [leaf("b", ["b"]), leaf("c", ["c"])])],
+        [0.8, 0.2],
+      );
+      expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), floorOf)).slice(0, 2)).toEqual([
+        880, 400,
+      ]);
+    });
+
+    it("a tiny share is raised to the floor, and never drawn negative even with no floors", () => {
+      const t = split("row", [leaf("a", ["a"]), leaf("b", ["b"])], [0.0001, 0.9999]);
+      expect(allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), FLOOR))).toEqual([60, 1220]);
+      const bare = layoutRects(t, AREA, GAP);
+      for (const r of bare.values()) expect(r.w).toBeGreaterThanOrEqual(0);
+      const none = () => ({ width: 0, height: 0 });
+      for (const s of allSizes(toSerialized(t, DOCK, GAP, panelsFor(t), none)))
+        expect(s).toBeGreaterThanOrEqual(GAP / 2);
+    });
+
+    it("a dock too small for every floor shares its length by the floors", () => {
+      const t = row3([0.1, 0.1, 0.8]);
+      const out = toSerialized(t, { width: 100, height: 100 }, GAP, panelsFor(t), FLOOR);
+      expect(allSizes(out)).toEqual([34, 33, 33]);
+    });
+
+    it("an invalid tree (a negative or non-finite share) throws", () => {
+      expect(() => toSerialized(row3([-0.2, 0.6, 0.6]), DOCK, GAP, {}, FLOOR)).toThrow();
+      expect(() => layoutRects(row3([Number.NaN, 0.5, 0.5]), AREA, GAP)).toThrow();
+    });
+  });
+
   it("a layout saved before the rename (problems) still converts after migrateLayout", () => {
     const FIXTURE = new URL("../fixtures/layout/default-layout.json", import.meta.url);
     const old = JSON.parse(readFileSync(FIXTURE, "utf8")) as SerializedLayout;
@@ -652,34 +855,30 @@ describe("converters: 200 random trees", () => {
     }
   });
 
-  it("layoutRects and toSerialized are one computation: boxes follow the JSON's gross sizes", () => {
+  it("every split's sizes are whole px summing exactly to its rounded length", () => {
+    const rand = rng(31);
+    for (let i = 0; i < CASES; i++) {
+      const t = randomTree(rand);
+      const size = SIZES[i % 2] as typeof DOCK;
+      const { splits } = dockviewLayout(toSerialized(t, size, GAP, panelsFor(t), FLOOR), GAP);
+      for (const sp of splits) {
+        for (const v of sp.sizes) expect(Number.isInteger(v), `case ${i}`).toBe(true);
+        expect(
+          sp.sizes.reduce((a, b) => a + b, 0),
+          `case ${i}`,
+        ).toBe(Math.round(sp.length));
+      }
+    }
+  });
+
+  it("layoutRects draws what Dockview lays out from toSerialized's JSON (to 1e-6 px)", () => {
     const rand = rng(99);
     for (let i = 0; i < CASES; i++) {
       const t = randomTree(rand);
-      const j = toSerialized(t, DOCK, GAP, panelsFor(t), FLOOR);
-      const rects = rectsOf(t, AREA, GAP);
-      // walk the JSON with Dockview's formula (spike, Step 1) and compare every leaf box
-      const walk = (n: JNode, horizontal: boolean, r: Rect): void => {
-        if (n.type === "leaf") {
-          const got = rects.get((n.data as JLeafData).id) as Rect;
-          for (const k of ["x", "y", "w", "h"] as const)
-            expect(Math.abs(got[k] - r[k]), `case ${i} ${k}`).toBeLessThanOrEqual(1e-6);
-          return;
-        }
-        const ks = kidsOf(n);
-        const share = (GAP * (ks.length - 1)) / ks.length;
-        let p = 0;
-        ks.forEach((k, idx) => {
-          const s = k.size ?? 0;
-          const off = p + (idx * GAP) / ks.length;
-          const box = horizontal
-            ? { x: r.x + off, y: r.y, w: s - share, h: r.h }
-            : { x: r.x, y: r.y + off, w: r.w, h: s - share };
-          walk(k, !horizontal, box);
-          p += s;
-        });
-      };
-      walk(rootOf(j), j.grid.orientation === "HORIZONTAL", AREA);
+      const size = SIZES[i % 2] as typeof DOCK;
+      const area = { x: 0, y: 0, w: size.width, h: size.height };
+      const j = toSerialized(t, size, GAP, panelsFor(t), FLOOR);
+      nearRects(rectsOf(t, area, GAP), dockviewLayout(j, GAP).boxes, 1e-6, `case ${i}`);
     }
   });
 });
@@ -688,11 +887,12 @@ describe("dock-tree.ts imports", () => {
   const src = readFileSync(new URL("../../src/ui/layout/dock-tree.ts", import.meta.url), "utf8");
 
   it("imports nothing but types from ./tree.js or dockview-core", () => {
-    const imports = [...src.matchAll(/^\s*import\b[^;]*?from\s+["']([^"']+)["']/gms)];
+    const imports = [...src.matchAll(/^\s*(?:import|export)\b[^;]*?from\s+["']([^"']+)["']/gms)];
     for (const m of imports) {
       expect(m[0]).toMatch(/^\s*import\s+type\b/);
       expect(["./tree.js", "dockview-core"]).toContain(m[1]);
     }
+    expect(src).not.toMatch(/^\s*import\s*["']/m); // a bare side-effect import
     expect(src).not.toMatch(/\brequire\(|\bimport\(/);
   });
 

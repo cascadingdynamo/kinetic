@@ -177,14 +177,78 @@ function wholePx(fractions: readonly number[], total: number): number[] {
   return px;
 }
 
-/** The gross whole-px sizes of a split's children, given the split's length along its axis
-    (rounded first: Dockview lays out whole px). Shared by `layoutRects` and `toSerialized`, so the
-    drawn slot and the loaded layout are one computation. */
-const grossOf = (n: DockSplit, length: number): number[] => wholePx(n.sizes, Math.round(length));
 const shareOf = (gap: number, n: number): number => (gap * (n - 1)) / n;
+const NO_FLOOR = (): Floor => ({ width: 0, height: 0 });
 
-/** Every group's drawn box in `area` (the dock's content box), keyed by group id. */
-export function layoutRects(tree: DockTree, area: Rect, gap: number): Map<string, Rect> {
+/** The whole px a node needs along an axis ("w" or "h"): a group's floor, rounded up; a split's
+    children's summed along its own axis and the largest across it (Dockview's `BranchNode`
+    minimum works the same way). A child never needs less than its gap share, so nothing is drawn
+    below zero. */
+function floorAlong(
+  n: DockTree,
+  axis: "w" | "h",
+  gap: number,
+  floorOf: (g: string) => Floor,
+): number {
+  if (n.t === "leaf") return Math.ceil(axis === "w" ? floorOf(n.id).width : floorOf(n.id).height);
+  const share = Math.ceil(shareOf(gap, n.kids.length));
+  const kids = n.kids.map((k) => Math.max(share, floorAlong(k, axis, gap, floorOf)));
+  return (n.dir === "row") === (axis === "w") ? kids.reduce((x, y) => x + y, 0) : Math.max(...kids);
+}
+
+/** How a split spends `length` along its axis. The one computation behind both `layoutRects` and
+    `toSerialized`, so the drawn slot and the loaded layout agree.
+    - `gross`: whole px summing exactly to `length` rounded (Dockview loads whole px), by largest
+      remainder. A child below its floor is raised to it and the px come from its siblings that
+      have room, the last one first (as Dockview clamps on load; spike, Step 3). Only when the
+      floors alone don't fit is the length shared out by the floors instead.
+    - `drawn`: gross − gap·(n − 1)/n. The last child also gets `length − round(length)`: a nested
+      split is laid out at a fractional length and Dockview's `distributeEmptySpace` gives that
+      sub-px rest to the last view.
+    Throws on a negative or non-finite share: the tree is invalid. */
+function splitPx(
+  n: DockSplit,
+  length: number,
+  gap: number,
+  floorOf: (g: string) => Floor,
+): { gross: number[]; drawn: number[] } {
+  if (n.sizes.length !== n.kids.length || n.sizes.some((f) => !Number.isFinite(f) || f < 0))
+    throw new Error(`dock tree: invalid split sizes ${JSON.stringify(n.sizes)}`);
+  const total = Math.round(length);
+  const share = shareOf(gap, n.kids.length);
+  const axis = n.dir === "row" ? "w" : "h";
+  const mins = n.kids.map((k) => Math.max(Math.ceil(share), floorAlong(k, axis, gap, floorOf)));
+  let gross: number[];
+  if (mins.reduce((x, y) => x + y, 0) >= total) gross = wholePx(mins, total);
+  else {
+    gross = wholePx(n.sizes, total);
+    gross.forEach((_, i) => {
+      let need = (mins[i] as number) - (gross[i] as number);
+      if (need <= 0) return;
+      gross[i] = mins[i] as number;
+      for (let j = gross.length - 1; need > 0 && j >= 0; j--) {
+        if (j === i) continue;
+        const give = Math.min(need, (gross[j] as number) - (mins[j] as number));
+        if (give <= 0) continue;
+        gross[j] = (gross[j] as number) - give;
+        need -= give;
+      }
+    });
+  }
+  const drawn = gross.map((g) => g - share);
+  drawn[drawn.length - 1] = (drawn[drawn.length - 1] as number) + (length - total);
+  return { gross, drawn };
+}
+
+/** Every group's drawn box in `area` (the dock's content box), keyed by group id. The root is
+    laid out at whole px, as Dockview's grid is. `floorOf` must be the one `toSerialized` gets
+    (Task 4's floors), or the boxes can differ where a group sits at its floor. */
+export function layoutRects(
+  tree: DockTree,
+  area: Rect,
+  gap: number,
+  floorOf: (groupId: string) => Floor = NO_FLOOR,
+): Map<string, Rect> {
   const out = new Map<string, Rect>();
   const rec = (n: DockTree, r: Rect): void => {
     if (n.t === "leaf") {
@@ -192,12 +256,11 @@ export function layoutRects(tree: DockTree, area: Rect, gap: number): Map<string
       return;
     }
     const row = n.dir === "row";
-    const px = grossOf(n, row ? r.w : r.h);
-    const share = shareOf(gap, px.length);
+    const { gross, drawn } = splitPx(n, row ? r.w : r.h, gap, floorOf);
     let p = 0;
-    px.forEach((s, i) => {
-      const off = p + (i * gap) / px.length;
-      const len = s - share;
+    gross.forEach((s, i) => {
+      const off = p + (i * gap) / gross.length;
+      const len = drawn[i] as number;
       rec(
         n.kids[i] as DockTree,
         row ? { x: r.x + off, y: r.y, w: len, h: r.h } : { x: r.x, y: r.y + off, w: r.w, h: len },
@@ -205,7 +268,7 @@ export function layoutRects(tree: DockTree, area: Rect, gap: number): Map<string
       p += s;
     });
   };
-  rec(tree, area);
+  rec(normalize(tree), { x: area.x, y: area.y, w: Math.round(area.w), h: Math.round(area.h) });
   return out;
 }
 
@@ -214,9 +277,13 @@ type JLeaf = { type: "leaf"; data: JLeafData; size?: number };
 type JBranch = { type: "branch"; data: JNode[]; size?: number };
 type JNode = JLeaf | JBranch;
 
-/** A tree from Dockview's JSON. `toJSON` sizes are net of the gap, so each child's share
-    (gap·(n − 1)/n) is added back before the sizes become fractions. With gap 0 the sizes are
-    taken as gross (the built-in presets are written that way). Throws on an empty layout. */
+/** A tree from Dockview's JSON. `gap` says how to read its sizes:
+    - the dock's real gap: the sizes are NET, as Dockview's `toJSON` writes them, so each child's
+      share (gap·(n − 1)/n) is added back before the sizes become fractions;
+    - 0: the sizes are already GROSS and are used as they are. That is how `presets.ts` writes
+      the built-in presets, so preset JSON is read with 0 and never with the real gap (that
+      would bias every preset by 1–3 px, with no error).
+    Throws on an empty layout. */
 export function fromSerialized(j: SerializedLayout, gap: number): DockTree {
   const conv = (n: JNode, dir: "row" | "col"): DockTree | null => {
     if (n.type === "leaf") {
@@ -251,9 +318,11 @@ export function fromSerialized(j: SerializedLayout, gap: number): DockTree {
   return normalize(t);
 }
 
-/** Dockview's JSON for a tree laid out in a dock of `size`.
+/** Dockview's JSON for a tree laid out in a dock of `size`. The tree is normalized first, so
+    Dockview's alternating orientations always hold.
     - Sizes are gross whole px (they include the gap share), by largest remainder, summing exactly
-      to the split's length: the parent's orthogonal drawn length, rounded.
+      to the split's length: the parent's orthogonal drawn length, rounded (see `splitPx`). No
+      size is negative or below its group's floor, unless the dock is too small for the floors.
     - The root's `size` is the dock's orthogonal length; `grid.width`/`height` the dock's size.
     - Every panel in the tree gets `minimumWidth` and `minimumHeight` from `floorOf` of its group,
       replacing any old stamps; entries for panels not in the tree are dropped. A panel missing
@@ -274,27 +343,27 @@ export function toSerialized(
     data: { views: [...l.tabs], activeView: l.active, id: l.id },
     size: s,
   });
-  /** The node for `n`. `own` is its gross size along its parent's axis and `drawn` that size
-      less the gap share; `cross` is its length across that axis, which its children split. A
-      child's `cross` is therefore its parent's `drawn`. */
+  /** The node for `n`. `own` is its gross size along its parent's axis and `drawn` its drawn
+      size there; `cross` is its length across that axis, which its children split. A child's
+      `cross` is therefore its parent's `drawn`. */
   const node = (n: DockTree, own: number, drawn: number, cross: number): JNode => {
     if (n.t === "leaf") return leafNode(n, own);
-    const px = grossOf(n, cross);
-    const share = shareOf(gap, px.length);
+    const px = splitPx(n, cross, gap, floorOf);
     return {
       type: "branch",
-      data: n.kids.map((k, i) => node(k, px[i] as number, (px[i] as number) - share, drawn)),
+      data: n.kids.map((k, i) => node(k, px.gross[i] as number, px.drawn[i] as number, drawn)),
       size: own,
     };
   };
-  const row = tree.t === "leaf" || tree.dir === "row";
+  const t = normalize(tree);
+  const row = t.t === "leaf" || t.dir === "row";
   const root: JBranch =
-    tree.t === "leaf"
-      ? { type: "branch", data: [leafNode(tree, width)], size: height }
-      : (node(tree, row ? height : width, row ? height : width, row ? width : height) as JBranch);
+    t.t === "leaf"
+      ? { type: "branch", data: [leafNode(t, width)], size: height }
+      : (node(t, row ? height : width, row ? height : width, row ? width : height) as JBranch);
 
   const out: Record<string, SerializedLayout["panels"][string]> = {};
-  for (const l of leavesOf(tree)) {
+  for (const l of leavesOf(t)) {
     const floor = floorOf(l.id);
     for (const id of l.tabs)
       out[id] = {
@@ -303,7 +372,7 @@ export function toSerialized(
         minimumHeight: floor.height,
       };
   }
-  const groups = new Set(leavesOf(tree).map((l) => l.id));
+  const groups = new Set(leavesOf(t).map((l) => l.id));
   return {
     grid: {
       root: root as unknown as SerializedLayout["grid"]["root"],
