@@ -48,8 +48,9 @@ export interface KineticBridge {
   settings: {
     get(): Promise<Settings>;
     update(patch: Partial<Settings>): Promise<void>;
-    /** A one-line notice for the user, given once (later calls return null): a settings file
-        that was reset or couldn't be read, or the window having been restarted after a crash. */
+    /** The next one-line notice for the user, each given once (null when none is left): a
+        settings file that was reset or couldn't be read, or the window having been restarted
+        after a crash. Call until null; each is its own toast. */
     notice(): Promise<string | null>;
     /** Calls `cb` with each notice main has for the user while the page runs (e.g. settings
         couldn't be saved); returns the unsubscribe function. */

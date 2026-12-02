@@ -67,6 +67,11 @@ export const en = {
     slot: "label",
     note: "Name of the setting that holds the user's saved layout presets; listed in exported settings and the settings doc, managed from the Layout menu.",
   },
+  "settings.layout.presets.saveFailed": {
+    text: "Couldn't save Layout Presets.",
+    slot: "errorWhat",
+    note: "Warning toast when the saved layout presets couldn't be written (a full disk, say). Layout Presets is the setting's name.",
+  },
   "settings.output.runsKept.title": {
     text: "Runs Kept",
     slot: "label",

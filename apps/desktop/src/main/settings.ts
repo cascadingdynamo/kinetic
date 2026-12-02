@@ -15,15 +15,15 @@ import { StateStore } from "./state.js";
 export type { SettingsIo };
 
 const MAX_RECENT = 10;
-const BAD_VALUES_NOTICE =
-  "Some settings had values Kinetic can't use, so their defaults are in use.";
+const BAD_VALUES_NOTICE = "Some settings had unusable values and use their defaults";
 
 export interface LoadedStores {
   user: KeyedFile;
   machine: KeyedFile;
   state: StateStore;
-  /** One notice for everything that went wrong; the details go to Output. */
-  notice?: string;
+  /** One notice per kind of problem, each shown as its own toast; the bad ids go to the
+      diagnostics log. */
+  notices: string[];
   /** Core settings whose stored value is bad (they use their default). */
   badIds: string[];
 }
@@ -52,7 +52,7 @@ export const SettingsStores = {
       .map((def) => def.id)
       .sort();
     if (badIds.length > 0) notices.push(BAD_VALUES_NOTICE);
-    return { ...stores, ...(notices.length > 0 ? { notice: notices.join(" ") } : {}), badIds };
+    return { ...stores, notices, badIds };
   },
 };
 
@@ -71,9 +71,7 @@ async function loadFiles(
         machine: KeyedFile.inMemory(dir, "machine.json", v1.machine),
         state: StateStore.inMemory(dir, v1.state),
       },
-      notices: [
-        `Settings couldn't be updated to the new format (${reasonOf(e)}). Changes are kept for this session only.`,
-      ],
+      notices: [`Settings couldn't be updated (${reasonOf(e)}). Changes last until you quit`],
     };
   }
   const user = await KeyedFile.load(dir, "settings.json", io);

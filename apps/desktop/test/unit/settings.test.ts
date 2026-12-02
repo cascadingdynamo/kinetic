@@ -430,12 +430,12 @@ describe("SettingsStores.load", () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     writeFileSync(join(dir, "machine.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notice).toBe("Settings were unreadable and were reset");
+    expect(r.notices).toEqual(["Settings were unreadable and were reset"]);
   });
 
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
     const r = await SettingsStores.load(dir);
-    expect(r.notice).toBeUndefined();
+    expect(r.notices).toEqual([]);
     expect(r.badIds).toEqual([]);
     expect(r.user.values()).toEqual({});
     expect(r.machine.values()).toEqual({});
@@ -460,9 +460,20 @@ describe("SettingsStores.load", () => {
       "kinetic.editing.editorCommand",
       "kinetic.output.runsKept",
     ]);
-    expect(r.notice).toBe(
-      "Some settings had values Kinetic can't use, so their defaults are in use.",
+    expect(r.notices).toEqual(["Some settings had unusable values and use their defaults"]);
+  });
+
+  it("gives each kind of problem its own notice, never glued into one (M1)", async () => {
+    writeFileSync(
+      join(dir, "machine.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.editing.editorCommand": "code" } }),
     );
+    writeFileSync(join(dir, "state.json"), "[]");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([
+      "Settings were unreadable and were reset",
+      "Some settings had unusable values and use their defaults",
+    ]);
   });
 });
 

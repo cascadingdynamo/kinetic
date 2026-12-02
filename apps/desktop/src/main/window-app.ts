@@ -71,8 +71,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
   const stores = await SettingsStores.load(app.getPath("userData"));
-  const { notice } = stores;
-  if (notice) diagnostics.log("warn", notice);
+  const { notices } = stores;
+  for (const n of notices) diagnostics.log("warn", n);
   if (stores.badIds.length > 0)
     diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
   // the old bridge shape over the new stores, until the bridge moves (plan Task 6)
@@ -106,7 +106,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics,
     outputRun,
     lastSession: prior,
-    settingsNotice: notice,
+    settingsNotices: notices,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
   });

@@ -5,6 +5,7 @@
  * it) once when the window is narrow.
  */
 import { useEffect, useRef, useState } from "react";
+import { t } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
   layout,
@@ -57,7 +58,9 @@ export function Dock() {
         }, AUTOSAVE_MS);
       });
       offPresets = layout.onPresetsChange(() => {
-        void window.kinetic.settings.update({ userPresets: layout.userPresets() });
+        window.kinetic.settings
+          .update({ userPresets: layout.userPresets() })
+          .catch(() => toast(t("settings.layout.presets.saveFailed"), "warn"));
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
     });

@@ -35,9 +35,9 @@ import { addRecent, type LegacySettingsView } from "./settings.js";
 
 export interface BridgeServices {
   settings: LegacySettingsView;
-  /** The notice from loading settings; handed to the UI once (it shows it as a toast). Later
-      notices (`queueNotice`) use the same one-shot slot. */
-  settingsNotice?: string | undefined;
+  /** The notices from loading settings, handed to the UI one at a time (each a toast). Later
+      notices (`queueNotice`) join the same queue. */
+  settingsNotices?: readonly string[] | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
   /** Reports, and where events from the UI page are written. */
@@ -113,12 +113,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     }
     return services.settings.update(patch as Partial<Settings>);
   });
-  let notice = services.settingsNotice ?? null;
-  ipcMain.handle("settings:notice", () => {
-    const n = notice;
-    notice = null;
-    return n;
-  });
+  const notices: string[] = [...(services.settingsNotices ?? [])];
+  const queue = (text: string) => {
+    if (!notices.includes(text)) notices.push(text);
+  };
+  ipcMain.handle("settings:notice", () => notices.shift() ?? null);
   // Interface size: zooms the calling page; same range as settings.uiScale.
   ipcMain.handle("window:setZoom", (e, factor: unknown) => {
     const ok = SettingsSchema.shape.uiScale.safeParse(factor);
@@ -389,12 +388,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 
   return {
     queueNotice(text) {
-      notice = text;
+      queue(text);
     },
     notify(text) {
       const wc = uiContents();
       if (wc && listening) wc.send("app:notice", text);
-      else notice = text;
+      else queue(text);
     },
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;

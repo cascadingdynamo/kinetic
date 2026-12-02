@@ -231,6 +231,8 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - **New text for owner review** (show it on the final review page, Tasks 19–20, marked as new):
   - `settings.editing.editorCommand.fileMissing`: "Add '{file}' where the file name goes."
   - `settings.section.layout`: "Layout"; `settings.layout.presets.title`: "Layout Presets"; `settings.appearance.language.en`: "English"
+  - (Task 5, main-side toasts, still English until notices become keys) "Some settings had unusable values and use their defaults"; "Settings couldn't be updated ({reason}). Changes last until you quit", where {reason} is plain words such as "the disk is full", "the disk is read-only" or "permission denied". The existing "Settings were unreadable and were reset" now also covers state.json (window, recent projects).
+  - `settings.layout.presets.saveFailed`: "Couldn't save Layout Presets." (warning toast in `Dock.tsx` when saving presets fails)
 
 ### Task 5: Settings files, the state split and the v1 migration (hard requirement)
 
@@ -276,6 +278,20 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - **`state.json`** is a `looseObject` whose `version` is any integer ≥ 1, kept as read, so a newer build's state isn't reset. `safeZonesShowOptional` defaults to true.
 - **Notices:** one string; file notices first (each once), then "Some settings had values Kinetic can't use, so their defaults are in use." when `badIds` is non-empty. `window-app.ts` logs the bad ids to the diagnostics log. They are still English main-side text: the keys come with the bridge work.
 - **Integration tests** that waited for `recent`/`lastProject` in settings.json now read state.json (`app-look`, `app-crash`).
+- **After review (Task 5):**
+  - uiScale's kind step is 0.01 (any whole percent: v0.6's Percent field saved typed sizes like 1.23); the dialog slider keeps its own step of 5. The step tolerance is the float error of the computation (`4·ε·(|v|+|min|)/step`).
+  - `state.json` is read field by field (`parseState`): a bad field falls back alone and its raw value stays in the file until that field is written; only a non-object file is set aside.
+  - `LoadedStores.notices: string[]` replaces `notice?`: one notice per kind of problem, deduped. `settings:notice` now hands them out one per call (null when none is left) and `ui/shell/start.ts` toasts each; `queueNotice`/`notify` join the same queue.
+  - `SettingsIo` is `{ rename, writeFile }`; every loader takes a `Partial<SettingsIo>`. Writes are flushed (fsync, then the folder), a busy rename (EPERM, EBUSY, EACCES) is retried 3 times, a symlinked file is written through to its target, and the mode is kept. `.bad` copies are byte-exact and numbered (`.bad`, `.bad.2`, …) by `writeNewFile`, never overwritten.
+  - The v1 test is a real shape only (no `version` plus a `values` object is a half-written v2 file, not v1); v1 keys named like Object members are kept.
+  - `Dock.tsx` catches a failed preset save with a toast (`settings.layout.presets.saveFailed`).
+- **Task 6 must also know** (from the Task 5 review):
+  - `SettingsV1Schema` lives in `settings-schema.ts` and must survive when Task 6 deletes the old `SettingsSchema`/`Settings`/`DEFAULT_SETTINGS`: keep the file for it, or move it into `settings-migrate.ts`.
+  - `ipc.ts` `window:setZoom` still validates with `SettingsSchema.shape.uiScale` (switch to `schemaOf(uiScale)`), and `forgetRecent` uses the `Settings` type; both must move.
+  - The new `settings.set` stores exactly what the user set, never a value from `resolveValue` (snapped or a default), or "never rewrite" breaks.
+  - Unknown v1 keys sit in user values under bare names (`futureThing`), which don't match the id pattern: Task 6's id checks and Task 11's export must keep them, not refuse or drop them.
+  - `safeZonesShowOptional` isn't in `LegacySettingsView`'s `STATE_KEYS`; Task 13 points drag-dock's writes at `state.update`.
+  - Notices become strings keys (copy.md's toast slot), one per toast, as now.
 
 ### Task 6: The bridge, and every caller moved to settings or state
 

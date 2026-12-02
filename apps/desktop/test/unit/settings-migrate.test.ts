@@ -77,7 +77,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
   it("loses nothing, keeps a byte copy, and runs once", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     const r = await SettingsStores.load(dir);
-    expect(r.notice).toBeUndefined();
+    expect(r.notices).toEqual([]);
     expect(r.badIds).toEqual([]);
     expectEveryValueInItsHome();
     expect(r.user.values().futureThing).toEqual({ a: 1 });
@@ -185,10 +185,12 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     const r = await SettingsStores.load(dir, {
       rename: async () => {
-        throw new Error("disk full");
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
     });
-    expect(r.notice).toMatch(/^Settings couldn't be updated/);
+    expect(r.notices).toEqual([
+      "Settings couldn't be updated (the disk is full). Changes last until you quit",
+    ]);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
     expect(r.state.get().recent).toEqual(v1.recent);
     await r.user.set("kinetic.output.runsKept", 5);
@@ -213,7 +215,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, uiScale: 1.23 }));
     const r = await SettingsStores.load(dir);
     expect(r.badIds).toEqual([]);
-    expect(r.notice).toBeUndefined();
+    expect(r.notices).toEqual([]);
     const view = new LegacySettingsView(r);
     expect(view.get().uiScale).toBe(1.23);
     await view.update({ uiScale: 1.37 });
@@ -226,7 +228,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       JSON.stringify({ ...v1, recent: "oops", window: { ...v1.window, width: 0 } }),
     );
     const r = await SettingsStores.load(dir);
-    expect(r.notice).toBeUndefined();
+    expect(r.notices).toEqual([]);
     expect(r.state.get()).toMatchObject({
       lastProject: v1.lastProject,
       layout: v1.layout,
@@ -240,7 +242,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
   it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notice).toBe("Settings were unreadable and were reset");
+    expect(r.notices).toEqual(["Settings were unreadable and were reset"]);
     expect(r.user.values()).toEqual({});
     expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("{ not json");
     expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);

@@ -27,11 +27,14 @@ export function startShell(toast: (text: string, tone: "warn") => void): () => v
   const offOutputStatus = registerOutputStatus(createKineticApi("output"));
   const offKeys = installKeyHandler(window);
   const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
-  // A settings file that could not be read was reset at start: say so once.
-  void window.kinetic.settings
-    .notice()
-    .then((n) => n && toast(n, "warn"))
-    .catch(() => {});
+  // What went wrong at start (a settings file reset, say): one toast per notice, each once.
+  const nextNotice = (): Promise<void> =>
+    window.kinetic.settings.notice().then((n) => {
+      if (!n) return;
+      toast(n, "warn");
+      return nextNotice();
+    });
+  void nextNotice().catch(() => {});
   const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
   const offConnect = connectProject();
