@@ -1,18 +1,21 @@
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeyedFile } from "../../src/main/keyed-file.js";
+import { KeyedFile, reasonOf } from "../../src/main/keyed-file.js";
 import {
   addRecent,
   clampBounds,
@@ -83,10 +86,14 @@ describe("StateStore.load", () => {
 
   it("a corrupt file that can't be set aside → defaults + notice, never a throw", async () => {
     writeFileSync(join(dir, "state.json"), "{ not json");
-    mkdirSync(join(dir, "state.json.bad")); // writing the .bad copy fails
-    const r = await StateStore.load(dir);
-    expect(r.notice).toMatch(/^Settings were unreadable/);
-    await r.store.update({ recent: ["/a"] });
+    chmodSync(dir, 0o500); // writing the .bad copy fails
+    try {
+      const r = await StateStore.load(dir);
+      expect(r.notice).toMatch(/^Settings were unreadable/);
+      await r.store.update({ recent: ["/a"] });
+    } finally {
+      chmodSync(dir, 0o700);
+    }
     // the original is left alone: it was never backed up
     expect(readFileSync(join(dir, "state.json"), "utf8")).toBe("{ not json");
   });
@@ -360,6 +367,61 @@ describe("KeyedFile", () => {
     const { file } = await KeyedFile.load(dir, "settings.json");
     await Promise.all([file.set("a.b.c", 1), file.set("a.b.d", 2), file.remove("a.b.c")]);
     expect(readJson("settings.json").values).toEqual({ "a.b.d": 2 });
+  });
+});
+
+describe("safe file writes", () => {
+  it("keeps a .bad copy byte for byte, and never overwrites an earlier one (M4)", async () => {
+    const first = Buffer.from([0xff, 0xfe, 0x00, 0x80]);
+    writeFileSync(join(dir, "settings.json"), first);
+    await KeyedFile.load(dir, "settings.json");
+    writeFileSync(join(dir, "settings.json"), "{ second");
+    await KeyedFile.load(dir, "settings.json");
+    writeFileSync(join(dir, "settings.json"), "{ third");
+    await KeyedFile.load(dir, "settings.json");
+    expect(readFileSync(join(dir, "settings.json.bad")).equals(first)).toBe(true);
+    expect(readFileSync(join(dir, "settings.json.bad.2"), "utf8")).toBe("{ second");
+    expect(readFileSync(join(dir, "settings.json.bad.3"), "utf8")).toBe("{ third");
+  });
+
+  it("writes through a symlinked file to its target, keeping the link (M5)", async () => {
+    mkdirSync(join(dir, "dotfiles"));
+    const target = join(dir, "dotfiles", "kinetic-settings.json");
+    writeFileSync(target, JSON.stringify({ version: 2, values: {} }));
+    symlinkSync(target, join(dir, "settings.json"));
+    const { file } = await KeyedFile.load(dir, "settings.json");
+    await file.set("a.b.c", 1);
+    expect(lstatSync(join(dir, "settings.json")).isSymbolicLink()).toBe(true);
+    expect(JSON.parse(readFileSync(target, "utf8")).values).toEqual({ "a.b.c": 1 });
+  });
+
+  it("keeps the file's mode (M11)", async () => {
+    const path = join(dir, "machine.json");
+    writeFileSync(path, JSON.stringify({ version: 2, values: {} }));
+    chmodSync(path, 0o600);
+    const { file } = await KeyedFile.load(dir, "machine.json");
+    await file.set("a.b.c", 1);
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+  });
+
+  it("retries a rename that a scanner holds up (EBUSY, EPERM), then succeeds (M8)", async () => {
+    const busy = (code: string) => Object.assign(new Error(code), { code });
+    const rename = vi
+      .fn(realRename)
+      .mockRejectedValueOnce(busy("EBUSY"))
+      .mockRejectedValueOnce(busy("EPERM"));
+    const { file } = await KeyedFile.load(dir, "settings.json", { rename });
+    await file.set("a.b.c", 1);
+    expect(rename).toHaveBeenCalledTimes(3);
+    expect(readJson("settings.json").values).toEqual({ "a.b.c": 1 });
+  });
+
+  it("names common failures in plain words (M7)", () => {
+    const err = (code: string) => Object.assign(new Error(code), { code });
+    expect(reasonOf(err("ENOSPC"))).toBe("the disk is full");
+    expect(reasonOf(err("EROFS"))).toBe("the disk is read-only");
+    expect(reasonOf(err("EACCES"))).toBe("permission denied");
+    expect(reasonOf(err("EPERM"))).toBe("permission denied");
   });
 });
 

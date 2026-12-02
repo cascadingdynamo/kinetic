@@ -7,7 +7,7 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import * as fsp from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /**
  * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
@@ -18,9 +18,20 @@ export interface SettingsIo {
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
 }
 
+/** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
+async function durableWrite(path: string, data: string | Uint8Array): Promise<void> {
+  const fh = await fsp.open(path, "w");
+  try {
+    await fh.writeFile(data);
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+}
+
 const REAL_IO: SettingsIo = {
   rename: (from, to) => fsp.rename(from, to),
-  writeFile: (path, data) => fsp.writeFile(path, data),
+  writeFile: durableWrite,
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -39,6 +50,8 @@ export function unreadableNotice(e: unknown): string {
 export function reasonOf(e: unknown): string {
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
   if (code === "EACCES" || code === "EPERM") return "permission denied";
+  if (code === "ENOSPC") return "the disk is full";
+  if (code === "EROFS") return "the disk is read-only";
   if (code === "EISDIR") return "it is a folder";
   if (code === "ENOTDIR") return "its folder can't be used";
   return code ? `error ${code}` : "unknown error";
@@ -65,23 +78,23 @@ export async function readJsonFile<T>(
   parse: (json: unknown) => T | undefined,
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
-  let text: string;
+  let bytes: Buffer;
   try {
     await fsp.mkdir(dir, { recursive: true });
-    text = await fsp.readFile(file, "utf8");
+    bytes = await fsp.readFile(file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
     return { kind: "unreadable", notice: unreadableNotice(e) };
   }
   let value: T | undefined;
   try {
-    value = parse(JSON.parse(text));
+    value = parse(JSON.parse(bytes.toString("utf8")));
   } catch {
     // corrupt JSON: handled below
   }
   if (value !== undefined) return { kind: "ok", value };
   try {
-    await fsp.writeFile(`${file}.bad`, text);
+    await writeNewFile((n) => (n === 1 ? `${file}.bad` : `${file}.bad.${n}`), bytes);
     await fsp.rm(file, { force: true });
   } catch {
     return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
@@ -89,22 +102,90 @@ export async function readJsonFile<T>(
   return { kind: "reset", notice: RESET_NOTICE, memoryOnly: false };
 }
 
-/** Writes `data` as JSON to `<dir>/<name>` atomically: a temp file, then a rename over the old one. */
+/**
+ * Writes `data` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over an existing file
+ * (a backup or a `.bad` copy is never lost). Returns the path written.
+ */
+export async function writeNewFile(
+  nameOf: (n: number) => string,
+  data: string | Uint8Array,
+): Promise<string> {
+  for (let n = 1; ; n++) {
+    const path = nameOf(n);
+    try {
+      await fsp.writeFile(path, data, { flag: "wx" });
+      return path;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
+    }
+  }
+}
+
+/** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
+const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
+const RETRY_MS = [50, 100, 200];
+
+async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await io.rename(from, to);
+      return;
+    } catch (e) {
+      const wait = RETRY_MS[attempt];
+      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
+/** Flushes a folder's entries (the rename) to the disk. POSIX only; best effort. */
+async function syncFolder(dir: string): Promise<void> {
+  if (process.platform === "win32") return;
+  try {
+    const fh = await fsp.open(dir, "r");
+    try {
+      await fh.sync();
+    } finally {
+      await fh.close();
+    }
+  } catch {
+    // some filesystems can't sync a folder; the file itself is already flushed
+  }
+}
+
+/**
+ * Writes `data` as JSON to `<dir>/<name>` atomically: a temp file, flushed, then a rename over the
+ * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
+ * setup), and the file keeps its mode.
+ */
 export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
   io: SettingsIo,
 ): Promise<void> {
-  const file = join(dir, name);
+  let file = join(dir, name);
+  try {
+    file = await fsp.realpath(file);
+  } catch {
+    // no file yet (or a dangling link): write the path itself
+  }
+  let mode: number | undefined;
+  try {
+    mode = (await fsp.stat(file)).mode & 0o777;
+  } catch {
+    // a new file: the default mode
+  }
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     await io.writeFile(tmp, `${JSON.stringify(data, null, 2)}\n`);
-    await io.rename(tmp, file);
+    if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});
+    await renameWithRetry(io, tmp, file);
   } catch (e) {
     await fsp.rm(tmp, { force: true });
     throw e;
   }
+  await syncFolder(dirname(file));
 }
 
 /** One write at a time, each after the last, and the first failure reported once. */
