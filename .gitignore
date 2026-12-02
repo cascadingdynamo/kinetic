@@ -13,3 +13,4 @@ spikes/*/node_modules/
 spikes/*/out*.mp4
 apps/desktop/test/golden/**/*.diff.png
 apps/desktop/test/kit-snapshots/**/*.diff.png
+apps/desktop/release/
