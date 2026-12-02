@@ -94,6 +94,22 @@ git commit -m "docs(packaging): electron-builder spike findings"
 - [ ] **Step 4:** tests PASS; `npm run package -- --linux` produces the AppImage and `.deb`; `npm run package -- --win` without wine prints the skip line and exits 0; `./Kinetic-*.AppImage` launches on the Deck with `KINETIC_SMOKE=1` → ok line, `userData` ends in `Kinetic`. `npm run check` → PASS. (The Windows build is proven by Task 5's dry run.)
 - [ ] **Step 5:** commit `feat(packaging): Windows installer, AppImage and .deb via npm run package`.
 
+### Task 3b: Hermetic kit snapshots (the app version in golden shots)
+
+Found while building Task 3 (diagnosis: `.superpowers/sdd/2026-12-02-packaging/kit-snapshot-diagnosis.md`): the status bar renders `Kinetic <version>`, the version comes from `git describe --tags` at build time (`apps/desktop/build.mjs`), and the kit baselines were taken at v0.4.0, so `kit-rest` and `kit-focus` fail on every release (20 px, the last digit). Part of #26 ("hermetic tests").
+
+**Files:**
+- Modify: the app's version source in main (where `__APP_VERSION__` reaches `window.kinetic.app.version`), the integration launch helper `launchApp` (apps/desktop/test/integration/), `apps/desktop/test/kit-snapshots/` baselines (re-baseline once)
+- Test: `apps/desktop/test/integration/app-kit-snapshots.test.ts` (regression), a unit test for the override
+
+**Interfaces:**
+- Produces: env `KINETIC_TEST_APP_VERSION`: when set **and** the app runs under the test harness (the same gate the existing test hooks use; never in a packaged build), `app.version` reports it instead of the built version. `launchApp` always sets it to `"0.0.0-test"`.
+
+- [ ] **Step 1: failing tests.** Unit: the version source returns the override only under the test gate and ignores it otherwise (packaged / normal runs). Integration regression: launch the kit showcase twice with `KINETIC_TEST_APP_VERSION` `"1.2.3"` and `"9.8.7"` and assert the two kit-rest shots are pixel-identical *after* `launchApp` pins it, i.e. the helper's pin wins (or: assert the status bar text equals `Kinetic 0.0.0-test`).
+- [ ] **Step 2:** run → FAIL. **Step 3:** implement. Audit `app-look` and the golden-frame tests for any other git/clock/locale/machine dependency; list what you checked in the report.
+- [ ] **Step 4:** `npm run kit:snapshots -- --update` once, then `npm run kit:snapshots` passes 3/3 twice in a row; keep the old and new kit-rest PNGs at `.superpowers/sdd/2026-12-02-packaging/kit-before.png` / `kit-after.png` for the owner's review page. `npm run check` PASS.
+- [ ] **Step 5:** commit `test(look): pin the app version in kit snapshots` (re-baseline in the same commit).
+
 ### Task 4: AppImage sandbox fallback (Decision B) and package verification
 
 **Files:**
