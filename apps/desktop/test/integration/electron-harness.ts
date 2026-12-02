@@ -51,6 +51,11 @@ export async function startDriver(
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   const env = { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir };
+  // A diagnostics folder the driver made goes once Electron has exited, however it ended.
+  const dropDiag = () => {
+    if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
+      rmSync(diagDir, { recursive: true, force: true });
+  };
   const child: ChildProcess = spawn(
     electron,
     [...(o.args ?? []), join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
@@ -63,12 +68,17 @@ export async function startDriver(
   child.stdout?.on("data", () => {});
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 1;
+  let started = false;
   await new Promise<void>((resolve, reject) => {
-    const t = setTimeout(() => reject(new Error(`driver did not start:\n${err}`)), 30000);
+    const t = setTimeout(() => {
+      child.kill("SIGKILL");
+      reject(new Error(`driver did not start:\n${err}`));
+    }, 30000);
     child.on(
       "message",
       (m: { ready?: boolean; id?: number; result?: unknown; error?: unknown }) => {
         if (m.ready) {
+          started = true;
           clearTimeout(t);
           resolve();
           return;
@@ -82,6 +92,7 @@ export async function startDriver(
     );
     child.on("exit", (code) => {
       clearTimeout(t);
+      if (!started) dropDiag();
       const e = new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
       reject(e);
       for (const w of waiting.values()) w.reject(e);
@@ -105,12 +116,14 @@ export async function startDriver(
       const t = setTimeout(() => child.kill("SIGKILL"), 8000);
       await exited;
       clearTimeout(t);
+      dropDiag();
     },
     async kill() {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise((r) => child.once("exit", r));
       child.kill("SIGKILL");
       await exited;
+      dropDiag();
     },
     async quit() {
       if (child.exitCode !== null || child.signalCode !== null) return;
@@ -119,8 +132,7 @@ export async function startDriver(
       const t = setTimeout(() => child.kill("SIGKILL"), 5000);
       await exited;
       clearTimeout(t);
-      if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
-        rmSync(diagDir, { recursive: true, force: true });
+      dropDiag();
     },
   };
   return driver;

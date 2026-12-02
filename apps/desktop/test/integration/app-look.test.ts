@@ -16,9 +16,11 @@ import {
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
+const profiles: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
+  for (const d of profiles.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 
 describe("look", () => {
@@ -211,6 +213,7 @@ describe("menu highlight", () => {
   // the same on every machine and no longer changes while a test reads it.
   const open = async () => {
     const userDataDir = newProfileDir();
+    profiles.push(userDataDir);
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
     await vi.waitFor(
       () => {

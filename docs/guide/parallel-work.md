@@ -17,7 +17,8 @@ Several branches can be worked on at once, each in its own git worktree with its
 - A job run inside a locked one (the pre-commit hook inside `npm run check`, say) sees `KINETIC_HEAVY_LOCK_HELD` and does not lock again.
 - Once it holds the lock, an integration run waits up to 3 minutes for 2400 MB of available memory, then refuses with exit 2. `KINETIC_MIN_MEM_MB=N` sets another floor (0 turns it off).
 - The Claude typecheck hook after an edit also runs one `tsc` at a time machine-wide (its own lock).
-- Test profile folders live under `<tmpdir>/kinetic-test-profiles/`. The integration runner removes ones older than 6 hours that no live process names.
+- Every vitest run gets its own temp folder, `<tmp>/kinetic-test-runs/run-<pid>-...`, as TMPDIR for its tests (`scripts/test/tmp-guard.ts`). Runs in other worktrees never see it. It is removed when the run ends, and anything a test left in it fails the run: remove temp folders in the test (try/finally, afterEach or afterAll). A later run removes the folder of a killed run once its process is gone and nothing names it.
+- Test profile folders live in one `kinetic-test-profiles` folder in the temp folder. The integration runner removes ones older than 6 hours that no live process names.
 
 ## Committing and pushing
 - Before `check:fast`, the pre-commit hook runs a git-config guard (`.githooks/git-config-guard.sh`). It refuses the commit if `core.bare` is true or `user.name` / `user.email` differ from `.githooks/expected-identity`, and prints the command that fixes it. Why: a hook once leaked `GIT_DIR` into a test helper, which set `core.bare=true` and a junk identity in the git config shared by every worktree, and junk commits followed.

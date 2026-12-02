@@ -159,6 +159,10 @@ export async function launchApp(o: {
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
+  // A profile the harness made goes when the app has exited, however it ended.
+  const dropOwnDir = () => {
+    if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
+  };
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
@@ -173,6 +177,9 @@ export async function launchApp(o: {
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
     },
+  }).catch((e: unknown) => {
+    dropOwnDir();
+    throw e;
   });
 
   // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
@@ -309,13 +316,15 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
+      dropOwnDir();
     },
     async kill() {
       await driver.kill();
+      dropOwnDir();
     },
     async quit() {
       await driver.quit();
-      if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
+      dropOwnDir();
     },
   };
   if (o.folder) {

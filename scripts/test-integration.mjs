@@ -293,7 +293,7 @@ export const PROFILES_DIR_NAME = "kinetic-test-profiles";
 const PROFILE_MAX_AGE_MS = 6 * 3600_000;
 
 /** Command lines and environments of every live process we may read; throws without /proc. */
-function liveRefs() {
+export function liveRefs() {
   const refs = [];
   for (const name of readdirSync("/proc")) {
     if (!/^\d+$/.test(name)) continue;
