@@ -461,3 +461,20 @@ export function toSerialized(
     ...(activeGroup !== undefined && groups.has(activeGroup) ? { activeGroup } : {}),
   };
 }
+
+/** The layout to load for `j`: every load goes through here (never Dockview's own `toJSON`
+    output as it is), laid out at the dock's size now and stamped from `minOf` (`floorsFor`), so
+    the registry's minimums always win over stamps saved in `j`.
+    `sizes` says how `j`'s sizes are written: "net" for anything Dockview's `toJSON` wrote (saved
+    layouts, user presets), "gross" for JSON that already holds the gap share (the built-in
+    presets, until Task 10 builds them as trees). Reading one as the other biases every size. */
+export function loadable(
+  j: SerializedLayout,
+  size: { width: number; height: number },
+  gap: number,
+  minOf: MinOf,
+  sizes: "net" | "gross",
+): SerializedLayout {
+  const tree = fromSerialized(j, sizes === "net" ? gap : 0);
+  return toSerialized(tree, size, gap, j.panels, floorsFor(tree, minOf, gap), j.activeGroup);
+}

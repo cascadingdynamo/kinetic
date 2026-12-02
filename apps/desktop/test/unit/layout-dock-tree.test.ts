@@ -15,6 +15,7 @@ import {
   groupOf,
   layoutRects,
   leavesOf,
+  loadable,
   normalize,
   type Rect,
   removePanel,
@@ -972,6 +973,76 @@ describe("group floors (the rule the planner refuses by and the stamp Task 4 wri
     (t.kids[0] as DockSplit).sizes = [0.3, 0.6, 0.1];
     const r = layoutRects(t, { x: 0, y: 0, w: 1280, h: 744 }, GAP, floorsFor(t, minOf, GAP));
     expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240);
+  });
+});
+
+describe("loadable: every load is stamped from the registry (Task 4)", () => {
+  const min240 = (pid: string) =>
+    pid === "inspector" ? { width: 240, height: 60 } : { width: 60, height: 60 };
+
+  it("a group in a row of three gets the share on its floor width; a full-width one none", () => {
+    // Edit with gap 4: Inspector is one of three in a row, Timeline spans the full width
+    const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
+    const out = loadable(j, DOCK, GAP, () => ({ width: 240, height: 60 }), "net");
+    expect(out.panels.inspector?.minimumWidth).toBeCloseTo(242 + 2 / 3, 9);
+    expect(out.panels.timeline?.minimumWidth).toBe(240);
+  });
+
+  it("stamps both axes on every tab of a group with the group floor, the largest tab's", () => {
+    // Compact: Live Checks (60) and Inspector (240) share g2, Live Checks active
+    const j = savedByDockview(toSerialized(compact(), DOCK, GAP, panelsFor(compact()), FLOOR), GAP);
+    const out = loadable(j, DOCK, GAP, min240, "net");
+    const floor = floorOf(compact(), "g2", min240, GAP);
+    for (const id of ["problems", "inspector"])
+      expect(out.panels[id]).toMatchObject({
+        minimumWidth: floor.width,
+        minimumHeight: floor.height,
+      });
+    expect(floor.width).toBeCloseTo(242, 9);
+    for (const p of Object.values(out.panels)) {
+      expect(typeof p.minimumWidth).toBe("number");
+      expect(typeof p.minimumHeight).toBe("number");
+    }
+  });
+
+  it("a saved layout stamped with other numbers is re-stamped on load", () => {
+    const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
+    for (const p of Object.values(j.panels))
+      Object.assign(p, { minimumWidth: 999, minimumHeight: 1 });
+    const out = loadable(j, DOCK, GAP, min240, "net");
+    const f = floorsFor(edit(), min240, GAP);
+    expect(out.panels.problems).toMatchObject({ minimumWidth: 60 + 8 / 3, minimumHeight: 62 });
+    expect(out.panels.inspector).toMatchObject(
+      (({ width, height }) => ({ minimumWidth: width, minimumHeight: height }))(f("g3")),
+    );
+    expect(j.panels.problems?.minimumWidth).toBe(999); // the input is not changed
+  });
+
+  it("reads Dockview's net sizes back to the same gross sizes, and keeps the active group", () => {
+    const gross = toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR, "g3");
+    const out = loadable(savedByDockview(gross, GAP), DOCK, GAP, FLOOR, "net");
+    expect(allSizes(out)).toEqual(allSizes(gross));
+    expect(out.activeGroup).toBe("g3");
+  });
+
+  it("reads gross sizes (preset JSON) as they are", () => {
+    const gross = toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR);
+    expect(allSizes(loadable(gross, DOCK, GAP, FLOOR, "gross"))).toEqual(allSizes(gross));
+  });
+
+  it("raises a group saved below its new minimum, the space taken from its siblings", () => {
+    const t = edit();
+    (t.kids[0] as DockSplit).sizes = [0.3, 0.6, 0.1];
+    const j = savedByDockview(toSerialized(t, DOCK, GAP, panelsFor(t), FLOOR), GAP);
+    const out = loadable(j, DOCK, GAP, min240, "net");
+    const r = layoutRects(fromSerialized(out, 0), AREA, GAP);
+    expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240 - 1e-9);
+  });
+
+  it("lays out at the dock's size now, not the saved grid's", () => {
+    const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
+    const out = loadable(j, { width: 2259, height: 1215 }, GAP, FLOOR, "net");
+    expect([out.grid.width, out.grid.height]).toEqual([2259, 1215]);
   });
 });
 

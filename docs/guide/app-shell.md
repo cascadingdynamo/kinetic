@@ -82,7 +82,7 @@ The bound for all of them is `INPUT_WAIT_MS` (10 s). A bound only decides how lo
 
 ## How to add a panel
 1. Create a component file in `apps/desktop/src/ui/panels/` (it reads/writes only the store).
-2. In `apps/desktop/src/ui/panels/builtins.tsx` call `registerPanel({ id, title, component, defaultPlacement })`.
+2. In `apps/desktop/src/ui/panels/builtins.tsx` call `registerPanel({ id, title, component, defaultPlacement })`. A panel that needs more room than the default 60 × 60 px sets `minSize: { width?, height? }` (CSS px, per axis). A group's minimum is the largest of its tabs'; every layout load stamps it into the dock, so the dividers stop there and a saved layout's old numbers never win.
 3. Add a test that the id is in the registry. The Window menu, Ctrl+K and layout validation pick it up on their own.
 
 ## How to add a command

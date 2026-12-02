@@ -20,7 +20,19 @@ export interface PanelDef<P extends object = object> {
    * cover this panel: the reason, which the test lists.
    */
   scrollCheckOptOut?: string;
+  /**
+   * The smallest drawn size of the panel's group, in CSS px, per axis; a missing axis gets
+   * DEFAULT_PANEL_MIN's. A group's minimum is the largest of its tabs'. Drops that would squeeze
+   * a group below it are not offered, and the dividers stop there.
+   */
+  minSize?: { width?: number; height?: number };
 }
+
+/** The minimum of a panel that sets none: a tab strip plus a little body. */
+export const DEFAULT_PANEL_MIN: Readonly<{ width: number; height: number }> = Object.freeze({
+  width: 60,
+  height: 60,
+});
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds panels of any props type
 const panels = new Map<string, PanelDef<any>>();
@@ -60,4 +72,14 @@ export function getPanels(): PanelDef[] {
 
 export function getPanel(id: string): PanelDef | undefined {
   return panels.get(id);
+}
+
+/** A panel's minimum drawn size, per axis: its `minSize`, else DEFAULT_PANEL_MIN (also for an id
+    that is not registered). Read at call time, so a registration made later counts. */
+export function minOf(panelId: string): { width: number; height: number } {
+  const m = panels.get(panelId)?.minSize;
+  return {
+    width: m?.width ?? DEFAULT_PANEL_MIN.width,
+    height: m?.height ?? DEFAULT_PANEL_MIN.height,
+  };
 }

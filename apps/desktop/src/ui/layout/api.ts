@@ -6,8 +6,9 @@
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
-import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
+import { getPanel, getPanels, minOf, subscribePanels } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
+import { floorsFor, fromSerialized, leavesOf, loadable } from "./dock-tree.js";
 import { type Box, Dock } from "./dockview-adapter.js";
 import {
   createDragMachine,
@@ -80,19 +81,54 @@ function signature(boxes: Box[]): string {
     .join("|");
 }
 
-/** Replaces the real layout with `j` (already validated). */
+/** `j` made ready to load: at the dock's size now, stamped with the registry's minimums
+    (`loadable`). `sizes`: "net" for anything Dockview's `toJSON` wrote, "gross" for preset JSON. */
+function prepared(j: SerializedLayout, sizes: "net" | "gross"): SerializedLayout {
+  const d = need();
+  return loadable(j, d.size(), d.gap(), minOf, sizes);
+}
+
+/** Replaces the real layout with `j` (already validated, and from `prepared`). */
 function load(j: SerializedLayout): void {
   const d = need();
   if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
   d.api.fromJSON(j);
 }
 
+/** Sets every group's minimum to its floor in today's tree (`floorsFor`). A load stamps the
+    floors into the panels, but a change made without one (a tab drop with `stack`, a panel
+    added or closed) leaves the stamps of the group's tabs as they were, and Dockview reads only
+    the active tab's. Explicit group constraints win over the tab's stamp; the next load makes
+    new groups, which clears them. */
+function constrainGroups(): void {
+  const d = dock;
+  if (!d || d.api.groups.length === 0) return;
+  const gap = d.gap();
+  const tree = fromSerialized(d.api.toJSON(), gap);
+  const floor = floorsFor(tree, minOf, gap);
+  const ids = new Set(leavesOf(tree).map((l) => l.id));
+  for (const g of d.api.groups) {
+    if (!ids.has(g.id)) continue;
+    const f = floor(g.id);
+    g.api.setConstraints({ minimumWidth: f.width, minimumHeight: f.height });
+  }
+}
+
+/** A preset's layout, ready to load; null if there is none by that name (or it is broken). */
 function presetJson(name: string): SerializedLayout | null {
-  if (isBuiltInPreset(name)) return presetLayout(name, need().size(), known(), titleOf);
+  if (isBuiltInPreset(name)) {
+    const j = presetLayout(name, need().size(), known(), titleOf);
+    return j && prepared(j, "gross");
+  }
   const p = userPresets.find((u) => u.name === name);
   if (!p) return null;
   const layoutJson = migrateLayout(p.layout);
-  return validateLayout(layoutJson, known()) ? layoutJson : null;
+  if (!validateLayout(layoutJson, known())) return null;
+  try {
+    return prepared(layoutJson, "net");
+  } catch {
+    return null; // a layout the converters can't read is broken, as one that fails validation
+  }
 }
 
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
@@ -214,7 +250,7 @@ function dragDeps(): DragDeps {
       return {
         dock: dockRect(),
         current,
-        lifted: lone ? d.lift(panelId) : current,
+        lifted: lone ? d.lift(panelId, (j) => prepared(j, "net")) : current,
         home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
       };
     },
@@ -423,6 +459,19 @@ export const layout = {
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
+    // a panel added, closed or moved without a load: its groups' minimums follow (once per task)
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        constrainGroups();
+      });
+    };
+    dock.api.onDidAddPanel(later);
+    dock.api.onDidRemovePanel(later);
+    dock.api.onDidMovePanel(later);
     const host = document.createElement("div");
     host.className = "k-layout-layer";
     document.body.append(host);
@@ -546,7 +595,7 @@ export const layout = {
     if (beforeFocus) {
       const back = beforeFocus;
       beforeFocus = null;
-      if (validateLayout(back, known())) load(back);
+      if (validateLayout(back, known())) load(prepared(back, "net"));
       return;
     }
     const was = d.api.toJSON();
@@ -567,7 +616,7 @@ export const layout = {
     const saved = migrateLayout(savedRaw); // a layout saved under an old panel id still loads
     if (validateLayout(saved, known())) {
       try {
-        load(saved);
+        load(prepared(saved, "net"));
         // Dockview clears the layout when its own check fails; treat that as broken too.
         if (need().api.panels.length > 0) return {};
       } catch {
@@ -595,12 +644,12 @@ export const layout = {
     let json: SerializedLayout | undefined;
     if (choice.k === "stack") {
       if (group === panel.group.id && choice.index === undefined) return null;
-      boxes = d.measureStack(snap, panelId, group, choice.index);
+      boxes = d.measureStack(prepared(snap, "net"), panelId, group, choice.index);
     } else {
       if (!choice.side || !choice.scope) return null;
       const j = createBeside(snap, panelId, group, choice.side, choice.scope);
       if (!j) return null;
-      json = j;
+      json = prepared(j, "net");
       boxes = d.measure(j, panelId);
     }
     if (!boxes) return null;
@@ -618,7 +667,10 @@ export const layout = {
     if (!plan) return false;
     const before = d.rectsByPanel();
     if (plan.json) load(plan.json);
-    else d.stack(panelId, plan.moved.group, choice.index);
+    else {
+      d.stack(panelId, plan.moved.group, choice.index);
+      constrainGroups(); // stack is not a load: the target group keeps its old minimum
+    }
     d.api.getPanel(panelId)?.api.setActive();
     d.slideFrom(before, panelId);
     focusTab(d.el, panelId);

@@ -243,6 +243,11 @@ export class Dock {
     this.liftedEl?.remove();
   }
 
+  /** The gap between groups, in px (the theme's; 0 until the Quiet look sets one). */
+  gap(): number {
+    return THEME.gap ?? 0;
+  }
+
   size(): { width: number; height: number } {
     const r = R(this.el);
     return { width: r.width, height: r.height };
@@ -323,10 +328,11 @@ export class Dock {
     return this.boxesOf(api, el, panelId);
   }
 
-  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at). */
-  lift(panelId: string): Box[] {
+  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at).
+      `prepare` makes that layout ready to load (the caller's minimums). */
+  lift(panelId: string, prepare: (j: SerializedLayout) => SerializedLayout = (j) => j): Box[] {
     const { api, el } = this.twinApi("lifted");
-    api.fromJSON(removePanel(this.api.toJSON(), panelId));
+    api.fromJSON(prepare(removePanel(this.api.toJSON(), panelId)));
     return this.boxesOf(api, el);
   }
 

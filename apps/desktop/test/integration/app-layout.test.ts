@@ -551,6 +551,63 @@ describe.each([
       );
     }
   });
+  /** Registers a panel with a 240 px minimum width (test hook) and shows it at its default
+      place, a column on the right. */
+  async function showWide(a: AppHarness) {
+    await a.ui(
+      "void window.__kineticTest.registerPanel({ id: 't.min', title: 'Wide', component: () => null, defaultPlacement: 'right', minSize: { width: 240 } })",
+    );
+    await a.ui(`${L}.showPanel("t.min")`);
+    await until(a, `!!${groupRect("t.min")}`);
+    await a.settle();
+  }
+  /** Drags the divider on the right edge (or the left, `edge`) of panel `id`'s group to `toX`
+      with real mouse input, then returns the group's drawn width. Waits for a slide first. */
+  async function dragDivider(a: AppHarness, id: string, edge: "left" | "right", toX: number) {
+    const r = await settledRect(a, id);
+    const x = Math.round(edge === "left" ? r.x : r.x + r.w);
+    const y = Math.round(r.y + r.h / 2);
+    expect(await a.ui(`!!document.elementFromPoint(${x}, ${y})?.closest('.dv-sash')`)).toBe(true);
+    await a.drag([x, y], [toX, y], { steps: 12 });
+    return ((await a.ui(groupRect(id))) as Rect).w;
+  }
+
+  it("a divider stops at a panel's minimum width, as added and after a reload", async () => {
+    const a = await start();
+    await showWide(a);
+    // added without a load: the group's minimum follows the panel's at once
+    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(240);
+    // every load stamps the registry's minimum (the stamp includes the gap share, so the
+    // drawn box stops at the minimum itself)
+    await a.ui(`${L}.restoreOrDefault(${L}.serialize())`);
+    await a.settle();
+    const stamps = (await a.ui(
+      `Object.values(${L}.serialize().panels).map(p => [p.id, p.minimumWidth, p.minimumHeight])`,
+    )) as [string, number, number][];
+    expect(stamps.length).toBe(5);
+    for (const [, w, h] of stamps) expect([typeof w, typeof h]).toEqual(["number", "number"]);
+    expect(stamps.find(([id]) => id === "t.min")?.[1]).toBeGreaterThanOrEqual(240);
+    expect(await dragDivider(a, "t.min", "left", width - 10)).toBeGreaterThanOrEqual(240);
+  });
+
+  it("after a tab drop, the group stops at its largest tab's minimum, whichever tab is active", async () => {
+    const a = await start();
+    await showWide(a);
+    await a.ui(`${L}.restoreOrDefault(${L}.serialize())`);
+    await a.settle();
+    const group = (await a.ui(GROUP_OF("checks"))) as string;
+    expect(
+      await a.ui(`${L}.applyChoice("t.min", { k: "stack", group: ${JSON.stringify(group)} })`),
+    ).toBe(true);
+    await a.settle();
+    expect(await a.ui(GROUP_OF("t.min"))).toBe(group);
+    // Dockview reads only the active tab's minimum: with Live Checks active (60 px) only the
+    // group constraint set after the drop holds the 240
+    await a.ui(`${L}.showPanel("checks")`);
+    await a.settle();
+    expect(await dragDivider(a, "checks", "right", 10)).toBeGreaterThanOrEqual(240);
+  });
+
   const CRASH = `document.querySelector('[data-panel-error="test.crash"]')`;
   const TRY_AGAIN = `${CRASH}?.querySelector('button')`;
   async function showCrashy(a: AppHarness, crashes: boolean) {
