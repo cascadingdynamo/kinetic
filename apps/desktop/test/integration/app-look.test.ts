@@ -304,6 +304,12 @@ describe("menu highlight", () => {
     await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Open example project/));
     press(a, "Down");
     await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toMatch(/^Close project/));
+    // The pointer still rests on the third item, but only the focused (fourth) one looks selected.
+    const bgs = (await a.ui(
+      "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => getComputedStyle(b).backgroundColor)",
+    )) as string[];
+    expect(bgs.filter((c) => c !== "rgba(0, 0, 0, 0)")).toHaveLength(1);
+    expect(bgs[3]).not.toBe("rgba(0, 0, 0, 0)");
   });
 
   it("opened by keyboard: the first item is highlighted", async () => {

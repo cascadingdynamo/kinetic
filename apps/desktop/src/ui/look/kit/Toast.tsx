@@ -1,11 +1,13 @@
 /**
  * Toast: one short message about something that just happened ("project.json reloaded").
- * The tone colours its edge mark: "info" (default), "ok", "warn", "bad". Toasts.tsx stacks them.
- * A toast may offer a choice (`actions`, e.g. "Use Compact" / "Don't ask again"): picking one
- * runs it and dismisses the toast. Such a toast stays until answered or dismissed.
+ * The tone is a quiet icon badge before the text: "info" (default), "ok", "warn", "bad". Toasts.tsx
+ * stacks them.
+ * A toast may offer a choice (`actions`, e.g. "Use Compact" / "Don't ask again"), stacked beside
+ * the text with the suggested one on top: picking one runs it and dismisses the toast. Such a toast stays until answered or dismissed.
  */
 import type { ReactNode } from "react";
-import { CloseIcon } from "../icons.js";
+import { AlertIcon, CheckIcon, CloseIcon, ErrorIcon, InfoIcon } from "../icons.js";
+import { Badge, type BadgeTone } from "./Badge.js";
 import { Button } from "./Button.js";
 import { IconButton } from "./IconButton.js";
 
@@ -24,24 +26,37 @@ export interface ToastProps {
   onDismiss: () => void;
 }
 
+const TONE: Record<ToastTone, { badge: BadgeTone; icon: ReactNode }> = {
+  info: { badge: "dim", icon: <InfoIcon /> },
+  ok: { badge: "ok", icon: <CheckIcon /> },
+  warn: { badge: "warn", icon: <AlertIcon /> },
+  bad: { badge: "bad", icon: <ErrorIcon /> },
+};
+
 export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
   return (
     <div className={`k-toast k-toast--${tone}`}>
-      <span className="k-toast-mark" aria-hidden="true" />
+      <span className="k-toast-icon">
+        <Badge name={`toast-${tone}`} tone={TONE[tone].badge} icon={TONE[tone].icon} />
+      </span>
       <span className="k-toast-text">{text}</span>
-      {actions?.map((a, i) => (
-        <Button
-          key={a.label}
-          size="sm"
-          variant={i === 0 ? "primary" : "ghost"}
-          onClick={() => {
-            onDismiss();
-            a.run();
-          }}
-        >
-          {a.label}
-        </Button>
-      ))}
+      {actions && actions.length > 0 && (
+        <span className="k-toast-actions">
+          {actions.map((a, i) => (
+            <Button
+              key={a.label}
+              size="sm"
+              variant={i === 0 ? "primary" : "ghost"}
+              onClick={() => {
+                onDismiss();
+                a.run();
+              }}
+            >
+              {a.label}
+            </Button>
+          ))}
+        </span>
+      )}
       <IconButton icon={<CloseIcon />} label="Dismiss" size="sm" onClick={onDismiss} />
     </div>
   );

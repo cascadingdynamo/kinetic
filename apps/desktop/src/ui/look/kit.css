@@ -328,6 +328,13 @@ textarea {
   outline: var(--k-focus);
   outline-offset: calc(-1 * var(--k-focus-offset));
 }
+/* One item looks selected: the focused one, not one the pointer was left on. */
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) {
+  background: transparent;
+}
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) .k-kbd {
+  color: var(--k-dim);
+}
 .k-menu-sep {
   border: 0;
   height: var(--k-line-w);
@@ -635,21 +642,20 @@ textarea {
   pointer-events: auto;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
-.k-toast-mark {
-  width: var(--k-space-1);
-  align-self: stretch;
+.k-toast-icon {
+  display: inline-flex;
   flex: none;
-  border-radius: var(--k-radius-full);
-  background: var(--k-dim);
+  align-self: flex-start;
+  align-items: center;
+  min-height: 1lh; /* centred on the first line of text */
 }
-.k-toast--ok .k-toast-mark {
-  background: var(--k-ok);
-}
-.k-toast--warn .k-toast-mark {
-  background: var(--k-warn);
-}
-.k-toast--bad .k-toast-mark {
-  background: var(--k-bad);
+/* Two choices stack, the suggested one on top, so the text keeps its width. */
+.k-toast-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--k-space-1);
 }
 .k-toast-text {
   flex: 1;
