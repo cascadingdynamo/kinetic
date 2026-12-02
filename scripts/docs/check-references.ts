@@ -1,13 +1,15 @@
 import { existsSync, statSync } from "node:fs";
-import { dirname, posix } from "node:path";
+import { dirname, matchesGlob, posix } from "node:path";
 import {
   expand,
   type Finding,
   formatFinding,
   isMain,
   matchesAny,
+  type RepoPaths,
   readDocMap,
   readText,
+  repoPaths,
   scannedDocs,
 } from "./lib.ts";
 
@@ -90,12 +92,12 @@ function looksLikePath(token: string): boolean {
   return token.includes("/") || EXT.test(token);
 }
 
-function pathExists(root: string, docDir: string, token: string): boolean {
+function pathExists(paths: RepoPaths, docDir: string, token: string): boolean {
   const clean = token.replace(/#.*$/, "").replace(/:\d+(-\d+)?$/, "");
-  return existsSync(`${root}/${clean}`) || existsSync(`${root}/${posix.join(docDir, clean)}`);
+  return paths.exists(clean) || paths.exists(posix.join(docDir, clean));
 }
 
-export function checkReferences(root: string): Finding[] {
+export function checkReferences(root: string, paths: RepoPaths = repoPaths(root)): Finding[] {
   const found: Finding[] = [];
   const scripts = scriptNames(root);
   const cli = cliCommands(root);
@@ -142,7 +144,7 @@ export function checkReferences(root: string): Finding[] {
 
       for (const m of l.text.matchAll(/`([^`]+)`/g)) {
         const token = m[1] ?? "";
-        if (looksLikePath(token) && !pathExists(root, docDir, token)) {
+        if (looksLikePath(token) && !pathExists(paths, docDir, token)) {
           add(`path does not exist: \`${token}\``);
         }
       }
@@ -152,7 +154,7 @@ export function checkReferences(root: string): Finding[] {
         if (/^[a-z][a-z0-9+.-]*:/i.test(target)) continue;
         const [pathPart = "", anchor] = target.split("#");
         const resolved = pathPart === "" ? file : posix.join(docDir, pathPart);
-        if (pathPart !== "" && !existsSync(`${root}/${resolved}`)) {
+        if (pathPart !== "" && !paths.exists(resolved)) {
           add(`broken link, file does not exist: ${target}`);
           continue;
         }
@@ -165,17 +167,20 @@ export function checkReferences(root: string): Finding[] {
   return found;
 }
 
-export function checkDocMap(root: string): Finding[] {
+export function checkDocMap(root: string, paths: RepoPaths = repoPaths(root)): Finding[] {
   const file = "docs/doc-map.json";
   const found: Finding[] = [];
   const map = readDocMap(root);
+  const tracked = paths.files;
+  const matchesSome = (g: string): boolean =>
+    tracked ? tracked.some((f) => matchesGlob(f, g)) : expand(root, [g]).length > 0;
   for (const area of map.areas) {
     for (const [kind, globs] of [
       ["code", area.code],
       ["docs", area.docs],
     ] as const) {
       for (const g of globs) {
-        if (expand(root, [g]).length === 0) {
+        if (!matchesSome(g)) {
           found.push({
             file,
             line: 1,
@@ -252,7 +257,8 @@ export function checkOrphans(root: string): Finding[] {
 }
 
 export function checkAll(root: string): Finding[] {
-  return [...checkDocMap(root), ...checkReferences(root), ...checkOrphans(root)];
+  const paths = repoPaths(root);
+  return [...checkDocMap(root, paths), ...checkReferences(root, paths), ...checkOrphans(root)];
 }
 
 if (isMain(import.meta.url)) {

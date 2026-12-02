@@ -10,7 +10,7 @@ How the desktop app turns a project into PNG frames and MP4 files, and how it ke
 - **Preview playback** (`apps/desktop/src/ui/panels/preview/playback.ts`): one engine for the app, outside the panel, so a layout change never stops it. A `requestAnimationFrame` loop moves the frame with the clock (`apps/desktop/src/ui/panels/preview/clock.ts`, integer frames); the engine asks the preview worker for the current frame only when no request is in flight, draws the answer on the panel's `bitmaprenderer` canvas, and shows "Dropping frames" when the drawn frame falls more than one frame behind the clock.
 - **Encoder** (`apps/desktop/src/worker/encoder.ts`): the `VideoEncoderBackend` interface, the swap point for other encoders. Today: `WebCodecsMp4Encoder`, H.264 in MP4 (software OpenH264 in Electron on Linux), high quality, a key frame every second. Video only; audio comes later.
 
-Build the bundles with `npm run build -w @kinetic/desktop` (writes `apps/desktop/dist/`).
+Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignored `dist` folder in `apps/desktop`).
 
 ## What a render returns
 - `inspect(project)` loads the project in the worker without drawing: the full validation (props against the components' schemas, fonts and images) plus every component's props as plain data. The CLI's `validate` and `inspect` use it.
