@@ -1,12 +1,11 @@
 /** The window app: one secure UI window opened from the custom scheme, and the CLI still works. */
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp } from "./app-harness.js";
+import { type AppHarness, launchApp, newProfileDir } from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -89,7 +88,7 @@ describe.each([
 
 describe("window state", () => {
   it("window bounds survive relaunch", async () => {
-    const userDataDir = mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+    const userDataDir = newProfileDir();
     const first = await launchApp({ size: [1280, 800], userDataDir });
     let size: unknown;
     try {
