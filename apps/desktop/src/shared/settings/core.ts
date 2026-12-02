@@ -1,0 +1,124 @@
+import { z } from "zod";
+import { defineSetting } from "./define.js";
+import type { SectionDef, SettingDef } from "./types.js";
+
+/** Kinetic's own Settings sections. */
+export const CORE_SECTIONS: SectionDef[] = [
+  { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
+  { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
+  { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
+  { id: "output", title: "settings.section.output", tab: "app", order: 40 },
+  { id: "video", title: "settings.section.video", tab: "project", order: 10 },
+];
+
+const SINCE = "0.7.0";
+
+/** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
+const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
+
+/** A saved layout preset: its name and the docking library's layout (checked by the layout module). */
+const PresetsSchema = z.array(z.object({ name: z.string(), layout: z.unknown() })).max(50);
+
+/** Kinetic's own settings. */
+export const CORE_SETTINGS: SettingDef[] = [
+  defineSetting<number>({
+    id: "kinetic.appearance.uiScale",
+    section: "appearance",
+    scope: "user",
+    kind: { type: "number", min: 0.8, max: 2, step: 0.05, unit: "%" },
+    default: 1,
+    title: "settings.appearance.uiScale.title",
+    keywords: ["zoom", "scale", "text size"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting<string>({
+    id: "kinetic.appearance.language",
+    section: "appearance",
+    scope: "user",
+    // the locale files fill these at run time (only English ships)
+    kind: { type: "enum", options: [{ value: "en", title: "settings.appearance.language.en" }] },
+    default: "en",
+    title: "settings.appearance.language.title",
+    keywords: ["locale", "translation"],
+    applies: "restart",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting<string>({
+    id: "kinetic.editing.editorCommand",
+    section: "editing",
+    scope: "machine",
+    kind: { type: "string", maxLength: 400 },
+    default: "",
+    title: "settings.editing.editorCommand.title",
+    description: "settings.editing.editorCommand.description",
+    keywords: ["code editor", "vs code", "kate"],
+    check: (v) => (v === "" || v.includes("{file}") ? undefined : FILE_MISSING.message),
+    applies: "live",
+    // a command line Kinetic runs: never changed by an agent
+    agent: "blocked",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.layout.presets",
+    section: "layout",
+    scope: "user",
+    kind: { type: "json" },
+    default: [],
+    schema: PresetsSchema,
+    title: "settings.layout.presets.title",
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting<number>({
+    id: "kinetic.output.runsKept",
+    section: "output",
+    scope: "user",
+    kind: { type: "number", min: 1, max: 100, step: 1 },
+    default: 10,
+    title: "settings.output.runsKept.title",
+    keywords: ["log", "history"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting<number>({
+    id: "kinetic.output.runSizeMb",
+    section: "output",
+    scope: "user",
+    kind: { type: "number", min: 1, max: 50, step: 1, unit: "MB" },
+    default: 2,
+    title: "settings.output.runSizeMb.title",
+    keywords: ["log", "size"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting<boolean>({
+    id: "kinetic.output.reportIncludeOutput",
+    section: "output",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.output.reportIncludeOutput.title",
+    keywords: ["crash report", "log"],
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting<boolean>({
+    id: "kinetic.output.reportIncludeSystem",
+    section: "output",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.output.reportIncludeSystem.title",
+    keywords: ["crash report", "graphics", "operating system"],
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+] as SettingDef[];

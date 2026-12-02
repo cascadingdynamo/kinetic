@@ -56,6 +56,8 @@ The status bar is filled from `registerStatusItem({ id, side, order, component }
 Output shows the user's own code and project errors and events, such as a command that failed. App issues go to the diagnostics log and show one quiet "internal error" toast instead. The log is per run (one app launch) and saved as JSON lines for agents; where is in [diagnostics](diagnostics.md). A badge in the status bar counts new errors until you look; clicking it opens Output with the keyboard in the log. A project that fails to open while the start screen is up also shows its error on the start screen, where you acted. Every way of opening (the start screen, Ctrl+O, the command line, a second launch, the last project) takes the same route. If a panel crashes, it shows "<Panel> stopped working" with a Try again button; if Try again fails too, it says "still isn't working".
 
 ## Settings
+Options the user sets are declared in the settings registry: [settings.md](settings.md).
+
 `apps/desktop/src/main/settings.ts` stores window bounds, UI scale, recent projects, layout, user presets and the editor command in the user data folder. Loading settings never stops the app. A corrupt file is set aside as `settings.json.bad` and defaults are used, with a notice. A file that can't be read at all (no permission, a folder in its place) gives defaults for that session only, with a notice, and the file is left untouched. A recent-projects list longer than 10 is cut to 10; it doesn't reset the other settings. If saving fails later, a notice says so once. The Settings dialog is `apps/desktop/src/ui/shell/SettingsDialog.tsx`. "Open in editor" only opens allow-listed text files, with a detected or chosen editor, never through the shell.
 
 ## Crash dialog

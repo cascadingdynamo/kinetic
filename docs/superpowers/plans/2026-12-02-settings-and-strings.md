@@ -220,6 +220,13 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `feat(settings): the settings registry core and adr 0009`.
 
+**As built (Task 4):**
+- `kinetic.layout.presets` needs a section, so `CORE_SECTIONS` has a fifth, `layout` (App tab, title "Layout"); sections are ordered per tab.
+- The run size title stays "Run Size Limit", as Task 1 seeded and approved it (the plan said "Run Size").
+- No descriptions for Runs Kept and Run Size Limit (copy.md: no hint when the control is clear); the only description is E29. New keys: `settings.section.layout`, `settings.layout.presets.title`, `settings.appearance.language.en` ("English", the enum option's title) and `settings.editing.editorCommand.fileMissing` (`errorFix`: "Add '{file}' so Kinetic knows where the file goes.").
+- The check returns its key from a `message:` object value (`FILE_MISSING.message`) so the key-usage check sees it; `UNUSED_OK` is now empty.
+- `agentAccessOf` is generic (`SettingDef<T>`), because `check` makes `SettingDef<string>` not assignable to `SettingDef<unknown>`. `CORE_SETTINGS` is cast to `SettingDef[]` for the same reason; Task 5 may want a `AnySettingDef` alias.
+
 ### Task 5: Settings files, the state split and the v1 migration (hard requirement)
 
 **Files:**

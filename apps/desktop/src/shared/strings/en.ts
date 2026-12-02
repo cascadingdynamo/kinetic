@@ -16,6 +16,11 @@ export const en = {
     slot: "title",
     note: "Settings dialog, App tab: section with the editor command.",
   },
+  "settings.section.layout": {
+    text: "Layout",
+    slot: "title",
+    note: "Settings dialog, App tab: section with the saved layout presets.",
+  },
   "settings.section.output": {
     text: "Output",
     slot: "title",
@@ -37,6 +42,11 @@ export const en = {
     slot: "label",
     note: "Settings row label: the language of the interface; applies after a restart.",
   },
+  "settings.appearance.language.en": {
+    text: "English",
+    slot: "label",
+    note: "Option in the Language list: English. Each language is named in itself.",
+  },
   "settings.editing.editorCommand.title": {
     text: "Editor Command",
     slot: "label",
@@ -46,6 +56,16 @@ export const en = {
     text: "Kinetic fills in '{file}' and '{line}'.",
     slot: "description",
     note: "Hint under Editor Command. {file} and {line} are shown literally: they are the tokens the user types into the command, not placeholders.",
+  },
+  "settings.editing.editorCommand.fileMissing": {
+    text: "Add '{file}' so Kinetic knows where the file goes.",
+    slot: "errorFix",
+    note: "Error line under Editor Command when the command has no {file} token. '{file}' is shown literally: the token the user types, not a placeholder.",
+  },
+  "settings.layout.presets.title": {
+    text: "Layout Presets",
+    slot: "label",
+    note: "Name of the setting that holds the user's saved layout presets; listed in exported settings and the settings doc, managed from the Layout menu.",
   },
   "settings.output.runsKept.title": {
     text: "Runs Kept",

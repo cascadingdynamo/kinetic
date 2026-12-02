@@ -56,6 +56,8 @@ Adding to one of these must not need edits elsewhere.
 | Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/<name>/` and may import only their own folder, that file, the kit (`apps/desktop/src/ui/look/kit/`), the icons (`apps/desktop/src/ui/look/icons.tsx`) and React; never the store, layout, registries, bridge or another extension (`npm run arch` enforces it) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
+| New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
+| New UI text | **Strings file** (`apps/desktop/src/shared/strings/en.ts`) |
 
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
@@ -68,7 +70,9 @@ Adding to one of these must not need edits elsewhere.
 - **Clip source:** implement the clip source interface in the engine (how to say what a frame looks like at frame N). Register it by `type`. Add resolve tests and a golden frame.
 - **AI backend:** implement `AgentBackend` in its own file. Select it in settings. Never call a specific AI from the UI directly.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
-- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file.
+- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. (Exception: the optional `prefs` member of project.json, ADR 0009.)
+- **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts` (an extension will use `api.registerSetting`). Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
+- **New UI text:** a key in `apps/desktop/src/shared/strings/en.ts` with its slot and translator note; never a literal. Guide: `docs/guide/strings.md`.
 
 ## When a request doesn't fit an extension point
 Stop and propose where it should plug in (or a new extension point) before writing code. Record the decision in `docs/decisions/` (copy `docs/decisions/0001-three-layers-and-data-first-timing.md` as a template).

@@ -17,22 +17,7 @@ import { isUiScript, KEY_SHAPE, keyCalls, textLiterals, UI_DIR, uiFiles } from "
  * Keys allowed to be unused, each with its reason. A stale entry (a key that is used, or that
  * English no longer has) fails, so the list only shrinks.
  */
-const SEEDED =
-  "seeded by Task 1 for the settings registry; Task 4 declares the settings that use it";
-const UNUSED_OK: Record<string, string> = {
-  "settings.section.appearance": SEEDED,
-  "settings.section.editing": SEEDED,
-  "settings.section.output": SEEDED,
-  "settings.section.video": SEEDED,
-  "settings.appearance.uiScale.title": SEEDED,
-  "settings.appearance.language.title": SEEDED,
-  "settings.editing.editorCommand.title": SEEDED,
-  "settings.editing.editorCommand.description": SEEDED,
-  "settings.output.runsKept.title": SEEDED,
-  "settings.output.runSizeMb.title": SEEDED,
-  "settings.output.reportIncludeOutput.title": SEEDED,
-  "settings.output.reportIncludeSystem.title": SEEDED,
-};
+const UNUSED_OK: Record<string, string> = {};
 
 /** The keys one source uses, once each: `t("…")` keys, and key-shaped literals given as text. */
 export function usedKeys(src: string): string[] {
