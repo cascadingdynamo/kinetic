@@ -41,13 +41,16 @@ Smaller work, built in parallel, shipped as one release. No PRs are open yet.
    - [#40](https://github.com/cascadingdynamo/kinetic/issues/40) React's development build may be in the package: confirm, then pin a production build.
    - [#39](https://github.com/cascadingdynamo/kinetic/issues/39) Windows CI for the dev tooling, only when tooling files change.
    - [#24](https://github.com/cascadingdynamo/kinetic/issues/24) Look guard hardening, including the `linux-ci` kit baselines.
-4. **Themes and the theme store** (a feature, after M3). Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install. Built-in dark, light and high contrast use the same mechanism. The store installs themes from sources users add (GitHub, GitLab or any git host with HTTPS release downloads; no git install needed), with our library as the default. Themes run no code, so the store needs no isolation; it proves the source, index, install and update parts. This reverses the earlier "a light theme is a non-goal for now". No issue of its own yet; the design is in the [#18](https://github.com/cascadingdynamo/kinetic/issues/18) comments.
+4. **Themes and the theme store** (a feature, after the half-done work and before M4, because themes are a visible change). Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install.
+   - **Built in:** three themes ship with the app, Light and two dark ones, Dark and Black (working names). They are bundled, not downloaded.
+   - **Store:** every other theme lives in a separate repo, Kinetic-Official-Themes, the store's default source. Users can add GitHub and GitLab sources beside it (any git host with HTTPS release downloads; no git install needed). Themes run no code, so the store needs no isolation; it proves the source, index, install and update parts.
+   - This reverses the earlier "a light theme is a non-goal for now". No issue of its own yet; the design is in the [#18](https://github.com/cascadingdynamo/kinetic/issues/18) comments.
 
 ## After that
 
 5. **M4 Media and export.** You can bring in images, audio and fonts, mix audio, and export from a dialog with progress and cancel. Includes the Assets panel (find, sort and reuse across projects; [#4](https://github.com/cascadingdynamo/kinetic/issues/4) comments) and a minimal hardware probe in the export dialog.
 6. **Plugins** (owner: after M4, "depending on how it works out"). Features can be built and installed as plugins, so parallel work can focus on one piece, such as the puppet system ([#2](https://github.com/cascadingdynamo/kinetic/issues/2)) in its own branch. In order: a plugin format and loading, isolation so a plugin can't take the app down ([#16](https://github.com/cascadingdynamo/kinetic/issues/16)), a stable kineticApi 1.0, then code plugins in the store ([#18](https://github.com/cascadingdynamo/kinetic/issues/18)). It comes after M4 because plugins need the operations from M3 and the media and assets from M4.
-   - The chain: **theme store** (after M3, data only) → **isolation** (#16) and API 1.0 → **plugin store** (the same sources, index and install, now carrying code).
+   - The chain: **theme store** (before M4, data only) → **isolation** (#16) and API 1.0 → **plugin store** (the same sources, index and install, now carrying code).
 
 ## Later: not yet scheduled (owner to order)
 
