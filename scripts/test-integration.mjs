@@ -182,9 +182,10 @@ function pidsByEnv(socket) {
 }
 
 const RUN_PREFIX = "kinetic-test-";
-const killQuietly = (pid, sig = "SIGKILL") => {
+/** Signals `pid`; a process that is already gone (ESRCH) or not ours to signal is no error. */
+const killQuietly = (pid, sig = "SIGKILL", kill = process.kill) => {
   try {
-    process.kill(pid, sig);
+    kill(pid, sig);
   } catch {}
 };
 const realDeps = () => ({
@@ -245,16 +246,20 @@ export function reapStale(runtime, d = realDeps()) {
   return reaped;
 }
 
-/** SIGKILLs a recorded run's kwin and test group (each only once proven ours); drops its files. */
+/**
+ * SIGKILLs a recorded run's kwin and test group (each only once proven ours); drops its files.
+ * Each kill is quiet: a process can exit between its proof and its signal, and that must not
+ * skip the kills and the cleanup after it.
+ */
 function killRun(runtime, f, r, socket, d) {
-  if (same(r.kwin, socket, d)) d.kill(r.kwin.pid, "SIGKILL");
+  if (same(r.kwin, socket, d)) killQuietly(r.kwin.pid, "SIGKILL", d.kill);
   // the group leader must be the vitest we started, and lead its own group
   if (r.group && same(r.group, "vitest", d) && d.pgid(r.group.pid) === r.group.pid) {
-    d.kill(-r.group.pid, "SIGKILL");
+    killQuietly(-r.group.pid, "SIGKILL", d.kill);
   } else {
     // no group recorded (killed first) or its leader is gone: find the children by the
     // private socket in their environment
-    for (const pid of d.byEnv(socket)) if (validPid(pid, d)) d.kill(pid, "SIGKILL");
+    for (const pid of d.byEnv(socket)) if (validPid(pid, d)) killQuietly(pid, "SIGKILL", d.kill);
   }
   for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
 }

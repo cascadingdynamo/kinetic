@@ -297,6 +297,32 @@ describe("killRecorded", () => {
     expect(w.removed).toContain(f);
     expect(w.removed).not.toContain("kinetic-test-55-abc.json");
   });
+  it("still kills the group and drops the files when kwin died after its check", () => {
+    // kwin passed same() but exited before its SIGKILL: process.kill throws ESRCH
+    const w = world({ [f]: good }, procs);
+    const kill = w.d.kill;
+    w.d.kill = (pid: number, sig: string) => {
+      if (pid === 6) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      kill(pid, sig);
+    };
+    expect(killRecorded("/r", 5, w.d)).toBe(1);
+    expect(w.kills).toEqual([[-7, "SIGKILL"]]);
+    expect(w.removed).toEqual([f, SOCK, `${SOCK}.lock`]);
+  });
+  it("keeps going when a child found by its socket is already dead", () => {
+    const w = world({ [f]: good }, { 6: procs[6] as Proc }, true, [8, 9]);
+    const kill = w.d.kill;
+    w.d.kill = (pid: number, sig: string) => {
+      if (pid === 8) throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+      kill(pid, sig);
+    };
+    expect(killRecorded("/r", 5, w.d)).toBe(1);
+    expect(w.kills).toEqual([
+      [6, "SIGKILL"],
+      [9, "SIGKILL"],
+    ]);
+    expect(w.removed).toContain(f);
+  });
   it("does not signal a reused pid, and needs /proc", () => {
     const w = world({ [f]: good }, { 7: { start: "999", cmd: "node vitest", pgid: 7 } });
     killRecorded("/r", 5, w.d);
