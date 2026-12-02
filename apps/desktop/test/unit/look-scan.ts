@@ -682,10 +682,13 @@ function literalsIn(
   return out;
 }
 
-/** `text` with every `console.*(…)` call blanked: debug output, never shown in the app. */
+/**
+ * `text` with every `console.*(…)` and `appendOutput(…)` call blanked: debug output and Output log
+ * lines, English by design (owner decision 3), never app text.
+ */
 function withoutConsole(text: string): string {
   let out = text;
-  for (const m of text.matchAll(/(?<![\w$.])console\s*\.\s*\w+\s*\(/g)) {
+  for (const m of text.matchAll(/(?<![\w$.])(?:console\s*\.\s*\w+|appendOutput)\s*\(/g)) {
     const start = m.index ?? 0;
     const end = skipBalanced(text, start + m[0].length, ")");
     out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, " ") + out.slice(end);
@@ -715,7 +718,7 @@ function valueEnd(text: string, i: number): number {
  *   assigned to `textContent`, `innerText` or `document.title`, and a part pushed to `parts`.
  * Key-shaped literals are returned too (the usage check reads those as keys). Not returned: a
  * literal compared with `===`, a `t("…")` argument (keyCalls reads it), and anything inside a
- * `console.*(…)` call.
+ * `console.*(…)` or `appendOutput(…)` call.
  */
 export function textLiterals(src: string): TextHit[] {
   const text = withoutConsole(prepare(src));

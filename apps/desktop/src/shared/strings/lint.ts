@@ -151,9 +151,23 @@ export const UNITS: readonly string[] = ["fps", "px", "ms"];
 export const UNITS_IN_CAPS: readonly string[] = ["fps"];
 
 /**
+ * All-caps words that are acronyms though they don't look like one (more than one vowel): the
+ * list to extend. A word of 2 to 5 capitals with at most one vowel (PDF, GIF, HEVC, URL, HTTP)
+ * passes without being listed; any other all-caps word is shouting ("IMPORTANT", "READ").
+ */
+export const ACRONYMS: readonly string[] = ["API", "UI", "IO", "OS", "AAC", "AVIF", "OEM"];
+
+/** 2 to 5 capitals with at most one vowel: PDF, GIF, HEVC, but not READ or IMPORTANT. */
+function looksLikeAcronym(letters: string): boolean {
+  return letters.length <= 5 && (letters.match(/[AEIOU]/g) ?? []).length <= 1;
+}
+
+/**
  * Key names, written as the keyboard shows them. In sentence case they keep their capital only in
- * a key context: a shortcut ("Ctrl+K", "Shift+ArrowLeft"), after press, hold, release or tap
- * ("Press Delete or Backspace"), before "key" ("the Tab key") or before a colon ("Shift: off").
+ * a key context: a shortcut ("Ctrl+K", "Space+Drag"), a list after press, hold (down), release,
+ * tap, hit, use or with ("Press Delete or Backspace", "Drag with Alt", "Press J, K or L"), a list
+ * after "keys" ("the arrow keys or Space"), and before "key", "held" or a colon ("the Tab key",
+ * "with Ctrl held", "Shift: off").
  * Elsewhere they are words ("Couldn't delete the preset").
  */
 export const KEY_NAMES: readonly string[] = [
@@ -275,14 +289,18 @@ const KEY = `(?:${[...KEY_NAMES]
 /** A shortcut: key names joined to a key with "+" ("Ctrl+K", "Shift+ArrowLeft"). */
 const SHORTCUT = new RegExp(`(?<![\\p{L}\\p{N}])(?:${KEY}\\+)+[^\\s.,;:?)]+`, "gu");
 /** Other places where a key name is a key: see KEY_NAMES. Each match has its key names masked. */
+const KEY_VERB = "(?:press|hold(?:\\s+down)?|release|tap|hit|use|with)";
+/** A key in a list after a verb: a key name or a letter key ("Press J, K or L"). */
+const KEY_ITEM = `(?:${KEY}|[A-Z](?![\\p{L}\\p{N}]))`;
+const KEY_LIST = (item: string): string =>
+  `${item}(?:(?:,\\s*|\\s+(?:or|and|then)\\s+)${item})*(?![\\p{L}\\p{N}])`;
 const KEY_CONTEXTS: RegExp[] = [
-  new RegExp(
-    `\\b(?:press|hold|release|tap)\\s+${KEY}(?:(?:,\\s*|\\s+(?:or|and|then)\\s+)${KEY})*(?![\\p{L}\\p{N}])`,
-    "giu",
-  ),
-  new RegExp(`(?<![\\p{L}\\p{N}])${KEY}(?=\\s+keys?\\b|:)`, "gu"),
+  new RegExp(`\\b${KEY_VERB}\\s+(?:the\\s+)?${KEY_LIST(KEY_ITEM)}`, "giu"),
+  new RegExp(`\\bkeys(?:,\\s*|\\s+(?:or|and)\\s+)${KEY_LIST(KEY)}`, "giu"),
+  new RegExp(`(?<![\\p{L}\\p{N}])${KEY}(?=\\s+(?:keys?|held)\\b|:)`, "gu"),
 ];
-const KEY_WORD = new RegExp(KEY, "gu");
+/** A letter key masked with the key names: a single capital letter in a key list. */
+const KEY_WORD = new RegExp(`${KEY}|(?<![\\p{L}\\p{N}])[A-Z](?![\\p{L}\\p{N}])`, "gu");
 
 /** Key names in a key context replaced by `{}` (no case to check). */
 function maskKeys(text: string): string {
@@ -297,9 +315,11 @@ function maskKeys(text: string): string {
 const QUOTED_NAME = /"(?:\{[\p{L}_][\p{L}\p{N}_]*\}|[\p{L}\p{N}][\p{L}\p{N} '’-]*)"/u;
 /**
  * A command line, whose quotes are code: a long flag anywhere ("--goto"), or a command and a short
- * flag at the start or after a colon ("For example: kate -l"). A lone "-x" in a sentence is not one.
+ * flag or a +line argument at the start or after a colon ("For example: kate -l", "Run: nvim
+ * +{line}"). A lone "-x" in a sentence is not one.
  */
-const COMMAND_LINE = /(?:^|\s)--\p{L}|(?:^|:\s*)[a-z][\w.-]*\s+-\p{L}(?![\p{L}\p{N}-])/u;
+const COMMAND_LINE =
+  /(?:^|\s)--\p{L}|(?:^|:\s*)[a-z][\w.-]*\s+(?:-\p{L}(?![\p{L}\p{N}-])|\+[\p{N}{])/u;
 
 export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
 
@@ -390,7 +410,8 @@ function sentenceCaseErrors(text: string, names: readonly string[]): string[] {
       const acronym =
         letters.length > 1 &&
         letters === letters.toUpperCase() &&
-        !UNITS_IN_CAPS.includes(letters.toLowerCase());
+        !UNITS_IN_CAPS.includes(letters.toLowerCase()) &&
+        (ACRONYMS.includes(letters) || looksLikeAcronym(letters));
       if (first && !upper) bad.push(`"${tok}" should start with a capital`);
       if (!first && !sentenceStart && upper && !acronym) bad.push(`"${tok}" should be lower case`);
     }

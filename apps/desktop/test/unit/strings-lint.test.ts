@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { en, type Slot, type StringEntry } from "../../src/shared/strings/index.js";
 import {
+  ACRONYMS,
   AVOID,
   BANNED,
   BUTTON_VERBS,
@@ -487,6 +488,43 @@ describe("capitals, console quotes, abbreviations and key names", () => {
 
   it("exempts quotes only for a clear command line (M6)", () => {
     expect(rules("description", 'Set it to "on" in the -x mode.')).toEqual(["quotes"]);
+  });
+
+  it("reads a command with a +line argument as a command line", () => {
+    expect(lint("description", 'Run: nvim +{line} "{file}"')).toEqual([]);
+  });
+
+  it("asks for typographic quotes around a quoted command name", () => {
+    expect(rules("description", 'Like "code -g" in VS Code.')).toEqual(["quotes"]);
+  });
+
+  it("reads more ways of naming a key (R-M1)", () => {
+    for (const text of [
+      "Use Shift to snap.",
+      "Drag with Alt to copy.",
+      "Hold down Shift to snap.",
+      "Hit Space to play.",
+      "Click with Ctrl held.",
+      "Step with the arrow keys or Space.",
+      "Press J, K or L to shuttle.",
+      "Pans the view on Space+Drag.",
+    ])
+      expect(lint("description", text), text).toEqual([]);
+    expect(rules("errorWhat", "Couldn't Delete the preset.")).toEqual(["case"]);
+    expect(rules("description", "Use the Tool here.")).toEqual(["case"]);
+  });
+
+  it("flags shouting: an all-caps word is an acronym only when it looks like one", () => {
+    for (const text of [
+      "Shows the PDF report.",
+      "Exports a GIF file.",
+      "Encodes HEVC video.",
+      "Opens the API docs.",
+    ])
+      expect(lint("description", text), text).toEqual([]);
+    expect(ACRONYMS).toContain("API");
+    expect(rules("description", "This is IMPORTANT for you.")).toEqual(["case"]);
+    expect(rules("errorWhat", "Couldn't READ the file.")).toEqual(["case"]);
   });
 
   it("still asks for typographic quotes around a name (R2)", () => {

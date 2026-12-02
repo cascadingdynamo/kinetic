@@ -244,6 +244,8 @@ describe("joinStrings", () => {
     expect(joinStrings('keys.join("+");')).toBe('keys.join("+");');
     expect(joinStrings('s.split(" + ");')).toBe('s.split(" + ");');
     expect(joinStrings('const a = "+" + "+";')).toBe('const a = "++";');
+    expect(joinStrings('const c = "k-ba".concat("dge", t);')).toBe('const c = "k-badge", t);');
+    expect(joinStrings('const c = `k-ba`.concat("dge", t);')).toBe("const c = `k-badge`, t);");
   });
 
   it("leaves a join with a value alone", () => {

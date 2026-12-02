@@ -99,8 +99,6 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the error's stack lines for the Output log, English by design",
   'output/log.ts: .join("\\n")}`;': OUTPUT,
   'output/log.ts: .join("\\n");': OUTPUT,
-  'project.ts: appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });':
-    OUTPUT,
   'shell/ReportViewer.tsx: <ScrollText label="Recent edits" text={r.recentOperations.map(line).join("\\n")} />':
     REPORT,
   'shell/ReportViewer.tsx: `${e.level} ${e.source} ${e.text}${e.detail ? `\\n  ${e.detail.split("\\n").join("\\n  ")}` : ""}`,':
@@ -299,6 +297,7 @@ describe("the literal-text guard leaves alone", () => {
     ["an apostrophe in a nested child", '<p>{on && <b>{t("a.b")}</b>}</p>'],
     ["a generic arrow function", "const id = <T,>(a: T) => a;"],
     ["a console object", 'console.log({ title: "debug" });'],
+    ["an Output line", 'appendOutput({ level: "info", source: "Project", text: `Opened ${n}` });'],
     ["a console message", "console.error(`Command ${id} failed`, e);"],
     ["a key map", 'const names = { alt: "Alt" };'],
     ["an empty join", 'const s = chars.join("");'],
