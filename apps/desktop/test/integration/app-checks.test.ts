@@ -138,13 +138,12 @@ describe("checks", () => {
     expect(
       await a.ui("getComputedStyle(document.querySelector('.k-checks-scroll')).scrollbarGutter"),
     ).toBe("stable");
-    // Changes are announced politely, in words.
-    await vi.waitFor(async () =>
-      expect(
-        await a.ui(
-          "document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent",
-        ),
-      ).toBe("2 errors, 1 warning"),
+    // Changes are announced politely, in words. The live region changes at most once a second
+    // (ANNOUNCE_GAP_MS), and "All checks pass" was announced just before, so this can take a
+    // full second by design: wait with the harness's bound, not vi.waitFor's 1 s default.
+    await a.waitFor(
+      `document.querySelector('[data-status=checks] [data-badge-group] [role=status]')?.textContent === "2 errors, 1 warning"`,
+      { label: "the live region announcing 2 errors, 1 warning" },
     );
   });
 
