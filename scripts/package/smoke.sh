@@ -14,6 +14,8 @@
 # Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
 # with a fresh profile (XDG_CONFIG_HOME), and under xvfb-run when it is installed (CI);
 # without xvfb-run it uses the current display.
+# SMOKE_SANDBOX_HINT, when set, is printed if the sandbox is not the expected one (the likely
+# cause, which only the caller knows).
 set -euo pipefail
 
 usage() {
@@ -52,7 +54,7 @@ label="$*"
 fail() {
   echo "smoke FAIL ($label): $1" >&2
   for f in "$work"/*.err; do
-    [ -s "$f" ] && { echo "--- last lines of $(basename "$f")" >&2; tail -n 20 "$f" >&2; }
+    [ -s "$f" ] && { echo "--- last lines of ${f##*/}" >&2; tail -n 20 "$f" >&2; }
   done
   exit 1
 }
@@ -82,8 +84,10 @@ count="$(printf '%s' "$lines" | grep -c . || true)"
 [ "$count" -eq 1 ] || fail "expected one smoke line, got $count (exit $code)"
 echo "smoke line: $lines"
 printf '%s' "$lines" | jq -e '.smoke == "ok"' >/dev/null || fail "smoke did not report ok"
-printf '%s' "$lines" | jq -e --argjson want "$want" '.sandbox == $want' >/dev/null ||
+if ! printf '%s' "$lines" | jq -e --argjson want "$want" '.sandbox == $want' >/dev/null; then
+  [ -z "${SMOKE_SANDBOX_HINT:-}" ] || echo "hint: $SMOKE_SANDBOX_HINT" >&2
   fail "expected \"sandbox\":$want"
+fi
 printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/dev/null ||
   fail "userData is not in this run's profile (another instance answered?)"
 [ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
@@ -99,5 +103,6 @@ last="$(jq -R -c 'fromjson? | select(type == "object")' <"$work/export.out" | ta
 printf '%s' "$last" | jq -e '.type == "done" and .ok == true' >/dev/null ||
   fail "export's last line is not {\"type\":\"done\",\"ok\":true}: $last"
 [ -s "$mp4" ] || fail "no MP4 at $mp4"
-echo "export: $(stat -c %s "$mp4") bytes"
+bytes="$(stat -c %s "$mp4")"
+echo "export: $bytes bytes"
 echo "smoke ok ($label): sandbox $want, export written"

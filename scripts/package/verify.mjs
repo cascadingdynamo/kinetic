@@ -4,7 +4,9 @@
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
 // and no test-*.cjs ships. The AppImage's AppRun must turn the sandbox off only when
-// `unshare -Ur true` fails (Decision B). Every tool runs with an argument array, never a shell.
+// `unshare -Ur true` fails (Decision B). The update metadata (latest.yml, latest-linux.yml; a
+// future updater reads them, issue #27) must exist and name this build's installer and AppImage.
+// Every tool runs with an argument array, never a shell.
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, open, readFile, rm } from "node:fs/promises";
@@ -167,6 +169,29 @@ async function checkDeb(file, tmp, label) {
   return checkApp(root, "linux", label);
 }
 
+/** Update metadata electron-builder writes, and the package kind its `path:` must name. */
+const METADATA = [
+  { file: "latest.yml", kind: "win" },
+  { file: "latest-linux.yml", kind: "appimage" },
+];
+
+/** Problems with the update metadata; `found` maps a package kind to its file name. */
+async function checkMetadata(dir, names, found) {
+  const problems = [];
+  for (const m of METADATA) {
+    if (!names.includes(m.file)) {
+      problems.push(`missing ${m.file} (update metadata)`);
+      continue;
+    }
+    const want = found[m.kind];
+    if (!want) continue; // the missing package is already reported
+    const text = await readFile(join(dir, m.file), "utf8");
+    const path = /^path:\s*['"]?(.+?)['"]?\s*$/m.exec(text)?.[1] ?? "";
+    if (path !== want) problems.push(`${m.file}: path is "${path}", expected "${want}"`);
+  }
+  return problems;
+}
+
 const CHECKS = { win: checkWin, appimage: checkAppImage, deb: checkDeb };
 
 /**
@@ -176,6 +201,7 @@ const CHECKS = { win: checkWin, appimage: checkAppImage, deb: checkDeb };
 export async function verify(dir, { minBytes = 50 * MB } = {}) {
   const problems = [];
   const names = existsSync(dir) ? readdirSync(dir) : [];
+  const byKind = {};
   for (const p of PACKAGES) {
     const found = names.filter((n) => p.pattern.test(n));
     if (found.length !== 1) {
@@ -185,6 +211,7 @@ export async function verify(dir, { minBytes = 50 * MB } = {}) {
       continue;
     }
     const label = found[0];
+    byKind[p.kind] = label;
     const file = join(dir, label);
     const size = statSync(file).size;
     if (size <= minBytes) {
@@ -199,6 +226,7 @@ export async function verify(dir, { minBytes = 50 * MB } = {}) {
       await rm(tmp, { recursive: true, force: true });
     }
   }
+  problems.push(...(await checkMetadata(dir, names, byKind)));
   return problems;
 }
 
@@ -211,5 +239,5 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const problems = await verify(dir);
   for (const p of problems) console.error(`problem: ${p}`);
   if (problems.length > 0) process.exit(1);
-  console.log(`ok: ${PACKAGES.length} packages in ${dir}`);
+  console.log(`ok: ${PACKAGES.length} packages and their update metadata in ${dir}`);
 }

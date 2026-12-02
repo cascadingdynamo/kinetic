@@ -1,0 +1,62 @@
+name: Build the release packages
+description: >-
+  Installs wine and the npm dependencies, builds the Windows installer, AppImage and .deb into
+  apps/desktop/release/out with their update metadata, and verifies them. Shared by the release
+  job and the dry run, so the dry run builds exactly what a release builds. Needs a checkout with
+  tags (fetch-depth 0).
+inputs:
+  version:
+    description: The version to build. Empty means the version this branch would release (or 0.0.0).
+    required: false
+    default: ""
+outputs:
+  version:
+    description: The version built.
+    value: ${{ steps.version.outputs.version }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 26
+        cache: npm
+    # electron-builder runs NSIS's uninstaller generator under wine; that stub is 32-bit.
+    - name: Install wine
+      shell: bash
+      run: |
+        set -euo pipefail
+        sudo dpkg --add-architecture i386
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386
+        wine --version
+    # Electron 45 has no install script (it downloads its binary on first use), and
+    # electron-builder fetches its own Electron zips, so npm ci downloads no Electron here.
+    - shell: bash
+      run: npm ci
+    - name: Choose the version
+      id: version
+      shell: bash
+      env:
+        GIVEN: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ -n "$GIVEN" ]; then
+          VERSION="$GIVEN"
+        else
+          # Dry run: the version this branch would release, so the file names look real.
+          VERSION="$(bash scripts/next-version.sh)"
+          [ "$VERSION" != none ] || VERSION=0.0.0
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+    - name: Build the packages
+      shell: bash
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        WINEDEBUG: -all
+        # No Mono/Gecko install prompts in a headless wine prefix.
+        WINEDLLOVERRIDES: mscoree,mshtml=
+      run: npm run package -- --version "$VERSION"
+    # Also requires latest.yml and latest-linux.yml naming these packages.
+    - name: Verify the packages
+      shell: bash
+      run: node scripts/package/verify.mjs "apps/desktop/release/out"

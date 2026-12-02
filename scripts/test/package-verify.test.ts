@@ -94,9 +94,16 @@ interface Fake {
   win?: AppTree;
   appImage?: AppTree & { appRun?: string };
   deb?: AppTree;
+  /** The update metadata files and the `path:` each names (default: the 1.2.3 packages). */
+  metadata?: Partial<Record<"latest.yml" | "latest-linux.yml", string | null>>;
 }
 
-const GOOD: Required<Fake> = {
+const METADATA = {
+  "latest.yml": "Kinetic-1.2.3-windows-x64-setup.exe",
+  "latest-linux.yml": "Kinetic-1.2.3-linux-x64.AppImage",
+};
+
+const GOOD: Required<Omit<Fake, "metadata">> = {
   win: { esbuild: "win32-x64" },
   appImage: { esbuild: "linux-x64" },
   deb: { esbuild: "linux-x64" },
@@ -148,6 +155,12 @@ function fakeOut(f: Fake = GOOD): string {
       parts,
     );
   }
+  for (const [name, dflt] of Object.entries(METADATA)) {
+    const path =
+      f.metadata && name in f.metadata ? f.metadata[name as keyof typeof METADATA] : dflt;
+    if (path)
+      writeFileSync(join(out, name), `version: 1.2.3\nfiles:\n  - url: ${path}\npath: ${path}\n`);
+  }
   return out;
 }
 
@@ -196,6 +209,17 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
       }),
     );
     expect(problems.join("\n")).toMatch(/AppRun.*unshare -Ur true/);
+  }, 60_000);
+
+  it("requires the update metadata, naming this build's packages", async () => {
+    const missing = await check(fakeOut({ ...GOOD, metadata: { "latest.yml": null } }));
+    expect(missing).toEqual(["missing latest.yml (update metadata)"]);
+    const stale = await check(
+      fakeOut({ ...GOOD, metadata: { "latest-linux.yml": "Kinetic-1.2.2-linux-x64.AppImage" } }),
+    );
+    expect(stale).toEqual([
+      'latest-linux.yml: path is "Kinetic-1.2.2-linux-x64.AppImage", expected "Kinetic-1.2.3-linux-x64.AppImage"',
+    ]);
   }, 60_000);
 
   it("names a missing package and one too small", async () => {

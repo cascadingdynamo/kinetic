@@ -1,5 +1,7 @@
 // The release workflow's shape: draft -> package -> smoke -> publish, never a hand-made tag, and
-// PR CI never packages (the owner's Actions minutes). Parses the YAML; it cannot run the jobs.
+// PR CI never packages (the owner's Actions minutes). Parses the YAML; it cannot run the jobs, but
+// it runs the smoke job's launch lines with smoke.sh stubbed out to check the per-OS sandbox.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -14,6 +16,7 @@ interface Step {
   if?: string;
   with?: Record<string, unknown>;
   env?: Record<string, string>;
+  shell?: string;
 }
 interface Job {
   "runs-on": string;
@@ -34,6 +37,11 @@ const root = join(import.meta.dirname, "../..");
 const load = (name: string) =>
   yaml.load(readFileSync(join(root, ".github/workflows", name), "utf8")) as Workflow;
 const release = load("release.yml");
+/** The composite action both package jobs build with. */
+const buildAction = yaml.load(
+  readFileSync(join(root, ".github/actions/build-packages/action.yml"), "utf8"),
+) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
+const BUILD_ACTION = "./.github/actions/build-packages";
 const job = (name: string): Job => {
   const j = release.jobs[name];
   if (!j) throw new Error(`release.yml has no job "${name}"`);
@@ -44,9 +52,14 @@ const jobs = {
   package: job("package"),
   smoke: job("smoke"),
   publish: job("publish"),
+  dryRun: job("package-dry-run"),
 };
 const needs = (j: Job) => (j.needs === undefined ? [] : ([] as string[]).concat(j.needs));
-const allSteps = Object.values(release.jobs).flatMap((j) => j.steps);
+const allSteps = [
+  ...Object.values(release.jobs).flatMap((j) => j.steps),
+  ...buildAction.runs.steps,
+];
+const runOf = (steps: Step[]) => steps.map((s) => s.run ?? "").join("\n");
 const text = (s: Step) => `${s.run ?? ""}\n${JSON.stringify(s.with ?? {})}`;
 /** Lines that run a gh release subcommand, anywhere in the job. */
 const touchesRelease = (j: Job) =>
@@ -59,8 +72,15 @@ describe("release workflow", () => {
   });
 
   it("orders the jobs draft -> package -> smoke -> publish", () => {
-    expect(Object.keys(release.jobs).sort()).toEqual(["draft", "package", "publish", "smoke"]);
+    expect(Object.keys(release.jobs).sort()).toEqual([
+      "draft",
+      "package",
+      "package-dry-run",
+      "publish",
+      "smoke",
+    ]);
     expect(needs(jobs.draft)).toEqual([]);
+    expect(needs(jobs.dryRun)).toEqual([]);
     expect(needs(jobs.package)).toEqual(["draft"]);
     expect(needs(jobs.smoke)).toEqual(expect.arrayContaining(["draft", "package"]));
     expect(needs(jobs.publish)).toEqual(expect.arrayContaining(["draft", "smoke"]));
@@ -84,18 +104,34 @@ describe("release workflow", () => {
     expect(run).toMatch(/isDraft/);
   });
 
-  it("on a manual run only builds: draft, smoke and publish are skipped", () => {
-    for (const name of ["draft", "smoke", "publish"]) {
-      expect(job(name).if ?? "").toContain("github.event_name == 'push'");
+  it("deletes a leftover tag only once no published release uses it", () => {
+    const run = runOf(jobs.draft.steps);
+    const published = run.search(
+      /if \[ "\$STATE" = published \]; then[^\n]*\n[^\n]*already released[^\n]*\n[^\n]*\n\s*exit 0/,
+    );
+    const del = run.indexOf('gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$TAG"');
+    const create = run.search(/gh release create/);
+    expect(published).toBeGreaterThan(-1);
+    expect(del).toBeGreaterThan(published);
+    expect(create).toBeGreaterThan(del);
+  });
+
+  it("on a manual run only the dry run builds, with read-only access", () => {
+    for (const name of ["draft", "package", "smoke", "publish"]) {
+      expect(job(name).if ?? "", name).toContain("github.event_name == 'push'");
+      expect(job(name).if ?? "", name).not.toContain("workflow_dispatch");
     }
-    expect(jobs.package.if ?? "").toContain("github.event_name == 'workflow_dispatch'");
-    // The package job's release upload is push-only; the dry run keeps the files as an artifact.
-    for (const s of jobs.package.steps.filter((s) => /\bgh\s+release\b/.test(s.run ?? ""))) {
-      expect(s.if ?? "").toContain("github.event_name == 'push'");
-    }
-    const artifact = jobs.package.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
-    expect(artifact?.if ?? "").toContain("github.event_name == 'workflow_dispatch'");
+    expect(jobs.dryRun.if).toBe("github.event_name == 'workflow_dispatch'");
+    expect(jobs.dryRun.permissions).toEqual({ contents: "read" });
+    expect(touchesRelease(jobs.dryRun)).toBe(false);
+    for (const s of jobs.dryRun.steps) expect(Object.keys(s.env ?? {})).not.toContain("GH_TOKEN");
+    const artifact = jobs.dryRun.steps.find((s) => s.uses?.startsWith("actions/upload-artifact@"));
+    expect(artifact?.with?.["if-no-files-found"]).toBe("error");
     expect(Number(artifact?.with?.["retention-days"])).toBeLessThanOrEqual(3);
+    expect(String(artifact?.with?.path)).toContain("latest*.yml");
+    // The dry run builds exactly what a release builds.
+    expect(jobs.dryRun.steps.some((s) => s.uses === BUILD_ACTION)).toBe(true);
+    expect(jobs.package.steps.some((s) => s.uses === BUILD_ACTION)).toBe(true);
   });
 
   it("smoke-tests on exactly Ubuntu 22.04 and 24.04 without loosening AppArmor", () => {
@@ -109,11 +145,67 @@ describe("release workflow", () => {
 
   it("builds on Ubuntu 24.04 with wine, verifies, then uploads", () => {
     expect(jobs.package["runs-on"]).toBe("ubuntu-24.04");
-    const run = jobs.package.steps.map((s) => s.run ?? "").join("\n");
-    const order = ["wine", "npm run package", "scripts/package/verify.mjs", "gh release upload"];
+    expect(jobs.dryRun["runs-on"]).toBe("ubuntu-24.04");
+    expect(buildAction.runs.using).toBe("composite");
+    const run = runOf(buildAction.runs.steps);
+    const order = ["wine", "npm ci", "npm run package", "scripts/package/verify.mjs"];
     const at = order.map((w) => run.indexOf(w));
     for (const i of at) expect(i).toBeGreaterThan(-1);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
+    const build = jobs.package.steps.findIndex((s) => s.uses === BUILD_ACTION);
+    const upload = jobs.package.steps.findIndex((s) => /gh release upload/.test(s.run ?? ""));
+    expect(build).toBeGreaterThan(-1);
+    expect(upload).toBeGreaterThan(build);
+  });
+
+  it("uploads the update metadata as required files, not when present", () => {
+    const upload = jobs.package.steps.find((s) => /gh release upload/.test(s.run ?? ""))?.run ?? "";
+    expect(upload).toContain('"$OUT/latest.yml"');
+    expect(upload).toContain('"$OUT/latest-linux.yml"');
+    expect(upload).not.toMatch(/\[ -f /);
+  });
+
+  it("expects the sandbox on everywhere except the AppImage on 24.04", () => {
+    const launches = (os: string) => {
+      const out: string[] = [];
+      for (const s of jobs.smoke.steps.filter((s) => s.run?.includes("scripts/package/smoke.sh"))) {
+        const stub = 'smoke() { printf "%s|%s\\n" "$SMOKE_SANDBOX_HINT" "$*"; }\n';
+        const script = stub + (s.run ?? "").replaceAll("bash scripts/package/smoke.sh", "smoke");
+        const r = spawnSync("bash", ["-c", script], {
+          encoding: "utf8",
+          env: {
+            PATH: process.env.PATH,
+            MATRIX_OS: os,
+            VERSION: "1.2.3",
+            RUNNER_TEMP: "/rt",
+            SMOKE_SANDBOX_HINT: "",
+          },
+        });
+        expect(r.status, r.stderr).toBe(0);
+        out.push(...r.stdout.trim().split("\n"));
+      }
+      return out;
+    };
+    const appImage = "/rt/pkg/Kinetic-1.2.3-linux-x64.AppImage";
+    const on22 = launches("ubuntu-22.04");
+    expect(on22).toHaveLength(2);
+    expect(on22.join("\n")).toMatch(/^\|--sandbox true -- kinetic$/m);
+    expect(on22.join("\n")).toContain(`|--sandbox true -- ${appImage}`);
+    const on24 = launches("ubuntu-24.04");
+    expect(on24.join("\n")).toMatch(/^\|--sandbox true -- kinetic$/m);
+    const app24 = on24.find((l) => l.endsWith(appImage)) ?? "";
+    expect(app24).toContain(`|--sandbox false -- ${appImage}`);
+    // If GitHub's image stops restricting user namespaces, the failure says so.
+    const hint = app24.split("|")[0] ?? "";
+    expect(hint).toMatch(/unprivileged user namespaces/);
+    expect(hint).toMatch(/AppArmor/);
+    expect(hint).toMatch(/draft.*unpublished/);
+  });
+
+  it("keeps the default success gate: no always(), failure() or cancelled()", () => {
+    for (const [name, j] of Object.entries(release.jobs)) {
+      expect(j.if ?? "", name).not.toMatch(/always\(\)|failure\(\)|cancelled\(\)/);
+    }
   });
 
   it("publishes the draft only after the smoke jobs", () => {
@@ -128,6 +220,29 @@ describe("release workflow", () => {
       for (const [scope] of write) expect(scope, name).toBe("contents");
       if (write.length > 0) expect(touchesRelease(j), name).toBe(true);
     }
+  });
+
+  it("lets set -e see every failing command substitution", () => {
+    // `[ "$(cmd)" = x ]`, `local v="$(cmd)"` or `echo "$(cmd)"` ignore cmd's exit status. Assign
+    // first (`v="$(cmd)"`), or test it in an `if v="$(cmd)"; then`.
+    const scripts = [
+      ...allSteps
+        .filter((s) => s.run)
+        .map((s) => ({ name: s.name ?? s.run ?? "", run: s.run ?? "" })),
+      { name: "smoke.sh", run: readFileSync(join(root, "scripts/package/smoke.sh"), "utf8") },
+    ];
+    for (const { name, run } of scripts) {
+      for (const line of run.split("\n")) {
+        if (!line.includes("$(") || /^\s*#/.test(line)) continue;
+        expect(line, name).toMatch(/^\s*(if\s+)?[A-Za-z_]\w*="?\$\(/);
+      }
+    }
+  });
+
+  it("runs every multi-line script with set -euo pipefail", () => {
+    const scripts = allSteps.filter((s) => (s.run ?? "").trim().includes("\n"));
+    for (const s of scripts)
+      expect((s.run ?? "").trimStart(), s.name).toMatch(/^set -euo pipefail\n/);
   });
 
   it("never puts expressions straight into a shell script", () => {
@@ -146,7 +261,7 @@ describe("release workflow", () => {
     for (const s of Object.values(ci.jobs).flatMap((j) => j.steps)) {
       if (s.uses) majors.set(s.uses.split("@")[0] ?? "", s.uses);
     }
-    for (const s of allSteps.filter((s) => s.uses)) {
+    for (const s of allSteps.filter((s) => s.uses && !s.uses.startsWith("./"))) {
       const name = s.uses?.split("@")[0] ?? "";
       expect(majors.get(name), s.uses).toBe(s.uses);
     }

@@ -3,8 +3,10 @@ name: Release
 # (install and start each Linux package on Ubuntu 22.04 and 24.04) -> publish. A failure leaves
 # the draft unpublished; GitHub creates the tag only when the draft is published, so fixing and
 # merging again computes the same version and replaces the draft.
-# Run by hand (workflow_dispatch) it is a dry run: only `package` runs, and the files are kept as
-# a short-lived workflow artifact. It never touches releases.
+# Run by hand (workflow_dispatch) it is a dry run: only `package-dry-run` runs, with a read-only
+# token, and the files are kept as a short-lived workflow artifact. It never touches releases.
+# Both package jobs build with .github/actions/build-packages, so the dry run builds what a
+# release builds.
 on:
   push:
     branches: [main]
@@ -31,6 +33,7 @@ jobs:
         with:
           node-version: 26
           cache: npm
+      # Only git-cliff is needed. Electron 45 has no install script, so this downloads no Electron.
       - run: npm ci
       - name: Create the draft release
         id: draft
@@ -51,13 +54,27 @@ jobs:
               return 1
             fi
           }
+          # Whether tag $1 exists on GitHub: "yes" or "no". Any other gh error stops the run.
+          tag_state() {
+            if gh api "repos/$GH_REPO/git/ref/tags/$1" >/dev/null 2>"$RUNNER_TEMP/gh.err"; then
+              echo yes
+            elif grep -q "HTTP 404" "$RUNNER_TEMP/gh.err"; then
+              echo no
+            else
+              cat "$RUNNER_TEMP/gh.err" >&2
+              return 1
+            fi
+          }
           # A tag without a published release is left by a failed run (if drafts create tags).
           # Drop it from this checkout only, so the version is computed as if that run never
           # happened. The remote tag is handled below, once the version is known.
+          # Every command substitution is assigned before it is compared: `[ "$(cmd)" = x ]` would
+          # ignore cmd's failure and read it as an empty answer.
           for _ in 1 2 3 4 5; do
             LAST="$(git describe --tags --abbrev=0 2>/dev/null || true)"
             [ -n "$LAST" ] || break
-            [ "$(release_state "$LAST")" != published ] || break
+            LAST_STATE="$(release_state "$LAST")"
+            [ "$LAST_STATE" != published ] || break
             echo "$LAST has no published release: leaving it out of the version."
             git update-ref -d "refs/tags/$LAST"
           done
@@ -80,7 +97,8 @@ jobs:
             gh release delete "$TAG" --yes
           fi
           # No published release uses $TAG (checked above), so a tag of that name is a leftover.
-          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then
+          TAG_STATE="$(tag_state "$TAG")"
+          if [ "$TAG_STATE" = yes ]; then
             echo "Deleting the leftover tag $TAG."
             gh api -X DELETE "repos/$GH_REPO/git/refs/tags/$TAG"
           fi
@@ -91,76 +109,54 @@ jobs:
 
   package:
     needs: draft
-    # On a manual run draft is skipped and this runs alone (the dry run).
-    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && needs.draft.result == 'success' && needs.draft.outputs.version != 'none')) }}
+    if: github.event_name == 'push' && needs.draft.outputs.version != 'none'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
-      contents: write # upload to the draft (push only; the dry run never touches releases)
+      contents: write # upload to the draft
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: ./.github/actions/build-packages
         with:
-          node-version: 26
-          cache: npm
-      # electron-builder runs NSIS's uninstaller generator under wine; that stub is 32-bit.
-      - name: Install wine
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends wine wine64 wine32:i386
-          wine --version
-      - run: npm ci
-      - name: Choose the version
-        id: version
-        env:
-          EVENT: ${{ github.event_name }}
-          DRAFT_VERSION: ${{ needs.draft.outputs.version }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = push ]; then
-            VERSION="$DRAFT_VERSION"
-          else
-            # Dry run: the version this branch would release, so the file names look real.
-            VERSION="$(bash scripts/next-version.sh)"
-            [ "$VERSION" != none ] || VERSION=0.0.0
-          fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-      - name: Build the packages
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          WINEDEBUG: -all
-          # No Mono/Gecko install prompts in a headless wine prefix.
-          WINEDLLOVERRIDES: mscoree,mshtml=
-        run: npm run package -- --version "$VERSION"
-      - name: Verify the packages
-        run: node scripts/package/verify.mjs "apps/desktop/release/out"
+          version: ${{ needs.draft.outputs.version }}
       - name: Upload to the draft
-        if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ needs.draft.outputs.version }}
         run: |
           set -euo pipefail
           OUT="apps/desktop/release/out"
+          # latest*.yml: update metadata for a future updater (issue #27); verify requires them.
           files=(
             "$OUT/Kinetic-$VERSION-windows-x64-setup.exe"
             "$OUT/Kinetic-$VERSION-linux-x64.AppImage"
             "$OUT/kinetic_${VERSION}_amd64.deb"
+            "$OUT/latest.yml"
+            "$OUT/latest-linux.yml"
           )
-          # Update metadata for a future updater (issue #27), when electron-builder wrote it.
-          for f in latest.yml latest-linux.yml; do
-            if [ -f "$OUT/$f" ]; then files+=("$OUT/$f"); fi
-          done
           # Never upload to a published release.
-          [ "$(gh release view "v$VERSION" --json isDraft --jq .isDraft)" = true ]
+          IS_DRAFT="$(gh release view "v$VERSION" --json isDraft --jq .isDraft)"
+          [ "$IS_DRAFT" = true ]
           gh release upload "v$VERSION" "${files[@]}" --clobber
+
+  # The manual dry run: the same build as `package`, kept as a workflow artifact for 3 days.
+  package-dry-run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/build-packages
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch'
         with:
           name: kinetic-packages
           path: |
@@ -214,9 +210,17 @@ jobs:
       - name: Smoke the .deb
         run: bash scripts/package/smoke.sh --sandbox true -- kinetic
       # The AppImage's AppRun turns the sandbox off where unprivileged namespaces are blocked (24.04).
+      # On 24.04 that relies on GitHub's image keeping AppArmor's restriction on unprivileged user
+      # namespaces, as Ubuntu ships it (ci.yml has to turn it off for the integration tests).
       - name: Smoke the AppImage
         run: |
-          if [ "$MATRIX_OS" = ubuntu-24.04 ]; then WANT=false; else WANT=true; fi
+          set -euo pipefail
+          if [ "$MATRIX_OS" = ubuntu-24.04 ]; then
+            WANT=false
+            export SMOKE_SANDBOX_HINT="The AppImage kept its sandbox on Ubuntu 24.04. Likely cause: GitHub's ubuntu-24.04 runner image no longer restricts unprivileged user namespaces (AppArmor), so the package is probably fine. Check that setting on the runner and update the 24.04 expectation in release.yml. The draft is left unpublished."
+          else
+            WANT=true
+          fi
           bash scripts/package/smoke.sh --sandbox "$WANT" -- "$RUNNER_TEMP/pkg/Kinetic-$VERSION-linux-x64.AppImage"
 
   publish:
