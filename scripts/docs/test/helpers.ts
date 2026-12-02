@@ -1,10 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { afterAll } from "vitest";
+
+// Every temp repo goes when the test file that made it ends.
+const made: string[] = [];
+afterAll(() => {
+  for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true });
+});
 
 export function tempRepo(files: Record<string, string>, git = false): string {
   const root = mkdtempSync(join(tmpdir(), "docs-test-"));
+  made.push(root);
   writeFiles(root, files);
   if (git) {
     sh(root, "init", "-q", "-b", "main");

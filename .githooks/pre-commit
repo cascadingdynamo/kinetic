@@ -8,4 +8,6 @@ fi
 # Hooks run from a worktree inherit GIT_DIR etc.; tests must not see them or they write to the real repo.
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY \
   GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_PREFIX GIT_NAMESPACE
+# Refuse a commit from a damaged config (core.bare=true, wrong identity) before anything runs.
+sh "$(dirname "$0")/git-config-guard.sh" || exit 1
 exec npm run check:fast

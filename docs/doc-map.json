@@ -55,7 +55,13 @@
         "cliff.toml",
         "commitlint.config.js"
       ],
-      "docs": ["CLAUDE.md", "README.md", "docs/README.md", "docs/VERSIONING.md"]
+      "docs": [
+        "CLAUDE.md",
+        "README.md",
+        "docs/README.md",
+        "docs/VERSIONING.md",
+        "docs/guide/parallel-work.md"
+      ]
     }
   ]
 }

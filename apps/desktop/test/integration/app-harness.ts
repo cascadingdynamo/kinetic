@@ -3,12 +3,23 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver } from "./electron-harness.js";
+
+/**
+ * A new, empty test profile (userData) folder. All of them live under one parent, so the
+ * integration runner can remove the ones a killed run left behind (reapProfiles in
+ * scripts/test-integration.mjs). The caller removes it when done.
+ */
+export function newProfileDir(): string {
+  const parent = join(tmpdir(), "kinetic-test-profiles");
+  mkdirSync(parent, { recursive: true, mode: 0o700 });
+  return mkdtempSync(join(parent, "profile-"));
+}
 
 /** A project folder to open at launch, for tests that need the editor (not the start screen). */
 export const EXAMPLE_PROJECT = join(
@@ -147,7 +158,11 @@ export async function launchApp(o: {
   openDelayMs?: number;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
-  const userDataDir = o.userDataDir ?? mkdtempSync(join(tmpdir(), "kinetic-userdata-"));
+  const userDataDir = o.userDataDir ?? newProfileDir();
+  // A profile the harness made goes when the app has exited, however it ended.
+  const dropOwnDir = () => {
+    if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
+  };
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
@@ -162,6 +177,9 @@ export async function launchApp(o: {
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
     },
+  }).catch((e: unknown) => {
+    dropOwnDir();
+    throw e;
   });
 
   // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
@@ -298,13 +316,15 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
+      dropOwnDir();
     },
     async kill() {
       await driver.kill();
+      dropOwnDir();
     },
     async quit() {
       await driver.quit();
-      if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
+      dropOwnDir();
     },
   };
   if (o.folder) {
