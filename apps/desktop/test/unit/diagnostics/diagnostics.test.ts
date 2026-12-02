@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -12,6 +20,7 @@ import {
   redactPaths,
   resolveAppVersion,
 } from "../../../src/diagnostics/index.js";
+import { SINK_TIMEOUT_MS } from "../../../src/diagnostics/sinks.js";
 
 let dir: string;
 const saved = process.env.KINETIC_DIAGNOSTICS_DIR;
@@ -312,22 +321,35 @@ describe("redactPaths", () => {
 });
 
 describe("process capture", () => {
-  function crashChild(body: string) {
+  function crashChild(body: string, env: Record<string, string> = {}) {
     const script = join(dir, "child.ts");
     const mod = resolve(import.meta.dirname, "../../../src/diagnostics/index.ts");
     writeFileSync(
       script,
       `import { initDiagnostics } from ${JSON.stringify(mod)};\nconst d = initDiagnostics({ proc: "cli", appVersion: "t" });\n${body}\n`,
     );
-    const r = spawnSync("npx", ["tsx", script], {
-      env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: dir },
+    // Plain node with tsx's loader: not `npx tsx`, whose CLI listens on a socket in TMPDIR (a long
+    // TMPDIR makes that fail with EINVAL) and costs npm's startup (about 3 s, more under load).
+    const r = spawnSync(process.execPath, ["--import", "tsx", script], {
+      env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: dir, ...env },
       cwd: resolve(import.meta.dirname, "../../../../.."),
       encoding: "utf8",
     });
+    // A child that died before it could crash on purpose says why, not "no crashes folder".
+    if (r.error || !existsSync(join(dir, "crashes"))) {
+      throw new Error(
+        `the child exited ${r.status ?? r.signal} without a crash report: ${r.error?.message ?? ""}\n${r.stderr}`,
+      );
+    }
     const reports = readdirSync(join(dir, "crashes")).map((id) =>
       JSON.parse(readFileSync(join(dir, "crashes", id, "report.json"), "utf8")),
     );
-    return { status: r.status, reports };
+    const logs = existsSync(join(dir, "logs"))
+      ? readdirSync(join(dir, "logs"))
+          .map((f) => readFileSync(join(dir, "logs", f), "utf8"))
+          .join("")
+      : "";
+    return { status: r.status, reports, logs };
   }
 
   it("uncaught exception exits 70 and leaves a report", () => {
@@ -338,16 +360,31 @@ describe("process capture", () => {
   }, 30000);
 
   it("a never-resolving sink does not stop the process exiting 70", () => {
-    const t0 = Date.now();
-    const { status, reports } = crashChild(
+    const { status, reports, logs } = crashChild(
       `d.addSink({ name: "stuck", onCrash: () => new Promise(() => {}) });
 setTimeout(() => { throw new Error("with-sink"); }, 0);`,
     );
     expect(status).toBe(70);
     expect(reports).toHaveLength(1);
     expect(reports[0]).toMatchObject({ message: "with-sink" });
-    expect(Date.now() - t0).toBeLessThan(8000);
+    // It exited because the sink's own bound ran out (logged), not through the 5 s watchdog
+    // (which exits without a word). A wall-clock limit here timed the launcher, not this.
+    expect(logs).toContain('diagnostics sink \\"stuck\\" failed');
+    expect(logs).toContain(`timed out after ${SINK_TIMEOUT_MS} ms`);
   }, 20000);
+
+  it("runs the child whatever the temp folder's path length (a socket path is capped at 108 bytes)", () => {
+    const longTmp = join(dir, "t".repeat(120));
+    mkdirSync(longTmp);
+    const { status, reports } = crashChild(
+      `setTimeout(() => { throw new Error("long-tmp"); }, 0);`,
+      {
+        TMPDIR: longTmp,
+      },
+    );
+    expect(status).toBe(70);
+    expect(reports[0]).toMatchObject({ message: "long-tmp" });
+  }, 30000);
 
   it("unhandled rejection exits 70 and leaves a report", () => {
     const { status, reports } = crashChild(`Promise.reject(new Error("rejected"));`);
