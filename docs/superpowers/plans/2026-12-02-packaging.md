@@ -26,6 +26,13 @@ The owner chose the recommended option in each.
 - **B. AppImage on Ubuntu 24.04** (AppArmor blocks the unprivileged namespaces Chromium's sandbox needs; the `.deb` installs an AppArmor profile so it is unaffected). Recommended: the AppImage's launcher detects the restriction, starts with the sandbox off, and the app shows a warning badge in the status bar (tooltip and accessible label carry the words; clicking opens the packaging guide's Ubuntu section). Alternatives: refuse to start with a dialog pointing to the `.deb`; or ship AppImage without handling it (it crashes on 24.04).
 - **C. Failed smoke test.** Recommended: the draft stays unpublished and the run fails; no tag exists yet (GitHub creates the tag on publish), so fixing and merging again re-computes the same version.
 
+## Amendments after the spike (Task 1, `docs/superpowers/spikes/2026-12-02-packaging-spike.md`)
+- AppImage: `toolsets.appimage: "1.0.3"` (static runtime). Its generated AppRun adds `--no-sandbox` only when `unshare -Ur true` fails; that replaces any custom launcher (Task 4). The app reads `app.commandLine.hasSwitch("no-sandbox")`, and the warning badge makes it visible (Decision B), so it is never silent.
+- NSIS needs wine only to generate the uninstaller. CI installs wine (Task 5). Locally `npm run package` builds Windows only when `wine` is on PATH, otherwise it skips Windows with one line saying why.
+- `.deb` builds locally too. Keep electron-builder's default `after-install` template: it installs `/etc/apparmor.d/kinetic` (the executable name must be `kinetic`).
+- electron-builder's output folder must be outside the staged app folder (the spike packed its own output: 1.7 GB).
+- Tag timing of drafts is unconfirmed, so the draft job is correct either way (Task 5).
+
 ## Review Focus
 1. **esbuild inside the packaged app** (project components are bundled at runtime): the binary must be the target platform's, outside `app.asar`, and found when packaged. A Windows build containing the Linux binary is the most likely silent break. Task 2 test + Task 4 verify step.
 2. **Paths with spaces / non-ASCII** (Windows `C:\Users\Zoë Smith\…`, `Program Files`): Task 4 smoke renders a fixture copied into a folder named `Ünï cödé proj`.
@@ -84,23 +91,23 @@ git commit -m "docs(packaging): electron-builder spike findings"
 - [ ] **Step 1: failing tests.** `package-config.test.ts`: config has `appId`, `productName`, `asar: true`, `asarUnpack` covering `node_modules/esbuild/**` and `node_modules/@esbuild/**`, linux targets `AppImage` + `deb` with the static-runtime option from the spike, `deb.depends` excludes `libfuse2`, win target `nsis` with `oneClick: false, perMachine: false`, artifact names exactly as in Global Constraints, Linux `category: "AudioVideo"`, deb AppArmor handling per spike Step 3. `smoke-hook.test.ts`: with `KINETIC_SMOKE` unset nothing is printed; with it set, a ready signal produces the ok line and exit code 0; the 60 s timeout produces the fail line and exit 1 (fake timers).
 - [ ] **Step 2:** run them → FAIL.
 - [ ] **Step 3:** implement. `icons.mjs` renders `assets/icon.svg` to the 1024 PNG with an offscreen Electron window (no new image dependency); electron-builder derives `.ico` and Linux sizes from it.
-- [ ] **Step 4:** tests PASS; `npm run package -- --linux` produces the AppImage (and `.deb` if the spike says it can be built here); `./Kinetic-*.AppImage` launches on the Deck with `KINETIC_SMOKE=1` → ok line, `userData` ends in `Kinetic`. `npm run package -- --win` produces the setup exe. `npm run check` → PASS.
+- [ ] **Step 4:** tests PASS; `npm run package -- --linux` produces the AppImage and `.deb`; `npm run package -- --win` without wine prints the skip line and exits 0; `./Kinetic-*.AppImage` launches on the Deck with `KINETIC_SMOKE=1` → ok line, `userData` ends in `Kinetic`. `npm run check` → PASS. (The Windows build is proven by Task 5's dry run.)
 - [ ] **Step 5:** commit `feat(packaging): Windows installer, AppImage and .deb via npm run package`.
 
 ### Task 4: AppImage sandbox fallback (Decision B) and package verification
 
 **Files:**
-- Create: `scripts/package/verify.mjs`, the AppImage launcher hook chosen in the spike (custom `AppRun` / `executableArgs` wrapper), `apps/desktop/src/ui/extensions/sandbox-status/` (status item, **UI**)
+- Create: `scripts/package/verify.mjs`, `apps/desktop/src/ui/extensions/sandbox-status/` (status item, **UI**). No custom launcher: the 1.0.3 toolset's AppRun does the detection (see Amendments).
 - Test: `scripts/test/package-verify.test.ts`, `apps/desktop/test/contract/sandbox-status.contract.test.ts`
 
 **UI:** implementer and reviewer load `design-skills:interaction-design`, `frontend-design:frontend-design`, `design-skills:accessibility-audit`, `design-skills:ux-writing` first. Kit Badge only (warning tone), reserved slot (no shift when it appears), words only in tooltip + accessible label: "Sandbox off. Install the .deb for full protection." No side stripes.
 
 **Interfaces:**
-- Produces: `verify(dir: string): Promise<string[]>` returns problems (empty = ok): each expected artifact exists and is > 50 MB; the Windows package (extracted with electron-builder's bundled 7za) contains `resources/app.asar.unpacked/node_modules/@esbuild/win32-x64/esbuild.exe` and `app.asar` contains `dist/main.cjs`; the AppImage (`--appimage-extract`) contains the linux-x64 esbuild and no win32 one; no `test-*.cjs` anywhere.
+- Produces: `verify(dir: string): Promise<string[]>` returns problems (empty = ok): each expected artifact exists and is > 50 MB; the Windows package (extracted with electron-builder's bundled 7za) contains `resources/app.asar.unpacked/node_modules/@esbuild/win32-x64/esbuild.exe` and `app.asar` contains `dist/main.cjs`; the AppImage (`--appimage-extract`) contains the linux-x64 esbuild and no win32 one, and its `AppRun` contains the `unshare -Ur true` check guarding `--no-sandbox`; no `test-*.cjs` anywhere.
 - Produces: main exposes `sandboxDisabled: boolean` (true when started with `--no-sandbox`) to the status item through the existing extension API (no API surface change unless needed; if it is, run `npm run api:snapshot` and bump `KINETIC_API_VERSION`).
 
 - [ ] **Step 1: failing tests:** verify returns a problem for a fake Windows tree holding the linux esbuild; returns `[]` for a correct fake tree. Contract test: the status item renders nothing when `sandboxDisabled` is false and a warning badge with that label when true.
-- [ ] **Step 2:** run → FAIL. **Step 3:** implement. The launcher passes `--no-sandbox` **only** when `/proc/sys/kernel/apparmor_restrict_unprivileged_userns` reads `1` and `$APPIMAGE` is set.
+- [ ] **Step 2:** run → FAIL. **Step 3:** implement. `sandboxDisabled = app.commandLine.hasSwitch("no-sandbox")`. Badge click opens `https://github.com/cascadingdynamo/kinetic/blob/main/docs/guide/packaging.md#ubuntu-based` through the app's existing open-external path.
 - [ ] **Step 4:** tests PASS; `node scripts/package/verify.mjs apps/desktop/release/out` → no problems; `npm run check` PASS; kit snapshot unchanged.
 - [ ] **Step 5:** commit `feat(packaging): AppImage starts on Ubuntu 24.04 and says when the sandbox is off`.
 
@@ -111,12 +118,13 @@ git commit -m "docs(packaging): electron-builder spike findings"
 - Create: `scripts/package/smoke.sh` (runs inside the smoke jobs), `scripts/test/release-workflow.test.ts`
 
 Jobs (all `if` the version is not `none` and the release does not exist yet):
-1. `draft` (ubuntu-latest): compute version, notes (git-cliff as today), `gh release create v$V --draft --target $GITHUB_SHA --title v$V --notes-file notes.md`. **No `git tag`/push.** Outputs `version`.
-2. `package` (ubuntu-24.04, needs draft): `npm ci`, `npm run package`, `node scripts/package/verify.mjs`, `gh release upload v$V <3 files> --clobber`.
-3. `smoke` (matrix ubuntu-22.04, ubuntu-24.04; needs package; **does not change the AppArmor sysctl**): download assets from the draft, `sudo apt-get install ./kinetic_*.deb`, then `scripts/package/smoke.sh` for the installed `kinetic` and for the AppImage: `xvfb-run` with `KINETIC_SMOKE=1` → ok line; `kinetic render` on `apps/desktop/test/fixtures/ok` copied to `$RUNNER_TEMP/Ünï cödé proj` → exit 0 and an MP4 > 0 bytes. On 24.04 it also asserts the AppImage reported `"sandbox":false` and the `.deb` `"sandbox":true`.
+1. `draft` (ubuntu-latest): compute version, notes (git-cliff as today). If a **draft** release `v$V` already exists (a failed earlier run), delete it, and delete tag `v$V` if it exists and no published release uses it. Then `gh release create v$V --draft --target $GITHUB_SHA --title v$V --notes-file notes.md`. **No `git tag`/push.** Outputs `version`.
+2. `package` (ubuntu-24.04, needs draft): install wine from apt (with the i386 architecture if the NSIS step needs 32-bit wine), `npm ci`, `npm run package`, `node scripts/package/verify.mjs`, `gh release upload v$V <3 files> --clobber`.
+3. `smoke` (matrix ubuntu-22.04, ubuntu-24.04; needs package; **does not change the AppArmor sysctl**): download assets from the draft, `sudo apt-get install ./kinetic_*.deb`, then `scripts/package/smoke.sh` for the installed `kinetic` and for the AppImage: `xvfb-run` with `KINETIC_SMOKE=1` → ok line; `kinetic render` on `apps/desktop/test/fixtures/ok` copied to `$RUNNER_TEMP/Ünï cödé proj` → exit 0 and an MP4 > 0 bytes. It asserts the `.deb` reports `"sandbox":true` on both, and the AppImage `"sandbox":true` on 22.04 and `"sandbox":false` on 24.04.
 4. `publish` (needs smoke): `gh release edit v$V --draft=false --latest`.
+5. `workflow_dispatch` dry run: runs only `package` (build + verify, uploads the files as a workflow artifact, no release). The controller runs it **once** before the PR is opened, to prove wine and the Windows build on the real runner.
 
-- [ ] **Step 1: failing test** `release-workflow.test.ts` (parses the YAML): job order `draft → package → smoke → publish`; no step in any job runs `git tag` or `git push`; smoke matrix is exactly `[ubuntu-22.04, ubuntu-24.04]`; no smoke step mentions `apparmor_restrict_unprivileged_userns`; `ci.yml` and `release-preview.yml` are unchanged in triggers (PR CI never packages).
+- [ ] **Step 1: failing test** `release-workflow.test.ts` (parses the YAML): job order `draft → package → smoke → publish`; no step in any job runs `git tag` or `git push`; the draft job deletes an existing draft before creating one; on `workflow_dispatch` only `package` runs and nothing touches releases; smoke matrix is exactly `[ubuntu-22.04, ubuntu-24.04]`; no smoke step mentions `apparmor_restrict_unprivileged_userns`; `ci.yml` and `release-preview.yml` are unchanged in triggers (PR CI never packages).
 - [ ] **Step 2:** run → FAIL. **Step 3:** implement. **Step 4:** test PASS; `bash -n scripts/package/smoke.sh`; run `smoke.sh` locally against the Deck AppImage (expects `"sandbox":true` on Arch-based); `npm run check` PASS.
 - [ ] **Step 5:** commit `ci(release): publish Windows and Linux packages through a smoke-tested draft`.
 
