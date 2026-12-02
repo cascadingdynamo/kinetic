@@ -30,8 +30,9 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     id: "kinetic.appearance.uiScale",
     section: "appearance",
     scope: "user",
-    // a fraction: "%" shows it ×100, 80% to 200%
-    kind: { type: "number", min: 0.8, max: 2, step: 0.05, unit: "%" },
+    // a fraction: "%" shows it ×100, 80% to 200%. Any whole percent is valid (v0.6's Percent
+    // field saved typed sizes such as 123%); the slider's step of 5 is the dialog's own.
+    kind: { type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" },
     default: 1,
     title: "settings.appearance.uiScale.title",
     keywords: ["zoom", "scale", "text size"],

@@ -31,13 +31,15 @@ export function isKind<K extends SettingKind["type"]>(
 
 /**
  * The step index of `v` (`v` = `min` + n × `step`), or undefined when `v` is off the steps. The
- * tolerance absorbs float noise (0.8 + 7 × 0.05 is 1.1500000000000001), grows with the step count
- * so a range of 10⁹ steps still works, and lets through nothing a user could type.
+ * tolerance is the float error of computing `n` (0.8 + 7 × 0.05 is 1.1500000000000001), a few
+ * units in the last place of `v` and `min` measured in steps: a range of 10⁹ steps still works,
+ * and an off-step value is refused even in a huge range (5e11 + 0.4 with step 1).
  */
 function stepIndex(v: number, kind: NumberKind): number | undefined {
   const n = (v - kind.min) / kind.step;
   const whole = Math.round(n);
-  return Math.abs(n - whole) < 1e-9 + Math.abs(n) * 1e-12 ? whole : undefined;
+  const floatError = (4 * Number.EPSILON * (Math.abs(v) + Math.abs(kind.min))) / kind.step;
+  return Math.abs(n - whole) < 1e-9 + floatError ? whole : undefined;
 }
 
 /** `v` moved exactly onto its step, rounded to the step's decimals: 1.2000000000000002 → 1.2. */

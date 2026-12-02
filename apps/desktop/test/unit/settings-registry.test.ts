@@ -109,7 +109,10 @@ describe("resolveValue", () => {
   });
 
   it("keeps a number on its step, without float noise", () => {
-    expect(resolveValue(uiScale, 1.03, true)).toEqual({ value: 1, bad: true });
+    expect(resolveValue(uiScale, 1.035, true)).toEqual({ value: 1, bad: true });
+    // any whole percent: v0.6's Percent field saved typed sizes such as 123%
+    expect(resolveValue(uiScale, 1.23, true)).toEqual({ value: 1.23, bad: false });
+    expect(resolveValue(uiScale, 1.37, true)).toEqual({ value: 1.37, bad: false });
     expect(resolveValue(uiScale, 1.15, true)).toEqual({ value: 1.15, bad: false });
     expect(resolveValue(uiScale, 0.8 + 0.05 * 7, true).bad).toBe(false);
     expect(resolveValue(uiScale, 2, true).bad).toBe(false);
@@ -138,6 +141,19 @@ describe("resolveValue", () => {
     );
     expect(rejected).toEqual([]);
     expect(resolveValue(fine, 12.345, true).bad).toBe(true);
+  });
+
+  it("rejects an off-step value in a huge range: the tolerance is float error only (M6)", () => {
+    const huge = (max: number) =>
+      defineSetting({
+        ...base,
+        id: "kinetic.a.huge",
+        kind: { type: "number", min: 0, max, step: 1 },
+        default: 0,
+      });
+    expect(resolveValue(huge(1e12), 5e11 + 0.4, true).bad).toBe(true);
+    expect(resolveValue(huge(1e9), 500000000.0004, true).bad).toBe(true);
+    expect(resolveValue(huge(1e12), 5e11 + 1, true).bad).toBe(false);
   });
 
   it("snaps a value within the tolerance onto its step", () => {
@@ -248,7 +264,7 @@ describe("the core settings", () => {
       ["kinetic.output.reportIncludeOutput", "user", "boolean", true, "live", "ask"],
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
     ]);
-    expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.05, unit: "%" });
+    expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });
     expect(byId("kinetic.output.runsKept").kind).toEqual({
       type: "number",
       min: 1,

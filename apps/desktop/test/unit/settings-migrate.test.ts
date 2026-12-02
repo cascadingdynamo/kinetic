@@ -135,6 +135,17 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(5);
   });
 
+  it("keeps a size v0.6 saved from a typed percent, and accepts another (I1)", async () => {
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, uiScale: 1.23 }));
+    const r = await SettingsStores.load(dir);
+    expect(r.badIds).toEqual([]);
+    expect(r.notice).toBeUndefined();
+    const view = new LegacySettingsView(r);
+    expect(view.get().uiScale).toBe(1.23);
+    await view.update({ uiScale: 1.37 });
+    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.37);
+  });
+
   it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);

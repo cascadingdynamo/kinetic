@@ -47,7 +47,7 @@ defineSetting<number>({
   id: "kinetic.appearance.uiScale",   // <owner>.<section>.<name>
   section: "appearance",              // a section id
   scope: "user",
-  kind: { type: "number", min: 0.8, max: 2, step: 0.05, unit: "%" },
+  kind: { type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" }, // any whole percent
   default: 1,
   title: "settings.appearance.uiScale.title", // a strings key, never text
   applies: "live",                    // or "restart"
