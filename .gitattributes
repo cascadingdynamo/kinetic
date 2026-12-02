@@ -1,3 +1,7 @@
-# Hooks and shell scripts run under sh: CRLF line ends would break them on Windows checkouts.
-.githooks/** text eol=lf
-*.sh text eol=lf
+# Every text file is checked out with LF line ends, on Windows too (whatever core.autocrlf says).
+# The tools assume LF: with CRLF the formatter fails every file, the generated-docs check sees
+# a change, and hooks and shell scripts break under sh. The Windows tooling CI job checks out
+# with core.autocrlf=true to keep this true (docs/guide/parallel-work.md, Windows).
+* text=auto eol=lf
+*.png binary
+*.ttf binary
