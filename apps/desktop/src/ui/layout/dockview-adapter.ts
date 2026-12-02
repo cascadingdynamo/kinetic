@@ -243,13 +243,20 @@ export class Dock {
       opts.tabs.menu(id, r.left, r.bottom);
     };
     el.addEventListener("keydown", this.onKey);
-    // Delete or Backspace on a focused tab closes it (Dockview's tablist), and Dockview moves
-    // focus to a neighbouring tab in the strip. On a group's last tab there is none, and focus
+    // Delete or Backspace on a focused tab closes it (Dockview's tablist), once per press, and
+    // Dockview moves focus to a neighbouring tab in the strip. On a group's last tab there is none, and focus
     // would fall to the page: close it here instead and focus the nearest group's shown tab.
     this.onDelete = (e: KeyboardEvent) => {
       if (e.key !== "Delete" && e.key !== "Backspace") return;
       const tabEl =
         e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+      // A held key closes one tab, not the dock: focus moves on to the next tab after each
+      // close, so a repeat would close that one too (Dockview's own handler included).
+      if (tabEl && e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       const id = tabEl?.querySelector<HTMLElement>(".k-tab")?.dataset.panel;
       const panel = id === undefined ? undefined : this.api.getPanel(id);
       if (!panel) return;

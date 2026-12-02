@@ -338,6 +338,28 @@ describe.each([
     ).toEqual(["inspector", true, true]);
   });
 
+  it("holding Delete on a focused tab closes that one tab, not the dock", async () => {
+    const a = await start();
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.settle();
+    const before = (await a.ui(OPEN)) as string[];
+    // record what the page sees, to check that Electron's auto-repeat arrives as e.repeat
+    await a.ui(
+      "window.__repeats = []; window.addEventListener('keydown', (e) => { if (e.key === 'Delete') window.__repeats.push(e.repeat); }, true); 0",
+    );
+    await a.ui(
+      `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
+    );
+    a.input({ type: "keyDown", keyCode: "Delete" });
+    for (let i = 0; i < 4; i++)
+      a.input({ type: "keyDown", keyCode: "Delete", modifiers: ["isautorepeat"] });
+    a.input({ type: "keyUp", keyCode: "Delete" });
+    await until(a, "window.__repeats.length === 5");
+    await a.settle();
+    expect(await a.ui("window.__repeats")).toEqual([false, true, true, true, true]);
+    expect(await a.ui(OPEN)).toEqual(before.filter((p) => p !== "timeline"));
+  });
+
   it("Delete on a group's last tab: focus goes to the nearest group's shown tab, never to the page", async () => {
     const a = await start();
     // the group nearest Preview's, measured centre to centre before the close
