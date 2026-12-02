@@ -1,8 +1,8 @@
 /**
- * Playback in the real window: the Preview panel's keys, the status bar, the G prompt, preview
- * full screen and the safe-area overlays. Off-screen (it gets animation frames and input). Set
- * KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused preview, a safe area and the G
- * prompt (at 1280×800 and 2259×1271).
+ * Playback in the real window: the Preview panel's keys, the status bar, preview full screen and
+ * the safe-area overlays (G, go to frame, is app-go-to-frame.test.ts). Off-screen (it gets
+ * animation frames and input). Set KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused
+ * preview, a safe area and the frame editor open (at 1280×800 and 2259×1271).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,9 +23,6 @@ function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
-}
-function type(a: AppHarness, text: string) {
-  for (const ch of text) press(a, ch);
 }
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 /** Waits until the page has drawn `n` more animation frames (playback advances on them). */
@@ -106,31 +103,6 @@ describe("playback", () => {
     press(a, "K");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
     expect(await a.ui("document.querySelector('[data-status=speed]')")).toBe(null);
-  });
-
-  it("G then 120 Enter → frame 120", async () => {
-    const a = await open();
-    press(a, "G");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
-    );
-    type(a, "120");
-    press(a, "Enter");
-    await vi.waitFor(async () => expect(await frame(a)).toBe(120));
-    await vi.waitFor(async () =>
-      expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
-    );
-    // Esc closes the prompt without moving.
-    press(a, "G");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
-    );
-    type(a, "5");
-    press(a, "Escape");
-    await vi.waitFor(async () =>
-      expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
-    );
-    expect(await frame(a)).toBe(120);
   });
 
   it("Enter returns to play start", async () => {
@@ -319,7 +291,12 @@ describe.skipIf(!shots)("preview screenshots", () => {
       await a.ui(`${STORE}.setSafeArea("tiktok")`);
       await save("safe-area");
       await a.ui(`${STORE}.setSafeArea("none")`);
-      await a.ui("window.__kineticPreview.goTo()");
+      a.input({ type: "keyDown", keyCode: "G" });
+      a.input({ type: "char", keyCode: "G" });
+      a.input({ type: "keyUp", keyCode: "G" });
+      await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
+        label: "the frame editor opened",
+      });
       await save("goto");
     });
   }

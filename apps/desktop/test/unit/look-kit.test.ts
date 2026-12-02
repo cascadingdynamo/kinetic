@@ -591,8 +591,6 @@ export function extensionCssFindings(name: string, css: string): string[] {
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
   'layout/dockview-adapter.ts: const x = document.createElement("button");':
     "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
-  "panels/preview/GoToFrame.tsx: <form":
-    "a form is how Enter reaches the dialog; it wraps one kit NumberField; becomes a kit Form if a second one appears",
   "panels/preview/PreviewPanel.tsx: <div":
     "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
   "shell/MenuBar.tsx: <button":
@@ -820,7 +818,6 @@ describe("interactive elements", () => {
         'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
         'layout/dockview-adapter.ts: const x = document.createElement("button");',
-        "panels/preview/GoToFrame.tsx: <form",
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
         "shell/MenuBar.tsx: <button",

@@ -574,6 +574,75 @@ textarea {
   color: var(--k-text);
 }
 
+/* ---------- InlineNumber (look/kit/InlineNumber.tsx) ---------- */
+
+/* At rest: the number alone, right-aligned in a box held for the widest value. */
+.k-inline-num {
+  position: relative;
+  display: inline-block;
+  width: calc(var(--k-inline-num-ch) * 1ch);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.k-inline-num-value {
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  line-height: inherit;
+  cursor: text;
+}
+.k-inline-num-value:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-inline-num--editing .k-inline-num-value {
+  visibility: hidden;
+}
+/* Editing: the same box and right edge; longer text grows left over its neighbours. The fill and
+   ring are drawn outside the box, so nothing moves. */
+.k-inline-num-input {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--k-z-raise);
+  width: calc(var(--k-inline-num-len) * 1ch);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow-inline-edit);
+  color: var(--k-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  text-align: right;
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-inline-num-input[aria-invalid="true"] {
+  outline-color: var(--k-bad);
+}
+.k-inline-num-error {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  font-family: var(--k-font);
+  text-align: left;
+}
+.k-inline-num-error-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--k-bad);
+}
+
 /* ---------- Toggle ---------- */
 
 .k-toggle {
@@ -918,6 +987,14 @@ button.k-status-item:hover {
   min-height: var(--k-control-h);
   padding: 0 var(--k-space-2);
   border-radius: var(--k-radius);
+}
+.k-kit-frame {
+  color: var(--k-dim);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+}
+.k-kit-frame-total {
+  color: var(--k-faint);
 }
 .k-kit-col {
   display: flex;

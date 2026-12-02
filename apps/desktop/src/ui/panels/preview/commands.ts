@@ -2,10 +2,10 @@
  * The playback and preview-view commands. Registered once for the app; each shows in the
  * Playback or View menu, in Ctrl+K, in the shortcut list and in its transport button's tooltip.
  */
-import { setOverlay } from "../../commands/overlays.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import { type SafeArea, useStore } from "../../store.js";
 import { safeAreasApply, videoSizeOf } from "./format.js";
+import { requestFrameEdit } from "./frame-edit.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { SAFE_AREAS } from "./SafeArea.js";
 
@@ -116,7 +116,9 @@ export function registerPlaybackCommands(): () => void {
       title: "Go to frame…",
       category: "Playback",
       shortcut: "G",
-      run: () => setOverlay("goto"),
+      run: () => {
+        requestFrameEdit();
+      },
     },
     {
       id: "playback.stopAndReturn",
