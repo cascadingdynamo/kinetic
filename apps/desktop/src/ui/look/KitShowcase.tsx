@@ -145,6 +145,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <IconButton icon={<SettingsIcon />} label="Settings" shortcut="Ctrl+," />
           <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
           <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
+          <IconButton text="100%" label="Zoom" />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…

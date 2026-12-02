@@ -187,14 +187,6 @@
   gap: var(--k-space-1);
   min-width: 0;
 }
-.k-zoom-btn {
-  width: auto;
-  min-width: var(--k-control-h);
-  padding: 0 var(--k-space-2);
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-sm);
-  font-variant-numeric: tabular-nums;
-}
 
 /* Narrow panel: the time drops its frame count, the tools keep their place. */
 @container (max-width: 460px) {

@@ -24,6 +24,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
+  classTokens,
   cssDeclarations,
   decodeCss,
   decodeJs,
@@ -1001,6 +1002,160 @@ describe("kit classes in markup", () => {
   it("opt-outs stay explained", () => {
     for (const [key, o] of Object.entries(KIT_CLASS_OPT_OUTS)) {
       expect(key, key).toMatch(/^[\w./-]+: \S/);
+      expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// A kit component's `className` is for placement only
+
+/** Properties that place a component; anything else restyles it. */
+const PLACEMENT =
+  /^(?:margin(?:-[\w-]+)?|inset(?:-[\w-]+)?|top|right|bottom|left|position|grid(?:-[\w-]+)?|flex(?:-[\w-]+)?|order|align-self|justify-self|place-self|translate|min-width)$/;
+
+/**
+ * The `k-*` classes passed as `className` to a component (`<Name className=...>`) in `src`. Every
+ * component counts, not only kit imports: a local wrapper (`MenuButton` in Transport.tsx) hands its
+ * `className` on to a kit component.
+ */
+export function kitCallerClasses(src: string): string[] {
+  const text = fold(src);
+  const out = new Set<string>();
+  for (const m of text.matchAll(/<[A-Z][\w.]*(?=[\s/>])/g)) {
+    // the opening tag, braces and quotes balanced
+    let depth = 0;
+    let quote = "";
+    let i = m.index + m[0].length;
+    for (; i < text.length; i++) {
+      const c = text[i] as string;
+      if (quote) {
+        if (c === "\\") i++;
+        else if (c === quote) quote = "";
+      } else if (c === '"' || c === "'" || c === "`") quote = c;
+      else if (c === "{") depth++;
+      else if (c === "}") depth--;
+      else if (c === ">" && depth <= 0) break;
+    }
+    const tag = text.slice(m.index, i);
+    // its own attributes only: JSX nested in a prop (`footer={<div className=...>}`) is blanked
+    let d = 0;
+    const top = [...tag].map((ch) => {
+      if (ch === "{") d++;
+      const kept = d === 0 || (d === 1 && ch === "{") ? ch : " ";
+      if (ch === "}") d--;
+      return kept;
+    });
+    const at = /\bclassName\s*=\s*/.exec(top.join(""));
+    if (!at) continue;
+    let rest = tag.slice(at.index + at[0].length);
+    if (rest.startsWith("{")) {
+      let d = 0;
+      let j = 0;
+      for (; j < rest.length; j++) {
+        if (rest[j] === "{") d++;
+        else if (rest[j] === "}" && --d === 0) break;
+      }
+      rest = rest.slice(0, j + 1);
+    } else rest = /^(["'])[^"']*\1/.exec(rest)?.[0] ?? "";
+    for (const s of rest.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g))
+      for (const t of classTokens(s[1] ?? s[2] ?? s[3] ?? "")) out.add(t);
+  }
+  return [...out];
+}
+
+/** `file: .class` for each class of `callers` that a rule of `rawCss` restyles beyond placement. */
+export function restyleFindings(file: string, rawCss: string, callers: Set<string>): string[] {
+  const text = stripComments(decodeCss(rawCss), "css");
+  const out = new Set<string>();
+  for (const m of text.matchAll(/([^{};]+)\{([^{}]*)\}/g)) {
+    const props = cssDeclarations(`a{${m[2]}}`).map((d) => d.prop);
+    if (props.every((p) => PLACEMENT.test(p))) continue;
+    for (const sel of (m[1] as string).split(",")) {
+      const flat = sel.replace(/\[[^\]]*\]|\([^()]*\)/g, "").trim();
+      const subject = flat.split(/\s*[\s>+~]\s*/).pop() ?? "";
+      for (const c of subject.matchAll(/\.(-?[_a-zA-Z][\w-]*)/g)) {
+        const name = (c[1] as string).toLowerCase();
+        if (callers.has(name)) out.add(`${rel(file)}: .${name}`);
+      }
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Opt-outs: `"<path>: .<class>": "<reason>"`. A stale entry fails, so each goes when its rule
+ * does. (`k-kit-rowbtn` is the showcase's RowButton caller; the showcase is in `look/`.)
+ */
+const RESTYLE_OPT_OUTS: Record<string, OptOut> = {
+  "panels/checks.css: .k-check-row":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "shell/shell.css: .k-start-recent-item":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "panels/checks.css: .k-check-row--press":
+    "RowButton has no look of its own by design: the caller lays out the row it wraps",
+  "shell/shell.css: .k-start-notice":
+    "an overlay Notice under the start actions: its width is the space it is placed in, so nothing shifts",
+  "commands/commands.css: .k-palette-kbd":
+    "a reserved shortcut column: a minimum width and the keys aligned to its right edge",
+};
+
+describe("a kit component's className places it, never restyles it", () => {
+  it("callers' classes set only placement properties", () => {
+    const callers = new Set(outsideKit(SCRIPT).flatMap((f) => kitCallerClasses(read(f))));
+    expect(callers.size).toBeGreaterThan(3);
+    const found = outsideKit(/\.css$/).flatMap((f) => restyleFindings(f, read(f), callers));
+    const { unlisted, stale, noReason } = checkOptOuts(found, RESTYLE_OPT_OUTS);
+    expect(unlisted).toEqual([]);
+    expect(stale).toEqual([]);
+    expect(noReason).toEqual([]);
+  });
+
+  it("the guard catches the ways around it", () => {
+    const imp = 'import { IconButton as IB, Button } from "../look/kit/IconButton.js";\n';
+    expect(kitCallerClasses(`${imp}<IB className="k-zoom-btn" text="Fit" label="Zoom" />`)).toEqual(
+      ["k-zoom-btn"],
+    );
+    expect(
+      kitCallerClasses(
+        `${imp}<Button\n  variant="ghost"\n  className={on ? "k-a" : \`k-b\`}\n>x</Button>`,
+      ),
+    ).toEqual(["k-a", "k-b"]);
+    expect(kitCallerClasses(`${imp}<Button className={"k-" + "c"}>x</Button>`)).toEqual(["k-c"]);
+    expect(kitCallerClasses('<MenuButton label="Zoom" className="k-a">x</MenuButton>')).toEqual([
+      "k-a",
+    ]);
+    expect(
+      kitCallerClasses(`${imp}<Button footer={<div className="k-a" />} className="k-b">x</Button>`),
+    ).toEqual(["k-b"]);
+    expect(kitCallerClasses(`${imp}<div className="k-a" />`)).toEqual([]);
+    const c = new Set(["k-zoom-btn"]);
+    const f = (css: string) => restyleFindings("x.css", css, c);
+    for (const bad of [
+      ".k-zoom-btn { width: auto; }",
+      ".k-zoom-btn { margin: 0; font-family: var(--k-font-mono); }",
+      ".row > .k-zoom-btn:hover { color: var(--k-text); }",
+      ".a, .k-zoom-btn { padding: 0; }",
+      "@media (min-width: 1px) { .k-zoom-btn { font-size: var(--k-text-sm); } }",
+      ".k-zoom-b\\74 n { width: auto; }",
+    ])
+      expect(
+        f(bad).map((x) => x.replace(/^.*: /, "")),
+        bad,
+      ).toEqual([".k-zoom-btn"]);
+    for (const ok of [
+      ".k-zoom-btn { margin-left: auto; grid-column: 2; align-self: start; }",
+      ".k-zoom-btn { position: absolute; inset: 0; min-width: var(--k-space-6); }",
+      ".k-zoom-btn .k-icon { color: red; }",
+      ".k-zoom-btn:not(.k-zoom-btn) span { width: 0; }",
+      ".k-other { width: auto; }",
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("opt-outs stay explained", () => {
+    for (const [key, o] of Object.entries(RESTYLE_OPT_OUTS)) {
+      expect(key, key).toMatch(/^[\w./-]+: \.\S/);
       expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");
     }
   });

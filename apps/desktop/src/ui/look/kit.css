@@ -211,6 +211,15 @@ textarea {
   width: var(--k-space-5);
   height: var(--k-space-5);
 }
+/* A short value instead of an icon ("Fit", "100%"): as wide as it needs, figures that do not jump. */
+.k-iconbtn--text {
+  width: auto;
+  min-width: var(--k-control-h);
+  padding: 0 var(--k-space-2);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+}
 /* The play button: bigger and always in the full text colour. Use it with a "lg" icon. */
 .k-iconbtn--lg {
   width: var(--k-play-btn);

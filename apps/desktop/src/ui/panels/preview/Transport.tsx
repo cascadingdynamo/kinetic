@@ -119,27 +119,24 @@ export function ScrubBar() {
   );
 }
 
-/** A small text-or-icon button that opens a menu above itself. */
+/** A small icon button, or one showing a short value (`text`), that opens a menu above itself. */
 function MenuButton({
   label,
   children,
+  text,
   items,
   pressed,
-  className,
 }: {
   label: string;
-  children: ReactNode;
   items: MenuEntry[];
   pressed?: boolean;
-  className?: string;
-}) {
+} & ({ children: ReactNode; text?: never } | { text: string; children?: never })) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   return (
     <>
       <IconButton
-        icon={children}
+        {...(text === undefined ? { icon: children } : { text })}
         label={label}
-        {...(className === undefined ? {} : { className })}
         aria-haspopup="menu"
         aria-expanded={at !== null}
         on={pressed === true}
@@ -224,9 +221,11 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <MenuButton label="Safe area" items={safeItems} pressed={safeArea !== "none"}>
             <SafeAreaIcon />
           </MenuButton>
-          <MenuButton label="Zoom" items={zoomItems} className="k-zoom-btn">
-            {zoom === "fit" ? "Fit" : `${zoomPct}%`}
-          </MenuButton>
+          <MenuButton
+            label="Zoom"
+            items={zoomItems}
+            text={zoom === "fit" ? "Fit" : `${zoomPct}%`}
+          />
           <CommandButton
             id="view.previewFullscreen"
             icon={full ? <CollapseIcon /> : <ExpandIcon />}

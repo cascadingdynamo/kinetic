@@ -51,3 +51,12 @@ describe("IconButton size", () => {
     expect(cls()).toBe("k-iconbtn");
   });
 });
+
+describe("IconButton text", () => {
+  const html = renderToStaticMarkup(h(IconButton, { text: "100%", label: "Zoom" }));
+  it("shows the text and puts it in the accessible name (WCAG 2.5.3 Label in Name)", () => {
+    expect(html).toContain('aria-label="Zoom: 100%"');
+    expect(html).toMatch(/>100%<\/button>/);
+    expect(/class="(k-iconbtn[^"]*)"/.exec(html)?.[1]).toBe("k-iconbtn k-iconbtn--text");
+  });
+});
