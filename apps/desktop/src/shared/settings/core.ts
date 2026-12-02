@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineSetting } from "./define.js";
-import type { SectionDef, SettingDef } from "./types.js";
+import type { AnySettingDef, SectionDef } from "./types.js";
 
 /** Kinetic's own Settings sections. */
 export const CORE_SECTIONS: SectionDef[] = [
@@ -16,15 +16,21 @@ const SINCE = "0.7.0";
 /** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
 const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
 
-/** A saved layout preset: its name and the docking library's layout (checked by the layout module). */
-const PresetsSchema = z.array(z.object({ name: z.string(), layout: z.unknown() })).max(50);
+/**
+ * Saved layout presets: a name and the docking library's layout (checked by the layout module).
+ * Loose, so fields a newer build adds survive a write-back.
+ */
+const PresetsSchema = z
+  .array(z.looseObject({ name: z.string().min(1), layout: z.unknown() }))
+  .max(50);
 
 /** Kinetic's own settings. */
-export const CORE_SETTINGS: SettingDef[] = [
-  defineSetting<number>({
+export const CORE_SETTINGS: AnySettingDef[] = [
+  defineSetting({
     id: "kinetic.appearance.uiScale",
     section: "appearance",
     scope: "user",
+    // a fraction: "%" shows it ×100, 80% to 200%
     kind: { type: "number", min: 0.8, max: 2, step: 0.05, unit: "%" },
     default: 1,
     title: "settings.appearance.uiScale.title",
@@ -33,7 +39,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "allowed",
     since: SINCE,
   }),
-  defineSetting<string>({
+  defineSetting({
     id: "kinetic.appearance.language",
     section: "appearance",
     scope: "user",
@@ -46,7 +52,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "allowed",
     since: SINCE,
   }),
-  defineSetting<string>({
+  defineSetting({
     id: "kinetic.editing.editorCommand",
     section: "editing",
     scope: "machine",
@@ -73,7 +79,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "ask",
     since: SINCE,
   }),
-  defineSetting<number>({
+  defineSetting({
     id: "kinetic.output.runsKept",
     section: "output",
     scope: "user",
@@ -85,7 +91,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "allowed",
     since: SINCE,
   }),
-  defineSetting<number>({
+  defineSetting({
     id: "kinetic.output.runSizeMb",
     section: "output",
     scope: "user",
@@ -97,7 +103,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "allowed",
     since: SINCE,
   }),
-  defineSetting<boolean>({
+  defineSetting({
     id: "kinetic.output.reportIncludeOutput",
     section: "output",
     scope: "user",
@@ -109,7 +115,7 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "ask",
     since: SINCE,
   }),
-  defineSetting<boolean>({
+  defineSetting({
     id: "kinetic.output.reportIncludeSystem",
     section: "output",
     scope: "user",
@@ -121,4 +127,4 @@ export const CORE_SETTINGS: SettingDef[] = [
     agent: "ask",
     since: SINCE,
   }),
-] as SettingDef[];
+];

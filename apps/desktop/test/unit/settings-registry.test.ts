@@ -4,17 +4,22 @@ import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js"
 import {
   agentAccessOf,
   defineSetting,
+  isKind,
   ownerOf,
   resolveValue,
   schemaOf,
 } from "../../src/shared/settings/define.js";
-import type { SettingDef } from "../../src/shared/settings/types.js";
+import type {
+  AnySettingDef,
+  NumberSetting,
+  StringSetting,
+} from "../../src/shared/settings/types.js";
 import { en } from "../../src/shared/strings/index.js";
 
-const byId = (id: string): SettingDef =>
+const byId = (id: string): AnySettingDef =>
   CORE_SETTINGS.find((s) => s.id === id) ?? expect.fail(`no core setting ${id}`);
-const uiScale = byId("kinetic.appearance.uiScale") as SettingDef<number>;
-const editor = byId("kinetic.editing.editorCommand") as SettingDef<string>;
+const uiScale = byId("kinetic.appearance.uiScale") as NumberSetting;
+const editor = byId("kinetic.editing.editorCommand") as StringSetting;
 
 const base = {
   section: "appearance",
@@ -60,13 +65,14 @@ describe("defineSetting", () => {
 
   it("refuses a json kind without a schema", () => {
     expect(() =>
+      // @ts-expect-error a json kind needs a schema; an extension in plain JS can still forget it
       defineSetting({ ...base, id: "kinetic.a.b", kind: { type: "json" }, default: [] }),
     ).toThrow(/schema/);
   });
 
   it("returns the declaration unchanged", () => {
     const def = { ...base, id: "kinetic.a.b", kind: { type: "boolean" }, default: true } as const;
-    expect(defineSetting<boolean>(def)).toBe(def);
+    expect(defineSetting(def)).toBe(def);
   });
 });
 
@@ -79,6 +85,26 @@ describe("resolveValue", () => {
     expect(resolveValue(uiScale, "big", true)).toEqual({ value: 1, bad: true });
     expect(resolveValue(uiScale, 2.5, true)).toEqual({ value: 1, bad: true });
     expect(resolveValue(uiScale, Number.NaN, true)).toEqual({ value: 1, bad: true });
+    expect(resolveValue(uiScale, 0.5, true)).toEqual({ value: 1, bad: true });
+  });
+
+  it("keeps a number on its step, without float noise", () => {
+    expect(resolveValue(uiScale, 1.03, true)).toEqual({ value: 1, bad: true });
+    expect(resolveValue(uiScale, 1.15, true)).toEqual({ value: 1.15, bad: false });
+    expect(resolveValue(uiScale, 0.8 + 0.05 * 7, true).bad).toBe(false);
+    expect(resolveValue(uiScale, 2, true).bad).toBe(false);
+    const runsKept = byId("kinetic.output.runsKept");
+    expect(resolveValue(runsKept, 2.5, true)).toEqual({ value: 10, bad: true });
+    expect(resolveValue(runsKept, 100, true)).toEqual({ value: 100, bad: false });
+  });
+
+  it("keeps unknown fields of a preset, so a newer build's data survives a write-back", () => {
+    const presets = byId("kinetic.layout.presets");
+    const stored = [{ name: "Review", layout: { dock: 1 }, color: "red" }];
+    const { value, bad } = resolveValue(presets, stored, true);
+    expect(bad).toBe(false);
+    expect(JSON.parse(JSON.stringify(value))).toEqual(stored);
+    expect(resolveValue(presets, [{ name: "", layout: {} }], true).bad).toBe(true);
   });
 
   it("uses the default for an absent value, which is not bad", () => {
@@ -150,11 +176,13 @@ describe("agent access and owners", () => {
   it("reads the owner from the id", () => {
     expect(ownerOf("kinetic.appearance.uiScale")).toBe("kinetic");
     expect(ownerOf("acme-fx.particles.count")).toBe("acme-fx");
+    expect(ownerOf("kinetic")).toBe("kinetic");
   });
 });
 
 describe("the core settings", () => {
   it("are the plan's table", () => {
+    for (const s of CORE_SETTINGS) expect(s.since, s.id).toBe("0.7.0");
     const rows = CORE_SETTINGS.map((s) => [
       s.id,
       s.scope,
@@ -188,6 +216,19 @@ describe("the core settings", () => {
       unit: "MB",
     });
     expect(editor.kind).toEqual({ type: "string", maxLength: 400 });
+  });
+
+  it("carry search keywords", () => {
+    expect(Object.fromEntries(CORE_SETTINGS.map((s) => [s.id, s.keywords]))).toEqual({
+      "kinetic.appearance.uiScale": ["zoom", "scale", "text size"],
+      "kinetic.appearance.language": ["locale", "translation"],
+      "kinetic.editing.editorCommand": ["code editor", "vs code", "kate"],
+      "kinetic.layout.presets": undefined,
+      "kinetic.output.runsKept": ["log", "history"],
+      "kinetic.output.runSizeMb": ["log", "size"],
+      "kinetic.output.reportIncludeOutput": ["crash report", "log"],
+      "kinetic.output.reportIncludeSystem": ["crash report", "graphics", "operating system"],
+    });
   });
 
   it("have unique ids, each in a core section", () => {
@@ -233,5 +274,23 @@ describe("the core settings", () => {
 
   it("are each accepted by defineSetting", () => {
     for (const s of CORE_SETTINGS) expect(() => defineSetting(s), s.id).not.toThrow();
+  });
+});
+
+describe("the setting types", () => {
+  it("let only a narrowed setting run its check", () => {
+    const raw: unknown = 5;
+    const def: AnySettingDef = editor;
+    // @ts-expect-error raw file data can't reach a check; resolveValue parses it first
+    expect(() => def.check?.(raw)).toThrow();
+    if (isKind(def, "string") && def.check) expect(def.check("code")).toBeDefined();
+  });
+
+  it("narrow the default by kind", () => {
+    const def: AnySettingDef = uiScale;
+    if (isKind(def, "number")) {
+      const n: number = def.default;
+      expect(n).toBe(1);
+    }
   });
 });
