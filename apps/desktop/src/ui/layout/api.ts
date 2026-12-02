@@ -106,11 +106,17 @@ function load(j: SerializedLayout): void {
   d.api.fromJSON(j);
 }
 
-/** Sets every group's minimum to its floor in today's tree (`floorsFor`). A load stamps the
-    floors into the panels, but a change made without one (a tab drop with `stack`, a panel
-    added or closed) leaves the stamps of the group's tabs as they were, and Dockview reads only
-    the active tab's. Explicit group constraints win over the tab's stamp; the next load makes
-    new groups, which clears them. */
+/** What `constrainGroups` last set on each group, so a group whose floor did not change is
+    left alone (`setConstraints` always re-clamps and relays out the group's split). */
+const constrained = new WeakMap<object, string>();
+
+/** Sets each group's minimum to its floor in today's tree (`floorsFor`) as an explicit group
+    constraint, which wins over the tabs' stamps. A load stamps the floors into the panels, but a
+    change made without one (a tab drop with `stack`, a panel added or closed) leaves the stamps
+    of the group's tabs as they were, and Dockview reads only the active tab's.
+    It runs after every add, remove or move of a panel, and a load fires one add per panel, so
+    after a load every new group gets the same numbers as its fresh stamps. Only a group whose
+    floor differs from what was last set here is touched. */
 function constrainGroups(): void {
   const d = dock;
   if (!d || d.api.groups.length === 0) return;
@@ -121,6 +127,9 @@ function constrainGroups(): void {
   for (const g of d.api.groups) {
     if (!ids.has(g.id)) continue;
     const f = floor(g.id);
+    const key = `${f.width}x${f.height}`;
+    if (constrained.get(g) === key) continue;
+    constrained.set(g, key);
     g.api.setConstraints({ minimumWidth: f.width, minimumHeight: f.height });
   }
 }
@@ -464,14 +473,7 @@ export const layout = {
     hoverListeners.add(previewHovered);
     // a panel unregistered at run time closes if it is open
     const d = dock;
-    offPanels = subscribePanels(() => {
-      const ids = new Set(known());
-      for (const p of [...d.api.panels]) if (!ids.has(p.id)) p.api.close();
-    });
-    dock.api.onDidLayoutChange(() => {
-      for (const cb of changeListeners) cb();
-    });
-    // a panel added, closed or moved without a load: its groups' minimums follow (once per task)
+    // a panel added, closed or moved without a load, or a registry change: the groups' minimums follow (once per task)
     let queued = false;
     const later = () => {
       if (queued) return;
@@ -481,6 +483,14 @@ export const layout = {
         constrainGroups();
       });
     };
+    offPanels = subscribePanels(() => {
+      const ids = new Set(known());
+      for (const p of [...d.api.panels]) if (!ids.has(p.id)) p.api.close();
+      later(); // `minOf` reads the registry at call time
+    });
+    dock.api.onDidLayoutChange(() => {
+      for (const cb of changeListeners) cb();
+    });
     dock.api.onDidAddPanel(later);
     dock.api.onDidRemovePanel(later);
     dock.api.onDidMovePanel(later);
@@ -681,7 +691,10 @@ export const layout = {
     if (plan.json) load(plan.json);
     else {
       d.stack(panelId, plan.moved.group, choice.index);
-      constrainGroups(); // stack is not a load: the target group keeps its old minimum
+      // stack is not a load: the target group keeps its old minimum. The microtask after the
+      // move would do this too; here it runs before slideFrom reads the rects, so a clamp is
+      // part of the slide.
+      constrainGroups();
     }
     d.api.getPanel(panelId)?.api.setActive();
     d.slideFrom(before, panelId);

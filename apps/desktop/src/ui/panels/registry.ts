@@ -22,8 +22,8 @@ export interface PanelDef<P extends object = object> {
   scrollCheckOptOut?: string;
   /**
    * The smallest drawn size of the panel's group, in CSS px, per axis; a missing axis gets
-   * DEFAULT_PANEL_MIN's. A group's minimum is the largest of its tabs'. Drops that would squeeze
-   * a group below it are not offered, and the dividers stop there.
+   * DEFAULT_PANEL_MIN's. A group's minimum is the largest of its tabs'. The dividers stop there
+   * (every load stamps it). The drag planner refuses drops below it once it is wired in (Task 10).
    */
   minSize?: { width?: number; height?: number };
 }

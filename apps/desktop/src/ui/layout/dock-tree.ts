@@ -467,7 +467,10 @@ export function toSerialized(
     the registry's minimums always win over stamps saved in `j`.
     `sizes` says how `j`'s sizes are written: "net" for anything Dockview's `toJSON` wrote (saved
     layouts, user presets), "gross" for JSON that already holds the gap share (the built-in
-    presets, until Task 10 builds them as trees). Reading one as the other biases every size. */
+    presets, until Task 10 builds them as trees). Reading one as the other biases every size.
+    A dock that measures 0 × 0 (not laid out yet) uses `j`'s own grid size instead; with no
+    size known at all `j` is returned as it is, never with every size 0 (which an autosave would
+    then keep). */
 export function loadable(
   j: SerializedLayout,
   size: { width: number; height: number },
@@ -475,6 +478,13 @@ export function loadable(
   minOf: MinOf,
   sizes: "net" | "gross",
 ): SerializedLayout {
+  const sized = (z: { width: number; height: number }) => z.width >= 1 && z.height >= 1;
+  const at = sized(size)
+    ? size
+    : sized(j.grid)
+      ? { width: j.grid.width, height: j.grid.height }
+      : null;
+  if (!at) return j;
   const tree = fromSerialized(j, sizes === "net" ? gap : 0);
-  return toSerialized(tree, size, gap, j.panels, floorsFor(tree, minOf, gap), j.activeGroup);
+  return toSerialized(tree, at, gap, j.panels, floorsFor(tree, minOf, gap), j.activeGroup);
 }

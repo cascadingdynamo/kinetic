@@ -1039,6 +1039,18 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
     expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240 - 1e-9);
   });
 
+  it("a dock that measures 0 × 0 lays out at the saved grid's size; no size is ever 0", () => {
+    const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
+    const out = loadable(j, { width: 0, height: 0 }, GAP, FLOOR, "net");
+    expect([out.grid.width, out.grid.height]).toEqual([DOCK.width, DOCK.height]);
+    expect(allSizes(out)).toEqual(allSizes(loadable(j, DOCK, GAP, FLOOR, "net")));
+    // and with no size known at all, the layout is left as it is rather than zeroed
+    const blank = { ...j, grid: { ...j.grid, width: 0, height: 0 } };
+    const kept = loadable(blank, { width: 0, height: 0 }, GAP, FLOOR, "net");
+    expect(allSizes(kept)).toEqual(allSizes(j));
+    expect(allSizes(kept).every((n) => n > 0)).toBe(true);
+  });
+
   it("lays out at the dock's size now, not the saved grid's", () => {
     const j = savedByDockview(toSerialized(edit(), DOCK, GAP, panelsFor(edit()), FLOOR), GAP);
     const out = loadable(j, { width: 2259, height: 1215 }, GAP, FLOOR, "net");

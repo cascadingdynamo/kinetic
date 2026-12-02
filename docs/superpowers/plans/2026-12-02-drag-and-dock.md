@@ -209,6 +209,11 @@ Steps:
   - `apps/desktop/test/integration/app-look.test.ts` (extend);
   - the kit contrast tests (they recompute every pair);
   - kit snapshots rebaselined.
+- **Hand-off from the Task 4 review** (minimums at a real gap):
+  - Mutation check: stamp the plain minimum (no share) and confirm both "≥ 240" minimum-width tests in `app-layout.test.ts` fail at gap 4 (they stop at 237.33 then). Record the result. At gap 0 they could not tell the two apart.
+  - With the share stamp the drawn width stops at exactly 240, and `getBoundingClientRect` snaps to 1/64 px, so it can read 239.98. Change those assertions to `≥ 240 − 1/32`, with a comment saying why; that still rejects 237.33. Never loosen it after a flake.
+  - Known, not a bug: after a close that merges a nested split into a parent of the same direction, n grows and the share rises by up to gap/6 (0.67 px at gap 4), so a group sitting exactly at its stop grows by under 1 px.
+  - `loadable`'s size is `Dock.size()`, the host's border box: switch it, and `layoutRects`' area, to the content box when the padding goes on. `Dock.gap()` reads `THEME.gap`.
 
 Steps:
 
@@ -263,6 +268,7 @@ Steps:
   - Live Checks: one badge holding the most severe non-zero count; both counts in its tooltip and the tab's name (Q2, decided by the owner);
   - Output: the unseen errors.
 - Modify: `apps/desktop/src/ui/extension-api/index.ts` (`ApiPanel.minSize`, `ApiPanel.tabBadge: FC<{ api }>`; `KINETIC_API_VERSION` 0.3.0), `npm run api:snapshot`
+- **Hand-off from the Task 4 review:** the host's `registerPanel` (`apps/desktop/src/ui/extension-api/host.ts`) spreads `...panel`, so a JS extension can already pass `minSize` (or NaN, negative or huge values) at run time. List the fields it accepts instead of spreading, and validate `minSize`: finite, ≥ 0, capped; test the rejections.
 - Test:
   - `apps/desktop/test/contract/` (a panel with both fields);
   - `apps/desktop/test/unit/` (the badge component's counts and words);
@@ -367,6 +373,9 @@ Steps:
   - Known, not a bug (Task 3 review): in a split grandchild (`row > col > row`), Dockview's own branch minimum doesn't count the outer split's gap share, so after a user's sash drag Dockview can stop up to ~2.67 px below where the model holds that column, and the next load through `toSerialized` raises it. No stamp can fix it; the property test must not read it as a new bug.
   - Known, not a bug: when a nested split's length rounds up and its last child sits at its floor, `layoutRects` gives that child the negative sub-px rest unclamped, while Dockview takes it from the child before. The boxes can differ by up to 0.5 px there; the 2 px property test allows it.
   - After Task 4, `layoutRects`' `floorOf` must be the same one `toSerialized` gets: make it required then, or build both calls from one shared closure, so a group at its floor is drawn where it lands.
+  - Hand-off from the Task 4 review (M1), while the twins remain: `measureStack` loads the prepared snapshot and stacks, but the twin's groups get no explicit constraints, while the real dock's do (`constrainGroups`). When the moved panel's old group held a larger-minimum tab, the preview can show the target group clamped larger than where it lands. Moot once pure geometry replaces the twins; until then run the same constraint pass on the twin, or accept it knowingly.
+  - Every twin load goes through `Dock`'s `prepare` (given at construction); keep that path for any load until the twins are gone. A layout with no panels is loaded as it is (`prepared`).
+  - The drag machine now ends a drag as a cancel (reason `"error"`, logged) when anything inside it throws. The rewrite keeps that boundary, and its tests.
 - Rewrite: `apps/desktop/test/integration/app-drag.test.ts`
 - Modify: `apps/desktop/src/ui/test-hooks.ts` (layout hook: `targets`, `previewDrop`, `onDropHover`)
 
