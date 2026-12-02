@@ -22,7 +22,6 @@ import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -297,8 +296,11 @@ describe("checks", () => {
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true));
-    // Playback reaches the clip at frame 20 (about 0.7 s) and draw() hangs there.
-    await sleep(1500);
+    // Playback reaches the clip at frame 20 and draw() hangs there: from then on the preview asks
+    // the worker for a frame of Spin (one request at a time, so the hanging one is the next).
+    await a.waitFor(`${STORE}.playback.frame >= 20`, {
+      label: "playback reached the hanging clip",
+    });
     expect(await a.ui(`${STORE}.clipErrors.length`)).toBe(0); // still hanging, not yet stopped
     // Measured in the page, on its own clock: the UI thread runs a task five times, 100 ms apart.
     // A round trip from the test would also time the test runner and Electron's main process,
@@ -325,8 +327,21 @@ describe("checks", () => {
         ]),
       { timeout: 15000 },
     );
-    const f1 = (await a.ui(`${STORE}.playback.frame`)) as number;
-    await a.waitFor(`${STORE}.playback.frame > ${f1 + 5}`, { label: "playback moved on 5 frames" });
+    // Playback keeps its speed: measured in the page over 40 of its own frames, so test-runner
+    // load cannot stretch it. The clock moves the frame (30 fps here), so it must advance by at
+    // least half what the page's clock allows, and by 5 or more (at 60 Hz, 40 page frames are
+    // about 20 frames of the project). A clip retried on every frame would crawl far below both.
+    const [moved, ms] = (await a.ui(`new Promise((done) => {
+      const s = () => ${STORE}.playback;
+      const f0 = s().frame, t0 = performance.now();
+      let k = 0;
+      const t = () => (++k >= 40 ? done([s().frame - f0, performance.now() - t0]) : requestAnimationFrame(t));
+      requestAnimationFrame(t); })`)) as [number, number];
+    const fps = (await a.ui(`${STORE}.project.fps`)) as number;
+    expect(moved, `moved ${moved} frames in ${Math.round(ms)} ms`).toBeGreaterThanOrEqual(5);
+    expect(moved, `moved ${moved} frames in ${Math.round(ms)} ms`).toBeGreaterThanOrEqual(
+      Math.floor(((ms * fps) / 1000) * 0.5),
+    );
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
     // The canvas centre is the placeholder's red (#ff2d55).
     const px = await a.ui(`(() => {

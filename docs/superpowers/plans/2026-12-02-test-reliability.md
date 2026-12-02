@@ -100,6 +100,7 @@
 - [ ] **Step 3:** seed `SLEEP_OPT_OUTS` with the counts left after Task 2 (the other 13 files). Each entry gets the reason `not yet converted (#26)`, or a specific one where a sleep is deliberate (e.g. "waits out the 2 s autosave debounce on purpose").
 - [ ] **Step 4:** `npm run check:fast` passes. Mutation check: add one `await sleep(1)` to a test, and the guard must fail naming the file.
 - [ ] **Step 5:** commit `test(guard): no new sleeps in integration tests`.
+- **After review** (`.superpowers/sdd/test-reliability/task-3-review.md`): the opt-outs are listed by line, not count (`{ reason, lines }`), and the checked `// wait-loop` polls have their own list, `WAIT_LOOPS`, in the same file. Every timer is a sleep unless it clearly does work, scanned over the whole source. Sleep helpers are found by statement and across the integration files. The rules are in `scripts/test/sleep-scan.ts`.
 
 ### Task 4: Local stress mode, docs
 
