@@ -102,7 +102,7 @@ async function clickMenuItem(a: AppHarness, label: string) {
   const ok = await a.ui(
     `(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
        .find(b => b.firstChild.textContent === ${JSON.stringify(label)});
-       if (!b || b.disabled) return false; b.click(); return true; })()`,
+       if (!b || b.getAttribute('aria-disabled') === 'true') return false; b.click(); return true; })()`,
   );
   expect(ok, `menu item "${label}"`).toBe(true);
 }
