@@ -358,13 +358,16 @@ export class Dock {
         requestAnimationFrame(() => {
           el.classList.add("k-sliding");
           el.style.transform = "";
-          const done = () => {
+          // transitionend bubbles: a tab's close button or a scrollbar fading inside this group
+          // ends long before the slide does, and must not end it (the origin would jump)
+          const done = (e?: TransitionEvent) => {
+            if (e && (e.target !== el || e.propertyName !== "transform")) return;
             el.classList.remove("k-sliding");
             el.style.transformOrigin = "";
             el.removeEventListener("transitionend", done);
           };
           el.addEventListener("transitionend", done);
-          setTimeout(done, motionMs("--k-dur") + SLIDE_GRACE_MS);
+          setTimeout(() => done(), motionMs("--k-dur") + SLIDE_GRACE_MS);
         }),
       );
     }

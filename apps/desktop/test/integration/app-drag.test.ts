@@ -616,6 +616,14 @@ describe.each([
     expect(off(await ui<Rect>(groupRect("inspector")), moved)).toBeLessThanOrEqual(6);
   });
 
+  it("a panel's own transition ending does not end its group's slide", async () => {
+    // transitionend bubbles: a tab's close button fading in ends long before the slide
+    const { s } = await pokeMidSlide(`(g) => g.querySelector('.k-tab-close').dispatchEvent(
+      new TransitionEvent('transitionend', { propertyName: 'opacity', bubbles: true }))`);
+    expect(s.kSliding, JSON.stringify(s)).toBe(true);
+    await settled();
+  });
+
   it("hovering a choice in the move chooser shows its preview", async () => {
     const [x, y] = await ui<Pt>(tabPoint("inspector"));
     a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
