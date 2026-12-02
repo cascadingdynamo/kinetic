@@ -646,6 +646,8 @@ UI task: load the design skills. The dialog replaces today's two bespoke section
 - [ ] **Step 5: Commit** `feat(settings): the settings dialog built from the registry`.
 
 
+**Review note (from Tasks 6 and 7, M3):** one failed save can show two toasts: E23 ("Couldn't save Interface Size.") from the dialog, and main's `settings.notice.saveFailed` for the same failure. Decide here, before following E23: for example, main's notice only for state writes and saves the page didn't ask for, with each caller reporting its own failed `setValue` (then the report viewer needs its own toast). Move `SettingsDialog.tsx` and Dock's presets onto the runtime (`ui/settings/registry.ts`); see Task 7, As built.
+
 **Review note (from Task 4):** the App tab's Layout section holds only `kinetic.layout.presets`, a `json` kind with no control, so it would show as an empty titled section. Decide here: a small custom control (the preset names, each with Delete) or hiding a section with no visible rows. Pin the choice with a test either way.
 ### Task 17: Settings search, filters and palette entries
 
