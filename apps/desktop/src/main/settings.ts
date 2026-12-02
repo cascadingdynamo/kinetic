@@ -3,10 +3,12 @@
  * keyed by setting id, and `state.json`, what the app remembers on its own. A v1 `settings.json`
  * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
+
+import { isDeepStrictEqual } from "node:util";
+import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS } from "../shared/settings/core.js";
-import { resolveValue, schemaOf } from "../shared/settings/define.js";
-import type { AnySettingDef } from "../shared/settings/types.js";
-import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
+import type { AnySettingDef, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
 import {
@@ -20,7 +22,7 @@ import { StateStore } from "./state.js";
 export type { SettingsIo };
 
 const MAX_RECENT = 10;
-const BAD_VALUES_NOTICE = "Some settings had unusable values and use their defaults";
+const BAD_VALUES_NOTICE: Notice = { key: "settings.notice.badValues" };
 
 export interface LoadedStores {
   user: KeyedFile;
@@ -28,7 +30,7 @@ export interface LoadedStores {
   state: StateStore;
   /** One notice per kind of problem, each shown as its own toast; the bad ids go to the
       diagnostics log. */
-  notices: string[];
+  notices: Notice[];
   /** Core settings whose stored value is bad (they use their default). */
   badIds: string[];
 }
@@ -70,7 +72,7 @@ async function loadFiles(
   dir: string,
   io: Partial<SettingsIo>,
   log: MigrationLog,
-): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: string[] }> {
+): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
   try {
     await runMigrationIfNeeded(dir, io, log);
   } catch (e) {
@@ -82,36 +84,73 @@ async function loadFiles(
         machine: KeyedFile.inMemory(dir, "machine.json", plan.machine.values),
         state: StateStore.inMemory(dir, plan.state),
       },
-      notices: [`Settings couldn't be updated (${reasonOf(e)}); changes last until you quit`],
+      notices: [{ key: "settings.notice.notUpdated", reason: reasonOf(e) }],
     };
   }
   const user = await KeyedFile.load(dir, "settings.json", io);
   const machine = await KeyedFile.load(dir, "machine.json", io);
   const state = await StateStore.load(dir, io);
-  const notices: string[] = [];
+  const notices: Notice[] = [];
   for (const n of [user.notice, machine.notice, state.notice])
-    if (n !== undefined && !notices.includes(n)) notices.push(n);
+    if (n !== undefined && !notices.some((m) => sameNotice(m, n))) notices.push(n);
   return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
 }
 
-const coreDef = (id: string): AnySettingDef => {
-  const def = CORE_SETTINGS.find((d) => d.id === id);
-  if (!def) throw new Error(`no core setting ${id}`);
-  return def;
-};
-const UI_SCALE = coreDef("kinetic.appearance.uiScale");
-const EDITOR = coreDef("kinetic.editing.editorCommand");
-const PRESETS = coreDef("kinetic.layout.presets");
-/** The old bridge fields that live in state. */
-const STATE_KEYS = ["window", "recent", "lastProject", "layout", "dismissedCompactHint"] as const;
+/** The scopes main keeps files for (project scopes come with the project, Task 9). */
+export type FileScope = "user" | "machine";
+
+/** Largest value an extension setting may store, as JSON. */
+export const MAX_VALUE_BYTES = 64 * 1024;
+
+const SCOPES: readonly FileScope[] = ["user", "machine"];
 
 /**
- * The old bridge shape (`settings:get`, `settings:update`) over the new stores, so the bridge and
- * its callers keep working until they move to settings and state (plan Task 6 deletes this).
+ * Checks a write from the UI before anything is stored; throws with the reason. A core id must be
+ * in its own scope and, for `set`, pass its schema (a check's message is its strings key). An id
+ * starting `kinetic.` that isn't core is refused. Any other id must be `<owner>.<section>.<name>`,
+ * and its value plain JSON of at most 64 KiB. Ids already in a file under another shape (a bare v1
+ * key such as `futureThing`) are never touched: they stay, unread and unwritten.
  */
-export class LegacySettingsView {
+export function checkSettingWrite(
+  scope: unknown,
+  id: unknown,
+  write: { value: unknown } | undefined,
+): asserts scope is FileScope {
+  if (typeof scope !== "string" || !SCOPES.includes(scope as FileScope))
+    throw new Error("the scope must be user or machine");
+  if (typeof id !== "string") throw new Error("a setting id must be a string");
+  const def = CORE_SETTINGS.find((d) => d.id === id);
+  if (def) {
+    if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
+    if (!write) return;
+    const r = schemaOf(def).safeParse(write.value);
+    if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
+    return;
+  }
+  if (ownerOf(id) === "kinetic") throw new Error(`no Kinetic setting ${id}`);
+  if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
+  if (!write) return;
+  let json: string | undefined;
+  try {
+    json = JSON.stringify(write.value);
+  } catch {
+    json = undefined;
+  }
+  if (json === undefined || !isDeepStrictEqual(JSON.parse(json), write.value))
+    throw new Error(`${id}: the value must be plain JSON`);
+  if (Buffer.byteLength(json, "utf8") > MAX_VALUE_BYTES)
+    throw new Error(`${id}: the value is over 64 KiB`);
+}
+
+/**
+ * Settings (user and machine files) and state, as main and the bridge use them. A write stores
+ * exactly the value given, never a resolved one. Each accepted write is announced once
+ * (`onChanged`); a failed save is reported once across the three files.
+ */
+export class SettingsService {
   private saveFailed = false;
   private failedCb: ((e: unknown) => void) | undefined;
+  private readonly listeners = new Set<(scope: FileScope, id: string) => void>();
 
   constructor(private readonly stores: Pick<LoadedStores, "user" | "machine" | "state">) {
     const once = (e: unknown) => {
@@ -133,61 +172,52 @@ export class LegacySettingsView {
     return this.failedCb;
   }
 
-  private value(def: AnySettingDef): unknown {
-    const values = (def.scope === "machine" ? this.stores.machine : this.stores.user).values();
+  get state(): StateStore {
+    return this.stores.state;
+  }
+
+  /** Every stored value of both files, as stored (unknown and bad ones included). */
+  all(): { user: Record<string, unknown>; machine: Record<string, unknown> } {
+    return {
+      user: structuredClone({ ...this.stores.user.values() }),
+      machine: structuredClone({ ...this.stores.machine.values() }),
+    };
+  }
+
+  /** The value to use for a core setting of user or machine scope (`resolveValue`). */
+  value<D extends AnySettingDef>(def: D): ValueOf<D> {
+    const file = fileOf(this.stores, def);
+    if (!file) throw new Error(`${def.id} is not kept by main`);
+    const values = file.values();
     return resolveValue(def, values[def.id], Object.hasOwn(values, def.id)).value;
   }
 
-  get(): Settings {
-    const s = this.stores.state.get();
-    const editor = this.value(EDITOR);
-    return {
-      version: 1,
-      window: s.window,
-      recent: s.recent,
-      ...(s.lastProject !== undefined ? { lastProject: s.lastProject } : {}),
-      ...(s.layout !== undefined ? { layout: s.layout } : {}),
-      dismissedCompactHint: s.dismissedCompactHint,
-      uiScale: this.value(UI_SCALE) as number,
-      ...(typeof editor === "string" && editor !== "" ? { editorCommand: editor } : {}),
-      userPresets: this.value(PRESETS) as Settings["userPresets"],
-    };
+  /** Checks (`checkSettingWrite`), then stores `value` as given. Rejects with the reason. */
+  async set(scope: unknown, id: unknown, value: unknown): Promise<void> {
+    checkSettingWrite(scope, id, { value });
+    await this.file(scope).set(id as string, value);
+    this.emit(scope, id as string);
   }
 
-  /** Checks the whole patch first, then writes each part to its home. Rejects on a bad value. */
-  async update(patch: Partial<Settings>): Promise<void> {
-    SettingsSchema.parse({ ...this.get(), ...patch });
-    const has = (k: keyof Settings) => Object.hasOwn(patch, k);
-    const check = (def: AnySettingDef, v: unknown) => {
-      const r = schemaOf(def).safeParse(v);
-      if (!r.success) throw new Error(`${def.id}: ${r.error.issues[0]?.message ?? "bad value"}`);
-    };
-    const user: Record<string, unknown> = {};
-    if (has("uiScale")) {
-      check(UI_SCALE, patch.uiScale);
-      user[UI_SCALE.id] = patch.uiScale;
-    }
-    if (has("userPresets")) {
-      check(PRESETS, patch.userPresets);
-      user[PRESETS.id] = patch.userPresets;
-    }
-    const editor = patch.editorCommand;
-    if (has("editorCommand") && editor !== undefined && editor !== "") check(EDITOR, editor);
-    const statePatch: Partial<AppState> = {};
-    for (const k of STATE_KEYS) if (has(k)) Object.assign(statePatch, { [k]: patch[k] });
-    const jobs: Promise<void>[] = [];
-    if (Object.keys(user).length > 0) jobs.push(this.stores.user.setMany(user));
-    if (has("editorCommand")) {
-      jobs.push(
-        editor === undefined || editor === ""
-          ? this.stores.machine.remove(EDITOR.id)
-          : this.stores.machine.set(EDITOR.id, editor),
-      );
-    }
-    if (Object.keys(statePatch).length > 0) jobs.push(this.stores.state.update(statePatch));
-    const results = await Promise.allSettled(jobs);
-    const failed = results.find((r) => r.status === "rejected");
-    if (failed) throw failed.reason;
+  /** Removes the stored value, so the default applies. */
+  async reset(scope: unknown, id: unknown): Promise<void> {
+    checkSettingWrite(scope, id, undefined);
+    await this.file(scope).remove(id as string);
+    this.emit(scope, id as string);
+  }
+
+  /** Calls `cb` after each accepted write; returns the unsubscribe function. */
+  onChanged(cb: (scope: FileScope, id: string) => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  private file(scope: FileScope): KeyedFile {
+    return scope === "user" ? this.stores.user : this.stores.machine;
+  }
+
+  private emit(scope: FileScope, id: string): void {
+    for (const l of this.listeners) l(scope, id);
   }
 }
 

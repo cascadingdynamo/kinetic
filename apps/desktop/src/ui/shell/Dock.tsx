@@ -1,10 +1,12 @@
 /**
  * The dock area: mounts the layout module, restores the saved layout (or the Edit preset),
- * autosaves every change to settings 300 ms after it settles, registers the layout commands and
+ * autosaves every change to state 300 ms after it settles, registers the layout commands and
  * the built-in panels, asks for a name when saving a preset, and suggests Compact (never forces
  * it) once when the window is narrow.
  */
 import { useEffect, useRef, useState } from "react";
+import { coreSetting } from "../../shared/settings/core.js";
+import { resolveValue } from "../../shared/settings/define.js";
 import { t } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
@@ -22,6 +24,8 @@ import { exposeForTests } from "../test-hooks.js";
 export const AUTOSAVE_MS = 300;
 /** Below this window width the Edit layout gets cramped; Compact is suggested. */
 export const COMPACT_BELOW = 1400;
+/** Saved layout presets: a setting (user scope); the layout itself is state. */
+const PRESETS = coreSetting("kinetic.layout.presets", "json");
 const COMPACT_TEXT = "The Compact layout fits this window better.";
 
 export function Dock() {
@@ -46,24 +50,31 @@ export function Dock() {
     let offPresets = () => {};
     let offResize = () => {};
 
-    void window.kinetic.settings.get().then((s) => {
-      if (!alive) return;
-      layout.setUserPresets(s.userPresets as UserPreset[]);
-      const { notice } = layout.restoreOrDefault(s.layout);
-      if (notice) toast(notice, "warn");
-      offChange = layout.onChange(() => {
-        clearTimeout(timer);
-        timer = setTimeout(() => {
-          void window.kinetic.settings.update({ layout: layout.serialize() }).catch(() => {});
-        }, AUTOSAVE_MS);
-      });
-      offPresets = layout.onPresetsChange(() => {
-        window.kinetic.settings
-          .update({ userPresets: layout.userPresets() })
-          .catch(() => toast(t("settings.layout.presets.saveFailed"), "warn"));
-      });
-      offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
-    });
+    void Promise.all([window.kinetic.state.get(), window.kinetic.settings.all()]).then(
+      ([s, stored]) => {
+        if (!alive) return;
+        const presets = resolveValue(
+          PRESETS,
+          stored.user[PRESETS.id],
+          Object.hasOwn(stored.user, PRESETS.id),
+        ).value;
+        layout.setUserPresets(presets as UserPreset[]);
+        const { notice } = layout.restoreOrDefault(s.layout);
+        if (notice) toast(notice, "warn");
+        offChange = layout.onChange(() => {
+          clearTimeout(timer);
+          timer = setTimeout(() => {
+            void window.kinetic.state.update({ layout: layout.serialize() }).catch(() => {});
+          }, AUTOSAVE_MS);
+        });
+        offPresets = layout.onPresetsChange(() => {
+          window.kinetic.settings
+            .set("user", PRESETS.id, layout.userPresets())
+            .catch(() => toast(t("settings.layout.presets.saveFailed"), "warn"));
+        });
+        offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+      },
+    );
 
     return () => {
       alive = false;
@@ -100,7 +111,7 @@ function suggestCompactOnce(
       { label: "Use Compact", run: () => layout.applyPreset("Compact") },
       {
         label: "Don't ask again",
-        run: () => void window.kinetic.settings.update({ dismissedCompactHint: true }),
+        run: () => void window.kinetic.state.update({ dismissedCompactHint: true }),
       },
     ]);
   };

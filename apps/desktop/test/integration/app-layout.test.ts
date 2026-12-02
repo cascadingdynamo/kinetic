@@ -112,8 +112,10 @@ async function rightClickTab(a: AppHarness, id: string) {
   a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
   await until(a, "!!document.querySelector('[role=menu]')");
 }
-const settings = (a: AppHarness) =>
-  a.ui("window.kinetic.settings.get()") as Promise<Record<string, unknown>>;
+const presets = (a: AppHarness) =>
+  a.ui(
+    `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? [])`,
+  ) as Promise<unknown[]>;
 
 describe.each([
   [1280, 800],
@@ -161,7 +163,7 @@ describe.each([
     await a.ui(`${L}.closePanel("inspector")`);
     await until(
       a,
-      `window.kinetic.settings.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
+      `window.kinetic.state.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
     );
     const b = await relaunch(a);
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
@@ -251,9 +253,11 @@ describe.each([
       const a = await start(dir);
       await until(
         a,
-        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read (permission denied)"))`,
+        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read"))`,
       );
-      expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
+      expect(
+        await a.ui(`window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"])`),
+      ).toBeUndefined();
     } finally {
       chmodSync(file, 0o644);
     }
@@ -457,7 +461,7 @@ describe.each([
     await a.ui(
       `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't ask again").click()`,
     );
-    await until(a, "window.kinetic.settings.get().then(s => s.dismissedCompactHint === true)");
+    await until(a, "window.kinetic.state.get().then(s => s.dismissedCompactHint === true)");
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
     const b = await relaunch(a);
     await b.settle();
@@ -475,7 +479,7 @@ describe.each([
     await until(a, "!document.querySelector('dialog[open]')");
     await until(
       a,
-      "window.kinetic.settings.get().then(s => s.userPresets.some(p => p.name === 'Mine'))",
+      `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? []).then(p => p.some(x => x.name === 'Mine'))`,
     );
     await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
     await openMenuBar(a, "Layout");
@@ -489,7 +493,7 @@ describe.each([
     await clickMenuItem(b, "“Mine” layout (saved)");
     await until(b, `!${L}.openPanels().includes("inspector")`);
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
-    expect((await settings(b)).userPresets).toHaveLength(1);
+    expect(await presets(b)).toHaveLength(1);
   });
 
   it("double-click a divider evens both sides (within 2 px)", async () => {

@@ -65,7 +65,7 @@ describe("opening a project", () => {
     await app.ui(`window.kinetic.project.open(${JSON.stringify(example)}).then(() => 0)`);
     await until(app, `!${START}`);
     await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
-    const settings = (await app.ui("window.kinetic.settings.get()")) as {
+    const settings = (await app.ui("window.kinetic.state.get()")) as {
       recent: string[];
       lastProject: string;
     };

@@ -51,7 +51,10 @@ describe("settings dialog", () => {
       "document.querySelector('[data-settings] input[type=range]')?.value === '150'",
     );
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
-    await until(app, "window.kinetic.settings.get().then(s => s.uiScale === 1.5)");
+    await until(
+      app,
+      `window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"]).then(v => v === 1.5)`,
+    );
   });
 
   it("choosing the Kate preset fills the editor command", async () => {
@@ -66,7 +69,7 @@ describe("settings dialog", () => {
     // The field updates before the save reaches main, so wait for the stored value too.
     await until(
       app,
-      "window.kinetic.settings.get().then(s => s.editorCommand === 'kate --line {line} {file}')",
+      `window.kinetic.settings.all().then(s => s.machine["kinetic.editing.editorCommand"]).then(v => v === 'kate --line {line} {file}')`,
     );
   });
 
@@ -81,9 +84,11 @@ describe("settings dialog", () => {
       app,
       "document.querySelector('[data-settings] .k-field-error')?.textContent?.includes('{file}')",
     );
-    expect(await app.ui("window.kinetic.settings.get().then(s => s.editorCommand ?? null)")).toBe(
-      null,
-    );
+    expect(
+      await app.ui(
+        `window.kinetic.settings.all().then(s => s.machine["kinetic.editing.editorCommand"]).then(v => v ?? null)`,
+      ),
+    ).toBe(null);
   });
 
   it("Escape closes the dialog and focus goes back", async () => {

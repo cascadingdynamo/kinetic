@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { defineSetting } from "./define.js";
-import type { AnySettingDef, SectionDef } from "./types.js";
+import { defineSetting, isKind, type SettingOfKind } from "./define.js";
+import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
 
 /** Kinetic's own Settings sections. */
 export const CORE_SECTIONS: SectionDef[] = [
@@ -129,3 +129,10 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     since: SINCE,
   }),
 ];
+
+/** A core setting by id, narrowed to its kind; throws if there is none of that kind. */
+export function coreSetting<K extends SettingKind["type"]>(id: string, kind: K): SettingOfKind<K> {
+  const def = CORE_SETTINGS.find((d) => d.id === id);
+  if (!def || !isKind(def, kind)) throw new Error(`no core ${kind} setting ${id}`);
+  return def;
+}

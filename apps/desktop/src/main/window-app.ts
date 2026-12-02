@@ -5,6 +5,8 @@
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
+import type { Notice } from "../shared/notices.js";
+import { coreSetting } from "../shared/settings/core.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -15,7 +17,7 @@ import {
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
-import { clampBounds, LegacySettingsView, SettingsStores } from "./settings.js";
+import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -74,11 +76,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", message, data),
   );
   const { notices } = stores;
-  for (const n of notices) diagnostics.log("warn", n);
+  for (const n of notices) diagnostics.log("warn", "Settings notice", { ...n });
   if (stores.badIds.length > 0)
     diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
-  // the old bridge shape over the new stores, until the bridge moves (plan Task 6)
-  const settings = new LegacySettingsView(stores);
+  const settings = new SettingsService(stores);
   // How the last session ended, read before this one marks itself as running. Only the window app
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
@@ -87,7 +88,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const prior: LastSession = previous.crashed
     ? {
         ...previous,
-        ...(settings.get().lastProject ? { lastProject: settings.get().lastProject } : {}),
+        ...(settings.state.get().lastProject
+          ? { lastProject: settings.state.get().lastProject }
+          : {}),
       }
     : previous;
   // This run's Output file. Without it Output still works on screen; only the saving is lost.
@@ -117,7 +120,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not save settings", { error: String(e) });
     bridge.notify(SAVE_FAILED);
   };
-  const saved = settings.get().window;
+  const saved = settings.state.get().window;
   const hasSaved = saved.x !== undefined || saved.maximized;
   const bounds = hasSaved
     ? clampBounds(
@@ -131,7 +134,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     ...(o.hidden ? { hidden: true } : {}),
     ...(o.testHooks ? { testHooks: true } : {}),
     ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
-    zoom: settings.get().uiScale,
+    zoom: settings.value(UI_SCALE),
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();
@@ -160,7 +163,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // No folder asked for: continue with the last project, if it is still there.
     // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
     // brought the app down, opening it again at once would only repeat it.
-    const last = prior.crashed ? undefined : settings.get().lastProject;
+    const last = prior.crashed ? undefined : settings.state.get().lastProject;
     if (last) handlers.openFolder(last, { restore: true });
   }
   app.on("window-all-closed", () => app.quit());
@@ -179,8 +182,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
 }
 
-const SAVE_FAILED = "Kinetic couldn't save your settings, so recent changes weren't kept.";
-const RESTARTED = "Kinetic's window stopped responding and was restarted.";
+const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
+const RESTARTED: Notice = { key: "app.notice.restarted" };
+
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 /** Reloads per session: a page that dies every time it loads is not reloaded forever. */
 const MAX_RELOADS = 3;
 
@@ -213,7 +218,7 @@ const SAVE_DEBOUNCE_MS = 300;
 /** Saves the window's position, size and maximized state 300 ms after the last change. */
 function trackWindowState(
   win: BrowserWindow,
-  settings: LegacySettingsView,
+  settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
 ): { flush(): Promise<void> } {
   let timer: NodeJS.Timeout | undefined;
@@ -230,7 +235,7 @@ function trackWindowState(
       maximized: win.isMaximized(),
       displayId: screen.getDisplayMatching(b).id,
     };
-    pending = settings.update({ window }).catch((e: unknown) => {
+    pending = settings.state.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
   };

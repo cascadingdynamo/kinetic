@@ -64,7 +64,7 @@ describe("look", () => {
       let base: number;
       try {
         base = (await first.ui("window.devicePixelRatio")) as number;
-        await first.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
+        await first.ui('window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.5)');
       } finally {
         await first.quit();
       }
@@ -374,7 +374,7 @@ describe.skipIf(!shots).each([
         size: [width, height],
         userDataDir,
       });
-      await first.ui(`window.kinetic.settings.update({ uiScale: ${scale} })`);
+      await first.ui(`window.kinetic.settings.set("user", "kinetic.appearance.uiScale", ${scale})`);
       await first.quit();
       app = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height], userDataDir });
       await app.ui("location.hash = '#kit'");

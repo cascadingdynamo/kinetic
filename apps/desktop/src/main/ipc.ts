@@ -23,21 +23,24 @@ import {
   redactReport,
 } from "../diagnostics/index.js";
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
-import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import { coreSetting } from "../shared/settings/core.js";
+import { schemaOf } from "../shared/settings/define.js";
+import { type AppState, StateSchema } from "../shared/state-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
-import { addRecent, type LegacySettingsView } from "./settings.js";
+import { addRecent, type SettingsService } from "./settings.js";
 
 export interface BridgeServices {
-  settings: LegacySettingsView;
+  settings: SettingsService;
   /** The notices from loading settings, handed to the UI one at a time (each a toast). Later
       notices (`queueNotice`) join the same queue. */
-  settingsNotices?: readonly string[] | undefined;
+  settingsNotices?: readonly Notice[] | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
   /** Reports, and where events from the UI page are written. */
@@ -57,17 +60,20 @@ export interface BridgeHandlers {
    * routes it like any failed open; a `restore` (the last project) is also dropped from recent.
    */
   openFolder(dir: string, opts?: { restore?: boolean }): void;
-  /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
-  queueNotice(text: string): void;
-  /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
-  notify(text: string): void;
+  /** A notice the page shows as a toast when it next starts (e.g. after a reload). */
+  queueNotice(notice: Notice): void;
+  /** A notice shown as a toast now (or when the page next starts, if it has none). */
+  notify(notice: Notice): void;
   dispose(): void;
 }
 
 const CHANNELS = [
-  "settings:get",
-  "settings:update",
+  "settings:all",
+  "settings:set",
+  "settings:reset",
   "settings:notice",
+  "state:get",
+  "state:update",
   "window:setZoom",
   "window:setFullScreen",
   "window:isFullScreen",
@@ -90,6 +96,20 @@ const CHANNELS = [
 ] as const;
 
 const MISSING = "This folder doesn't exist";
+
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
+const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
+
+/** A state patch from the page: an object of known fields only (each is checked on write). */
+export function checkStatePatch(patch: unknown): Partial<AppState> {
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch))
+    throw new Error("state:update expects an object");
+  for (const key of Object.keys(patch)) {
+    if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
+      throw new Error(`state:update: unknown field ${key}`);
+  }
+  return patch as Partial<AppState>;
+}
 const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
@@ -104,23 +124,33 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
   };
 
-  ipcMain.handle("settings:get", () => services.settings.get());
-  ipcMain.handle("settings:update", (e, patch: unknown) => {
-    // The patch may set `editorCommand`, which main later starts: only our own window may.
-    requireUi(e, "settings:update");
-    if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
-      throw new Error("settings:update expects an object");
-    }
-    return services.settings.update(patch as Partial<Settings>);
+  ipcMain.handle("settings:all", () => services.settings.all());
+  // A write may set the editor command, which main later starts: only our own window may write.
+  ipcMain.handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
+    requireUi(e, "settings:set");
+    return services.settings.set(scope, id, value);
   });
-  const notices: string[] = [...(services.settingsNotices ?? [])];
-  const queue = (text: string) => {
-    if (!notices.includes(text)) notices.push(text);
+  ipcMain.handle("settings:reset", (e, scope: unknown, id: unknown) => {
+    requireUi(e, "settings:reset");
+    return services.settings.reset(scope, id);
+  });
+  const offChanged = services.settings.onChanged((scope, id) => {
+    const wc = uiContents();
+    if (wc) wc.send("settings:changed", scope, id);
+  });
+  ipcMain.handle("state:get", () => services.settings.state.get());
+  ipcMain.handle("state:update", (e, patch: unknown) => {
+    requireUi(e, "state:update");
+    return services.settings.state.update(checkStatePatch(patch));
+  });
+  const notices: Notice[] = [...(services.settingsNotices ?? [])];
+  const queue = (notice: Notice) => {
+    if (!notices.some((n) => sameNotice(n, notice))) notices.push(notice);
   };
   ipcMain.handle("settings:notice", () => notices.shift() ?? null);
-  // Interface size: zooms the calling page; same range as settings.uiScale.
+  // Interface size: zooms the calling page; same range as the interface size setting.
   ipcMain.handle("window:setZoom", (e, factor: unknown) => {
-    const ok = SettingsSchema.shape.uiScale.safeParse(factor);
+    const ok = schemaOf(UI_SCALE).safeParse(factor);
     if (!ok.success || typeof factor !== "number") {
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
@@ -234,11 +264,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let latest = 0;
 
   const forgetRecent = (dir: string) => {
-    const s = services.settings.get();
+    const s = services.settings.state.get();
     const recent = s.recent.filter((d) => d !== dir);
-    const patch: Partial<Settings> = { recent };
+    const patch: Partial<AppState> = { recent };
     if (s.lastProject === dir) patch.lastProject = undefined;
-    return services.settings.update(patch).catch((err: unknown) => {
+    return services.settings.state.update(patch).catch((err: unknown) => {
       services.diagnostics?.log("warn", "Could not save the recent projects list", {
         error: String(err),
       });
@@ -287,9 +317,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session = next;
     lastPayload = payload;
     wc.send("project:payload", payload);
-    await services.settings
+    await services.settings.state
       .update({
-        recent: addRecent(services.settings.get().recent, next.dir),
+        recent: addRecent(services.settings.state.get().recent, next.dir),
         lastProject: next.dir,
       })
       .catch((err: unknown) => {
@@ -328,7 +358,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
   ipcMain.handle("project:openDialog", async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
-    const last = services.settings.get().lastProject;
+    const last = services.settings.state.get().lastProject;
     const options = {
       title: "Open project",
       properties: ["openDirectory" as const],
@@ -348,7 +378,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     session = undefined;
     lastPayload = undefined;
-    await services.settings.update({ lastProject: undefined }).catch(() => {});
+    await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
   ipcMain.handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
@@ -365,7 +395,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     await openInEditor(
       {
         dir: session.dir,
-        editorCommand: services.settings.get().editorCommand,
+        editorCommand: services.settings.value(EDITOR) || undefined,
       },
       file,
       line ?? undefined,
@@ -387,13 +417,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   return {
-    queueNotice(text) {
-      queue(text);
+    queueNotice(notice) {
+      queue(notice);
     },
-    notify(text) {
+    notify(notice) {
       const wc = uiContents();
-      if (wc && listening) wc.send("app:notice", text);
-      else queue(text);
+      if (wc && listening) wc.send("app:notice", notice);
+      else queue(notice);
     },
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;
@@ -401,6 +431,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       else void runRequest(dir, restore);
     },
     dispose() {
+      offChanged();
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);

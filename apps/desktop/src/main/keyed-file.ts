@@ -8,6 +8,7 @@
  */
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
+import type { Notice } from "../shared/notices.js";
 
 /**
  * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
@@ -39,14 +40,14 @@ export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
   return { ...REAL_IO, ...io };
 }
 
-export const RESET_NOTICE = "Settings were unreadable and were reset";
+export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
 
 /** The notice for a file that can't be read at all (no permission, a folder in its place). */
-export function unreadableNotice(e: unknown): string {
-  return `Settings couldn't be read (${reasonOf(e)}). Using defaults for this session.`;
+export function unreadableNotice(e: unknown): Notice {
+  return { key: "settings.notice.unreadable", reason: reasonOf(e) };
 }
 
-/** A short, plain reason for a failed read ("permission denied"), for a notice. */
+/** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
 export function reasonOf(e: unknown): string {
   const code = (e as NodeJS.ErrnoException | undefined)?.code;
   if (code === "EACCES" || code === "EPERM") return "permission denied";
@@ -64,9 +65,9 @@ export type JsonRead<T> =
   /** No file yet. */
   | { kind: "missing" }
   /** Couldn't be read: use defaults in memory, never write the file. */
-  | { kind: "unreadable"; notice: string }
+  | { kind: "unreadable"; notice: Notice }
   /** Broken and set aside as `<name>.bad` (or, if that failed, left alone and never written). */
-  | { kind: "reset"; notice: string; memoryOnly: boolean };
+  | { kind: "reset"; notice: Notice; memoryOnly: boolean };
 
 /**
  * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A broken file is copied to
@@ -254,7 +255,7 @@ export class KeyedFile {
     dir: string,
     name: KeyedFileName,
     ioPart: Partial<SettingsIo> = {},
-  ): Promise<{ file: KeyedFile; notice?: string }> {
+  ): Promise<{ file: KeyedFile; notice?: Notice }> {
     const io = ioOf(ioPart);
     const read = await readJsonFile(dir, name, parseKeyed);
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });

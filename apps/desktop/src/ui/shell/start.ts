@@ -4,6 +4,7 @@
  * check's "the shell has mounted" signal (main/smoke.ts). So that signal means every setup call
  * here has run; one that throws first stops the signal and fails the smoke run.
  */
+import { noticeText } from "../../shared/notices.js";
 import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { registerDefaultCommands } from "../commands/defaults.js";
@@ -31,11 +32,12 @@ export function startShell(toast: (text: string, tone: "warn") => void): () => v
   const nextNotice = (): Promise<void> =>
     window.kinetic.settings.notice().then((n) => {
       if (!n) return;
-      toast(n, "warn");
+      toast(noticeText(n), "warn");
       return nextNotice();
     });
   void nextNotice().catch(() => {});
-  const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
+  const offNotice =
+    window.kinetic.settings.onNotice?.((n) => toast(noticeText(n), "warn")) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
   const offConnect = connectProject();
   return () => {

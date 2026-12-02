@@ -6,8 +6,9 @@
 import type { Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
-import type { Settings } from "./settings-schema.js";
+import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
 export interface ProjectPayload {
@@ -45,16 +46,34 @@ export interface KineticBridge {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
   };
+  /**
+   * Settings of user and machine scope (settings.json, machine.json), keyed by setting id
+   * (docs/guide/settings.md). Values come as stored: read each through `resolveValue`.
+   */
   settings: {
-    get(): Promise<Settings>;
-    update(patch: Partial<Settings>): Promise<void>;
-    /** The next one-line notice for the user, each given once (null when none is left): a
-        settings file that was reset or couldn't be read, or the window having been restarted
-        after a crash. Call until null; each is its own toast. */
-    notice(): Promise<string | null>;
+    /** Every stored value of both files, unknown and bad ones included. */
+    all(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
+    /** Stores `value` as given. Rejects, storing nothing, for a core id in the wrong scope, a value
+        its schema refuses (the message is the check's strings key, if it has one), an unknown
+        `kinetic.` id, a malformed id, or a value that isn't plain JSON of at most 64 KiB. */
+    set(scope: "user" | "machine", id: string, value: unknown): Promise<void>;
+    /** Removes the stored value, so the default applies. */
+    reset(scope: "user" | "machine", id: string): Promise<void>;
+    /** Calls `cb` after each accepted `set` or `reset`; returns the unsubscribe function. */
+    onChanged(cb: (scope: "user" | "machine", id: string) => void): () => void;
+    /** The next notice for the user, each given once (null when none is left): a settings file
+        that was reset or couldn't be read, or the window having been restarted after a crash.
+        Call until null; each is its own toast (`noticeText`). */
+    notice(): Promise<Notice | null>;
     /** Calls `cb` with each notice main has for the user while the page runs (e.g. settings
         couldn't be saved); returns the unsubscribe function. */
-    onNotice(cb: (text: string) => void): () => void;
+    onNotice(cb: (notice: Notice) => void): () => void;
+  };
+  /** What the app remembers on its own (state.json): window, recent projects, layout, hints. */
+  state: {
+    get(): Promise<AppState>;
+    /** Merges `patch` (known fields only) and saves it. Rejects, changing nothing, on a bad value. */
+    update(patch: Partial<AppState>): Promise<void>;
   };
   diagnostics: {
     /** Whether the last window session ended badly; answers once per launch, then crashed:false. */

@@ -61,7 +61,7 @@ describe("checks", () => {
     writeFileSync(script, `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n`);
     chmodSync(script, 0o755);
     await a.ui(
-      `window.kinetic.settings.update({ editorCommand: ${JSON.stringify(`"${script}" --at {line} {file}`)} })`,
+      `window.kinetic.settings.set("machine", "kinetic.editing.editorCommand", ${JSON.stringify(`"${script}" --at {line} {file}`)})`,
     );
 
     const row = "[data-check-group=c1] [data-check=draw-threw] button";

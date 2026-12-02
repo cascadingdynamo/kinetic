@@ -15,6 +15,11 @@ import type {
 /** `<owner>.<section>.<name>`, lower-case owner (plan Global Constraints, ADR 0007). */
 const SETTING_ID = /^[a-z][a-z0-9-]*(\.[a-zA-Z0-9-]+){2,}$/;
 
+/** Whether `id` has the shape of a setting id (`<owner>.<section>.<name>`). */
+export function isSettingId(id: string): boolean {
+  return SETTING_ID.test(id);
+}
+
 /** The setting narrowed to one kind: `def.kind.type` alone doesn't narrow `def`. */
 export type SettingOfKind<K extends SettingKind["type"]> = Extract<
   AnySettingDef,

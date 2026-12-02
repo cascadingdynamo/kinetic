@@ -11,9 +11,10 @@ import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { LegacySettingsView, SettingsStores } from "../../src/main/settings.js";
+import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
+import { coreSetting } from "../../src/shared/settings/core.js";
 
 const FIXTURE = join(__dirname, "../fixtures/settings/v1-full.json");
 const fixtureText = readFileSync(FIXTURE, "utf8");
@@ -54,6 +55,8 @@ function expectEveryValueInItsHome(): void {
   // a crash retry finds its own backup: no second copy
   expect(existsSync(join(dir, "settings.v1.2.json"))).toBe(false);
 }
+
+const UI_SCALE_ID = "kinetic.appearance.uiScale";
 
 describe("migrateV1", () => {
   it("gives every v1 key its new home, unknown keys kept in user values", () => {
@@ -219,9 +222,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
     });
-    expect(r.notices).toEqual([
-      "Settings couldn't be updated (the disk is full); changes last until you quit",
-    ]);
+    expect(r.notices).toEqual([{ key: "settings.notice.notUpdated", reason: "the disk is full" }]);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
     expect(r.state.get().recent).toEqual(v1.recent);
     await r.user.set("kinetic.output.runsKept", 5);
@@ -237,7 +238,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(r.badIds).toEqual(["kinetic.appearance.uiScale"]);
     expect(r.state.get().recent).toEqual(["/a"]);
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe("kate {file}");
-    expect(new LegacySettingsView(r).get().uiScale).toBe(1);
+    expect(new SettingsService(r).value(coreSetting(UI_SCALE_ID, "number"))).toBe(1);
     await r.user.set("kinetic.output.runsKept", 5);
     expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(5);
   });
@@ -247,9 +248,9 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     const r = await SettingsStores.load(dir);
     expect(r.badIds).toEqual([]);
     expect(r.notices).toEqual([]);
-    const view = new LegacySettingsView(r);
-    expect(view.get().uiScale).toBe(1.23);
-    await view.update({ uiScale: 1.37 });
+    const service = new SettingsService(r);
+    expect(service.value(coreSetting(UI_SCALE_ID, "number"))).toBe(1.23);
+    await service.set("user", UI_SCALE_ID, 1.37);
     expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.37);
   });
 
@@ -273,7 +274,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
   it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual(["Settings were unreadable and were reset"]);
+    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(r.user.values()).toEqual({});
     expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("{ not json");
     expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
@@ -413,7 +414,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     await r.user.set("kinetic.output.runsKept", 7);
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const reset = await SettingsStores.load(dir);
-    expect(reset.notices).toEqual(["Settings were unreadable and were reset"]);
+    expect(reset.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(reset.user.values()).toEqual({});
     // a session that writes no user setting, then a restart
     const next = await SettingsStores.load(dir);
@@ -491,9 +492,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
     });
-    expect(r.notices).toEqual([
-      "Settings couldn't be updated (the disk is full); changes last until you quit",
-    ]);
+    expect(r.notices).toEqual([{ key: "settings.notice.notUpdated", reason: "the disk is full" }]);
     expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(v1.uiScale);
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);

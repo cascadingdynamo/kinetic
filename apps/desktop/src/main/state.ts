@@ -6,6 +6,7 @@
  * be read gives defaults for the session only. Fields a newer build adds, and a newer `version`,
  * are kept. Loading never stops the app.
  */
+import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import { ioOf, readJsonFile, type SettingsIo, WriteQueue, writeJsonAtomic } from "./keyed-file.js";
 
@@ -51,7 +52,7 @@ export class StateStore {
   static async load(
     dir: string,
     ioPart: Partial<SettingsIo> = {},
-  ): Promise<{ store: StateStore; notice?: string }> {
+  ): Promise<{ store: StateStore; notice?: Notice }> {
     const io = ioOf(ioPart);
     const read = await readJsonFile(dir, NAME, parseState);
     const defaults = () => structuredClone(DEFAULT_STATE);

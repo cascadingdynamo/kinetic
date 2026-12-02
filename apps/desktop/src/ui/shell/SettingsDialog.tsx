@@ -6,6 +6,8 @@
  *   means "find Kate or VS Code for me". Saved when it is valid and you leave the field.
  */
 import { useEffect, useId, useRef, useState } from "react";
+import { coreSetting } from "../../shared/settings/core.js";
+import { resolveValue } from "../../shared/settings/define.js";
 import { getSettingsSection, setOverlay } from "../commands/overlays.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
@@ -32,6 +34,9 @@ export function editorCommandError(command: string): string | undefined {
   return c === "" || c.includes("{file}") ? undefined : FILE_MISSING;
 }
 
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
+const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
+
 const toPercent = (scale: number) => Math.round(scale * 100);
 
 export function SettingsDialog({ open }: { open: boolean }) {
@@ -57,8 +62,11 @@ function SettingsBody() {
   const [loaded, setLoaded] = useState<{ percent: number; command: string } | null>(null);
   useEffect(() => {
     let live = true;
-    void window.kinetic.settings.get().then((s) => {
-      if (live) setLoaded({ percent: toPercent(s.uiScale), command: s.editorCommand ?? "" });
+    void window.kinetic.settings.all().then(({ user, machine }) => {
+      if (!live) return;
+      const scale = resolveValue(UI_SCALE, user[UI_SCALE.id], Object.hasOwn(user, UI_SCALE.id));
+      const command = resolveValue(EDITOR, machine[EDITOR.id], Object.hasOwn(machine, EDITOR.id));
+      setLoaded({ percent: toPercent(scale.value), command: command.value });
     });
     return () => {
       live = false;
@@ -90,7 +98,7 @@ function SizeSection({ initial }: { initial: number }) {
     const p = latest.current;
     if (p === saved.current) return;
     saved.current = p;
-    window.kinetic.settings.update({ uiScale: p / 100 }).catch(() => {
+    window.kinetic.settings.set("user", UI_SCALE.id, p / 100).catch(() => {
       toast("Couldn't save the interface size. It will reset next time you start Kinetic.", "bad");
     });
   };
@@ -161,9 +169,10 @@ function EditorSection({ initial }: { initial: string }) {
     if (editorCommandError(c) || c === saved.current) return;
     saved.current = c;
     // An empty command clears the setting: Kinetic looks for Kate, then VS Code.
-    window.kinetic.settings
-      .update({ editorCommand: c === "" ? undefined : c })
-      .catch(() => toast("Couldn't save the editor command.", "bad"));
+    (c === ""
+      ? window.kinetic.settings.reset("machine", EDITOR.id)
+      : window.kinetic.settings.set("machine", EDITOR.id, c)
+    ).catch(() => toast("Couldn't save the editor command.", "bad"));
   };
   const saveRef = useRef(save);
   saveRef.current = save;

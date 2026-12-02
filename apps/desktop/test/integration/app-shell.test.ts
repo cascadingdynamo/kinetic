@@ -112,8 +112,12 @@ describe("window state", () => {
 
   it("settings round-trip through the bridge", async () => {
     app = await launchApp({ size: [1280, 800] });
-    await app.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
-    expect(await app.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1.5);
+    await app.ui('window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.5)');
+    expect(
+      await app.ui(`window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"])`),
+    ).toBe(1.5);
+    await app.ui('window.kinetic.state.update({ recent: ["/x"] })');
+    expect(await app.ui("window.kinetic.state.get().then(s => s.recent)")).toEqual(["/x"]);
   });
 });
 

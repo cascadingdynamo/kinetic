@@ -72,6 +72,37 @@ export const en = {
     slot: "toast",
     note: "Warning toast when the saved layout presets couldn't be written (a full disk, say). Layout Presets is the setting's name.",
   },
+  // Notices main sends at start or while the app runs (shared/notices.ts): one toast each
+  "settings.notice.reset": {
+    text: "Settings were unreadable and were reset",
+    slot: "toast",
+    note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use.",
+  },
+  "settings.notice.unreadable": {
+    text: "Settings couldn't be read; defaults apply until you quit",
+    slot: "toast",
+    note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session. The cause goes to the diagnostics log.",
+  },
+  "settings.notice.notUpdated": {
+    text: "Settings couldn't be updated; changes last until you quit",
+    slot: "toast",
+    note: "Warning toast at start: settings from an older version couldn't be moved to the new files (a full disk, say); this session keeps changes in memory only. The cause goes to the diagnostics log.",
+  },
+  "settings.notice.badValues": {
+    text: "Some settings had unusable values and use their defaults",
+    slot: "toast",
+    note: "Warning toast at start: one or more stored settings were invalid; each uses its default and the stored value is kept.",
+  },
+  "settings.notice.saveFailed": {
+    text: "Couldn't save settings; recent changes weren't kept",
+    slot: "toast",
+    note: "Warning toast, shown once a session, when a settings or app state file couldn't be written (a full disk, say).",
+  },
+  "app.notice.restarted": {
+    text: "The window stopped responding and was restarted",
+    slot: "toast",
+    note: "Warning toast after the app's window crashed and was reloaded; the open project comes back.",
+  },
   "settings.output.runsKept.title": {
     text: "Runs Kept",
     slot: "label",

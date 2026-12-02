@@ -332,6 +332,22 @@ Built on the look-scan scanner, with the same count-aware listed opt-outs. Enfor
 - [ ] **Step 4: Run** → PASS; full `npm run check`.
 - [ ] **Step 5: Commit** `refactor(settings): settings and state through separate bridge calls`.
 
+**As built (Task 6):**
+- **Main:** `SettingsService` in `main/settings.ts` replaces `LegacySettingsView`: `all()` (copies of both files' values, as stored), `value(def)` (resolved, for main's own reads: zoom at start, the editor command), `set`/`reset` (checked by `checkSettingWrite`, then stored exactly as given), `onChanged`, `state` (the `StateStore`), and one `onSaveFailed` across the three files. `settings-schema.ts` now holds only `SettingsV1Schema`.
+- **Channels:** `settings:all`, `settings:set`, `settings:reset`, `settings:notice`, `state:get`, `state:update`; main sends `settings:changed` (scope, id) to the UI window after each accepted write (none for a refused or failed one). `set`, `reset` and `state:update` are `requireUi`; reads are not, as before. `state:update` takes only known `StateSchema` fields (not `version`), each checked by `StateStore.update`. `window:setZoom` checks with `schemaOf(uiScale)`.
+- **Id checks:** a core id must be in its own scope and pass `schemaOf` (a check's message is its strings key); a non-core `kinetic.` id is refused; any other id must match the setting id pattern (`isSettingId`, now exported from `define.ts`) and hold plain JSON (`JSON.stringify` round-trips deep-equal: NaN, undefined, Dates are refused) of at most 64 KiB. A bare v1 key (`futureThing`) can't be set or reset, but stays in the file and in `all()`.
+- **Helper:** `coreSetting(id, kind)` in `core.ts` finds a core setting narrowed to its kind (used by ipc, window-app, Dock, SettingsDialog).
+- **Notices are keys** (`shared/notices.ts`): `Notice` is a union of strings keys; `noticeText(n)` (literal `t` calls, so the key-usage check sees them) is the only place one becomes words; `start.ts` toasts `noticeText(n)`. `queueNotice`/`notify` take a `Notice`; the queue dedupes by key. The error cause (`reasonOf`, plain English) travels in `reason` for the diagnostics log only: a reason inside the toast broke the copy lint (lower-case fragments, toasts over 64 characters), so the toasts no longer carry one. **Deviation** from the Task 5 copy the owner list held: "Settings couldn't be updated ({reason}); changes last until you quit" is now without the reason (below).
+- **UI callers:** `Dock.tsx` reads presets with `resolveValue` from `settings.all()`, writes them with `settings.set("user", …)`, and keeps the layout and the compact hint in state; `project.ts` reads recent from state; `SettingsDialog.tsx` reads both values with `resolveValue` and writes with `set` (an empty editor command is a `reset`), no visual change. `builtin-sources.ts` needed no change (it never read settings).
+- **Tests:** new `test/unit/settings-ipc.test.ts` (electron mocked; handlers called with a fake UI event). `settings.test.ts` has `SettingsService` tests in place of the legacy view's. Integration tests moved to the new calls (app-settings, app-shell, app-look, app-layout, app-checks, app-drag, app-project, app-crash).
+- **Tooling trap for later tasks:** `tsc -b` with the cached `apps/desktop/dist/.tsbuildinfo` did not re-check UI files after `bridge.ts` changed (they reach it only through the global `Window` augmentation), so `npm run typecheck` passed while `Dock.tsx` still called the removed `settings.get`. Delete that file (or pass a fresh `--tsBuildInfoFile`) after changing the bridge.
+- **New text for owner review** (add to the final review page, marked new):
+  - `settings.notice.unreadable`: "Settings couldn't be read; defaults apply until you quit" (was "Settings couldn't be read (permission denied). Using defaults for this session.")
+  - `settings.notice.notUpdated`: "Settings couldn't be updated; changes last until you quit" (Task 5's text without "({reason})")
+  - `settings.notice.saveFailed`: "Couldn't save settings; recent changes weren't kept" (was "Kinetic couldn't save your settings, so recent changes weren't kept.")
+  - `app.notice.restarted`: "The window stopped responding and was restarted" (was "Kinetic's window stopped responding and was restarted.")
+  - Unchanged words, now keys: `settings.notice.reset` "Settings were unreadable and were reset", `settings.notice.badValues` "Some settings had unusable values and use their defaults".
+
 ### Task 7: The UI settings runtime, and the first new settings
 
 **Files:**

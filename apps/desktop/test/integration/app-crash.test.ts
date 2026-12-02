@@ -282,7 +282,7 @@ describe("closed unexpectedly", () => {
       async () =>
         expect(
           await first.ui(
-            `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "Kinetic's window stopped responding and was restarted.")`,
+            `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "The window stopped responding and was restarted")`,
           ),
         ).toBe(true),
       { timeout: 20000 },

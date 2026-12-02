@@ -34,7 +34,7 @@ export function useRecent(): string[] {
 }
 export async function refreshRecent(): Promise<void> {
   try {
-    setRecent((await window.kinetic.settings.get()).recent);
+    setRecent((await window.kinetic.state.get()).recent);
   } catch {
     // keep the list we have
   }

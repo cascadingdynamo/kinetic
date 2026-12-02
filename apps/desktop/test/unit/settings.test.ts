@@ -19,11 +19,14 @@ import { KeyedFile, reasonOf } from "../../src/main/keyed-file.js";
 import {
   addRecent,
   clampBounds,
-  LegacySettingsView,
+  SettingsService,
   SettingsStores,
 } from "../../src/main/settings.js";
 import { StateStore } from "../../src/main/state.js";
+import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
+
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 
 let dir: string;
 beforeEach(() => {
@@ -53,7 +56,7 @@ describe("StateStore.load", () => {
   it("corrupt JSON → defaults, a notice, original kept as state.json.bad", async () => {
     writeFileSync(join(dir, "state.json"), "{ not json");
     const r = await StateStore.load(dir);
-    expect(r.notice).toBe("Settings were unreadable and were reset");
+    expect(r.notice).toEqual({ key: "settings.notice.reset" });
     expect(r.store.get()).toEqual(DEFAULT_STATE);
     expect(readFileSync(join(dir, "state.json.bad"), "utf8")).toBe("{ not json");
   });
@@ -64,9 +67,10 @@ describe("StateStore.load", () => {
     chmodSync(file, 0o000);
     try {
       const r = await StateStore.load(dir);
-      expect(r.notice).toBe(
-        "Settings couldn't be read (permission denied). Using defaults for this session.",
-      );
+      expect(r.notice).toEqual({
+        key: "settings.notice.unreadable",
+        reason: "permission denied",
+      });
       expect(r.store.get()).toEqual(DEFAULT_STATE);
       // Changes work for this session but never overwrite the file it couldn't read.
       await r.store.update({ recent: ["/new"] });
@@ -80,7 +84,7 @@ describe("StateStore.load", () => {
   it("a folder named state.json → defaults + notice, never a throw", async () => {
     mkdirSync(join(dir, "state.json"));
     const r = await StateStore.load(dir);
-    expect(r.notice).toMatch(/^Settings couldn't be read/);
+    expect(r.notice?.key).toBe("settings.notice.unreadable");
     await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
@@ -89,7 +93,7 @@ describe("StateStore.load", () => {
     chmodSync(dir, 0o500); // writing the .bad copy fails
     try {
       const r = await StateStore.load(dir);
-      expect(r.notice).toMatch(/^Settings were unreadable/);
+      expect(r.notice).toEqual({ key: "settings.notice.reset" });
       await r.store.update({ recent: ["/a"] });
     } finally {
       chmodSync(dir, 0o700);
@@ -102,7 +106,7 @@ describe("StateStore.load", () => {
     const blocker = join(dir, "file");
     writeFileSync(blocker, "x");
     const r = await StateStore.load(join(blocker, "sub"));
-    expect(r.notice).toMatch(/^Settings couldn't be read/);
+    expect(r.notice?.key).toBe("settings.notice.unreadable");
     await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
@@ -184,7 +188,7 @@ describe("StateStore: one bad field costs only itself (I2)", () => {
   it("a top level that isn't an object is still broken: kept as .bad", async () => {
     writeFileSync(join(dir, "state.json"), "[1, 2]");
     const { notice } = await StateStore.load(dir);
-    expect(notice).toBe("Settings were unreadable and were reset");
+    expect(notice).toEqual({ key: "settings.notice.reset" });
     expect(readdirSync(dir)).toContain("state.json.bad");
   });
 });
@@ -309,7 +313,7 @@ describe("KeyedFile", () => {
     for (const text of ["{ not json", JSON.stringify({ version: 2, values: [1] }), "[]"]) {
       writeFileSync(join(dir, "settings.json"), text);
       const { file, notice } = await KeyedFile.load(dir, "settings.json");
-      expect(notice).toBe("Settings were unreadable and were reset");
+      expect(notice).toEqual({ key: "settings.notice.reset" });
       expect(file.values()).toEqual({});
       expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe(text);
       // the broken file is gone, so the next start doesn't reset again (K7)
@@ -324,7 +328,7 @@ describe("KeyedFile", () => {
     chmodSync(dir, 0o500); // the .bad copy can't be written
     try {
       const { file, notice } = await KeyedFile.load(dir, "settings.json");
-      expect(notice).toBe("Settings were unreadable and were reset");
+      expect(notice).toEqual({ key: "settings.notice.reset" });
       await file.set("a.b.c", 1);
       expect(file.values()["a.b.c"]).toBe(1);
     } finally {
@@ -339,7 +343,7 @@ describe("KeyedFile", () => {
     chmodSync(path, 0o000);
     try {
       const { file, notice } = await KeyedFile.load(dir, "settings.json");
-      expect(notice).toMatch(/^Settings couldn't be read \(permission denied\)/);
+      expect(notice).toEqual({ key: "settings.notice.unreadable", reason: "permission denied" });
       await file.set("a.b.c", 2);
       expect(file.values()["a.b.c"]).toBe(2);
     } finally {
@@ -430,7 +434,7 @@ describe("SettingsStores.load", () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     writeFileSync(join(dir, "machine.json"), "{ not json");
     const r = await SettingsStores.load(dir);
-    expect(r.notices).toEqual(["Settings were unreadable and were reset"]);
+    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
   });
 
   it("a fresh folder → three empty stores, no notice, no bad ids", async () => {
@@ -460,7 +464,7 @@ describe("SettingsStores.load", () => {
       "kinetic.editing.editorCommand",
       "kinetic.output.runsKept",
     ]);
-    expect(r.notices).toEqual(["Some settings had unusable values and use their defaults"]);
+    expect(r.notices).toEqual([{ key: "settings.notice.badValues" }]);
   });
 
   it("gives each kind of problem its own notice, never glued into one (M1)", async () => {
@@ -471,62 +475,84 @@ describe("SettingsStores.load", () => {
     writeFileSync(join(dir, "state.json"), "[]");
     const r = await SettingsStores.load(dir);
     expect(r.notices).toEqual([
-      "Settings were unreadable and were reset",
-      "Some settings had unusable values and use their defaults",
+      { key: "settings.notice.reset" },
+      { key: "settings.notice.badValues" },
     ]);
   });
 });
 
-describe("LegacySettingsView (the old bridge shape, until the bridge moves)", () => {
-  it("reads each value from its new home", async () => {
+describe("SettingsService", () => {
+  it("lists every stored value as stored, bad and unknown ones included", async () => {
     writeFileSync(
       join(dir, "settings.json"),
       JSON.stringify({
         version: 2,
-        values: {
-          "kinetic.appearance.uiScale": 1.5,
-          "kinetic.layout.presets": [{ name: "A", layout: {} }],
-        },
+        values: { "kinetic.appearance.uiScale": 9, futureThing: { a: 1 }, "acme.a.b": true },
       }),
     );
     writeFileSync(
       join(dir, "machine.json"),
       JSON.stringify({ version: 2, values: { "kinetic.editing.editorCommand": "kate {file}" } }),
     );
-    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/r"] }));
-    const view = new LegacySettingsView(await SettingsStores.load(dir));
-    expect(view.get()).toMatchObject({
-      uiScale: 1.5,
-      editorCommand: "kate {file}",
-      userPresets: [{ name: "A", layout: {} }],
-      recent: ["/r"],
+    const service = new SettingsService(await SettingsStores.load(dir));
+    expect(service.all()).toEqual({
+      user: { "kinetic.appearance.uiScale": 9, futureThing: { a: 1 }, "acme.a.b": true },
+      machine: { "kinetic.editing.editorCommand": "kate {file}" },
+    });
+    expect(service.value(UI_SCALE)).toBe(1);
+    // a copy: changing it changes nothing stored
+    (service.all().user.futureThing as { a: number }).a = 2;
+    expect(service.all().user.futureThing).toEqual({ a: 1 });
+  });
+
+  it("stores exactly what was set, never a snapped or default value", async () => {
+    const service = new SettingsService(await SettingsStores.load(dir));
+    await service.set("user", UI_SCALE.id, 1.2000000000000002);
+    expect(readJson("settings.json").values[UI_SCALE.id]).toBe(1.2000000000000002);
+    expect(service.value(UI_SCALE)).toBe(1.2);
+  });
+
+  it("a set keeps unknown ids, bare v1 keys included", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { futureThing: { a: 1 }, "acme.x.y": 3 } }),
+    );
+    const service = new SettingsService(await SettingsStores.load(dir));
+    await service.set("user", "kinetic.output.runsKept", 5);
+    expect(readJson("settings.json").values).toEqual({
+      futureThing: { a: 1 },
+      "acme.x.y": 3,
+      "kinetic.output.runsKept": 5,
     });
   });
 
-  it("writes each part of a patch to its home, and rejects a bad value", async () => {
-    const view = new LegacySettingsView(await SettingsStores.load(dir));
-    await view.update({ uiScale: 1.25, editorCommand: "kate {file}", recent: ["/a"] });
-    expect(readJson("settings.json").values).toEqual({ "kinetic.appearance.uiScale": 1.25 });
-    expect(readJson("machine.json").values).toEqual({
-      "kinetic.editing.editorCommand": "kate {file}",
-    });
-    expect(readJson("state.json").recent).toEqual(["/a"]);
-    await view.update({ editorCommand: undefined });
+  it("reset removes the stored value, so the default applies", async () => {
+    const service = new SettingsService(await SettingsStores.load(dir));
+    await service.set("machine", "kinetic.editing.editorCommand", "kate {file}");
+    await service.reset("machine", "kinetic.editing.editorCommand");
     expect(readJson("machine.json").values).toEqual({});
-    expect(view.get().editorCommand).toBeUndefined();
-    await expect(view.update({ uiScale: 9 })).rejects.toThrow();
-    await expect(view.update({ editorCommand: "code" })).rejects.toThrow();
-    expect(view.get().uiScale).toBe(1.25);
   });
 
   it("reports a failed save once across the three files", async () => {
     const rename = vi.fn().mockRejectedValue(new Error("disk full"));
-    const view = new LegacySettingsView(await SettingsStores.load(dir, { rename }));
+    const service = new SettingsService(await SettingsStores.load(dir, { rename }));
     const failed = vi.fn();
-    view.onSaveFailed = failed;
-    await expect(view.update({ uiScale: 1.5, recent: ["/a"] })).rejects.toThrow("disk full");
-    await expect(view.update({ editorCommand: "kate {file}" })).rejects.toThrow("disk full");
+    service.onSaveFailed = failed;
+    await expect(service.set("user", UI_SCALE.id, 1.5)).rejects.toThrow("disk full");
+    await expect(service.state.update({ recent: ["/a"] })).rejects.toThrow("disk full");
+    await expect(
+      service.set("machine", "kinetic.editing.editorCommand", "kate {file}"),
+    ).rejects.toThrow("disk full");
     expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("announces no change when the write fails", async () => {
+    const rename = vi.fn().mockRejectedValue(new Error("disk full"));
+    const service = new SettingsService(await SettingsStores.load(dir, { rename }));
+    const changed = vi.fn();
+    service.onChanged(changed);
+    await expect(service.set("user", UI_SCALE.id, 1.5)).rejects.toThrow();
+    expect(changed).not.toHaveBeenCalled();
   });
 });
 

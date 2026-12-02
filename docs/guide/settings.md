@@ -3,9 +3,9 @@
 Every option the user can set is one declaration in the settings registry. The dialog rows, search, reset, import/export and the generated doc are made from it. Why: `docs/decisions/0009-settings-registry.md`.
 
 ## The files
-- `apps/desktop/src/shared/settings/types.ts`: `SettingDef`, `SettingKind`, `SectionDef`, `Scope`, `AgentAccess`, `Tab`.
-- `apps/desktop/src/shared/settings/define.ts`: `defineSetting`, `schemaOf`, `resolveValue`, `agentAccessOf`, `ownerOf`.
-- `apps/desktop/src/shared/settings/core.ts`: Kinetic's own sections (`CORE_SECTIONS`) and settings (`CORE_SETTINGS`).
+- `apps/desktop/src/shared/settings/types.ts`: `AnySettingDef`, `SettingKind`, `SectionDef`, `Scope`, `AgentAccess`, `Tab`.
+- `apps/desktop/src/shared/settings/define.ts`: `defineSetting`, `schemaOf`, `resolveValue`, `isKind`, `isSettingId`, `agentAccessOf`, `ownerOf`.
+- `apps/desktop/src/shared/settings/core.ts`: Kinetic's own sections (`CORE_SECTIONS`) and settings (`CORE_SETTINGS`); `coreSetting(id, kind)` finds one, narrowed to its kind.
 
 All three are in the shared folder: no Node, no Electron, so main, the UI and the CLI read the same declarations.
 
@@ -23,7 +23,7 @@ Each value is read alone. An absent value is the default. A bad value is the def
 - **settings.json** and **machine.json**: `{ "version": 2, "values": { "<setting id>": value } }`, read and written by `apps/desktop/src/main/keyed-file.ts`. Values are stored as they are and checked when read (`resolveValue`). Unknown ids, unknown top-level fields and a newer `version` are kept on every write: a file from a newer Kinetic is read per key, never reset.
 - **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint, safeZonesShowOptional }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Each field is read on its own: a bad one falls back to its own default and its raw value stays in the file until that field is written. Fields it doesn't know are kept.
 - Every write is atomic and flushed: a temp file, synced to the disk, then a rename (retried briefly when Windows reports the file busy). A symlinked file is written through to wherever it points, so the link stays (don't point it at a folder other people can write), and a file keeps its mode.
-- A file that isn't valid JSON, or not the right shape, is copied byte for byte to `<name>.bad` (then `.bad.2`, `.bad.3`: an earlier copy is never overwritten) and replaced by defaults, with a notice. A file that can't be read at all gives defaults for the session and is never written. Each kind of problem is its own notice and its own toast, never glued into one: "Settings were unreadable and were reset", or one notice for every core setting with a bad value ("Some settings had unusable values and use their defaults"), whose ids go to the diagnostics log (not Output).
+- A file that isn't valid JSON, or not the right shape, is copied byte for byte to `<name>.bad` (then `.bad.2`, `.bad.3`: an earlier copy is never overwritten) and replaced by defaults, with a notice. A file that can't be read at all gives defaults for the session and is never written. Each kind of problem is its own notice and its own toast, never glued into one: "Settings were unreadable and were reset", "Settings couldn't be read; defaults apply until you quit" (the cause, such as "permission denied", goes to the diagnostics log), or one notice for every core setting with a bad value ("Some settings had unusable values and use their defaults"), whose ids go to the diagnostics log (not Output). Notices travel as strings keys (`apps/desktop/src/shared/notices.ts`, `noticeText`), never as text.
 - `SettingsStores.load` in `apps/desktop/src/main/settings.ts` runs the migration, loads the three files and lists the bad ids.
 
 ## The v1 migration
@@ -49,6 +49,16 @@ Values move as they are; a bad one falls back alone when read. The original is k
 Known limits: a value deliberately set back to its default in 0.6 looks the same as one never touched, so the newer value comes back; and a project removed from recent in 0.6 comes back if the newer build still lists it. Both follow from keeping everything without a record of changes.
 
 The test with a real 0.6 file is `apps/desktop/test/unit/settings-migrate.test.ts`.
+
+## The bridge
+The page reads and writes the files through `window.kinetic` (`apps/desktop/src/shared/bridge.ts`); main handles each call in `apps/desktop/src/main/ipc.ts` through `SettingsService` (`apps/desktop/src/main/settings.ts`).
+- `settings.all()` gives every stored value of settings.json and machine.json, as stored: bad values, unknown ids and bare v1 keys included. Read each through `resolveValue(def, values[id], Object.hasOwn(values, id))`.
+- `settings.set(scope, id, value)` stores the value exactly as given, never a snapped or default one. Main checks it first and rejects with the reason, storing nothing: a core id must be in its own scope and pass `schemaOf` (a check's message is its strings key, such as `settings.editing.editorCommand.fileMissing`); an id starting `kinetic.` that isn't core is refused; any other id must be `<owner>.<section>.<name>` and its value plain JSON of at most 64 KiB. Ids already stored under another shape (a bare v1 key such as `futureThing`) are kept, never written.
+- `settings.reset(scope, id)` removes the stored value, so the default applies.
+- `settings.onChanged(cb)` hears each accepted `set` or `reset` (scope and id), once; a write that fails announces nothing.
+- `settings.notice()` and `settings.onNotice(cb)` hand out the notices, one toast each.
+- `state.get()` and `state.update(patch)` read and write state.json; a patch may hold only known fields (not `version`), each checked.
+- Every write (`set`, `reset`, `state.update`) is only for the app's own window.
 
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.

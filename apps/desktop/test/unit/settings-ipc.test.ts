@@ -1,0 +1,218 @@
+/**
+ * The settings and state bridge calls (plan Task 6), main side: the handlers `ipc.ts` registers,
+ * called with a fake event as the UI window would send it.
+ */
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Handler = (e: unknown, ...args: unknown[]) => unknown;
+const handlers = new Map<string, Handler>();
+
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
+    removeHandler: (channel: string) => handlers.delete(channel),
+    on: () => {},
+    removeAllListeners: () => {},
+  },
+  BrowserWindow: { fromWebContents: () => undefined },
+  clipboard: { writeText: () => {} },
+  dialog: {},
+  shell: {},
+}));
+
+const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
+const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+
+let dir: string;
+let sent: unknown[][];
+let dispose: () => void;
+let service: InstanceType<typeof SettingsService>;
+const mainFrame = {};
+const wc = {
+  mainFrame,
+  isDestroyed: () => false,
+  send: (...args: unknown[]) => sent.push(args),
+  setZoomFactor: vi.fn(),
+};
+/** An event from the UI window's main frame; `other` is any other page. */
+const ui = { sender: wc, senderFrame: mainFrame };
+const other = { sender: { ...wc }, senderFrame: {} };
+const call = (channel: string, e: unknown, ...args: unknown[]) => {
+  const h = handlers.get(channel);
+  if (!h) throw new Error(`no handler ${channel}`);
+  return Promise.resolve().then(() => h(e, ...args));
+};
+const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
+const changes = () => sent.filter((m) => m[0] === "settings:changed");
+
+async function start(notices: Parameters<typeof registerBridgeHandlers>[0]["settingsNotices"]) {
+  service = new SettingsService(await SettingsStores.load(dir));
+  const h = registerBridgeHandlers({
+    settings: service,
+    settingsNotices: notices,
+    getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+  });
+  dispose = () => h.dispose();
+  return h;
+}
+
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), "kinetic-settings-ipc-"));
+  sent = [];
+  handlers.clear();
+});
+afterEach(() => {
+  dispose();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe("settings:set", () => {
+  it("stores uiScale 1.5 in user scope", async () => {
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5);
+    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.5);
+    expect(await call("settings:all", ui)).toEqual({
+      user: { "kinetic.appearance.uiScale": 1.5 },
+      machine: {},
+    });
+  });
+
+  it("refuses a core setting in the wrong scope", async () => {
+    await start([]);
+    await expect(
+      call("settings:set", ui, "machine", "kinetic.appearance.uiScale", 1.5),
+    ).rejects.toThrow("user setting");
+    await expect(call("settings:set", ui, "project", "acme.a.b", 1)).rejects.toThrow("scope");
+  });
+
+  it("refuses a kinetic id that isn't core, and an id that isn't <owner>.<section>.<name>", async () => {
+    await start([]);
+    await expect(call("settings:set", ui, "user", "kinetic.nope.x", 1)).rejects.toThrow(
+      "no Kinetic setting",
+    );
+    await expect(call("settings:set", ui, "user", "futureThing", 1)).rejects.toThrow(
+      "<owner>.<section>.<name>",
+    );
+    await expect(call("settings:set", ui, "user", 42, 1)).rejects.toThrow();
+  });
+
+  it("refuses an extension value over 64 KiB, or one that isn't plain JSON", async () => {
+    await start([]);
+    await expect(
+      call("settings:set", ui, "user", "acme.a.b", "x".repeat(70 * 1024)),
+    ).rejects.toThrow("64 KiB");
+    await expect(call("settings:set", ui, "user", "acme.a.b", Number.NaN)).rejects.toThrow(
+      "plain JSON",
+    );
+    await expect(call("settings:set", ui, "user", "acme.a.b", undefined)).rejects.toThrow(
+      "plain JSON",
+    );
+    await call("settings:set", ui, "user", "acme.a.b", { on: true, list: [1, "two"] });
+    expect(readJson("settings.json").values["acme.a.b"]).toEqual({ on: true, list: [1, "two"] });
+  });
+
+  it("refuses an editor command without {file}, with the check's strings key", async () => {
+    await start([]);
+    await expect(
+      call("settings:set", ui, "machine", "kinetic.editing.editorCommand", "code"),
+    ).rejects.toThrow("settings.editing.editorCommand.fileMissing");
+    await call("settings:set", ui, "machine", "kinetic.editing.editorCommand", "kate {file}");
+    expect(readJson("machine.json").values).toEqual({
+      "kinetic.editing.editorCommand": "kate {file}",
+    });
+  });
+
+  it("refuses a value its kind refuses, and stores nothing", async () => {
+    await start([]);
+    await expect(
+      call("settings:set", ui, "user", "kinetic.appearance.uiScale", 3),
+    ).rejects.toThrow();
+    expect(service.all().user).toEqual({});
+    expect(changes()).toEqual([]);
+  });
+
+  it("is only for the UI window", async () => {
+    await start([]);
+    await expect(
+      call("settings:set", other, "user", "kinetic.appearance.uiScale", 1.5),
+    ).rejects.toThrow("only available to the Kinetic window");
+    await expect(
+      call("settings:reset", other, "user", "kinetic.appearance.uiScale"),
+    ).rejects.toThrow("only available to the Kinetic window");
+    await expect(call("state:update", other, { recent: [] })).rejects.toThrow(
+      "only available to the Kinetic window",
+    );
+  });
+
+  it("keeps bare v1 keys and unknown ids when another id is set", async () => {
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { futureThing: { a: 1 }, "acme.x.y": 2 } }),
+    );
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.output.runsKept", 3);
+    expect(readJson("settings.json").values).toEqual({
+      futureThing: { a: 1 },
+      "acme.x.y": 2,
+      "kinetic.output.runsKept": 3,
+    });
+  });
+});
+
+describe("settings:changed", () => {
+  it("fires once per accepted set or reset, and never for a refused one", async () => {
+    await start([]);
+    await call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5);
+    await expect(
+      call("settings:set", ui, "user", "kinetic.appearance.uiScale", 9),
+    ).rejects.toThrow();
+    await call("settings:reset", ui, "user", "kinetic.appearance.uiScale");
+    expect(changes()).toEqual([
+      ["settings:changed", "user", "kinetic.appearance.uiScale"],
+      ["settings:changed", "user", "kinetic.appearance.uiScale"],
+    ]);
+    expect(readJson("settings.json").values).toEqual({});
+  });
+});
+
+describe("state:get and state:update", () => {
+  it("reads and writes state.json", async () => {
+    await start([]);
+    await call("state:update", ui, { recent: ["/a"], dismissedCompactHint: true });
+    expect(readJson("state.json")).toMatchObject({ recent: ["/a"], dismissedCompactHint: true });
+    expect(await call("state:get", ui)).toMatchObject({ recent: ["/a"] });
+  });
+
+  it("refuses an unknown field, the version and a bad value", async () => {
+    await start([]);
+    await expect(call("state:update", ui, { uiScale: 1.5 })).rejects.toThrow("unknown field");
+    await expect(call("state:update", ui, { version: 9 })).rejects.toThrow("unknown field");
+    await expect(call("state:update", ui, { recent: "x" })).rejects.toThrow();
+    await expect(call("state:update", ui, null)).rejects.toThrow("expects an object");
+  });
+});
+
+describe("settings:notice", () => {
+  it("hands out each notice once, as a key, then null", async () => {
+    const h = await start([{ key: "settings.notice.reset" }, { key: "settings.notice.badValues" }]);
+    h.queueNotice({ key: "settings.notice.reset" }); // already waiting: not twice
+    h.queueNotice({ key: "app.notice.restarted" });
+    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.reset" });
+    expect(await call("settings:notice", ui)).toEqual({ key: "settings.notice.badValues" });
+    expect(await call("settings:notice", ui)).toEqual({ key: "app.notice.restarted" });
+    expect(await call("settings:notice", ui)).toBeNull();
+  });
+});
+
+describe("window:setZoom", () => {
+  it("takes the interface size setting's range", async () => {
+    await start([]);
+    await call("window:setZoom", ui, 1.25);
+    expect(wc.setZoomFactor).toHaveBeenCalledWith(1.25);
+    await expect(call("window:setZoom", ui, 2.5)).rejects.toThrow("0.8 to 2");
+    await expect(call("window:setZoom", ui, "1")).rejects.toThrow("0.8 to 2");
+  });
+});
