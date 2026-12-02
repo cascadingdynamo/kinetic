@@ -125,6 +125,15 @@ export function AlertIcon({ size }: IconProps) {
     </Svg>
   );
 }
+/** A protection that is off (the sandbox badge): a shield outline with a slash through it. */
+export function ShieldOffIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M8 1.75 13.25 3.75v4c0 3.1-2.2 5.4-5.25 6.5C4.95 13.15 2.75 10.85 2.75 7.75v-4z" />
+      <path d="M3 13 13 3" />
+    </Svg>
+  );
+}
 export function LoopIcon({ size }: IconProps) {
   return (
     <Svg size={size}>

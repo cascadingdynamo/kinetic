@@ -8,6 +8,9 @@ import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 
 const LABEL = "Sandbox off. Install the .deb for full protection.";
+/** The owner-approved glyph (review page v2): a shield outline and a slash through it. */
+const SHIELD = "M8 1.75 13.25 3.75v4c0 3.1-2.2 5.4-5.25 6.5C4.95 13.15 2.75 10.85 2.75 7.75v-4z";
+const SLASH = "M3 13 13 3";
 const deps = (sandboxDisabled: boolean) => ({ copyText: async () => {}, sandboxDisabled });
 
 let off: (() => void) | undefined;
@@ -59,5 +62,12 @@ describe("sandboxStatus extension", () => {
     expect(html).toContain("<button");
     // The words are not on screen: only the label (and no visible text node).
     expect(html.replace(/<[^>]+>/g, "")).toBe("");
+  });
+
+  it("draws a slashed shield, not the generic warning triangle", () => {
+    const html = render(true);
+    expect(html).toContain(`d="${SHIELD}"`);
+    expect(html).toContain(`d="${SLASH}"`);
+    expect(html).not.toContain('d="M8 2.5 14 13H2z"');
   });
 });
