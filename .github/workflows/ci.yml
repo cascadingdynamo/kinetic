@@ -30,6 +30,12 @@ jobs:
         env:
           BASE_REF: ${{ github.base_ref }}
         run: npx --no -- tsx scripts/docs/check-docs-touched.ts --base "origin/$BASE_REF"
+      - name: Check the roadmap changed with the work
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: npx --no -- tsx scripts/docs/check-roadmap-touched.ts --base "origin/$BASE_REF"
   integration:
     # Launches Electron (sandbox on) under a virtual X display and runs the integration tests.
     # Golden frames are compared only against test/golden/linux-ci; until that exists they are
