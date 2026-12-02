@@ -52,7 +52,7 @@ Adding to one of these must not need edits elsewhere.
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
 | Different AI (API key, other agents) | **`AgentBackend` interface** |
-| Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/` and may import only that file |
+| Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/<name>/` and may import only their own folder, that file, the kit (`apps/desktop/src/ui/look/kit/`), the icons (`apps/desktop/src/ui/look/icons.tsx`) and React; never the store, layout, registries, bridge or another extension (`npm run arch` enforces it) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 
