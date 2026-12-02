@@ -137,7 +137,9 @@ describe("playback", () => {
     const a = await open();
     await a.ui(`${STORE}.setFrame(40)`);
     press(a, "Space");
-    await vi.waitFor(async () => expect(await frame(a)).toBeGreaterThan(41));
+    // Playback has to start and draw a couple of frames: real work, so the harness bound, not
+    // vi.waitFor's 1 s (failed at load ~30 once the 400 ms sleep that padded it was gone).
+    await a.waitFor(`${STORE}.playback.frame > 41`, { label: "playback moved past 41" });
     press(a, "Enter");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(false));
     expect(await frame(a)).toBe(40);
