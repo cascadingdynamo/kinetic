@@ -50,6 +50,8 @@ const smokeAction = yaml.load(
   readFileSync(join(root, ".github/actions/smoke-packages/action.yml"), "utf8"),
 ) as { inputs?: Record<string, unknown>; runs: { using: string; steps: Step[] } };
 const SMOKE_ACTION = "./.github/actions/smoke-packages";
+// A GitHub expression, written without "${" so the linter does not read it as a template.
+const expr = (e: string) => `$${"{{"} ${e} }}`;
 /** The shared tag pruning both the draft and the package job run before computing next. */
 const RELEASE_TAGS = "scripts/package/release-tags.sh";
 const releaseTags = readFileSync(join(root, RELEASE_TAGS), "utf8");
@@ -324,8 +326,6 @@ describe("release workflow", () => {
   });
 
   it("only the package job builds a release; the dry run is a build numbered by the run", () => {
-    // GitHub expressions, written without "${" so the linter does not read them as templates.
-    const expr = (e: string) => `$${"{{"} ${e} }}`;
     const withOf = (j: Job) => j.steps.find((s) => s.uses === BUILD_ACTION)?.with;
     expect(withOf(jobs.package)).toEqual({
       kind: "release",
@@ -384,8 +384,8 @@ describe("release workflow", () => {
     for (const j of [jobs.smoke, jobs.smokeDryRun]) {
       expect(j.strategy?.matrix?.os).toEqual(["ubuntu-22.04", "ubuntu-24.04"]);
       const uses = j.steps.find((s) => s.uses === SMOKE_ACTION);
-      expect(uses?.with?.os).toBe("${{ matrix.os }}");
-      expect(uses?.with?.dir).toBe("${{ runner.temp }}/pkg");
+      expect(uses?.with?.os).toBe(expr("matrix.os"));
+      expect(uses?.with?.dir).toBe(`${expr("runner.temp")}/pkg`);
     }
     expect(smokeAction.runs.using).toBe("composite");
     for (const s of [...jobs.smoke.steps, ...jobs.smokeDryRun.steps, ...smokeAction.runs.steps]) {
@@ -400,7 +400,7 @@ describe("release workflow", () => {
       s.uses?.startsWith("actions/download-artifact@"),
     );
     expect(down?.with?.name).toBe(up?.with?.name);
-    expect(down?.with?.path).toBe("${{ runner.temp }}/pkg");
+    expect(down?.with?.path).toBe(`${expr("runner.temp")}/pkg`);
   });
 
   it("builds on Ubuntu 24.04 with wine, verifies, then uploads", () => {
