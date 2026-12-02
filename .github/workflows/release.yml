@@ -19,8 +19,19 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions: {}
+# One queue for runs that pass the release gate (the draft job's conditions), and one for dry runs.
+# Every other run gets its own group: GitHub keeps one pending run per group and a newer one
+# cancels it, so a skipped run (a red CI run, a fork PR from a branch named main) must never share
+# the queue with a pending real release.
 concurrency:
-  group: release-${{ github.event_name }}
+  group: >-
+    release-${{ github.event_name }}-${{
+    (github.event_name != 'workflow_run' ||
+    (github.event.workflow_run.conclusion == 'success' &&
+    github.event.workflow_run.event == 'push' &&
+    github.event.workflow_run.head_branch == 'main' &&
+    github.event.workflow_run.head_repository.full_name == github.repository))
+    && 'gate' || github.run_id }}
   cancel-in-progress: false
 jobs:
   draft:
@@ -61,7 +72,7 @@ jobs:
           # Release only main's tip. An older commit whose CI passed late is left to the newer
           # commit's CI run, which releases everything up to it; drafting from the older commit
           # would compute a version from older tags.
-          TIP="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"
+          TIP="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"
           if [ "$TIP" != "$HEAD_SHA" ]; then
             echo "CI passed on $HEAD_SHA, but main is now at $TIP; that commit's CI run decides."
             echo "version=none" >> "$GITHUB_OUTPUT"

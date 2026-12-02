@@ -122,6 +122,28 @@ describe("release workflow", () => {
     }
   });
 
+  it("queues only runs that pass the gate together; every other run gets its own group", () => {
+    // GitHub keeps one pending run per group and a newer one cancels it. If skipped runs (a fork
+    // PR from a branch named main, a red CI run) shared the group, they could cancel a pending
+    // real release. Dry runs stay one queue of their own (the event name is in the group).
+    const words = (e: string | undefined) => (e ?? "").replace(/\s+/g, " ").trim();
+    const gate = [
+      "github.event.workflow_run.conclusion == 'success'",
+      "github.event.workflow_run.event == 'push'",
+      "github.event.workflow_run.head_branch == 'main'",
+      "github.event.workflow_run.head_repository.full_name == github.repository",
+    ].join(" && ");
+    const concurrency = (release as unknown as { concurrency: Record<string, unknown> })
+      .concurrency;
+    expect(words(String(concurrency.group))).toBe(
+      `release-${expr("github.event_name")}-` +
+        expr(`(github.event_name != 'workflow_run' || (${gate})) && 'gate' || github.run_id`),
+    );
+    expect(concurrency["cancel-in-progress"]).toBe(false);
+    // The same conditions as the draft job's gate, so the two cannot drift apart.
+    expect(words(jobs.draft.if)).toBe(`github.event_name == 'workflow_run' && ${gate}`);
+  });
+
   it("builds and tags exactly the commit CI passed, not main's tip or GITHUB_SHA", () => {
     const headSha = expr("github.event.workflow_run.head_sha");
     for (const name of ["draft", "package", "smoke"]) {
@@ -142,7 +164,8 @@ describe("release workflow", () => {
     // The newer commit's own CI run decides; an older green run would otherwise draft from older
     // tags. Fails closed: set -e stops the job if main's tip can't be read.
     const run = runOf(jobs.draft.steps);
-    const tip = run.indexOf('TIP="$(gh api "repos/$GH_REPO/commits/main" --jq .sha)"');
+    // git/ref/heads/main names the branch; commits/main would also match a tag named main.
+    const tip = run.indexOf('TIP="$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)"');
     const compare = run.search(
       /if \[ "\$TIP" != "\$HEAD_SHA" \]; then[^\n]*\n[^\n]*\n\s*echo "version=none" >> "\$GITHUB_OUTPUT"\n\s*exit 0/,
     );
