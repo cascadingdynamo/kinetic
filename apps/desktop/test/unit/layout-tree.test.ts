@@ -185,27 +185,35 @@ function groupIds(n: Node): string[] {
   return n.type === "leaf" ? [leaf(n).id] : kids(n).flatMap(groupIds);
 }
 
-function checkValid(j: SerializedLayout, expectedPanels: string[]): void {
+/**
+ * What is wrong with the tree (empty when it is valid). Plain checks collected into a list, so
+ * the property test makes one assertion per step instead of dozens: thousands of expect() calls
+ * were most of its cost (about 0.6 s idle, over 5 s on a loaded machine).
+ */
+function problemsOf(j: SerializedLayout, expectedPanels: string[]): string[] {
+  const out: string[] = [];
   const root = j.grid.root;
-  expect(root.type).toBe("branch");
+  if (root.type !== "branch") out.push(`root is a ${root.type}`);
   const rootKids = kids(root);
   // a lone branch under root must have been promoted (else orientation would be wrong)
-  if (rootKids.length === 1) expect(rootKids[0]?.type).toBe("leaf");
-  const walk = (n: Node, isRoot: boolean): void => {
-    expect(Number.isFinite(n.size ?? 0)).toBe(true);
-    if (!isRoot) expect(n.size ?? 0).toBeGreaterThan(0);
+  if (rootKids.length === 1 && rootKids[0]?.type !== "leaf") out.push("lone branch under root");
+  const walk = (n: Node, isRoot: boolean, path: string): void => {
+    if (!Number.isFinite(n.size ?? 0)) out.push(`${path}: size ${n.size}`);
+    if (!isRoot && !((n.size ?? 0) > 0)) out.push(`${path}: size ${n.size}`);
     if (n.type === "leaf") {
-      expect(leaf(n).views.length).toBeGreaterThan(0);
+      if (leaf(n).views.length === 0) out.push(`${path}: empty group ${leaf(n).id}`);
       return;
     }
-    if (!isRoot) expect(kids(n).length).toBeGreaterThanOrEqual(2);
-    for (const c of kids(n)) walk(c, false);
+    if (!isRoot && kids(n).length < 2) out.push(`${path}: branch with ${kids(n).length} child`);
+    for (const [i, c] of kids(n).entries()) walk(c, false, `${path}/${i}`);
   };
-  walk(root, true);
-  const all = viewsOf(root).flat();
-  expect([...all].sort()).toEqual([...expectedPanels].sort());
+  walk(root, true, "root");
+  const all = [...viewsOf(root).flat()].sort();
+  const want = [...expectedPanels].sort();
+  if (JSON.stringify(all) !== JSON.stringify(want)) out.push(`panels ${all} != ${want}`);
   const ids = groupIds(root);
-  expect(new Set(ids).size).toBe(ids.length);
+  if (new Set(ids).size !== ids.length) out.push(`duplicate group ids ${ids}`);
+  return out;
 }
 
 describe("property", () => {
@@ -232,7 +240,8 @@ describe("property", () => {
             j = out;
           }
         }
-        checkValid(j, present);
+        const problems = problemsOf(j, present);
+        if (problems.length > 0) expect(problems, `seed ${seed}, step ${step}`).toEqual([]);
       }
     }
   });
