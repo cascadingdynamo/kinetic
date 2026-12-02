@@ -3,6 +3,7 @@
  * palette (Ctrl+K) and later the AI all run commands from here, so one action has one name,
  * one shortcut and one implementation.
  */
+import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 export type CommandCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
@@ -127,12 +128,32 @@ export function matchShortcut(e: KeyboardEvent): Command | undefined {
   return c && c.when?.() !== false ? c : undefined;
 }
 
-function isTyping(t: unknown): boolean {
-  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
-  if (!el) return false;
-  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable === true;
+type Target = {
+  tagName?: string;
+  type?: string;
+  isContentEditable?: boolean;
+  getAttribute?: (n: string) => string | null;
+  closest?: (s: string) => unknown;
+} | null;
+
+/** Input types that take typed text: Space and Enter (and every other key but Esc) are typing. */
+const TEXT_TYPES = new Set(["", "text", "search", "email", "url", "tel", "password", "number"]);
+
+function inputType(el: NonNullable<Target>): string {
+  const t = el.type ?? (typeof el.getAttribute === "function" ? el.getAttribute("type") : null);
+  // An input's `type` property is already lower case (the DOM normalises it).
+  return t ?? "";
 }
 
+/** A field the user types into: text inputs, text areas, editable content. */
+function isTextEntry(t: unknown): boolean {
+  const el = t as Target;
+  if (!el) return false;
+  if (el.tagName === "TEXTAREA" || el.isContentEditable === true) return true;
+  return el.tagName === "INPUT" && TEXT_TYPES.has(inputType(el));
+}
+
+/** Roles whose control does something with Space or Enter (presses, checks, opens, selects). */
 const CONTROL_ROLES = new Set([
   "button",
   "menuitem",
@@ -143,39 +164,67 @@ const CONTROL_ROLES = new Set([
   "checkbox",
   "radio",
   "link",
+  "tab",
+  "combobox",
 ]);
+/** Native inputs that Space presses or checks (a range does nothing with Space). */
+const PRESSED_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file"]);
 
 /**
- * A focused control that Space or Enter presses itself (a button, link, menu item, ...). Not a
- * dock tab: clicking a tab focuses it, and Space must still play afterwards.
+ * A control that uses Space or Enter itself: a button, link, select, checkbox, switch, menu item,
+ * tab, combobox... Not a slider (the scrub bar) or a scroll region (the Output log): Space means
+ * nothing to them, so it keeps playing and pausing there.
  */
 function isControl(t: unknown): boolean {
-  const el = t as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
+  const el = t as Target;
   if (!el) return false;
   if (["BUTTON", "A", "SELECT", "SUMMARY"].includes(el.tagName ?? "")) return true;
+  if (el.tagName === "INPUT" && PRESSED_INPUTS.has(inputType(el))) return true;
   const role = typeof el.getAttribute === "function" ? el.getAttribute("role") : null;
   return role != null && CONTROL_ROLES.has(role);
 }
 
+/** Keys a focused native range or select moves itself with. */
+const NAV_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+function ownsNavKeys(t: unknown): boolean {
+  const el = t as Target;
+  if (!el) return false;
+  return el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range");
+}
+
 function insideDialog(t: unknown): boolean {
-  const el = t as { closest?: (s: string) => unknown } | null;
+  const el = t as Target;
   return typeof el?.closest === "function" && el.closest("dialog") != null;
 }
 
 /**
- * Runs shortcuts from key presses on `target`. Keys typed into a text field are left alone
- * (except Esc), and inside an open dialog only Ctrl shortcuts and Esc still work. Space and
- * Enter on a focused button go to the button. A held key repeats only commands with `repeat`.
+ * Runs shortcuts from key presses on `target`.
+ * - Space and Enter go to a focused control only when the keyboard put the focus there and the
+ *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
+ * - Keys typed into a text field are left alone (except Esc); a focused native range or select
+ *   keeps its arrows and paging keys.
+ * - Inside an open dialog only Ctrl shortcuts and Esc still work.
+ * - A held key repeats only commands with `repeat`.
  */
 export function installKeyHandler(target: Window): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
-    // Space and Enter on a focused control press that control; running a shortcut as well would
-    // act twice (or act on the wrong thing).
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
-    if (plain && (e.key === " " || e.key === "Enter") && isControl(e.target)) return;
     if (e.key !== "Escape") {
-      if (isTyping(e.target)) return;
+      if (isTextEntry(e.target)) return;
+      if (plain && (e.key === " " || e.key === "Enter")) {
+        // The control presses itself; running a shortcut as well would act twice.
+        if (isControl(e.target) && focusedByKeyboard(e.target)) return;
+      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
     const c = matchShortcut(e);

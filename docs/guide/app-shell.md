@@ -24,6 +24,8 @@ A panel is a React component that reads and writes only the store. Registering i
 ## Commands
 Every action (menu item, shortcut, palette entry, drag twin) is a command with an id, title, category and optional `shortcut`, `when`, `repeat`. Shortcuts are written only in the command definition, never in components. A few keys are reserved for editing (Ctrl+Z, Ctrl+Shift+Z, S, Delete) and cannot be bound. Ctrl+K opens the palette; the Help menu lists every shortcut.
 
+**Keyboard.** Space goes to a keyboard-focused control that uses Space; otherwise it plays or pauses. Enter works the same way. After a mouse click on a button, toggle, checkbox or select, Space plays. A slider (the scrub bar) and a scroll region (the Output log) keep Space for play even with keyboard focus; their arrows and paging keys still work. Text fields always take the keys they type, and inside an open dialog only Ctrl shortcuts and Esc run. How focus arrived comes from one tracker, `apps/desktop/src/ui/look/kit/focus-modality.ts`, read by `installKeyHandler` and by `Menu`.
+
 ## Layout module and the drag model
 `apps/desktop/src/ui/layout/index.ts` is the public API; everything Dockview-specific stays inside. Pure logic (tree, regions, validation, presets) is separate from the adapter and unit tested.
 - **Dragging a panel:** no hidden pixel zones. While you drag, an overlay shows a compass on the panel under the pointer plus edge regions; the drop target is outlined and previewed with the real resulting size. Release outside any target and the panel slides back to its home spot.
