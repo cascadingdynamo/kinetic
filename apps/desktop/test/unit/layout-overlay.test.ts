@@ -24,7 +24,7 @@ import {
   type OverlayView,
   type Target,
 } from "../../src/ui/layout/drag.js";
-import { cssDeclarations, UI_DIR } from "./look-scan.js";
+import { cssDeclarations, tokenPx, UI_DIR } from "./look-scan.js";
 
 let reduced = false;
 vi.mock("../../src/ui/look/motion.js", () => ({
@@ -88,6 +88,7 @@ function views(panelId = "timeline"): Record<string, OverlayView> {
       dock: AREA,
       tree,
       gap: GAP,
+      edgeHit: tokenPx("--k-dock-edge-hit"),
       strips: leavesOf(tree).map((l) => {
         const b = R.get(l.id) as Rect;
         return {

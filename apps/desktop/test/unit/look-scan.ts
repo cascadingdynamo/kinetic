@@ -14,6 +14,15 @@ import { fileURLToPath } from "node:url";
 /** Absolute path of `apps/desktop/src/ui`. */
 export const UI_DIR = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "src", "ui");
 
+/** A px size token as tokens.css sets it (the one place its value lives), for tests that need the
+    number: `tokenPx("--k-dock-edge-hit")`. Throws when the token is not a plain px value. */
+export function tokenPx(name: string): number {
+  const css = readFileSync(join(UI_DIR, "look", "tokens.css"), "utf8");
+  const m = new RegExp(`${name}:\\s*([\\d.]+)px\\s*;`).exec(css);
+  if (!m) throw new Error(`${name} is not a px token in tokens.css`);
+  return Number(m[1]);
+}
+
 /** Every file under UI_DIR whose name matches `ext` (e.g. `/\.css$/`), sorted, absolute paths. */
 export function uiFiles(ext: RegExp, dir: string = UI_DIR): string[] {
   return readdirSync(dir)

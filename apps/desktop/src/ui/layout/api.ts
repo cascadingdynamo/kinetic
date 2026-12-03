@@ -91,6 +91,13 @@ function need(): Dock {
   return dock;
 }
 
+/** The outer span line's hit lane (`--k-dock-edge-hit`, #94) as the dock sees it, in px; 0 when
+    unset (the drag then keeps an ordinary band there). */
+function edgeHit(d: Dock): number {
+  const v = Number.parseFloat(getComputedStyle(d.el).getPropertyValue("--k-dock-edge-hit"));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
 function signature(boxes: Box[]): string {
   return boxes
     .map((b) => `${[b.x, b.y, b.w, b.h].map(Math.round).join(",")}:${b.panels.join(",")}`)
@@ -383,6 +390,7 @@ function dragDeps(): DragDeps {
         dock: d.area(),
         tree: measured,
         gap,
+        edgeHit: edgeHit(d),
         strips,
         minOf,
         tab: { w: tab.width, h: tab.height },
@@ -581,6 +589,7 @@ function openChooser(
     dock: d.area(),
     tree: base,
     gap: d.gap(),
+    edgeHit: edgeHit(d),
     strips,
     touch: false,
     minOf,

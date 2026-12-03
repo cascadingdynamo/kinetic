@@ -64,6 +64,8 @@ const DOCK = `(() => { const e = document.querySelector('[data-dock]'), r = e.ge
   return { x: r.left + p, y: r.top + p, w: r.width - 2 * p, h: r.height - 2 * p }; })()`;
 /** The gutter around the dock (the host's padding). */
 const GUTTER = `parseFloat(getComputedStyle(document.querySelector('[data-dock]')).paddingLeft)`;
+/** The outer span line's hit lane for a mouse (the token; #94). */
+const EDGE_HIT = `parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-dock-edge-hit'))`;
 /** Every group's tab strip box. */
 const STRIPS = `[...document.querySelectorAll('[data-dock] .dv-groupview > .dv-tabs-and-actions-container')]
   .map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })`;
@@ -501,6 +503,82 @@ describe.each([
     expect(Math.abs(ck.x + ck.w - (d.x + d.w))).toBeLessThanOrEqual(2);
     expect(Math.abs(ck.y - d.y)).toBeLessThanOrEqual(2);
     expect(Math.abs(ck.h - d.h)).toBeLessThanOrEqual(2);
+  });
+
+  it("the outer span line's taller lane (#94): deep in it is the edge, past it is not; where it crosses a seam's band a fresh entry takes the nearer line and a slide keeps its own", async () => {
+    const lane = await ui<number>(EDGE_HIT);
+    const d = await ui<Rect>(DOCK);
+    const g = await ui<number>(GUTTER);
+    const hx = d.x - g; // the dock's outer edges, gutter included
+    const hb = d.y + d.h + g;
+    const ck = await ui<Rect>(groupRect("checks"));
+    const pv = await ui<Rect>(groupRect("preview"));
+    const tl = await ui<Rect>(groupRect("timeline"));
+    const yTop = (ck.y + ck.h + tl.y) / 2; // the seam above Timeline
+    const midY = Math.round(ck.y + ck.h / 2);
+    const body: Pt = [Math.round(pv.x + pv.w / 2), Math.round(pv.y + pv.h / 2)];
+    /** The lit band piece under `p` is: the left edge's lane, the bottom edge's, or a seam's band. */
+    const LIT = (p: Pt, is: "left" | "bottom" | "seam") =>
+      `((r) => !!r && ${
+        is === "left"
+          ? `r.h > r.w && Math.abs(r.x - ${hx}) <= 1 && Math.abs(r.w - ${lane}) <= 1`
+          : is === "bottom"
+            ? `r.w > r.h && Math.abs(r.y + r.h - ${hb}) <= 1 && Math.abs(r.h - ${lane}) <= 1`
+            : `r.w > r.h && r.h <= 2 * 9 + 1`
+      })(${MARKS("k-seam-band.is-on")}.find((b) => ${p[0]} >= b.x && ${p[0]} < b.x + b.w &&
+        ${p[1]} >= b.y && ${p[1]} < b.y + b.h) ?? null)`;
+    const UNLIT = `${MARKS("k-seam-band.is-on")}.length === 0`;
+    let at = await pickUp("inspector");
+    /** Back to Preview's body (no band lit), then straight to `to` in one move: a fresh entry. */
+    const fresh = async (to: Pt, is: "left" | "bottom" | "seam", label: string) => {
+      await aim(at, body, `${AT(body)} && ${UNLIT}`, `${label}: back on Preview's body`);
+      await aim(body, to, `${AT(to)} && ${LIT(to, is)}`, label, 1);
+      at = to;
+    };
+    // deep in the left and bottom lanes, past the old 18 px: the edge's line
+    await fresh([Math.round(hx + lane - 3), midY], "left", "deep in the left lane");
+    await fresh(
+      [Math.round(tl.x + tl.w / 2), Math.round(hb - lane + 3)],
+      "bottom",
+      "deep in the bottom lane",
+    );
+    // just past the left lane: Live Checks' body, a tab drop there
+    const past: Pt = [Math.round(hx + lane + 3), midY];
+    await aim(at, past, `${AT(past)} && ${UNLIT}`, "just past the left lane");
+    expect(await ui(`${L}.pendingDrop()?.drop.k`)).toBe("tab");
+    at = past;
+    // the crossing of the left lane and the seam above Timeline (its upper half: Timeline's strip
+    // is cut out below the line); a fresh entry takes the nearer line
+    const nearSeam: Pt = [Math.round(hx + lane - 6), Math.round(yTop - 3)];
+    const nearEdge: Pt = [Math.round(hx + 2), Math.round(yTop - 7)];
+    await fresh(nearSeam, "seam", "a fresh entry near the seam");
+    await fresh(nearEdge, "left", "a fresh entry near the edge");
+    // a slide keeps the line it is on: down the left lane to near the seam is still the edge
+    const inLane: Pt = [Math.round(hx + lane - 6), midY];
+    await fresh(inLane, "left", "on the left lane");
+    await aim(
+      inLane,
+      nearSeam,
+      `${AT(nearSeam)} && ${LIT(nearSeam, "left")}`,
+      "slid down the lane",
+      6,
+    );
+    at = nearSeam;
+    // and along the seam to near the edge is still the seam
+    const onSeam: Pt = [Math.round(ck.x + ck.w / 2), Math.round(yTop - 3)];
+    await fresh(onSeam, "seam", "on the seam above Timeline");
+    await aim(
+      onSeam,
+      nearEdge,
+      `${AT(nearEdge)} && ${LIT(nearEdge, "seam")}`,
+      "slid along the seam",
+      6,
+    );
+    esc();
+    await a.settle();
+    up(nearEdge);
+    await settled();
+    expect(await ui(SIG)).toBe(home);
   });
 
   it("Compact: Timeline into the Live Checks strip, after its last tab", async () => {
@@ -1150,9 +1228,10 @@ describe.each([
     expect(drawn.lines).toBeGreaterThan(0);
     expect(drawn.home).not.toBeNull();
     // no band on the top dock edge (the tab strips sit on it); bands on the left, right and bottom
-    // (the stub of a seam's band in the gutter above a strip is not an edge band: it is no longer
-    // than the band is wide)
-    expect(drawn.bands.some((b) => b.w > 2 * 9 + 1 && b.y + b.h <= d.y + 2)).toBe(false);
+    // (the stub of a band in the gutter above a strip is not a top edge band: it is no longer
+    // than the band, or a side edge's lane, is wide)
+    const lane = await ui<number>(EDGE_HIT);
+    expect(drawn.bands.some((b) => b.w > lane + 1 && b.y + b.h <= d.y + 2)).toBe(false);
     expect(drawn.bands.some((b) => b.h > b.w && b.x <= d.x)).toBe(true);
     expect(drawn.bands.some((b) => b.h > b.w && b.x + b.w >= d.x + d.w)).toBe(true);
     expect(drawn.bands.some((b) => b.w > b.h && b.y + b.h >= d.y + d.h)).toBe(true);

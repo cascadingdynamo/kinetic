@@ -21,6 +21,7 @@ import {
   type DragEnd,
   type DragGeometry,
   type DragHandlers,
+  EDGE_HIT_TOUCH_SCALE,
   GHOST_OFFSET,
   GHOST_OFFSET_TOUCH,
   HOME_HYSTERESIS,
@@ -28,6 +29,10 @@ import {
   type Target,
 } from "../../src/ui/layout/drag.js";
 import { type Line, seamLines } from "../../src/ui/layout/seams.js";
+import { tokenPx } from "./look-scan.js";
+
+/** The outer span line's hit lane for a mouse (#94). */
+const EDGE_HIT = tokenPx("--k-dock-edge-hit");
 
 const leaf = (id: string, tabs: string[]): DockLeaf => ({
   t: "leaf",
@@ -73,12 +78,15 @@ const STRIP_H = 28;
 const TAB_W = 80;
 const MIN60: MinOf = () => ({ width: 60, height: 60 });
 
-function geometry(tree: DockTree, opts: { touch?: boolean; minOf?: MinOf } = {}): DragGeometry {
+type Opts = { touch?: boolean; minOf?: MinOf; edgeHit?: number };
+
+function geometry(tree: DockTree, opts: Opts = {}): DragGeometry {
   const R = layoutRects(tree, AREA, GAP);
   return {
     dock: AREA,
     tree,
     gap: GAP,
+    edgeHit: opts.edgeHit ?? EDGE_HIT,
     strips: leavesOf(tree).map((l) => {
       const b = R.get(l.id) as Rect;
       return {
@@ -94,7 +102,7 @@ function geometry(tree: DockTree, opts: { touch?: boolean; minOf?: MinOf } = {})
   };
 }
 
-function setup(tree: DockTree = edit(), opts: { touch?: boolean; minOf?: MinOf } = {}) {
+function setup(tree: DockTree = edit(), opts: Opts = {}) {
   const views: (OverlayView | null)[] = [];
   const ends: DragEnd[] = [];
   let handlers: DragHandlers | null = null;
@@ -686,6 +694,120 @@ describe("drag: seams", () => {
     expect(v.bar).toBeNull();
     expect(v.keep).toBeNull();
     expect(v.ghost?.void).toBe(true);
+  });
+});
+
+describe("drag: the outer span line's taller hit lane (#94)", () => {
+  const tree = edit();
+  /** The whole dock, outer gutter included. */
+  const HOST = {
+    x: AREA.x - GAP,
+    y: AREA.y - GAP,
+    r: AREA.x + AREA.w + GAP,
+    b: AREA.y + AREA.h + GAP,
+  };
+  const yTop = yTopOf(tree);
+  const lineOf = (t: ReturnType<typeof setup>) => {
+    const tg = t.target();
+    if (tg.k !== "seam") throw new Error(`expected a seam, got ${JSON.stringify(tg)}`);
+    return tg.line;
+  };
+  const leftEdge = (l: Line) => l.o === "v" && l.pos <= AREA.x + 1;
+  const bottomEdge = (l: Line) => l.o === "h" && l.pos >= AREA.y + AREA.h - 1;
+
+  it("the lane is the --k-dock-edge-hit token for a mouse, scaled for touch, and thicker than a seam's band", () => {
+    expect(EDGE_HIT).toBeGreaterThan(2 * BAND_HALF.touch);
+    expect(EDGE_HIT_TOUCH_SCALE).toBe(BAND_HALF.touch / BAND_HALF.mouse);
+  });
+
+  it("the left, right and bottom edges' bands grow inward from the window's dock edge to the lane", () => {
+    for (const touch of [false, true]) {
+      const lane = touch ? Math.round(EDGE_HIT * EDGE_HIT_TOUCH_SCALE) : EDGE_HIT;
+      const t = setup(tree, { touch });
+      t.pick("inspector");
+      const bands = (t.view() as OverlayView).bands.map((b) => b.rect);
+      const left = bands.filter((b) => b.h > b.w && b.x === HOST.x);
+      const right = bands.filter((b) => b.h > b.w && b.x + b.w === HOST.r);
+      const bottom = bands.filter((b) => b.w > b.h && b.y + b.h === HOST.b);
+      for (const [name, side] of [
+        ["left", left],
+        ["right", right],
+        ["bottom", bottom],
+      ] as const) {
+        expect(side.length, `${name} ${touch}`).toBeGreaterThan(0);
+        for (const b of side) expect(name === "bottom" ? b.h : b.w, `${name} ${touch}`).toBe(lane);
+      }
+      // an inner seam's band keeps its size
+      const x = xSeam(tree);
+      const inner = bands.find((b) => b.w < b.h && inside(b, x, 300)) as Rect;
+      expect(inner.w).toBe(2 * (touch ? BAND_HALF.touch : BAND_HALF.mouse));
+    }
+  });
+
+  it("deep in the lane (past the old 18 px) is the edge line, with the same drop as near the edge", () => {
+    const t = setup(tree);
+    t.pick("inspector");
+    t.m.move(t.pt(HOST.x + 10, 300));
+    const near = t.target();
+    expect(leftEdge(lineOf(t))).toBe(true);
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(HOST.x + EDGE_HIT - 2, 300));
+    expect(leftEdge(lineOf(u))).toBe(true);
+    expect(u.target()).toEqual(near);
+    // just past the lane: Problems' body again
+    const w = setup(tree);
+    w.pick("inspector");
+    w.m.move(w.pt(HOST.x + EDGE_HIT + 2, 300));
+    expect(w.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    // the bottom edge, deep in its lane over Timeline's body
+    const b = setup(tree);
+    b.pick("inspector");
+    b.m.move(b.pt(640, HOST.b - EDGE_HIT + 2));
+    expect(bottomEdge(lineOf(b))).toBe(true);
+  });
+
+  it("the drawn marks do not change with the lane: the same tracks for any lane size", () => {
+    const views = [2 * BAND_HALF.mouse, EDGE_HIT].map((edgeHit) => {
+      const t = setup(tree, { edgeHit });
+      t.pick("inspector");
+      t.m.move(t.pt(HOST.x + 10, 300));
+      return t.view() as OverlayView;
+    });
+    const [a, b] = views as [OverlayView, OverlayView];
+    expect(b.tracks).toEqual(a.tracks);
+    expect(b.reach).toEqual(a.reach);
+    expect(b.bar).toEqual(a.bar);
+    expect(b.slot).toEqual(a.slot);
+  });
+
+  it("where the lane crosses a seam's band, a fresh entry takes the nearer line", () => {
+    // the left lane crosses the band of the seam above Timeline (its upper half: Timeline's strip
+    // is cut out below it)
+    const t = setup(tree);
+    t.pick("inspector");
+    t.m.move(t.pt(HOST.x + 30, yTop - 3)); // 3 px from the seam, ~28 px from the edge's line
+    expect(lineOf(t).o).toBe("h");
+    expect(lineOf(t).pos).toBe(yTop);
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(HOST.x + 3, yTop - 8)); // ~1 px from the edge's drawn line, 8 px from the seam
+    expect(leftEdge(lineOf(u))).toBe(true);
+  });
+
+  it("where the lane crosses a seam's band, the line being slid along keeps it", () => {
+    // down the left edge into the crossing, near the seam: still the edge
+    const t = setup(tree);
+    t.pick("inspector");
+    t.m.move(t.pt(HOST.x + 20, 300));
+    t.m.move(t.pt(HOST.x + 30, yTop - 3));
+    expect(leftEdge(lineOf(t))).toBe(true);
+    // along the seam into the crossing, near the edge: still the seam
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(500, yTop - 3));
+    u.m.move(u.pt(HOST.x + 3, yTop - 8));
+    expect(lineOf(u).o).toBe("h");
   });
 });
 

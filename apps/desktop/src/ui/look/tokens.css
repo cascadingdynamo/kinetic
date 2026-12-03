@@ -175,6 +175,10 @@
   --k-dock-gap: 4px; /* the gutter between dock groups and around the dock's edge (Dockview's gap) */
   --k-dock-sash: 4px; /* Dockview's fixed sash width: not ours to change */
   --k-sash-hit: 8px; /* grab area of a divider between panels (the line itself stays 1px) */
+  /* a panel drag's hit lane along the window's outer span line (the left, right and bottom dock
+     edges), from the dock's outer edge inward; for a mouse, drag.ts scales it for touch. Only
+     the hit area: the drawn line and the drop stay the same (layout/drag.ts reads it) */
+  --k-dock-edge-hit: 40px;
 
   /* Sizes of particular components */
   --k-icon: 16px;
