@@ -6,13 +6,16 @@
 import {
   clipboard,
   app as electronApp,
+  ipcMain,
   type KeyboardInputEvent,
   Menu,
   type MouseInputEvent,
   type MouseWheelInputEvent,
 } from "electron";
+import { SettingsStore } from "../../src/main/settings.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { trackMainWork, workTracker } from "./main-settled.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -20,6 +23,7 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
+  | { id: number; cmd: "idle"; timeoutMs: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
@@ -57,6 +61,10 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+// Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
+const mainWork = workTracker();
+trackMainWork(mainWork, ipcMain, SettingsStore);
 
 startWindowApp({
   onFolder: (f) => folders.push(f),
@@ -235,6 +243,10 @@ startWindowApp({
         barriers = run.catch(() => {});
         return await run;
       }
+      case "idle":
+        // How much work had started once main was idle: the harness looks again if it grew.
+        await mainWork.idle(c.timeoutMs);
+        return mainWork.started();
       case "capture":
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":

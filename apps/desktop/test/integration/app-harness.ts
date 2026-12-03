@@ -139,6 +139,16 @@ export interface AppHarness {
    * it could read the DOM before a frame-driven update. Hidden-mode tests should settle rarely.
    */
   settle(): Promise<void>;
+  /**
+   * `settle()`, then resolves once the app has nothing left in progress (issue #26): no IPC call
+   * or settings write in main (the recent list, the last project, an autosave), no delayed write
+   * waiting in the page, no dock slide or finite animation running, no preview render owed; on
+   * the page, two frames in a row. It looks at the page and main in turn until a look at main
+   * finds no work started since the last one. Wait with it after input whose effect is a write
+   * or a slide, before reading what was saved or measuring. Fails, naming what is still busy,
+   * after `timeoutMs` (default INPUT_WAIT_MS). Needs test hooks.
+   */
+  whenSettled(timeoutMs?: number): Promise<void>;
   /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
   waitFor(js: string, opts?: WaitOptions): Promise<void>;
   /**
@@ -279,6 +289,29 @@ export async function launchApp(o: {
     while (held) await held;
     await barrier();
   };
+  const whenSettled = async (timeoutMs = INPUT_WAIT_MS) => {
+    await settle();
+    const deadline = Date.now() + timeoutMs;
+    const left = () => Math.max(1, deadline - Date.now());
+    let seen = -1;
+    for (;;) {
+      const page = (await evalUi(
+        `window.__kineticSettled?.whenSettled(${left()}) ?? { ok: false, busy: ["(no test hooks)"] }`,
+      )) as { ok: boolean; busy?: string[] };
+      if (!page.ok) {
+        throw new Error(
+          `whenSettled: the page is still busy after ${timeoutMs}ms: ${page.busy?.join(", ")}`,
+        );
+      }
+      const started = await driver
+        .call<number>({ cmd: "idle", timeoutMs: left() })
+        .catch((e: unknown) => {
+          throw new Error(`whenSettled: ${(e as Error).message}`);
+        });
+      if (started === seen) return;
+      seen = started;
+    }
+  };
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
     const label = opts.label ?? js;
@@ -326,6 +359,7 @@ export async function launchApp(o: {
     diagnosticsDir: driver.diagDir,
     input,
     settle,
+    whenSettled,
     waitFor,
     expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
     async ui(js) {

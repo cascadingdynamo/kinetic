@@ -7,7 +7,8 @@
  * shrink. Each sleep entry is a debt (issue #26) unless its reason says why the time is the point.
  *
  * Instead of a sleep, wait for the effect: `app.settle()` after input, `app.waitFor(js)` or
- * `app.expectChange(js)` for a state, `ANIMATIONS_DONE` before a screenshot.
+ * `app.expectChange(js)` for a state, `app.whenSettled()` for a write, slide or render to finish,
+ * `ANIMATIONS_DONE` before a screenshot.
  *
  * This file is not scanned: it holds the listed code as text.
  */
@@ -52,12 +53,6 @@ export const WAIT_LOOPS: Record<string, SleepOptOut> = {
     reason:
       "waitFor's own poll: the interval between reads of the condition, bounded by its deadline.",
     lines: ["await new Promise((r) => setTimeout(r, 10));"],
-  },
-  "apps/desktop/test/integration/app-layout.test.ts": {
-    reason:
-      "settledRect: polls until the dock shows the same rect twice with no animation or slide " +
-      "running (a stable picture has no single event to wait on).",
-    lines: ["await new Promise((r) => setTimeout(r, 50));"],
   },
   "apps/desktop/test/integration/render-host.test.ts": {
     reason:

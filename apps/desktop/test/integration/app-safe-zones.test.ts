@@ -205,10 +205,7 @@ for (const size of [
       await choose(a, "Show Optional Areas");
       await a.waitFor("!document.querySelector('[data-safe-hatch]')", { label: "hatch gone" });
       expect(await a.ui("document.querySelectorAll('[data-safe-line]').length")).toBe(1);
-      await a.waitFor(
-        "window.kinetic.settings.get().then((s) => s.safeZonesShowOptional === false)",
-        { label: "saved" },
-      );
+      await a.whenSettled();
       await a.quit();
       apps.splice(apps.indexOf(a), 1);
       expect(

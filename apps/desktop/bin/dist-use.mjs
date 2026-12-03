@@ -1,0 +1,111 @@
+// Who is using apps/desktop/dist: an integration run claims it for the whole run, so a rebuild
+// (build.mjs) refuses while the run's launches read it, and the run fails loudly if dist changes
+// anyway. Why (issue #26): on 2026-12-03 every launch of a full check failed for two minutes with
+// "the shell never mounted" while something else rebuilt the same dist.
+// Guide: docs/guide/parallel-work.md (Heavy jobs take turns).
+import { createHash } from "node:crypto";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+
+const CLAIM = /^\.in-use-(\d+)\.json$/;
+const claimPath = (desktopDir, pid) => join(desktopDir, "dist", `.in-use-${pid}.json`);
+
+/** Is process `pid` running? */
+export function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === "EPERM";
+  }
+}
+
+/** Claims dist for the run `pid` (default: this process); `token` lets that run's own build in. */
+export function claimDist(desktopDir, token, pid = process.pid) {
+  const claim = {
+    pid,
+    token,
+    checkout: resolve(desktopDir, "..", ".."),
+    since: new Date().toISOString(),
+  };
+  mkdirSync(join(desktopDir, "dist"), { recursive: true });
+  writeFileSync(claimPath(desktopDir, pid), `${JSON.stringify(claim)}\n`);
+}
+
+export function releaseDist(desktopDir, pid = process.pid) {
+  rmSync(claimPath(desktopDir, pid), { force: true });
+}
+
+/** The live claims on dist; a dead run's claim is removed. */
+export function distUsers(desktopDir, alive = pidAlive) {
+  const dir = join(desktopDir, "dist");
+  if (!existsSync(dir)) return [];
+  const users = [];
+  for (const name of readdirSync(dir)) {
+    const m = CLAIM.exec(name);
+    if (!m) continue;
+    let claim;
+    try {
+      claim = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      continue;
+    }
+    if (alive(Number(m[1]))) users.push(claim);
+    else rmSync(join(dir, name), { force: true });
+  }
+  return users;
+}
+
+/**
+ * Why a build must not run now (null: it may): another integration run is using this dist. The
+ * run's own build carries its token in KINETIC_DIST_TOKEN.
+ */
+export function buildRefusal(desktopDir, env = process.env, alive = pidAlive) {
+  const others = distUsers(desktopDir, alive).filter((u) => u.token !== env.KINETIC_DIST_TOKEN);
+  if (others.length === 0) return null;
+  const who = others.map((u) => `pid ${u.pid}, since ${u.since}`).join("; ");
+  return (
+    `not rebuilding ${join(desktopDir, "dist")}: an integration run is using it (${who}). ` +
+    "A rebuild now would break that run's app launches. Wait for the run to end, then build again."
+  );
+}
+
+/**
+ * A hash of the built app: every file directly in dist (dot files, such as claims and tsc's
+ * build info, and subfolders, tsc's output, are left out).
+ */
+export function distFingerprint(desktopDir) {
+  const dir = join(desktopDir, "dist");
+  const h = createHash("sha256");
+  if (!existsSync(dir)) return "none";
+  for (const name of readdirSync(dir).sort()) {
+    if (name.startsWith(".")) continue;
+    const p = join(dir, name);
+    if (!statSync(p).isFile()) continue;
+    h.update(`${name}\0`);
+    h.update(readFileSync(p));
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
+
+/**
+ * For a failed launch's message: a note when dist no longer matches the fingerprint the run took
+ * after its build (KINETIC_DIST_FINGERPRINT), else "".
+ */
+export function distChangedNote(desktopDir, env = process.env) {
+  const want = env.KINETIC_DIST_FINGERPRINT;
+  if (!want || distFingerprint(desktopDir) === want) return "";
+  return (
+    `\n(apps/desktop/dist changed during the run: something rebuilt it while tests launched it; ` +
+    "see docs/guide/parallel-work.md)"
+  );
+}

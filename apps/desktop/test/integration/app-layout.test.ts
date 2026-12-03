@@ -78,22 +78,13 @@ const GROUP_OF = (id: string) =>
      : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
-/** Panel `id`'s group rect once the slide is over: no group sliding or waiting to slide, no
-    animation running inside the dock (a tooltip or toast elsewhere does not hold it), and the
-    same rect on two looks in a row. */
+/** Panel `id`'s group rect once the slide is over (`whenSettled`: no slide waiting or running,
+    no animation). */
 async function settledRect(a: AppHarness, id: string): Promise<Rect> {
-  let last = "";
-  for (let i = 0; i < 100; i++) {
-    const r = (await a.ui(`(() => {
-      const dock = document.querySelector('[data-dock]');
-      const busy = !dock || dock.getAnimations({ subtree: true }).length > 0 ||
-        !!dock.querySelector('.k-sliding, [style*="translate("]');
-      return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
-    if (r !== "" && r === last) return JSON.parse(r) as Rect;
-    last = r;
-    await new Promise((r) => setTimeout(r, 50)); // wait-loop
-  }
-  throw new Error(`the group of ${id} never settled`);
+  await a.whenSettled();
+  const r = (await a.ui(groupRect(id))) as Rect | null;
+  if (!r) throw new Error(`no group holds ${id}`);
+  return r;
 }
 
 async function openMenuBar(a: AppHarness, title: string) {
