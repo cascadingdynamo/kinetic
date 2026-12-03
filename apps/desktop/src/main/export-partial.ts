@@ -5,8 +5,8 @@
  * included, is never touched. Electron-free, so it is unit-testable.
  *
  * The mark is a line naming the export's process, `kinetic export in progress, pid N`. It is the
- * whole file while the export renders, and stays at the end of the file while the video is
- * written (see `writeVideo`), so at every moment a killed or running export can be told apart
+ * whole file while the export renders, and stays at the end of the file after the video is
+ * written (see `writeVideo`) until `finish` cuts it off just before the rename, so at every moment a killed or running export can be told apart
  * from a user's file, and a running one from a dead one.
  */
 import { randomBytes } from "node:crypto";
@@ -289,8 +289,37 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
     new Error(
       `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
     );
-  // its mark names this process, so the file alone can't tell it from a leftover
+  // its mark names this process, so the file alone can't tell it from a leftover. Reserved from
+  // here on, so a second claim in this process that starts while this one runs is refused.
   if (claimedHere.has(partial)) throw running();
+  claimedHere.add(partial);
+  let handle: FileHandle;
+  try {
+    handle = await createPartial(out, partial, alive, platform, fs, opts, running);
+  } catch (e) {
+    claimedHere.delete(partial);
+    throw e;
+  }
+  const claimed = ownFile(partial, handle, fs, platform);
+  try {
+    await handle.write(markOf(process.pid), 0);
+  } catch (e) {
+    await claimed.discard();
+    throw e;
+  }
+  return claimed;
+}
+
+/** Removes a leftover at `partial` (only the very file judged) and creates ours exclusively. */
+async function createPartial(
+  out: string,
+  partial: string,
+  alive: (pid: number) => boolean,
+  platform: NodeJS.Platform,
+  fs: Fs,
+  opts: ClaimOptions,
+  running: () => Error,
+): Promise<FileHandle> {
   await dropOldAside(partial, alive, fs);
   const now = opts.now ?? Date.now;
   const found = await inspect(partial, alive, now);
@@ -312,24 +341,14 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
     };
     if (!(await removeIfIt(partial, isLeftover, fs, platform))) throw running();
   }
-  if (claimedHere.has(partial)) throw running();
-  let handle: FileHandle;
   try {
-    handle = await open(partial, "wx");
+    // read too: finish checks the mark before cutting it off
+    return await open(partial, "wx+");
   } catch (e) {
     // another export made its file since: it is running
     if (codeOf(e) === "EEXIST") throw running();
     throw e;
   }
-  claimedHere.add(partial);
-  const claimed = ownFile(partial, handle, fs, platform);
-  try {
-    await handle.write(markOf(process.pid), 0);
-  } catch (e) {
-    await claimed.discard();
-    throw e;
-  }
-  return claimed;
 }
 
 /** `finish` and `discard` for our claimed file. */
@@ -367,14 +386,31 @@ function ownFile(
     async finish(out) {
       const mine = await ours();
       const there = await stats(partial).catch(() => null);
-      await close();
       if (!mine || !there || !sameId(identityOf(there), mine)) {
+        await close();
         throw new Error(
           `cannot write ${out}: ${partial} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
         );
       }
-      await rename(partial, out);
+      // The mark comes off only now, so until here our file is recognisable by what it holds
+      // (needed on FAT and exFAT, where moving it aside changes its id). The file stays open
+      // through the rename (Node opens files so that Windows allows it), so if the rename fails
+      // (on Windows, <out> open in a player) the mark goes back and `discard` still knows it.
+      const tail = Buffer.from(`\n${markOf(process.pid)}`);
+      const size = Number(mine.size);
+      if (size <= tail.length || (await markedPid(handle, size)) !== process.pid) {
+        throw new Error(`cannot write ${out}: the video was not written to ${partial}`);
+      }
+      await handle.truncate(size - tail.length);
+      await handle.sync();
+      try {
+        await fs.rename(partial, out);
+      } catch (e) {
+        await handle.write(tail, 0, tail.length, size - tail.length).catch(() => {});
+        throw e;
+      }
       done = true;
+      await close();
       claimedHere.delete(partial);
     },
     async discard() {
@@ -398,14 +434,13 @@ function ownFile(
 }
 
 /**
- * Writes the finished video into the claimed file, keeping it marked as ours until the video is
- * complete: the mark goes after where the video will end, then the video over the start (which
- * replaces the first mark), then the file is cut to the video's length. A kill at any step leaves
- * a file that ends with the mark. Does not close the handle.
+ * Writes the finished video into the claimed file, keeping it marked as ours: the mark goes after
+ * where the video will end, then the video over the start (which replaces the first mark). A kill
+ * at any step leaves a file that ends with the mark. `finish` cuts the mark off just before the
+ * rename to `<out>`. Does not close the handle.
  */
 export async function writeVideo(handle: FileHandle, video: Uint8Array): Promise<void> {
   await handle.write(`\n${markOf(process.pid)}`, video.length);
   await handle.write(video, 0, video.length, 0);
-  await handle.truncate(video.length);
   await handle.sync();
 }

@@ -304,6 +304,27 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
     await c.discard();
     expect(files()).toEqual([]);
   });
+
+  it("our own file is still removed when the rename to <out> fails (<out> open in a player)", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: async (from, to) => {
+        if (to === out) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        await fatRename(from, to);
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EPERM" });
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("our own file is still removed when the export fails after the video was written", async () => {
+    const c = await claimPartial(out, { alive: dead, rename: fatRename });
+    await writeVideo(c.handle, video);
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
 });
 
 describe("claimPartial, the moved-aside file", () => {
@@ -360,6 +381,33 @@ describe("claimPartial, the moved-aside file", () => {
         }),
       ).rejects.toMatchObject({ code });
     }
+  });
+
+  it("the first export in this process holds the name from its check on, before its file exists", async () => {
+    writeFileSync(partial, mark(999_999));
+    let second: Promise<unknown> = Promise.resolve();
+    const first = await claimPartial(out, {
+      alive: dead,
+      beforeTakeAside: async () => {
+        second = claimPartial(out, { alive: dead }).then((c) => {
+          claims.push(c);
+          return c;
+        });
+        await second.catch(() => {});
+      },
+    });
+    claims.push(first);
+    await expect(second).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("an export that can't start lets the next one in this process have the name", async () => {
+    writeFileSync(partial, "my notes");
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow("isn't from an export");
+    rmSync(partial);
+    await claim();
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
   it("a second export in this same process to the same file is refused as running", async () => {
@@ -424,7 +472,7 @@ describe("finishing or discarding the claimed file", () => {
 });
 
 describe("writeVideo", () => {
-  it("leaves exactly the video, and the file stays marked as ours until the video is complete", async () => {
+  it("leaves the video followed by our mark, so the file stays recognisably ours until finish", async () => {
     const { handle } = await claim();
     // what another export would see at each step: never a file it may take for a user's
     const seen: string[] = [];
@@ -440,9 +488,8 @@ describe("writeVideo", () => {
       },
     });
     await writeVideo(spy, video);
-    expect(seen).toEqual(["write:stale", "write:stale", "truncate:foreign"]);
-    await handle.close();
-    expect(readFileSync(partial)).toEqual(video);
+    expect(seen).toEqual(["write:stale", "write:stale"]);
+    expect(readFileSync(partial)).toEqual(writing(process.pid));
   });
 
   it("writes through the handle, not the name: a link put in its place gets nothing", async () => {
