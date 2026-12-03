@@ -62,6 +62,24 @@ describe("Export Settings…", () => {
   });
 });
 
+describe("a bridge call that throws (a lost IPC channel)", () => {
+  it("Export: its own error, said where the dialog says things, never an internal error", async () => {
+    bridge.exportTo.mockRejectedValue(new Error("channel closed"));
+    await transfer.exportSettingsToFile();
+    expect(toasts().map((t) => [t.text, t.tone])).toEqual([
+      ["Couldn't export settings. Choose a folder you can write to, then try again.", "bad"],
+    ]);
+  });
+  it("Import: its own error", async () => {
+    bridge.importFrom.mockRejectedValue(new Error("channel closed"));
+    await transfer.importSettingsFromFile();
+    expect(toasts().map((t) => t.tone)).toEqual(["bad"]);
+    expect(toasts()[0]?.text).toMatch(
+      /^Couldn't save the imported settings, so nothing changed\. /,
+    );
+  });
+});
+
 describe("Import Settings…", () => {
   const previous = [{ id: "kinetic.appearance.uiScale", had: false }];
 

@@ -19,7 +19,15 @@ const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFaile
 
 /** Asks where to save, writes the file, and says how it went. */
 export async function exportSettingsToFile(): Promise<void> {
-  const r = await window.kinetic.settings.exportTo();
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.exportTo>>;
+  try {
+    r = await window.kinetic.settings.exportTo();
+  } catch {
+    // the bridge itself failed (a lost channel): said as a failed export, where the dialog says
+    // things, never as an internal error toast behind the modal dialog
+    sayFailed(settingsFileParts({ key: "settings.export.failed" }));
+    return;
+  }
   if ("cancelled" in r) return;
   if ("problem" in r) sayFailed(settingsFileParts(r.problem));
   else sayDone(t("settings.export.done"), "info");
@@ -98,7 +106,14 @@ async function undoImport(r: ImportResult): Promise<void> {
 
 /** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
 export async function importSettingsFromFile(): Promise<void> {
-  const r = await window.kinetic.settings.importFrom();
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
+  try {
+    r = await window.kinetic.settings.importFrom();
+  } catch {
+    // as for an export: nothing was imported, said where the dialog says things
+    sayFailed(settingsFileParts({ key: "settings.import.failed" }));
+    return;
+  }
   if ("cancelled" in r) return;
   if ("problem" in r) {
     sayFailed(settingsFileParts(r.problem));

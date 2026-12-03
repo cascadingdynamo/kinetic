@@ -1157,6 +1157,10 @@ body[data-dragging] .k-toasts:not(.k-toasts--inline) {
 .k-notice-text {
   min-width: 0;
 }
+/* A truncated notice with its cut tip (Notice `cutTip`): its tooltip's anchor may shrink too. */
+.k-tip-anchor:has(> .k-notice--truncate) {
+  min-width: 0;
+}
 .k-notice--truncate .k-notice-text {
   overflow: hidden;
   text-overflow: ellipsis;

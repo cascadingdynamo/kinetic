@@ -403,6 +403,16 @@ describe("SegmentedControl", () => {
     expect(tokens).toMatch(/--k-shadow-seg-chosen: inset 0 0 0 var\(--k-line-w\) var\(--k-dim\);/);
   });
 
+  it("measures its cut titles again when the fonts finish loading (a title's width changes)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const src = readFileSync(
+      new URL("../../src/ui/look/kit/SegmentedControl.tsx", import.meta.url),
+      "utf8",
+    );
+    expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
+    expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
+  });
+
   it("every segment has the width of the widest (one grid of equal columns)", async () => {
     const { readFileSync } = await import("node:fs");
     const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");

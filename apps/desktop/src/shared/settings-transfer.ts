@@ -1,8 +1,9 @@
 /**
  * Settings import and export (plan Task 11) as main and the page share them: the result of an
  * import, and why a file wasn't imported or exported, as strings keys, never text (owner
- * decision 3). `settingsFileText` is the only place a problem becomes words: an error toast, what
- * failed, then what to do. Shared by main, preload and UI: no Node, no electron.
+ * decision 3). `settingsFileParts` is the only place a problem becomes words: what failed, then
+ * what to do (the page says them in the Settings dialog's footer, or as an error toast). Shared
+ * by main, preload and UI: no Node, no electron.
  */
 import { t, type UiText } from "./strings/index.js";
 
@@ -72,10 +73,4 @@ export function settingsFileParts(p: SettingsFileProblem): {
     case "settings.export.failed":
       return { what: t("settings.export.failed.what"), fix: t("settings.export.failed.fix") };
   }
-}
-
-/** The error toast's text for a problem, in the current language. */
-export function settingsFileText(p: SettingsFileProblem): UiText<"toast"> {
-  const { what, fix } = settingsFileParts(p);
-  return t("app.error.toast", { what, fix });
 }

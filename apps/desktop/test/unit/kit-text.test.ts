@@ -69,7 +69,7 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["text", 'Text<"toast">'],
   ],
   "Notice.tsx": [
-    ["text", 'Text<"notice">'],
+    ["text", 'Text<"notice" | "toast">'],
     ["what", 'Text<"errorWhat">'],
     ["fix", 'Text<"errorFix">'],
     ["title", 'Text<"tooltip">'],

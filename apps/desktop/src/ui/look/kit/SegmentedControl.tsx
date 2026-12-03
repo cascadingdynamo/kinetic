@@ -82,7 +82,7 @@ export function SegmentedControl<V extends string>({
   const group = useRef<HTMLDivElement>(null);
   // Segments whose title is cut (a long translation in a narrow place): their tooltip is the
   // whole title. Measured after every render and whenever the group's size changes (a resized
-  // window, a narrower pane); a change only when the set differs.
+  // window, a narrower pane) or the fonts finish loading; a change only when the set differs.
   const [cut, setCut] = useState<string>("");
   const measure = useRef(() => {});
   measure.current = () => {
@@ -98,7 +98,14 @@ export function SegmentedControl<V extends string>({
     if (!el || typeof ResizeObserver === "undefined") return;
     const seen = new ResizeObserver(() => measure.current());
     seen.observe(el);
-    return () => seen.disconnect();
+    // a web font arriving late changes the titles' widths without resizing the group
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    const again = () => measure.current();
+    fonts?.addEventListener("loadingdone", again);
+    return () => {
+      seen.disconnect();
+      fonts?.removeEventListener("loadingdone", again);
+    };
   }, []);
   const isCut = (v: string) => (JSON.parse(cut || "[]") as string[]).includes(v);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.

@@ -43,7 +43,7 @@ function useSpaced(value: string): string {
 }
 
 /** How long a region stays empty before a repeated text goes back in. */
-const CLEAR_MS = 150;
+const CLEAR_MS = 250;
 
 type Said = { n: number; text: string };
 

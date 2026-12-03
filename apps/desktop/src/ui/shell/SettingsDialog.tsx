@@ -53,7 +53,12 @@ import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
-import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
+import {
+  type Feedback,
+  raisePendingUndo,
+  resetWithUndo,
+  routeFeedback,
+} from "../settings/feedback.js";
 import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
@@ -107,17 +112,22 @@ export function openView(
 
 export function SettingsDialog({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
-  const [said, setSaid] = useState<Said>(null);
-  // Counts every message of the dialog's life, never reset, so a repeat is said again.
-  const count = useRef(0);
-  // While open, a reset or a failed save is said in the footer; each opening starts empty.
+  // What the footer says; its counts run through the dialog's life, never reset, so a repeat is
+  // said again.
+  const [said, setSaid] = useState<Said>(NOTHING_SAID);
+  const saidNow = useRef<Said>(NOTHING_SAID);
+  saidNow.current = said;
+  // While open, a reset or a failed save is said in the footer; each opening starts empty. On
+  // closing, an Undo still offered there comes back as a toast, so it stays reachable.
   useEffect(() => {
     if (!open) return;
-    setSaid(null);
-    return routeFeedback((f) => {
-      count.current += 1;
-      setSaid({ f, n: count.current });
-    });
+    setSaid((s) => ({ ...s, f: null }));
+    const off = routeFeedback((f) => setSaid((s) => nextSaid(s, f)));
+    return () => {
+      off();
+      raisePendingUndo(saidNow.current.f ?? undefined);
+      saidNow.current = { ...saidNow.current, f: null };
+    };
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
   const [query, setQuery] = useState("");
@@ -188,7 +198,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
       }
       footer={
         <div className="k-settings-foot">
-          <FooterSaid said={said} onUndone={() => setSaid(null)} />
+          <FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />
           <Button variant="primary" onClick={close} data-autofocus data-settings-done>
             {t("settings.dialog.done")}
           </Button>
@@ -490,9 +500,20 @@ function MoreMenu({
   );
 }
 
-/** What the footer says, and its count: each message is a new one, said again to a screen
-    reader even when its words are the same as the last (`Announce nth`). */
-type Said = { f: Feedback; n: number } | null;
+/** What the footer says (null: nothing), and how many messages each of its two screen-reader
+    regions has had: each message is a new one, said again even when its words are the same as
+    the last (`Announce nth`). A failure counts only in the urgent region and anything else only
+    in the polite one, so neither region's pacing holds up the other's next message. */
+export type Said = { f: Feedback | null; polite: number; urgent: number };
+const NOTHING_SAID: Said = { f: null, polite: 0, urgent: 0 };
+
+/** The footer after `f` is said. */
+export function nextSaid(prev: Said | null, f: Feedback): Said {
+  const p = prev ?? NOTHING_SAID;
+  return f.kind === "failed"
+    ? { f, polite: p.polite, urgent: p.urgent + 1 }
+    : { f, polite: p.polite + 1, urgent: p.urgent };
+}
 
 /**
  * The footer's feedback slot, always there (so Done never moves): a reset with Undo, something
@@ -501,7 +522,7 @@ type Said = { f: Feedback; n: number } | null;
  * Done, since the button goes.
  */
 function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
-  const f = said?.f;
+  const f = said.f ?? undefined;
   const undoRun = f?.kind === "reset" ? f.undo : f?.kind === "done" ? f.undo?.run : undefined;
   const undoLabel = f?.kind === "done" && f.undo ? f.undo.label : t("settings.reset.undo");
   const undo = async (e: { currentTarget: HTMLElement }) => {
@@ -521,6 +542,7 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
           text={f.text}
           live={false}
           truncate
+          cutTip
           as="span"
         />
       )}
@@ -530,10 +552,18 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
         </Button>
       )}
       {f?.kind === "failed" && (
-        <Notice tone="bad" icon={<ErrorIcon />} text={f.error} live={false} truncate as="span" />
+        <Notice
+          tone="bad"
+          icon={<ErrorIcon />}
+          text={f.error}
+          live={false}
+          truncate
+          cutTip
+          as="span"
+        />
       )}
-      <Announce nth={said?.n ?? 0}>{words}</Announce>
-      <Announce urgent nth={said?.n ?? 0}>
+      <Announce nth={said.polite}>{words}</Announce>
+      <Announce urgent nth={said.urgent}>
         {f?.kind === "failed" ? t("app.error.toast", { what: f.error.what, fix: f.error.fix }) : ""}
       </Announce>
     </div>

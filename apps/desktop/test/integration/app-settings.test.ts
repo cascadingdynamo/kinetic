@@ -368,6 +368,77 @@ describe("settings dialog", () => {
     await until(app, `!${DIALOG}`);
   });
 
+  it("a row with no tip to close (no description, label whole): one Escape closes", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await openDialog(app);
+    await click(app, "[data-settings] .k-seclist-item[data-value=appearance]");
+    press(app, "Tab");
+    await until(app, `!!document.activeElement?.closest('${row(UI_SCALE)}')`);
+    await app.settle();
+    expect(await app.ui(tooltip)).toBe(null);
+    press(app, "Escape");
+    await until(app, `!${DIALOG}`);
+  });
+
+  it("closing with an Undo in the footer brings it back as a toast, which still undoes", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await openDialog(app);
+    await click(app, "[data-settings] .k-seclist-item[data-value=output]");
+    await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
+    await click(app, `${row(INCLUDE)} [role=switch]`);
+    await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    await click(app, `${row(INCLUDE)} [data-reset]`);
+    await until(app, "!!document.querySelector('[data-settings-undo]')");
+    expect(await app.ui(toastCount("Include Output reset"))).toBe(0);
+    await click(app, "[data-settings-done]");
+    await until(app, `!${DIALOG}`);
+    await until(app, `${toastCount("Include Output reset")} === 1`);
+    // the toast's own Undo, clicked as a pointer would
+    await app.ui(
+      "[...document.querySelectorAll('.k-toast')].find(t => t.textContent.includes('Include Output reset')).querySelector('.k-toast-actions button').dataset.testUndo = ''",
+    );
+    await click(app, "[data-test-undo]");
+    await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+  });
+
+  it("a footer message cut by its slot shows it whole as its tooltip", async () => {
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
+    const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
+    const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
+    const LONG =
+      "{setting} wurde auf den Standardwert zurückgesetzt, und alle anderen Einstellungen blieben so, wie sie vorher waren";
+    writeFileSync(join(locales, "xx.json"), JSON.stringify({ ...xx, "settings.reset.done": LONG }));
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({
+        version: 2,
+        values: { "kinetic.appearance.language": "xx", [INCLUDE]: false },
+      }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: locales });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      await until(app, `!!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+      await click(app, `${row(INCLUDE)} [data-reset]`);
+      await until(app, "!!document.querySelector('[data-settings-said=reset] .k-notice-text')");
+      const text = "[data-settings-said=reset] .k-notice-text";
+      expect(
+        await app.ui(
+          `(() => { const e = document.querySelector('${text}'); return e.scrollWidth > e.clientWidth; })()`,
+        ),
+      ).toBe(true);
+      await hover(app, text);
+      await until(app, `(${tooltip})?.endsWith('so, wie sie vorher waren') === true`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(locales, { recursive: true, force: true });
+    }
+  });
+
   it("a segmented choice measures its cut titles again when the window is resized", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(`(() => { const api = window.__kineticTest.api;

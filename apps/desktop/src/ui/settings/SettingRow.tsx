@@ -91,19 +91,24 @@ function RowLabel({
   text,
   description,
   shown = false,
+  onCut,
 }: {
   id: string;
   text: string;
   description: string;
   /** The keyboard is in the row's control: the tip shows, so its words reach sighted users. */
   shown?: boolean;
+  /** Hears whether the label is cut (then it has a tip even without a description). */
+  onCut?: (cut: boolean) => void;
 }) {
   const el = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the text changes
   useLayoutEffect(() => {
     const e = el.current;
-    setCut(!!e && e.scrollWidth > e.clientWidth);
+    const now = !!e && e.scrollWidth > e.clientWidth;
+    setCut(now);
+    onCut?.(now);
   }, [text]);
   const label = (
     <span ref={el} id={id} className="k-settings-label">
@@ -131,6 +136,8 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   const [keyed, setKeyed] = useState(false);
   // The control shows its error line: the tip stays off, so it never covers it.
   const [erring, setErring] = useState(false);
+  // The label is cut: its tip is the whole label.
+  const [cut, setCut] = useState(false);
   useSetting(def.id); // re-render when the value changes
   const changed = isChanged(def.id);
   const title = keyText(def.title);
@@ -139,6 +146,9 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   const dotWords = t("settings.row.changed", { value: defaultText });
   const badges = rowBadges(def, changed);
   const describedBy = idList(description && descId, changed && stateId);
+  // The tip shows while the keyboard is in the control, the field shows no error line and
+  // there is a tip at all (a description, or a cut label); only then does Escape close it first.
+  const tipOn = keyed && !erring && (description !== "" || cut);
   const reset = () => {
     void resetWithUndo([def], title);
     // the button goes with the change: the keyboard carries on in the control
@@ -160,14 +170,14 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
           </Tooltip>
         )}
       </span>
-      <RowLabel id={labelId} text={title} description={description} shown={keyed && !erring} />
+      <RowLabel id={labelId} text={title} description={description} shown={tipOn} onCut={setCut} />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it hears focus moving inside the control it holds */}
       <div
         className="k-settings-control"
         onFocus={() => setKeyed(lastModality() === "keyboard")}
         onKeyDown={(e) => {
           // Escape closes a tip the keyboard opened first; the next one closes the dialog
-          if (e.key === "Escape" && keyed && !erring) {
+          if (e.key === "Escape" && tipOn && !e.defaultPrevented) {
             e.preventDefault();
             e.stopPropagation();
             setKeyed(false);

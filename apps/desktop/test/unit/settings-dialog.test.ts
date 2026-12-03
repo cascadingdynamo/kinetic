@@ -12,6 +12,7 @@ import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { textError } from "../../src/ui/settings/controls.js";
 import {
   type Feedback,
+  raisePendingUndo,
   reportSaveFailed,
   resetWithUndo,
   routeFeedback,
@@ -25,7 +26,7 @@ import {
 } from "../../src/ui/settings/registry.js";
 import { rowBadges } from "../../src/ui/settings/SettingRow.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
-import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
+import { nextSaid, openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 import { useStore } from "../../src/ui/store.js";
 
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
@@ -311,5 +312,50 @@ describe("reset with Undo", () => {
       ["Couldn't save Interface Size. Check that the disk has space and isn't read-only.", "bad"],
     ]);
     expect(getValue(UI_SCALE.id)).toBe(1.5);
+  });
+});
+
+describe("the footer when the dialog closes", () => {
+  it("a pending Undo (a reset, an import) comes back as a toast, so it stays reachable", async () => {
+    const undo = vi.fn(async () => {});
+    raisePendingUndo({ kind: "reset", text: "Interface Size reset" as never, undo });
+    const [toast] = useStore.getState().toasts;
+    expect([toast?.text, toast?.tone]).toEqual(["Interface Size reset", "ok"]);
+    expect(toast?.actions?.map((a) => a.label)).toEqual(["Undo"]);
+    toast?.actions?.[0]?.run();
+    expect(undo).toHaveBeenCalledOnce();
+    const run = vi.fn(async () => {});
+    raisePendingUndo({
+      kind: "done",
+      tone: "info",
+      text: "Settings imported" as never,
+      undo: { label: "Undo" as never, run },
+    });
+    expect(useStore.getState().toasts.map((x) => x.text)).toEqual([
+      "Interface Size reset",
+      "Settings imported",
+    ]);
+  });
+  it("nothing to undo (an export, a failure, nothing said): no toast", () => {
+    raisePendingUndo(undefined);
+    raisePendingUndo({ kind: "done", tone: "info", text: "Settings exported" as never });
+    raisePendingUndo({
+      kind: "failed",
+      error: { what: "Couldn't export settings." as never, fix: "Try again." as never },
+    });
+    expect(useStore.getState().toasts).toEqual([]);
+  });
+});
+
+describe("the footer's two voices", () => {
+  it("a failure counts only in the urgent region, the rest only in the polite one", () => {
+    const done = { kind: "done", tone: "info", text: "Settings exported" } as never;
+    const failed = { kind: "failed", error: { what: "a", fix: "b" } } as never;
+    const a = nextSaid(null, done);
+    expect([a?.polite, a?.urgent]).toEqual([1, 0]);
+    const b = nextSaid(a, failed);
+    expect([b?.polite, b?.urgent]).toEqual([1, 1]);
+    const c = nextSaid(b, done);
+    expect([c?.polite, c?.urgent]).toEqual([2, 1]);
   });
 });
