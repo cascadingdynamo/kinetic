@@ -62,24 +62,33 @@ function codeLines(src: string): string {
     .join("\n");
 }
 
-/**
- * Source text with escapes, entities and split names read as the characters they stand for, and a
- * spread of a local object literal written in its place (`<div {...p}>` with `const p = { ... }`).
- */
+/** Source text with escapes, entities and split names read as the characters they stand for. */
 function fold(src: string): string {
-  return inlineSpreads(
-    joinStrings(
-      decodeJs(codeLines(src))
-        .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
-          String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
-        )
-        .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
-    ),
+  return joinStrings(
+    decodeJs(codeLines(src))
+      .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
+        String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
+      )
+      .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
   );
 }
 
 const lineAt = (text: string, index: number): string =>
   text.split("\n")[text.slice(0, index).split("\n").length - 1] ?? "";
+
+/**
+ * The line of `text` at the line number `index` has in `spread`, where `spread` is
+ * `inlineSpreads(text)` (same lines, a spread of a local object written in its place). The guards
+ * read component tags in `spread` but report the line as written, so a value that comes from a
+ * spread is reported once: on the object's own line by the plain scans, and where it is spread
+ * only when the tag reads differently because of it.
+ */
+const writtenLine = (text: string, spread: string, index: number): string =>
+  text.split("\n")[spread.slice(0, index).split("\n").length - 1] ?? "";
+
+/** `names` as a regex alternation (a `$` in a name is escaped). */
+const alternation = (names: string[]): string =>
+  names.map((n) => n.replace(/\$/g, "\\$")).join("|");
 
 /** Does this JS expression (after `role=` / `role:`) hand over a live role? */
 function setsLiveRole(after: string, token: RegExp = ROLE_TOKEN): boolean {
@@ -118,13 +127,14 @@ export function tsFindings(file: string, src: string): string[] {
   // a polite Notice must be always mounted: one that comes and goes is `urgent` or `live={false}`
   // (an aliased import, `import { Notice as N }`, is the same component)
   const politeLines = new Set<string>();
-  const notice = localNames(text, "Notice").join("|");
+  const notice = alternation(localNames(text, "Notice"));
+  const tags = inlineSpreads(text);
   const polite = (props: string): boolean =>
     !/\burgent(?!\s*(?:=\s*\{\s*false\s*\}|:\s*false\b))\b|\blive\s*(?:=\s*\{\s*false\s*\}|:\s*false\b)/.test(
       props,
     );
-  for (const m of text.matchAll(new RegExp(`<(?:${notice})\\b(?:[^>{]|\\{[^}]*\\})*>`, "g")))
-    if (polite(m[0])) politeLines.add(lineAt(text, m.index));
+  for (const m of tags.matchAll(new RegExp(`<(?:${notice})\\b(?:[^>{]|\\{[^}]*\\})*>`, "g")))
+    if (polite(m[0])) politeLines.add(writtenLine(text, tags, m.index));
   // createElement(Notice, { tone: "bad" }) and jsx(Notice, ...)
   for (const m of text.matchAll(
     new RegExp(`(?<![\\w$])(?:${CREATORS})\\(\\s*(?:${notice})\\s*(?:,|\\))`, "g"),
@@ -265,6 +275,8 @@ describe("live regions", () => {
       'jsx(Notice, { tone: "bad", urgent: false });',
       // a live role in a spread object
       'const p = { role: "alert" };\n<div {...p} />',
+      // an alias with a $ in its name
+      'import { Notice as $N } from "../look/kit/Notice.js";\n<$N tone="bad">x</$N>',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -298,6 +310,9 @@ describe("live regions", () => {
       'createElement(Notice, { tone: "bad", urgent: true }, "x");',
       'jsx(Notice, { tone: "bad", live: false });',
       "<NoticeBoard />",
+      // a spread that makes the Notice urgent or silent (seen only once the spread is read in place)
+      'const p = { urgent: true };\n<Notice {...p} tone="bad">x</Notice>',
+      'const p = { live: false };\n<Notice {...p} tone="info">x</Notice>',
       "// see http://x.com\nconst a = 1;",
       '// <p role="alert"> in a comment\nconst a = 1;',
       "/* aria-live in a comment */\nconst a = 1;",
@@ -475,8 +490,10 @@ function isObjectLiteral(text: string, open: number): boolean {
 export function interactiveFindings(file: string, src: string): string[] {
   const text = fold(src);
   const lines = new Set<number>();
-  const add = (index: number): void => {
-    lines.add(text.slice(0, index).split("\n").length - 1);
+  // component and element tags are read with local spreads written in place (same lines)
+  const tags = inlineSpreads(text);
+  const add = (index: number, from: string = text): void => {
+    lines.add(from.slice(0, index).split("\n").length - 1);
   };
   // <button>, <input type=...>, ... in JSX or in a string of HTML (not the kit's <Button>)
   // (also as the last part of a dotted name: <motion.button>, <styled.input>)
@@ -486,10 +503,14 @@ export function interactiveFindings(file: string, src: string): string[] {
   // jsx("button", ...), _jsxs("input"), and any local alias of one (`import { createElement as h }`)
   const creators = [
     CREATORS,
-    ...["createElement", "createElementNS", "jsx", "jsxs", "jsxDEV"].flatMap((n) =>
-      localNames(text, n).slice(1),
+    alternation(
+      ["createElement", "createElementNS", "jsx", "jsxs", "jsxDEV"].flatMap((n) =>
+        localNames(text, n).slice(1),
+      ),
     ),
-  ].join("|");
+  ]
+    .filter(Boolean)
+    .join("|");
   for (const m of text.matchAll(
     new RegExp(
       `(?<![\\w$])(?:${creators})\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
@@ -516,10 +537,10 @@ export function interactiveFindings(file: string, src: string): string[] {
   // JSX openers: a plain element made focusable and clickable, or pressable at all
   // (<div tabIndex={0} onClick=...>, <div onPointerDown=...>); an element with a widget role is
   // reported above already
-  for (const [index, tag] of openingTags(text)) {
+  for (const [index, tag] of openingTags(tags)) {
     const name = /^<(?:[a-z][\w-]*\.)*([a-z][\w-]*)/.exec(tag)?.[1] ?? "";
     if (new RegExp(`^(?:${RAW_TAGS})$`).test(name)) continue;
-    if (name === "a" && /(?<![\w-])href\b/.test(tag)) add(index);
+    if (name === "a" && /(?<![\w-])href\b/.test(tag)) add(index, tags);
     if (
       /(?<![\w-])role\s*=/i.test(tag) &&
       setsLiveRole(tag.slice(tag.search(/role\s*=/i) + 5), WIDGET_TOKEN)
@@ -527,7 +548,7 @@ export function interactiveFindings(file: string, src: string): string[] {
       continue;
     const focusable =
       /(?<![\w-])tabIndex\b(?!\s*[=:]\s*\{?\s*-1\b)/i.test(tag) && CONTROL_HANDLER.test(tag);
-    if (focusable || PRESS_HANDLER.test(tag)) add(index);
+    if (focusable || PRESS_HANDLER.test(tag)) add(index, tags);
   }
   // React.createElement("div", { tabIndex: 0, onClick: go }) and the like (shorthand too:
   // { tabIndex, onClick }): a tabIndex and a handler that are keys of one object literal. A
@@ -585,13 +606,55 @@ export function kitClassFindings(file: string, src: string, kit: Set<string>): s
 }
 
 /**
- * The only element types a stylesheet outside the kit may name: the page's roots, the keyframe
- * stops, and the description-list parts the kit never renders (the report's facts). Any other
- * element type (`.k-output-row button`, `.k-x ol`, `strong`, `img`, `table`...) may be what a kit
- * component renders, now or later; style your own markup through your own class. A test holds this
- * list apart from every tag the kit writes in its markup.
+ * Element types a stylesheet outside the kit may not name: every tag the kit writes in its markup
+ * (`kitTags()`, so a tag the kit starts to render is covered at once) and this list of what the kit
+ * is made of or may soon be. A rule that names one reaches into a kit component
+ * (`.k-output-row button`, `.k-panel-error h2`), whatever class it hangs on. A panel may style its
+ * own markup by an element type the kit never renders (`canvas`, `video`, `pre`, `dd`).
  */
-const ALLOWED_TAGS = new Set(["html", "body", "from", "to", "dt", "dd"]);
+const KIT_TAGS = new Set([
+  "button",
+  "input",
+  "select",
+  "textarea",
+  "option",
+  "label",
+  "fieldset",
+  "legend",
+  "svg",
+  "path",
+  "kbd",
+  "dialog",
+  "summary",
+  "details",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "p",
+  "section",
+  "header",
+  "footer",
+  "nav",
+  "span",
+  "div",
+  "ul",
+  "ol",
+  "li",
+  "a",
+  "figure",
+  "figcaption",
+  "strong",
+  "img",
+  "code",
+  "table",
+  "form",
+  "menu",
+]);
+
+let kitTagSet: Set<string> | undefined;
 
 /** Every lowercase tag written in the kit's markup (`look/kit/**`, `look/icons.tsx`). */
 function kitTags(): Set<string> {
@@ -606,7 +669,10 @@ function kitTags(): Set<string> {
 function selectorTags(sel: string): string[] {
   const bare = sel
     .replace(/"[^"]*"|'[^']*'/g, "")
-    .replace(/:(?:nth-[\w-]+|lang|dir)\([^)]*\)/gi, " ")
+    .replace(
+      /::?(?:nth-[\w-]+|lang|dir|part|highlight|state|view-transition-[\w-]+)\([^)]*\)/gi,
+      " ",
+    )
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/::?[\w-]+/g, " ")
     .replace(/[.#][-\w]+/g, " ");
@@ -623,6 +689,7 @@ function selectorTags(sel: string): string[] {
  * attribute selector (`[type=checkbox]`). Style your own markup through your own class.
  */
 export function kitClassCssFindings(file: string, rawCss: string, kit: Set<string>): string[] {
+  kitTagSet ??= kitTags();
   const isKit = (name: string): boolean => kit.has(name) || kit.has(name.split("--")[0] as string);
   const found: string[] = [];
   for (const sel of selectors(decodeCss(rawCss))) {
@@ -640,7 +707,7 @@ export function kitClassCssFindings(file: string, rawCss: string, kit: Set<strin
       const v = ((m[2] ?? m[3] ?? m[4]) as string).toLowerCase();
       return [...kit].some((k) => k.includes(v) || (v.length > 0 && v.includes(k)));
     });
-    const tags = selectorTags(sel).some((t) => !ALLOWED_TAGS.has(t));
+    const tags = selectorTags(sel).some((t) => KIT_TAGS.has(t) || kitTagSet?.has(t));
     const noClass = sel.replace(/"[^"]*"|'[^']*'/g, "");
     // *, and [attr] with nothing of the caller's own before it
     const bareStar = /(?<![\w\]-])\*/.test(noClass.replace(/\[[^\]]*\]/g, " "));
@@ -825,6 +892,7 @@ describe("interactive elements", () => {
       '_jsxs("select", { children: x });',
       'import { createElement as h } from "react";\nh("button");',
       'const make = React.createElement;\nmake("textarea");',
+      'import { createElement as $h } from "react";\n$h("button");',
       // G4: a property handler, or a listener through a variable event name
       'el.onclick = go;\nel.setAttribute("tabindex", "0");',
       "el.tabIndex = 0;\nel.addEventListener(evt, go);",
@@ -914,6 +982,20 @@ describe("interactive elements", () => {
       "interface P {\n  tabIndex: number;\n  onClick: () => void;\n}",
     ])
       expect(f(ok), ok).toEqual([]);
+  });
+
+  it("a spread of a local object is reported once, not again where it is spread", () => {
+    const lines = (found: string[]): string[] => found.map((f) => f.replace(/^.*x\.tsx: /, ""));
+    const role = 'const p = { role: "button" };\n<div {...p} />';
+    expect(lines(interactiveFindings("x.tsx", role))).toEqual(['const p = { role: "button" };']);
+    const press = "const p = { onClick: go };\n<div {...p} />";
+    expect(lines(interactiveFindings("x.tsx", press))).toEqual(["<div {...p} />"]);
+    const live = 'const p = { role: "alert" };\n<div {...p} />';
+    expect(lines(tsFindings("x.tsx", live))).toEqual(['const p = { role: "alert" };']);
+    const cls = 'const p = { className: "k-kbd" };\n<span {...p} />';
+    expect(lines(kitClassFindings("x.tsx", cls, new Set(["k-kbd"])))).toEqual([
+      'const p = { className: "k-kbd" };',
+    ]);
   });
 
   it("the opt-outs are counted: one more identical line fails", () => {
@@ -1081,7 +1163,6 @@ describe("kit classes in markup", () => {
       ".k-x menu { top: 0; }",
       ".k-x hr { top: 0; }",
       ".k-x > circle { top: 0; }",
-      ".k-x em { top: 0; }",
       ".k-x:not(span) { top: 0; }",
     ])
       expect(f(bad), bad).not.toEqual([]);
@@ -1097,16 +1178,25 @@ describe("kit classes in markup", () => {
       "body.k-dragging .k-x { top: 0; }",
       ".k-x:nth-child(odd) { top: 0; }",
       ".k-x:nth-of-type(2n + 1) { top: 0; }",
+      // pseudo arguments are names, not element types
+      ".k-x::part(thumb) { top: 0; }",
+      ".k-x::highlight(found) { top: 0; }",
+      ".k-x:state(open) { top: 0; }",
+      "::view-transition-old(root) { top: 0; }",
+      // an element type the kit never renders: a panel's own canvas, video or pre
+      ".k-x canvas { top: 0; }",
+      ".k-x > video { top: 0; }",
+      ".k-x pre, .k-x em { top: 0; }",
       ".k-x { content: '.k-iconbtn'; }",
     ])
       expect(f(ok), ok).toEqual([]);
   });
 
-  it("the allowed element types are none the kit renders", () => {
+  it("the element types the kit renders are read from its markup", () => {
     const tags = kitTags();
-    for (const t of ["button", "span", "path", "label", "option"])
+    for (const t of ["button", "span", "path", "label", "option", "hr", "circle"])
       expect(tags.has(t), t).toBe(true);
-    expect([...ALLOWED_TAGS].filter((t) => tags.has(t))).toEqual([]);
+    for (const t of ["canvas", "video", "pre", "dd"]) expect(tags.has(t), t).toBe(false);
   });
 
   it("each class is styled by one stylesheet", () => {
@@ -1234,7 +1324,7 @@ function propValues(text: string, tag: string, top: string, name: string): strin
 
 export function kitCallerClasses(src: string): string[] {
   const out = new Set<string>();
-  const text = fold(src);
+  const text = inlineSpreads(fold(src));
   for (const { tag, top } of componentTags(text))
     for (const v of propValues(text, tag, top, "className"))
       for (const s of v.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g))
@@ -1358,7 +1448,8 @@ describe("a kit component's className places it, never restyles it", () => {
  * error is an octagon (`ErrorIcon`) everywhere, so the shape says "error" without colour (WCAG 1.4.1).
  */
 export function errorShapeFindings(file: string, src: string): string[] {
-  const text = fold(src);
+  const written = fold(src);
+  const text = inlineSpreads(written);
   const found: string[] = [];
   for (const { tag, top, index } of componentTags(text)) {
     const bad = propValues(text, tag, top, "tone").some((v) =>
@@ -1367,7 +1458,7 @@ export function errorShapeFindings(file: string, src: string): string[] {
     const triangle = propValues(text, tag, top, "icon").some((v) =>
       /^\{?\s*\(?\s*<AlertIcon\b/.test(v.trim()),
     );
-    if (bad && triangle) found.push(finding(file, lineAt(text, index)));
+    if (bad && triangle) found.push(finding(file, writtenLine(written, text, index)));
   }
   return found;
 }
