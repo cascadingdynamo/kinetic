@@ -717,6 +717,17 @@ describe("the backup of each settings file", () => {
     expect(existsSync(join(dir, "machine.json.backup"))).toBe(false);
   });
 
+  it("the backup is the app's own file: a symlinked .backup is replaced, its target untouched (M1)", async () => {
+    const elsewhere = join(dir, "elsewhere.json");
+    writeFileSync(elsewhere, "someone else's file");
+    symlinkSync(elsewhere, join(dir, "settings.json.backup"));
+    writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
+    await SettingsStores.load(dir);
+    expect(lstatSync(join(dir, "settings.json.backup")).isSymbolicLink()).toBe(false);
+    expect(bytes("settings.json.backup").equals(bytes("settings.json"))).toBe(true);
+    expect(readFileSync(elsewhere, "utf8")).toBe("someone else's file");
+  });
+
   it("is refreshed only by a clean load: never by a write during the session", async () => {
     writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
     const first = await SettingsStores.load(dir);

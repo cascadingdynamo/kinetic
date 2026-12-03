@@ -172,16 +172,20 @@ async function readBackup<T>(
   }
 }
 
-/** Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Best effort. */
+/**
+ * Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Best effort. The
+ * backup is the app's own file: written onto that name itself, never through a symlink there.
+ */
 async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
   const path = `${file}.backup`;
   try {
-    if ((await fsp.readFile(path)).equals(bytes)) return;
+    const own = !(await fsp.lstat(path)).isSymbolicLink();
+    if (own && (await fsp.readFile(path)).equals(bytes)) return;
   } catch {
     // none yet (or unreadable): write it
   }
   try {
-    await writeTextAtomic(path, bytes, io);
+    await writeTextAtomic(path, bytes, io, { follow: false });
   } catch {
     // a missing backup only matters if the file breaks later; the next start tries again
   }
@@ -287,13 +291,17 @@ export async function writeTextAtomic(
   path: string,
   text: string | Uint8Array,
   io: SettingsIo,
+  /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
+  { follow = true }: { follow?: boolean } = {},
 ): Promise<void> {
   let file = path;
-  try {
-    file = await fsp.realpath(file);
-  } catch {
-    // no file yet: write the path itself; a link whose target was set aside: write its target
-    file = linkTarget(path) ?? path;
+  if (follow) {
+    try {
+      file = await fsp.realpath(file);
+    } catch {
+      // no file yet: write the path itself; a link whose target was set aside: write its target
+      file = linkTarget(path) ?? path;
+    }
   }
   let mode: number | undefined;
   try {
