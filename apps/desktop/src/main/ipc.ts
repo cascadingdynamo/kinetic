@@ -38,7 +38,7 @@ import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
-import { applyProjectOperation } from "./project-write.js";
+import { applyProjectOperation, forgetProjectBytes } from "./project-write.js";
 import {
   addRecent,
   checkPlainJson,
@@ -485,6 +485,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { ok: true };
     }
     session?.close();
+    forgetProjectBytes(); // the page's history starts empty for this project
     session = next;
     if (loaded.notice) notifyUi(loaded.notice); // one toast
     localNow = loaded.prefs;
@@ -563,6 +564,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("project:close", async () => {
     latest++;
     session?.close();
+    forgetProjectBytes(); // no Undo can reach them now
     session = undefined;
     local = undefined;
     localNow = undefined;

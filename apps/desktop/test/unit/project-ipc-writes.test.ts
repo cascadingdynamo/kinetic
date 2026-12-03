@@ -46,6 +46,7 @@ vi.mock("../../src/main/project-session.js", () => {
 /** Each write waits until the test lets it finish. */
 const writes: { dir: string; finish: () => void }[] = [];
 vi.mock("../../src/main/project-write.js", () => ({
+  forgetProjectBytes: vi.fn(),
   applyProjectOperation: vi.fn(
     (dir: string) =>
       new Promise((resolve) =>

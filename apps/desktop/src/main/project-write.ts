@@ -94,19 +94,39 @@ function prefIdOf(call: OperationCall): string {
 const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 
 /** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
-    Bounded (oldest dropped first); an undo whose bytes are gone runs the operation instead. */
-const KEEP_BYTES = 200;
+    Bounded by count and by total size (oldest dropped first), and forgotten when the project
+    closes; an undo whose bytes are gone runs the operation instead. */
+const KEEP_COUNT = 200;
+export const KEEP_TOTAL_BYTES = 32 * 1024 * 1024;
 const byHash = new Map<string, Buffer>();
-function remember(bytes: Buffer): string {
+let keptBytes = 0;
+
+/** Keeps `bytes` for an exact undo; gives their hash. */
+export function rememberBytes(bytes: Buffer): string {
   const h = hashOf(bytes);
+  const had = byHash.get(h);
+  if (had) keptBytes -= had.length;
   byHash.delete(h);
   byHash.set(h, bytes);
-  while (byHash.size > KEEP_BYTES) {
+  keptBytes += bytes.length;
+  while (byHash.size > KEEP_COUNT || (keptBytes > KEEP_TOTAL_BYTES && byHash.size > 1)) {
     const oldest = byHash.keys().next().value;
     if (oldest === undefined) break;
+    keptBytes -= byHash.get(oldest)?.length ?? 0;
     byHash.delete(oldest);
   }
   return h;
+}
+
+/** Forgets every kept version (the project closed, or another opened). */
+export function forgetProjectBytes(): void {
+  byHash.clear();
+  keptBytes = 0;
+}
+
+/** How many versions are kept, and their size in all (for tests). */
+export function projectBytesKept(): { count: number; bytes: number } {
+  return { count: byHash.size, bytes: keptBytes };
 }
 
 /** Writes in flight, by real file path: calls on one file in this process run one at a time. */
@@ -194,7 +214,10 @@ async function applyNow(
     const next = verbatim ?? Buffer.from(r.text, "utf8");
     const written = await replaceIfUnchanged(file, bytes, next, io);
     if (written === "written")
-      return { inverse: r.inverse, exact: { before: remember(bytes), after: remember(next) } };
+      return {
+        inverse: r.inverse,
+        exact: { before: rememberBytes(bytes), after: rememberBytes(next) },
+      };
     if (written !== "changed") return written;
   }
   return refuse(

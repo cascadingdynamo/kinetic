@@ -21,7 +21,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { applyProjectOperation } from "../../src/main/project-write.js";
+import {
+  applyProjectOperation,
+  forgetProjectBytes,
+  KEEP_TOTAL_BYTES,
+  projectBytesKept,
+  rememberBytes,
+} from "../../src/main/project-write.js";
 import { checkScopedWrite } from "../../src/main/settings.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 
@@ -376,5 +382,28 @@ describe("undo is byte for byte while the file is as the change left it (I2)", (
     await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
     expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
     expect(read()).toContain('"x-note": "hullo"');
+  });
+});
+
+describe("the bytes an exact undo keeps (M6)", () => {
+  it("are at most 32 MiB in all, the oldest dropped first, and forgotten when the project closes", () => {
+    forgetProjectBytes();
+    expect(KEEP_TOTAL_BYTES).toBe(32 * 1024 * 1024);
+    const big = (fill: number) => Buffer.alloc(12 * 1024 * 1024, fill);
+    for (const fill of [1, 2, 3]) rememberBytes(big(fill));
+    expect(projectBytesKept().bytes).toBeLessThanOrEqual(KEEP_TOTAL_BYTES);
+    expect(projectBytesKept().count).toBe(2);
+    forgetProjectBytes();
+    expect(projectBytesKept()).toEqual({ count: 0, bytes: 0 });
+  });
+
+  it("an undo after the project closed (its bytes forgotten) runs the operation instead", async () => {
+    writeFileSync(file(), SAMPLE.replace(/\n}\s*$/, ',\n  "prefs": { "acme.a.b": 1e5 }\n}\n'));
+    const r = await applyProjectOperation(dir, set("acme.a.b", 2));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    forgetProjectBytes();
+    await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
+    expect(read()).toContain('"acme.a.b": 100000');
   });
 });
