@@ -81,6 +81,13 @@ export interface ReadOptions {
   setAside?: boolean;
 }
 
+/** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
+    ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */
+export function parseJsonText(text: string | Uint8Array): unknown {
+  const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
+  return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+}
+
 /**
  * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A leading UTF-8 BOM (some
  * Windows editors save one) is ignored. A broken file is copied to `<name>.bad` and removed; if
@@ -104,8 +111,7 @@ export async function readJsonFile<T>(
   }
   let value: T | undefined;
   try {
-    const text = bytes.toString("utf8");
-    value = parse(JSON.parse(text.startsWith("\uFEFF") ? text.slice(1) : text));
+    value = parse(parseJsonText(bytes));
   } catch {
     // corrupt JSON: handled below
   }
@@ -143,7 +149,9 @@ let tmpCount = 0;
 
 /** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
 const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
-const RETRY_MS = [50, 100, 200];
+/** Waits between tries of a busy rename: about 2 s in all, as long as a Windows antivirus scan
+    or the indexer can hold a freshly written file. Project writes use the same retry. */
+export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
 export async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
@@ -151,7 +159,7 @@ export async function renameWithRetry(io: SettingsIo, from: string, to: string):
       await io.rename(from, to);
       return;
     } catch (e) {
-      const wait = RETRY_MS[attempt];
+      const wait = RENAME_RETRY_MS[attempt];
       if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
@@ -230,7 +238,7 @@ const REAL_SYNC_IO: SyncIo = {
   sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
 };
 
-/** Shorter than `RETRY_MS`: Windows gives a session-end listener only so long. */
+/** Shorter than `RENAME_RETRY_MS`: Windows gives a session-end listener only so long. */
 const SYNC_RETRY_MS = [20, 50, 100];
 
 /**

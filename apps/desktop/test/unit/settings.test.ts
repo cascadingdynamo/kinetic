@@ -15,7 +15,13 @@ import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeyedFile, reasonOf } from "../../src/main/keyed-file.js";
+import {
+  ioOf,
+  KeyedFile,
+  RENAME_RETRY_MS,
+  reasonOf,
+  renameWithRetry,
+} from "../../src/main/keyed-file.js";
 import {
   addRecent,
   clampBounds,
@@ -446,6 +452,26 @@ describe("safe file writes", () => {
     await file.set("a.b.c", 1);
     expect(rename).toHaveBeenCalledTimes(3);
     expect(readJson("settings.json").values).toEqual({ "a.b.c": 1 });
+  });
+
+  it("keeps retrying a busy rename for about 2 s in all, as a Windows scanner can take (I5)", async () => {
+    expect(RENAME_RETRY_MS.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(1800);
+    expect(RENAME_RETRY_MS.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(2500);
+    vi.useFakeTimers();
+    try {
+      const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      let calls = 0;
+      const rename = async () => {
+        calls++;
+        if (calls <= RENAME_RETRY_MS.length) throw busy;
+      };
+      const done = renameWithRetry(ioOf({ rename }), "a", "b");
+      await vi.runAllTimersAsync();
+      await done;
+      expect(calls).toBe(RENAME_RETRY_MS.length + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("names common failures in plain words (M7)", () => {

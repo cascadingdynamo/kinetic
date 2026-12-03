@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -156,6 +157,14 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(await runMigrationIfNeeded(dir)).toBe("migrated");
     expectEveryValueInItsHome();
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("the v1 backup's rename is retried while a scanner holds it (I5)", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    const busy = Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    const rename = vi.fn(realRename).mockRejectedValueOnce(busy);
+    expect(await runMigrationIfNeeded(dir, { rename })).toBe("migrated");
+    expectEveryValueInItsHome();
   });
 
   it("a failed write of the v1 copy changes nothing, and a retry converges", async () => {
@@ -676,5 +685,90 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
     const again = await SettingsStores.load(dir);
     expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+});
+
+describe("every reader of the migration is BOM-safe and never writes over a file it couldn't use (C1, I1)", () => {
+  const BOM = "﻿";
+  const asRoot = typeof process.getuid === "function" && process.getuid() === 0;
+
+  it("a BOM'd v1 file migrates (it is not reset as corrupt), its backup byte for byte", async () => {
+    writeFileSync(join(dir, "settings.json"), BOM + fixtureText);
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
+    expect(r.user.values()[UI_SCALE_ID]).toBe(v1.uiScale);
+    expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(BOM + fixtureText);
+  });
+
+  it("a BOM'd machine.json a crashed run left keeps its values under the migrated ones", async () => {
+    writeFileSync(
+      join(dir, "machine.json"),
+      `${BOM}{ "version": 2, "values": { "acme.paths.cache": "/c" } }`,
+    );
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    await runMigrationIfNeeded(dir);
+    expect(readJson("machine.json").values).toEqual({
+      "acme.paths.cache": "/c",
+      "kinetic.editing.editorCommand": v1.editorCommand,
+    });
+  });
+
+  it("a corrupt state.json is set aside before the migrated state is written over it", async () => {
+    writeFileSync(join(dir, "state.json"), "{ nope");
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    await runMigrationIfNeeded(dir);
+    expect(readFileSync(join(dir, "state.json.corrupt"), "utf8")).toBe("{ nope");
+    expect(readJson("state.json").recent).toEqual(v1.recent);
+  });
+
+  it("a corrupt machine.json is set aside too; a second corrupt one never overwrites the first copy", async () => {
+    writeFileSync(join(dir, "machine.json.corrupt"), "older");
+    writeFileSync(join(dir, "machine.json"), "[1,");
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    await runMigrationIfNeeded(dir);
+    expect(readFileSync(join(dir, "machine.json.corrupt"), "utf8")).toBe("older");
+    expect(readFileSync(join(dir, "machine.json.corrupt.2"), "utf8")).toBe("[1,");
+    expect(readJson("machine.json").values).toEqual({
+      "kinetic.editing.editorCommand": v1.editorCommand,
+    });
+  });
+
+  it.skipIf(process.platform === "win32" || asRoot)(
+    "an unreadable machine.json (EACCES) is never written: the migration stops, the session runs in memory",
+    async () => {
+      writeFileSync(join(dir, "machine.json"), '{ "version": 2, "values": { "a.b.c": 1 } }');
+      chmodSync(join(dir, "machine.json"), 0o000);
+      writeFileSync(join(dir, "settings.json"), fixtureText);
+      try {
+        await expect(runMigrationIfNeeded(dir)).rejects.toThrow();
+        const r = await SettingsStores.load(dir);
+        expect(r.notices.map((n) => n.key)).toEqual(["settings.notice.notUpdated"]);
+        expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
+        expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
+      } finally {
+        chmodSync(join(dir, "machine.json"), 0o600);
+      }
+      expect(readJson("machine.json")).toEqual({ version: 2, values: { "a.b.c": 1 } });
+    },
+  );
+
+  it("a BOM'd v2 file an old build set aside is restored, then retired", async () => {
+    const v2 = `${BOM}{ "version": 2, "values": { "kinetic.output.runsKept": 42 } }`;
+    writeFileSync(join(dir, "settings.json.bad"), v2);
+    const r = await SettingsStores.load(dir);
+    expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
+    expect(readFileSync(join(dir, "settings.v2.json"), "utf8")).toBe(v2);
+    expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
+  });
+
+  it("a BOM'd set-aside v2 file is the base of a re-upgrade", async () => {
+    writeFileSync(
+      join(dir, "settings.json.bad"),
+      `${BOM}{ "version": 2, "values": { "kinetic.output.runsKept": 42 } }`,
+    );
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    await runMigrationIfNeeded(dir);
+    expect(readJson("settings.json").values["kinetic.output.runsKept"]).toBe(42);
   });
 });

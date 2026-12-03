@@ -86,7 +86,10 @@ async function loadFiles(
     await runMigrationIfNeeded(dir, io, log);
   } catch (e) {
     // the same merge as on disk, in memory: the files stay as they were for the next start
-    const plan = await planMigration(dir, (await readV1(dir))?.v1);
+    // a look only: nothing is set aside or written, and an unreadable file counts as missing
+    const plan = await planMigration(dir, (await readV1(dir))?.v1, { write: false }).catch(() =>
+      planMigration(dir, undefined, { write: false }),
+    );
     return {
       stores: {
         user: KeyedFile.inMemory(dir, "settings.json", plan.user.values),

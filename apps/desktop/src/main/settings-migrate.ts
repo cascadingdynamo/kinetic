@@ -27,10 +27,12 @@ import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
   ioOf,
   type KeyedContent,
+  parseJsonText,
   parseKeyed,
   renameWithRetry,
   type SettingsIo,
   writeJsonAtomic,
+  writeNewFile,
 } from "./keyed-file.js";
 
 // Maps, not objects: a v1 key named like an Object member ("constructor") must not match.
@@ -92,7 +94,7 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
   }
   let json: unknown;
   try {
-    json = JSON.parse(bytes.toString("utf8"));
+    json = parseJsonText(bytes);
   } catch {
     return undefined; // corrupt: the settings loader sets it aside
   }
@@ -103,24 +105,53 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
   return { bytes, v1: json };
 }
 
-/** A keyed file already there (from a crashed earlier run, say): its content, to merge into. */
-async function existingKeyed(dir: string, name: string) {
-  try {
-    return parseKeyed(JSON.parse(await fsp.readFile(join(dir, name), "utf8")));
-  } catch {
-    return undefined;
-  }
+/**
+ * How the migration reads a file it will write over. `write`: it will be written, so a file that
+ * is there but can't be used is first copied byte for byte to `<name>.corrupt` (then `.corrupt.2`,
+ * …), and one that can't be read at all throws (the migration stops; nothing is written over it).
+ * Without `write` (the in-memory fallback, or a read-only look) both just count as missing.
+ */
+interface ReadMode {
+  write: boolean;
 }
 
-async function existingState(dir: string): Promise<Record<string, unknown>> {
+/** `<dir>/<name>` parsed by `parse` (undefined: unusable), or undefined when it isn't there. */
+async function readExisting<T>(
+  dir: string,
+  name: string,
+  parse: (json: unknown) => T | undefined,
+  { write }: ReadMode,
+): Promise<T | undefined> {
+  const file = join(dir, name);
+  let bytes: Buffer;
   try {
-    const json: unknown = JSON.parse(await fsp.readFile(join(dir, "state.json"), "utf8"));
-    return typeof json === "object" && json !== null && !Array.isArray(json)
-      ? (json as Record<string, unknown>)
-      : {};
-  } catch {
-    return {};
+    bytes = await fsp.readFile(file);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT" || !write) return undefined;
+    throw e;
   }
+  let value: T | undefined;
+  try {
+    value = parse(parseJsonText(bytes));
+  } catch {
+    // not JSON: unusable, below
+  }
+  if (value === undefined && write)
+    await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes);
+  return value;
+}
+
+/** A keyed file already there (from a crashed earlier run, say): its content, to merge into. */
+const existingKeyed = (dir: string, name: string, mode: ReadMode) =>
+  readExisting(dir, name, parseKeyed, mode);
+
+const asRecord = (json: unknown) =>
+  typeof json === "object" && json !== null && !Array.isArray(json)
+    ? (json as Record<string, unknown>)
+    : undefined;
+
+async function existingState(dir: string, mode: ReadMode): Promise<Record<string, unknown>> {
+  return (await readExisting(dir, "state.json", asRecord, mode)) ?? {};
 }
 
 /**
@@ -141,14 +172,16 @@ async function setAsideV2(
   for (const name of names) {
     let bytes: Buffer;
     let content: KeyedContent | undefined;
+    let mtime: number;
     try {
       bytes = await fsp.readFile(join(dir, name));
-      content = parseKeyed(JSON.parse(bytes.toString("utf8")));
+      content = parseKeyed(parseJsonText(bytes));
+      if (content === undefined) continue;
+      // gone or unreadable since the listing: not a base (loading never throws for it)
+      mtime = (await fsp.stat(join(dir, name))).mtimeMs;
     } catch {
       continue;
     }
-    if (content === undefined) continue;
-    const mtime = (await fsp.stat(join(dir, name))).mtimeMs;
     if (best === undefined || mtime >= best.mtime) best = { mtime, name, bytes, content };
   }
   return best;
@@ -236,7 +269,7 @@ async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Pr
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     await io.writeFile(tmp, bytes);
-    await io.rename(tmp, path);
+    await renameWithRetry(io, tmp, path);
   } catch (e) {
     await fsp.rm(tmp, { force: true });
     throw e;
@@ -291,7 +324,7 @@ async function retireOne(dir: string, name: string, io: SettingsIo): Promise<voi
   let bytes: Buffer;
   try {
     bytes = await fsp.readFile(from);
-    if (parseKeyed(JSON.parse(bytes.toString("utf8"))) === undefined) return;
+    if (parseKeyed(parseJsonText(bytes)) === undefined) return;
   } catch {
     return; // not JSON, or unreadable: a reset's .bad copy, not ours to retire
   }
@@ -326,10 +359,14 @@ export interface MigrationPlan {
  * (machine.json, state.json) the base for theirs. On each base the v1 values go on top where they
  * differ from v0.6's and v0.7's defaults; recent projects are merged. With no v1 file, the bases alone.
  */
-export async function planMigration(dir: string, v1Json: unknown): Promise<MigrationPlan> {
+export async function planMigration(
+  dir: string,
+  v1Json: unknown,
+  mode: ReadMode = { write: true },
+): Promise<MigrationPlan> {
   const { user, machine, state } = migrateV1(v1Json);
-  const oldMachine = await existingKeyed(dir, "machine.json");
-  const oldState = await existingState(dir);
+  const oldMachine = await existingKeyed(dir, "machine.json", mode);
+  const oldState = await existingState(dir, mode);
   const nextState = overlay(oldState, state);
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
@@ -389,7 +426,7 @@ async function currentUser(dir: string): Promise<KeyedContent | undefined> {
     return undefined;
   }
   try {
-    return parseKeyed(JSON.parse(text.replace(/^\uFEFF/, "")));
+    return parseKeyed(parseJsonText(text));
   } catch {
     return undefined;
   }
@@ -404,7 +441,8 @@ async function currentUser(dir: string): Promise<KeyedContent | undefined> {
  * effort: a failed write is logged, and the next start tries again.
  */
 async function moveStateToSettings(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
-  const state = await existingState(dir);
+  // a state.json that can't be used is left to its loader (it sets it aside)
+  const state = await existingState(dir, { write: false });
   if (![...STATE_TO_USER.keys()].some((k) => Object.hasOwn(state, k))) return;
   try {
     const current = await currentUser(dir);
