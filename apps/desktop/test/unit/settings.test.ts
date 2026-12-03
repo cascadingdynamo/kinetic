@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -254,7 +255,8 @@ describe("StateStore.update", () => {
     expect(rename).toHaveBeenCalledTimes(1);
     const [from, to] = rename.mock.calls[0] as [string, string];
     expect(from).not.toBe(to);
-    expect(to).toBe(join(dir, "state.json"));
+    // the code writes to the real path: on Windows the temp folder's 8.3 short name is expanded
+    expect(to).toBe(realpathSync.native(join(dir, "state.json")));
     expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(before);
     expect(store.get().recent).toEqual(["/a"]);
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);
