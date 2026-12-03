@@ -475,7 +475,6 @@ describe("render host crashes", () => {
       cmd: "crash-during-render",
       dir,
       frame: 0,
-      delayMs: 1000,
     });
     expect(r.ok).toBe(false);
     expect(r.error?.message).toMatch(/render host (process )?(crashed|gone)/i);

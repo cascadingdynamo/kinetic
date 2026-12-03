@@ -178,6 +178,8 @@ function blank(src: string, mask: boolean): string {
 
 /** Blanks out comments, keeping positions (see {@link blank}). */
 export const stripComments = (src: string) => blank(src, false);
+/** Blanks out comments and the contents of quoted strings and regexes (templates are kept). */
+export const maskStrings = (src: string) => blank(src, true);
 
 const OPEN: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
 const CLOSE = new Set([")", "]", "}"]);
@@ -191,7 +193,7 @@ function skipQuote(s: string, i: number): number {
 }
 
 /** The index of the bracket closing the one at `open`, or -1. Quoted strings are skipped. */
-function matchClose(s: string, open: number): number {
+export function matchClose(s: string, open: number): number {
   let depth = 0;
   for (let i = open; i < s.length; i++) {
     const c = s[i] as string;
@@ -222,7 +224,7 @@ function statementEnd(s: string, from: number): number {
 }
 
 /** Splits `s` at top-level occurrences of any character in `seps`. */
-function splitTop(s: string, seps: string): string[] {
+export function splitTop(s: string, seps: string): string[] {
   const parts: string[] = [];
   let depth = 0;
   let from = 0;

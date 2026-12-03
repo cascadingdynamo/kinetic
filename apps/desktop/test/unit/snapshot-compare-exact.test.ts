@@ -2,12 +2,12 @@
  * The kit snapshot comparison is exact: one pixel off by one colour unit is a difference, so a
  * retheme can't pass as "match", and `--update` writes the new baseline.
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it } from "vitest";
-import { compareShot, MATCH_OPTIONS } from "../integration/snapshot-report.js";
+import { compareShot, keepFailedShot, MATCH_OPTIONS } from "../integration/snapshot-report.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -109,5 +109,34 @@ describe("kit snapshot comparison", () => {
     expect(compareShot("shot", png([22, 24, 29]), d, { update: false, soft: false }).status).toBe(
       "match",
     );
+  });
+});
+
+describe("a failing shot is kept under its own name", () => {
+  it("writes the actual image and the diff with a timestamp, so a later run can't overwrite them", () => {
+    const d = mkdtempSync(join(tmpdir(), "kinetic-snap-"));
+    dirs.push(d);
+    writeFileSync(join(d, "shot.png"), png([22, 24, 29]));
+    const r = compareShot("shot", png([22, 24, 29], [255, 0, 0]), d, {
+      update: false,
+      soft: false,
+    });
+    expect(r.status).toBe("changed");
+    const out = join(d, "out");
+    const first = keepFailedShot(r, out, new Date("2026-12-03T10:20:30.456Z"));
+    const second = keepFailedShot(r, out, new Date("2026-12-03T10:20:31.000Z"));
+    // a name without ':' (Windows), ending .png; the diff ends .diff.png (both gitignored)
+    expect(first).toEqual([
+      join(out, "shot.failed-2026-12-03T10-20-30-456Z.png"),
+      join(out, "shot.failed-2026-12-03T10-20-30-456Z.diff.png"),
+    ]);
+    expect(second[0]).not.toBe(first[0]);
+    expect(readdirSync(out).sort()).toEqual([
+      "shot.failed-2026-12-03T10-20-30-456Z.diff.png",
+      "shot.failed-2026-12-03T10-20-30-456Z.png",
+      "shot.failed-2026-12-03T10-20-31-000Z.diff.png",
+      "shot.failed-2026-12-03T10-20-31-000Z.png",
+    ]);
+    expect(readFileSync(first[0] ?? "")).toEqual(r.actual);
   });
 });

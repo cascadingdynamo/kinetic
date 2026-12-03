@@ -6,11 +6,13 @@ import { app, BrowserWindow } from "electron";
 import { loadProjectFolder } from "../../src/main/project-folder.js";
 import { RenderHost } from "../../src/main/render-host.js";
 import { startApp } from "../../src/main/start.js";
+import type { HostReply } from "../../src/worker/protocol.js";
+import { REPLY_CHANNEL } from "../../src/worker/protocol.js";
 
 type Cmd =
   | { id: number; cmd: "render"; dir: string; frame: number }
   | { id: number; cmd: "export"; dir: string; out: string; abortAt?: number }
-  | { id: number; cmd: "crash-during-render"; dir: string; frame: number; delayMs: number }
+  | { id: number; cmd: "crash-during-render"; dir: string; frame: number }
   | { id: number; cmd: "hang-host-then-render"; dir: string; frame: number }
   | { id: number; cmd: "render-with-own-host"; dir: string; frame: number; stallTimeoutMs: number }
   | { id: number; cmd: "hold-cold-host-then-render"; dir: string; frame: number; holdMs: number }
@@ -64,12 +66,31 @@ app.whenReady().then(async () => {
         }
       }
       case "crash-during-render": {
+        // The host's "loaded" reply: the worker has the project, and the host's next step is
+        // the draw that freezes. Killing the host after it is killing it during the render.
+        const windows = BrowserWindow.getAllWindows();
+        let onReply: (_e: unknown, msg: HostReply) => void = () => {};
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const loaded = new Promise<void>((resolve, reject) => {
+          onReply = (_e, msg) => {
+            if (msg.type === "loaded") resolve();
+          };
+          for (const w of windows) w.webContents.ipc.on(REPLY_CHANNEL, onReply);
+          // the bound: fails the command (a timer that rejects, not a sleep)
+          timer = setTimeout(
+            () => reject(new Error("crash-during-render: the host never loaded the job")),
+            30_000,
+          );
+        }).finally(() => {
+          clearTimeout(timer);
+          for (const w of windows) w.webContents.ipc.off(REPLY_CHANNEL, onReply);
+        });
         const pending = host.renderFrame(await loadProjectFolder(c.dir), c.frame);
         const settled = pending.then(
           () => ({ ok: true }),
           (e: unknown) => ({ ok: false, error: errInfo(e) }),
         );
-        await new Promise((r) => setTimeout(r, c.delayMs));
+        await loaded;
         // SIGKILL, not forcefullyCrashRenderer(): on SteamOS a crashing renderer is held by the
         // system core-dump hook for over a minute before Electron sees it gone.
         for (const w of BrowserWindow.getAllWindows()) {

@@ -13,7 +13,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, newProfileDir } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  newProfileDir,
+} from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 const temps: string[] = [];
@@ -75,7 +81,9 @@ describe("Output run log", () => {
     const latest = join(diagnosticsDir, "output", "latest.jsonl");
     const wanted =
       "Couldn't read safe zones from broken.json: It isn't valid JSON: the first mistake is on line 3, column 1.";
-    await vi.waitFor(() => expect(lines(latest).map((l) => l.text)).toContain(wanted));
+    await vi.waitFor(() => expect(lines(latest).map((l) => l.text)).toContain(wanted), {
+      timeout: INPUT_WAIT_MS,
+    });
     // The bridge call itself: names and parsed JSON only, and a second read adds no Output line.
     const files = (await app.ui(
       "window.kinetic.library.safeZones().then((f) => f.map((e) => [e.file, 'json' in e]))",
@@ -92,8 +100,10 @@ describe("Output run log", () => {
     const app = await launchApp({ size: [1280, 800], diagnosticsDir, folder: EXAMPLE_PROJECT });
     apps.push(app);
     const latest = join(diagnosticsDir, "output", "latest.jsonl");
-    await vi.waitFor(() =>
-      expect(lines(latest).map((l) => l.text)).toEqual([expect.stringMatching(/^Opened \S+/)]),
+    await vi.waitFor(
+      () =>
+        expect(lines(latest).map((l) => l.text)).toEqual([expect.stringMatching(/^Opened \S+/)]),
+      { timeout: INPUT_WAIT_MS },
     );
     const runs = readdirSync(join(diagnosticsDir, "output")).filter((f) => f.startsWith("run-"));
     expect(runs).toHaveLength(1);
@@ -124,8 +134,9 @@ describe("Output run log", () => {
     const diagnosticsDir = temp();
     const app = await launchApp({ size: [1280, 800], diagnosticsDir, folder: EXAMPLE_PROJECT });
     apps.push(app);
-    await vi.waitFor(async () =>
-      expect(await app.ui("!document.querySelector('[data-start-screen]')")).toBe(true),
+    await vi.waitFor(
+      async () => expect(await app.ui("!document.querySelector('[data-start-screen]')")).toBe(true),
+      { timeout: INPUT_WAIT_MS },
     );
     await app.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
     const crashes = join(diagnosticsDir, "crashes");
@@ -135,7 +146,7 @@ describe("Output run log", () => {
         : undefined;
       return id ? join(crashes, id, "report.json") : undefined;
     };
-    await vi.waitFor(() => expect(reportFile()).toBeDefined());
+    await vi.waitFor(() => expect(reportFile()).toBeDefined(), { timeout: INPUT_WAIT_MS });
     const report = JSON.parse(readFileSync(reportFile() as string, "utf8")) as {
       id: string;
       outputTail?: { text: string }[];

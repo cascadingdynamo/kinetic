@@ -2,7 +2,7 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md` for background).
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-03-after-v0.7.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` for background).
 
 **Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 
@@ -94,7 +94,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always, `=xvfb` forces Xvfb as CI does)
-- `npm run test:integration:stress -- [files...] [--load N] [--runs R]` runs the integration tests R times under full CPU load to shake out races; refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
+- `npm run test:integration:stress -- [files...] [--load N] [--runs R] [--gpu-delay S]` runs the integration tests R times under full CPU load to shake out races (`--gpu-delay` also starts the GPU process late, as a cold CI disk does); refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
 - `npm run docs:check` doc references, doc map, orphans, generated docs, that the old working name is gone (outside history folders), and that every task of a new plan has a risk tier; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report

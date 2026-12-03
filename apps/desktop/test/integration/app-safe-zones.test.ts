@@ -283,8 +283,13 @@ describe("safe zones: library and keyboard", () => {
     );
     await a.waitFor(`!${MENU}`);
     writeFileSync(join(lib, "later.json"), JSON.stringify(userSet("Later Kit")));
+    // The library read done before the menu opens. The chooser waits only 150 ms for its own
+    // read, and a read that ends later leaves the open menu as it is (the next test pins that).
+    // Under load that read takes longer, so the menu would open on the old list, and no wait
+    // here could ever see the new row while it stays open.
+    await a.ui("window.__kineticPreview.reloadZoneLibrary().then(() => true)");
     await openMenu(a);
-    await a.waitFor(`${labels}.includes("Later Kit")`, { label: "new file listed" });
+    expect(await a.ui(labels), "new file listed").toContain("Later Kit");
     await a.ui(
       `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
     );

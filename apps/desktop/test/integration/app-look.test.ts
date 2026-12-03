@@ -10,8 +10,10 @@ import {
   ANIMATIONS_DONE,
   type AppHarness,
   EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
+  OPEN_WAIT_MS,
   tabInto,
 } from "./app-harness.js";
 
@@ -119,7 +121,7 @@ describe("look", () => {
     await vi.waitFor(
       async () =>
         expect(((await app?.ui("window.devicePixelRatio")) as number) / base).toBeCloseTo(1.25, 1),
-      { timeout: 5000 },
+      { timeout: INPUT_WAIT_MS },
     );
     await expect(app.ui("window.kinetic.window.setZoom(9)")).rejects.toThrow();
   });
@@ -130,7 +132,7 @@ describe("look", () => {
     app.input({ type: "keyUp", keyCode: "Tab" });
     await vi.waitFor(
       async () => expect(await app?.ui("document.activeElement?.tagName")).toBe("BUTTON"),
-      { timeout: 5000 },
+      { timeout: INPUT_WAIT_MS },
     );
     const ring = (await app.ui(
       "(() => { const s = getComputedStyle(document.activeElement); return [s.outlineStyle, s.outlineWidth]; })()",
@@ -158,7 +160,7 @@ describe("look", () => {
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
           "Open project (Ctrl+O)",
         ),
-      { timeout: 5000 },
+      { timeout: INPUT_WAIT_MS },
     );
     await app.waitFor(
       "getComputedStyle(document.querySelector('[role=tooltip]')).visibility === 'visible'",
@@ -175,8 +177,12 @@ describe("kit behaviour", () => {
   const openKit = async () => {
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
     await app.ui("location.hash = '#kit'");
-    await vi.waitFor(async () =>
-      expect(await app?.ui("!!document.querySelector('.k-dock [aria-haspopup=menu]')")).toBe(true),
+    await vi.waitFor(
+      async () =>
+        expect(await app?.ui("!!document.querySelector('.k-dock [aria-haspopup=menu]')")).toBe(
+          true,
+        ),
+      { timeout: INPUT_WAIT_MS },
     );
     return app;
   };
@@ -193,26 +199,38 @@ describe("kit behaviour", () => {
     const a = await openKit();
     await a.ui("document.querySelector('.k-dock [aria-haspopup=menu]').focus()");
     key(a, "Space");
-    await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"));
+    await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await focused(a)).toEqual({
       role: "menuitem",
       text: "Zoom to fitShift+Z",
       outline: "solid 2px",
     });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual sizeCtrl+1"));
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual sizeCtrl+1"), {
+      timeout: INPUT_WAIT_MS,
+    });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full screenF11"));
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full screenF11"), {
+      timeout: INPUT_WAIT_MS,
+    });
     key(a, "Down"); // the disabled "Reset layout" takes focus too (aria-disabled), so it is heard
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset layout"));
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset layout"), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
     key(a, "Enter"); // does nothing: the menu stays open on it
     await a.settle();
     expect((await focused(a)).text).toBe("Reset layout");
     key(a, "Down"); // wraps
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to fitShift+Z"));
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to fitShift+Z"), {
+      timeout: INPUT_WAIT_MS,
+    });
     key(a, "Escape");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("View menu"));
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("View menu"), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await a.ui("document.querySelectorAll('.k-menu:not(.k-menu--inline)').length")).toBe(0);
   });
 
@@ -307,7 +325,7 @@ describe("menu highlight", () => {
           EXAMPLE_PROJECT,
         ]);
       },
-      { timeout: 15000 },
+      { timeout: OPEN_WAIT_MS },
     );
     return app;
   };
@@ -342,8 +360,9 @@ describe("menu highlight", () => {
       button: "left",
       clickCount: 1,
     });
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    await vi.waitFor(
+      async () => expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+      { timeout: INPUT_WAIT_MS },
     );
     expect(await a.ui(FIRST)).toEqual({ focused: false, bg: "rgba(0, 0, 0, 0)" });
     // The pointer is on the title, not an item: hovering an item still highlights it.
@@ -352,8 +371,9 @@ describe("menu highlight", () => {
       (await a.ui(`(() => { const r = document.querySelector('[role=menu] [role=menuitem]').getBoundingClientRect();
       return [Math.round(r.left + 20), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: r[0] as number, y: r[1] as number });
-    await vi.waitFor(async () =>
-      expect(await a.ui(FIRST)).not.toMatchObject({ bg: "rgba(0, 0, 0, 0)" }),
+    await vi.waitFor(
+      async () => expect(await a.ui(FIRST)).not.toMatchObject({ bg: "rgba(0, 0, 0, 0)" }),
+      { timeout: INPUT_WAIT_MS },
     );
   });
 
@@ -365,8 +385,9 @@ describe("menu highlight", () => {
     a.input({ type: "mouseMove", x, y });
     a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+    await vi.waitFor(
+      async () => expect(await a.ui("document.activeElement?.getAttribute('role')")).toBe("menu"),
+      { timeout: INPUT_WAIT_MS },
     );
   };
   const press = (a: AppHarness, keyCode: string) => {
@@ -382,7 +403,9 @@ describe("menu highlight", () => {
     const first = items[0];
     expect(first).toBeDefined();
     press(a, "Down");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(first?.text));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(first?.text), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await a.ui(FIRST)).toMatchObject({ focused: true });
   });
 
@@ -393,7 +416,9 @@ describe("menu highlight", () => {
     const last = items.at(-1);
     expect(last).toBeDefined();
     press(a, "Up");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(last?.text));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(last?.text), {
+      timeout: INPUT_WAIT_MS,
+    });
   });
 
   it("opened by click, Enter and Space do nothing", async () => {
@@ -421,9 +446,13 @@ describe("menu highlight", () => {
       return [Math.round(b.left + 20), Math.round(b.top + b.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: (p[0] as number) + 1, y: p[1] as number });
     a.input({ type: "mouseMove", x: p[0] as number, y: p[1] as number });
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at]?.text));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at]?.text), {
+      timeout: INPUT_WAIT_MS,
+    });
     press(a, "Down");
-    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at + 1]?.text));
+    await vi.waitFor(async () => expect(await a.ui(ACTIVE)).toBe(items[at + 1]?.text), {
+      timeout: INPUT_WAIT_MS,
+    });
     // The pointer still rests on the hovered item, but only the focused (next) one looks selected.
     const bgs = (await a.ui(
       "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => getComputedStyle(b).backgroundColor)",
@@ -437,7 +466,9 @@ describe("menu highlight", () => {
     await a.ui("document.querySelector('.k-menubar-btn').focus()");
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
-    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }));
+    await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }), {
+      timeout: INPUT_WAIT_MS,
+    });
     const lit = (await a.ui(FIRST)) as { bg: string };
     expect(lit.bg).not.toBe("rgba(0, 0, 0, 0)");
     await shot(a, "after-menu-keyboard.png");
@@ -462,13 +493,15 @@ describe.skipIf(!shots).each([
       await first.quit();
       app = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height], userDataDir });
       await app.ui("location.hash = '#kit'");
-      await vi.waitFor(async () =>
-        expect(await app?.ui("!!document.querySelector('.k-kit')")).toBe(true),
+      await vi.waitFor(
+        async () => expect(await app?.ui("!!document.querySelector('.k-kit')")).toBe(true),
+        { timeout: INPUT_WAIT_MS },
       );
       // Keyboard focus on the first control of the showcase (Play; the menu bar comes before it): shows the focus ring and its tooltip.
       await tabInto(app, ".k-kit");
-      await vi.waitFor(async () =>
-        expect(await app?.ui("!!document.querySelector('[role=tooltip]')")).toBe(true),
+      await vi.waitFor(
+        async () => expect(await app?.ui("!!document.querySelector('[role=tooltip]')")).toBe(true),
+        { timeout: INPUT_WAIT_MS },
       );
       await app.waitFor(ANIMATIONS_DONE, { label: "the tooltip's fade finished" });
       mkdirSync(shots as string, { recursive: true });
@@ -950,7 +983,7 @@ describe.each([
     await vi.waitFor(
       () => expect(log()).toMatch(/panel tab crashed.*test\.badged.*badge on purpose/),
       {
-        timeout: 5000,
+        timeout: INPUT_WAIT_MS,
       },
     );
   });
