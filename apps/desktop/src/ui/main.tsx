@@ -13,6 +13,7 @@ import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
+import { startPage } from "./page-start.js";
 import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
@@ -74,7 +75,10 @@ exposeForTests("__kineticTest", {
     return testInput?.lastPointer ?? null;
   },
   /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
-  unmountApp: () => appRoot?.unmount(),
+  unmountApp: () => {
+    disposed = true;
+    appRoot?.unmount();
+  },
 });
 
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
@@ -114,27 +118,21 @@ function startFailed(step: string, error: unknown): void {
 }
 
 // The stored settings load first, then the chosen language, so the first render already uses
-// both (neither rejects: on a failure the defaults and English are in use). Kinetic's own
-// commands, check sources and status items come next, before any extension, so none can take
-// their ids or keys. The built-in features start after them and before the first render: their
-// titles (`api.t`) are in the chosen language, and their panels exist when the saved layout is
-// restored. Whatever fails on the way, the window renders.
+// both (on a failure the defaults and English are in use). Kinetic's own commands, check sources
+// and status items come next, before any extension, so none can take their ids or keys. The
+// built-in features start after them and before the first render: their titles (`api.t`) are in
+// the chosen language, and their panels exist when the saved layout is restored. Whatever fails
+// on the way is logged and the window renders (page-start.ts); after the test hook `unmountApp`
+// nothing more starts.
 const root = document.getElementById("root");
 const appRoot = root ? createRoot(root) : null;
-void loadSettings()
-  .then(() => loadLanguage())
-  .then(() => {
-    // Separate steps: a failed core still lets the extensions try (and says which step broke);
-    // the shell then refuses to mount (start.ts), so the smoke run fails on a broken core.
-    try {
-      startCore();
-    } catch (e) {
-      startFailed("core", e);
-    }
-    try {
-      activateExtensions(BUILT_IN_EXTENSIONS);
-    } catch (e) {
-      startFailed("extensions", e);
-    }
-    appRoot?.render(<App menuBar={<MenuBar />} />);
-  });
+let disposed = false;
+void startPage({
+  loadSettings,
+  loadLanguage,
+  startCore,
+  startExtensions: () => activateExtensions(BUILT_IN_EXTENSIONS),
+  render: () => appRoot?.render(<App menuBar={<MenuBar />} />),
+  failed: startFailed,
+  disposed: () => disposed,
+});
