@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { REAL_IO } from "../../src/main/atomic-file.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { StateStore } from "../../src/main/state.js";
@@ -39,23 +40,50 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** Reads refused with EBUSY while the file's name is in `locked`. */
+/** File steps under way on the real disk (through `io`): fake time waits for them. */
+let ioBusy = 0;
+const counted =
+  <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
+  async (...args: A): Promise<R> => {
+    ioBusy++;
+    try {
+      return await f(...args);
+    } finally {
+      ioBusy--;
+    }
+  };
+
+/** The real file steps, counted; reads refused with EBUSY while the file's name is in `locked`. */
 const io = {
-  readFile: async (path: string) => {
+  readFile: counted(async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
     return readFileSync(path);
-  },
+  }),
+  writeFile: counted(REAL_IO.writeFile),
+  rename: counted(REAL_IO.rename),
+  rm: counted(REAL_IO.rm),
 };
 const keyed = (values: Record<string, unknown>) =>
   `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 const realTick = () => new Promise<void>((r) => setImmediate(r));
 
-/** Lets real file steps finish between fake timer steps (never waits on a fake timer: a try
-    may be waiting on one, such as a pending file's delete being tried again). */
+/** Real time a step waits at most for file work (a hung step fails the test, not this loop). */
+const STEP_WAIT_MS = 10_000;
+
+/**
+ * Lets real file steps finish before fake time moves on. A try to read a locked file, and the
+ * save it starts, run on the real disk, which can be slow (Windows: a flush, a scanner on a new
+ * file); moving fake time on meanwhile would run out a test's budget of fake time before the disk
+ * is done (Windows CI saw it). So it waits while a step through `io` is under way, never on a
+ * fake timer (a delete or rename tried again waits on one, which only moving the clock ends).
+ */
 async function settle() {
-  for (let i = 0; i < 100; i++) await realTick();
+  const start = Date.now();
+  for (let i = 0; i < 20; i++) await realTick();
+  while (ioBusy > 0 && Date.now() - start < STEP_WAIT_MS) await realTick();
+  for (let i = 0; i < 20; i++) await realTick();
 }
 
 /** Moves fake time on by `ms`, in small steps. */
@@ -76,9 +104,9 @@ async function advanceUntil(done: () => boolean, ms: number): Promise<boolean> {
 }
 
 /**
- * Runs `p` to its end. Fake time moves on only while the real file steps are done and `p` still
- * waits (the start's read retries): moving it while a slow disk (Windows) is still writing would
- * make the background tries' schedule depend on the disk's speed.
+ * Runs `p` to its end, moving fake time on (for the start's read retries) only between its file
+ * steps (`settle`): moving it while a slow disk (Windows) is still writing would make the
+ * background tries' schedule depend on the disk's speed.
  */
 async function run<T>(p: Promise<T>): Promise<T> {
   let done = false;
@@ -91,7 +119,7 @@ async function run<T>(p: Promise<T>): Promise<T> {
     },
   );
   for (let t = 0; t < 10_000; t += 50) {
-    for (let i = 0; i < 200 && !done; i++) await realTick();
+    await settle();
     if (done) break;
     await vi.advanceTimersByTimeAsync(50);
   }
@@ -405,6 +433,7 @@ describe("a pending file at a start that repairs the file (P3)", () => {
       writeFileSync(join(dir, "settings.json.backup"), good);
       await quitWhileLocked();
       const denied = {
+        ...io,
         readFile: async (path: string) => {
           if (path === join(dir, "settings.json"))
             throw Object.assign(new Error("denied"), { code: "EACCES" });
@@ -427,6 +456,7 @@ describe("a pending file at a start that repairs the file (P3)", () => {
     utimesSync(join(dir, "settings.json"), t, t);
     // the file can't be read now (no backup): the unreadable notice, and the stale one
     const failing = {
+      ...io,
       readFile: async (path: string) => {
         if (path === join(dir, "settings.json"))
           throw Object.assign(new Error("io"), { code: "EIO" });
