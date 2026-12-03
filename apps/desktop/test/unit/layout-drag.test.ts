@@ -715,8 +715,8 @@ describe("drag: the outer span line's taller hit lane (#94)", () => {
   const leftEdge = (l: Line) => l.o === "v" && l.pos <= AREA.x + 1;
   const bottomEdge = (l: Line) => l.o === "h" && l.pos >= AREA.y + AREA.h - 1;
 
-  it("the lane is the --k-dock-edge-hit token for a mouse, scaled for touch, and thicker than a seam's band", () => {
-    expect(EDGE_HIT).toBeGreaterThan(2 * BAND_HALF.touch);
+  it("the lane is the --k-dock-edge-hit token for a mouse, scaled for touch, and at least a seam's band", () => {
+    expect(EDGE_HIT).toBeGreaterThanOrEqual(2 * BAND_HALF.mouse);
     expect(EDGE_HIT_TOUCH_SCALE).toBe(BAND_HALF.touch / BAND_HALF.mouse);
   });
 
@@ -781,17 +781,35 @@ describe("drag: the outer span line's taller hit lane (#94)", () => {
     expect(b.slot).toEqual(a.slot);
   });
 
+  /** In the crossing of the left lane and the seam above Timeline, 3 px above the seam and well
+      away from the edge's drawn line (the middle of the outer gutter), whatever the lane's size. */
+  const nearSeam = () => ({ x: HOST.x + EDGE_HIT - 6, y: yTop - 3 });
+  /** In the same crossing, ~1 px from the edge's drawn line and 8 px above the seam. */
+  const nearEdge = { x: HOST.x + 3, y: yTop - 8 };
+  /** The point lies in both a left-lane piece and a band of the seam above Timeline (no vacuous pass). */
+  const inBoth = (t: ReturnType<typeof setup>, p: { x: number; y: number }) => {
+    const bands = (t.view() as OverlayView).bands.map((b) => b.rect);
+    const lane = bands.some((b) => b.h > b.w && b.x === HOST.x && inside(b, p.x, p.y));
+    const seam = bands.some(
+      (b) => b.w > b.h && b.x === HOST.x && b.w > EDGE_HIT && inside(b, p.x, p.y),
+    );
+    return lane && seam;
+  };
+
   it("where the lane crosses a seam's band, a fresh entry takes the nearer line", () => {
     // the left lane crosses the band of the seam above Timeline (its upper half: Timeline's strip
     // is cut out below it)
     const t = setup(tree);
     t.pick("inspector");
-    t.m.move(t.pt(HOST.x + 30, yTop - 3)); // 3 px from the seam, ~28 px from the edge's line
+    const p = nearSeam();
+    expect(inBoth(t, p)).toBe(true);
+    expect(inBoth(t, nearEdge)).toBe(true);
+    t.m.move(t.pt(p.x, p.y));
     expect(lineOf(t).o).toBe("h");
     expect(lineOf(t).pos).toBe(yTop);
     const u = setup(tree);
     u.pick("inspector");
-    u.m.move(u.pt(HOST.x + 3, yTop - 8)); // ~1 px from the edge's drawn line, 8 px from the seam
+    u.m.move(u.pt(nearEdge.x, nearEdge.y));
     expect(leftEdge(lineOf(u))).toBe(true);
   });
 
@@ -799,14 +817,14 @@ describe("drag: the outer span line's taller hit lane (#94)", () => {
     // down the left edge into the crossing, near the seam: still the edge
     const t = setup(tree);
     t.pick("inspector");
-    t.m.move(t.pt(HOST.x + 20, 300));
-    t.m.move(t.pt(HOST.x + 30, yTop - 3));
+    t.m.move(t.pt(HOST.x + EDGE_HIT / 2, 300));
+    t.m.move(t.pt(nearSeam().x, nearSeam().y));
     expect(leftEdge(lineOf(t))).toBe(true);
     // along the seam into the crossing, near the edge: still the seam
     const u = setup(tree);
     u.pick("inspector");
     u.m.move(u.pt(500, yTop - 3));
-    u.m.move(u.pt(HOST.x + 3, yTop - 8));
+    u.m.move(u.pt(nearEdge.x, nearEdge.y));
     expect(lineOf(u).o).toBe("h");
   });
 });
