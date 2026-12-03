@@ -184,16 +184,49 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
       </span>
       <span className="k-settings-reset">
         {changed && (
-          <IconButton
-            size="sm"
-            icon={<ResetIcon size="sm" />}
+          <ResetButton
             label={t("settings.row.reset", { value: defaultText })}
-            data-reset
-            onClick={reset}
+            onReset={reset}
+            onGone={() => {
+              // only when it is this row's button that has the focus
+              const at = document.activeElement;
+              if (at?.matches("[data-reset]") && row.current?.contains(at))
+                row.current.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+            }}
           />
         )}
       </span>
     </div>
+  );
+}
+
+/**
+ * The row's reset button. It goes when the value is back at its default, by its own click or by
+ * another route (Ctrl+Z on a project setting, the settings file changed, another window).
+ * `onGone` runs just before it leaves the page: if it has the focus then, the row moves it to its
+ * control, so it never falls to the page.
+ */
+function ResetButton({
+  label,
+  onReset,
+  onGone,
+}: {
+  label: Text<"aria">;
+  onReset: () => void;
+  onGone: () => void;
+}) {
+  const gone = useRef(onGone);
+  gone.current = onGone;
+  // a layout effect's cleanup runs while the button is still in the page, so it still has the focus
+  useLayoutEffect(() => () => gone.current(), []);
+  return (
+    <IconButton
+      size="sm"
+      icon={<ResetIcon size="sm" />}
+      label={label}
+      data-reset
+      onClick={onReset}
+    />
   );
 }
 

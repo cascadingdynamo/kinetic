@@ -207,7 +207,7 @@ describe("badges", () => {
     // what the setting is, never whether its value differs from the default
     expect(rowBadges(flag).place).toEqual({
       kind: "history",
-      words: "Saved in this project; Ctrl+Z undoes a change",
+      words: "Saved in this project; Ctrl+Z undoes changes to it",
     });
     expect(rowBadges(flag).extension).toBe("Added by the extension “acme”");
   });
@@ -224,7 +224,7 @@ describe("a row never marks a value as changed from its default", () => {
     expect(out).not.toMatch(/-state"/);
     // reset stays reachable (shown on hover or focus by settings.css)
     expect(out).toMatch(/data-reset/);
-    expect(out).toMatch(/aria-label="Reset to On"/);
+    expect(out).toMatch(/aria-label="Reset to Default \(On\)"/);
   });
   it("a setting at its default has no reset button, its slot kept", () => {
     const out = html();

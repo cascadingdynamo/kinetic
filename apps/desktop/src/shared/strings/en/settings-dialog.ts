@@ -104,9 +104,9 @@ export const settingsDialog = {
     note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
   },
   "settings.row.reset": {
-    text: "Reset to {value}",
-    slot: "button",
-    note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to: 100%, On, English...",
+    text: "Reset to Default ({value})",
+    slot: "aria",
+    note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to, as shown: 100%, On, English...",
   },
   "settings.row.restart": {
     text: "Applies after Kinetic restarts",
@@ -119,7 +119,7 @@ export const settingsDialog = {
     note: "Tooltip of the badge (a computer screen) on a setting kept per computer, such as the editor command; Export Settings… leaves it out.",
   },
   "settings.row.history": {
-    text: "Saved in this project; Ctrl+Z undoes a change",
+    text: "Saved in this project; Ctrl+Z undoes changes to it",
     slot: "status",
     note: "Tooltip of the badge (a curled arrow) on every project setting: it is saved in the project, and a change to it is in the project's undo history.",
   },
@@ -136,22 +136,22 @@ export const settingsDialog = {
   "settings.value.on": {
     text: "On",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Reset to On'.",
+    note: "How an on/off setting's default is named in 'Reset to Default (On)'.",
   },
   "settings.value.off": {
     text: "Off",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Reset to Off'.",
+    note: "How an on/off setting's default is named in 'Reset to Default (Off)'.",
   },
   "settings.value.empty": {
     text: "Empty",
     slot: "label",
-    note: "How an empty text setting's default is named in 'Reset to Empty'.",
+    note: "How an empty text setting's default is named in 'Reset to Default (Empty)'.",
   },
   "settings.value.mb": {
     text: "{value, number} MB",
     slot: "label",
-    note: "A size in megabytes, shown with a setting's slider and in its default ('Reset to 2 MB'). {value} is the number.",
+    note: "A size in megabytes, shown with a setting's slider and in its default ('Reset to Default (2 MB)'). {value} is the number.",
   },
   "settings.unit.mb": {
     text: "MB",

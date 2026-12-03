@@ -432,6 +432,33 @@ describe("settings dialog", () => {
     }
   });
 
+  it("the focus on reset stays in the row when the value goes back to its default by another route", async () => {
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [INCLUDE]: false } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      const control = `document.querySelector('${row(INCLUDE)} [role=switch]')`;
+      await until(app, `document.activeElement === ${control}`);
+      press(app, "Tab");
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [data-reset]')`,
+      );
+      // reset elsewhere (as another window or a file change would): main tells the page
+      await app.ui(`window.kinetic.settings.reset("user", ${JSON.stringify(INCLUDE)})`);
+      await until(app, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+      await until(app, `document.activeElement === ${control}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
+  });
+
   it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SYSTEM)} })`);
