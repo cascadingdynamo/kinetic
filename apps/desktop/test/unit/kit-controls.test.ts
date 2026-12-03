@@ -8,6 +8,7 @@ import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/I
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
+import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
@@ -138,6 +139,24 @@ describe("IconButton caption (an icon and a name at one width)", () => {
   });
 });
 
+describe("a tooltip that only repeats the accessible name describes nothing", () => {
+  it("the same words, or the start of a 'label: value' name, repeat it", () => {
+    expect(titleRepeatsName("Play", "Play")).toBe(true);
+    expect(titleRepeatsName("Play", " Play ")).toBe(true);
+    // a caption or text button: name "Safe Zones: Reels", tooltip "Safe Zones" (or the whole name)
+    expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones")).toBe(true);
+    expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones: Reels")).toBe(true);
+    expect(titleRepeatsName("Zoom: Fit", "Zoom")).toBe(true);
+  });
+
+  it("anything that adds words still describes", () => {
+    expect(titleRepeatsName("Frame 3", "Double-click to edit")).toBe(false);
+    expect(titleRepeatsName("Safe", "Safe Zones")).toBe(false);
+    expect(titleRepeatsName("Safe Zones Folder", "Safe Zones")).toBe(false);
+    expect(titleRepeatsName("Safe Zones: Reels", "")).toBe(false);
+  });
+});
+
 describe("Menu choosers", () => {
   const menu = (items: MenuEntry[], width?: "chooser") =>
     renderToStaticMarkup(
@@ -207,6 +226,9 @@ describe("Menu choosers", () => {
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('<span class="k-menu-badge" aria-hidden="true">F</span>');
     expect(html).toContain("k-menu--badges");
+    // aria-description already says the hint: the tooltip around the item adds no second copy
+    expect(html).not.toContain("k-visually-hidden");
+    expect(html).not.toMatch(/(id|aria-describedby)="[^"]*-desc"/);
   });
 
   it('width="chooser" gives the menu its fixed-width class', () => {

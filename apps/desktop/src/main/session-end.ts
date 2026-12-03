@@ -13,6 +13,8 @@ export interface SessionEndDeps {
   markCleanExit(): void;
   /** Writes the settings, pending changes and window bounds included. Synchronous. */
   flushSettings(): void;
+  /** Writes the open project's `.kinetic/prefs.json`, pending changes included. Synchronous. */
+  flushProjectPrefs(): void;
   /** Writes the log lines still in memory. Synchronous. */
   flushDiagnostics(): void;
 }
@@ -25,11 +27,11 @@ export function handleSessionEnd(d: SessionEndDeps): void {
 
 /**
  * The marker first: a lost settings change is far less harm than a false "closed unexpectedly".
- * Then the settings and the log, each on its own so one failing doesn't skip the other. All
- * done when it returns. Never throws.
+ * Then the settings, the open project's local prefs and the log, each on its own so one failing
+ * doesn't skip the others. All done when it returns. Never throws.
  */
 export function endSession(d: Omit<SessionEndDeps, "platform" | "window">): void {
-  for (const step of [d.markCleanExit, d.flushSettings, d.flushDiagnostics]) {
+  for (const step of [d.markCleanExit, d.flushSettings, d.flushProjectPrefs, d.flushDiagnostics]) {
     try {
       step();
     } catch {

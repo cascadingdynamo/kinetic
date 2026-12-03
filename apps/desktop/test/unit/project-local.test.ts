@@ -255,3 +255,65 @@ describe("ProjectLocalPrefs", () => {
     }
   });
 });
+
+// Windows logoff ends the process as soon as main's session-end listeners return (session-end.ts):
+// a write still queued would never run, so flushSync writes it before it returns.
+describe("ProjectLocalPrefs.flushSync", () => {
+  it("writes queued sets and removes before it returns, .kinetic and its .gitignore included", async () => {
+    const prefs = await open();
+    const writes = [
+      prefs.set("test.view.zoom", 2),
+      prefs.set("test.view.grid", true),
+      prefs.set("test.view.zoom", undefined),
+      prefs.set("test.view.fit", "width"),
+    ];
+    prefs.flushSync();
+    expect(readJson(local("prefs.json"))).toEqual({
+      version: 2,
+      values: { "test.view.grid": true, "test.view.fit": "width" },
+    });
+    expect(readFileSync(local(".gitignore"), "utf8")).toBe("*\n");
+    await Promise.all(writes);
+    expect(readJson(local("prefs.json")).values).toEqual({
+      "test.view.grid": true,
+      "test.view.fit": "width",
+    });
+  });
+
+  it("keeps the file's unknown ids and fields", async () => {
+    mkdirSync(local());
+    writeFileSync(
+      local("prefs.json"),
+      JSON.stringify({ version: 3, values: { "acme.a.b": [1] }, extra: true }),
+    );
+    const prefs = await open();
+    const w = prefs.set("test.view.zoom", 2);
+    prefs.flushSync();
+    expect(readJson(local("prefs.json"))).toEqual({
+      version: 3,
+      values: { "acme.a.b": [1], "test.view.zoom": 2 },
+      extra: true,
+    });
+    await w;
+  });
+
+  it("writes nothing when nothing is waiting: no .kinetic is made", async () => {
+    const prefs = await open();
+    prefs.flushSync();
+    expect(existsSync(local())).toBe(false);
+  });
+
+  it("never writes through a .kinetic that is a link or a file, and never throws", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "kinetic-outside-"));
+    try {
+      symlinkSync(outside, local(), "dir");
+      const prefs = await open();
+      const w = prefs.set("test.view.zoom", 2).catch(() => "refused");
+      expect(() => prefs.flushSync()).not.toThrow();
+      expect(readdirSync(outside)).toEqual([]);
+      expect(await w).toBe("refused");
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+});

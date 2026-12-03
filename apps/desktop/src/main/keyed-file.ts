@@ -218,13 +218,34 @@ export async function writeTextAtomic(path: string, text: string, io: SettingsIo
   await syncFolder(dirname(file));
 }
 
+/** What `writeJsonSync` does that a test replaces: the rename, and the wait between its tries. */
+export interface SyncIo {
+  renameSync(from: string, to: string): void;
+  sleepSync(ms: number): void;
+}
+
+const REAL_SYNC_IO: SyncIo = {
+  renameSync,
+  // blocks this thread only: nothing else may run while the session ends
+  sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+};
+
+/** Shorter than `RETRY_MS`: Windows gives a session-end listener only so long. */
+const SYNC_RETRY_MS = [20, 50, 100];
+
 /**
  * Writes `data` as JSON to `<dir>/<name>` now, synchronously (temp file, then rename; a symlinked
  * file is written through to its target). For the moment the process is about to be ended
- * (Windows logoff, `session-end.ts`), when queued async writes would never run. Never throws:
- * false when the write failed (the old file stays whole).
+ * (Windows logoff, `session-end.ts`), when queued async writes would never run. A rename refused
+ * while another program holds the file (`BUSY`) is tried again a few times, at most 170 ms in all,
+ * as `renameWithRetry` does. Never throws: false when the write failed (the old file stays whole).
  */
-export function writeJsonSync(dir: string, name: string, data: unknown): boolean {
+export function writeJsonSync(
+  dir: string,
+  name: string,
+  data: unknown,
+  io: SyncIo = REAL_SYNC_IO,
+): boolean {
   let file = join(dir, name);
   try {
     file = realpathSync(file);
@@ -234,8 +255,16 @@ export function writeJsonSync(dir: string, name: string, data: unknown): boolean
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {
     writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
-    renameSync(tmp, file);
-    return true;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        io.renameSync(tmp, file);
+        return true;
+      } catch (e) {
+        const wait = SYNC_RETRY_MS[attempt];
+        if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+        io.sleepSync(wait);
+      }
+    }
   } catch {
     try {
       rmSync(tmp, { force: true });
@@ -297,7 +326,7 @@ export function parseKeyed(json: unknown): KeyedContent | undefined {
 export type KeyedFileName = "settings.json" | "machine.json" | "prefs.json";
 
 /** A write waiting in the queue: what it will set and remove, worked out from the values then. */
-type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
+export type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
   patch?: Record<string, unknown>;
   removed?: readonly string[];
 };
@@ -392,12 +421,15 @@ export class KeyedFile {
   /**
    * Writes the file now, synchronously: the values as they are plus every write still waiting
    * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
-   * A waiting `update` whose function throws is left out. Never throws.
+   * A waiting `update` whose function throws is left out. `later`: writes the caller has queued
+   * but not yet given to this file (project-local prefs), applied after the file's own. Never
+   * throws.
    */
-  flushSync(): void {
-    if (this.memoryOnly || this.pending.length === 0) return;
+  flushSync(later: readonly PlannedWrite[] = []): void {
+    const plans = [...this.pending, ...later];
+    if (this.memoryOnly || plans.length === 0) return;
     let values: Record<string, unknown> = { ...this.content.values };
-    for (const plan of this.pending) {
+    for (const plan of plans) {
       try {
         const { patch = {}, removed = [] } = plan(values);
         values = { ...values, ...patch };

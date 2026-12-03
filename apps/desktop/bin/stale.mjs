@@ -52,6 +52,7 @@ export function isStale(desktopDir, env = process.env) {
     join(desktopDir, "src"),
     join(desktopDir, "build.mjs"),
     join(desktopDir, "build-defines.mjs"),
+    join(desktopDir, "build-locales.mjs"),
     join(repo, "packages", "engine", "src"),
     join(repo, "packages", "project", "src"),
   ];

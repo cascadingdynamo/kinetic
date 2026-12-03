@@ -214,23 +214,25 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     expect(await a.ui(expanded)).toBe("false");
   });
 
-  it("a clicked status item, then G and Enter in the frame editor: Space plays", async () => {
+  it("a mouse-focused Loop button, then G and Enter in the frame editor: focus is back on it, Space plays", async () => {
     const a = await open();
-    const item = "button.k-status-item";
-    await click(a, item);
-    key(a, "Escape");
-    // The click opens its panel, which may take the keyboard (a show the user asked for): the
-    // editor gives the focus back to wherever it was when G was pressed.
-    await a.settle();
-    await a.ui("window.__beforeG = document.activeElement; true");
+    // A transport button takes no focus from a click (so Space keeps playing), and nothing in
+    // the main window that does opens nothing. As in the Select case: a pointer press elsewhere,
+    // then focus. Keyboard-focused, Space would press Loop; reached this way it must play.
+    const loopButton = '.k-transport [aria-label="Loop playback"]';
+    const isLoopButton = `document.activeElement === document.querySelector(${JSON.stringify(loopButton)})`;
+    const loop = () => a.ui(`${STORE}.playback.loop`);
+    await click(a, '.dv-groupview[aria-label="Inspector"] .dv-content-container');
+    await a.ui(`document.querySelector(${JSON.stringify(loopButton)}).focus(), true`);
+    expect(await a.ui(isLoopButton)).toBe(true);
+    const loopBefore = await loop();
     key(a, "G");
     await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
       label: "the frame editor opened",
     });
     key(a, "Enter");
-    await a.waitFor("document.activeElement === window.__beforeG", {
-      label: "focus went back to where it was before G",
-    });
+    await a.waitFor(isLoopButton, { label: "focus went back to the Loop button" });
     await spacePlays(a);
+    expect(await loop()).toBe(loopBefore);
   });
 });

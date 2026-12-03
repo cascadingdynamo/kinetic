@@ -350,6 +350,15 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(r.state.get().lastProject).toBe("/old/x");
   });
 
+  it("keeps the user's safe-zone toggle over v0.7's default (v0.7 writes it on every save)", async () => {
+    await upgradeThenUse();
+    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+    // v0.7.0 is v0.6 plus this one default in its v1 file
+    runV06({ safeZonesShowOptional: true });
+    const r = await SettingsStores.load(dir);
+    expect(r.state.get().safeZonesShowOptional).toBe(false);
+  });
+
   it("keeps unknown ids and extra fields of both, and the newer version", async () => {
     writeFileSync(
       join(dir, "settings.json.bad"),

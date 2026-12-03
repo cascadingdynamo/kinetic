@@ -28,7 +28,7 @@ Each value is read alone. An absent value is the default. A bad value is the def
 - `SettingsStores.load` in `apps/desktop/src/main/settings.ts` runs the migration, loads the three files and lists the bad ids.
 
 ## The v1 migration
-Kinetic 0.6 and earlier kept everything in one v1 settings.json. On the first start of a newer build, `apps/desktop/src/main/settings-migrate.ts` moves each key to its new home, once:
+Kinetic 0.7 and earlier kept everything in one v1 settings.json. On the first start of a newer build, `apps/desktop/src/main/settings-migrate.ts` moves each key to its new home, once:
 
 | v1 key | New home |
 |---|---|
@@ -38,10 +38,10 @@ Kinetic 0.6 and earlier kept everything in one v1 settings.json. On the first st
 | `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint`, `safeZonesShowOptional` | state, same name |
 | anything else | user values, under its own name (kept, unused) |
 
-Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. **A downgrade and back keeps everything** (owner decision, 2026-12-02). Kinetic 0.6 sets a v2 settings.json aside as settings.json.bad and writes a v1 file of its defaults plus what that session changed; it never reads machine.json or state.json. The next upgrade then:
+Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. **A downgrade and back keeps everything** (owner decision, 2026-12-02). Kinetic 0.6 or 0.7 sets a v2 settings.json aside as settings.json.bad and writes a v1 file of its defaults plus what that session changed; it never reads machine.json or state.json. The next upgrade then:
 - never overwrites a backup: the new v1 file is kept as settings.v1.2.json (then .3, …), byte for byte; a backup with the same bytes already there is enough;
 - starts user values from the newest settings.json.bad* that is a v2 (or later) file, so v2-only values come back, and starts machine and state values from the files 0.6 left alone;
-- puts each v1 value on top only where it differs from 0.6's default: what the old app changed wins, being the most recent, and its plain defaults never clobber newer values;
+- puts each v1 value on top only where it differs from the default 0.6 or 0.7 writes (0.7 also writes `safeZonesShowOptional: true`): what the old app changed wins, being the most recent, and its plain defaults never clobber newer values;
 - merges recent projects (0.6's order first, then the newer ones not already in it, at most 10); `lastProject` is 0.6's if it has one;
 - keeps unknown ids, extra fields and the newer version of both;
 - if 0.6 quit without writing a settings.json at all, puts the set-aside v2 file back as it was;

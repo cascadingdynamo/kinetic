@@ -127,6 +127,12 @@ export interface BridgeHandlers {
   queueNotice(notice: Notice): void;
   /** A notice shown as a toast now (or when the page next starts, if it has none). */
   notify(notice: Notice): void;
+  /**
+   * Writes the open project's `.kinetic/prefs.json` now, synchronously, with every write still
+   * waiting (`ProjectLocalPrefs.flushSync`), for Windows logoff (`session-end.ts`). Nothing when
+   * no project is open or its prefs haven't loaded yet. Never throws.
+   */
+  flushProjectPrefs(): void;
   dispose(): void;
 }
 
@@ -392,6 +398,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let session: ProjectSession | undefined;
   /** The open project's `.kinetic/prefs.json`, loaded when it opens. */
   let local: Promise<ProjectLocalPrefs> | undefined;
+  /** `local` once it has loaded, for the synchronous session-end flush. */
+  let localNow: ProjectLocalPrefs | undefined;
   /** Project writes run one at a time, each reading the file the last one left. */
   let projectWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
@@ -453,10 +461,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     session = next;
     // a damaged or unreadable .kinetic/prefs.json is left as it is, with one toast
-    local = ProjectLocalPrefs.load(next.dir).then((r) => {
+    localNow = undefined;
+    const loading = ProjectLocalPrefs.load(next.dir).then((r) => {
       if (r.notice) notifyUi(r.notice);
+      if (local === loading) localNow = r.prefs;
       return r.prefs;
     });
+    local = loading;
     lastPayload = payload;
     wc.send("project:payload", payload);
     await services.settings.state
@@ -526,6 +537,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     session?.close();
     session = undefined;
     local = undefined;
+    localNow = undefined;
     lastPayload = undefined;
     await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
@@ -637,6 +649,13 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     },
     notify(notice) {
       notifyUi(notice);
+    },
+    flushProjectPrefs() {
+      try {
+        localNow?.flushSync();
+      } catch {
+        // nothing more to do while the session ends
+      }
     },
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;

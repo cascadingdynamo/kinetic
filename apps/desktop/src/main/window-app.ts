@@ -203,6 +203,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         return window ? { window } : {};
       });
     },
+    flushProjectPrefs: () => handlers.flushProjectPrefs(),
     flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;

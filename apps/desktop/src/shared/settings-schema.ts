@@ -1,5 +1,5 @@
 /**
- * The v1 `settings.json` format (v0.6.0 and earlier), read only by the migration
+ * The v1 `settings.json` format (v0.7.0 and earlier), read only by the migration
  * (`main/settings-migrate.ts`). Shared by main and tests: no Node, no electron.
  */
 import { z } from "zod";
