@@ -4,8 +4,9 @@
 // The lock file does not depend on the checkout or TMPDIR, so every checkout and worktree
 // shares it. Skipped in CI. Re-entrant: a command run under the lock sees
 // KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1); without it (Windows) the
-// command runs unlocked, with a notice. Waits at most KINETIC_HEAVY_LOCK_WAIT_S (default 20 min
-// for a command; 0 waits for ever), repeating who it waits for every 30 s.
+// command runs unlocked, with a notice (on Windows by design, see the guide). Waits at most
+// KINETIC_HEAVY_LOCK_WAIT_S (default 20 min for a command; 0 waits for ever), repeating who it
+// waits for every 30 s.
 // Guide: docs/guide/parallel-work.md
 import { spawn } from "node:child_process";
 import {

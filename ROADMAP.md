@@ -25,9 +25,10 @@ Milestones in bold; the other releases are smaller work.
 
 ## Now: the release before M3
 
-Smaller work, built in parallel, shipped as one release. Neither branch has a PR open yet.
+Smaller work, built in parallel, shipped as one release.
 - **Drag and dock** from the approved prototype, with the built-in safe-zone library. Branch `drag-dock`; Part of [#8](https://github.com/cascadingdynamo/kinetic/issues/8).
 - **Settings registry** ([#22](https://github.com/cascadingdynamo/kinetic/issues/22)) and **strings file** ([#21](https://github.com/cascadingdynamo/kinetic/issues/21)) with the approved copy guide. Branch `settings-strings`, which brings in the copy guide (branch docs/copy-guide). Its later tasks wait for drag and dock to merge.
+- **Windows CI for the dev tooling** ([#39](https://github.com/cascadingdynamo/kinetic/issues/39)): a `windows-latest` job when tooling files change, and the Windows bugs it found (hooks never installed, CRLF checkouts, the lock CLI's arguments, a renamed project folder going unnoticed). Branch `ci/windows-tooling`, PR [#80](https://github.com/cascadingdynamo/kinetic/pull/80).
 
 ## Next, in this order
 
@@ -41,7 +42,6 @@ Smaller work, built in parallel, shipped as one release. Neither branch has a PR
      - [#27](https://github.com/cascadingdynamo/kinetic/issues/27) Updater: update metadata ships with releases; the updater needs a design talk, then a build.
      - [#8](https://github.com/cascadingdynamo/kinetic/issues/8) User-made safe zones: the built-in library ships with drag and dock; the editor and fit vs cover are left.
    - Small follow-ups, nothing shipped yet:
-     - [#39](https://github.com/cascadingdynamo/kinetic/issues/39) Windows CI for the dev tooling, only when tooling files change.
      - [#24](https://github.com/cascadingdynamo/kinetic/issues/24) Look guard hardening, including the `linux-ci` kit baselines.
 4. **Themes and the theme store** (a feature, after the half-done work and before M4, because themes are a visible change). Themes are data: a validated block of base colour tokens, chosen in the settings registry (#22), with a contrast check at install.
    - **Built in:** three themes ship with the app, Light and two dark ones, Dark and Black (working names). They are bundled, not downloaded.
