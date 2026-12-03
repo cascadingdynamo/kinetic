@@ -1,0 +1,166 @@
+import type { StringEntry } from "../types.js";
+
+/** English strings, area: The Preview frame number, dock tabs, errors as toasts, project writes, local project settings, the Edit menu. Merged with the other areas in ./index.ts. */
+export const errorsAndWrites = {
+  // Preview: the frame number in the transport (#29)
+  "preview.frame.value": {
+    text: "Frame {frame}",
+    slot: "aria",
+    note: "Accessible name of the frame number under the Preview, a button that opens an editor. {frame} is the current frame number, as shown.",
+  },
+  "preview.frame.edit": {
+    text: "Go to Frame",
+    slot: "aria",
+    note: "Accessible name of the field that replaces the frame number while the user types a frame to go to.",
+  },
+  "preview.frame.hint": {
+    text: "Double-click to edit",
+    slot: "tooltip",
+    note: "Tooltip on the frame number under the Preview. The app adds the shortcut after it in brackets: (G).",
+  },
+  "preview.frame.invalid.what": {
+    text: "Not a frame or time.",
+    slot: "errorWhat",
+    note: "Shown above the frame field when Enter is pressed on text that is neither a frame number nor a time.",
+  },
+  "preview.frame.invalid.fix": {
+    text: "Type {first}–{last}, or a time like 0:02.10.",
+    slot: "errorFix",
+    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
+  },
+  // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
+  "layout.tab.close": {
+    text: "Close {panel}",
+    slot: "aria",
+    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {panel} is the panel's title (Preview, Timeline...).",
+  },
+  "layout.more.count": {
+    text: "{count, plural, one {# more tab} other {# more tabs}}",
+    slot: "tooltip",
+    note: "Tooltip and accessible name of the button at the end of a narrow tab strip that opens the list of tabs with no room; its face is a chevron and the count. {count} is how many tabs are hidden (1 or more).",
+  },
+  "layout.more.list": {
+    text: "More Tabs",
+    slot: "aria",
+    note: "Accessible name of the list that the hidden-tab button opens: one row per tab the strip has no room for.",
+  },
+  // An error shown as a toast: what failed, then what to do (copy.md, Error)
+  "app.error.toast": {
+    text: "{what} {fix}",
+    slot: "toast",
+    note: "An error in one line: a toast, a line in Live Checks, an error shown in a panel or the start screen, or what a screen reader says of it. {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated, except that {fix} may be an error's own message from the user's code. Keep the order unless your language needs another.",
+  },
+  // Saving a change to the open project's project.json (shared/project-write.ts)
+  "project.write.save.what": {
+    text: "Couldn't save the change to project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a project setting (or its Undo or Redo) couldn't be written to the project's file project.json. The next sentence says why and what to do.",
+  },
+  "project.write.hasErrors.fix": {
+    text: "Fix its errors, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file has errors (listed in Live Checks), so Kinetic doesn't write it.",
+  },
+  "project.write.readOnly.fix": {
+    text: "It's read-only. Make it writable, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file, or the project folder it is in, is read-only.",
+  },
+  "project.write.failed.fix": {
+    text: "Check that its folder can be written to and the disk has space.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the write failed (no permission for the folder, a full disk). The exact cause goes to the diagnostics log.",
+  },
+  "project.write.prefsNotObject.fix": {
+    text: "Make “prefs” in it an object, such as '{}'.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': the file's \"prefs\" member isn't an object. “prefs” is the name in the file and '{}' the empty object, both shown as is: don't translate them.",
+  },
+  "project.write.refused.fix": {
+    text: "Details are in Output.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change to project.json.': Kinetic refused the change for a reason written to the Output panel (in English).",
+  },
+  "project.write.unreadable.what": {
+    text: "Couldn't read project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: saving a project setting needs the file read first, and it couldn't be (missing, no permission, not text).",
+  },
+  "project.write.unreadable.fix": {
+    text: "Check that it exists and is UTF-8 text, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't read project.json.'.",
+  },
+  "project.write.changedOutside.what": {
+    text: "Another program kept changing project.json.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: another program (an editor, a sync tool) kept rewriting project.json, so Kinetic didn't write over it and the change wasn't saved. project.json is a file name: keep it as is, lower case.",
+  },
+  "project.write.changedOutside.fix": {
+    text: "Wait for the other program to finish, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Another program kept changing project.json.'.",
+  },
+  "project.write.undoImpossible.what": {
+    text: "Couldn't change “{id}”: undo can't put its current value back.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: the change was refused because Kinetic couldn't write the setting's current, hand-written value back on Undo (a number too large, say). {id} is the setting's id as written in project.json, such as acme.export.preset.",
+  },
+  "project.write.undoImpossible.fix": {
+    text: "Fix its value in project.json, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't change “{id}”: …': the user edits that setting in the file by hand.",
+  },
+  "project.write.noProject.what": {
+    text: "Couldn't save the change.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence: a project setting changed after its project was closed.",
+  },
+  "project.write.noProject.fix": {
+    text: "Open the project, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save the change.'.",
+  },
+  // The open project's local settings, .kinetic/prefs.json (main/project-local.ts)
+  "project.local.notice.damaged": {
+    text: "This project's local settings file is damaged; using defaults",
+    slot: "toast",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json (settings kept only on this computer, such as the last safe-zone set) isn't valid. Kinetic leaves the file as it is and uses defaults until it is fixed.",
+  },
+  "project.local.notice.unreadable": {
+    text: "This project's local settings couldn't be read; using defaults",
+    slot: "toast",
+    note: "Warning toast when a project opens: its .kinetic/prefs.json couldn't be opened (no permission, say). Defaults are in use and the file isn't written.",
+  },
+  "project.local.save.what": {
+    text: "Couldn't save this project's local setting.",
+    slot: "errorWhat",
+    note: "Error, first sentence: a setting kept only on this computer for this project (in .kinetic/prefs.json) wasn't saved. The next sentence says what to do.",
+  },
+  "project.local.unreadable.fix": {
+    text: "Fix or delete .kinetic/prefs.json, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': the file is damaged or can't be read, so Kinetic doesn't write over it. .kinetic/prefs.json is a path: keep it as is.",
+  },
+  "project.local.notFolder.fix": {
+    text: "Make .kinetic a plain folder with no links in it, then try again.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': .kinetic (or the prefs.json in it) is a link, or .kinetic is a file; Kinetic doesn't write through links. .kinetic is a folder name: keep it as is.",
+  },
+  "project.local.failed.fix": {
+    text: "Check that .kinetic can be written to and the disk has space.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't save this project's local setting.': the write failed (no permission, a full disk). The cause goes to the diagnostics log.",
+  },
+  // The Edit menu (plan Task 10)
+  "command.app.undo": {
+    text: "Undo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Z): takes back the last change to the project.",
+  },
+  "command.app.redo": {
+    text: "Redo",
+    slot: "menu",
+    note: "Edit menu item and command (Ctrl+Shift+Z): makes the change Undo took back again.",
+  },
+} as const satisfies Record<string, StringEntry>;

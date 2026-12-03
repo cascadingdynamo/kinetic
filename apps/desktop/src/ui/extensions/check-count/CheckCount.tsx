@@ -4,7 +4,7 @@ import { AlertIcon, CheckIcon, ErrorIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 
-/** "All checks pass", "1 error", "2 errors, 1 warning": the owner's keys (core en.ts, `check-count.*`). */
+/** "All checks pass", "1 error", "2 errors, 1 warning": the owner's keys (core strings en/, `check-count.*`). */
 function describe(api: KineticApi, errors: number, warnings: number): ApiText {
   if (errors + warnings === 0) return api.t("check-count.status.pass");
   if (warnings === 0) return api.t("check-count.status.errors", { errors });
