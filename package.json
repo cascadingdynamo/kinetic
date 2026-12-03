@@ -49,7 +49,7 @@
     "changelog": "git-cliff --config cliff.toml",
     "api:snapshot": "tsx apps/desktop/test/contract/api-surface.ts --write",
     "docs:gen": "tsx scripts/docs/generate.ts",
-    "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts",
+    "docs:check": "tsx scripts/docs/generate.ts --check && tsx scripts/docs/check-references.ts && tsx scripts/docs/check-names.ts && tsx scripts/docs/check-plans.ts",
     "docs:size": "tsx scripts/docs/size-report.ts",
     "precli": "npm run ensure:electron",
     "cli": "node apps/desktop/bin/kinetic.mjs",

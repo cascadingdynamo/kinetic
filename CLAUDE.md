@@ -21,6 +21,10 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - Look: "tight but approachable". Design tokens only. Enforced by the look guards; see docs/guide/look.md.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
 
+## Plans (from the owner)
+- Every new task in a plan gets a `**Risk:**` line with a tier and a reason, decided when the task is written: `**Risk:** High|Medium|Low. <reason>`. `npm run docs:check` fails a task without one in plans dated after 2026-12-02.
+- Review depth follows the tier. High: full adversarial review until clean. Medium: full review plus one re-review. Low: a grouped review gate. Reviewers may fix trivial items themselves (`chore(review): …`).
+
 ## Commits and versions
 - Commit messages are Conventional Commits (`feat(engine): add easing`, `fix!: drop field`); a commit-msg hook enforces it. The label decides the version.
 - Versions are computed from the labels and tags, never hand-edited. Merge PRs with a merge commit, not squash. Details: `docs/VERSIONING.md`.
@@ -93,7 +97,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run test:integration:stress -- [files...] [--load N] [--runs R]` runs the integration tests R times under full CPU load to shake out races; refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
-- `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run docs:check` doc references, doc map, orphans, generated docs, that the old working name is gone (outside history folders), and that every task of a new plan has a risk tier; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
 - `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; building the Windows installer on Linux needs `wine`). Guide: `docs/guide/packaging.md`
