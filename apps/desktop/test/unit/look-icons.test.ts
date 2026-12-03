@@ -4,14 +4,16 @@
  * no CSS outside `look/` restyles `.k-icon`. See docs/guide/look.md ("Icons").
  */
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
   cssDeclarations,
+  decodeJs,
   finding,
   inKit,
   isUiScript,
+  joinStrings,
   type OptOut,
   rel,
   selectedClasses,
@@ -49,9 +51,44 @@ function literalValue(expr: string): string | null {
 
 const SVG_TAG = /<\s*svg/i;
 
+/**
+ * Pictographic characters that stand in for an icon: geometric shapes (▶ ●), the media controls of
+ * misc technical (⏵ ⏸), misc symbols (⚠ ★ ☰), dingbats (✓ ✕), misc symbols and arrows (⬤ ⭐) and
+ * emoji. Plain arrows (← →) are not listed: they are how a shortcut reads in a `Kbd`.
+ */
+const GLYPH =
+  /[\u23e9-\u23fa\u25a0-\u25ff\u2600-\u27bf\u2b00-\u2bff]|\ufe0f|[\u{1f000}-\u{1faff}]/u;
+/** A module that is an icon set: `lucide-react`, `react-icons/fa`, `@heroicons/react`, ... */
+const ICON_PACKAGE =
+  /(?:^|[/@-])(?:icons?|lucide|heroicons|fortawesome|phosphor|iconify|feather|octicons|ionicons|tabler)(?:$|[/.-])/i;
+
+/** Source with JS escapes, HTML entities and split literals read as what they stand for. */
+function fold(code: string): string {
+  return joinStrings(
+    decodeJs(code)
+      .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
+        String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
+      )
+      .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
+  );
+}
+
+/** Every module `code` imports, re-exports or requires: [index, specifier]. */
+function moduleSpecifiers(code: string): [number, string][] {
+  const re =
+    /\b(?:import|export)\b[^;"'`]*?\bfrom\s*["'`]([^"'`]+)|\bimport\s*\(?\s*["'`]([^"'`]+)|\brequire\s*\(\s*["'`]([^"'`]+)/g;
+  return [...code.matchAll(re)].map((m) => [m.index ?? 0, (m[1] ?? m[2] ?? m[3]) as string]);
+}
+
+/** True when the relative `spec`, imported by `file`, is `look/icons.tsx` (any extension or none). */
+function isIconsModule(file: string, spec: string): boolean {
+  const target = resolve(dirname(file), spec).replace(/\.(?:[mc]?[jt]sx?)$/, "");
+  return target === ICONS.replace(/\.tsx$/, "");
+}
+
 /** Every way a .ts/.tsx file can draw SVG (or smuggle markup in), one finding per line. */
 function tsFindings(file: string, text: string): string[] {
-  const code = stripComments(text, "ts");
+  const code = fold(stripComments(text, "ts"));
   const hits = new Map<number, string>();
   const add = (index: number): void => {
     const [n, f] = lineOf(file, code, index);
@@ -67,9 +104,23 @@ function tsFindings(file: string, text: string): string[] {
     /dangerouslySetInnerHTML|insertAdjacentHTML|DOMParser|createContextualFragment/,
     /\bk-icon\b/, // the icon class, written by hand
     /["'`]--k-icon[\w-]*["'`]\s*[:,]/, // redefining an icon size token from TS
+    // a shape written out: literal path data or points (a drawing from data says `d={...}`)
+    // (path data or points as an attribute of a JSX or HTML tag: `<path d="M2 2..." />`; an
+    // earlier attribute's `{...}` may hold a `>`, as in `onClick={() => go()}`)
+    /<[A-Za-z][\w.:-]*\s(?:(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\s)?(?:d|points)\s*=\s*\{?\s*["'`]/,
+    /(?<![\w$-])["']?d["']?\s*:\s*["'`]\s*[Mm]\s*[-.\d]/,
+    GLYPH, // a pictographic character in place of an icon
   ];
   for (const re of direct)
     for (const m of code.matchAll(new RegExp(re.source, `${re.flags}g`))) add(m.index ?? 0);
+  // an icon package, or an icons module other than look/icons.tsx
+  for (const [index, spec] of moduleSpecifiers(code)) {
+    if (spec.startsWith(".")) {
+      // a module or folder named like an icon set (`./my-icons`, `../icons/play`), not IconButton
+      const icony = spec.split("/").some((part) => /(?:^|[-_.])icons?(?:\.[\w]+)?$/i.test(part));
+      if (icony && !isIconsModule(file, spec)) add(index);
+    } else if (ICON_PACKAGE.test(spec)) add(index);
+  }
   // markup assigned from anything but a plain literal (or a const that is one)
   const consts = new Map<string, string>();
   for (const m of code.matchAll(/\bconst\s+([\w$]+)\s*(?::[^=]+)?=\s*([^;]+);/g)) {
@@ -136,30 +187,46 @@ function tokenFindings(file: string, css: string): string[] {
 const NOT_ICONS = new Set(["IconSizeProvider"]);
 
 /**
- * Exported components of icons.tsx (a function or an arrow function in a const, named like an
- * icon or not) that do not take a `size` and hand it to `<Svg size={size}>`.
+ * Exported components of icons.tsx that do not take a `size` and hand it to `<Svg size={size}>`:
+ * a function, an arrow function in a const, one wrapped in `memo` / `forwardRef`, a default export
+ * (named, anonymous or of a local name) and a name exported in an `export { ... }` list, named like
+ * an icon or not.
  */
 function sizeFindings(source: string): string[] {
   const code = stripComments(source, "ts");
   const parts = code
-    .split(/(?=^export (?:function|const) )/m)
-    .filter((p) => p.startsWith("export function ") || p.startsWith("export const "));
+    .split(/(?=^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|const|let|var)\b)/m)
+    .filter((p) =>
+      /^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function|const|let|var)\b/.test(p),
+    );
+  const exported = new Set<string>();
+  for (const m of code.matchAll(/^export\s+default\s+([A-Z][\w$]*)\s*;?\s*$/gm))
+    exported.add(m[1] as string);
+  for (const m of code.matchAll(/^export\s*\{([^}]*)\}/gm))
+    for (const n of (m[1] as string).split(","))
+      exported.add((/^\s*([\w$]+)/.exec(n)?.[1] ?? "") as string);
+  const PARAMS =
+    /^(?:export\s+(default\s+)?)?(?:async\s+)?(?:function\s*([\w$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)|(?:const|let|var)\s+([\w$]+)\s*(?::[^=]+)?=\s*(?:(?:React\s*\.\s*)?(?:memo|forwardRef)\s*(?:<[^>]*>)?\s*\(\s*)*(?:function\s*[\w$]*\s*\(([^)]*)\)|\(([^)]*)\)\s*(?::[^=]+)?=>|([\w$]+)\s*=>)?)/;
   const bad: string[] = [];
   for (const p of parts) {
-    const f = /^export function ([A-Z]\w*)\(([^)]*)\)/.exec(p);
-    const c = /^export const ([A-Z]\w*)\s*(?::[^=]+)?=\s*(?:\(([^)]*)\)|(\w+))\s*=>/.exec(p);
-    const m = f ?? c;
-    if (!m || NOT_ICONS.has(m[1] as string)) continue;
-    const params = (m[2] ?? m[3] ?? "") as string;
-    if (!/\bsize\b/.test(params) || !/<Svg\s+size=\{size\}/.test(p)) bad.push(m[1] as string);
+    const m = PARAMS.exec(p);
+    if (!m) continue;
+    const name = (m[2] || m[4] || (m[1] ? "default" : "")) as string;
+    const isExported = /^export\b/.test(p) || exported.has(name);
+    if (!isExported || NOT_ICONS.has(name) || !/^[A-Z]|^default$/.test(name)) continue;
+    const params = (m[3] ?? m[5] ?? m[6] ?? m[7] ?? "") as string;
+    if (!/\bsize\b/.test(params) || !/<Svg\s+size=\{size\}/.test(p)) bad.push(name);
   }
   return bad;
 }
 
-/** `<svg` outside the shared wrapper, or not exactly once, in icons.tsx. */
+/** Every way to make an svg element: `<svg`, `createElement("svg")`, `jsx("svg")`, `createElementNS`. */
+const SVG_MAKER = /<svg\b|(?<![\w$])["'`]svg["'`]|createElementNS/g;
+
+/** An svg made outside the shared wrapper, or not exactly once, in icons.tsx. */
 function drawnOnceFindings(source: string): string[] {
-  const code = stripComments(source, "ts");
-  const n = [...code.matchAll(/<svg\b/g)].length;
+  const code = joinStrings(decodeJs(stripComments(source, "ts")));
+  const n = [...code.matchAll(SVG_MAKER)].length;
   const wrapper = /function Svg\([\s\S]*?\n}\n/.exec(code)?.[0] ?? "";
   return n === 1 && /<svg\b/.test(wrapper) ? [] : [`${n} <svg in icons.tsx`];
 }
@@ -228,6 +295,50 @@ describe("icon guard", () => {
       "const SvgThing = 1; const asvg = 2;",
     ];
     for (const src of ok) expect(tsFindings("/x/ui/a.tsx", src), src).toEqual([]);
+  });
+
+  it("catches glyphs, icon packages, written-out shapes and split icon tokens", () => {
+    const bad: Record<string, string> = {
+      "a play glyph": "<span>\u25b6</span>",
+      "a check glyph in a string": 'const ok = "✓ saved";',
+      "a warning sign": "<b>⚠</b>",
+      "an emoji": 'const s = "🔒";',
+      "an escaped glyph": 'const s = "\\u2715";',
+      "an entity": 'el.textContent = "&#9654;";',
+      "a hex entity": "<i>&#x2716;</i>",
+      "a media control": "<span>⏸</span>",
+      lucide: 'import { Play } from "lucide-react";',
+      "react-icons": 'import { FaPlay } from "react-icons/fa";',
+      heroicons: 'import { PlayIcon } from "@heroicons/react/24/solid";',
+      "font awesome": 'import { faPlay } from "@fortawesome/free-solid-svg-icons";',
+      "a dynamic import": 'const m = await import("@tabler/icons-react");',
+      "a require": 'const i = require("feather-icons");',
+      "a local icon set": 'import { Play } from "./my-icons.js";',
+      "an icons folder": 'import Play from "../icons/play.js";',
+      "literal path data": '<path d="M2 2 L14 14" />',
+      "literal points": "<polyline points='1,2 3,4' />",
+      "path data after an arrow handler": '<path onClick={() => go()} d="M2 2h12" />',
+      "path data after a style object": '<path style={{ opacity: a > b ? 1 : 0 }} d="M2 2h12" />',
+      "path data in an object": 'const shape = { d: "M2 2h12" };',
+      "a split icon token": 'el.style.setProperty("--k-" + "icon", "30px");',
+      "a split icon token key": 'const s = { ["--k-ic" + "on-sm"]: "1px" };',
+    };
+    for (const [name, src] of Object.entries(bad))
+      expect(tsFindings(join(UI_DIR, "panels", "a.tsx"), src).length, name).toBeGreaterThan(0);
+    const ok = [
+      'import { PlayIcon } from "../look/icons.js";',
+      'import { PlayIcon } from "../look/icons";',
+      'import { IconButton } from "../look/kit/IconButton.js";',
+      'const keys = { ArrowLeft: "←", ArrowRight: "→" };',
+      "<path d={d.veil} />",
+      "<polyline points={pts} />",
+      'const s = "1920×1080 … done";',
+      'const d = "M";',
+      'function f(d = "") {\n  return d;\n}',
+      "const points = 'a,b';",
+      'call({ points: "3" });',
+    ];
+    for (const src of ok) expect(tsFindings(join(UI_DIR, "panels", "a.tsx"), src), src).toEqual([]);
   });
 
   it("catches SVG drawn in CSS", () => {
@@ -299,6 +410,13 @@ describe("icon sizes", () => {
     expect(drawnOnceFindings(`${wrap}export function X() { return <svg />; }`)).not.toEqual([]);
     expect(drawnOnceFindings("export function X() { return <svg />; }")).not.toEqual([]);
     expect(drawnOnceFindings(wrap.replace("<svg />", "<g />"))).not.toEqual([]);
+    for (const extra of [
+      'export function X() { return createElement("svg"); }',
+      "export function X() { return jsx('svg', {}); }",
+      'export function X() { return document.createElementNS(NS, "path"); }',
+      'export function X() { return createElement("s" + "vg"); }',
+    ])
+      expect(drawnOnceFindings(`${wrap}${extra}`), extra).not.toEqual([]);
   });
 
   it("an arrow-function or oddly named icon is held to the size rule too", () => {
@@ -312,6 +430,30 @@ describe("icon sizes", () => {
     expect(sizeFindings("export const Glyph: F = (p) => <Svg size={p.size} />;")).toEqual([
       "Glyph",
     ]);
+  });
+
+  it("default exports, memo, forwardRef and export lists are held to the size rule", () => {
+    for (const src of [
+      "export default function PlayIcon() { return <Svg />; }",
+      "export default function () { return <Svg />; }",
+      "function AIcon() { return <Svg />; }\nexport default AIcon;",
+      "function AIcon() { return <Svg />; }\nexport { AIcon };",
+      "const AIcon = () => <Svg />;\nexport { AIcon as Play };",
+      "export const AIcon = memo(() => <Svg />);",
+      "export const AIcon = React.memo(function A() { return <Svg />; });",
+      "export const AIcon = forwardRef((p, ref) => <Svg size={p.size} />);",
+      "export const AIcon = memo<P>(() => <Svg />);",
+    ])
+      expect(sizeFindings(src), src).toHaveLength(1);
+    for (const src of [
+      "export default function PlayIcon({ size }: P) { return <Svg size={size} />; }",
+      "export const AIcon = memo(({ size }: P) => <Svg size={size} />);",
+      "export const AIcon = forwardRef<SVGSVGElement, P>(({ size }, ref) => <Svg size={size} />);",
+      "export const AIcon = memo<P>(({ size }) => <Svg size={size} />);",
+      "function AIcon({ size }: P) { return <Svg size={size} />; }\nexport { AIcon };",
+      "function Svg() { return <svg />; }",
+    ])
+      expect(sizeFindings(src), src).toEqual([]);
   });
 
   it("the size check fails an icon that ignores size", () => {
