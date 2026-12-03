@@ -4,6 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import type { LastSession } from "../../shared/bridge.js";
+import { t, userText } from "../../shared/strings/index.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { folderName, openProjectFolder } from "../project.js";
@@ -46,7 +47,9 @@ export function CrashDialog() {
     void window.kinetic?.diagnostics?.dismissLastSession?.().catch(() => {});
   };
   const openFolder = () =>
-    window.kinetic.diagnostics.openFolder().catch(() => toast("Couldn't open the folder", "bad"));
+    window.kinetic.diagnostics
+      .openFolder()
+      .catch(() => toast(t("app.diagnostics.showFailed"), "bad"));
   const reopen = async () => {
     if (session?.lastProject && (await openProjectFolder(session.lastProject))) dismiss();
   };
@@ -56,29 +59,29 @@ export function CrashDialog() {
     <>
       <Dialog
         open={session !== null && !viewing}
-        title="Kinetic closed unexpectedly last time"
+        title={t("crash.title")}
         onClose={dismiss}
         footer={
           <>
-            {reportId && <Button onClick={() => setViewing(true)}>View report</Button>}
-            <Button onClick={() => void openFolder()}>Open diagnostics folder</Button>
-            {lastProject && <Button onClick={() => void reopen()}>Reopen project</Button>}
+            {reportId && <Button onClick={() => setViewing(true)}>{t("crash.viewReport")}</Button>}
+            <Button onClick={() => void openFolder()}>{t("app.diagnostics.show")}</Button>
+            {lastProject && (
+              <Button onClick={() => void reopen()}>
+                {t("crash.reopen", { project: userText(folderName(lastProject)) })}
+              </Button>
+            )}
             <Button variant="primary" data-autofocus onClick={dismiss}>
-              Dismiss
+              {t("crash.dismiss")}
             </Button>
           </>
         }
         footerWrap
       >
         <div data-crash-dialog className="k-stack">
-          <p className="k-crash-text">
-            {reportId
-              ? "Kinetic saved a report about it on this computer. Nothing was sent anywhere."
-              : "Kinetic didn't get to save a report. It may have been stopped from outside."}
-          </p>
+          <p className="k-crash-text">{reportId ? t("crash.saved") : t("crash.notSaved")}</p>
           {lastProject && (
             <p className="k-crash-note">
-              It didn't reopen {folderName(lastProject)} on its own, in case that caused this.
+              {t("crash.notReopened", { project: userText(folderName(lastProject)) })}
             </p>
           )}
         </div>

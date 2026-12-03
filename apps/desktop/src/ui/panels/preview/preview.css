@@ -158,11 +158,14 @@
   padding: 0 var(--k-space-3) var(--k-space-2);
 }
 .k-transport-time {
+  position: relative;
   display: flex;
   align-items: baseline;
   gap: var(--k-space-2);
   min-width: 0;
-  overflow: hidden;
+  /* clips a narrow row, but leaves room for the frame editor's ring drawn outside its box */
+  overflow: clip;
+  overflow-clip-margin: var(--k-space-2);
   white-space: nowrap;
 }
 .k-timecode {
@@ -198,9 +201,29 @@
   min-width: 0;
 }
 
-/* Narrow panel: the time drops its frame count, the tools keep their place. */
+/* Narrow panel: the time drops its frame count, the tools keep their place. G still opens the
+   frame editor: it lies over the timecode, which keeps its place, hidden, underneath. */
 @container (max-width: 460px) {
   .k-timecode-frame {
     display: none;
+  }
+  .k-transport-time--editing .k-timecode {
+    visibility: hidden;
+  }
+  .k-transport-time--editing .k-timecode-frame {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    display: flex;
+    align-items: center;
+  }
+  .k-transport-time--editing .k-timecode-total {
+    display: none;
+  }
+  /* at most the time's own column, so the editor never reaches the play controls */
+  .k-timecode-num {
+    min-width: min(9ch, 100%);
   }
 }

@@ -9,11 +9,11 @@ import type { ExtensionModule } from "../../extension-api/index.js";
 import { SandboxStatus } from "./SandboxStatus.js";
 
 export const sandboxStatus: ExtensionModule = {
-  id: "sandboxStatus",
+  id: "sandbox-status",
   title: "Sandbox status",
   activate(api) {
     api.registerStatusItem({
-      id: "sandboxStatus.status",
+      id: "sandbox-status.status",
       side: "right",
       order: 0,
       component: SandboxStatus,

@@ -1,0 +1,67 @@
+/**
+ * How the user last gave input, and how each element got its focus: by keyboard (a key that is
+ * not only a modifier) or by pointer. One tracker for the app: the shortcut handler uses it so
+ * Space and Enter go to a control only when the keyboard put the focus there (after a mouse
+ * click, Space plays), and Menu uses it to show the focused item only when opened by keys.
+ * Focus the app moves itself (a dialog opening) takes the input that caused it; focus the app
+ * gives back (`restoreFocus`, when an editor, dialog or menu closes) keeps how that element was
+ * reached before, so a control reached with the mouse still lets Space play.
+ */
+export type Modality = "keyboard" | "pointer";
+
+const MODIFIERS = new Set(["Shift", "Control", "Alt", "AltGraph", "Meta", "CapsLock", "OS"]);
+
+let last: Modality = "pointer";
+const focusedBy = new WeakMap<object, Modality>();
+const tracked = new WeakSet<object>();
+
+/** Records how `el` got its focus (the focusin listener; tests call it directly). */
+export function noteFocus(el: unknown, how: Modality): void {
+  if (typeof el === "object" && el !== null) focusedBy.set(el, how);
+}
+
+/** Starts tracking on `win` (capture listeners, so they run before anything else). Idempotent. */
+export function trackFocusModality(win: Window): void {
+  if (tracked.has(win)) return;
+  tracked.add(win);
+  win.addEventListener(
+    "keydown",
+    (e) => {
+      if (!MODIFIERS.has(e.key)) last = "keyboard";
+    },
+    true,
+  );
+  win.addEventListener("pointerdown", () => (last = "pointer"), true);
+  win.addEventListener("focusin", (e) => noteFocus(e.target, last), true);
+}
+
+/** The kind of input the user gave last. */
+export function lastModality(): Modality {
+  return last;
+}
+
+/** True when the keyboard put the focus on `el` (Tab, an arrow in a menu, a key that opened it). */
+export function focusedByKeyboard(el: unknown): boolean {
+  return typeof el === "object" && el !== null && focusedBy.get(el) === "keyboard";
+}
+
+/** How `el` last got its focus, if the tracker saw it. */
+export function focusModality(el: unknown): Modality | undefined {
+  return typeof el === "object" && el !== null ? focusedBy.get(el) : undefined;
+}
+
+/**
+ * Gives the focus back to `el` (still in the page, not the body) as it was reached before:
+ * `how`, or what the tracker last recorded for it. Without this, focus moved after Esc or Enter
+ * would count as keyboard focus even on a control the user clicked. Returns whether `el` has the
+ * focus now.
+ */
+export function restoreFocus(el: unknown, how: Modality | undefined = focusModality(el)): boolean {
+  if (!(el instanceof HTMLElement) || !el.isConnected || el === el.ownerDocument.body) return false;
+  el.focus();
+  if (how !== undefined) focusedBy.set(el, how);
+  return el.ownerDocument.activeElement === el;
+}
+
+if (typeof window !== "undefined" && typeof window.addEventListener === "function")
+  trackFocusModality(window);

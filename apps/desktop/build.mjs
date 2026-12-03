@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
 import { buildRefusal, IN_USE_EXIT } from "./bin/dist-use.mjs";
 import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
-import { browserNodeEnv } from "./build-defines.mjs";
+import { browserNodeEnv, strictStrings } from "./build-defines.mjs";
+import { copyLocales } from "./build-locales.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -31,7 +32,10 @@ function appVersion() {
   }
 }
 
-const define = { __APP_VERSION__: JSON.stringify(appVersion()) };
+const define = {
+  __APP_VERSION__: JSON.stringify(appVersion()),
+  __KINETIC_STRICT_STRINGS__: JSON.stringify(strictStrings(process.env)),
+};
 
 // CJS bundles have no import.meta; modules that use import.meta.url (createRequire) get the file URL.
 const nodeCjs = {
@@ -160,4 +164,6 @@ await Promise.all([
 ]);
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
+// The language files (English is built into the bundles): dist/locales, read by main (locales.ts).
+copyLocales(join(root, "src/shared/strings/locales"), join(dist, "locales"));
 writeBuildStamp(root, process.env);

@@ -3,39 +3,124 @@
  * palette (Ctrl+K) and later the AI all run commands from here, so one action has one name,
  * one shortcut and one implementation.
  */
+
+import { t, type UiText } from "../../shared/strings/index.js";
+import { sendDiag } from "../diagnostics.js";
+import { reportListener } from "../listeners.js";
+import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
-export type CommandCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
+/**
+ * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
+ * `groupName`). "Settings" holds the app's own items, apart from File's project items (owner): in
+ * the menu bar it is the first menu, named "Kinetic" (on macOS the system's app menu: still this
+ * one definition); in the palette and the shortcut list it is the "Settings" group, with one entry
+ * per setting (those are `menu: false`).
+ */
+export type CommandCategory =
+  | "File"
+  | "Edit"
+  | "View"
+  | "Window"
+  | "Playback"
+  | "Help"
+  | "Layout"
+  | "Settings";
 
 export interface Command {
   id: string;
   title: string;
   category: CommandCategory;
+  /** A few words that tell it from a look-alike, shown dim after its title in the palette (a
+      setting's section, when another setting has the same title or an extension added it). */
+  detail?: string | undefined;
   /** Like "Ctrl+K", "Shift+ArrowLeft" or "Space". */
   shortcut?: string;
+  /** More keys that run it, not shown in menus (Ctrl+Y for Redo). Same rules as `shortcut`. */
+  altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
-  /** false: a palette command only (Ctrl+K), in no menu-bar menu (e.g. the safe-zone choices,
-      whose one menu is the Preview toolbar's chooser). */
+  /** false: a palette command only (Ctrl+K), in no menu-bar menu. E.g. user-level items such as
+      Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
+      Preview toolbar's chooser. */
   menu?: false;
+  /** An on/off state: the menu item and the palette entry show a check while it returns true
+      ("Full Screen"). Read when shown. */
+  checked?: () => boolean;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
 }
 
-/** Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them. */
-export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "S", "Delete"] as const;
-const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
+/**
+ * A command's title as the kit takes it (a menu item, a button's name): Kinetic's commands set it
+ * from `t()` of a menu key (the literal-text guard finds anything else), an extension's from its
+ * own `api.t` (the host refuses any other text), so it is a reviewed name either way.
+ */
+export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.title as UiText<"menu">;
 
-/** Menu order; categories with no available command are left out of the menu bar. */
+/**
+ * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
+ * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
+ * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts).
+ */
+export const RESERVED_SHORTCUTS = ["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"] as const;
+const RESERVED = new Set<string>(RESERVED_SHORTCUTS.map(canonicalShortcut));
+const KEY_OWNERS = new Map<string, string>(
+  (
+    [
+      ["Ctrl+Z", "app.undo"],
+      ["Ctrl+Shift+Z", "app.redo"],
+      ["Ctrl+Y", "app.redo"],
+    ] as const
+  ).map(([k, id]) => [canonicalShortcut(k), id]),
+);
+
+/** Group order in the palette and the shortcut list. */
 export const CATEGORY_ORDER: CommandCategory[] = [
   "File",
+  "Edit",
   "View",
   "Playback",
   "Layout",
   "Window",
+  "Settings",
   "Help",
 ];
+
+/** Menu bar order: the app's own menu (Kinetic) first. Menus with no available command are left out. */
+export const MENU_ORDER: CommandCategory[] = [
+  "Settings",
+  ...CATEGORY_ORDER.filter((c) => c !== "Settings"),
+];
+
+/** The menu bar's name of a category. Read when shown (the language loads after registration). */
+export function menuName(category: CommandCategory): UiText<"menu"> {
+  switch (category) {
+    case "Settings":
+      return t("menu.kinetic");
+    case "File":
+      return t("menu.file");
+    case "Edit":
+      return t("menu.edit");
+    case "View":
+      return t("menu.view");
+    case "Playback":
+      return t("menu.playback");
+    case "Layout":
+      return t("menu.layout");
+    case "Window":
+      return t("menu.window");
+    case "Help":
+      return t("menu.help");
+  }
+}
+
+/** A category's group name in the palette and the shortcut list: the menu's name, except the
+    Kinetic menu's commands, which are the Settings group there. */
+export function groupName(category: CommandCategory): UiText<"menu"> | UiText<"title"> {
+  return category === "Settings" ? t("command.group.settings") : menuName(category);
+}
 
 const commands = new Map<string, Command>();
 const byShortcut = new Map<string, Command>();
@@ -47,29 +132,91 @@ function changed() {
   for (const l of listeners) l();
 }
 
-/** Registers a command; returns a function that removes it again. */
+/** The registration token of each command id: an old unregister never removes a newer one. */
+const tokens = new Map<string, object>();
+/** Commands whose keys give way to Kinetic's own (an extension's: `registerExtensionCommand`). */
+const yielding = new WeakSet<Command>();
+
+function keyOf(shortcut: string | undefined): string | undefined {
+  return shortcut === undefined ? undefined : canonicalShortcut(shortcut);
+}
+
+/** `holder` without `key`: its copy takes its place, with the shortcut gone from what it shows. */
+function takeKey(holder: Command, key: string): void {
+  const { shortcut, altShortcuts, ...rest } = holder;
+  const copy: Command = {
+    ...rest,
+    ...(shortcut !== undefined && keyOf(shortcut) !== key ? { shortcut } : {}),
+    ...(altShortcuts
+      ? { altShortcuts: altShortcuts.filter((k) => canonicalShortcut(k) !== key) }
+      : {}),
+  };
+  yielding.add(copy);
+  commands.set(holder.id, copy);
+  for (const [k, c] of byShortcut) if (c === holder) byShortcut.set(k, copy);
+  byShortcut.delete(key);
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg: "an extension's shortcut was taken by a built-in command",
+      data: { command: holder.id, shortcut: key },
+    },
+  });
+}
+
+/** Registers a command; returns a function that removes it again. A shortcut that is reserved or
+    already bound throws. */
 export function registerCommand(c: Command): () => void {
+  return register(c, false);
+}
+
+/**
+ * An extension's command (the extension API): as `registerCommand`, but its keys give way to
+ * Kinetic's own. A built-in command registered later with the same key takes it (the Dock's
+ * commands register when it mounts, after the extensions start), so an extension can never stop
+ * the shell from starting; its command still runs from the menus and the palette.
+ */
+export function registerExtensionCommand(c: Command): () => void {
+  return register(c, true);
+}
+
+function register(c: Command, yields: boolean): () => void {
+  const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
-  let key: string | undefined;
-  if (c.shortcut !== undefined) {
-    key = canonicalShortcut(c.shortcut);
-    if (RESERVED.has(key)) {
-      throw new Error(
-        `Shortcut "${c.shortcut}" is reserved and cannot be bound (command "${c.id}")`,
-      );
+  const keys: string[] = [];
+  const taken: { key: string; holder: Command }[] = [];
+  for (const shortcut of [
+    ...(c.shortcut !== undefined ? [c.shortcut] : []),
+    ...(c.altShortcuts ?? []),
+  ]) {
+    const key = canonicalShortcut(shortcut);
+    if (RESERVED.has(key) && KEY_OWNERS.get(key) !== c.id) {
+      throw new Error(`Shortcut "${shortcut}" is reserved and cannot be bound (command "${c.id}")`);
     }
-    const holder = byShortcut.get(key);
-    if (holder) {
-      throw new Error(`Shortcut "${c.shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
+    const holder = byShortcut.get(key) ?? (keys.includes(key) ? c : undefined);
+    if (holder && !(holder !== c && !opts.yields && yielding.has(holder))) {
+      throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
     }
+    if (holder) taken.push({ key, holder });
+    keys.push(key);
   }
+  for (const { key, holder } of taken) takeKey(commands.get(holder.id) ?? holder, key);
+  const token = {};
+  tokens.set(c.id, token);
   commands.set(c.id, c);
-  if (key !== undefined) byShortcut.set(key, c);
+  if (opts.yields) yielding.add(c);
+  for (const key of keys) byShortcut.set(key, c);
   changed();
   return () => {
-    if (commands.get(c.id) !== c) return;
+    if (tokens.get(c.id) !== token) return;
+    const current = commands.get(c.id);
+    tokens.delete(c.id);
     commands.delete(c.id);
-    if (key !== undefined && byShortcut.get(key) === c) byShortcut.delete(key);
+    for (const [key, held] of byShortcut)
+      if (held === current || held === c) byShortcut.delete(key);
     changed();
   };
 }
@@ -83,9 +230,28 @@ export function menuCommands(category: CommandCategory): Command[] {
   return getCommands().filter((c) => c.category === category && c.menu !== false);
 }
 
-/** Commands that can run right now (`when` allows them). */
+/**
+ * Whether a command can run right now: no `when`, or a `when` that returns true. A `when` that
+ * throws or returns anything but a boolean counts as false (reported once to the diagnostics
+ * log), so one broken command never breaks the menus, the palette or the keys. Every reader of
+ * `when` goes through here.
+ */
+export function isAvailable(c: Command): boolean {
+  const when = c.when;
+  if (when === undefined) return true;
+  try {
+    const v: unknown = when();
+    if (typeof v === "boolean") return v;
+    reportListener(when, `when of command "${c.id}" (not true or false)`, v);
+  } catch (e) {
+    reportListener(when, `when of command "${c.id}"`, e);
+  }
+  return false;
+}
+
+/** Commands that can run right now (`isAvailable`). */
 export function availableCommands(): Command[] {
-  return getCommands().filter((c) => c.when?.() !== false);
+  return getCommands().filter(isAvailable);
 }
 
 let reportError: (command: Command, error: unknown) => void = (c, e) => {
@@ -108,7 +274,7 @@ export function setCommandErrorReporter(r: (command: Command, error: unknown) =>
 export async function runCommand(id: string): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
-  if (c.when?.() === false) return;
+  if (!isAvailable(c)) return;
   try {
     await c.run();
   } catch (e) {
@@ -132,15 +298,51 @@ export function getCommandsVersion(): number {
 export function matchShortcut(e: KeyboardEvent): Command | undefined {
   const s = eventToShortcut(e);
   const c = s === undefined ? undefined : byShortcut.get(s);
-  return c && c.when?.() !== false ? c : undefined;
+  return c && isAvailable(c) ? c : undefined;
 }
 
-function isTyping(t: unknown): boolean {
-  const el = t as { tagName?: string; isContentEditable?: boolean } | null;
+type Target = {
+  tagName?: string;
+  type?: string;
+  isContentEditable?: boolean;
+  getAttribute?: (n: string) => string | null;
+  closest?: (s: string) => unknown;
+} | null;
+
+/** Input types the user types into: Space and Enter (and every other key but Esc) are typing.
+    Date and time fields count (digits, and arrows that step a part). */
+const TEXT_TYPES = new Set([
+  "",
+  "text",
+  "search",
+  "email",
+  "url",
+  "tel",
+  "password",
+  "number",
+  "date",
+  "time",
+  "datetime-local",
+  "month",
+  "week",
+]);
+
+function inputType(el: NonNullable<Target>): string {
+  const t = el.type ?? (typeof el.getAttribute === "function" ? el.getAttribute("type") : null);
+  // An input's `type` property is already lower case (the DOM normalises it).
+  return t ?? "";
+}
+
+/** A field the user types into: text inputs, text areas, editable content. Shared with the layout
+    module (a show from code must not pull the keyboard out of a field). */
+export function isTextEntry(t: unknown): boolean {
+  const el = t as Target;
   if (!el) return false;
-  return el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable === true;
+  if (el.tagName === "TEXTAREA" || el.isContentEditable === true) return true;
+  return el.tagName === "INPUT" && TEXT_TYPES.has(inputType(el));
 }
 
+/** Roles whose control does something with Space or Enter (presses, checks, opens, selects). */
 const CONTROL_ROLES = new Set([
   "button",
   "menuitem",
@@ -151,39 +353,79 @@ const CONTROL_ROLES = new Set([
   "checkbox",
   "radio",
   "link",
+  "tab",
+  "combobox",
 ]);
+/** Native inputs that Space presses or checks (a range does nothing with Space). */
+const PRESSED_INPUTS = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file"]);
 
 /**
- * A focused control that Space or Enter presses itself (a button, link, menu item, ...). Not a
- * dock tab: clicking a tab focuses it, and Space must still play afterwards.
+ * A control that uses Space or Enter itself: a button, link, select, checkbox, switch, menu item,
+ * tab, combobox... Not a slider (the scrub bar) or a scroll region (the Output log): Space means
+ * nothing to them, so it keeps playing and pausing there.
  */
 function isControl(t: unknown): boolean {
-  const el = t as { tagName?: string; getAttribute?: (n: string) => string | null } | null;
+  const el = t as Target;
   if (!el) return false;
   if (["BUTTON", "A", "SELECT", "SUMMARY"].includes(el.tagName ?? "")) return true;
+  if (el.tagName === "INPUT" && PRESSED_INPUTS.has(inputType(el))) return true;
   const role = typeof el.getAttribute === "function" ? el.getAttribute("role") : null;
   return role != null && CONTROL_ROLES.has(role);
 }
 
+/** Keys a focused native range or select moves itself with. */
+const NAV_KEYS = new Set([
+  "ArrowLeft",
+  "ArrowRight",
+  "ArrowUp",
+  "ArrowDown",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+function ownsNavKeys(t: unknown): boolean {
+  const el = t as Target;
+  if (!el) return false;
+  return el.tagName === "SELECT" || (el.tagName === "INPUT" && inputType(el) === "range");
+}
+
+/** A select picks an option from a typed letter (type-ahead), so plain printable keys are its own. */
+function ownsTypeAhead(t: unknown, e: KeyboardEvent): boolean {
+  const el = t as Target;
+  return (
+    el?.tagName === "SELECT" &&
+    e.key.length === 1 &&
+    e.key !== " " &&
+    !(e.ctrlKey || e.metaKey || e.altKey)
+  );
+}
+
 function insideDialog(t: unknown): boolean {
-  const el = t as { closest?: (s: string) => unknown } | null;
+  const el = t as Target;
   return typeof el?.closest === "function" && el.closest("dialog") != null;
 }
 
 /**
- * Runs shortcuts from key presses on `target`. Keys typed into a text field are left alone
- * (except Esc), and inside an open dialog only Ctrl shortcuts and Esc still work. Space and
- * Enter on a focused button go to the button. A held key repeats only commands with `repeat`.
+ * Runs shortcuts from key presses on `target`.
+ * - Space and Enter go to a focused control only when the keyboard put the focus there and the
+ *   control uses them (`isControl`, `focusedByKeyboard`); after a mouse click, Space plays.
+ * - Keys typed into a text field (or a date or time field) are left alone (except Esc); a focused
+ *   native range or select keeps its arrows and paging keys, and a select its type-ahead letters.
+ * - Inside an open dialog only Ctrl shortcuts and Esc still work.
+ * - A held key repeats only commands with `repeat`.
  */
 export function installKeyHandler(target: Window): () => void {
   const onKey = (e: KeyboardEvent) => {
     if (e.defaultPrevented) return;
-    // Space and Enter on a focused control press that control; running a shortcut as well would
-    // act twice (or act on the wrong thing).
     const plain = !(e.ctrlKey || e.metaKey || e.altKey || e.shiftKey);
-    if (plain && (e.key === " " || e.key === "Enter") && isControl(e.target)) return;
     if (e.key !== "Escape") {
-      if (isTyping(e.target)) return;
+      if (isTextEntry(e.target)) return;
+      if (plain && (e.key === " " || e.key === "Enter")) {
+        // The control presses itself; running a shortcut as well would act twice.
+        if (isControl(e.target) && focusedByKeyboard(e.target)) return;
+      } else if (NAV_KEYS.has(e.key) && ownsNavKeys(e.target)) return;
+      else if (ownsTypeAhead(e.target, e)) return;
       if (insideDialog(e.target) && !(e.ctrlKey || e.metaKey)) return;
     }
     const c = matchShortcut(e);

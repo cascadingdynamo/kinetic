@@ -1,0 +1,288 @@
+{
+  "version": 1,
+  "window": {
+    "x": 2120,
+    "y": 80,
+    "width": 1600,
+    "height": 900,
+    "maximized": false,
+    "displayId": 2
+  },
+  "recent": [
+    "/home/user/Videos/project-1",
+    "/home/user/Videos/project-2",
+    "/home/user/Videos/project-3",
+    "/home/user/Videos/project-4",
+    "/home/user/Videos/project-5",
+    "/home/user/Videos/project-6",
+    "/home/user/Videos/project-7",
+    "/home/user/Videos/project-8",
+    "/home/user/Videos/project-9",
+    "/home/user/Videos/project-10"
+  ],
+  "lastProject": "/home/user/Videos/project-1",
+  "uiScale": 1.25,
+  "editorCommand": "kate --line {line} {file}",
+  "layout": {
+    "grid": {
+      "root": {
+        "type": "branch",
+        "data": [
+          {
+            "type": "branch",
+            "data": [
+              {
+                "type": "leaf",
+                "data": {
+                  "views": [
+                    "preview"
+                  ],
+                  "activeView": "preview",
+                  "id": "1"
+                },
+                "size": 1034
+              },
+              {
+                "type": "leaf",
+                "data": {
+                  "views": [
+                    "checks",
+                    "inspector"
+                  ],
+                  "activeView": "inspector",
+                  "id": "3"
+                },
+                "size": 342
+              }
+            ],
+            "size": 582
+          },
+          {
+            "type": "leaf",
+            "data": {
+              "views": [
+                "timeline",
+                "output"
+              ],
+              "activeView": "output",
+              "id": "4"
+            },
+            "size": 250
+          }
+        ],
+        "size": 1376
+      },
+      "width": 1376,
+      "height": 832,
+      "orientation": "VERTICAL"
+    },
+    "panels": {
+      "preview": {
+        "id": "preview",
+        "contentComponent": "preview",
+        "title": "Preview"
+      },
+      "checks": {
+        "id": "checks",
+        "contentComponent": "checks",
+        "title": "Live Checks"
+      },
+      "inspector": {
+        "id": "inspector",
+        "contentComponent": "inspector",
+        "title": "Inspector"
+      },
+      "timeline": {
+        "id": "timeline",
+        "contentComponent": "timeline",
+        "title": "Timeline"
+      },
+      "output": {
+        "id": "output",
+        "contentComponent": "output",
+        "tabComponent": "k",
+        "title": "Output"
+      }
+    },
+    "activeGroup": "3"
+  },
+  "userPresets": [
+    {
+      "name": "Review",
+      "layout": {
+        "grid": {
+          "root": {
+            "type": "branch",
+            "data": [
+              {
+                "type": "branch",
+                "data": [
+                  {
+                    "type": "leaf",
+                    "data": {
+                      "views": [
+                        "preview"
+                      ],
+                      "activeView": "preview",
+                      "id": "1"
+                    },
+                    "size": 1034
+                  },
+                  {
+                    "type": "leaf",
+                    "data": {
+                      "views": [
+                        "checks",
+                        "inspector"
+                      ],
+                      "activeView": "inspector",
+                      "id": "3"
+                    },
+                    "size": 342
+                  }
+                ],
+                "size": 582
+              },
+              {
+                "type": "leaf",
+                "data": {
+                  "views": [
+                    "timeline",
+                    "output"
+                  ],
+                  "activeView": "output",
+                  "id": "4"
+                },
+                "size": 250
+              }
+            ],
+            "size": 1376
+          },
+          "width": 1376,
+          "height": 832,
+          "orientation": "VERTICAL"
+        },
+        "panels": {
+          "preview": {
+            "id": "preview",
+            "contentComponent": "preview",
+            "title": "Preview"
+          },
+          "checks": {
+            "id": "checks",
+            "contentComponent": "checks",
+            "title": "Live Checks"
+          },
+          "inspector": {
+            "id": "inspector",
+            "contentComponent": "inspector",
+            "title": "Inspector"
+          },
+          "timeline": {
+            "id": "timeline",
+            "contentComponent": "timeline",
+            "title": "Timeline"
+          },
+          "output": {
+            "id": "output",
+            "contentComponent": "output",
+            "tabComponent": "k",
+            "title": "Output"
+          }
+        },
+        "activeGroup": "3"
+      }
+    },
+    {
+      "name": "Wide Preview",
+      "layout": {
+        "grid": {
+          "root": {
+            "type": "branch",
+            "data": [
+              {
+                "type": "branch",
+                "data": [
+                  {
+                    "type": "leaf",
+                    "data": {
+                      "views": [
+                        "preview"
+                      ],
+                      "activeView": "preview",
+                      "id": "1"
+                    },
+                    "size": 1034
+                  },
+                  {
+                    "type": "leaf",
+                    "data": {
+                      "views": [
+                        "checks",
+                        "inspector"
+                      ],
+                      "activeView": "inspector",
+                      "id": "3"
+                    },
+                    "size": 342
+                  }
+                ],
+                "size": 582
+              },
+              {
+                "type": "leaf",
+                "data": {
+                  "views": [
+                    "timeline",
+                    "output"
+                  ],
+                  "activeView": "output",
+                  "id": "4"
+                },
+                "size": 250
+              }
+            ],
+            "size": 1376
+          },
+          "width": 1376,
+          "height": 832,
+          "orientation": "VERTICAL"
+        },
+        "panels": {
+          "preview": {
+            "id": "preview",
+            "contentComponent": "preview",
+            "title": "Preview"
+          },
+          "checks": {
+            "id": "checks",
+            "contentComponent": "checks",
+            "title": "Live Checks"
+          },
+          "inspector": {
+            "id": "inspector",
+            "contentComponent": "inspector",
+            "title": "Inspector"
+          },
+          "timeline": {
+            "id": "timeline",
+            "contentComponent": "timeline",
+            "title": "Timeline"
+          },
+          "output": {
+            "id": "output",
+            "contentComponent": "output",
+            "tabComponent": "k",
+            "title": "Output"
+          }
+        },
+        "activeGroup": "3"
+      }
+    }
+  ],
+  "dismissedCompactHint": true,
+  "safeZonesShowOptional": false,
+  "futureThing": {
+    "a": 1
+  }
+}

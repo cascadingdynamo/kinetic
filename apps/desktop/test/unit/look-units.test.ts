@@ -15,6 +15,7 @@ import {
   finding,
   hasRawLength,
   inlineSpreads,
+  joinStrings,
   localValue,
   type OptOut,
   rel,
@@ -415,5 +416,33 @@ describe("look units", () => {
     expect(two).toHaveLength(2);
     expect(new Set(two).size).toBe(2);
     expect(two[0]?.endsWith("a.tsx: const a = ` top: 1px; `")).toBe(true);
+  });
+});
+
+describe("joinStrings", () => {
+  it("joins literal + literal of one quote kind", () => {
+    expect(joinStrings('const c = "k-" + "badge";')).toBe('const c = "k-badge";');
+    expect(joinStrings("const c = 'k-' + 'ba' + 'dge';")).toBe("const c = 'k-badge';");
+  });
+
+  it("joins across quote kinds, keeping the text a valid literal", () => {
+    expect(joinStrings('const c = `bad` + "ge";')).toBe("const c = `badge`;");
+    expect(joinStrings('const c = "bad" + `ge`;')).toBe("const c = `badge`;");
+    expect(joinStrings('const c = `a${x}` + "b";\nnext();')).toBe("const c = `a${x}b`;\nnext();");
+    expect(joinStrings('const c = \'say "hi"\' + "!";')).toBe('const c = "say \\"hi\\"!";');
+    expect(joinStrings('const c = "`${a}`" + `x`;')).toBe("const c = `\\`\\${a}\\`x`;");
+  });
+
+  it("never reads a literal made of + as a join", () => {
+    expect(joinStrings('keys.join("+");')).toBe('keys.join("+");');
+    expect(joinStrings('s.split(" + ");')).toBe('s.split(" + ");');
+    expect(joinStrings('const a = "+" + "+";')).toBe('const a = "++";');
+    expect(joinStrings('const c = "k-ba".concat("dge", t);')).toBe('const c = "k-badge", t);');
+    expect(joinStrings('const c = `k-ba`.concat("dge", t);')).toBe("const c = `k-badge`, t);");
+  });
+
+  it("leaves a join with a value alone", () => {
+    expect(joinStrings('const t = "Open " + name;')).toBe('const t = "Open " + name;');
+    expect(joinStrings("const t = a + b;")).toBe("const t = a + b;");
   });
 });

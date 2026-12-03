@@ -22,12 +22,15 @@ import {
   useRef,
   useState,
 } from "react";
+import { t } from "../../../shared/strings/index.js";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 interface IconButtonBase
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "title"> {
-  label: string;
+  /** A button verb, a command's name, or an accessible name. */
+  label: Text<"button" | "menu" | "aria">;
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
@@ -40,8 +43,8 @@ type IconButtonTip = { tooltip?: true; shortcut?: string } | { tooltip: false; s
 export type IconButtonProps = IconButtonBase &
   IconButtonTip &
   (
-    | { icon: ReactNode; text?: never; caption?: string }
-    | { text: string; icon?: never; caption?: never }
+    | { icon: ReactNode; text?: never; caption?: Text<"label"> }
+    | { text: Text<"label">; icon?: never; caption?: never }
   );
 
 export function IconButton({
@@ -75,11 +78,13 @@ export function IconButton({
     setCut(!!c && c.scrollWidth > c.clientWidth);
   }, [caption]);
   const value = text ?? caption;
+  // "Safe Zones: Reels": one message, so a language can order or punctuate it its own way
+  const named = value === undefined ? label : t("kit.iconButton.named", { label, value });
   const button = (
     <button
       type="button"
       className={cls}
-      aria-label={value === undefined ? label : `${label}: ${value}`}
+      aria-label={named}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...rest}
     >
@@ -93,7 +98,7 @@ export function IconButton({
   );
   if (!tooltip) return button;
   return (
-    <Tooltip title={cut ? `${label}: ${caption}` : label} shortcut={shortcut}>
+    <Tooltip title={cut ? named : label} shortcut={shortcut} describe={value === undefined}>
       {button}
     </Tooltip>
   );

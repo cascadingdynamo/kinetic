@@ -57,6 +57,32 @@ exit 70
 `,
 );
 
+/**
+ * A package that ships German: set to it (settings.json in its profile), its menu bar says
+ * "Datei", or, `english`, stays English (a language file the package failed to read). Its
+ * export writes a file and reports done.
+ */
+const withGerman = (english: boolean) =>
+  script(
+    english ? "fake-kinetic-de-unread" : "fake-kinetic-de",
+    `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
+d="$XDG_CONFIG_HOME/Kinetic"
+lang="$(jq -r '.values["kinetic.appearance.language"] // "en"' "$d/settings.json" 2>/dev/null || echo en)"
+menu='["Kinetic","File"]'
+${english ? "" : `[ "$lang" = de ] && menu='["Kinetic","Datei"]'`}
+printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":["de","en"],"language":"%s","menu":%s}\n' "$d" "$lang" "$menu"
+`,
+  );
+const locales = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-locales-")) : "";
+afterAll(() => {
+  if (locales) rmSync(locales, { recursive: true, force: true });
+});
+if (enabled)
+  writeFileSync(
+    join(locales, "de.json"),
+    JSON.stringify({ "menu.file": "Datei", "settings.section.appearance": "Darstellung" }),
+  );
+
 const runSmoke = (want: string, env: Record<string, string> = {}, bin = launcher) =>
   spawnSync("bash", [smoke, "--sandbox", want, "--", bin], {
     encoding: "utf8",
@@ -85,5 +111,23 @@ describe.runIf(enabled)("smoke.sh", () => {
     expect(r.stderr).toContain("the stderr line");
     expect(r.stderr).toContain("render host failed to start: the log line");
     expect(r.stderr).toContain("the crash report");
+  });
+
+  it("starts a package that ships a language set to it and finds that language's menu text", () => {
+    const r = runSmoke("true", { SMOKE_LOCALES_DIR: locales }, withGerman(false));
+    expect(r.stderr).not.toContain("smoke FAIL");
+    expect(r.stdout).toContain("language: de read from the package");
+    expect(r.status).toBe(0);
+  });
+
+  it("fails when the package's menu bar stays English in a language it ships", () => {
+    const r = runSmoke("true", { SMOKE_LOCALES_DIR: locales }, withGerman(true));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("the menu bar shows none of de.json's menu texts");
+  });
+
+  it("says there is nothing to read when the package ships English only", () => {
+    const r = runSmoke("true", {}, launcher);
+    expect(r.stdout).toContain("language: the package ships English only");
   });
 });

@@ -3,16 +3,26 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
+import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import {
+  SegmentedControl,
+  SegmentSelect,
+  segmentArrow,
+  segmentKey,
+  segmentsFit,
+} from "../../src/ui/look/kit/SegmentedControl.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
+import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
 
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
     h(TextField, {
-      label: "Search",
+      label: u("Search"),
       value: "",
       onChange: () => {},
       ...(combobox ? { combobox } : {}),
@@ -46,7 +56,7 @@ describe("TextField combobox", () => {
 describe("IconButton size", () => {
   const cls = (size?: "sm" | "md" | "lg" | "row") =>
     /class="(k-iconbtn[^"]*)"/.exec(
-      renderToStaticMarkup(h(IconButton, { icon: "x", label: "L", ...(size ? { size } : {}) })),
+      renderToStaticMarkup(h(IconButton, { icon: "x", label: u("L"), ...(size ? { size } : {}) })),
     )?.[1];
   it("row is its own class, sm and md are unchanged", () => {
     expect(cls("row")).toBe("k-iconbtn k-iconbtn--row");
@@ -56,7 +66,7 @@ describe("IconButton size", () => {
 });
 
 describe("IconButton text", () => {
-  const html = renderToStaticMarkup(h(IconButton, { text: "100%", label: "Zoom" }));
+  const html = renderToStaticMarkup(h(IconButton, { text: u("100%"), label: u("Zoom") }));
   it("shows the text and puts it in the accessible name (WCAG 2.5.3 Label in Name)", () => {
     expect(html).toContain('aria-label="Zoom: 100%"');
     expect(html).toMatch(/>100%<\/button>/);
@@ -68,15 +78,15 @@ describe("Slider name", () => {
   const slider = (name?: string) =>
     renderToStaticMarkup(
       h(Slider, {
-        label: "Size",
+        label: u("Size"),
         min: 1,
         max: 3,
         step: 1,
         value: 2,
-        valueText: (v: number) => `${v}`,
+        valueText: (v: number) => u(`${v}`),
         onChange: () => {},
         onCommit: () => {},
-        ...(name ? { name } : {}),
+        ...(name ? { name: u(name) } : {}),
       }),
     );
   it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
@@ -85,14 +95,87 @@ describe("Slider name", () => {
   });
 });
 
+describe("IconButton with a value, in a language that words the name its own way", () => {
+  it("never describes the control by its tooltip (the value already makes the tip a repeat)", () => {
+    setLocale("xx", { "kit.iconButton.named": "{value} ({label})" });
+    try {
+      const html = renderToStaticMarkup(h(IconButton, { text: u("100%"), label: u("Zoom") }));
+      expect(html).toContain('aria-label="100% (Zoom)"');
+      expect(html).not.toContain("k-visually-hidden");
+    } finally {
+      setLocale("en", null);
+    }
+  });
+});
+
+describe("InlineNumber at rest", () => {
+  const html = renderToStaticMarkup(
+    h(InlineNumber, {
+      value: 124,
+      min: 0,
+      max: 1439,
+      onCommit: () => {},
+      valueLabel: u("Frame 124"),
+      label: u("Go to Frame"),
+      hint: u("Double-click to edit"),
+      shortcut: "G",
+      error: { what: u("Not a frame."), fix: u("Type 0–1439.") },
+    }),
+  );
+  it("shows only the number: no field until it is opened", () => {
+    expect(html).not.toContain("<input");
+    expect(html).toMatch(/>124<\/button>/);
+    expect(html).not.toContain("Not a frame");
+  });
+  it("is a named button in the Tab order (Enter, Space or a click from a screen reader opens it)", () => {
+    expect(html).toContain('<button type="button"');
+    expect(html).toContain('tabindex="0"');
+    expect(html).toContain('aria-label="Frame 124"');
+  });
+  it("reserves room for the widest value, so its neighbours never move", () => {
+    expect(html).toContain("--k-inline-num-ch:4");
+    expect(reservedDigits(0, 1439, 7)).toBe(4);
+    expect(reservedDigits(0, 99, 7)).toBe(2);
+    expect(reservedDigits(-100, 99, 7)).toBe(4);
+    expect(reservedDigits(-Infinity, Infinity, 12345)).toBe(5);
+    expect(reservedDigits(0, 0, 0)).toBe(1);
+  });
+  it("clamps what a custom parse reads, as it clamps a plain number", () => {
+    const loose = (t: string) => (t === "?" ? undefined : Number(t));
+    expect(readEntry("500", 0, 100, loose)).toBe(100);
+    expect(readEntry("-5", 0, 100, loose)).toBe(0);
+    expect(readEntry("42", 0, 100, loose)).toBe(42);
+    expect(readEntry("?", 0, 100, loose)).toBeUndefined();
+    expect(readEntry("500", 0, 100)).toBe(100);
+  });
+});
+
 describe("IconButton caption (an icon and a name at one width)", () => {
   const html = renderToStaticMarkup(
-    h(IconButton, { icon: "i", caption: "Reels", label: "Safe Zones", on: true }),
+    h(IconButton, { icon: "i", caption: u("Reels"), label: u("Safe Zones"), on: true }),
   );
   it("names the button 'label: caption', and draws the caption after the icon", () => {
     expect(html).toContain('aria-label="Safe Zones: Reels"');
     expect(html).toContain('class="k-iconbtn k-iconbtn--caption k-iconbtn--on"');
     expect(html).toMatch(/i<span class="k-iconbtn-caption">Reels<\/span><\/button>/);
+  });
+});
+
+describe("a tooltip that only repeats the accessible name describes nothing", () => {
+  it("the same words, or the start of a 'label: value' name, repeat it", () => {
+    expect(titleRepeatsName("Play", "Play")).toBe(true);
+    expect(titleRepeatsName("Play", " Play ")).toBe(true);
+    // a caption or text button: name "Safe Zones: Reels", tooltip "Safe Zones" (or the whole name)
+    expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones")).toBe(true);
+    expect(titleRepeatsName("Safe Zones: Reels", "Safe Zones: Reels")).toBe(true);
+    expect(titleRepeatsName("Zoom: Fit", "Zoom")).toBe(true);
+  });
+
+  it("anything that adds words still describes", () => {
+    expect(titleRepeatsName("Frame 3", "Double-click to edit")).toBe(false);
+    expect(titleRepeatsName("Safe", "Safe Zones")).toBe(false);
+    expect(titleRepeatsName("Safe Zones Folder", "Safe Zones")).toBe(false);
+    expect(titleRepeatsName("Safe Zones: Reels", "")).toBe(false);
   });
 });
 
@@ -102,16 +185,16 @@ describe("Menu choosers", () => {
       h(Menu, {
         inline: true,
         at: { x: 0, y: 0 },
-        label: "Safe Zones",
+        label: u("Safe Zones"),
         items,
         onClose: () => {},
         ...(width ? { width } : {}),
       }),
     );
   const plain: MenuEntry[] = [
-    { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
+    { label: u("Zoom to fit"), shortcut: "Shift+Z", onSelect: () => {} },
     { separator: true },
-    { label: "Reset layout", disabled: true, onSelect: () => {} },
+    { label: u("Reset layout"), disabled: true, onSelect: () => {} },
   ];
 
   it("a menu without choices is unchanged: no check column, plain menu items", () => {
@@ -124,10 +207,10 @@ describe("Menu choosers", () => {
 
   it("choices are radio or checkbox items with aria-checked, the check in its own column", () => {
     const html = menu([
-      { label: "None", checked: false, onSelect: () => {} },
-      { label: "Reels", checked: true, onSelect: () => {} },
-      { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
-      { label: "Show Safe Zones Folder", onSelect: () => {} },
+      { label: u("None"), checked: false, onSelect: () => {} },
+      { label: u("Reels"), checked: true, onSelect: () => {} },
+      { label: u("Crop Marks"), checked: true, toggle: true, onSelect: () => {} },
+      { label: u("Show Safe Zones Folder"), onSelect: () => {} },
     ]);
     expect(html).toContain("k-menu--checks");
     expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="false"/);
@@ -142,15 +225,15 @@ describe("Menu choosers", () => {
   it("a group is labelled by its label; a hint and a badge's words describe the item", () => {
     const html = menu([
       {
-        group: "Viewer",
-        items: [{ label: "Stories", checked: true, onSelect: () => {} }],
+        group: u("Viewer"),
+        items: [{ label: u("Stories"), checked: true, onSelect: () => {} }],
       },
       {
-        label: "TV 16:9",
+        label: u("TV 16:9"),
         checked: false,
         disabled: true,
-        hint: "Use with landscape video.",
-        badge: { icon: "F", label: "From tv.json in the safe zones folder" },
+        hint: u("Use with landscape video."),
+        badge: { icon: "F", label: u("From tv.json in the safe zones folder") },
         onSelect: () => {},
       },
     ]);
@@ -165,6 +248,9 @@ describe("Menu choosers", () => {
     expect(html).toContain('aria-disabled="true"');
     expect(html).toContain('<span class="k-menu-badge" aria-hidden="true">F</span>');
     expect(html).toContain("k-menu--badges");
+    // aria-description already says the hint: the tooltip around the item adds no second copy
+    expect(html).not.toContain("k-visually-hidden");
+    expect(html).not.toMatch(/(id|aria-describedby)="[^"]*-desc"/);
   });
 
   it('width="chooser" gives the menu its fixed-width class', () => {
@@ -175,15 +261,25 @@ describe("Menu choosers", () => {
 describe("Menu remove action", () => {
   const menu = (items: MenuEntry[]) =>
     renderToStaticMarkup(
-      h(Menu, { inline: true, at: { x: 0, y: 0 }, label: "More tabs", items, onClose: () => {} }),
+      h(Menu, {
+        inline: true,
+        at: { x: 0, y: 0 },
+        label: u("More tabs"),
+        items,
+        onClose: () => {},
+      }),
     );
   const rows: MenuEntry[] = [
     {
-      label: "Inspector",
-      remove: { label: "Close Inspector", onSelect: () => {} },
+      label: u("Inspector"),
+      remove: { label: u("Close Inspector"), onSelect: () => {} },
       onSelect: () => {},
     },
-    { label: "Output", remove: { label: "Close Output", onSelect: () => {} }, onSelect: () => {} },
+    {
+      label: u("Output"),
+      remove: { label: u("Close Output"), onSelect: () => {} },
+      onSelect: () => {},
+    },
   ];
 
   it("each row is one menu item named by its label; Delete is its keyboard way to remove", () => {
@@ -208,7 +304,7 @@ describe("Menu remove action", () => {
   });
 
   it("a menu without remove actions is unchanged", () => {
-    const html = menu([{ label: "Zoom to fit", onSelect: () => {} }]);
+    const html = menu([{ label: u("Zoom to fit"), onSelect: () => {} }]);
     expect(html).not.toContain("k-menu-row");
     expect(html).not.toContain("k-menu--removes");
     expect(html).not.toContain("aria-keyshortcuts");
@@ -218,7 +314,7 @@ describe("Menu remove action", () => {
 describe("MoreButton", () => {
   const more = (count: number, expanded = false) =>
     renderToStaticMarkup(
-      h(MoreButton, { count, label: `${count} more tabs`, expanded, onOpen: () => {} }),
+      h(MoreButton, { count, label: u(`${count} more tabs`), expanded, onOpen: () => {} }),
     );
 
   it("is a menu button named by its words, with the count as a badge in a fixed slot", () => {
@@ -262,5 +358,183 @@ describe("Menu height", () => {
     expect(rule).toMatch(/overflow-y:\s*auto/);
     const tsx = readFileSync(new URL("../../src/ui/look/kit/Menu.tsx", import.meta.url), "utf8");
     expect(tsx).toMatch(/maxHeight: room/);
+  });
+});
+
+describe("SegmentedControl", () => {
+  type Unit = "frames" | "time" | "seconds";
+  const options = [
+    { value: "frames" as const, title: u("Frames") },
+    {
+      value: "time" as const,
+      title: u("Time"),
+      disabled: true,
+      disabledReason: u("Set a frame rate first."),
+    },
+    { value: "seconds" as const, title: u("Seconds") },
+  ];
+  const segmented = (value: Unit) =>
+    renderToStaticMarkup(
+      h(SegmentedControl<Unit>, { label: u("Show time as"), options, value, onChange: () => {} }),
+    );
+
+  it("is a named radiogroup of radios; only the chosen one is a Tab stop", () => {
+    const html = segmented("seconds");
+    expect(html).toMatch(/<div role="radiogroup" aria-label="Show time as" class="k-seg"/);
+    expect(html.match(/role="radio"/g)).toHaveLength(3);
+    expect(html).toMatch(/role="radio" aria-checked="true" tabindex="0"[^>]*>Seconds/);
+    expect(html).toMatch(/role="radio" aria-checked="false" tabindex="-1"[^>]*>Frames/);
+  });
+
+  it("a disabled segment says so, and its reason is its tooltip and description", () => {
+    const html = segmented("frames");
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Time/);
+    expect(html).toContain('class="k-visually-hidden" aria-hidden="true">Set a frame rate first.');
+  });
+
+  it("arrow keys move to the next segment, wrapping; an enabled one is chosen, a disabled one only focused", () => {
+    // a disabled segment takes focus (so its reason is heard and shown) but is not chosen
+    expect(segmentKey(options, "frames", 1)).toEqual({ focus: "time", choose: false });
+    expect(segmentKey(options, "time", 1)).toEqual({ focus: "seconds", choose: true });
+    expect(segmentKey(options, "seconds", 1)).toEqual({ focus: "frames", choose: true });
+    expect(segmentKey(options, "frames", -1)).toEqual({ focus: "seconds", choose: true });
+    expect(segmentKey(options, "seconds", -1)).toEqual({ focus: "time", choose: false });
+    expect(segmentKey(options, "time", -1)).toEqual({ focus: "frames", choose: true });
+    const one = [options[0] as (typeof options)[number]];
+    expect(segmentKey(one, "frames", 1)).toEqual({ focus: "frames", choose: false });
+  });
+
+  it("arrows with a modifier are left alone (they may be shortcuts)", () => {
+    expect(segmentArrow({ key: "ArrowRight" })).toBe(1);
+    expect(segmentArrow({ key: "ArrowUp" })).toBe(-1);
+    expect(segmentArrow({ key: "ArrowRight", shiftKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowLeft", ctrlKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowDown", altKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowDown", metaKey: true })).toBe(0);
+    expect(segmentArrow({ key: "Enter" })).toBe(0);
+  });
+
+  it("a chosen segment keeps its chosen look when it is also disabled", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = (sel: string) =>
+      new RegExp(`\n${sel.replace(/[.[\]="]/g, "\\$&")}[^{]*[{]([^}]*)[}]`).exec(css)?.[1] ?? "";
+    const chosen = rule('.k-seg-item[aria-checked="true"]');
+    expect(chosen).toMatch(/background:\s*var\(--k-accent-fill\)/);
+    expect(chosen).toMatch(/box-shadow:\s*var\(--k-shadow-seg-chosen\)/);
+    const both = rule('.k-seg-item[aria-checked="true"][aria-disabled="true"]');
+    expect(both).toMatch(/background:\s*var\(--k-accent-fill\)/);
+    expect(both).toMatch(/box-shadow:\s*var\(--k-shadow-seg-chosen\)/);
+    const tokens = readFileSync(new URL("../../src/ui/look/tokens.css", import.meta.url), "utf8");
+    expect(tokens).toMatch(/--k-shadow-seg-chosen: inset 0 0 0 var\(--k-line-w\) var\(--k-dim\);/);
+  });
+
+  it("measures its cut titles again when the fonts finish loading (a title's width changes)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const read = (f: string) =>
+      readFileSync(new URL(`../../src/ui/look/kit/${f}`, import.meta.url), "utf8");
+    // each segment through the kit's one cut measure, and the select fallback's own
+    const seg = read("SegmentedControl.tsx");
+    expect(seg).toMatch(/useIsCut\(/);
+    expect(seg).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
+    for (const src of [read("use-is-cut.ts"), seg]) {
+      expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
+      expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
+    }
+    expect(read("use-is-cut.ts")).toMatch(/new ResizeObserver/);
+    expect(read("Notice.tsx")).toMatch(/useIsCut\(/);
+  });
+
+  it("the segments fit only while their whole box (border too) fits the cell", () => {
+    expect(segmentsFit(200, 200)).toBe(true);
+    expect(segmentsFit(200, 199)).toBe(true);
+    // the 2 px of border past the room: the select
+    expect(segmentsFit(200, 202)).toBe(false);
+    // not laid out yet (no room): the segments
+    expect(segmentsFit(0, 120)).toBe(true);
+  });
+
+  it("the select fallback keeps a disabled choice disabled, and the chosen one's reason heard", () => {
+    const opts = [
+      { value: "a", title: u("Fast") },
+      { value: "b", title: u("Slow"), disabled: true, disabledReason: u("Needs a project") },
+    ] as const;
+    const html = (value: "a" | "b") =>
+      renderToStaticMarkup(
+        h(SegmentSelect<"a" | "b">, {
+          label: u("Pace"),
+          options: [...opts],
+          value,
+          onChange: () => {},
+          describedBy: "row-desc",
+        }),
+      );
+    expect(html("a")).toMatch(/<option value="b" disabled="">Slow<\/option>/);
+    expect(html("a")).not.toContain("Needs a project");
+    const chosen = html("b");
+    const id = /<span id="([^"]+)"[^>]*>Needs a project<\/span>/.exec(chosen)?.[1];
+    expect(id).toBeDefined();
+    expect(chosen).toMatch(new RegExp(`aria-describedby="row-desc ${id}"`));
+  });
+
+  it("every segment has the width of the widest (one grid of equal columns)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = /\n\.k-seg \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/display:\s*inline-grid/);
+    expect(rule).toMatch(/grid-auto-flow:\s*column/);
+    // equal shares, which may shrink below their titles in a narrow column (cut with an ellipsis)
+    expect(rule).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/);
+    // the chosen segment is not bolder (a heavier weight would widen its text)
+    const checked = /\n\.k-seg-item\[aria-checked="true"\][^{]*\{([^}]*)\}/.exec(css)?.[1];
+    expect(checked).toBeDefined();
+    expect(checked).not.toMatch(/font-weight/);
+  });
+});
+
+describe("Menu checked item (Full Screen)", () => {
+  const menu = (on: boolean) =>
+    renderToStaticMarkup(
+      h(Menu, {
+        inline: true,
+        at: { x: 0, y: 0 },
+        label: u("View"),
+        onClose: () => {},
+        items: [
+          { label: u("Zoom to Fit"), onSelect: () => {} },
+          {
+            label: u("Full Screen"),
+            checked: on,
+            toggle: true,
+            shortcut: "F11",
+            onSelect: () => {},
+          },
+        ],
+      }),
+    );
+  it("is a menuitemcheckbox with aria-checked and the check mark when on", () => {
+    expect(menu(true)).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="true"/);
+    expect(menu(true).match(/<svg/g)).toHaveLength(1);
+    expect(menu(false)).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="false"/);
+    expect(menu(false)).not.toContain("<svg");
+  });
+  it("on and off draw the same columns, so the item keeps its width", () => {
+    const cols = (html: string) => html.match(/class="k-menu-(check|label)"|class="k-kbd"/g);
+    expect(cols(menu(true))).toEqual(cols(menu(false)));
+  });
+});
+
+describe("Announce", () => {
+  it("clears the region before a repeated text, so a screen reader says it again", async () => {
+    const { announceSteps } = await import("../../src/ui/look/kit/VisuallyHidden.js");
+    expect(announceSteps({ n: 1, text: "Saved" }, { n: 2, text: "Saved" })).toEqual(["", "Saved"]);
+  });
+
+  it("sets a new text at once, and never re-says an unchanged event", async () => {
+    const { announceSteps } = await import("../../src/ui/look/kit/VisuallyHidden.js");
+    expect(announceSteps({ n: 1, text: "Saved" }, { n: 2, text: "Reset" })).toEqual(["Reset"]);
+    expect(announceSteps({ n: 0, text: "" }, { n: 1, text: "Saved" })).toEqual(["Saved"]);
+    expect(announceSteps({ n: 2, text: "Saved" }, { n: 2, text: "Saved" })).toEqual([]);
+    expect(announceSteps({ n: 1, text: "" }, { n: 2, text: "" })).toEqual([]);
   });
 });

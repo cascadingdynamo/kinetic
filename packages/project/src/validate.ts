@@ -53,6 +53,23 @@ export function validateProject(
   }
   const project = parsed.data as unknown as Project;
 
+  // Prefs are validated loosely (ADR 0009): an object of anything, kept as read (an own
+  // "__proto__" key included). Anything else is ignored, so every project pref uses its default,
+  // and setProjectPref refuses to write until the user fixes it; the file is never changed here.
+  const prefs: unknown = (project as { prefs?: unknown }).prefs;
+  if (
+    prefs !== undefined &&
+    (typeof prefs !== "object" || prefs === null || Array.isArray(prefs))
+  ) {
+    add(
+      "warning",
+      "invalid-prefs",
+      "\"prefs\" isn't an object, so project settings use their defaults and can't be saved. Change it to an object, such as {}.",
+      ["prefs"],
+    );
+    delete project.prefs;
+  }
+
   // Rules pass: ids.
   const seen = new Set<string>();
   const checkId = (idv: string, path: Path, clipId?: string): void => {

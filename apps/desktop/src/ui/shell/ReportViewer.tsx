@@ -1,40 +1,70 @@
 /**
  * The crash report viewer: read-only, in plain sections. The report arrives from main with the
- * home folder already hidden; "Copy as text" asks main to put the same text on the clipboard.
+ * home folder already hidden; "Copy as Text" asks main to put the same text on the clipboard.
  */
 import { useEffect, useState } from "react";
 import type { CrashReport } from "../../diagnostics/index.js";
 import { graphicsSummary } from "../../shared/graphics-summary.js";
+import { coreSetting } from "../../shared/settings/core.js";
+import { t, type UiText } from "../../shared/strings/index.js";
 import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { Notice } from "../look/kit/Notice.js";
+import { reportSaveFailed } from "../settings/feedback.js";
+import { setValue } from "../settings/registry.js";
+import { useSetting } from "../settings/use-setting.js";
 import { useStore } from "../store.js";
 
-const KIND: Record<CrashReport["kind"], string> = {
-  exception: "Unexpected error",
-  rejection: "Unhandled error in a background task",
-  "renderer-gone": "A window process stopped",
-  "worker-error": "Error in the render worker",
-  "child-process-gone": "A helper process stopped",
-  native: "Native crash",
+/** The report's kind and part in words, read when shown (the copied report keeps its English). */
+const KIND: Record<CrashReport["kind"], () => UiText<"status">> = {
+  exception: () => t("report.kind.exception"),
+  rejection: () => t("report.kind.rejection"),
+  "renderer-gone": () => t("report.kind.rendererGone"),
+  "worker-error": () => t("report.kind.workerError"),
+  "child-process-gone": () => t("report.kind.childProcessGone"),
+  native: () => t("report.kind.native"),
 };
-const PART: Record<CrashReport["proc"], string> = {
-  main: "Kinetic",
-  app: "Kinetic",
-  ui: "Kinetic window",
-  cli: "Command line",
-  host: "Render window",
-  worker: "Render worker",
+const PART: Record<CrashReport["proc"], () => UiText<"status">> = {
+  main: () => t("report.part.main"),
+  app: () => t("report.part.main"),
+  ui: () => t("report.part.ui"),
+  cli: () => t("report.part.cli"),
+  host: () => t("report.part.host"),
+  worker: () => t("report.part.worker"),
 };
+
+const INCLUDE_OUTPUT = "kinetic.output.reportIncludeOutput" as const;
+const INCLUDE_SYSTEM = "kinetic.output.reportIncludeSystem" as const;
+type Choice = typeof INCLUDE_OUTPUT | typeof INCLUDE_SYSTEM;
 
 export function ReportViewer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const toast = useStore((s) => s.toast);
-  // Both choices are remembered while the app runs, not saved.
-  const [includeOutput, setIncludeOutput] = useState(true);
-  const [includeSystem, setIncludeSystem] = useState(true);
+  // Both choices are settings (Settings, Output), so the next report starts from them. If one
+  // can't be saved, this viewer says so (main's notice is only for writes nobody asked for), and
+  // the choice still holds here: excluding system info must work on a full disk too.
+  const [unsaved, setUnsaved] = useState<Partial<Record<Choice, boolean>>>({});
+  const choose = (which: Choice) => (v: boolean) => {
+    setUnsaved((u) => ({ ...u, [which]: v }));
+    void setValue(which, v).then(
+      // saved: the setting shows it now, unless a later click is still on its way
+      () =>
+        setUnsaved((u) => {
+          if (u[which] !== v) return u;
+          const { [which]: _, ...rest } = u;
+          return rest;
+        }),
+      (e: unknown) => reportSaveFailed(coreSetting(which, "boolean"), e),
+    );
+  };
+  const savedOutput = useSetting<boolean>(INCLUDE_OUTPUT);
+  const savedSystem = useSetting<boolean>(INCLUDE_SYSTEM);
+  const includeOutput = unsaved[INCLUDE_OUTPUT] ?? savedOutput;
+  const includeSystem = unsaved[INCLUDE_SYSTEM] ?? savedSystem;
+  const setIncludeOutput = choose(INCLUDE_OUTPUT);
+  const setIncludeSystem = choose(INCLUDE_SYSTEM);
   const [state, setState] = useState<
-    { id: string; report: CrashReport } | { id: string; error: string } | null
+    { id: string; report: CrashReport } | { id: string; error: true } | null
   >(null);
 
   useEffect(() => {
@@ -42,7 +72,7 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
     let live = true;
     window.kinetic.diagnostics.readReport(id).then(
       (report) => live && setState({ id, report }),
-      () => live && setState({ id, error: "Couldn't read this report. It may have been deleted." }),
+      () => live && setState({ id, error: true }),
     );
     return () => {
       live = false;
@@ -59,58 +89,61 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
     window.kinetic.diagnostics
       .copyReport(id, { includeOutput: includeOutput && hasOutput, includeSystem })
       .then(
-        () => toast("Report copied"),
-        () => toast("Couldn't copy the report", "bad"),
+        () => toast(t("report.copied")),
+        () => toast(t("report.copyFailed"), "bad"),
       );
   };
 
   return (
     <Dialog
       open={id !== null}
-      title="Crash report"
+      title={t("report.title")}
       wide
       onClose={onClose}
       footer={
         <>
           <div className="k-report-options">
             <Checkbox
-              label="Include output log"
+              label={t("report.includeOutput")}
               checked={includeOutput && hasOutput}
               disabled={!hasOutput}
-              {...(hasOutput ? {} : { title: "This report has no output log" })}
+              {...(hasOutput ? {} : { title: t("report.includeOutput.none") })}
               onChange={setIncludeOutput}
             />
             <Checkbox
-              label="Include system info (OS, graphics, runtime versions)"
+              label={t("report.includeSystem")}
+              title={t("report.includeSystem.hint")}
               checked={includeSystem}
               onChange={setIncludeSystem}
             />
           </div>
           <Button onClick={copy} disabled={!report}>
-            Copy as text
+            {t("report.copy")}
           </Button>
           <Button variant="primary" data-autofocus onClick={onClose}>
-            Close
+            {t("report.close")}
           </Button>
         </>
       }
     >
       <div data-report-viewer className="k-stack">
         {current && "error" in current ? (
-          <Notice tone="bad" urgent>
-            {current.error}
-          </Notice>
+          <Notice
+            tone="bad"
+            urgent
+            text={{ what: t("report.unreadable.what"), fix: t("report.unreadable.fix") }}
+          />
         ) : report ? (
           <ReportBody r={report} />
         ) : (
-          <p className="k-crash-note">Loading…</p>
+          <p className="k-crash-note">{t("report.loading")}</p>
         )}
       </div>
     </Dialog>
   );
 }
 
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
+function Section({ title, children }: { title: UiText<"title">; children: React.ReactNode }) {
   return (
     <section className="k-report-section">
       <h3 className="k-report-head">{title}</h3>
@@ -119,11 +152,11 @@ function Section({ title, children }: { title: string; children: React.ReactNode
   );
 }
 
-function Facts({ rows }: { rows: [string, string | undefined][] }) {
+function Facts({ rows }: { rows: [UiText<"label">, string | undefined][] }) {
   return (
     <dl className="k-report-facts">
       {rows
-        .filter((r): r is [string, string] => r[1] !== undefined && r[1] !== "")
+        .filter((r): r is [UiText<"label">, string] => r[1] !== undefined && r[1] !== "")
         .map(([k, v]) => (
           <div key={k} className="k-report-fact">
             <dt>{k}</dt>
@@ -135,7 +168,7 @@ function Facts({ rows }: { rows: [string, string | undefined][] }) {
 }
 
 /** Long text in a box that scrolls; focusable so the keyboard can scroll it. */
-function ScrollText({ label, text }: { label: string; text: string }) {
+function ScrollText({ label, text }: { label: UiText<"aria">; text: string }) {
   return (
     // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must be reachable by keyboard
     <section className="k-report-pre" aria-label={label} tabIndex={0}>
@@ -149,47 +182,47 @@ const line = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
 function ReportBody({ r }: { r: CrashReport }) {
   return (
     <>
-      <Section title="What happened">
+      <Section title={t("report.section.what")}>
         <p className="k-crash-text">{r.message}</p>
         <Facts
           rows={[
-            ["When", new Date(r.time).toLocaleString()],
-            ["Kind", KIND[r.kind] ?? r.kind],
-            ["Where", PART[r.proc] ?? r.proc],
+            [t("report.fact.when"), new Date(r.time).toLocaleString()],
+            [t("report.fact.kind"), KIND[r.kind]?.() ?? r.kind],
+            [t("report.fact.where"), PART[r.proc]?.() ?? r.proc],
           ]}
         />
       </Section>
       {r.stack && (
-        <Section title="Stack">
-          <ScrollText label="Stack trace" text={r.stack} />
+        <Section title={t("report.section.stack")}>
+          <ScrollText label={t("report.stack")} text={r.stack} />
         </Section>
       )}
-      <Section title="Your setup">
+      <Section title={t("report.section.setup")}>
         <Facts
           rows={[
-            ["Kinetic", r.appVersion],
-            ["System", `${r.env.osName ?? r.env.os} (${r.env.arch})`],
-            ["Electron", r.env.electron],
-            ["Chromium", r.env.chrome],
-            ["Node", r.env.node],
-            ["Graphics", graphicsSummary(r.env.gpu)],
+            [t("report.fact.kinetic"), r.appVersion],
+            [t("report.fact.system"), `${r.env.osName ?? r.env.os} (${r.env.arch})`],
+            [t("report.fact.electron"), r.env.electron],
+            [t("report.fact.chromium"), r.env.chrome],
+            [t("report.fact.node"), r.env.node],
+            [t("report.fact.graphics"), graphicsSummary(r.env.gpu)],
           ]}
         />
       </Section>
-      <Section title="Recent edits">
+      <Section title={t("report.section.edits")}>
         {r.recentOperations.length === 0 ? (
-          <p className="k-report-empty">No edits before this.</p>
+          <p className="k-report-empty">{t("report.none.edits")}</p>
         ) : (
-          <ScrollText label="Recent edits" text={r.recentOperations.map(line).join("\n")} />
+          <ScrollText label={t("report.edits")} text={r.recentOperations.map(line).join("\n")} />
         )}
       </Section>
       {r.outputTail && (
-        <Section title="Output (this run)">
+        <Section title={t("report.section.output")}>
           {r.outputTail.length === 0 ? (
-            <p className="k-report-empty">Nothing was in Output.</p>
+            <p className="k-report-empty">{t("report.none.output")}</p>
           ) : (
             <ScrollText
-              label="Output lines"
+              label={t("report.outputLines")}
               text={r.outputTail
                 .map(
                   (e) =>
@@ -200,12 +233,12 @@ function ReportBody({ r }: { r: CrashReport }) {
           )}
         </Section>
       )}
-      <Section title="Recent log">
+      <Section title={t("report.section.log")}>
         {r.logTail.length === 0 ? (
-          <p className="k-report-empty">Nothing was logged.</p>
+          <p className="k-report-empty">{t("report.none.log")}</p>
         ) : (
           <ScrollText
-            label="Recent log lines"
+            label={t("report.logLines")}
             text={r.logTail
               .map((e) => `${e.t} ${e.level} ${e.msg}${e.data ? ` ${JSON.stringify(e.data)}` : ""}`)
               .join("\n")}

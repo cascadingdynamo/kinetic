@@ -1,8 +1,9 @@
 /**
- * Playback in the real window: the Preview panel's keys, the status bar, the G prompt and preview
- * full screen (the safe zones have their own file, app-safe-zones.test.ts). Off-screen (it gets
- * animation frames and input). Set KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused
- * preview, the TikTok safe zones and the G prompt (at 1280×800 and 2259×1271).
+ * Playback in the real window: the Preview panel's keys, the status bar and preview full screen
+ * (G, go to frame, is app-go-to-frame.test.ts; the safe zones have their own file,
+ * app-safe-zones.test.ts). Off-screen (it gets animation frames and input). Set
+ * KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused preview, the TikTok safe zones and
+ * the frame editor open (at 1280×800 and 2259×1271).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -29,9 +30,6 @@ function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
-}
-function type(a: AppHarness, text: string) {
-  for (const ch of text) press(a, ch);
 }
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 /** Waits until the page has drawn `n` more animation frames (playback advances on them). */
@@ -126,37 +124,6 @@ describe("playback", () => {
     expect(await a.ui("document.querySelector('[data-status=speed]')")).toBe(null);
   });
 
-  it("G then 120 Enter → frame 120", async () => {
-    const a = await open();
-    press(a, "G");
-    await vi.waitFor(
-      async () =>
-        expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
-      { timeout: INPUT_WAIT_MS },
-    );
-    type(a, "120");
-    press(a, "Enter");
-    await vi.waitFor(async () => expect(await frame(a)).toBe(120), { timeout: INPUT_WAIT_MS });
-    await vi.waitFor(
-      async () => expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
-      { timeout: INPUT_WAIT_MS },
-    );
-    // Esc closes the prompt without moving.
-    press(a, "G");
-    await vi.waitFor(
-      async () =>
-        expect(await a.ui("document.activeElement?.closest('[data-goto]') != null")).toBe(true),
-      { timeout: INPUT_WAIT_MS },
-    );
-    type(a, "5");
-    press(a, "Escape");
-    await vi.waitFor(
-      async () => expect(await a.ui("!!document.querySelector('[data-goto]')")).toBe(false),
-      { timeout: INPUT_WAIT_MS },
-    );
-    expect(await frame(a)).toBe(120);
-  });
-
   it("Enter returns to play start", async () => {
     const a = await open();
     await a.ui(`${STORE}.setFrame(40)`);
@@ -245,7 +212,7 @@ describe("playback", () => {
     );
     await click(
       a,
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom preview to fit'))",
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom Preview to Fit'))",
     );
     await vi.waitFor(
       async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),
@@ -333,7 +300,12 @@ describe.skipIf(!shots)("preview screenshots", () => {
       await a.ui(`${STORE}.setSafeZones({ set: "tiktok" })`);
       await save("safe-zones");
       await a.ui(`${STORE}.setSafeZones({ set: null })`);
-      await a.ui("window.__kineticPreview.goTo()");
+      a.input({ type: "keyDown", keyCode: "G" });
+      a.input({ type: "char", keyCode: "G" });
+      a.input({ type: "keyUp", keyCode: "G" });
+      await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
+        label: "the frame editor opened",
+      });
       await save("goto");
     });
   }

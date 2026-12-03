@@ -111,7 +111,7 @@ describe("commands", () => {
     await runFromPalette(a, "bug");
     await until(
       a,
-      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Kinetic hit an internal error')",
+      "(document.querySelector('.k-toasts')?.textContent ?? '').includes('Internal error. Details are in the diagnostics folder.')",
     );
     expect(await a.ui(`${STATUS}.dataset.count`)).toBe("0");
   });
@@ -330,12 +330,12 @@ describe("commands", () => {
     await until(app, SHORTCUTS);
   });
 
-  it("menu bar shows File, View, Layout, Window, Help", async () => {
+  it("menu bar shows Kinetic first, then File, View, Layout, Window, Help", async () => {
     app = await launchApp({ size: [1280, 800] });
     const labels = await app.ui(
       "[...document.querySelectorAll('.k-menubar-btn')].map(b => b.textContent)",
     );
-    expect(labels).toEqual(["File", "View", "Layout", "Window", "Help"]);
+    expect(labels).toEqual(["Kinetic", "File", "View", "Layout", "Window", "Help"]);
   });
 
   it("a menu item runs its command", async () => {

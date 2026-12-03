@@ -1,29 +1,39 @@
-/* The layout's commands: presets, reset, Ctrl+B, Move tab left / right (Ctrl+Shift+Page Up /
+/* The layout's commands: presets, reset, Focus Mode (Ctrl+B), Move Tab Left / Right (Ctrl+Shift+Page Up /
    Page Down: the focused group's shown tab one place; Ctrl+K only) and one "Show <panel>" per registered panel.
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
    the set is rebuilt whenever the saved presets change. */
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type Command, registerCommand } from "../commands/registry.js";
 import { getPanels, subscribePanels } from "../panels/registry.js";
 import { layout } from "./api.js";
-import { BUILT_IN_PRESETS } from "./presets.js";
+import { BUILT_IN_PRESETS, type BuiltInPreset, isBuiltInPreset } from "./presets.js";
 
 export interface LayoutCommandDeps {
   /** Asks for a name and saves the current layout as a preset (a dialog in the shell). */
   savePreset: () => void;
-  notify: (text: string) => void;
+  notify: (text: UiText<"toast">) => void;
 }
 
-const presetTitle = (name: string) =>
-  (BUILT_IN_PRESETS as readonly string[]).includes(name)
-    ? `${name} layout`
-    : `“${name}” layout (saved)`;
+/** A built-in preset's name in the window's language. */
+function builtInName(name: BuiltInPreset): UiText<"menu"> {
+  if (name === "Edit") return t("layout.preset.edit");
+  return name === "Focus" ? t("layout.preset.focus") : t("layout.preset.compact");
+}
+
+/** "Edit Layout" for a built-in preset, "“Mine” Layout" for one the user saved. */
+const presetTitle = (name: string): UiText<"menu"> =>
+  isBuiltInPreset(name)
+    ? t("command.layout.preset", { preset: builtInName(name) })
+    : t("command.layout.userPreset", { name: userText(name) });
 
 export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
   const fixed: Command[] = [
     ...BUILT_IN_PRESETS.map(
       (name): Command => ({
         id: `layout.preset.${name}`,
-        title: presetTitle(name),
+        get title() {
+          return presetTitle(name);
+        },
         category: "Layout",
         run: () => {
           layout.applyPreset(name);
@@ -32,27 +42,36 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
     ),
     {
       id: "layout.toggleFocus",
-      title: "Toggle side panels",
+      get title() {
+        return t("command.layout.focusMode");
+      },
       category: "Layout",
       shortcut: "Ctrl+B",
+      checked: () => layout.inFocusMode(),
       run: () => layout.toggleFocus(),
     },
     {
       id: "layout.savePreset",
-      title: "Save layout as preset…",
+      get title() {
+        return t("command.layout.savePreset");
+      },
       category: "Layout",
       run: deps.savePreset,
     },
     {
       id: "layout.movePanel",
-      title: "Move panel…",
+      get title() {
+        return t("command.layout.movePanel");
+      },
       category: "Layout",
       when: () => layout.openPanels().length > 1 && !layout.hasMaximized(),
       run: () => layout.openMoveChooser(),
     },
     {
       id: "layout.moveTabLeft",
-      title: "Move tab left",
+      get title() {
+        return t("command.layout.moveTabLeft");
+      },
       category: "Layout",
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
@@ -62,7 +81,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
     },
     {
       id: "layout.moveTabRight",
-      title: "Move tab right",
+      get title() {
+        return t("command.layout.moveTabRight");
+      },
       category: "Layout",
       // Ctrl+K only: the owner keeps the menus short (#87)
       menu: false,
@@ -72,7 +93,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
     },
     {
       id: "layout.reset",
-      title: "Reset layout",
+      get title() {
+        return t("command.layout.reset");
+      },
       category: "Layout",
       run: () => layout.reset(),
     },
@@ -85,7 +108,9 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
     showOffs = getPanels().map((p) =>
       registerCommand({
         id: `window.show.${p.id}`,
-        title: `Show ${p.title}`,
+        get title() {
+          return t("command.window.show", { panel: userText(p.title) });
+        },
         category: "Window",
         run: () => layout.showPanel(p.id),
       }),
@@ -100,10 +125,13 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
     userOffs = layout.userPresets().map((p) =>
       registerCommand({
         id: `layout.preset.${p.name}`,
-        title: presetTitle(p.name),
+        get title() {
+          return presetTitle(p.name);
+        },
         category: "Layout",
         run: () => {
-          if (!layout.applyPreset(p.name)) deps.notify(`The “${p.name}” layout can't be used.`);
+          if (!layout.applyPreset(p.name))
+            deps.notify(t("layout.preset.unusable", { name: userText(p.name) }));
         },
       }),
     );

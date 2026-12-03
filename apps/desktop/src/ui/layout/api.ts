@@ -5,7 +5,10 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { lastInputWasKeyboard } from "../look/kit/Menu.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { formatShortcut } from "../commands/keys.js";
+import { isTextEntry } from "../commands/registry.js";
+import { lastModality } from "../look/kit/focus-modality.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
@@ -30,9 +33,10 @@ import {
   type DragMachine,
   dropView,
 } from "./drag.js";
+import { describe } from "./drop-words.js";
 import { createOverlay, EMPTY_VIEW, type Overlay } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
-import { type Drop, describe, planTab } from "./seams.js";
+import { type Drop, planTab } from "./seams.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
 import {
   type DropTarget,
@@ -62,8 +66,6 @@ export interface UserPreset {
   name: string;
   layout: unknown;
 }
-
-export const RESTORE_NOTICE = "Your saved layout couldn't be read, so the Edit layout is back.";
 
 let dock: Dock | null = null;
 let overlay: Overlay | null = null;
@@ -180,14 +182,6 @@ function presetJson(name: string): SerializedLayout | null {
 /** Each open panel's content root (Dockview's content element), for focusing it. */
 const hosts = new Map<string, HTMLElement>();
 
-/** A text field or editable text: a show from code must not pull the keyboard out of it. (The
-    same test as the command registry's shortcut guard.) */
-function isTyping(el: Element | null): boolean {
-  return (
-    !!el &&
-    (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable)
-  );
-}
 /** The newest show; an older show's pending focus gives up when a newer one starts. */
 let showToken = 0;
 
@@ -202,7 +196,7 @@ function focusPanel(id: string): void {
   const modal = () => document.querySelector("dialog:modal");
   // the palette's own field doesn't count: the dialog is closing and gives focus back
   let from: Element | null = modal() ? null : document.activeElement;
-  if (!document.hasFocus() || isTyping(from)) return;
+  if (!document.hasFocus() || isTextEntry(from)) return;
   const attempt = (tries: number) => {
     if (token !== showToken) return;
     const host = hosts.get(id);
@@ -543,14 +537,19 @@ function tabMenuItems(
     ...moves,
     ...(moves.length ? ["separator" as const] : []),
     {
-      label: maximized ? "Restore Size" : "Maximise",
+      label: maximized ? t("layout.tab.restore") : t("layout.tab.maximise"),
       enabled: d.api.groups.length > 1 || maximized,
       run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
-      shortcut: "Double-click",
+      shortcut: t("layout.tab.doubleClick"),
     },
-    { label: "Close", enabled: true, run: () => layout.closePanel(panelId), shortcut: "Delete" },
     {
-      label: "Close Others",
+      label: t("layout.tab.closeItem"),
+      enabled: true,
+      run: () => layout.closePanel(panelId),
+      shortcut: formatShortcut("Delete"),
+    },
+    {
+      label: t("layout.tab.closeOthers"),
       enabled: group.panels.length > 1,
       run: () => {
         for (const p of [...group.panels]) if (p.id !== panelId) p.api.close();
@@ -565,7 +564,7 @@ let menuWatch: (() => void) | null = null;
 /** Shows a layout menu. A layout change (Ctrl+B, a preset, a panel opened or closed) or a window
     resize closes it, as it cancels a drag: its items were made for the layout it opened on. */
 function showMenu(
-  label: string,
+  label: UiText<"aria">,
   at: { x: number; y: number },
   items: (TabMenuItem | "separator")[],
   panelId: string,
@@ -597,7 +596,12 @@ function showMenu(
 
 function openTabMenu(panelId: string, x: number, y: number): void {
   const at = { x, y };
-  showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
+  showMenu(
+    t("layout.tab.menu", { panel: userText(titleOf(panelId)) }),
+    at,
+    tabMenuItems(panelId, at),
+    panelId,
+  );
 }
 
 /** Step two: the drops of one step-one entry, planned on `base`. Focusing or hovering one draws
@@ -632,12 +636,12 @@ function openChooser(
       label: t.label,
       enabled: true,
       run: () => {
-        doDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer", base);
+        doDrop(panelId, t.drop, lastModality() === "keyboard" ? "keyboard" : "pointer", base);
       },
       hover: () => hover(panelId, t.drop),
     }),
   );
-  showMenu(`Move ${titleOf(panelId)} ${step.place}`, at, items, panelId);
+  showMenu(step.chooser, at, items, panelId);
 }
 
 /** Adds a closed panel at its default place, sized like the presets' side panels. */
@@ -680,6 +684,14 @@ function focusTab(el: HTMLElement, panelId: string, retry = true): void {
     return;
   }
   tab.focus({ preventScroll: true });
+}
+
+/**
+ * Dockview's `toJSON()` holds fields set to `undefined`, which a JSON file drops. The saved form is
+ * plain JSON, so what is written is what comes back (main refuses anything else).
+ */
+export function plainLayout(l: SerializedLayout): SerializedLayout {
+  return JSON.parse(JSON.stringify(l)) as SerializedLayout;
 }
 
 export const layout = {
@@ -774,7 +786,12 @@ export const layout = {
       if (!id || !tab) return;
       const r = tab.getBoundingClientRect();
       const at = { x: r.left, y: r.bottom };
-      showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+      showMenu(
+        t("layout.chooser.move", { panel: userText(titleOf(id)) }),
+        at,
+        moveEntries(id, at),
+        id,
+      );
     };
     go(30);
   },
@@ -881,7 +898,7 @@ export const layout = {
   savePreset(name: string): boolean {
     const n = name.trim();
     if (!n || isBuiltInPreset(n)) return false;
-    const entry = { name: n, layout: need().api.toJSON() };
+    const entry = { name: n, layout: plainLayout(need().api.toJSON()) };
     const i = userPresets.findIndex((p) => p.name === n);
     userPresets = i < 0 ? [...userPresets, entry] : userPresets.with(i, entry);
     for (const cb of presetListeners) cb();
@@ -898,6 +915,11 @@ export const layout = {
     layout.applyPreset("Edit");
   },
 
+  /** True while Ctrl+B's Focus layout is on (Ctrl+B again goes back): Focus Mode's check. */
+  inFocusMode(): boolean {
+    return beforeFocus !== null;
+  },
+
   /** Ctrl+B: switch to Focus, or back to the layout from before it. */
   toggleFocus(): void {
     const d = need();
@@ -911,13 +933,14 @@ export const layout = {
     if (layout.applyPreset("Focus")) beforeFocus = was;
   },
 
+  /** The current layout as plain JSON: what the state file stores and gives back. */
   serialize(): SerializedLayout {
-    return need().api.toJSON();
+    return plainLayout(need().api.toJSON());
   },
 
   /** Restores a saved layout, or the Edit preset when there is none. Anything invalid also gets
       the Edit preset, plus a one-line notice to show. */
-  restoreOrDefault(savedRaw: unknown): { notice?: string } {
+  restoreOrDefault(savedRaw: unknown): { notice?: UiText<"toast"> } {
     if (savedRaw === undefined || savedRaw === null) {
       layout.reset();
       return {};
@@ -933,7 +956,7 @@ export const layout = {
       }
     }
     layout.reset();
-    return { notice: RESTORE_NOTICE };
+    return { notice: t("layout.restore.failed", { preset: t("layout.preset.edit") }) };
   },
 
   onChange(cb: () => void): () => void {

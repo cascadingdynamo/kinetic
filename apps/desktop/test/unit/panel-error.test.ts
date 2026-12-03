@@ -17,7 +17,7 @@ describe("panelErrorView", () => {
 
   it("copes with a thrown string and an empty message", () => {
     expect(panelErrorView("X", "plain").body).toBe("plain");
-    expect(panelErrorView("X", new Error("")).body).toBe("No details");
+    expect(panelErrorView("X", new Error("")).body).toBe("No details.");
   });
 
   it("after a failed Try again the title says so, so the retry visibly did something", () => {

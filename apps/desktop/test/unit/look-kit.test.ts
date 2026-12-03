@@ -172,7 +172,7 @@ const outsideKit = (kind: "script" | "css"): string[] =>
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const LIVE_OPT_OUTS: Record<string, OptOut> = {
-  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note">':
+  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note" text={note} />':
     "the Output note is a polite region that is always on the page; its text comes and goes",
 };
 const TONE_OPT_OUTS: Record<string, OptOut> = {};
@@ -807,15 +807,13 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
-  "panels/preview/GoToFrame.tsx: <form":
-    "a form is how Enter reaches the dialog; it wraps one kit NumberField; becomes a kit Form if a second one appears",
   "panels/preview/PreviewPanel.tsx: <div":
     "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
   "shell/MenuBar.tsx: <button":
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'panels/preview/Transport.tsx: role="slider"':
     "the frame scrub bar is a frame-accurate custom control; becomes a kit Scrubber when the M3 Timeline needs it",
-  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">':
+  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
   'commands/Palette.tsx: role="option"':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
@@ -1116,9 +1114,8 @@ describe("interactive elements", () => {
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
-        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
+        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
-        "panels/preview/GoToFrame.tsx: <form",
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
         "shell/MenuBar.tsx: <button",

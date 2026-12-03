@@ -9,6 +9,8 @@
 # 1. Starts the app with KINETIC_SMOKE=1. Exactly one stdout line must parse as JSON with a
 #    "smoke" key, and it must be {"smoke":"ok","sandbox":<expected>,"userData":<this run's
 #    profile>}. Exit 0 alone proves nothing: a second instance also exits 0, silently.
+# 1b. If the package ships a language besides English, starts again set to it and checks that the
+#    menu bar shows one of that language's menu texts (the file was read from inside the package).
 # 2. Exports apps/desktop/test/fixtures/ok, copied to a folder named "Ünï cödé proj", to an MP4:
 #    exit 0, a final {"type":"done","ok":true} line, and a file over 0 bytes.
 # Every launch runs under `timeout` (a stuck shutdown could outlive the app's own 60 s timer),
@@ -16,6 +18,8 @@
 # without xvfb-run it uses the current display.
 # The export's stdout and stderr are always printed; a failure adds the app's crash reports and
 # session logs from this run's profiles.
+# SMOKE_LOCALES_DIR (tests only) is where the expected language texts come from, instead of the
+# repo's apps/desktop/src/shared/strings/locales.
 # SMOKE_SANDBOX_HINT, when set, is printed if the sandbox is not the expected one (the likely
 # cause, which only the caller knows).
 set -euo pipefail
@@ -111,6 +115,33 @@ fi
 printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/dev/null ||
   fail "userData is not in this run's profile (another instance answered?)"
 [ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
+
+# 1b. A language the package ships is read from inside it (app.asar): start again with a profile
+#     set to the first one that isn't English and look for one of its menu texts in the menu bar.
+#     The texts expected come from the repo's own file of that language.
+lang="$(printf '%s' "$lines" | jq -r '[.languages // [] | .[] | select(. != "en")] | first // empty')"
+if [ -n "$lang" ]; then
+  src="${SMOKE_LOCALES_DIR:-$repo/apps/desktop/src/shared/strings/locales}/$lang.json"
+  [ -f "$src" ] || fail "the package ships $lang but the repo has no $src"
+  want_menu="$(jq -c '[to_entries[] | select(.key | startswith("menu.")) | .value]' "$src")"
+  [ "$want_menu" != "[]" ] || fail "$lang.json has no menu texts to look for"
+  rel="$(printf '%s' "$lines" | jq -r --arg p "$profile/" '.userData | ltrimstr($p)')"
+  lprofile="$work/profile-language"
+  mkdir -p "$lprofile/$rel"
+  printf '{ "version": 2, "values": { "kinetic.appearance.language": "%s" } }\n' "$lang" \
+    >"$lprofile/$rel/settings.json"
+  run language 120 KINETIC_SMOKE=1 "XDG_CONFIG_HOME=$lprofile" -- "$@"
+  [ "$code" -eq 0 ] || fail "the start in $lang exited $code"
+  lline="$(jq -R -c 'fromjson? | select(type == "object" and has("smoke"))' <"$work/language.out")"
+  echo "smoke line ($lang): $lline"
+  printf '%s' "$lline" | jq -e --arg l "$lang" '.smoke == "ok" and .language == $l' >/dev/null ||
+    fail "the start in $lang did not report ok in $lang"
+  printf '%s' "$lline" | jq -e --argjson w "$want_menu" '[.menu // [] | .[] | . as $m | $w | index($m)] | any(. != null)' >/dev/null ||
+    fail "the menu bar shows none of $lang.json's menu texts (the language file was not read from the package?)"
+  echo "language: $lang read from the package"
+else
+  echo "language: the package ships English only; nothing to read"
+fi
 
 # 2. The CLI exports a project from a path with spaces and non-ASCII letters.
 proj="$work/Ünï cödé proj"

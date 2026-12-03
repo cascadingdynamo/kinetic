@@ -12,10 +12,12 @@
  *   a button (a control inside a tab is a nested control; `onClick` is ignored) and never speaks
  *   (the status bar's count already does). Its words are the tooltip and go up to the tab through
  *   `BadgeWordsProvider`, which puts them in the tab's own name.
+ * - `slots="icon"`: each slot as wide as a state badge (an icon, no count), for states.
  */
 import { createContext, type ReactNode, useContext, useLayoutEffect } from "react";
 import { BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
+import type { NoText, Text } from "./text.js";
 import { Announce, VisuallyHidden } from "./VisuallyHidden.js";
 
 const BadgeWordsContext = createContext<((words: string) => void) | null>(null);
@@ -33,12 +35,15 @@ export function BadgeWordsProvider({
 }
 
 export interface BadgeGroupProps {
-  label: string;
+  /** The words of the counts ("2 errors, 1 warning"): tooltip, accessible name, live region. */
+  label: Text<"status"> | NoText;
   badges: readonly (ReactNode | null)[];
   onClick?: () => void;
   place?: "status" | "inline" | "tab";
   /** Add the live region (default true). */
   announce?: boolean;
+  /** "icon": slots for state badges (an icon alone), narrower than a count's. */
+  slots?: "count" | "icon";
 }
 
 export function BadgeGroup({
@@ -47,6 +52,7 @@ export function BadgeGroup({
   onClick,
   place = "status",
   announce = true,
+  slots: slotSize = "count",
 }: BadgeGroupProps) {
   const inTab = place === "tab";
   const tell = useContext(BadgeWordsContext);
@@ -58,7 +64,9 @@ export function BadgeGroup({
   // Index keys are right here: a slot is its position (errors, warnings), never reordered.
   const slots = badges.map((b, i) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: slots never reorder
-    <BadgeSlot key={i}>{b}</BadgeSlot>
+    <BadgeSlot key={i} {...(slotSize === "icon" ? { size: "icon" as const } : {})}>
+      {b}
+    </BadgeSlot>
   ));
   const inner = place === "status" ? "k-badge-row k-status-item" : "k-badge-row";
   let face: ReactNode;
@@ -72,7 +80,8 @@ export function BadgeGroup({
     );
   } else if (label !== "") {
     face = (
-      <Tooltip title={label}>
+      // In a tab the words are the tab's own name: not described a second time.
+      <Tooltip title={label} describe={!inTab}>
         <span className={inner}>
           {slots}
           {!announce && !inTab && <VisuallyHidden>{label}</VisuallyHidden>}

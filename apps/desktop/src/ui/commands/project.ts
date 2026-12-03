@@ -1,4 +1,5 @@
 /** The project commands: open, open recent, close, show the folder. */
+import { t, userText } from "../../shared/strings/index.js";
 import {
   chooseAndOpenProject,
   closeProject,
@@ -17,21 +18,27 @@ export function registerProjectCommands(): () => void {
   const defs: Command[] = [
     {
       id: "file.open",
-      title: "Open project…",
+      get title() {
+        return t("command.file.open");
+      },
       category: "File",
       shortcut: "Ctrl+O",
       run: chooseAndOpenProject,
     },
     {
       id: "file.close",
-      title: "Close project",
+      get title() {
+        return t("command.file.close");
+      },
       category: "File",
       when: isOpen,
       run: closeProject,
     },
     {
       id: "file.revealFolder",
-      title: "Show project folder",
+      get title() {
+        return t("command.file.revealFolder");
+      },
       category: "File",
       when: isOpen,
       run: () => window.kinetic.project.revealFolder(),
@@ -48,7 +55,9 @@ export function registerProjectCommands(): () => void {
       .map((dir, i) =>
         registerCommand({
           id: `file.openRecent.${i + 1}`,
-          title: `Open recent: ${folderName(dir)}`,
+          get title() {
+            return t("command.file.openRecent", { project: userText(folderName(dir)) });
+          },
           category: "File",
           run: async () => void (await openProjectFolder(dir)),
         }),

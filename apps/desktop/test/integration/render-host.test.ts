@@ -4,7 +4,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type Server } from "node:http";
@@ -15,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { type Driver, startDriver } from "./electron-harness.js";
+import { type Driver, removeTestDir, startDriver } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const okFixture = join(here, "..", "fixtures", "ok");
@@ -122,7 +121,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await d?.quit();
   await new Promise((r) => server?.close(r));
-  rmSync(tmpRoot, { recursive: true, force: true });
+  removeTestDir(tmpRoot);
 });
 
 describe("RenderHost.renderFrame", () => {

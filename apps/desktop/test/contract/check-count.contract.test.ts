@@ -7,16 +7,16 @@ import { statusItems } from "../../src/ui/shell/status-items.js";
 
 const fakeDeps = { copyText: async () => {} };
 
-describe("checkCount extension", () => {
+describe("check-count extension", () => {
   it("registers one right-side status item through the API", () => {
     const r = activateExtensions([checkCount], fakeDeps);
-    expect(statusItems("right").map((i) => i.id)).toEqual(["checkCount.status"]);
+    expect(statusItems("right").map((i) => i.id)).toEqual(["check-count.status"]);
     expect(statusItems("right")[0]?.order).toBe(100);
     r.deactivate();
     expect(statusItems("right")).toEqual([]);
   });
 
   it("is in the built-in list", () => {
-    expect(BUILT_IN_EXTENSIONS.map((e) => e.id)).toContain("checkCount");
+    expect(BUILT_IN_EXTENSIONS.map((e) => e.id)).toContain("check-count");
   });
 });

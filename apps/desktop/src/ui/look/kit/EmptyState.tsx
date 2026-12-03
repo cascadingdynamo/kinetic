@@ -1,11 +1,18 @@
-/** EmptyState: what an empty area is for and the action that fills it. */
+/**
+ * EmptyState: what an empty area is for and the action that fills it. `title` (2 to 4 words) and
+ * `hint` (one sentence) are text of their slots; `children` go under the title in the hint's place
+ * for more than words (a crashed panel's error, as a `Notice`).
+ */
 import type { ReactNode } from "react";
 import { CheckIcon, IconSizeProvider } from "../icons.js";
+import type { Text } from "./text.js";
 
 export interface EmptyStateProps {
   icon?: ReactNode;
-  title: string;
-  body?: ReactNode;
+  title: Text<"emptyTitle">;
+  hint?: Text<"emptyHint">;
+  /** Shown where the hint goes, for more than words (a crashed panel's error notice). */
+  children?: ReactNode;
   /** Buttons; the main one first. */
   actions?: ReactNode;
   /** "bad": the icon in the error tone (a crashed panel). "ok": the icon in the ok tone, a check mark unless `icon` says otherwise (nothing is wrong). */
@@ -17,7 +24,8 @@ export interface EmptyStateProps {
 export function EmptyState({
   icon,
   title,
-  body,
+  hint,
+  children,
   actions,
   tone = "default",
   fill = false,
@@ -39,7 +47,8 @@ export function EmptyState({
         </div>
       )}
       <h2 className="k-empty-title">{title}</h2>
-      {body && <p className="k-empty-body">{body}</p>}
+      {hint && <p className="k-empty-body">{hint}</p>}
+      {children && <div className="k-empty-body">{children}</div>}
       {actions && <div className="k-empty-actions">{actions}</div>}
     </div>
   );

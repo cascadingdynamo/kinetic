@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { ALL_FORMATS, BufferSource, Input } from "mediabunny";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
@@ -82,7 +81,7 @@ function project(name: string, files: Record<string, string>): string {
 }
 
 afterAll(() => {
-  rmSync(tmpRoot, { recursive: true, force: true });
+  removeTestDir(tmpRoot);
 });
 
 describe("validate", () => {
@@ -502,7 +501,7 @@ describe("usage and diagnostics", () => {
 });
 
 describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
-  it("reports ok once the UI has started, then exits 0", async () => {
+  it("reports ok once the UI has started, with its languages and menu bar words, then exits 0", async () => {
     const userData = join(tmpRoot, "smoke-profile");
     const r = await cliWith({
       KINETIC_SMOKE: "1",
@@ -515,7 +514,18 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
       .filter((l) => l.startsWith("{"))
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .filter((l) => "smoke" in l);
-    expect(lines, r.stderr).toEqual([{ smoke: "ok", userData, sandbox: expect.any(Boolean) }]);
+    // with the facts the package smoke check reads: this build's languages, the one set and the
+    // menu bar's words as shown
+    expect(lines, r.stderr).toEqual([
+      {
+        smoke: "ok",
+        userData,
+        sandbox: expect.any(Boolean),
+        languages: ["en"],
+        language: "en",
+        menu: expect.arrayContaining(["Kinetic", "File"]),
+      },
+    ]);
     expect(r.code).toBe(0);
   }, 90_000);
 });

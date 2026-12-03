@@ -63,7 +63,8 @@ describe.skipIf(!net)("stage (needs network, KINETIC_NET_TESTS=1)", () => {
 describe("stage makes a package build", () => {
   it("passes KINETIC_PACKAGE_BUILD=1 to the app build, even when run on its own", async () => {
     // node scripts/package/stage.mjs does not go through npm run package, so stage() itself must
-    // make it a package build (apps/desktop/build-defines.mjs: React's production build, #40).
+    // make it a package build (apps/desktop/build-defines.mjs: React's production build, #40,
+    // and lenient UI strings).
     const out = mkdtempSync(join(tmpdir(), "kinetic-stage-env-"));
     dirs.push(out);
     const before = process.env.KINETIC_PACKAGE_BUILD;

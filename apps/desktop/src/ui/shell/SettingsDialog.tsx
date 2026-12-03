@@ -1,209 +1,658 @@
 /**
- * Settings (Ctrl+,): the interface size and the editor command.
- * - Interface size: a slider and a number field for the same value (80 to 200 %). The page
- *   resizes while you drag or type; the value is saved when you let go, press Enter or leave.
- * - Editor: the command that opens a file at a line. It must contain {file}; an empty command
- *   means "find Kate or VS Code for me". Saved when it is valid and you leave the field.
+ * Settings (Ctrl+,), built from the settings registry (plan Task 16, the owner's option A, the
+ * section list). One fixed size: the header holds App | Project (Project greyed out with its
+ * reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
+ * All, Export Settings…, Import Settings…); the tab's sections are on
+ * the left, each with a badge slot for its count of changed settings; the chosen section's rows
+ * are on the right, in a pane that scrolls with a kept gutter. A section with no row is hidden
+ * (the Layout section's presets are a `json` setting with no control: the Layout menu manages
+ * them). The Project tab's Video section shows the project's size, frame rate, duration and
+ * background, read-only until M3 brings `updateSettings`.
+ * Every change applies at once (no Save); Done closes. `openSettings({ settingId })` opens on that
+ * setting's section with the focus in its control.
+ * Search (Ctrl+F, the field on the ⋯ line; settings/search.ts): while the field holds a query, the
+ * pane shows what it found on the shown tab, grouped under the section titles, and each section's
+ * badge slot holds its match count; nothing found is one line in the pane. Escape in the field
+ * empties it first; the next Escape closes the dialog. Nothing moves as the query changes.
+ * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
+ * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
+ * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
  */
-import { useEffect, useId, useRef, useState } from "react";
-import { getSettingsSection, setOverlay } from "../commands/overlays.js";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
+import { runCommand } from "../commands/registry.js";
+import {
+  AlertIcon,
+  ChangedIcon,
+  CheckIcon,
+  CloseIcon,
+  ErrorIcon,
+  LockIcon,
+  MoreIcon,
+  SearchIcon,
+} from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
-import { Fieldset } from "../look/kit/Fieldset.js";
-import { NumberField } from "../look/kit/NumberField.js";
-import { Slider } from "../look/kit/Slider.js";
+import { EmptyState } from "../look/kit/EmptyState.js";
+import { IconButton } from "../look/kit/IconButton.js";
+import { Menu } from "../look/kit/Menu.js";
+import { Notice } from "../look/kit/Notice.js";
+import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
+import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
+import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
+import { formatTime } from "../panels/preview/clock.js";
+import {
+  type Feedback,
+  raisePendingUndo,
+  resetWithUndo,
+  routeFeedback,
+} from "../settings/feedback.js";
+import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
+import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
+import {
+  isEmptyQuery,
+  matchesWords,
+  parseQuery,
+  searchSettings,
+  textsOf,
+} from "../settings/search.js";
+import { keyText, rowsOf, visibleSections } from "../settings/text.js";
 import { useStore } from "../store.js";
 
-export const SIZE_MIN = 80;
-export const SIZE_MAX = 200;
-const SIZE_STEP = 5;
+/** The Project tab's section of read-only video facts (not settings until M3). */
+const VIDEO = "video";
 
-export const EDITOR_PRESETS = [
-  { id: "kate", label: "Kate", command: "kate --line {line} {file}" },
-  { id: "vscode", label: "VS Code", command: "code --goto {file}:{line}" },
-] as const;
-
-export const FILE_MISSING = "Add {file} so the editor knows which file to open";
-
-/** What is wrong with an editor command, in words to show; undefined when it is fine. */
-export function editorCommandError(command: string): string | undefined {
-  const c = command.trim();
-  return c === "" || c.includes("{file}") ? undefined : FILE_MISSING;
+let version = 0;
+subscribeSettings(() => {
+  version++;
+});
+/** Re-renders on any change of a setting, a section or a value (the section counts). */
+function useSettingsVersion(): number {
+  return useSyncExternalStore(subscribeSettings, () => version);
 }
 
-const toPercent = (scale: number) => Math.round(scale * 100);
+/** The sections shown on `tab`, and the rows of each. */
+export function tabView(
+  tab: Tab,
+  sections: readonly SectionDef[],
+  defs: readonly AnySettingDef[],
+): { section: SectionDef; rows: AnySettingDef[] }[] {
+  const always = tab === "project" ? [VIDEO] : [];
+  return visibleSections(sections, defs, always).map((section) => ({
+    section,
+    rows: rowsOf(section.id, defs),
+  }));
+}
+
+/** Where the dialog opens: the target setting's tab and section, else the App tab's first. */
+export function openView(
+  target: { tab?: Tab; settingId?: string },
+  projectOpen: boolean,
+  defs: readonly AnySettingDef[],
+): { tab: Tab; section: string | undefined } {
+  const def = target.settingId ? defs.find((d) => d.id === target.settingId) : undefined;
+  const sections = listSections();
+  const own = def ? sections.find((s) => s.id === def.section) : undefined;
+  const wanted = own?.tab ?? target.tab ?? "app";
+  const tab = wanted === "project" && !projectOpen ? "app" : wanted;
+  return { tab, section: own && own.tab === tab ? own.id : undefined };
+}
 
 export function SettingsDialog({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
+  // What the footer says; its counts run through the dialog's life, never reset, so a repeat is
+  // said again.
+  const [said, setSaid] = useState<Said>(NOTHING_SAID);
+  const saidNow = useRef<Said>(NOTHING_SAID);
+  saidNow.current = said;
+  // While open, a reset or a failed save is said in the footer; each opening starts empty. On
+  // closing, an Undo still offered there comes back as a toast, so it stays reachable.
+  useEffect(() => {
+    if (!open) return;
+    setSaid((s) => ({ ...s, f: null }));
+    const off = routeFeedback((f) => setSaid((s) => nextSaid(s, f)));
+    return () => {
+      off();
+      raisePendingUndo(saidNow.current.f ?? undefined);
+      saidNow.current = { ...saidNow.current, f: null };
+    };
+  }, [open]);
+  const projectOpen = useStore((s) => s.project !== null);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement | null>(null);
+  const [view, setView] = useState<{ tab: Tab; section: string | undefined }>({
+    tab: "app",
+    section: undefined,
+  });
+  // Each opening starts where it was asked to (before the first paint: nothing jumps).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read once per opening
+  useLayoutEffect(() => {
+    if (!open) return;
+    setView(openView(getSettingsTarget(), projectOpen, listSettings()));
+    setQuery("");
+  }, [open]);
+  // Ctrl+F anywhere in the dialog: the search field, its text selected.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== "KeyF") return;
+      const input = search.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [open]);
+  // The project closed while its tab was shown: back to App.
+  useEffect(() => {
+    if (!projectOpen && view.tab === "project") setView({ tab: "app", section: undefined });
+  }, [projectOpen, view.tab]);
+  // After the dialog has put the focus on Done: a target setting takes it.
+  useEffect(() => {
+    if (!open) return;
+    const id = getSettingsTarget().settingId;
+    if (!id) return;
+    const timer = setTimeout(() => {
+      document
+        .querySelector<HTMLElement>(`[data-setting="${CSS.escape(id)}"] ${FOCUSABLE}`)
+        ?.focus();
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [open]);
+
   return (
     <Dialog
       open={open}
-      title="Settings"
+      size="settings"
+      title={t("settings.dialog.title")}
       onClose={close}
+      actions={
+        <SegmentedControl
+          label={t("settings.dialog.tabs")}
+          options={[
+            { value: "app", title: t("settings.dialog.tab.app") },
+            {
+              value: "project",
+              title: t("settings.dialog.tab.project"),
+              disabled: !projectOpen,
+              disabledReason: t("settings.dialog.tab.noProject"),
+            },
+          ]}
+          value={view.tab}
+          onChange={(tab) => setView({ tab, section: undefined })}
+        />
+      }
       footer={
-        <Button variant="primary" onClick={close} data-autofocus>
-          Done
-        </Button>
+        <div className="k-settings-foot">
+          <FooterSaid
+            said={said}
+            onUndone={() => {
+              // at once, not at the next render: an Escape right after Undo must not bring the
+              // undone message back as a toast
+              saidNow.current = { ...saidNow.current, f: null };
+              setSaid((s) => ({ ...s, f: null }));
+            }}
+          />
+          <Button variant="primary" onClick={close} data-autofocus data-settings-done>
+            {t("settings.dialog.done")}
+          </Button>
+        </div>
       }
     >
-      <SettingsBody />
+      <SettingsBody
+        tab={view.tab}
+        section={view.section}
+        onSection={(section) => setView({ tab: view.tab, section })}
+        query={query}
+        onQuery={setQuery}
+        searchRef={search}
+      />
     </Dialog>
   );
 }
 
-/** Mounted each time the dialog opens, so it always starts from what is saved. */
-function SettingsBody() {
-  const [loaded, setLoaded] = useState<{ percent: number; command: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    void window.kinetic.settings.get().then((s) => {
-      if (live) setLoaded({ percent: toPercent(s.uiScale), command: s.editorCommand ?? "" });
-    });
-    return () => {
-      live = false;
+function SettingsBody({
+  tab,
+  section,
+  onSection,
+  query,
+  onQuery,
+  searchRef,
+}: {
+  tab: Tab;
+  section: string | undefined;
+  onSection: (id: string) => void;
+  query: string;
+  onQuery: (query: string) => void;
+  searchRef: RefObject<HTMLInputElement | null>;
+}) {
+  useSettingsVersion();
+  const paneId = useId();
+  const pane = useRef<HTMLDivElement>(null);
+  const project = useStore((s) => s.project);
+  const shown = tabView(tab, listSections(tab), listSettings());
+  const current = shown.find((s) => s.section.id === section) ?? shown[0];
+  const allRows = shown.flatMap((s) => s.rows);
+  const searching = !isEmptyQuery(query);
+  const found = searchSettings(query, allRows, { isChanged });
+  const foundIds = new Set(found.ids);
+  const facts = tab === "project" ? videoFacts(project) : [];
+  const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
+  const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
+  const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
+  const items: SectionListItem<string>[] = shown.map(({ section: s, rows }) => {
+    const changed = rows.filter((d) => isChanged(d.id)).length;
+    const matches = countOf(s.id);
+    return {
+      value: s.id,
+      title: keyText(s.title),
+      badge: searching
+        ? matches > 0
+          ? {
+              icon: <SearchIcon />,
+              count: matches,
+              words: t("settings.search.matches", { count: matches }),
+            }
+          : null
+        : s.id === VIDEO
+          ? { icon: <LockIcon />, words: t("settings.dialog.section.locked") }
+          : changed > 0
+            ? {
+                icon: <ChangedIcon />,
+                count: changed,
+                words: t("settings.dialog.section.changed", { count: changed }),
+              }
+            : null,
     };
-  }, []);
-  if (!loaded) return null;
+  });
+  // A new query starts at the top of what it found.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on each new query
+  useLayoutEffect(() => {
+    if (pane.current) pane.current.scrollTop = 0;
+  }, [query, tab]);
+  const choose = (id: string) => {
+    onSection(id);
+    // while searching, a section is a place in the results: its group comes into view
+    if (searching)
+      pane.current
+        ?.querySelector(`[data-group="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "start" });
+  };
+  let body: ReactNode;
+  if (!searching)
+    body =
+      current?.section.id === VIDEO ? (
+        <VideoRows facts={facts} />
+      ) : (
+        current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
+      );
+  else if (total === 0)
+    body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
+  else
+    body = shown.map(({ section: s, rows }) => {
+      if (countOf(s.id) === 0) return null;
+      return (
+        <section
+          key={s.id}
+          className="k-settings-group"
+          data-group={s.id}
+          aria-labelledby={`${paneId}-group-${s.id}`}
+        >
+          <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">
+            {keyText(s.title)}
+          </h3>
+          {s.id === VIDEO ? (
+            <VideoRows facts={foundFacts} />
+          ) : (
+            rows
+              .filter((d) => foundIds.has(d.id))
+              .map((def) => <SettingRow key={def.id} def={def} />)
+          )}
+        </section>
+      );
+    });
   return (
-    <div data-settings className="k-settings">
-      <SizeSection initial={loaded.percent} />
-      <EditorSection initial={loaded.command} />
+    <div
+      className="k-settings"
+      data-settings
+      data-tab={tab}
+      data-searching={searching || undefined}
+    >
+      <div className="k-settings-bar">
+        <SearchField query={query} onQuery={onQuery} inputRef={searchRef} />
+        <MoreMenu
+          section={current && { title: keyText(current.section.title), rows: current.rows }}
+          rows={allRows}
+        />
+      </div>
+      <div className="k-settings-main">
+        <div className="k-settings-nav">
+          {current && (
+            <SectionList
+              label={t("settings.dialog.sections")}
+              items={items}
+              value={current.section.id}
+              onChange={choose}
+              panel={paneId}
+            />
+          )}
+        </div>
+        <div
+          ref={pane}
+          id={paneId}
+          role="tabpanel"
+          className="k-settings-pane"
+          data-section={searching ? undefined : current?.section.id}
+          aria-labelledby={
+            !searching && current ? sectionTabId(paneId, current.section.id) : undefined
+          }
+          aria-label={searching ? t("settings.search.results") : undefined}
+        >
+          {body}
+        </div>
+      </div>
+      <Announce>{searching ? t("settings.search.found", { count: total }) : ""}</Announce>
     </div>
   );
 }
 
-function SizeSection({ initial }: { initial: number }) {
-  const toast = useStore((s) => s.toast);
-  const headingId = useId();
-  const [percent, setPercent] = useState(initial);
-  const saved = useRef(initial);
-  const latest = useRef(initial);
-
-  /** Resizes the page now (live), without saving. */
-  const preview = (p: number) => {
-    latest.current = p;
-    setPercent(p);
-    window.kinetic.window.setZoom(p / 100).catch(() => {});
-  };
-  const save = () => {
-    const p = latest.current;
-    if (p === saved.current) return;
-    saved.current = p;
-    window.kinetic.settings.update({ uiScale: p / 100 }).catch(() => {
-      toast("Couldn't save the interface size. It will reset next time you start Kinetic.", "bad");
-    });
-  };
-  // Closing the dialog (Escape) while the slider has focus still saves the last size.
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => () => saveRef.current(), []);
-
+/**
+ * The search field, on the line under the header, left of ⋯. Escape in it empties a query (the
+ * next Escape closes the dialog); its X does the same for the pointer. The X's place is always
+ * there, so the text never moves when it comes.
+ */
+function SearchField({
+  query,
+  onQuery,
+  inputRef,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const labelId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  // the kit field owns its input: reach it once mounted, for Ctrl+F
+  useLayoutEffect(() => {
+    inputRef.current = box.current?.querySelector("input") ?? null;
+    return () => {
+      inputRef.current = null;
+    };
+  }, [inputRef]);
   return (
-    <section className="k-settings-section" aria-labelledby={headingId}>
-      <h3 id={headingId} className="k-settings-head">
-        Interface size
-      </h3>
-      <Slider
-        label="Size"
-        name="Interface size"
-        hint="Makes text and controls larger or smaller. Changes apply as you go."
-        min={SIZE_MIN}
-        max={SIZE_MAX}
-        step={SIZE_STEP}
-        value={percent}
-        valueText={(v) => `${v} percent`}
-        onChange={preview}
-        onCommit={save}
+    // biome-ignore lint/a11y/noStaticElementInteractions: it hears Escape from the field it holds
+    <div
+      ref={box}
+      className="k-settings-search"
+      data-settings-search
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || query === "" || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onQuery("");
+      }}
+    >
+      <VisuallyHidden id={labelId}>{t("settings.search.label")}</VisuallyHidden>
+      <TextField
+        label={t("settings.search.label")}
+        labelledBy={labelId}
+        value={query}
+        onChange={onQuery}
+        placeholder={t("settings.search.placeholder")}
+        search
+        maxLength={200}
+        start={<SearchIcon size="sm" />}
+        end={
+          <span className="k-settings-search-clear">
+            {query !== "" && (
+              <IconButton
+                size="sm"
+                icon={<CloseIcon size="sm" />}
+                label={t("settings.search.clear")}
+                tooltip={false}
+                data-settings-search-clear
+                onClick={() => {
+                  onQuery("");
+                  inputRef.current?.focus();
+                }}
+              />
+            )}
+          </span>
+        }
       />
-      <div className="k-settings-size">
-        <NumberField
-          label="Percent"
-          unit="%"
-          value={percent}
-          min={SIZE_MIN}
-          max={SIZE_MAX}
-          step={SIZE_STEP}
-          onChange={(p) => {
-            preview(p);
-            save();
-          }}
-        />
-        <Button
-          onClick={() => {
-            preview(100);
-            save();
-          }}
-          disabled={percent === 100}
-        >
-          Reset to 100%
-        </Button>
-      </div>
-    </section>
+    </div>
   );
 }
 
-function EditorSection({ initial }: { initial: string }) {
-  const toast = useStore((s) => s.toast);
-  const headingId = useId();
-  const root = useRef<HTMLElement>(null);
-  const [command, setCommand] = useState(initial);
-  const saved = useRef(initial);
-  const latest = useRef(initial);
-  const error = editorCommandError(command);
-
-  const change = (c: string) => {
-    latest.current = c;
-    setCommand(c);
-  };
-  const save = () => {
-    const c = latest.current.trim();
-    if (editorCommandError(c) || c === saved.current) return;
-    saved.current = c;
-    // An empty command clears the setting: Kinetic looks for Kate, then VS Code.
-    window.kinetic.settings
-      .update({ editorCommand: c === "" ? undefined : c })
-      .catch(() => toast("Couldn't save the editor command.", "bad"));
-  };
-  const saveRef = useRef(save);
-  saveRef.current = save;
-  useEffect(() => () => saveRef.current(), []);
-
-  // "Choose an editor" lands here with focus in the field (after the dialog has opened).
-  useEffect(() => {
-    if (getSettingsSection() !== "editor") return;
-    const t = setTimeout(() => root.current?.querySelector("input")?.focus(), 0);
-    return () => clearTimeout(t);
-  }, []);
-
+/** The dialog's ⋯ menu: Reset {section} (the shown one), Reset All (the shown tab), Export
+    Settings…, Import Settings…. */
+function MoreMenu({
+  section,
+  rows,
+}: {
+  section: { title: string; rows: readonly AnySettingDef[] } | undefined;
+  rows: readonly AnySettingDef[];
+}) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const anyChanged = rows.some((d) => isChanged(d.id));
+  const sectionChanged = section?.rows.some((d) => isChanged(d.id)) ?? false;
+  const name = section?.title ?? "";
   return (
-    <section ref={root} className="k-settings-section" aria-labelledby={headingId} onBlur={save}>
-      <h3 id={headingId} className="k-settings-head">
-        Editor
-      </h3>
-      <TextField
-        label="Editor command"
-        value={command}
-        onChange={change}
-        placeholder="Leave empty to use Kate or VS Code"
-        hint="Use {file} for the file and {line} for the line number."
-        error={error}
-        onEnter={save}
+    <>
+      <IconButton
+        icon={<MoreIcon />}
+        label={t("settings.dialog.more")}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        on={at !== null}
+        data-settings-more
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt(at ? null : { x: r.right, y: r.bottom });
+        }}
       />
-      <Fieldset legend="Presets">
-        {EDITOR_PRESETS.map((p) => (
-          <Button
-            key={p.id}
-            data-preset={p.id}
-            onClick={() => {
-              change(p.command);
-              save();
-            }}
-          >
-            {p.label}
-          </Button>
-        ))}
-      </Fieldset>
-    </section>
+      {at && (
+        <Menu
+          at={at}
+          align="end"
+          label={t("settings.dialog.more")}
+          onClose={() => setAt(null)}
+          items={[
+            ...(section && section.rows.length > 0
+              ? [
+                  {
+                    id: "reset-section",
+                    label: t("settings.dialog.resetSection", { section: name }),
+                    disabled: !sectionChanged,
+                    ...(sectionChanged
+                      ? {}
+                      : { hint: t("settings.dialog.resetSection.none", { section: name }) }),
+                    onSelect: () => void resetWithUndo(section.rows, name),
+                  },
+                ]
+              : []),
+            {
+              id: "reset-all",
+              label: t("settings.dialog.resetAll"),
+              disabled: !anyChanged,
+              ...(anyChanged ? {} : { hint: t("settings.dialog.resetAll.none") }),
+              onSelect: () => void resetWithUndo(rows),
+            },
+            { separator: true },
+            {
+              id: "export",
+              label: t("command.app.settings.export"),
+              // its result is said in the footer; a cancelled chooser changes nothing
+              onSelect: () => void runCommand("app.settings.export"),
+            },
+            {
+              id: "import",
+              label: t("command.app.settings.import"),
+              onSelect: () => void runCommand("app.settings.import"),
+            },
+          ]}
+        />
+      )}
+    </>
+  );
+}
+
+/** What the footer says (null: nothing), and how many messages each of its two screen-reader
+    regions has had: each message is a new one, said again even when its words are the same as
+    the last (`Announce nth`). A failure counts only in the urgent region and anything else only
+    in the polite one, so neither region's pacing holds up the other's next message. */
+export type Said = { f: Feedback | null; polite: number; urgent: number };
+const NOTHING_SAID: Said = { f: null, polite: 0, urgent: 0 };
+
+/** The footer after `f` is said. */
+export function nextSaid(prev: Said | null, f: Feedback): Said {
+  const p = prev ?? NOTHING_SAID;
+  return f.kind === "failed"
+    ? { f, polite: p.polite, urgent: p.urgent + 1 }
+    : { f, polite: p.polite + 1, urgent: p.urgent };
+}
+
+/**
+ * The footer's feedback slot, always there (so Done never moves): a reset with Undo, something
+ * done (an export, an import with its Undo), or a failure, one at a time (the newest replaces the
+ * one before). Said once to a screen reader (politely, a failure at once); Undo gives the focus to
+ * Done, since the button goes.
+ */
+function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
+  const f = said.f ?? undefined;
+  const undoRun = f?.kind === "reset" ? f.undo : f?.kind === "done" ? f.undo?.run : undefined;
+  const undoLabel = f?.kind === "done" && f.undo ? f.undo.label : t("settings.reset.undo");
+  const undo = async (e: { currentTarget: HTMLElement }) => {
+    const dialog = e.currentTarget.closest("dialog");
+    if (!undoRun) return;
+    onUndone();
+    dialog?.querySelector<HTMLElement>("[data-settings-done]")?.focus();
+    await undoRun();
+  };
+  const words = f?.kind === "reset" || f?.kind === "done" ? f.text : "";
+  return (
+    <div className="k-settings-said" data-settings-said={f?.kind}>
+      {(f?.kind === "reset" || f?.kind === "done") && (
+        <Notice
+          tone={f.kind === "done" ? f.tone : "info"}
+          icon={f.kind === "done" && f.tone === "warn" ? <AlertIcon /> : <CheckIcon />}
+          text={f.text}
+          live={false}
+          truncate
+          cutTip
+          as="span"
+        />
+      )}
+      {undoRun && (
+        <Button size="sm" onClick={(e) => void undo(e)} data-settings-undo>
+          {undoLabel}
+        </Button>
+      )}
+      {f?.kind === "failed" && (
+        <Notice
+          tone="bad"
+          icon={<ErrorIcon />}
+          text={f.error}
+          live={false}
+          truncate
+          cutTip
+          as="span"
+        />
+      )}
+      <Announce nth={said.polite}>{words}</Announce>
+      <Announce urgent nth={said.urgent}>
+        {f?.kind === "failed" ? t("app.error.toast", { what: f.error.what, fix: f.error.fix }) : ""}
+      </Announce>
+    </div>
+  );
+}
+
+/** One of the project's video facts: its label key, its label and its value in words. */
+interface VideoFact {
+  id: string;
+  titleKey: string;
+  label: UiText<"label">;
+  value: string;
+  /** A colour swatch before the value (the background). */
+  swatch?: string;
+}
+
+/** The project's video facts, read-only until M3 (`updateSettings`); none without a project. */
+function videoFacts(project: ReturnType<typeof useStore.getState>["project"]): VideoFact[] {
+  const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
+    ?.settings;
+  if (!project || !settings) return [];
+  const num = (k: string) => (typeof settings[k] === "number" ? (settings[k] as number) : 0);
+  const background = typeof settings.background === "string" ? settings.background : "";
+  return [
+    {
+      id: "size",
+      titleKey: "settings.video.size.title",
+      label: t("settings.video.size.title"),
+      value: t("settings.video.size.value", {
+        // sizes read as 1920 × 1080, never with a thousands separator
+        width: String(num("width")),
+        height: String(num("height")),
+      }),
+    },
+    {
+      id: "fps",
+      titleKey: "settings.video.fps.title",
+      label: t("settings.video.fps.title"),
+      value: t("settings.video.fps.value", { fps: project.fps }),
+    },
+    {
+      id: "duration",
+      titleKey: "settings.video.duration.title",
+      label: t("settings.video.duration.title"),
+      value: t("settings.video.duration.value", {
+        frames: project.durationFrames,
+        time: formatTime(project.durationFrames, project.fps),
+      }),
+    },
+    {
+      id: "background",
+      titleKey: "settings.video.background.title",
+      label: t("settings.video.background.title"),
+      value: userText(background),
+      swatch: background,
+    },
+  ];
+}
+
+/** A video fact is found by its label (shown and English) and its value; no filter finds it
+    (none is a setting: never changed, never applied after a restart, never an extension's). */
+function factMatches(query: string, fact: VideoFact): boolean {
+  const q = parseQuery(query);
+  if (q.changed || q.restart || q.owners.length > 0) return false;
+  return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
+}
+
+function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
+  return (
+    <>
+      {facts.map((f) => (
+        <ReadOnlyRow key={f.id} label={f.label}>
+          {f.swatch !== undefined && (
+            <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />
+          )}
+          {f.value}
+        </ReadOnlyRow>
+      ))}
+    </>
   );
 }

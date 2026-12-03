@@ -27,10 +27,14 @@
         "CLAUDE.md",
         "README.md",
         "docs/generated/cli.md",
+        "docs/generated/settings.md",
         "docs/guide/app-shell.md",
+        "docs/guide/copy.md",
         "docs/guide/diagnostics.md",
         "docs/guide/look.md",
         "docs/guide/rendering.md",
+        "docs/guide/settings.md",
+        "docs/guide/strings.md",
         "docs/superpowers/specs/2026-11-30-video-app-foundation-design.md"
       ]
     },

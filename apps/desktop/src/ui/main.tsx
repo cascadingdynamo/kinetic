@@ -4,22 +4,33 @@ import { testInput } from "./test-input.js";
 import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { setOverlay } from "./commands/overlays.js";
-import { installUiDiagnostics } from "./diagnostics.js";
-import { activateExtensions, createKineticApi } from "./extension-api/host.js";
+import { registerDefaultCommands } from "./commands/defaults.js";
+import { openSettings } from "./commands/overlays.js";
+import { installUiDiagnostics, sendDiag } from "./diagnostics.js";
+import {
+  activateExtensions,
+  createKineticApi,
+  setSaveFailedReporter,
+} from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
-import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
+import { listOutput } from "./output/log.js";
+import { startPage } from "./page-start.js";
 import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
+import { reportSaveFailed } from "./settings/feedback.js";
+import { followInterfaceSize } from "./settings/interface-size.js";
+import { loadLanguage } from "./settings/language.js";
+import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
+import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { useStore } from "./store.js";
@@ -34,7 +45,6 @@ exposeForTests("__kineticPreview", {
   PreviewWorker,
   load: () => useStore.getState().project?.load,
   store: useStore,
-  goTo: () => setOverlay("goto"),
   /** Reads the safe zones library again now (as the chooser does when it opens). */
   reloadZoneLibrary: () => loadZoneLibrary(),
   /** The Safe Zones chooser's first-open wait (`firstMs`), for tests that must not race it. */
@@ -54,7 +64,15 @@ exposeForTests("__kineticTest", {
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
   panels: () =>
     getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
-  api: createKineticApi("test"),
+  api: createKineticApi("test", {
+    copyText: (text) => window.kinetic.clipboard.writeText(text),
+    // page scripts register test panels and commands with plain titles
+    anyText: true,
+  }),
+  /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
+  settings: { registerSetting, setValue, getValue },
+  /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
+  openSettings,
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts. */
   kit: { h: createElement, useSyncExternalStore, Badge, BadgeGroup, Button, Dialog, ErrorIcon },
@@ -62,6 +80,8 @@ exposeForTests("__kineticTest", {
   input: testInput,
   /** The text of every toast raised on this page so far, in order. */
   toasts: () => [...toastsRaised.values()],
+  /** The text of every Output line of this page, in order. */
+  output: () => listOutput().map((e) => e.text),
   /** Main's answer about the last session, once the page has it (see CrashDialog). */
   lastSession: lastSessionAnswer,
   /** Where the page last saw the pointer. */
@@ -69,9 +89,15 @@ exposeForTests("__kineticTest", {
     return testInput?.lastPointer ?? null;
   },
   /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
-  unmountApp: () => appRoot?.unmount(),
+  unmountApp: () => {
+    disposed = true;
+    appRoot?.unmount();
+  },
 });
 
+// The default commands (Undo and Redo among them) come before any extension, so an extension can
+// never take their keys; they live as long as the page.
+registerDefaultCommands();
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
 // test itself, `advance` makes time pass, `pauses` lists the pauses in force.
 exposeForTests("__kineticToasts", {
@@ -80,13 +106,49 @@ exposeForTests("__kineticToasts", {
   pauses: () => toastTimers.pauses(),
 });
 
-// Built-in features start before the first render, so their panels exist when the saved layout is restored.
-activateExtensions(BUILT_IN_EXTENSIONS);
+// Interface Size zooms the page whenever its value changes (a reset, an import, its Undo).
+followInterfaceSize();
+// An extension's write that main couldn't save is said like Kinetic's own, once.
+setSaveFailedReporter(reportSaveFailed);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
-// "Show Optional Areas", remembered with the layout.
-void loadSafeZonesShowOptional();
 
+/** A start step that failed: logged, and the window still renders. */
+function startFailed(step: string, error: unknown): void {
+  let detail = "unknown";
+  try {
+    detail = error instanceof Error ? String(error.stack ?? error.message) : String(error);
+  } catch {
+    // a hostile value: "unknown"
+  }
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "error",
+      proc: "ui",
+      msg: `start: ${step} failed`,
+      data: { error: detail.slice(0, 2000) },
+    },
+  });
+}
+
+// The stored settings load first, then the chosen language, so the first render already uses
+// both (on a failure the defaults and English are in use). Kinetic's own commands, check sources
+// and status items come next, before any extension, so none can take their ids or keys. The
+// built-in features start after them and before the first render: their titles (`api.t`) are in
+// the chosen language, and their panels exist when the saved layout is restored. Whatever fails
+// on the way is logged and the window renders (page-start.ts); after the test hook `unmountApp`
+// nothing more starts.
 const root = document.getElementById("root");
 const appRoot = root ? createRoot(root) : null;
-appRoot?.render(<App menuBar={<MenuBar />} />);
+let disposed = false;
+void startPage({
+  loadSettings,
+  loadLanguage,
+  startCore,
+  startExtensions: () => activateExtensions(BUILT_IN_EXTENSIONS),
+  render: () => appRoot?.render(<App menuBar={<MenuBar />} />),
+  failed: startFailed,
+  disposed: () => disposed,
+});

@@ -5,7 +5,7 @@
  * closes it. Nothing in the strip moves as it narrows or when the list opens.
  * Set KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the open list.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -19,6 +19,7 @@ import {
   STRIP_NOW,
   shiftedFrames,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 afterEach(async () => {
@@ -522,7 +523,7 @@ describe("narrow tab strip (#93)", () => {
     await a.waitFor(`(${FOCUSED_ROW}) === "Output"`, { label: "Down opens; first row focused" });
     expect(await a.ui(ROWS)).toEqual(["Output", "Timeline"]);
     expect(await a.ui(`${MORE}.getAttribute('aria-expanded')`)).toBe("true");
-    expect(await a.ui(`${MENU}.getAttribute('aria-label')`)).toBe("More tabs");
+    expect(await a.ui(`${MENU}.getAttribute('aria-label')`)).toBe("More Tabs");
     // under the button: right edges lined up, top at the strip's bottom edge (never over it)
     const m = (await a.ui(rectOf(MORE))) as Rect;
     const s = (await a.ui(rectOf(STRIP))) as Rect;
@@ -697,7 +698,7 @@ describe("narrow tab strip (#93)", () => {
 
 /** The layout's announcement (the drag layer's live region). */
 const SAID = `document.querySelector('.k-drag-layer [role=status]')?.textContent ?? ''`;
-const SAVED = `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`;
+const SAVED = `window.kinetic.state.get().then((s) => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`;
 const moveTab = (a: AppHarness, dir: "left" | "right") =>
   press(a, dir === "left" ? "PageUp" : "PageDown", ["control", "shift"]);
 
@@ -787,7 +788,7 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         set.call(f, 'move tab right'); f.dispatchEvent(new Event('input', { bubbles: true })); })()`,
     );
-    await a.waitFor(`${titles}[0] === "Move tab right"`, { label: "Move tab right listed first" });
+    await a.waitFor(`${titles}[0] === "Move Tab Right"`, { label: "Move Tab Right listed first" });
     enter(a);
     await a.waitFor(`(${SAID}) === "Live Checks is now after Inspector"`, { label: "moved" });
     expect(await a.ui(ORDER)).toEqual(["inspector", "checks", "output", "timeline"]);
@@ -987,7 +988,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
       // saved narrow (the dock saves a moment after a layout change), then launched again
       const saved = (await a.ui(`${STATE}.group`)) as number;
       await a.waitFor(
-        `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
+        `window.kinetic.state.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
       );
       apps.splice(apps.indexOf(a), 1);
       await a.quit();
@@ -1002,7 +1003,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
     } finally {
       // the app goes before its profile folder does
       for (const x of apps.splice(0)) await x.quit();
-      rmSync(dir, { recursive: true, force: true });
+      removeTestDir(dir);
     }
   });
 });

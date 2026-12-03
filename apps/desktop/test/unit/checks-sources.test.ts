@@ -1,9 +1,10 @@
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
+import { openSource, registerBuiltInCheckSources } from "../../src/ui/checks/builtin-sources.js";
 import { checkCounts, listChecks } from "../../src/ui/checks/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
+import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { useStore } from "../../src/ui/store.js";
 
 const initial = useStore.getState();
@@ -61,7 +62,7 @@ describe("built-in check sources", () => {
     expect(listChecks().find((p) => p.sourceId === "checks.clips")).toMatchObject({
       code: "draw-threw",
       where: "Boom, frame 3",
-      group: { id: "c1", title: "Clip c1" },
+      group: { id: "c1", title: "Clip “c1”" },
     }));
   it("counts match the old status count: errors = error checks + clip errors", () =>
     expect(checkCounts()).toEqual({ errors: 2, warnings: 1 }));
@@ -76,5 +77,43 @@ describe("built-in check sources", () => {
     off?.();
     off = undefined;
     expect(listChecks()).toEqual([]);
+  });
+});
+
+describe("openSource", () => {
+  afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+  const withBridge = (fail: unknown) => {
+    const sent: unknown[] = [];
+    (globalThis as { window?: unknown }).window = {
+      kinetic: {
+        project: {
+          openInEditor: async () => {
+            throw fail;
+          },
+        },
+        diagnostics: { send: (m: unknown) => sent.push(m) },
+      },
+    };
+    return sent;
+  };
+
+  beforeEach(() => clearOutput());
+
+  it("a failure main gave no code is an application issue: diagnostics, and the internal-error toast with its folder", async () => {
+    const sent = withBridge(new Error("Error invoking remote method 'x': Error: boom"));
+    await openSource("components/A.tsx", 3);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      type: "log",
+      payload: { data: { command: "project.openInEditor" } },
+    });
+    const toasts = useStore.getState().toasts;
+    expect(toasts.map((t) => t.text)).toEqual([
+      "Internal error. Details are in the diagnostics folder.",
+    ]);
+    expect(toasts[0]?.actions?.map((a) => a.label)).toEqual(["Show Diagnostics Folder"]);
+    expect(listOutput()).toEqual([]);
   });
 });

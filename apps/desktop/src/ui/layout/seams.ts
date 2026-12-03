@@ -438,99 +438,58 @@ export const nextSel = (sel: Sel, s: number): Sel => ({
   ...(sel.side !== undefined ? { side: sel.side } : {}),
 });
 
-/** "A", "A and B", "A, B and C". */
-export function listNames(names: string[]): string {
-  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
-}
+/** What a drop does, in parts the words are made of (layout/drop-words.ts says them): panels
+    are ids, a group named by its active panel. `none`: nothing changes. */
+export type DropWords =
+  | { k: "none" }
+  | { k: "firstTab" }
+  | { k: "after"; tab: string }
+  | { k: "tabWith"; panels: string[] }
+  | { k: "full"; side: DockSide }
+  | { k: "beside"; side: DockSide; panels: string[] };
 
-/** The words for a split: the relation and the panels named, or the full-width/height form. */
-function splitWords(
-  tree: DockTree,
-  pid: string,
-  cand: Cand,
-  titleOf: (panelId: string) => string,
-): { full: boolean; side: DockSide; names: string } {
+/** The parts a move-menu item is made of: a tab slot or a split. */
+export type PlaceWords = Extract<DropWords, { k: "firstTab" | "after" | "full" | "beside" }>;
+
+/** The parts of a split: the panels named, or the full-width/height form. */
+function splitWords(tree: DockTree, pid: string, cand: Cand): PlaceWords {
   const { tree: base, lone } = removePanel(tree, pid);
   const leaves = base ? leavesOf(base) : [];
   const W = cand.W.filter((id) => id !== lone);
-  const names = listNames(
-    W.map((id) => leaves.find((l) => l.id === id))
-      .filter((l): l is DockLeaf => l !== undefined)
-      .map((l) => titleOf(l.active)),
-  );
-  return { full: W.length === leaves.length, side: cand.side, names };
+  if (W.length === leaves.length) return { k: "full", side: cand.side };
+  const panels = W.map((id) => leaves.find((l) => l.id === id))
+    .filter((l): l is DockLeaf => l !== undefined)
+    .map((l) => l.active);
+  return { k: "beside", side: cand.side, panels };
 }
-const REL: Record<DockSide, string> = {
-  top: "above",
-  bottom: "under",
-  left: "left of",
-  right: "right of",
-};
-/** `REL` and the sides as menu words (Title Case: short prepositions stay lowercase). */
-const REL_ITEM: Record<DockSide, string> = {
-  top: "Above",
-  bottom: "Under",
-  left: "Left of",
-  right: "Right of",
-};
-const SIDE_ITEM: Record<DockSide, string> = {
-  top: "Top",
-  bottom: "Bottom",
-  left: "Left",
-  right: "Right",
-};
 
-/** The result sentence, announced after a drop or a move (index.html:1373–1387):
-    "Timeline is now a tab with Preview", "Timeline now sits under Preview and Inspector",
-    "Problems is now a full-height column on the right", "Timeline now spans the full width at
-    the bottom"; a reorder in its own group: "Timeline is now the first tab", "Timeline is now
-    after Preview". A group is named by its active panel. */
-export function describe(
-  tree: DockTree,
-  pid: string,
-  drop: Drop,
-  titleOf: (panelId: string) => string,
-): string {
-  const name = titleOf(pid);
+/** The result of a drop, announced after it (index.html:1373–1387): "Timeline is now a tab with
+    Preview", "Timeline now sits under Preview and Inspector", "Problems is now down the right
+    side", "Timeline is now across the bottom"; a reorder in its own
+    group: "Timeline is now the first tab", "Timeline is now after Preview". */
+export function resultWords(tree: DockTree, pid: string, drop: Drop): DropWords {
   if (drop.k === "tab") {
     const res = planTab(tree, pid, drop.group, drop.index);
     const g = res && leavesOf(res).find((l) => l.id === drop.group);
-    if (!g) return "Nothing changed";
+    if (!g) return { k: "none" };
     if (groupOf(tree, pid)?.id === drop.group) {
       const before = g.tabs[g.tabs.indexOf(pid) - 1];
-      return before === undefined
-        ? `${name} is now the first tab`
-        : `${name} is now after ${titleOf(before)}`;
+      return before === undefined ? { k: "firstTab" } : { k: "after", tab: before };
     }
-    return `${name} is now a tab with ${listNames(g.tabs.filter((p) => p !== pid).map(titleOf))}`;
+    return { k: "tabWith", panels: g.tabs.filter((p) => p !== pid) };
   }
-  const w = splitWords(tree, pid, drop.cand, titleOf);
-  if (w.full)
-    return isH(w.side)
-      ? `${name} now spans the full width at the ${w.side}`
-      : `${name} is now a full-height column on the ${w.side}`;
-  return `${name} now sits ${REL[w.side]} ${w.names}`;
+  return splitWords(tree, pid, drop.cand);
 }
 
-/** The same words as a menu item, in Title Case with the place first: "Under Preview and
-    Inspector", "Full Width at the Bottom", "Full-Height Column on the Right", "Left of Preview".
-    A tab drop names its slot: "First Tab", "After <tab>". */
-export function menuLabel(
-  tree: DockTree,
-  pid: string,
-  drop: Drop,
-  titleOf: (panelId: string) => string,
-): string {
+/** The same as a menu item names it, the place first: "Under Preview and Inspector", "Across
+    the Bottom", "Left of Preview"; a tab drop names its slot: "First Tab", "After
+    <tab>" (counted in today's strip, without the panel). */
+export function placeWords(tree: DockTree, pid: string, drop: Drop): PlaceWords {
   if (drop.k === "tab") {
     const g = leavesOf(tree).find((l) => l.id === drop.group);
     const tabs = g ? g.tabs.filter((p) => p !== pid) : [];
     const before = tabs[Math.min(drop.index, tabs.length) - 1];
-    return before === undefined ? "First Tab" : `After ${titleOf(before)}`;
+    return before === undefined ? { k: "firstTab" } : { k: "after", tab: before };
   }
-  const w = splitWords(tree, pid, drop.cand, titleOf);
-  if (w.full)
-    return isH(w.side)
-      ? `Full Width at the ${SIDE_ITEM[w.side]}`
-      : `Full-Height Column on the ${SIDE_ITEM[w.side]}`;
-  return `${REL_ITEM[w.side]} ${w.names}`;
+  return splitWords(tree, pid, drop.cand);
 }

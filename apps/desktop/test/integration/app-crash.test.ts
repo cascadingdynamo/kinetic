@@ -10,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -26,7 +25,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
@@ -38,7 +37,7 @@ const apps: AppHarness[] = [];
 const temps: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit().catch(() => {});
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 function temp(): string {
@@ -70,7 +69,7 @@ function reportProcs(diagnosticsDir: string): string[] {
     project, and a kill in between (likelier on a loaded machine) leaves nothing to reopen. */
 async function recorded(app: AppHarness, dir: string) {
   await app.whenSettled(OPEN_WAIT_MS);
-  const file = join(app.userDataDir, "settings.json");
+  const file = join(app.userDataDir, "state.json");
   expect((JSON.parse(readFileSync(file, "utf8")) as { lastProject?: string }).lastProject).toBe(
     dir,
   );
@@ -116,11 +115,15 @@ describe("closed unexpectedly", () => {
       timeout: OPEN_WAIT_MS,
     });
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
-      "Kinetic closed unexpectedly last time",
+      "Kinetic Quit Unexpectedly",
     );
-    // Killed from outside: no report was written, so no "View report". The project it had open
-    // waits for "Reopen project" instead of opening by itself.
-    expect(await buttons(second)).toEqual(["Open diagnostics folder", "Reopen project", "Dismiss"]);
+    // Killed from outside: no report was written, so no "View Report". The project it had open
+    // waits for "Reopen hello-short" instead of opening by itself.
+    expect(await buttons(second)).toEqual([
+      "Show Diagnostics Folder",
+      "Reopen hello-short",
+      "Dismiss",
+    ]);
     expect(await second.ui("!!document.querySelector('[data-start-screen]')")).toBe(true);
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
@@ -135,7 +138,7 @@ describe("closed unexpectedly", () => {
     await expectNoDialog(third);
   }, 90000);
 
-  it("Reopen project opens the project that was open", async () => {
+  it("Reopen {project} opens the project that was open", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
@@ -145,7 +148,7 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
       timeout: OPEN_WAIT_MS,
     });
-    expect(await clickButton(second, "Reopen project")).toBe(true);
+    expect(await clickButton(second, "Reopen hello-short")).toBe(true);
     await vi.waitFor(
       async () =>
         expect(await second.ui("window.__kineticPreview.store.getState().project?.name")).toBe(
@@ -172,12 +175,12 @@ describe("closed unexpectedly", () => {
       timeout: OPEN_WAIT_MS,
     });
     expect(await buttons(second)).toEqual([
-      "View report",
-      "Open diagnostics folder",
-      "Reopen project",
+      "View Report",
+      "Show Diagnostics Folder",
+      "Reopen hello-short",
       "Dismiss",
     ]);
-    expect(await clickButton(second, "View report")).toBe(true);
+    expect(await clickButton(second, "View Report")).toBe(true);
     await second.waitFor(
       `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
       { label: "the viewer shows the report" },
@@ -186,22 +189,16 @@ describe("closed unexpectedly", () => {
       "[...document.querySelectorAll('[data-report-viewer] h3')].map((h) => h.textContent)",
     );
     expect(headings).toEqual(
-      expect.arrayContaining([
-        "What happened",
-        "Stack",
-        "Your setup",
-        "Recent edits",
-        "Recent log",
-      ]),
+      expect.arrayContaining(["What Happened", "Stack", "System", "Recent Edits", "Recent Log"]),
     );
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
-      "Crash report",
+      "Crash Report",
     );
     // Both options sit in the footer, ticked by default.
     const boxes = "[...document.querySelectorAll('dialog[open] footer input[type=checkbox]')]";
     expect(await second.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, true]);
     expect(await second.ui(`${boxes}.map((b) => b.closest('label')?.textContent?.trim())`)).toEqual(
-      ["Include output log", "Include system info (OS, graphics, runtime versions)"],
+      ["Include Output Log", "Include System Info"],
     );
     // Each option is easy to hit (WCAG 2.5.8: at least 24 px tall).
     expect(
@@ -224,7 +221,7 @@ describe("closed unexpectedly", () => {
     const copied = async () => {
       // A marker on the clipboard first, so the copy is known to have landed when it is gone.
       await second.ui(`window.kinetic.clipboard.writeText("copy-pending-${++mark}").then(() => 0)`);
-      expect(await clickButton(second, "Copy as text")).toBe(true);
+      expect(await clickButton(second, "Copy as Text")).toBe(true);
       let text = "";
       await vi.waitFor(async () => {
         text = await second.clipboardText();
@@ -249,12 +246,48 @@ describe("closed unexpectedly", () => {
       await second.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
       writeFileSync(join(SHOTS, "task-14-report-viewer.png"), await second.capture());
     }
+    // The choices are settings: untick system info, quit, and the next launch remembers it.
+    await second.ui(`${sysBox}.click()`);
+    expect(await second.ui(`${sysBox}.checked`)).toBe(false);
+    // Every click above wrote the setting (false, true, now false), one write after another.
+    // The file can read false while the write of `true` is still on its way (a slow disk:
+    // Windows flushes each write), and a kill then would leave `true`: wait until main has
+    // no write left before reading it.
+    await second.whenSettled();
+    const settingsFile = join(userDataDir, "settings.json");
+    await vi.waitFor(
+      () =>
+        expect(
+          existsSync(settingsFile) &&
+            (JSON.parse(readFileSync(settingsFile, "utf8")) as { values: Record<string, unknown> })
+              .values["kinetic.output.reportIncludeSystem"],
+        ).toBe(false),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // A second window error, then killed again (the setting is on disk already), so the next
+    // launch has a report to view.
+    await second.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
+    await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui", "ui"]), {
+      timeout: INPUT_WAIT_MS,
+    });
+    await second.kill();
+
+    const third = await launch({ userDataDir, diagnosticsDir });
+    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
+    expect(await clickButton(third, "View Report")).toBe(true);
+    await third.waitFor(
+      `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
+      { label: "the viewer shows the report again" },
+    );
+    expect(await third.ui(`${boxes}.map((b) => b.checked)`)).toEqual([true, false]);
     // Close goes back to the dialog; Dismiss ends it.
-    expect(await clickButton(second, "Close")).toBe(true);
-    await second.waitFor(`!!${DIALOG}`, { label: "back to the dialog" });
-    expect(await clickButton(second, "Dismiss")).toBe(true);
-    await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
-  }, 90000);
+    expect(await clickButton(third, "Close")).toBe(true);
+    await third.waitFor(`!!${DIALOG}`, { label: "back to the dialog" });
+    expect(await clickButton(third, "Dismiss")).toBe(true);
+    await third.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
+  }, 120000);
 
   it("a window error in a session that then quit cleanly → no dialog", async () => {
     const userDataDir = temp();
@@ -282,7 +315,7 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
       timeout: OPEN_WAIT_MS,
     });
-    expect(await buttons(second)).toContain("View report");
+    expect(await buttons(second)).toContain("View Report");
   }, 90000);
 
   it("the UI renderer dies → the window reloads and says so; after a clean quit the next launch still shows the dialog until dismissed", async () => {
@@ -295,7 +328,7 @@ describe("closed unexpectedly", () => {
       async () =>
         expect(
           await first.ui(
-            `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "Kinetic's window stopped responding and was restarted.")`,
+            `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "The window stopped responding and was restarted")`,
           ),
         ).toBe(true),
       { timeout: OPEN_WAIT_MS },
@@ -318,7 +351,7 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
       timeout: OPEN_WAIT_MS,
     });
-    expect(await buttons(second)).toContain("View report");
+    expect(await buttons(second)).toContain("View Report");
     expect(await clickButton(second, "Dismiss")).toBe(true);
     await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
     await second.quit();

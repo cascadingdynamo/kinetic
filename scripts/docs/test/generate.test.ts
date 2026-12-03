@@ -1,7 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { checkGenerated, HEADER, writeGenerated } from "../generate.ts";
+import { CORE_SETTINGS } from "../../../apps/desktop/src/shared/settings/core.ts";
+import { defineSetting } from "../../../apps/desktop/src/shared/settings/define.ts";
+import { en, type StringKey } from "../../../apps/desktop/src/shared/strings/index.ts";
+import { checkGenerated, generators, HEADER, writeGenerated } from "../generate.ts";
 import { tempRepo } from "./helpers.ts";
 
 const gen = [{ out: "docs/generated/fake.md", generate: async () => "# Fake\n" }];
@@ -25,5 +28,85 @@ describe("generated docs", () => {
     mkdirSync(join(root, "docs/generated"), { recursive: true });
     writeFileSync(join(root, "docs/generated/stray.md"), "x");
     expect(await checkGenerated(root, [])).toHaveLength(1);
+  });
+});
+
+describe("generated docs line endings", () => {
+  it("passes the check on a CRLF checkout of an up-to-date file", async () => {
+    const root = tempRepo({});
+    await writeGenerated(root, gen);
+    const file = join(root, "docs/generated/fake.md");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/\n/g, "\r\n"));
+    expect(await checkGenerated(root, gen)).toEqual([]);
+  });
+});
+
+describe("generated settings doc", () => {
+  const settingsGen = () => {
+    const g = generators.find((x) => x.out === "docs/generated/settings.md");
+    if (!g) throw new Error("no generator for docs/generated/settings.md");
+    return g;
+  };
+
+  it("has a row for every core setting, with its English title", async () => {
+    const text = await settingsGen().generate();
+    for (const def of CORE_SETTINGS) {
+      const row = text.split("\n").find((l) => l.includes(`| \`${def.id}\` |`));
+      expect(row, def.id).toBeDefined();
+      expect(row).toContain(`| ${en[def.title as StringKey].text} |`);
+    }
+  });
+
+  it("shows the editor command as machine scope, agent blocked", async () => {
+    const text = await settingsGen().generate();
+    const row = text.split("\n").find((l) => l.includes("`kinetic.editing.editorCommand`"));
+    const cells = row?.split("|").map((c) => c.trim());
+    expect(cells).toContain("machine");
+    expect(cells?.at(-2)).toBe("blocked");
+  });
+
+  it("shows a % setting times 100 and the language options as the locale files", async () => {
+    const text = await settingsGen().generate();
+    const ui = text.split("\n").find((l) => l.includes("`kinetic.appearance.uiScale`"));
+    expect(ui).toContain("80%–200%");
+    expect(ui).toContain("| 100% |");
+    const lang = text.split("\n").find((l) => l.includes("`kinetic.appearance.language`"));
+    expect(lang).toContain("the locale files present (English)");
+    expect(lang).toContain("| English (`en`) |");
+  });
+
+  it("puts App tab sections before Project tab sections", async () => {
+    const text = await settingsGen().generate();
+    const appearance = text.indexOf("## Appearance");
+    const output = text.indexOf("## Output");
+    const video = text.indexOf("## Video (Project tab)");
+    expect(appearance).toBeGreaterThan(-1);
+    expect(output).toBeGreaterThan(appearance);
+    expect(video).toBeGreaterThan(output);
+  });
+
+  it("fails the check when a setting is added without regenerating", async () => {
+    const root = tempRepo({});
+    const gens = [settingsGen()];
+    await writeGenerated(root, gens);
+    expect(await checkGenerated(root, gens)).toEqual([]);
+    CORE_SETTINGS.push(
+      defineSetting({
+        id: "kinetic.output.extraForTest",
+        section: "output",
+        scope: "user",
+        kind: { type: "boolean" },
+        default: false,
+        title: "settings.output.runsKept.title",
+        since: "0.7.0",
+      }),
+    );
+    try {
+      const f = await checkGenerated(root, gens);
+      expect(f).toHaveLength(1);
+      expect(f[0]?.problem).toMatch(/out of date/);
+    } finally {
+      CORE_SETTINGS.pop();
+    }
   });
 });

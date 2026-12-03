@@ -3,12 +3,12 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { startDriver } from "./electron-harness.js";
+import { startDriver, withNotes } from "./electron-harness.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -180,6 +180,9 @@ export interface AppHarness {
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
+      `getBoundingClientRect` point by it. */
+  zoom(): Promise<number>;
   /** True when Electron's own native menu bar exists or shows (it should not: the app draws its own). */
   nativeMenu(): Promise<boolean>;
   /** The app's Linux desktop name (CHROME_DESKTOP in the main process), or null. */
@@ -222,6 +225,10 @@ export async function launchApp(o: {
   openTimeoutMs?: number;
   /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
   openDelayMs?: number;
+  /** The folder of `<code>.json` language files main reads instead of its own (test hooks only). */
+  localesDir?: string;
+  /** The file settings export and import use instead of a dialog (test hooks only). */
+  settingsFile?: string;
   /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
       the first value, each later one the next, the last repeating. */
   libraryDelayMs?: number[];
@@ -229,21 +236,24 @@ export async function launchApp(o: {
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
   beforeFirstFrame?: string;
+  /**
+   * Test of the harness only: the driver ignores the shell's mount signal and reports the launch
+   * as never mounted after this many ms (instead of NEVER_MOUNTED_MS in app-driver.ts).
+   */
+  ignoreMountMs?: number;
   /** Where a slow start is reported (default: stderr, and the GitHub step summary in CI). */
   log?: (line: string) => void;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
-  // A profile the harness made goes when the app has exited, however it ended.
-  const dropOwnDir = () => {
-    if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
-  };
   const started = Date.now();
   let firstFrameMs: number | null = null;
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
     ...(o.gpuHoldMs ? { gpuHoldMs: o.gpuHoldMs } : {}),
+    // a profile the harness made goes with the app, however it ended (`tearDown`)
+    ...(ownDir ? { ownedDirs: [userDataDir] } : {}),
     env: {
       // golden shots must not move with the latest git tag (the status bar shows the version)
       KINETIC_TEST_APP_VERSION: "0.0.0-test",
@@ -254,11 +264,11 @@ export async function launchApp(o: {
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
+      ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
+      ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
+      ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
-  }).catch((e: unknown) => {
-    dropOwnDir();
-    throw e;
   });
 
   // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
@@ -407,6 +417,9 @@ export async function launchApp(o: {
     async title() {
       return await driver.call<string>({ cmd: "title" });
     },
+    async zoom() {
+      return await driver.call<number>({ cmd: "zoom" });
+    },
     async nativeMenu() {
       return await driver.call<boolean>({ cmd: "nativeMenu" });
     },
@@ -436,15 +449,12 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
-      dropOwnDir();
     },
     async kill() {
       await driver.kill();
-      dropOwnDir();
     },
     async quit() {
       await driver.quit();
-      dropOwnDir();
     },
   };
   try {
@@ -481,9 +491,13 @@ export async function launchApp(o: {
       );
     }
   } catch (e) {
-    // the caller never gets the harness, so nothing else would quit this app
-    await harness.quit().catch(() => {});
-    throw e;
+    // the caller never gets the harness, so nothing else would quit this app; a quit that
+    // fails is a note after the launch's own error, never in its place
+    const notes: string[] = [];
+    await harness.quit().catch((q: unknown) => {
+      notes.push(q instanceof Error ? q.message : String(q));
+    });
+    throw e instanceof Error ? withNotes(e, notes) : e;
   }
   return harness;
 }

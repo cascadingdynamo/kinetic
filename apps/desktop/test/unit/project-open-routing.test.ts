@@ -31,7 +31,7 @@ describe("a failed open takes the right route", () => {
     bridge(async () => ({ ok: false, message: "No project.json in this folder", project: true }));
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput().map((e) => [e.source, e.text])).toEqual([
-      ["Open project", "No project.json in this folder"],
+      ["Open Project…", "No project.json in this folder"],
     ]);
     expect(unseenErrors()).toBe(1);
     expect(useStore.getState().toasts).toHaveLength(0);
@@ -43,7 +43,7 @@ describe("a failed open takes the right route", () => {
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Kinetic hit an internal error",
+      "Internal error. Details are in the diagnostics folder.",
     ]);
     expect(sent).toHaveLength(1);
   });
@@ -60,14 +60,22 @@ describe("a failed open takes the right route", () => {
 
 describe("one route for every way of opening", () => {
   it("with no project open, a project failure shows on the start screen where the user acted, and in Output", async () => {
-    bridge(async () => ({ ok: false, message: "This folder doesn't exist", project: true }));
-    useStore.setState({ project: null });
-    expect(await openProjectFolder("/gone", "recent")).toBe(false);
-    expect(getStartFailure()).toEqual({
+    bridge(async () => ({
+      ok: false,
       message: "This folder doesn't exist",
+      project: true,
+      dir: "/p/gone",
+      cause: "missing",
+    }));
+    useStore.setState({ project: null });
+    expect(await openProjectFolder("/p/gone", "recent")).toBe(false);
+    // the window's words (E16): the folder's name and what to do; Output keeps main's English
+    expect(getStartFailure()).toEqual({
+      text: { what: "Couldn't open gone.", fix: "Check that the folder still exists." },
       slot: "recent",
-      dir: "/gone",
+      dir: "/p/gone",
     });
+    expect(listOutput().map((e) => e.text)).toEqual(["This folder doesn't exist"]);
     expect(listOutput()).toHaveLength(1);
     expect(unseenErrors()).toBe(1);
     expect(useStore.getState().toasts).toHaveLength(0);
@@ -75,12 +83,17 @@ describe("one route for every way of opening", () => {
 
   it("a request from main (command line, second instance, last project) takes the same route", () => {
     useStore.setState({ project: null });
-    failOpenRequest({ message: "No project.json in this folder", project: true });
-    expect(getStartFailure()).toEqual({
+    failOpenRequest({
       message: "No project.json in this folder",
+      project: true,
+      dir: "/p/demo",
+      cause: "noProjectJson",
+    });
+    expect(getStartFailure()).toEqual({
+      text: { what: "Couldn't open demo.", fix: "Pick a folder with a project.json file." },
       slot: "actions",
     });
-    expect(listOutput().map((e) => e.source)).toEqual(["Open project"]);
+    expect(listOutput().map((e) => e.source)).toEqual(["Open Project…"]);
     expect(useStore.getState().toasts).toHaveLength(0);
   });
 
@@ -98,7 +111,7 @@ describe("one route for every way of opening", () => {
     expect(getStartFailure()).toBeNull();
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Kinetic hit an internal error",
+      "Internal error. Details are in the diagnostics folder.",
     ]);
   });
 

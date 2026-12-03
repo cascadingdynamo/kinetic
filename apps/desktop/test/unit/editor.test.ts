@@ -7,8 +7,11 @@ import {
   findClipSource,
   openInEditor,
   resolveInProject,
+  spawnDetached,
   splitCommand,
 } from "../../src/main/editor.js";
+import { EditorLaunchError } from "../../src/main/win-command.js";
+import { codeOf } from "../../src/shared/coded-error.js";
 
 const temps: string[] = [];
 afterEach(() => {
@@ -168,6 +171,83 @@ describe("openInEditor", () => {
         /line/,
       );
     }
+  });
+});
+
+/** The code and values a failure carries (the window words it in the user's language). */
+async function failure(p: Promise<unknown> | (() => unknown)) {
+  try {
+    await (typeof p === "function" ? p() : p);
+  } catch (e) {
+    return codeOf((e as Error).message);
+  }
+  throw new Error("expected a failure");
+}
+
+describe("every failure carries its code", () => {
+  it("a bad editor command: an unclosed quote, or nothing to run", async () => {
+    expect(await failure(() => splitCommand('kate "a b'))).toEqual({
+      code: "badCommand",
+      values: {},
+    });
+    expect(await failure(() => editorArgs("   ", "/p/c.ts"))).toEqual({
+      code: "badCommand",
+      values: {},
+    });
+  });
+
+  it("a file the project can't open: invalid, outside (missing or real), missing, not a file", async () => {
+    const d = project();
+    const dir = join(d, "proj");
+    expect(await failure(resolveInProject(dir, ""))).toEqual({
+      code: "invalid",
+      values: { file: "" },
+    });
+    expect(await failure(resolveInProject(dir, "../none.ts"))).toEqual({
+      code: "outside",
+      values: { file: "../none.ts" },
+    });
+    expect(await failure(resolveInProject(dir, "../outside.ts"))).toEqual({
+      code: "outside",
+      values: { file: "../outside.ts" },
+    });
+    expect(await failure(resolveInProject(dir, "components/none.ts"))).toEqual({
+      code: "missing",
+      values: { file: "components/none.ts" },
+    });
+    expect(await failure(resolveInProject(dir, "components"))).toEqual({
+      code: "notFile",
+      values: { file: "components" },
+    });
+  });
+
+  it("a file Kinetic won't hand to an editor, and no editor to hand it to", async () => {
+    const dir = join(project(), "proj");
+    writeFileSync(join(dir, "run.sh"), "#!/bin/sh\n");
+    const spawn = vi.fn(async () => {});
+    expect(await failure(openInEditor({ dir, spawn, onPath: async () => true }, "run.sh"))).toEqual(
+      { code: "notOpenable", values: { file: "run.sh" } },
+    );
+    expect(
+      await failure(openInEditor({ dir, spawn, onPath: async () => false }, "components/c.ts")),
+    ).toEqual({ code: "noEditor", values: {} });
+  });
+
+  it("an editor that doesn't start, from spawn or from the Windows launcher (English kept)", async () => {
+    const missing = join(project(), "no-such-editor");
+    expect(await failure(spawnDetached(missing, []))).toEqual({
+      code: "notStarted",
+      values: { command: "no-such-editor" },
+    });
+    const refuse = () => {
+      throw new EditorLaunchError("Couldn't find code.cmd on PATH");
+    };
+    const err = await spawnDetached("tools/code.cmd", [], refuse).catch((e: Error) => e);
+    expect(codeOf((err as Error).message)).toEqual({
+      code: "notStarted",
+      values: { command: "code.cmd" },
+    });
+    expect((err as Error).message).toMatch(/\nCouldn't find code\.cmd on PATH$/);
   });
 });
 

@@ -6,11 +6,13 @@
  * launch, the last project). Both spots already have room, so nothing moves.
  */
 import { useRef } from "react";
+import { t, userText } from "../../shared/strings/index.js";
 import { runCommand } from "../commands/registry.js";
 import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Notice } from "../look/kit/Notice.js";
 import { RowButton } from "../look/kit/RowButton.js";
+import { shownTip } from "../look/kit/text.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   folderName,
@@ -34,6 +36,12 @@ function useRows(recent: string[], failure: StartFailure | null): string[] {
   return rows;
 }
 
+/** A failure's words in one line (its tooltip, and what a screen reader says). */
+const said = (f: StartFailure): string =>
+  f.text.fix === undefined
+    ? f.text.what
+    : t("app.error.toast", { what: f.text.what, fix: f.text.fix });
+
 export function StartScreen() {
   const recent = useRecent();
   const failure = useStartFailure();
@@ -43,26 +51,23 @@ export function StartScreen() {
   const turn = useRef<{ f: StartFailure | null; n: number }>({ f: null, n: 0 });
   if (rowFailure && turn.current.f !== rowFailure)
     turn.current = { f: rowFailure, n: turn.current.n + 1 };
-  const spoken = rowFailure ? rowFailure.message + (turn.current.n % 2 ? "" : "\u200b") : "";
+  const spoken = rowFailure ? said(rowFailure) + (turn.current.n % 2 ? "" : "\u200b") : "";
   return (
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
         <div className="k-start-icon" aria-hidden="true">
           <FolderIcon size="lg" />
         </div>
-        <h1 className="k-start-title">Open a project</h1>
-        <p className="k-start-body">
-          A project is a folder with a project.json file. Pick one, or drop it anywhere in this
-          window.
-        </p>
+        <h1 className="k-start-title">{t("start.title")}</h1>
+        <p className="k-start-body">{t("start.body")}</p>
         <div className="k-start-actions">
           <Button
             variant="primary"
-            tooltip="Open project"
+            tooltip={t("command.file.open")}
             shortcut="Ctrl+O"
             onClick={() => void runCommand("file.open")}
           >
-            Open project…
+            {t("start.open")}
           </Button>
           {failure?.slot === "actions" && (
             <Notice
@@ -70,20 +75,19 @@ export function StartScreen() {
               urgent
               truncate
               icon={<ErrorIcon />}
-              title={failure.message}
+              title={shownTip(said(failure))}
               className="k-start-notice"
               data-start-error
-            >
-              {failure.message}
-            </Notice>
+              text={failure.text}
+            />
           )}
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
           <h2 className="k-start-recent-title" id="k-start-recent-title">
-            Recent
+            {t("start.recent")}
           </h2>
           {rows.length === 0 ? (
-            <p className="k-start-recent-empty">Projects you open show up here.</p>
+            <p className="k-start-recent-empty">{t("start.recent.none")}</p>
           ) : (
             <ul className="k-start-recent-list">
               {rows.map((dir) => {
@@ -92,7 +96,7 @@ export function StartScreen() {
                   <li key={dir}>
                     <RowButton
                       className="k-start-recent-item"
-                      title={failed ? `${failed.message}\n${dir}` : dir}
+                      title={failed ? shownTip(`${said(failed)}\n${dir}`) : userText(dir)}
                       onClick={() => void openProjectFolder(dir, "recent")}
                     >
                       <span className="k-start-recent-name">{folderName(dir)}</span>
@@ -105,9 +109,8 @@ export function StartScreen() {
                           icon={<ErrorIcon />}
                           className="k-start-notice"
                           data-start-error
-                        >
-                          {failed.message}
-                        </Notice>
+                          text={failed.text}
+                        />
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>
                       )}

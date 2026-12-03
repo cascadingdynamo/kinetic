@@ -1,17 +1,15 @@
 import { useSyncExternalStore } from "react";
-import type { KineticApi } from "../../extension-api/index.js";
+import type { ApiText, KineticApi } from "../../extension-api/index.js";
 import { AlertIcon, CheckIcon, ErrorIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 
-const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-
-/** "All checks pass", "1 error", "2 errors, 1 warning". */
-function describe(errors: number, warnings: number): string {
-  if (errors + warnings === 0) return "All checks pass";
-  if (warnings === 0) return count(errors, "error");
-  if (errors === 0) return count(warnings, "warning");
-  return `${count(errors, "error")}, ${count(warnings, "warning")}`;
+/** "All checks pass", "1 error", "2 errors, 1 warning": the owner's keys (core en.ts, `check-count.*`). */
+function describe(api: KineticApi, errors: number, warnings: number): ApiText {
+  if (errors + warnings === 0) return api.t("check-count.status.pass");
+  if (warnings === 0) return api.t("check-count.status.errors", { errors });
+  if (errors === 0) return api.t("check-count.status.warnings", { warnings });
+  return api.t("check-count.status.both", { errors, warnings });
 }
 
 /**
@@ -27,7 +25,7 @@ export function CheckCount({ api }: { api: KineticApi }) {
   return (
     <span data-status="checks" data-count={shown ? total : undefined}>
       <BadgeGroup
-        label={shown ? describe(errors, warnings) : ""}
+        label={shown ? describe(api, errors, warnings) : ""}
         onClick={() => void api.runCommand("window.show.checks")}
         badges={[
           errors > 0 ? (

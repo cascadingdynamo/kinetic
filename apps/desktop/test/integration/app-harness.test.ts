@@ -273,6 +273,23 @@ describe("app harness", () => {
     expect(lines).toEqual([]);
   }, 90_000);
 
+  // A full run once failed every launch for three minutes with only "never mounted" and no clue
+  // why: the report now says how the page loaded, what it answers and which processes ran.
+  it("a page that never mounts its shell fails the launch by name, saying what the page did", async () => {
+    const error = await launchApp({ size: [1280, 800], ignoreMountMs: 1000 }).then(
+      async (a) => {
+        await a.quit();
+        return "launched";
+      },
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    expect(error).toMatch(/^driver did not start: the page loaded but the shell never mounted/);
+    expect(error).toMatch(/load: finished/);
+    // this page did mount (only the signal was ignored), and its answer says so
+    expect(error).toMatch(/page: \{"readyState":"complete","bridge":true,"shell":true/);
+    expect(error).toMatch(/processes: .*Browser/);
+  });
+
   it("a launch logs its first-frame time only when it is over INPUT_WAIT_MS", async () => {
     const lines: string[] = [];
     app = await launchApp({ size: [1280, 800], log: (l) => lines.push(l) });
@@ -281,7 +298,7 @@ describe("app harness", () => {
   });
 
   const saved = (a: AppHarness) =>
-    JSON.parse(readFileSync(join(a.userDataDir, "settings.json"), "utf8")) as {
+    JSON.parse(readFileSync(join(a.userDataDir, "state.json"), "utf8")) as {
       recent: string[];
       lastProject?: string;
       layout?: unknown;
@@ -294,7 +311,7 @@ describe("app harness", () => {
     expect(saved(a).lastProject).toBe(EXAMPLE_PROJECT);
   });
 
-  it("whenSettled: a layout change is in settings.json once it returns (the delayed autosave)", async () => {
+  it("whenSettled: a layout change is in state.json once it returns (the delayed autosave)", async () => {
     const a = await start();
     await a.whenSettled();
     await a.ui('window.__kineticLayout.closePanel("checks"); 0');

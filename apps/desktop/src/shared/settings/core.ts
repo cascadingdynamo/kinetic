@@ -1,0 +1,195 @@
+import { z } from "zod";
+import { languageOptions } from "../strings/languages.js";
+import { defineSetting, isKind, type SettingOfKind } from "./define.js";
+import type { AnySettingDef, SectionDef, SettingKind } from "./types.js";
+
+/** Kinetic's own Settings sections. */
+export const CORE_SECTIONS: SectionDef[] = [
+  { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
+  { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
+  { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
+  { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
+  { id: "output", title: "settings.section.output", tab: "app", order: 40 },
+  { id: "video", title: "settings.section.video", tab: "project", order: 10 },
+];
+
+const SINCE = "0.7.0";
+
+/** Show Optional Areas in the Safe Zones chooser (user). */
+export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOptional";
+/** The Safe Zones chooser's set, remembered per project (project-local). */
+export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
+
+/** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
+const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
+
+/**
+ * Saved layout presets: a name and the docking library's layout (checked by the layout module).
+ * Loose, so fields a newer build adds survive a write-back.
+ */
+const PresetsSchema = z
+  .array(z.looseObject({ name: z.string().min(1), layout: z.unknown() }))
+  .max(50);
+
+/** A safe-zone set's id ("reels", "user.<file>"), or null for None. */
+const LastSetSchema = z.string().min(1).max(200).nullable();
+
+/** Kinetic's own settings. */
+export const CORE_SETTINGS: AnySettingDef[] = [
+  defineSetting({
+    id: "kinetic.appearance.uiScale",
+    section: "appearance",
+    scope: "user",
+    // a fraction: "%" shows it ×100, 80% to 200%. Any whole percent is valid (v0.6's Percent
+    // field saved typed sizes such as 123%); the slider's step of 5 is the dialog's own.
+    kind: { type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" },
+    default: 1,
+    title: "settings.appearance.uiScale.title",
+    keywords: ["zoom", "scale", "text size"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.appearance.language",
+    section: "appearance",
+    scope: "user",
+    // English only here: `coreSettings(codes)` puts this build's locale files on it (Task 8)
+    kind: { type: "enum", options: languageOptions(["en"]) },
+    default: "en",
+    title: "settings.appearance.language.title",
+    keywords: ["locale", "translation"],
+    applies: "restart",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.editing.editorCommand",
+    section: "editing",
+    scope: "machine",
+    kind: { type: "string", maxLength: 400 },
+    default: "",
+    title: "settings.editing.editorCommand.title",
+    description: "settings.editing.editorCommand.description",
+    keywords: ["code editor", "vs code", "kate"],
+    check: (v) => (v === "" || v.includes("{file}") ? undefined : FILE_MISSING.message),
+    applies: "live",
+    // a command line Kinetic runs: never changed by an agent
+    agent: "blocked",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.layout.presets",
+    section: "layout",
+    scope: "user",
+    kind: { type: "json" },
+    default: [],
+    schema: PresetsSchema,
+    title: "settings.layout.presets.title",
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.output.runsKept",
+    section: "output",
+    scope: "user",
+    kind: { type: "number", min: 1, max: 100, step: 1 },
+    default: 10,
+    title: "settings.output.runsKept.title",
+    keywords: ["log", "history"],
+    // read when a run starts (main/output-log.ts): from the next launch
+    applies: "restart",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.output.runSizeMb",
+    section: "output",
+    scope: "user",
+    kind: { type: "number", min: 1, max: 50, step: 1, unit: "MB" },
+    default: 2,
+    title: "settings.output.runSizeMb.title",
+    keywords: ["log", "size"],
+    // read when a run starts (main/output-log.ts): from the next launch
+    applies: "restart",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.output.reportIncludeOutput",
+    section: "output",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.output.reportIncludeOutput.title",
+    keywords: ["crash report", "log"],
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: "kinetic.output.reportIncludeSystem",
+    section: "output",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.output.reportIncludeSystem.title",
+    keywords: ["crash report", "graphics", "operating system"],
+    applies: "live",
+    agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: SAFE_ZONES_SHOW_OPTIONAL_ID,
+    section: "preview",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.preview.safeZones.showOptional.title",
+    description: "settings.preview.safeZones.showOptional.description",
+    keywords: ["safe zones", "hatching", "overlay"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    // the Safe Zones chooser's set for this project on this computer; no row (json): the chooser
+    // is where it changes
+    id: SAFE_ZONES_LAST_SET_ID,
+    section: "preview",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: null,
+    schema: LastSetSchema,
+    title: "settings.preview.safeZones.lastSet.title",
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+];
+
+/** A core setting by id, narrowed to its kind; throws if there is none of that kind. */
+export function coreSetting<K extends SettingKind["type"]>(id: string, kind: K): SettingOfKind<K> {
+  const def = CORE_SETTINGS.find((d) => d.id === id);
+  if (!def || !isKind(def, kind)) throw new Error(`no core ${kind} setting ${id}`);
+  return def;
+}
+
+/** The language setting's id: its options are the locale files a build has. */
+export const LANGUAGE_ID = "kinetic.appearance.language";
+
+/**
+ * The language setting with these languages as its options (`languageOptions`: each named in
+ * itself, English always there). A new declaration: `CORE_SETTINGS` is never changed.
+ */
+export function withLanguages(codes: readonly string[]): SettingOfKind<"enum"> {
+  const def = coreSetting(LANGUAGE_ID, "enum");
+  return defineSetting({ ...def, kind: { type: "enum", options: languageOptions(codes) } });
+}
+
+/** `CORE_SETTINGS` with the language setting's options from this build's locale files. */
+export function coreSettings(codes: readonly string[]): AnySettingDef[] {
+  const language = withLanguages(codes);
+  return CORE_SETTINGS.map((d) => (d.id === LANGUAGE_ID ? language : d));
+}

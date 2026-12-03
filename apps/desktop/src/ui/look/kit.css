@@ -270,7 +270,9 @@ textarea {
   color: var(--k-text);
   font-size: var(--k-text-sm);
   line-height: var(--k-leading-tight);
-  white-space: nowrap;
+  /* short tips stay on one line; a long one wraps inside the max width, never past it */
+  white-space: normal;
+  overflow-wrap: break-word;
   pointer-events: none;
   animation: k-fade var(--k-dur-fast) var(--k-ease);
 }
@@ -512,6 +514,10 @@ textarea {
 .k-dialog--wide {
   width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));
 }
+.k-dialog--settings {
+  width: min(var(--k-dialog-settings-w), calc(100vw - 2 * var(--k-space-5)));
+  height: min(var(--k-dialog-settings-h), calc(100vh - 2 * var(--k-space-6)));
+}
 .k-dialog[open] {
   display: flex;
   flex-direction: column;
@@ -554,6 +560,13 @@ textarea {
   flex-direction: column;
   gap: var(--k-space-4);
 }
+.k-dialog--settings .k-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+}
 .k-dialog-foot {
   display: flex;
   justify-content: flex-end;
@@ -578,6 +591,11 @@ textarea {
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+/* A row with a tooltip: its anchor is the full-width box, so the row stays full width. */
+.k-tip-anchor:has(> .k-rowbtn) {
+  display: flex;
+  width: 100%;
 }
 .k-rowbtn:hover {
   background: var(--k-hover);
@@ -666,6 +684,30 @@ textarea {
   color: var(--k-bad);
   font-size: var(--k-text-xs);
 }
+.k-field-error--line {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: var(--k-field-error-h);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.k-field-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A field with something at its end inside its box (TextField `end`): the input leaves room. */
+.k-field-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.k-field-end {
+  position: absolute;
+  right: calc((var(--k-control-h) - var(--k-control-h-sm)) / 2);
+  display: flex;
+}
 .k-input {
   height: var(--k-control-h);
   width: 100%;
@@ -676,6 +718,21 @@ textarea {
   color: var(--k-text);
   user-select: text;
   transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+/* The input leaves room for what TextField `end` and `start` draw inside its box. */
+.k-input[data-end] {
+  padding-right: calc(var(--k-control-h-sm) + var(--k-space-1));
+}
+.k-input[data-start] {
+  padding-left: calc(var(--k-space-2) + var(--k-icon-sm) + var(--k-space-2));
+}
+/* An icon at the start (TextField `start`): dim, never a target; the text starts after it. */
+.k-field-start {
+  position: absolute;
+  left: var(--k-space-2);
+  display: flex;
+  color: var(--k-faint);
+  pointer-events: none;
 }
 .k-input::placeholder {
   color: var(--k-faint);
@@ -736,6 +793,210 @@ textarea {
 .k-select option {
   background: var(--k-raised);
   color: var(--k-text);
+}
+
+/* ---------- InlineNumber (look/kit/InlineNumber.tsx) ---------- */
+
+/* At rest: the number alone, right-aligned in a box held for the widest value. */
+.k-inline-num {
+  position: relative;
+  display: inline-block;
+  width: calc(var(--k-inline-num-ch) * 1ch);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+.k-inline-num-value {
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: inherit;
+  line-height: inherit;
+  cursor: text;
+}
+.k-inline-num-value:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-inline-num--editing .k-inline-num-value {
+  visibility: hidden;
+}
+/* Editing: the same box and right edge; longer text grows left over its neighbours. The fill and
+   ring are drawn outside the box, so nothing moves. */
+.k-inline-num-input {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--k-z-raise);
+  width: calc(var(--k-inline-num-len) * 1ch);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow-inline-edit);
+  color: var(--k-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: inherit;
+  text-align: right;
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-inline-num-input[aria-invalid="true"] {
+  outline-color: var(--k-bad);
+}
+/* The error tip: the icon beside two lines, what is wrong and what to type. */
+.k-inline-num-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--k-space-1);
+  font-family: var(--k-font);
+  text-align: left;
+}
+.k-inline-num-error-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.k-inline-num-error-icon {
+  display: inline-flex;
+  flex: none;
+  color: var(--k-bad);
+}
+
+/* ---------- SegmentedControl ---------- */
+
+/* One grid of equal columns as wide as the widest option: choosing or disabling a segment never
+   moves anything. The chosen segment is filled with the accent tint and ringed in --k-dim (3:1
+   against the panel and the fill, WCAG 1.4.11; not the accent, which would read as focus), never
+   bolder; it keeps that look when it is also disabled. */
+.k-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  /* equal shares that may shrink below their titles (a cut title ends in an ellipsis) */
+  grid-auto-columns: minmax(0, 1fr);
+  max-width: 100%;
+  height: var(--k-control-h);
+  padding: var(--k-line-w);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-panel);
+}
+/* SegmentedControl whenCut="select": a cell as wide as its column and one control high; the
+   hidden copy of the titles keeps its natural width out of the flow, to be measured. */
+.k-seg-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--k-control-h);
+}
+.k-seg-cell > .k-field {
+  flex: 1 1 auto;
+}
+/* clipped to the cell, so the wider copy never widens a scrolling pane */
+.k-seg-measure {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.k-seg-copy {
+  width: max-content;
+  max-width: none;
+}
+.k-seg > .k-tip-anchor {
+  display: grid;
+  min-width: 0;
+}
+.k-seg-item {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 var(--k-space-3);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-dim);
+  font-size: var(--k-text-md);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    color var(--k-dur-fast) var(--k-ease);
+}
+.k-seg-item:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-seg-item[aria-disabled="true"],
+.k-seg-item[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--k-faint);
+  cursor: default;
+}
+.k-seg-item[aria-checked="true"],
+.k-seg-item[aria-checked="true"][aria-disabled="true"] {
+  background: var(--k-accent-fill);
+  box-shadow: var(--k-shadow-seg-chosen);
+  color: var(--k-text);
+  cursor: default;
+}
+
+/* ---------- SectionList (look/kit/SectionList.tsx) ---------- */
+
+.k-seclist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-line-w-strong);
+  min-width: 0;
+}
+.k-seclist > .k-tip-anchor {
+  display: flex;
+  flex-direction: column;
+}
+.k-seclist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-2);
+  height: var(--k-control-h);
+  min-width: 0;
+  padding: 0 var(--k-space-2);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-seclist-item:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-seclist-item[aria-selected="true"] {
+  background: var(--k-press);
+  color: var(--k-text);
+}
+.k-seclist-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-seclist-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Toggle ---------- */
@@ -930,6 +1191,10 @@ body[data-dragging] .k-toasts:not(.k-toasts--inline) {
 .k-notice-text {
   min-width: 0;
 }
+/* A truncated notice with its cut tip (Notice `cutTip`): its tooltip's anchor may shrink too. */
+.k-tip-anchor:has(> .k-notice--truncate) {
+  min-width: 0;
+}
 .k-notice--truncate .k-notice-text {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1000,8 +1265,17 @@ button.k-status-item:hover {
   width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
 }
+/* In a SectionList item the slot keeps the item's full height, empty or not: a badge appearing
+   moves nothing. */
+.k-seclist-item > .k-badge-slot {
+  align-self: stretch;
+}
 /* a compact MoreButton (MORE_COMPACT on an ancestor): the chevron alone, the slot as narrow
    as it */
+.k-badge-slot--icon {
+  justify-content: center;
+  width: var(--k-badge-icon-slot-w);
+}
 [data-more-compact] .k-morebtn .k-badge-count {
   display: none;
 }
@@ -1101,6 +1375,14 @@ button.k-status-item:hover {
   padding: 0 var(--k-space-2);
   border-radius: var(--k-radius);
 }
+.k-kit-frame {
+  color: var(--k-dim);
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-sm);
+}
+.k-kit-frame-total {
+  color: var(--k-faint);
+}
 .k-kit-col {
   display: flex;
   flex-direction: column;
@@ -1109,6 +1391,10 @@ button.k-status-item:hover {
 }
 .k-kit-menu {
   align-self: flex-start;
+}
+.k-kit-seclist {
+  align-self: flex-start;
+  width: var(--k-settings-nav-w);
 }
 .k-kit-icons {
   display: grid;

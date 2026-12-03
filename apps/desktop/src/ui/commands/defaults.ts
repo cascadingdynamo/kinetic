@@ -1,52 +1,151 @@
 /** The app-level commands. Later tasks register their own (playback, layout, ...) the same way. */
 
+import { t } from "../../shared/strings/index.js";
+import { canRedo, canUndo, redo, undo } from "../history.js";
+import { registerSettingCommands } from "../settings/palette.js";
+import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
+import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
+/**
+ * Whether the window fills the screen, as last asked of main: the Full Screen item's check. Asked
+ * again at start, after the command and once a burst of resizes ends (full screen in and out
+ * resizes the page, whoever started it: F11, the Preview's full screen, the window manager; a
+ * window dragged to a new size sends many, and each answer would be a round trip to main).
+ */
+let fullScreen = false;
+/** How long the window must stop resizing before main is asked again. */
+const RESIZE_SETTLE_MS = 150;
+export const isFullScreen = (): boolean => fullScreen;
+async function refreshFullScreen(): Promise<void> {
+  try {
+    fullScreen = await window.kinetic.window.isFullScreen();
+  } catch {
+    // keep the last answer
+  }
+}
+
 export function registerDefaultCommands(): () => void {
+  void refreshFullScreen();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const onResize = () => {
+    clearTimeout(settle);
+    settle = setTimeout(() => void refreshFullScreen(), RESIZE_SETTLE_MS);
+  };
+  const win = typeof window === "undefined" ? undefined : window;
+  win?.addEventListener?.("resize", onResize);
   const defs: Command[] = [
     {
       id: "app.palette",
-      title: "Open command palette",
+      get title() {
+        return t("command.app.palette");
+      },
       category: "View",
       shortcut: "Ctrl+K",
       run: () => toggleOverlay("palette"),
     },
     {
       id: "app.shortcuts",
-      title: "Show keyboard shortcuts",
+      get title() {
+        return t("command.app.shortcuts");
+      },
       category: "Help",
       shortcut: "?",
       run: () => setOverlay("shortcuts"),
     },
     {
       id: "app.fullscreen",
-      title: "Toggle full screen",
+      get title() {
+        return t("command.app.fullscreen");
+      },
       category: "Window",
       shortcut: "F11",
+      checked: isFullScreen,
       run: async () => {
         const w = window.kinetic.window;
         await w.setFullScreen(!(await w.isFullScreen()));
+        await refreshFullScreen();
       },
     },
     {
       // The status bar's sandbox badge runs this; only there while the sandbox is off.
       id: "help.sandboxGuide",
-      title: "Open sandbox guide",
+      get title() {
+        return t("command.help.sandboxGuide");
+      },
       category: "Help",
       when: () => window.kinetic?.app?.sandboxDisabled === true,
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {
       id: "app.settings",
-      title: "Open settings",
-      category: "File",
+      get title() {
+        return t("command.app.settings");
+      },
+      // the Kinetic menu (the "Settings" category), apart from File's project items (owner)
+      category: "Settings",
       shortcut: "Ctrl+,",
       run: () => openSettings(),
     },
+    {
+      // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
+      // the palette's Settings group and the Settings dialog's ⋯ menu, in no menu-bar menu
+      // (owner: user-level items stay out of File; the Kinetic menu look page kept them out)
+      id: "app.settings.export",
+      get title() {
+        return t("command.app.settings.export");
+      },
+      category: "Settings",
+      menu: false,
+      run: exportSettingsToFile,
+    },
+    {
+      id: "app.settings.import",
+      get title() {
+        return t("command.app.settings.import");
+      },
+      category: "Settings",
+      menu: false,
+      run: importSettingsFromFile,
+    },
+    {
+      // Undo and Redo of project changes (ui/history.ts). In a text field the field's own undo
+      // runs instead: the key handler leaves typing keys to it.
+      id: "app.undo",
+      // read when shown: these register before the language loads (main.tsx)
+      get title() {
+        return t("command.app.undo");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Z",
+      when: canUndo,
+      run: undo,
+    },
+    {
+      id: "app.redo",
+      get title() {
+        return t("command.app.redo");
+      },
+      category: "Edit",
+      shortcut: "Ctrl+Shift+Z",
+      // the Windows convention, harmless elsewhere
+      altShortcuts: ["Ctrl+Y"],
+      when: canRedo,
+      run: redo,
+    },
   ];
   const offs = defs.map(registerCommand);
+  // one palette entry per setting (Settings group), following the registry
+  offs.push(
+    registerSettingCommands({
+      category: "Settings",
+      projectOpen: () => useStore.getState().project !== null,
+    }),
+  );
   return () => {
+    win?.removeEventListener?.("resize", onResize);
+    clearTimeout(settle);
     for (const off of offs) off();
   };
 }

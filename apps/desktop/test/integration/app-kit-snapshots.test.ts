@@ -10,14 +10,7 @@
  * Deterministic by construction: reduced motion on, fonts loaded, no running animations, the
  * caret hidden, the mouse parked outside the window, and every wait is on a condition.
  */
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
@@ -31,6 +24,7 @@ import {
   newProfileDir,
   tabInto,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 import { machineId } from "./machine-id.js";
 import {
   compareShot,
@@ -116,7 +110,7 @@ const APP_TOASTS =
  * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
  * reloaded" on the shared example project, a late notice) would cover part of the page.
  */
-const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better."; })()`;
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better"; })()`;
 
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
   await app.waitFor(ONLY_COMPACT_TOAST, {
@@ -182,7 +176,7 @@ afterAll(async () => {
       `> [!WARNING]\n> ${skip || "kit snapshots not compared"} (skipped: ${skipped.join(", ")})\n`,
     );
   await app?.quit();
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeTestDir(userDataDir);
 });
 
 describe("kit snapshots", () => {

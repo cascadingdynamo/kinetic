@@ -4,13 +4,12 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
-import { setOverlay, useOverlay } from "../commands/overlays.js";
+import { t, userText } from "../../shared/strings/index.js";
+import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
-import { KineticMark } from "../look/icons.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { GoToFrame } from "../panels/preview/GoToFrame.js";
 import { useStore } from "../store.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
@@ -42,11 +41,7 @@ export function App({ menuBar, children }: AppProps) {
   return (
     <div className="k-app">
       <header className="k-menubar">
-        <span className="k-mark">
-          <KineticMark />
-          Kinetic
-        </span>
-        <nav className="k-menubar-slot" aria-label="Menu bar">
+        <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
           {menuBar}
         </nav>
       </header>
@@ -70,18 +65,21 @@ export function App({ menuBar, children }: AppProps) {
             <KitStatus />
           ) : (
             <>
-              <StatusItem>{project ? project.name : "No project"}</StatusItem>
+              <StatusItem>{project ? project.name : t("app.noProject")}</StatusItem>
               <VideoSizeStatus />
               <PlaybackStatus />
             </>
           )
         }
-        right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
+        right={
+          <StatusItem>
+            {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
+          </StatusItem>
+        }
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />
-      <GoToFrame open={overlay === "goto"} onClose={() => setOverlay(null)} />
       <CrashDialog />
       <FileDropOverlay />
       <Toasts toasts={toasts} onDismiss={dismiss} />

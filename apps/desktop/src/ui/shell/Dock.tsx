@@ -1,10 +1,12 @@
 /**
  * The dock area: mounts the layout module, restores the saved layout (or the Edit preset),
- * autosaves every change to settings 300 ms after it settles, registers the layout commands and
+ * autosaves every change to state 300 ms after it settles, registers the layout commands and
  * the built-in panels, asks for a name when saving a preset, and suggests Compact (never forces
  * it) once when the window is narrow.
  */
 import { useEffect, useRef, useState } from "react";
+import { coreSetting } from "../../shared/settings/core.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
   layout,
@@ -16,6 +18,7 @@ import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 import { registerBuiltInPanels } from "../panels/builtins.js";
+import { getValue, setValue } from "../settings/registry.js";
 import { beginWork } from "../settled.js";
 import { useStore } from "../store.js";
 import { exposeForTests } from "../test-hooks.js";
@@ -23,7 +26,8 @@ import { exposeForTests } from "../test-hooks.js";
 export const AUTOSAVE_MS = 300;
 /** Below this window width the Edit layout gets cramped; Compact is suggested. */
 export const COMPACT_BELOW = 1400;
-const COMPACT_TEXT = "The Compact layout fits this window better.";
+/** Saved layout presets: a setting (user scope); the layout itself is state. */
+const PRESETS = coreSetting("kinetic.layout.presets", "json");
 
 export function Dock() {
   const ref = useRef<HTMLDivElement>(null);
@@ -48,9 +52,10 @@ export function Dock() {
     let offPresets = () => {};
     let offResize = () => {};
 
-    void window.kinetic.settings.get().then((s) => {
+    // the presets through the settings runtime (loaded before the first render)
+    void window.kinetic.state.get().then((s) => {
       if (!alive) return;
-      layout.setUserPresets(s.userPresets as UserPreset[]);
+      layout.setUserPresets(getValue(PRESETS.id) as UserPreset[]);
       const { notice } = layout.restoreOrDefault(s.layout);
       if (notice) toast(notice, "warn");
       offChange = layout.onChange(() => {
@@ -60,14 +65,17 @@ export function Dock() {
         const end = beginWork("layout autosave");
         endSave = end;
         timer = setTimeout(() => {
-          void window.kinetic.settings
+          void window.kinetic.state
             .update({ layout: layout.serialize() })
             .catch(() => {})
             .finally(end);
         }, AUTOSAVE_MS);
       });
       offPresets = layout.onPresetsChange(() => {
-        void window.kinetic.settings.update({ userPresets: layout.userPresets() });
+        // its own toast is the only one: main's notice is for writes nobody asked for
+        setValue(PRESETS.id, layout.userPresets()).catch(() =>
+          toast(t("settings.layout.presets.saveFailed"), "warn"),
+        );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
     });
@@ -104,11 +112,11 @@ function suggestCompactOnce(
     if (asked || window.innerWidth >= COMPACT_BELOW) return;
     asked = true;
     window.removeEventListener("resize", check);
-    toast(COMPACT_TEXT, "info", [
-      { label: "Use Compact", run: () => layout.applyPreset("Compact") },
+    toast(t("layout.compact.suggest"), "info", [
+      { label: t("layout.compact.use"), run: () => layout.applyPreset("Compact") },
       {
-        label: "Don't ask again",
-        run: () => void window.kinetic.settings.update({ dismissedCompactHint: true }),
+        label: t("layout.compact.dismiss"),
+        run: () => void window.kinetic.state.update({ dismissedCompactHint: true }),
       },
     ]);
   };
@@ -117,10 +125,17 @@ function suggestCompactOnce(
   return () => window.removeEventListener("resize", check);
 }
 
+/** The name typed in Save Layout Preset, trimmed, and whether saving replaces a saved preset (E24). */
+export function presetName(typed: string, saved: readonly { name: string }[]) {
+  const name = typed.trim();
+  return { name, replacing: name !== "" && saved.some((p) => p.name === name) };
+}
+
 function SavePresetDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<UiText<"errorFix"> | undefined>();
   const toast = useStore((s) => s.toast);
+  const typed = presetName(name, open ? layout.userPresets() : []);
 
   useEffect(() => {
     if (!open) return;
@@ -133,43 +148,57 @@ function SavePresetDialog({ open, onClose }: { open: boolean; onClose: () => voi
   }, [open]);
 
   const save = () => {
-    const n = name.trim();
-    if (!n) return setError("Type a name for this layout.");
+    const { name: n, replacing } = presetName(name, layout.userPresets());
+    if (!n) return setError(t("layout.save.noName"));
     if ((BUILT_IN_PRESETS as readonly string[]).includes(n)) {
-      return setError(`“${n}” is a built-in layout. Pick another name.`);
+      return setError(t("layout.save.builtIn", { name: userText(n) }));
     }
-    const replacing = layout.userPresets().some((p) => p.name === n);
     layout.savePreset(n);
     onClose();
+    const shown = userText(n);
     toast(
-      replacing ? `Layout “${n}” updated.` : `Layout “${n}” saved. Find it in the Layout menu.`,
+      replacing
+        ? t("layout.save.replaced", { name: shown })
+        : t("layout.save.saved", { name: shown }),
     );
   };
 
   return (
     <Dialog
       open={open}
-      title="Save layout as preset"
+      title={t("layout.save.title")}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={save}>
-            Save
+          <Button onClick={onClose}>{t("layout.save.cancel")}</Button>
+          <Button variant="primary" onClick={save} data-save-button>
+            {/* Both words hold the button's room, so Save turning into Replace moves nothing;
+                the hidden one is not read. */}
+            <span className="k-swap">
+              <span className={typed.replacing ? "k-swap-word k-swap-word--off" : "k-swap-word"}>
+                {t("layout.save.save")}
+              </span>
+              <span className={typed.replacing ? "k-swap-word" : "k-swap-word k-swap-word--off"}>
+                {t("layout.save.replace")}
+              </span>
+            </span>
           </Button>
         </>
       }
     >
       <div data-save-preset>
         <TextField
-          label="Name"
+          label={t("layout.save.name")}
           value={name}
           onChange={(v) => {
             setName(v);
             setError(undefined);
           }}
-          placeholder="e.g. Review"
-          hint="Saving under an existing name replaces that layout."
+          // the hint's line is always there: an error, the Replace hint, or empty (E24)
+          reserveError
+          {...(typed.replacing
+            ? { hint: t("layout.save.replaces", { name: userText(typed.name) }) }
+            : {})}
           error={error}
           onEnter={save}
         />

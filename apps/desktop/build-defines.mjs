@@ -1,6 +1,15 @@
 // Build-time constants for build.mjs, kept apart so tests can check them without running a build.
 
 /**
+ * __KINETIC_STRICT_STRINGS__: a strings message with a missing or unusable value throws (true) or
+ * prints its placeholder (false). True for dev and test builds, so tests catch it; false for the
+ * builds `npm run package` makes (its stager, stage.mjs, sets KINETIC_PACKAGE_BUILD=1).
+ */
+export function strictStrings(env) {
+  return env.KINETIC_PACKAGE_BUILD !== "1";
+}
+
+/**
  * process.env.NODE_ENV of the browser bundles (the UI, the render host page and the render
  * worker): "production" for the builds `npm run package` makes (its stager, stage.mjs, sets
  * KINETIC_PACKAGE_BUILD=1), so the packaged UI runs React's production build. "development" for
@@ -20,5 +29,5 @@ export function browserNodeEnv(env) {
  * together with KINETIC_PACKAGE_BUILD, so its build is stale for dev anyway.
  */
 export function buildMode(env) {
-  return { nodeEnv: browserNodeEnv(env) };
+  return { nodeEnv: browserNodeEnv(env), strictStrings: strictStrings(env) };
 }

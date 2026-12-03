@@ -1,0 +1,175 @@
+/* The Settings dialog (shell/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx).
+   Fixed sizes everywhere: the dialog (kit Dialog size="settings"), the section list, the row's
+   columns and every slot in them, and a scroll pane whose gutter is always kept. Nothing a
+   setting does (changing, an error, a reset) or switching App and Project moves anything. */
+
+.k-settings {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: inline-size;
+}
+
+/* The line under the header: the search field, then the ⋯ menu at its end. */
+.k-settings-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+  padding: var(--k-space-2) var(--k-space-3) var(--k-space-2) var(--k-space-4);
+  border-bottom: var(--k-line-w) solid var(--k-line);
+}
+
+/* The search field takes the line's room; its clear X has a place always kept. */
+.k-settings-search {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.k-settings-search-clear {
+  display: flex;
+  width: var(--k-control-h-sm);
+  height: var(--k-control-h-sm);
+}
+
+.k-settings-main {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/* A narrow dialog (it is clamped to the window) narrows the section list and the label column
+   with it, down to their narrow widths, so every row's control keeps room for a segmented
+   choice (its cut segments end in …). From a dialog of about 740px on they are at full width. */
+.k-settings-nav {
+  flex: none;
+  width: clamp(var(--k-settings-nav-w-narrow), 25cqi, var(--k-settings-nav-w));
+  padding: var(--k-space-2);
+  overflow-y: auto;
+  background: var(--k-panel);
+}
+
+.k-settings-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: var(--k-space-2) var(--k-space-2) var(--k-space-2) var(--k-space-4);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+/* While searching: what was found, under each section's title. */
+.k-settings-group + .k-settings-group {
+  margin-top: var(--k-space-3);
+}
+.k-settings-group-title {
+  margin: 0;
+  padding: var(--k-space-1) 0;
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-weight: var(--k-weight-strong);
+}
+
+/* One row: changed dot | label | control | badges | reset; every slot always there. */
+.k-settings-row {
+  display: grid;
+  grid-template-columns:
+    var(--k-icon-sm) clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w))
+    minmax(0, 1fr) calc(3 * var(--k-badge-icon-slot-w)) var(--k-control-h);
+  column-gap: var(--k-space-2);
+  align-items: start;
+  padding: var(--k-space-1) 0;
+}
+.k-settings-dot,
+.k-settings-label-cell,
+.k-settings-control,
+.k-settings-states,
+.k-settings-reset {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--k-control-h);
+}
+
+.k-settings-dot {
+  justify-content: center;
+  color: var(--k-dim);
+}
+.k-settings-dot-mark {
+  display: flex;
+}
+
+.k-settings-label-cell {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+.k-settings-label {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--k-text);
+}
+
+.k-settings-control {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: center;
+}
+.k-settings-value {
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--k-space-2);
+  font-variant-numeric: tabular-nums;
+}
+.k-settings-swatch {
+  flex: none;
+  width: var(--k-icon-sm);
+  height: var(--k-icon-sm);
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
+}
+
+/* A switch keeps its own width (its focus ring hugs it). */
+.k-settings-fit {
+  display: flex;
+  align-self: flex-start;
+  max-width: 100%;
+  align-items: center;
+  min-height: var(--k-control-h);
+}
+
+/* A number: the slider takes the room, the field its fixed width. */
+.k-settings-number {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--k-settings-number-w);
+  align-items: center;
+  gap: var(--k-space-2);
+}
+.k-settings-number-field {
+  min-width: 0;
+}
+
+.k-settings-states {
+  justify-content: flex-start;
+}
+
+.k-settings-reset {
+  justify-content: center;
+}
+
+/* The footer: the dialog's own feedback at the left (always reserved), Done at the right. */
+.k-settings-foot {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-width: 0;
+}
+.k-settings-said {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+  min-height: var(--k-control-h);
+}

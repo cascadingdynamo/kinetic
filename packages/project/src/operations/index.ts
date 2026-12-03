@@ -1,0 +1,163 @@
+import { setMemberAt } from "../json-edit.js";
+import { getOperation } from "./registry.js";
+import { sameDocument } from "./self-check.js";
+import type { OperationCall, ProjectDoc } from "./types.js";
+
+export { getOperation, registerOperation } from "./registry.js";
+export {
+  isSettingId,
+  MAX_PREF_BYTES,
+  MAX_PREF_DEPTH,
+  type SetProjectPrefPayload,
+  setProjectPref,
+} from "./set-project-pref.js";
+export type { Operation, OperationCall, ProjectDoc } from "./types.js";
+
+/**
+ * Runs one operation on a parsed document: checks the payload's shape, then `validate`, then
+ * `apply`. Returns the new document and the call that undoes it, or the reason it was refused.
+ * The document given is never changed.
+ */
+export function applyOperation(
+  doc: ProjectDoc,
+  call: OperationCall,
+): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
+  try {
+    const op = getOperation(call.type);
+    if (!op) return { problem: `Unknown operation "${call.type}"` };
+    const parsed = op.schema.safeParse(call.payload);
+    if (!parsed.success)
+      return {
+        problem: `Bad ${call.type} payload: ${parsed.error.issues[0]?.message ?? "wrong shape"}`,
+      };
+    const payload = parsed.data;
+    const reason = op.validate(doc, payload);
+    if (reason !== null) return { problem: reason };
+    const next = op.apply(doc, payload);
+    const inverse = op.invert(doc, payload);
+    // hard rule 3: a change is made only if its undo would be accepted on the new document
+    const undo = undoProblem(next, inverse);
+    if (undo !== null)
+      return {
+        kind: "undo-impossible",
+        problem: `This change couldn't be undone: ${undo.charAt(0).toLowerCase()}${undo.slice(1)}, so Kinetic can't write it back. Fix it in project.json.`,
+      };
+    return { doc: next, inverse };
+  } catch (e) {
+    return { problem: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * Why an operation was refused, in plain English for the log. `kind: "undo-impossible"`: the
+ * change itself is fine, but its undo would be refused (hard rule 3), for example removing a
+ * hand-written pref whose value Kinetic can't write back; the reason names it and says to fix it
+ * in project.json. Every other refusal has no kind.
+ */
+export interface OperationProblem {
+  problem: string;
+  kind?: "undo-impossible";
+}
+
+/** The reason `call` would be refused on `doc`, or null. */
+function undoProblem(doc: ProjectDoc, call: OperationCall): string | null {
+  const op = getOperation(call.type);
+  if (!op) return `unknown operation "${call.type}"`;
+  const parsed = op.schema.safeParse(call.payload);
+  if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
+  return op.validate(doc, parsed.data);
+}
+
+/**
+ * Edits under one object past this many are replaced by one edit of the whole object: each edit
+ * parses and scans the whole file again, so 1000 key edits on a large file would freeze main.
+ */
+export const MAX_EDITS_PER_OBJECT = 8;
+
+type Edit = { path: string[]; value: unknown };
+
+/**
+ * Whether editing `a` key by key gives `b`'s key order: a changed key stays where it is, a removed
+ * one goes, a new one is added last. If not, the object is replaced whole.
+ */
+function keyEditsKeepOrder(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const kept = Object.keys(a).filter((k) => Object.hasOwn(b, k));
+  const added = Object.keys(b).filter((k) => !Object.hasOwn(a, k));
+  const want = Object.keys(b);
+  const got = [...kept, ...added];
+  return got.length === want.length && got.every((k, i) => k === want[i]);
+}
+
+/**
+ * The member edits that turn `a` into `b`: where both are objects, only the keys that differ, all
+ * the way down (at most `MAX_EDITS_PER_OBJECT` under one object, else that object whole);
+ * anything else is replaced whole. It recurses only where both sides are objects that differ.
+ */
+function diff(a: Record<string, unknown>, b: Record<string, unknown>, path: string[]): Edit[] {
+  const out: Edit[] = [];
+  for (const k of Object.keys(a)) {
+    if (!Object.hasOwn(b, k)) out.push({ path: [...path, k], value: undefined });
+  }
+  for (const k of Object.keys(b)) {
+    const had = Object.hasOwn(a, k);
+    const x = a[k];
+    const y = b[k];
+    // key order counts: an object the file holds in another order is rewritten in the new one
+    if (had && sameDocument(x, y)) continue;
+    if (had && isObject(x) && isObject(y)) {
+      const inner = keyEditsKeepOrder(x, y) ? diff(x, y, [...path, k]) : undefined;
+      if (!inner || inner.length > MAX_EDITS_PER_OBJECT) out.push({ path: [...path, k], value: y });
+      else out.push(...inner);
+    } else out.push({ path: [...path, k], value: y });
+  }
+  return out;
+}
+
+/**
+ * Runs one operation on the text of project.json and writes back only what changed: each member
+ * whose value changed (down to the one key inside `prefs`) is rewritten through the minimal JSON
+ * edit, every other byte stays as the user wrote it. Refuses text that is not a JSON object or
+ * that has a key twice where the edit goes. The result is checked: it must parse to exactly the
+ * operation's document, key order included, or nothing is returned but the reason.
+ */
+export function applyOperationToText(
+  text: string,
+  call: OperationCall,
+): { text: string; inverse: OperationCall } | OperationProblem {
+  const src = text.startsWith("﻿") ? text.slice(1) : text;
+  let doc: unknown;
+  try {
+    doc = JSON.parse(src);
+  } catch {
+    return { problem: "project.json is not valid JSON" };
+  }
+  if (!isObject(doc)) return { problem: "project.json is not a JSON object" };
+  const r = applyOperation(doc, call);
+  if ("problem" in r) return r;
+
+  let edits: Edit[];
+  try {
+    edits = diff(doc, r.doc, []);
+  } catch {
+    return { problem: "The change is nested too deep to write" };
+  }
+  let out = text;
+  for (const e of edits) {
+    const step = setMemberAt(out, e.path, e.value);
+    if ("problem" in step) return step;
+    out = step.text;
+  }
+  // the self-check: the values and the key order must be exactly the operation's document
+  let written: unknown;
+  try {
+    written = JSON.parse(out.startsWith("﻿") ? out.slice(1) : out);
+  } catch {
+    return { problem: "The edit didn't give valid JSON; nothing was written" };
+  }
+  if (!sameDocument(written, r.doc))
+    return { problem: "The edit didn't give the expected file; nothing was written" };
+  return { text: out, inverse: r.inverse };
+}

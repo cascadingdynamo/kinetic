@@ -2,50 +2,52 @@
  * The shell's mount setup, run by App's mount effect. connectProject comes last on purpose: its
  * payload subscription makes the preload send "project:listening", which is the release smoke
  * check's "the shell has mounted" signal (main/smoke.ts). So that signal means every setup call
- * here has run; one that throws first stops the signal and fails the smoke run.
+ * here has run, and so has Kinetic's own registration (startCore, called by main.tsx before the
+ * extensions and the first render): a failed startCore makes this throw first, and a setup call
+ * that throws stops the signal too, either way failing the smoke run. An extension that fails to
+ * start does not: it is reported and the shell carries on.
  */
-import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
+import { noticeText } from "../../shared/notices.js";
+import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
-import { registerDefaultCommands } from "../commands/defaults.js";
-import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
-import { createKineticApi } from "../extension-api/host.js";
 import { watchChecksForOutput } from "../output/events.js";
-import { registerOutputStatus } from "../output/status.js";
-import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
+import { takeLanguageNotice } from "../settings/language.js";
+import { coreFailure } from "./core.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
-export function startShell(toast: (text: string, tone: "warn") => void): () => void {
-  const offCommands = registerDefaultCommands();
-  const offProject = registerProjectCommands();
-  const offPlaybackCommands = registerPlaybackCommands();
+export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void): () => void {
+  // Kinetic's own commands, check sources and status items are registered before the extensions
+  // start (core.ts, from main.tsx), not here; if that failed, stop before the smoke signal.
+  const core = coreFailure();
+  if (core) throw new Error("Kinetic's core didn't start", { cause: core.error });
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
-  const offOutputStatus = registerOutputStatus(createKineticApi("output"));
   const offKeys = installKeyHandler(window);
-  const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
-  // A settings file that could not be read was reset at start: say so once.
-  void window.kinetic.settings
-    .notice()
-    .then((n) => n && toast(n, "warn"))
-    .catch(() => {});
-  const offNotice = window.kinetic.settings.onNotice?.((n) => toast(n, "warn")) ?? (() => {});
+  // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
+  // page's own language notice comes first.
+  const language = takeLanguageNotice();
+  if (language) toast(noticeText(language), "warn");
+  const nextNotice = (): Promise<void> =>
+    window.kinetic.settings.notice().then((n) => {
+      if (!n) return;
+      toast(noticeText(n), "warn");
+      return nextNotice();
+    });
+  void nextNotice().catch(() => {});
+  const offNotice =
+    window.kinetic.settings.onNotice?.((n) => toast(noticeText(n), "warn")) ?? (() => {});
   // Last: this sends the smoke check's "shell mounted" signal (see the comment at the top).
   const offConnect = connectProject();
   return () => {
     offConnect();
     offNotice();
-    offChecks();
     offKeys();
     offErrors();
     offOutputEvents();
-    offOutputStatus();
     offPlayback();
-    offPlaybackCommands();
-    offProject();
-    offCommands();
   };
 }

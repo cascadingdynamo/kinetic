@@ -234,3 +234,90 @@ export function ChevronDownIcon({ size }: IconProps) {
     </Svg>
   );
 }
+
+/** Search: a magnifying glass (the Settings search field, a section's match count). */
+export function SearchIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="m10.25 10.25 3.25 3.25" />
+    </Svg>
+  );
+}
+
+/** More actions: three dots in a row (a dialog's ⋯ menu). */
+export function MoreIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2.4" />
+    </Svg>
+  );
+}
+
+/** Back to the default: a half-circle arrow turning back down (the Undo shape, ↶). */
+export function ResetIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M12.5 11a4.5 4.5 0 0 0-9 0" />
+      <path d="M1.5 9l2 2.5 2-2.5" />
+    </Svg>
+  );
+}
+
+/** Applies after a restart: a clockwise circular arrow (⟳). */
+export function RestartIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M13.5 3.25V7H9.75" />
+      <path d="M13.1 9.75A5.25 5.25 0 1 1 12 4.35L13.5 7" />
+    </Svg>
+  );
+}
+
+/** Kept on this computer only: a screen on a stand. */
+export function ComputerIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="2" y="3" width="12" height="8" rx="1" />
+      <path d="M5.75 13.5h4.5M8 11v2.5" />
+    </Svg>
+  );
+}
+
+/** Added by an extension: a puzzle piece. */
+export function ExtensionIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M3 5.25h2.4a1.6 1.6 0 1 1 3.2 0H11v2.4a1.6 1.6 0 1 1 0 3.2v2.65H3z" />
+    </Svg>
+  );
+}
+
+/** In the project's history (Ctrl+Z undoes it): an arrow curling back. */
+export function HistoryIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M5.5 3.5 2.5 6.5l3 3" />
+      <path d="M2.75 6.5h6.75a3.5 3.5 0 0 1 0 7H7.5" />
+    </Svg>
+  );
+}
+
+/** Not editable here: a padlock. */
+export function LockIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <rect x="3.5" y="7" width="9" height="6.5" rx="1" />
+      <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+    </Svg>
+  );
+}
+
+/** Changed from its default: a filled dot. */
+export function ChangedIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}

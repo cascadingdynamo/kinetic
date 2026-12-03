@@ -25,6 +25,7 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { oneLine } from "../../shared/one-line.js";
 import { ipcMessage } from "../../shared/project-error.js";
+import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { CloseIcon } from "../look/icons.js";
 import { BadgeGroup, BadgeWordsProvider } from "../look/kit/BadgeGroup.js";
@@ -126,7 +127,7 @@ export function DockTabContent({ panelId, title, onClose, slot, onWords }: DockT
         <IconButton
           size="sm"
           icon={<CloseIcon size="sm" />}
-          label={`Close ${title}`}
+          label={t("layout.tab.close", { panel: title })}
           tooltip={false}
           tabIndex={-1}
           // the press must not reach Dockview's tab (it would show the panel) or start a drag

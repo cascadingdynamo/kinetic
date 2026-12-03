@@ -3,7 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +16,7 @@ import {
   OPEN_WAIT_MS,
   tabInto,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 /** Where the open tooltip is drawn, against `control` (a page expression for the element it
     labels): the gap under the control, whether it lies inside the window, whether it is visible,
@@ -56,7 +57,7 @@ const profiles: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of profiles.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of profiles.splice(0)) removeTestDir(d);
 });
 
 describe("look", () => {
@@ -100,7 +101,7 @@ describe("look", () => {
       let base: number;
       try {
         base = (await first.ui("window.devicePixelRatio")) as number;
-        await first.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
+        await first.ui('window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.5)');
       } finally {
         await first.quit();
       }
@@ -110,7 +111,7 @@ describe("look", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 
@@ -150,7 +151,7 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the last menu bar button, then Tab moves on to the start screen's "Open project"
+    // Focus the last menu bar button, then Tab moves on to the start screen's "Open Project…"
     // button, as a keyboard user would.
     await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     app.input({ type: "keyDown", keyCode: "Tab" });
@@ -158,7 +159,7 @@ describe("look", () => {
     await vi.waitFor(
       async () =>
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
-          "Open project (Ctrl+O)",
+          "Open Project… (Ctrl+O)",
         ),
       { timeout: INPUT_WAIT_MS },
     );
@@ -168,7 +169,7 @@ describe("look", () => {
     );
     expectTipUnder(
       (await app.ui(TIP_PLACE("document.activeElement"))) as TipPlace | null,
-      "Open project (Ctrl+O)",
+      "Open Project… (Ctrl+O)",
     );
   });
 });
@@ -197,37 +198,36 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
-    // the showcase's View menu (the MoreButton before it opens nothing there)
-    await a.ui(
-      "[...document.querySelectorAll('.k-dock [aria-haspopup=menu]')].find((b) => b.textContent === 'View menu').focus()",
-    );
+    // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
+    // Space opens a control's menu only when the keyboard put the focus there.
+    await tabInto(a, ".k-dock .k-kit-menu [aria-haspopup=menu]");
     key(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await focused(a)).toEqual({
       role: "menuitem",
-      text: "Zoom to fitShift+Z",
+      text: "Zoom to FitShift+Z",
       outline: "solid 2px",
     });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual sizeCtrl+1"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual SizeCtrl+1"), {
       timeout: INPUT_WAIT_MS,
     });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full screenF11"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full ScreenF11"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down"); // the disabled "Reset layout" takes focus too (aria-disabled), so it is heard
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset layout"), {
+    key(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset Layout"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
     key(a, "Enter"); // does nothing: the menu stays open on it
     await a.settle();
-    expect((await focused(a)).text).toBe("Reset layout");
+    expect((await focused(a)).text).toBe("Reset Layout");
     key(a, "Down"); // wraps
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to fitShift+Z"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to FitShift+Z"), {
       timeout: INPUT_WAIT_MS,
     });
     key(a, "Escape");
@@ -235,6 +235,142 @@ describe("kit behaviour", () => {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.querySelectorAll('.k-menu:not(.k-menu--inline)').length")).toBe(0);
+  });
+
+  /** The segments of the showcase's segmented control `name`: text, width, checked, focused. */
+  const segments = (a: AppHarness, name: string) =>
+    a.ui(`[...document.querySelectorAll('[data-kit-seg=${name}] [role=radio]')].map(b => ({
+      text: b.textContent, w: b.getBoundingClientRect().width,
+      checked: b.getAttribute('aria-checked'), focused: b === document.activeElement }))`) as Promise<
+      { text: string; w: number; checked: string; focused: boolean }[]
+    >;
+  const pointAt = async (a: AppHarness, js: string) => {
+    const c = (await a.ui(`(() => { const r = (${js}).getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    return { x: c[0] as number, y: c[1] as number };
+  };
+
+  it("a segmented control: equal segments; arrows choose, and only focus a disabled one", async () => {
+    const a = await openKit();
+    const quality = await segments(a, "quality");
+    expect(quality.map((s) => s.text)).toEqual(["Draft", "Half", "Full Quality"]);
+    // the widest option sets every segment's width
+    expect(new Set(quality.map((s) => Math.round(s.w))).size).toBe(1);
+    const scope = await segments(a, "scope");
+    expect(scope.map((s) => [s.text, s.checked])).toEqual([
+      ["App", "true"],
+      ["Project", "false"],
+    ]);
+    expect(Math.round(scope[0]?.w ?? 0)).toBe(Math.round(scope[1]?.w ?? 1));
+    // one Tab stop, the chosen segment ("Half")
+    await tabInto(a, "[data-kit-seg=quality]");
+    expect((await segments(a, "quality")).map((s) => [s.checked, s.focused])).toEqual([
+      ["false", false],
+      ["true", true],
+      ["false", false],
+    ]);
+    key(a, "Right");
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Right"); // wraps to the first
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[0]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Left"); // wraps back to the last
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // the widths never moved
+    expect((await segments(a, "quality")).map((s) => s.w)).toEqual(quality.map((s) => s.w));
+    // App | Project: Project is disabled. An arrow focuses it without choosing it, and its
+    // reason shows as its tooltip (a keyboard user hears and sees why)
+    await tabInto(a, "[data-kit-seg=scope]");
+    key(a, "Right");
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
+          ["true", false],
+          ["false", true],
+        ]),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
+          "Open a project to change its settings.",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Space"); // does nothing on a disabled segment
+    key(a, "Right"); // wraps back to App
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
+          ["true", true],
+          ["false", false],
+        ]),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // an arrow with a modifier is left alone
+    a.input({ type: "keyDown", keyCode: "Right", modifiers: ["shift"] });
+    a.input({ type: "keyUp", keyCode: "Right", modifiers: ["shift"] });
+    await a.settle();
+    expect((await segments(a, "scope")).map((s) => s.focused)).toEqual([true, false]);
+    // hovering the disabled segment shows why
+    const at = await pointAt(
+      a,
+      "document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1]",
+    );
+    a.input({ type: "mouseMove", ...at });
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
+          "Open a project to change its settings.",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // and a screen reader hears it as the segment's description
+    expect(
+      await a.ui(`(() => { const b = document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1];
+        return (b.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent).join(); })()`),
+    ).toBe("Open a project to change its settings.");
+    // a click on it changes nothing
+    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await a.settle();
+    expect((await segments(a, "scope")).map((s) => s.checked)).toEqual(["true", "false"]);
+  });
+
+  it("a checked menu item (Full Screen) toggles its check without changing its width", async () => {
+    const a = await openKit();
+    const ITEM =
+      "[...document.querySelectorAll('.k-kit-menu .k-menu--inline [role=menuitemcheckbox]')].find(b => b.textContent.startsWith('Full Screen'))";
+    const read = () =>
+      a.ui(`(() => { const b = ${ITEM}; return { checked: b.getAttribute('aria-checked'),
+        w: b.getBoundingClientRect().width, check: !!b.querySelector('.k-menu-check svg') }; })()`) as Promise<{
+        checked: string;
+        w: number;
+        check: boolean;
+      }>;
+    const before = await read();
+    expect(before).toMatchObject({ checked: "true", check: true });
+    const at = await pointAt(a, ITEM);
+    a.input({ type: "mouseMove", ...at });
+    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await vi.waitFor(async () => expect((await read()).checked).toBe("false"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    const after = await read();
+    expect(after.check).toBe(false);
+    expect(after.w).toBe(before.w);
   });
 
   it("text on every surface meets 4.5:1 (focus ring and icons 3:1), as rendered", async () => {
@@ -248,6 +384,8 @@ describe("kit behaviour", () => {
       ["--k-on-accent", [["--k-accent"], ["--k-accent-hover"]], 4.5], // primary button
       ["--k-accent", [...S, ["--k-raised"]], 3], // focus ring
       ["--k-accent", [["--k-panel", "--k-accent-fill"]], 3], // pressed icon button
+      ["--k-text", [["--k-panel", "--k-accent-fill"]], 4.5], // a chosen segment's words
+      ["--k-dim", [["--k-panel"], ["--k-panel", "--k-accent-fill"]], 3], // a chosen segment's ring
     ];
     const rows = (await a.ui(`(() => {
       const c = document.createElement('canvas'); c.width = c.height = 1;
@@ -322,7 +460,7 @@ describe("menu highlight", () => {
     profiles.push(userDataDir);
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
     await app.whenSettled(OPEN_WAIT_MS);
-    const file = join(userDataDir, "settings.json");
+    const file = join(userDataDir, "state.json");
     expect(JSON.parse(readFileSync(file, "utf8")).recent).toEqual([EXAMPLE_PROJECT]);
     return app;
   };
@@ -340,7 +478,7 @@ describe("menu highlight", () => {
   it("opened by click: focus moves into the menu, nothing is selected until hover", async () => {
     const a = await open();
     const c =
-      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: c[0] as number, y: c[1] as number });
     a.input({
@@ -376,7 +514,7 @@ describe("menu highlight", () => {
 
   const clickFile = async (a: AppHarness) => {
     const c =
-      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     const [x, y] = [c[0] as number, c[1] as number];
     a.input({ type: "mouseMove", x, y });
@@ -460,7 +598,7 @@ describe("menu highlight", () => {
 
   it("opened by keyboard: the first item is highlighted", async () => {
     const a = await open();
-    await a.ui("document.querySelector('.k-menubar-btn').focus()");
+    await tabInto(a, ".k-menubar-btn");
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
     await vi.waitFor(async () => expect(await a.ui(FIRST)).toMatchObject({ focused: true }), {
@@ -486,7 +624,7 @@ describe.skipIf(!shots).each([
         size: [width, height],
         userDataDir,
       });
-      await first.ui(`window.kinetic.settings.update({ uiScale: ${scale} })`);
+      await first.ui(`window.kinetic.settings.set("user", "kinetic.appearance.uiScale", ${scale})`);
       await first.quit();
       app = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height], userDataDir });
       await app.ui("location.hash = '#kit'");
@@ -512,7 +650,7 @@ describe.skipIf(!shots).each([
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 });

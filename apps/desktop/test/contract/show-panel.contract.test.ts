@@ -5,6 +5,7 @@
  * (the integration tests cover what it does on screen).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { text } from "./text.js";
 
 const shown: string[] = [];
 vi.mock("../../src/ui/layout/api.js", () => ({
@@ -33,7 +34,7 @@ describe('api.runCommand("window.show.<panelId>")', () => {
     offs.push(
       api.registerPanel({
         id: "ext.shown",
-        title: "Shown",
+        title: text(api, "Shown"),
         component: () => null,
         defaultPlacement: "right",
       }),

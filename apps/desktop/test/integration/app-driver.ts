@@ -11,8 +11,11 @@ import {
   Menu,
   type MouseInputEvent,
   type MouseWheelInputEvent,
+  type WebContents,
 } from "electron";
-import { SettingsStore } from "../../src/main/settings.js";
+import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
+import { StateStore } from "../../src/main/state.js";
+import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
 import { trackMainWork, workTracker } from "./main-settled.js";
@@ -28,6 +31,7 @@ type Cmd =
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
+  | { id: number; cmd: "zoom" }
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
@@ -62,9 +66,119 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
+/**
+ * The shell has mounted (its key handler and commands are live) this many times: once per page
+ * load. The page renders only after its settings load, so did-finish-load comes before the
+ * shell can take input; the driver says ready (and a reload ends) only after the mount. Listened
+ * for before the app starts, so the first one can't be missed.
+ */
+let mounts = 0;
+const mountWaiters = new Set<() => void>();
+// Test of the harness only: ignore the mount signal, so the launch is reported as never mounted
+// after this many ms (app-harness's `ignoreMountMs`).
+const ignoreMountMs = Number(process.env.KINETIC_TEST_IGNORE_MOUNT_MS ?? 0);
+ipcMain.on(SHELL_MOUNTED_CHANNEL, () => {
+  if (ignoreMountMs > 0) return;
+  mounts++;
+  for (const w of [...mountWaiters]) w();
+});
+/** How long after the page has loaded the driver waits for the shell to mount. */
+const NEVER_MOUNTED_MS = ignoreMountMs > 0 ? ignoreMountMs : 25_000;
+/** How long the never-mounted report waits for the page to answer its probe. */
+const PROBE_WAIT_MS = 2000;
+
+/** "finished" or "failed", how the UI page's load ended (the window app's start resolves on either). */
+let loadState = "unknown";
+
+/**
+ * What the UI page did on its way to the mount, for the never-mounted report: a load that failed,
+ * a page process that died, console errors (an exception that stopped ui.js lands here). Kept
+ * from the first web contents on, so nothing before the window app's start is missed.
+ */
+const pageEvents: string[] = [];
+const notePage = (line: string) => {
+  if (pageEvents.length < 20) pageEvents.push(line.slice(0, 500));
+};
+electronApp.on("web-contents-created", (_e, wc) => {
+  // the UI window's page only (the render host's page loads too)
+  const ui = () => wc.getURL().startsWith(UI_URL);
+  wc.on("did-finish-load", () => {
+    if (ui()) loadState = "finished";
+  });
+  wc.on("did-fail-load", (_ev, code, desc, url, isMainFrame) => {
+    if (!isMainFrame) return;
+    notePage(`load failed: ${code} ${desc} (${url})`);
+    if (url.startsWith(UI_URL)) loadState = "failed";
+  });
+  wc.on("render-process-gone", (_ev, d) => notePage(`page process gone: ${d.reason}`));
+  wc.on("preload-error", (_ev, _path, err) => notePage(`preload failed: ${err.message}`));
+  wc.on("console-message", (e) => {
+    if (e.level === "error") notePage(`console error: ${e.message}`);
+  });
+});
+
+/**
+ * The page's own answer to "how far did you get" (or that it did not answer in PROBE_WAIT_MS,
+ * a stalled page process), what it reported on the way, and which processes ran and how busy
+ * they were: enough to tell a page that threw, a load that failed, a stalled renderer and an
+ * idle app apart from the report alone.
+ */
+const mountReport = {
+  send(wc: WebContents, report: (why: string) => void): void {
+    let done = false;
+    // an object's method: the timer below calls it as a member (work, for the no-sleep scan)
+    const probe = {
+      finish(page: string) {
+        if (done) return;
+        done = true;
+        const procs = electronApp
+          .getAppMetrics()
+          .map((m) => `${m.type}:${m.pid} cpu ${m.cpu.percentCPUUsage.toFixed(1)}%`)
+          .join(", ");
+        const events = pageEvents.length > 0 ? pageEvents.join(" | ") : "none";
+        report(
+          `${page}; load: ${loadState}; page events: ${events}; processes: ${procs}; ${Math.round(process.uptime() * 1000)} ms after start`,
+        );
+      },
+    };
+    // the probe's own bound: a page that does not answer is itself the finding (work, not a sleep)
+    const late = setTimeout(
+      () => probe.finish(`page: no answer in ${PROBE_WAIT_MS} ms`),
+      PROBE_WAIT_MS,
+    );
+    wc.executeJavaScript(
+      `JSON.stringify({ readyState: document.readyState, bridge: typeof window.kinetic === "object", shell: !!document.getElementById("root")?.firstElementChild, uptimeMs: Math.round(performance.now()) })`,
+    ).then(
+      (answer: unknown) => {
+        clearTimeout(late);
+        probe.finish(`page: ${String(answer)}`);
+      },
+      (e: unknown) => {
+        clearTimeout(late);
+        probe.finish(`page: probe failed (${e instanceof Error ? e.message : String(e)})`);
+      },
+    );
+  },
+};
+
+/**
+ * Resolves once more than `seen` mounts have happened. Unbounded here: the harness gives up on a
+ * launch that never says ready ("driver did not start", 30 s), and a reload runs in pageBound.
+ */
+const mountedAfter = (seen: number) =>
+  new Promise<void>((resolve) => {
+    const check = () => {
+      if (mounts <= seen) return;
+      mountWaiters.delete(check);
+      resolve();
+    };
+    mountWaiters.add(check);
+    check();
+  });
+
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
-trackMainWork(mainWork, ipcMain, SettingsStore);
+trackMainWork(mainWork, ipcMain, StateStore);
 
 /**
  * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
@@ -112,6 +226,13 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  // the driver's own setting (from the harness), honoured by the app only with the test hooks
+  ...(process.env.KINETIC_TEST_LOCALES_DIR
+    ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
+    : {}),
+  ...(process.env.KINETIC_TEST_SETTINGS_FILE
+    ? { settingsFile: process.env.KINETIC_TEST_SETTINGS_FILE }
+    : {}),
 }).then((app) => {
   if (delayOpen) {
     // the path a later launch's folder takes (the first instance's second-instance event)
@@ -298,6 +419,8 @@ startWindowApp({
         return clipboard.readText();
       case "title":
         return app.window.getTitle();
+      case "zoom":
+        return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
       case "desktopName":
@@ -328,6 +451,7 @@ startWindowApp({
         // navigation, which the window refuses (will-navigate).
         return await pageBound("reload", c.timeoutMs, false, async () => {
           const loaded = new Promise<void>((r) => wc.once("did-finish-load", () => r()));
+          const mounted = mountedAfter(mounts);
           wc.reload();
           await loaded;
           // The new page starts without keyboard focus in the hidden off-screen window (a shown
@@ -335,6 +459,7 @@ startWindowApp({
           // everything that follows them (a menu's hover preview) never happen on it.
           app.window.focus();
           wc.focus();
+          await mounted;
           return { ok: true };
         });
       }
@@ -352,10 +477,29 @@ startWindowApp({
     }
   };
   process.on("message", (m: Cmd) => {
+    // each reply carries the app's processes now: the harness waits for them all when it ends
+    // the app, however it ends (`tearDown`)
     handle(m).then(
-      (result) => send({ id: m.id, result }),
-      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+      (result) => send({ id: m.id, result, pids: appPids() }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e), pids: appPids() }),
     );
   });
-  send({ ready: true });
+  // A page that loads but never mounts its shell fails the launch by name, before the
+  // harness's own 30 s bound ("driver did not start") would. A watchdog, not a sleep: it calls
+  // `process.send?.` (a member call, which the no-sleep scan counts as work) because a bare
+  // `send(…)` reads to the scan like a promise resolver, which would make this a sleep.
+  const neverMounted = setTimeout(
+    () =>
+      mountReport.send(wc, (why) =>
+        process.send?.({
+          startError: `the page loaded but the shell never mounted (no project:listening) in ${NEVER_MOUNTED_MS} ms; ${why}`,
+          pids: appPids(),
+        }),
+      ),
+    NEVER_MOUNTED_MS,
+  );
+  void mountedAfter(0).then(() => {
+    clearTimeout(neverMounted);
+    send({ ready: true, pids: appPids() });
+  });
 });

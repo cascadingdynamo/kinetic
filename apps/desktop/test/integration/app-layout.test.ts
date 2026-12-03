@@ -3,7 +3,7 @@
  * the tab menu, the Compact suggestion and the dividers. Set KINETIC_LOOK_SHOTS=<folder> to save
  * screenshots of the Edit preset and of the open tab menu.
  */
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -17,12 +17,13 @@ import {
   STRIP_NOW,
   shiftedFrames,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -95,13 +96,14 @@ async function openMenuBar(a: AppHarness, title: string) {
 }
 async function menuLabels(a: AppHarness): Promise<string[]> {
   return (await a.ui(
-    "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent)",
+    // the label, not the check column a menu with an on/off item (Window's Full Screen) has
+    "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)",
   )) as string[];
 }
 async function clickMenuItem(a: AppHarness, label: string) {
   const ok = await a.ui(
-    `(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
-       .find(b => b.firstChild.textContent === ${JSON.stringify(label)});
+    `(() => { const b = [...document.querySelectorAll('[role=menu] [role^=menuitem]')]
+       .find(b => b.querySelector('.k-menu-label').textContent === ${JSON.stringify(label)});
        if (!b || b.getAttribute('aria-disabled') === 'true') return false; b.click(); return true; })()`,
   );
   expect(ok, `menu item "${label}"`).toBe(true);
@@ -112,6 +114,10 @@ async function rightClickTab(a: AppHarness, id: string) {
   a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
   await until(a, "!!document.querySelector('[role=menu]')");
 }
+const presets = (a: AppHarness) =>
+  a.ui(
+    `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? [])`,
+  ) as Promise<unknown[]>;
 /** Moves the keyboard to a menu item: arrows down to it. */
 async function focusByKeys(a: AppHarness, label: string) {
   const at = "document.activeElement?.closest('[role=menuitem]')?.firstChild?.textContent";
@@ -155,8 +161,6 @@ const SLOT = `(() => { const e = document.querySelector('.k-drag-overlay .k-drag
   if (!e) return null; const [x, y, w, h] = e.dataset.rect.split(',').map(Number); return { x, y, w, h }; })()`;
 /** The drop's result sentence, in the overlay's polite live region. */
 const SAID = `document.querySelector('.k-drag-layer [role=status]')?.textContent ?? ''`;
-const settings = (a: AppHarness) =>
-  a.ui("window.kinetic.settings.get()") as Promise<Record<string, unknown>>;
 
 describe.each([
   [1280, 800],
@@ -217,7 +221,7 @@ describe.each([
     await a.ui(`${L}.closePanel("inspector")`);
     await until(
       a,
-      `window.kinetic.settings.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
+      `window.kinetic.state.get().then(s => !!s.layout && !s.layout.panels.inspector)`,
     );
     const b = await relaunch(a);
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
@@ -231,7 +235,7 @@ describe.each([
     );
     const a = await start(dir);
     expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
-    await until(a, `${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`);
+    await until(a, `${RAISED}.some((t) => t.includes("Couldn't read the saved layout"))`);
   });
 
   it("an old saved layout with a problems panel restores it as checks", async () => {
@@ -279,7 +283,7 @@ describe.each([
       await a.ui(`document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.textContent`),
     ).toContain("Live Checks");
     // The saved layout was kept, not replaced by the Edit preset plus a notice.
-    expect(await a.ui(`${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`)).toBe(
+    expect(await a.ui(`${RAISED}.some((t) => t.includes("Couldn't read the saved layout"))`)).toBe(
       false,
     );
   });
@@ -288,7 +292,7 @@ describe.each([
     const dir = tmpUserData();
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const a = await start(dir);
-    const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were unreadable"))`;
+    const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were damaged"))`;
     await until(a, `${NOTICE}.length >= 1`);
     expect(await a.ui(`${NOTICE}.length`)).toBe(1);
     expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
@@ -304,11 +308,12 @@ describe.each([
       chmodSync(file, 0o000);
       try {
         const a = await start(dir);
-        await until(
-          a,
-          `${RAISED}.some((t) => t.includes("Settings couldn't be read (permission denied)"))`,
-        );
-        expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
+        await until(a, `${RAISED}.some((t) => t.includes("Couldn't read your settings"))`);
+        expect(
+          await a.ui(
+            `window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"])`,
+          ),
+        ).toBeUndefined();
       } finally {
         chmodSync(file, 0o644);
       }
@@ -642,7 +647,7 @@ describe.each([
     // dashed keep), and the dock's top edge is no target (the tab strips sit on it)
     expect(second).not.toContain("Left of Preview");
     expect(second).not.toContain("Above Preview");
-    expect(second).toContain("Full-Height Column on the Right");
+    expect(second).toContain("Down the Right Side");
     expect(new Set(second).size).toBe(second.length);
     // every listed place is one of the planner's
     const listed = (await a.ui(`${L}.targets("checks").map((t) => t.label)`)) as string[];
@@ -664,12 +669,12 @@ describe.each([
     await rightClickTab(a, "inspector");
     await clickMenuItem(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
-    expect(await menuLabels(a)).toContain("Full-Height Column on the Left");
+    expect(await menuLabels(a)).toContain("Down the Left Side");
     const span = (await a.ui(
-      `${L}.previewDrop("inspector", ${DROP("inspector", "Full-Height Column on the Left")})?.moved`,
+      `${L}.previewDrop("inspector", ${DROP("inspector", "Down the Left Side")})?.moved`,
     )) as Rect | null;
     expect(span).not.toBeNull();
-    await clickMenuItem(a, "Full-Height Column on the Left");
+    await clickMenuItem(a, "Down the Left Side");
     const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(2);
     // the height the groups fill: the dock host's content box, inside the gutter at its edges
@@ -743,7 +748,7 @@ describe.each([
     // saved (the dock saves a moment after a layout change), then restored in that order
     await until(
       a,
-      `window.kinetic.settings.get().then((s) => { const find = (n) => n.type === "leaf" ?
+      `window.kinetic.state.get().then((s) => { const find = (n) => n.type === "leaf" ?
         (n.data.views.includes("inspector") ? n.data.views : null) : n.data.map(find).find(Boolean);
         return !!s.layout && JSON.stringify(find(s.layout.grid.root)) === '["inspector","preview"]'; })`,
     );
@@ -761,7 +766,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
     await chooseByKeys(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
     const plan = (await a.ui(`${L}.previewDrop("checks", ${DROP("checks", "Under Preview")})`)) as {
@@ -791,7 +796,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Timeline tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Timeline Tab"]')`);
     await chooseByKeys(a, "Next to Preview…");
     await until(
       a,
@@ -864,7 +869,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
     const open = await a.ui(`${L}.openPanels().sort().join()`);
     await focusByKeys(a, "Close Others");
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
@@ -1158,7 +1163,7 @@ describe.each([
     ).toBe("flex");
   });
 
-  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async (ctx) => {
+  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't Ask Again' persists", async (ctx) => {
     const a = await start(tmpUserData());
     await needsFullSize(a, ctx);
     const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
@@ -1175,9 +1180,9 @@ describe.each([
     await a.settle(); // the page's resize handling has run and rendered
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(1);
     await a.ui(
-      `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't ask again").click()`,
+      `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't Ask Again").click()`,
     );
-    await until(a, "window.kinetic.settings.get().then(s => s.dismissedCompactHint === true)");
+    await until(a, "window.kinetic.state.get().then(s => s.dismissedCompactHint === true)");
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
     const b = await relaunch(a);
     await b.settle();
@@ -1188,28 +1193,63 @@ describe.each([
     const a = await start(tmpUserData());
     await a.ui(`${L}.closePanel("inspector")`);
     await openMenuBar(a, "Layout");
-    await clickMenuItem(a, "Save layout as preset…");
+    await clickMenuItem(a, "Save Layout Preset…");
     await until(a, "document.activeElement?.tagName === 'INPUT'");
     type(a, "Mine");
     press(a, "Enter");
     await until(a, "!document.querySelector('dialog[open]')");
     await until(
       a,
-      "window.kinetic.settings.get().then(s => s.userPresets.some(p => p.name === 'Mine'))",
+      `window.kinetic.settings.all().then(s => s.user["kinetic.layout.presets"] ?? []).then(p => p.some(x => x.name === 'Mine'))`,
     );
     await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
     await openMenuBar(a, "Layout");
-    expect(await menuLabels(a)).toContain("“Mine” layout (saved)");
+    expect(await menuLabels(a)).toContain("“Mine” Layout");
     press(a, "Escape");
+
+    // E24: the same name again turns Save into Replace and shows the hint, in place: the button
+    // keeps its width and the hint its line, so nothing in the dialog moves
+    await sleep(350);
+    await openMenuBar(a, "Layout");
+    await clickMenuItem(a, "Save Layout Preset…");
+    await until(a, "document.activeElement?.tagName === 'INPUT'");
+    const SAVE = "document.querySelector('[data-save-button]')";
+    const NOTE = "document.querySelector('[data-save-preset] .k-field-error--line')";
+    const look = () =>
+      a.ui(
+        `(() => { const b = ${SAVE}.getBoundingClientRect(), n = ${NOTE}.getBoundingClientRect(); return { text: ${SAVE}.innerText.trim(), hint: ${NOTE}.textContent, w: b.width, x: b.x, nh: n.height, ny: n.y }; })()`,
+      ) as Promise<{ text: string; hint: string; w: number; x: number; nh: number; ny: number }>;
+    type(a, "Min");
+    await until(a, `document.querySelector('[data-save-preset] input').value === "Min"`);
+    // measured once the dialog has stopped moving: its opening motion shifts every box a little
+    await until(
+      a,
+      "document.querySelector('dialog[open]').getAnimations({ subtree: true }).length === 0",
+    );
+    const fresh = await look();
+    expect(fresh.text).toBe("Save");
+    expect(fresh.hint).toBe("");
+    type(a, "e");
+    await until(a, `${SAVE}.innerText.trim() === "Replace"`);
+    const same = await look();
+    expect(same.hint).toBe("Replaces the saved “Mine” layout.");
+    expect(same.w).toBe(fresh.w);
+    expect(same.x).toBe(fresh.x);
+    expect(same.nh).toBe(fresh.nh);
+    expect(same.ny).toBe(fresh.ny);
+    expect(await a.ui(`${SAVE}.textContent.includes("Save")`)).toBe(true); // held, not shown
+    press(a, "Enter");
+    await until(a, "!document.querySelector('dialog[open]')");
+    await until(a, `window.__kineticTest.toasts().includes("Layout “Mine” replaced")`);
 
     const b = await relaunch(a);
     await b.ui(`${L}.reset()`);
     expect(await b.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
     await openMenuBar(b, "Layout");
-    await clickMenuItem(b, "“Mine” layout (saved)");
+    await clickMenuItem(b, "“Mine” Layout");
     await until(b, `!${L}.openPanels().includes("inspector")`);
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
-    expect((await settings(b)).userPresets).toHaveLength(1);
+    expect(await presets(b)).toHaveLength(1);
   });
 
   it("double-click a divider evens both sides (within 2 px)", async (ctx) => {

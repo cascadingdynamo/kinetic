@@ -13,14 +13,14 @@
    Step two lists the drops there: a group's tab slots ("First Tab", "After <tab>"), or every
    split that wraps the panel's group, narrowest first, with results already listed (same
    shape) left out. */
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type DockTree, groupOf, leavesOf, type MinOf, type Rect, shape } from "./dock-tree.js";
 import { freshId } from "./drag.js";
+import { listText, menuLabel } from "./drop-words.js";
 import {
   type Cand,
   type Drop,
   dropLines,
-  listNames,
-  menuLabel,
   newSel,
   nextSel,
   openSegments,
@@ -35,7 +35,7 @@ import {
 export interface DropTarget {
   drop: Drop;
   /** the menu's words (`menuLabel`) */
-  label: string;
+  label: UiText<"menu">;
   groups: string[];
   /** the planned tree's shape (`shape`): two drops with one shape make the same layout */
   shape: string;
@@ -46,10 +46,9 @@ export interface MoveStep {
   /** a stable key: the kind and the group */
   id: string;
   /** the step-one entry's words, "Tab with Preview…" */
-  label: string;
-  /** the words without the panel: "to a Tab with Preview", "Next to Preview" (the step-two menu
-      is named "Move <panel> " plus these, in Title Case) */
-  place: string;
+  label: UiText<"menu">;
+  /** the step-two menu's name: "Move Timeline to a Tab with Preview" */
+  chooser: UiText<"aria">;
   /** "tab": a group's slots; "next": the splits beside a group */
   kind: "tab" | "next";
   /** the group the entry names */
@@ -146,26 +145,26 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   if (!home) return [];
   const all = dropTargets(tree, pid, deps);
   const { titleOf } = deps;
-  const names = (tabs: string[]) => listNames(tabs.filter((p) => p !== pid).map(titleOf));
+  const names = (tabs: string[]) => userText(listText(tabs.filter((p) => p !== pid).map(titleOf)));
+  const panel = userText(titleOf(pid));
   const steps: MoveStep[] = [];
   const slots = (gid: string) => all.filter((t) => t.drop.k === "tab" && t.drop.group === gid);
   // a reorder: only a group of two or more tabs has another place for the panel
   if (home.tabs.length > 1)
     steps.push({
       id: `tab:${home.id}`,
-      label: "In This Group…",
-      place: "in This Group",
+      label: t("layout.move.inGroup"),
+      chooser: t("layout.chooser.inGroup", { panel }),
       kind: "tab",
       target: home.id,
       items: slots(home.id),
     });
   for (const g of leavesOf(tree)) {
     if (g.id === home.id) continue;
-    const place = `to a Tab with ${names(g.tabs)}`;
     steps.push({
       id: `tab:${g.id}`,
-      label: `Tab with ${names(g.tabs)}…`,
-      place,
+      label: t("layout.move.tabWith", { panels: names(g.tabs) }),
+      chooser: t("layout.chooser.tabWith", { panel, panels: names(g.tabs) }),
       kind: "tab",
       target: g.id,
       items: slots(g.id),
@@ -176,8 +175,8 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
     if (!g.tabs.some((p) => p !== pid)) continue;
     steps.push({
       id: `next:${g.id}`,
-      label: `Next to ${names(g.tabs)}…`,
-      place: `Next to ${names(g.tabs)}`,
+      label: t("layout.move.nextTo", { panels: names(g.tabs) }),
+      chooser: t("layout.chooser.nextTo", { panel, panels: names(g.tabs) }),
       kind: "next",
       target: g.id,
       items: uniqueShapes(splits.filter((t) => t.groups.includes(g.id)).sort(byWidth)),

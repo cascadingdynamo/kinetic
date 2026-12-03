@@ -5,12 +5,14 @@
  */
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "default" | "primary" | "ghost" | "danger";
   size?: "md" | "sm";
   icon?: ReactNode;
-  tooltip?: string;
+  /** A tooltip, or the name of the command the button runs. */
+  tooltip?: Text<"tooltip" | "menu">;
   shortcut?: string;
 }
 

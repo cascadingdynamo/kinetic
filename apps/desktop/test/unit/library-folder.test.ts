@@ -62,6 +62,7 @@ describe("showSafeZonesFolder", () => {
     expect(await showSafeZonesFolder(lib, open)).toEqual({
       reason: `A file is in its place: ${lib}`,
       fix: "Move the file that is in the way, then try again.",
+      step: { key: "moveFile" },
     });
     expect(readFileSync(lib, "utf8")).toBe("not a folder");
     expect(opened).toEqual([]);
@@ -74,6 +75,7 @@ describe("showSafeZonesFolder", () => {
     expect(await showSafeZonesFolder(lib, open)).toEqual({
       reason: `Its parent folder is a file: ${parent}`,
       fix: "Move the file that is in the way, then try again.",
+      step: { key: "moveFile" },
     });
     expect(readFileSync(parent, "utf8")).toBe("not a folder");
     expect(opened).toEqual([]);
@@ -88,6 +90,7 @@ describe("showSafeZonesFolder", () => {
       expect(failure).toEqual({
         reason: `It's a link to a folder that doesn't exist: ${lib}`,
         fix: "Remove the link or make the folder it points to, then try again.",
+        step: { key: "removeLink" },
       });
       expect(existsSync(join(root, "gone"))).toBe(false);
       expect(opened).toEqual([]);
@@ -104,6 +107,7 @@ describe("showSafeZonesFolder", () => {
         expect(await showSafeZonesFolder(lib, open)).toEqual({
           reason: "Kinetic isn't allowed to make it (permission denied).",
           fix: `Allow writing to ${parent}, then try again.`,
+          step: { key: "allowWriting", folder: parent },
         });
       } finally {
         chmodSync(parent, 0o700);
@@ -115,6 +119,7 @@ describe("showSafeZonesFolder", () => {
     expect(await showSafeZonesFolder(lib, async () => "No application")).toEqual({
       reason: "The file manager didn't start (No application).",
       fix: `Open the folder yourself: ${lib}`,
+      step: { key: "openIt", folder: lib },
     });
   });
 

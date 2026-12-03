@@ -77,6 +77,25 @@ describe("serializeProject", () => {
     ]);
   });
 
+  it("writes prefs after tracks, keys sorted", () => {
+    const j = { prefs: { "acme.z.z": { b: 1, a: 2 }, "acme.a.a": true }, ...minimal() };
+    const out = serializeProject(load(JSON.stringify(j)));
+    const o = JSON.parse(out);
+    expect(Object.keys(o)).toEqual(["schemaVersion", "settings", "assets", "tracks", "prefs"]);
+    expect(Object.keys(o.prefs)).toEqual(["acme.a.a", "acme.z.z"]);
+    expect(Object.keys(o.prefs["acme.z.z"])).toEqual(["a", "b"]);
+  });
+
+  it("keeps an own __proto__ key in prefs", () => {
+    const text = JSON.stringify(minimal()).replace(
+      /}$/,
+      ',"prefs":{"__proto__":{"a":1},"acme.a.b":2}}',
+    );
+    const o = JSON.parse(serializeProject(load(text)));
+    expect(Object.keys(o.prefs)).toEqual(["__proto__", "acme.a.b"]);
+    expect(Object.hasOwn(o.prefs, "__proto__")).toBe(true);
+  });
+
   it("round-trips byte-identically", () => {
     const once = serializeProject(load(JSON.stringify(messy)));
     expect(serializeProject(load(once))).toBe(once);

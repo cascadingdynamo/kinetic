@@ -1,25 +1,80 @@
 /**
  * The menu bar, generated from the command registry: one menu per category that has a command
- * available. Click opens a menu; while one is open, hovering another title or pressing Left/Right
- * switches to it. Items show the command's shortcut and run it through the registry.
+ * available. The first, the app's own menu (Kinetic), is always there and its title is the Kinetic
+ * mark with the name: the brand at the bar's start is that menu, not a label beside it. Click
+ * opens a menu; while one is open, hovering another title or pressing Left/Right switches to it.
+ * Items show the command's shortcut and run it through the registry.
  */
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatShortcut } from "../commands/keys.js";
 import {
   availableCommands,
-  CATEGORY_ORDER,
   type CommandCategory,
+  commandName,
   getCommandsVersion,
+  isAvailable,
+  MENU_ORDER,
   menuCommands,
+  menuName,
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
+import { KineticMark } from "../look/icons.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
 
 interface Open {
   category: CommandCategory;
   at: { x: number; y: number };
+}
+
+/**
+ * One menu's items: every command of the category that shows in menus, greyed when it can't run
+ * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing). A command with
+ * `checked` is an on/off item with a check while it is on (a `checked` that throws: off).
+ */
+export function menuBarItems(category: CommandCategory): MenuEntry[] {
+  return menuCommands(category).map((c) => ({
+    label: commandName(c),
+    ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+    ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
+    disabled: !isAvailable(c),
+    onSelect: () => {
+      void runCommand(c.id);
+    },
+  }));
+}
+
+/** A command's on/off state; a `checked` that throws or answers anything but true is off. */
+export function isChecked(checked: () => boolean): boolean {
+  try {
+    return checked() === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The menus shown, in menu-bar order: the app's own menu always (its title is the brand), Edit
+ * while a project is open, and every other category with an available command (`live`).
+ */
+export function menuBarCategories(
+  live: ReadonlySet<CommandCategory>,
+  hasProject: boolean,
+): CommandCategory[] {
+  return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" && hasProject) || live.has(c));
+}
+
+/** A menu's title: its name, and for the app's own menu the Kinetic mark before it (hidden from
+    screen readers, so the name is still "Kinetic"). */
+export function MenuTitle({ category }: { category: CommandCategory }) {
+  if (category !== "Settings") return menuName(category);
+  return (
+    <>
+      <KineticMark />
+      {menuName(category)}
+    </>
+  );
 }
 
 export function MenuBar() {
@@ -38,7 +93,9 @@ export function MenuBar() {
         .filter((c) => c.menu !== false)
         .map((c) => c.category),
     );
-    return CATEGORY_ORDER.filter((c) => live.has(c));
+    // Edit stays while a project is open, its items greyed when there is nothing to undo or
+    // redo: a menu title that came and went with each change would shift the menus after it.
+    return menuBarCategories(live, hasProject);
   }, [version, hasProject]);
 
   const openMenu = (category: CommandCategory) => {
@@ -58,18 +115,6 @@ export function MenuBar() {
     if (next) openMenu(next);
   };
 
-  const items = (category: CommandCategory): MenuEntry[] => {
-    void version;
-    return menuCommands(category).map((c) => ({
-      label: c.title,
-      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-      disabled: c.when?.() === false,
-      onSelect: () => {
-        void runCommand(c.id);
-      },
-    }));
-  };
-
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: Left/Right bubble up from the open menu
     <div
@@ -85,7 +130,7 @@ export function MenuBar() {
         <button
           key={category}
           type="button"
-          className="k-menubar-btn"
+          className={category === "Settings" ? "k-menubar-btn k-menubar-btn--app" : "k-menubar-btn"}
           aria-haspopup="menu"
           aria-expanded={open?.category === category}
           ref={(el) => {
@@ -106,15 +151,15 @@ export function MenuBar() {
             if (open && open.category !== category) openMenu(category);
           }}
         >
-          {category}
+          <MenuTitle category={category} />
         </button>
       ))}
       {open && (
         <Menu
           key={open.category}
           at={open.at}
-          label={open.category}
-          items={items(open.category)}
+          label={menuName(open.category)}
+          items={menuBarItems(open.category)}
           onClose={close}
         />
       )}

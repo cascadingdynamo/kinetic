@@ -1,8 +1,10 @@
 /** Contract: api.project.get and api.project.subscribe. */
+
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { userText } from "../../src/shared/strings/index.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { Unregister } from "../../src/ui/extension-api/index.js";
 import { useStore } from "../../src/ui/store.js";
@@ -114,7 +116,7 @@ describe("api.project.subscribe", () => {
     s().setFrame(5);
     s().play();
     s().pause();
-    s().toast("hi");
+    s().toast(userText("hi"));
     expect(spy).not.toHaveBeenCalled();
   });
 

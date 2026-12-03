@@ -7,6 +7,7 @@
  */
 import { oneLine } from "../shared/one-line.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
+import { t, type UiText } from "../shared/strings/index.js";
 import { type Command, setCommandErrorReporter } from "./commands/registry.js";
 import { sendDiag } from "./diagnostics.js";
 import { appendOutput } from "./output/log.js";
@@ -14,8 +15,12 @@ import { useStore } from "./store.js";
 
 const MAX = 200;
 
-/** The toast for an application issue. */
-export const INTERNAL_ERROR = "Kinetic hit an internal error";
+/** The toast's words for an application issue (E19), read when shown. */
+export const internalErrorText = (): UiText<"toast"> =>
+  t("app.error.toast", {
+    what: t("app.internalError.what"),
+    fix: t("app.internalError.fix"),
+  });
 
 const firstLine = (e: unknown): string => ipcMessage(e).split(/\r?\n/, 1)[0]?.trim() ?? "";
 
@@ -39,14 +44,15 @@ function detailOf(error: unknown): string {
 function internalErrorToast(): void {
   const { toasts, dismissToast, toast } = useStore.getState();
   // One toast, however many failures: the same words replace the old one (actions stop that by default).
-  for (const t of toasts) if (t.text === INTERNAL_ERROR) dismissToast(t.id);
-  toast(INTERNAL_ERROR, "warn", [
+  const text = internalErrorText();
+  for (const each of toasts) if (each.text === text) dismissToast(each.id);
+  toast(text, "warn", [
     {
-      label: "Open diagnostics folder",
+      label: t("app.diagnostics.show"),
       run: () => {
         window.kinetic.diagnostics
           .openFolder()
-          .catch(() => useStore.getState().toast("Couldn't open the folder", "bad"));
+          .catch(() => useStore.getState().toast(t("app.diagnostics.showFailed"), "bad"));
       },
     },
   ]);

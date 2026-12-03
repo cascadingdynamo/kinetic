@@ -10,10 +10,18 @@ function ordered(
 ): Obj {
   const src = o as Obj;
   const out: Obj = {};
-  for (const k of order) if (src[k] !== undefined) out[k] = map(k, src[k]);
-  for (const k of Object.keys(src).sort()) {
-    if (!(k in out) && src[k] !== undefined) out[k] = map(k, src[k]);
-  }
+  // defineProperty, not assignment: an own "__proto__" key is data and must be written back
+  const put = (k: string): void => {
+    if (!Object.hasOwn(src, k) || src[k] === undefined || Object.hasOwn(out, k)) return;
+    Object.defineProperty(out, k, {
+      value: map(k, src[k]),
+      enumerable: true,
+      writable: true,
+      configurable: true,
+    });
+  };
+  for (const k of order) put(k);
+  for (const k of Object.keys(src).sort()) put(k);
   return out;
 }
 
@@ -47,13 +55,14 @@ function track(t: Track): Obj {
   );
 }
 
-/** Stable text form: fixed key order, 2-space indent, trailing newline. */
+/** Stable text form: fixed key order (`prefs` after `tracks`, its keys sorted), 2-space indent, trailing newline. */
 export function serializeProject(proj: Project): string {
-  const out = ordered(proj, ["schemaVersion", "settings", "assets", "tracks"], (k, v) => {
+  const out = ordered(proj, ["schemaVersion", "settings", "assets", "tracks", "prefs"], (k, v) => {
     if (k === "settings")
       return ordered(v as object, ["width", "height", "fps", "durationFrames", "background"], same);
     if (k === "assets") return (v as object[]).map((a) => ordered(a, ["id", "type", "path"], same));
     if (k === "tracks") return (v as Track[]).map(track);
+    if (k === "prefs") return sortedKeys(v as object);
     return v;
   });
   return `${JSON.stringify(out, null, 2)}\n`;
