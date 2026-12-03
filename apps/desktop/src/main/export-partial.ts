@@ -6,8 +6,9 @@
  *
  * The mark is a line naming the export's process, `kinetic export in progress, pid N`. It is the
  * whole file while the export renders, and stays at the end of the file after the video is
- * written (see `writeVideo`) until `finish` cuts it off just before the rename, so at every moment a killed or running export can be told apart
- * from a user's file, and a running one from a dead one.
+ * written (see `writeVideo`) until `finish` cuts it off just before the rename, so at every
+ * moment a killed or running export can be told apart from a user's file, and a running one
+ * from a dead one.
  */
 import { randomBytes } from "node:crypto";
 import type { BigIntStats } from "node:fs";
@@ -69,6 +70,9 @@ const identityOf = (st: BigIntStats): Identity => ({
 // guards against a file id reused at once for a new file (ext4 does that).
 const sameId = (a: Identity, b: Identity) =>
   a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs && a.size === b.size;
+/** `sameId` for our own file while `finish` changes its length. */
+const sameIdIgnoringSize = (a: Identity, b: Identity) =>
+  a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
 const sameFile = (a: Identity, b: Identity) => sameId(a, b) && a.mtimeNs === b.mtimeNs;
 /**
  * What every rename keeps. On FAT and exFAT under Windows the file id comes from the directory
@@ -162,6 +166,8 @@ export interface ClaimOptions {
   platform?: NodeJS.Platform;
   /** Test seam: runs after a leftover is judged and before it is moved aside. */
   beforeTakeAside?: () => Promise<void>;
+  /** Test seam: runs in `finish` after the mark is cut off and before the rename to `<out>`. */
+  beforeRename?: () => Promise<void>;
   /** Test seams: the file calls used to move a file aside, put it back and delete it. */
   rename?: (from: string, to: string) => Promise<void>;
   link?: (existing: string, made: string) => Promise<void>;
@@ -300,7 +306,7 @@ export async function claimPartial(out: string, opts: ClaimOptions = {}): Promis
     claimedHere.delete(partial);
     throw e;
   }
-  const claimed = ownFile(partial, handle, fs, platform);
+  const claimed = ownFile(partial, handle, fs, platform, opts.beforeRename);
   try {
     await handle.write(markOf(process.pid), 0);
   } catch (e) {
@@ -357,6 +363,7 @@ function ownFile(
   handle: FileHandle,
   fs: Fs,
   platform: NodeJS.Platform,
+  beforeRename?: () => Promise<void>,
 ): ClaimedPartial {
   let open_ = true;
   /** Our file's identity when it was closed; while open, the handle's is read fresh. */
@@ -401,12 +408,18 @@ function ownFile(
       if (size <= tail.length || (await markedPid(handle, size)) !== process.pid) {
         throw new Error(`cannot write ${out}: the video was not written to ${partial}`);
       }
-      await handle.truncate(size - tail.length);
-      await handle.sync();
       try {
+        await handle.truncate(size - tail.length);
+        await handle.sync();
+        await beforeRename?.();
         await fs.rename(partial, out);
       } catch (e) {
-        await handle.write(tail, 0, tail.length, size - tail.length).catch(() => {});
+        // only while the name still holds our file: a rename that reported failure but happened
+        // (a network drive) would otherwise get the mark appended to the published video
+        const still = await stats(partial).catch(() => null);
+        if (still && sameIdIgnoringSize(identityOf(still), mine)) {
+          await handle.write(tail, 0, tail.length, size - tail.length).catch(() => {});
+        }
         throw e;
       }
       done = true;

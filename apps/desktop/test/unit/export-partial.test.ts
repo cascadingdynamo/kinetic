@@ -319,6 +319,35 @@ describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on
     expect(files()).toEqual([]);
   });
 
+  it("our own file is still removed when finish fails after the mark was cut off", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: fatRename,
+      beforeRename: async () => {
+        throw Object.assign(new Error("EIO"), { code: "EIO" });
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("a rename that reports failure but happened (a network drive) never gets the mark appended to <out>", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: async (from, to) => {
+        await rename(from, to);
+        if (to === out) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
+    await c.discard();
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
   it("our own file is still removed when the export fails after the video was written", async () => {
     const c = await claimPartial(out, { alive: dead, rename: fatRename });
     await writeVideo(c.handle, video);
