@@ -10,6 +10,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
+import { REAL_IO, slowIo } from "./atomic-file.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -23,7 +24,7 @@ import {
   type SettingsFileDialogs,
   systemSettingsFileDialogs,
 } from "./ipc.js";
-import { reportedAppVersion } from "./launch-args.js";
+import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
@@ -91,9 +92,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   Menu.setApplicationMenu(null);
   // The languages this build has decide which language settings are valid (main and page alike).
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
+  // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
+  const slowMs = slowIoMs(process.env, app.isPackaged);
+  const io = slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO;
   const stores = await SettingsStores.load(
     app.getPath("userData"),
-    {},
+    io,
     (message, data) => diagnostics.log("warn", message, data),
     coreSettings(await listLocales(localesDir)),
   );
@@ -139,6 +143,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     outputRun,
     lastSession: prior,
     settingsNotices: notices,
+    io,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,

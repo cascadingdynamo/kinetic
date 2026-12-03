@@ -14,10 +14,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { promises as fsp } from "node:fs";
 import type { Notice } from "../shared/notices.js";
 import {
+  type FileIo,
   moveToFree,
   parseJsonText,
   RENAME_RETRY_MS,
-  type SettingsIo,
   writeJsonSync,
   writeNewFile,
   writeTextAtomic,
@@ -159,7 +159,7 @@ const pendingJson = (r: PendingRecord) => ({
 });
 
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
-export async function writePending(file: string, r: PendingRecord, io: SettingsIo): Promise<void> {
+export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
   const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
   await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
 }
@@ -174,7 +174,7 @@ export function writePendingSync(dir: string, name: string, r: PendingRecord): b
  * moment). If it still can't, it is logged: the id saved in the file keeps it from being applied
  * again. Never throws.
  */
-export async function removePending(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+export async function removePending(file: string, io: FileIo, log?: PendingLog): Promise<void> {
   const path = `${file}${PENDING_SUFFIX}`;
   for (let attempt = 0; ; attempt++) {
     try {
@@ -210,7 +210,7 @@ export async function isStale(
 }
 
 /** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. */
-export async function setAsideStale(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+export async function setAsideStale(file: string, io: FileIo, log?: PendingLog): Promise<void> {
   const path = `${file}${PENDING_SUFFIX}`;
   try {
     const aside = await moveToFree(io, path, (n) =>
@@ -248,7 +248,7 @@ export async function startPending(
       Kinetic itself (its backup or defaults put in its place: never "changed elsewhere"), and
       its stamp before the start read it (Kinetic's own repair doesn't count). */
   at: { locked: boolean; repaired: boolean; found: FileStamp | undefined },
-  io: SettingsIo,
+  io: FileIo,
   log?: PendingLog,
 ): Promise<StartPending> {
   const record = await readPending(file);
@@ -274,7 +274,7 @@ export class PendingLock {
 
   constructor(
     private readonly file: string,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     public record: PendingRecord,
     /** True once the pending file holds this episode's changes. */
     public written: boolean,
@@ -342,7 +342,7 @@ export class LockWatch {
 
   constructor(
     private readonly file: string,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     private readonly onFree: (bytes: Buffer) => Promise<boolean>,
     private readonly onLong: () => void,
   ) {

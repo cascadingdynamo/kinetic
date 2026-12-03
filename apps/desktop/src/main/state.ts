@@ -11,12 +11,12 @@ import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import {
+  type FileIo,
   ioOf,
   type JsonRead,
   parseJsonText,
   type ReadOptions,
   readJsonFile,
-  type SettingsIo,
   WriteQueue,
   writeJsonAtomic,
   writeJsonSync,
@@ -78,7 +78,7 @@ export class StateStore {
     private current: AppState,
     /** Raw values of fields that were bad when read: written back until each field is set. */
     private kept: Record<string, unknown>,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     /** True when the file couldn't be read or set aside: changes stay in memory, never written. */
     private readonly memoryOnly: boolean,
   ) {}
@@ -86,7 +86,7 @@ export class StateStore {
   /** Never throws: whatever goes wrong, the app starts (see `readJsonFile`). */
   static async load(
     dir: string,
-    ioPart: Partial<SettingsIo> = {},
+    ioPart: Partial<FileIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
     log?: PendingLog,
   ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
@@ -109,7 +109,7 @@ export class StateStore {
 
   private static from(
     dir: string,
-    io: SettingsIo,
+    io: FileIo,
     read: Awaited<ReturnType<typeof readJsonFile<StateRead>>>,
   ): { store: StateStore; notice?: Notice } {
     const defaults = () => structuredClone(DEFAULT_STATE);

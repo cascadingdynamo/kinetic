@@ -25,12 +25,12 @@ import { join } from "node:path";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
+  type FileIo,
   ioOf,
   type KeyedContent,
   parseJsonText,
   parseKeyed,
   renameWithRetry,
-  type SettingsIo,
   writeJsonAtomic,
   writeNewFile,
 } from "./keyed-file.js";
@@ -255,7 +255,7 @@ const MAX_RECENT = 10;
  * Keeps the v1 file byte for byte as `settings.v1.json`, never over an earlier backup (then
  * `settings.v1.2.json`, …). A backup with the same bytes already there (a crash retry) is enough.
  */
-async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function backUpV1(dir: string, bytes: Buffer, io: FileIo): Promise<void> {
   for (let n = 1; n < 1000; n++) {
     const path = join(dir, n === 1 ? "settings.v1.json" : `settings.v1.${n}.json`);
     let existing: Buffer;
@@ -272,7 +272,7 @@ async function backUpV1(dir: string, bytes: Buffer, io: SettingsIo): Promise<voi
 }
 
 /** `bytes` to `path` through a temp file and a rename: a crash never leaves a partial file. */
-async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function writeBytesAtomic(path: string, bytes: Buffer, io: FileIo): Promise<void> {
   const tmp = `${path}.${process.pid}.tmp`;
   try {
     await io.writeFile(tmp, bytes);
@@ -289,7 +289,7 @@ async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Pr
  * file that parses as v2: this build sets aside only what `parseKeyed` refuses, and retires every
  * set-aside it has used.
  */
-async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "restored"> {
+async function restoreSetAside(dir: string, io: FileIo): Promise<"none" | "restored"> {
   try {
     await fsp.access(join(dir, "settings.json"));
     return "none";
@@ -309,7 +309,7 @@ async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "r
  * a used set-aside is then never restored again, so a later reset (deleting settings.json, or a
  * corrupt file reset with a notice) stays a reset, and an old build can't overwrite it.
  */
-async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
+async function retireSetAsides(dir: string, io: FileIo, log: MigrationLog): Promise<void> {
   let names: string[];
   try {
     names = await fsp.readdir(dir);
@@ -326,7 +326,7 @@ async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): 
   }
 }
 
-async function retireOne(dir: string, name: string, io: SettingsIo): Promise<void> {
+async function retireOne(dir: string, name: string, io: FileIo): Promise<void> {
   const from = join(dir, name);
   let bytes: Buffer;
   try {
@@ -447,7 +447,7 @@ async function currentUser(dir: string): Promise<KeyedContent | undefined> {
  * left to the loader (which sets it aside), and state keeps the field until a later start. Best
  * effort: a failed write is logged, and the next start tries again.
  */
-async function moveStateToSettings(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
+async function moveStateToSettings(dir: string, io: FileIo, log: MigrationLog): Promise<void> {
   // a state.json that can't be used is left to its loader (it sets it aside)
   const state = await existingState(dir, { write: false });
   if (![...STATE_TO_USER.keys()].some((k) => Object.hasOwn(state, k))) return;
@@ -479,7 +479,7 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
  */
 export async function runMigrationIfNeeded(
   dir: string,
-  ioPart: Partial<SettingsIo> = {},
+  ioPart: Partial<FileIo> = {},
   log: MigrationLog = () => {},
 ): Promise<"none" | "migrated" | "restored"> {
   const io = ioOf(ioPart);

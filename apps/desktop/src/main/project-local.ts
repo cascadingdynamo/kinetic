@@ -19,7 +19,7 @@ import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { KeyedFile, type PlannedWrite, type SettingsIo } from "./keyed-file.js";
+import { type FileIo, KeyedFile, type PlannedWrite } from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
@@ -72,7 +72,7 @@ interface QueuedSet {
  */
 async function openFile(
   folder: string,
-  io: Partial<SettingsIo>,
+  io: Partial<FileIo>,
 ): Promise<{ file: KeyedFile; notice?: Notice }> {
   const none = () => ({ file: KeyedFile.inMemory(folder, LOCAL_FILE, {}) });
   try {
@@ -113,7 +113,7 @@ export class ProjectLocalPrefs {
     /** This folder's key in `lastWrite`. */
     private readonly key: string,
     private file: KeyedFile,
-    private readonly io: Partial<SettingsIo>,
+    private readonly io: Partial<FileIo>,
   ) {}
 
   /** One write at a time (folder check, re-read and write together), in the order asked. */
@@ -127,7 +127,7 @@ export class ProjectLocalPrefs {
    */
   static async load(
     projectDir: string,
-    io: Partial<SettingsIo> = {},
+    io: Partial<FileIo> = {},
   ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
     const folder = resolve(projectDir, LOCAL_DIR);
     const key = await writeKey(projectDir);

@@ -30,6 +30,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import type { FileIo } from "./atomic-file.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
@@ -81,6 +82,8 @@ export interface BridgeServices {
   safeZonesDir?: string | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
+  /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
+  io?: FileIo | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -642,7 +645,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const r = await applyProjectOperation(
         dir,
         op,
-        {},
+        services.io ?? {},
         (inverse) => {
           const p = inverse.payload as { id?: unknown; value?: unknown } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;

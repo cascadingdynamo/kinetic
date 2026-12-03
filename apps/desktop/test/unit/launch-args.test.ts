@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   parseLaunch,
   reportedAppVersion,
+  slowIoMs,
   testHooksEnabled,
   userArgs,
 } from "../../src/main/launch-args.js";
@@ -71,5 +72,20 @@ describe("reportedAppVersion", () => {
     expect(reportedAppVersion("0.5.0", { KINETIC_TEST_APP_VERSION: "" }, true, false)).toBe(
       "0.5.0",
     );
+  });
+});
+
+describe("slowIoMs", () => {
+  it("reads KINETIC_SLOW_IO in an unpackaged build only", () => {
+    expect(slowIoMs({ KINETIC_SLOW_IO: "400" }, false)).toBe(400);
+    expect(slowIoMs({ KINETIC_SLOW_IO: "400" }, true)).toBe(0);
+  });
+  it("is 0 for anything but a positive integer", () => {
+    for (const v of ["abc", "-5", "0", "1.5", ""])
+      expect(slowIoMs({ KINETIC_SLOW_IO: v }, false)).toBe(0);
+    expect(slowIoMs({}, false)).toBe(0);
+  });
+  it("caps at 5000", () => {
+    expect(slowIoMs({ KINETIC_SLOW_IO: "99999" }, false)).toBe(5000);
   });
 });

@@ -11,16 +11,24 @@ import * as fsp from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
 /**
- * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
- * (each temp file and the v1 copy) and `rename` (each atomic replace). Reads go to `node:fs`.
+ * The one seam for the app's file work: the settings stores, the migration and the project
+ * writer all go through it, so a test can fail any step (`writeFile`, `rename`, ...) and the
+ * slow-disk mode (`slowIo`) delays every one. Other reads go to `node:fs`.
  */
-export interface SettingsIo {
+export interface FileIo {
   rename(from: string, to: string): Promise<void>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
   readFile(path: string): Promise<Buffer>;
   /** Deletes a file (none there is fine): a pending file once its changes are saved. */
   rm(path: string): Promise<void>;
+  /** The real path of a file, a symlink followed (rejects when there is none). */
+  realpath(path: string): Promise<string>;
+  /** The mode of a file (rejects when there is none). */
+  stat(path: string): Promise<{ mode: number }>;
+  /** Rejects unless the file allows `mode` (`fs.constants.W_OK`, ...). */
+  access(path: string, mode: number): Promise<void>;
+  chmod(path: string, mode: number): Promise<void>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -34,16 +42,44 @@ async function durableWrite(path: string, data: string | Uint8Array): Promise<vo
   }
 }
 
-export const REAL_IO: SettingsIo = {
+export const REAL_IO: FileIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
   readFile: (path) => fsp.readFile(path),
   rm: (path) => fsp.rm(path, { force: true }),
+  realpath: (path) => fsp.realpath(path),
+  stat: (path) => fsp.stat(path),
+  access: (path, mode) => fsp.access(path, mode),
+  chmod: (path, mode) => fsp.chmod(path, mode),
 };
 
 /** `io` with the real operation for each one a test left out. */
-export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
+export function ioOf(io: Partial<FileIo> = {}): FileIo {
   return { ...REAL_IO, ...io };
+}
+
+/**
+ * `io` with every step waiting `ms` first, as on a slow or busy disk (the test-only slow-disk
+ * mode, `slowIoMs`). Results and failures pass through unchanged.
+ */
+export function slowIo(io: FileIo, ms: number): FileIo {
+  const wait = () => new Promise<void>((r) => setTimeout(r, ms));
+  const slow =
+    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
+    async (...a: A): Promise<R> => {
+      await wait();
+      return f(...a);
+    };
+  return {
+    rename: slow(io.rename),
+    writeFile: slow(io.writeFile),
+    readFile: slow(io.readFile),
+    rm: slow(io.rm),
+    realpath: slow(io.realpath),
+    stat: slow(io.stat),
+    access: slow(io.access),
+    chmod: slow(io.chmod),
+  };
 }
 
 /** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
@@ -102,7 +138,7 @@ const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
     or the indexer can hold a freshly written file. Project writes use the same retry. */
 export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
 
-export async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
+export async function renameWithRetry(io: FileIo, from: string, to: string): Promise<void> {
   for (let attempt = 0; ; attempt++) {
     try {
       await io.rename(from, to);
@@ -139,7 +175,7 @@ export async function writeJsonAtomic(
   dir: string,
   name: string,
   data: unknown,
-  io: SettingsIo,
+  io: FileIo,
 ): Promise<void> {
   await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
 }
@@ -152,7 +188,7 @@ export async function writeJsonAtomic(
 export async function writeTextAtomic(
   path: string,
   text: string | Uint8Array,
-  io: SettingsIo,
+  io: FileIo,
   /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
   { follow = true }: { follow?: boolean } = {},
 ): Promise<void> {
@@ -248,7 +284,7 @@ export function writeJsonSync(
  * to a name that was free. Needs only the folder's permission, not the file's. Returns the name.
  */
 export async function moveToFree(
-  io: SettingsIo,
+  io: FileIo,
   from: string,
   nameOf: (n: number) => string,
   unlink: (path: string) => Promise<void> = (path) => fsp.unlink(path),

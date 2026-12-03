@@ -17,7 +17,7 @@ import {
 import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
-import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
+import { type FileIo, KeyedFile, reasonOf } from "./keyed-file.js";
 import {
   type MigrationLog,
   planMigration,
@@ -26,7 +26,7 @@ import {
 } from "./settings-migrate.js";
 import { StateStore } from "./state.js";
 
-export type { SettingsIo };
+export type { FileIo };
 
 const MAX_RECENT = 10;
 const BAD_VALUES_NOTICE: Notice = { key: "settings.notice.badValues" };
@@ -62,7 +62,7 @@ export const SettingsStores = {
    */
   async load(
     dir: string,
-    io: Partial<SettingsIo> = {},
+    io: Partial<FileIo> = {},
     log: MigrationLog = () => {},
     core: readonly AnySettingDef[] = CORE_SETTINGS,
   ): Promise<LoadedStores> {
@@ -85,7 +85,7 @@ export const SettingsStores = {
 /** The three files, after the migration; their notices, each once. */
 async function loadFiles(
   dir: string,
-  io: Partial<SettingsIo>,
+  io: Partial<FileIo>,
   log: MigrationLog,
 ): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
   try {

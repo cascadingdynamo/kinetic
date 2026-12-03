@@ -10,13 +10,13 @@ import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
+  type FileIo,
   ioOf,
   moveToFree,
   parseJsonText,
   REAL_IO,
   RENAME_RETRY_MS,
   renameWithRetry,
-  type SettingsIo,
   writeJsonAtomic,
   writeJsonSync,
   writeNewFile,
@@ -40,12 +40,12 @@ import {
 } from "./pending-file.js";
 
 export {
+  type FileIo,
   ioOf,
   moveToFree,
   parseJsonText,
   RENAME_RETRY_MS,
   renameWithRetry,
-  type SettingsIo,
   type SyncIo,
   syncFolder,
   writeJsonAtomic,
@@ -110,7 +110,7 @@ export interface ReadOptions {
    */
   backup?: boolean;
   /** The writes the backup (and a restore) make; a test can fail them. */
-  io?: Partial<SettingsIo>;
+  io?: Partial<FileIo>;
   /** Told when a backup couldn't be written (for the log); a backup never fails a load. */
   onBackupError?: (path: string, error: unknown) => void;
   /** For the log: what happened to a pending file (`pending-file.ts`). */
@@ -238,7 +238,7 @@ function passes(code: string | undefined): boolean {
 
 /** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
     (a Windows scanner can, for a moment). */
-async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
+async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await io.readFile(file);
@@ -269,7 +269,7 @@ function refused(code: string): boolean {
 }
 
 /** Puts a moved file back at `to`, unless something is there now. Best effort. */
-async function moveBack(io: SettingsIo, from: string, to: string): Promise<void> {
+async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
   try {
     await fsp.link(from, to);
     await fsp.unlink(from);
@@ -291,7 +291,7 @@ async function moveBack(io: SettingsIo, from: string, to: string): Promise<void>
 async function replaceUnreadable<T>(
   file: string,
   saved: { value: T; bytes: Buffer },
-  io: SettingsIo,
+  io: FileIo,
 ): Promise<JsonRead<T>> {
   const unsaved = {
     kind: "restored" as const,
@@ -338,7 +338,7 @@ async function readBackup<T>(
  * can't. The
  * backup is the app's own file: written onto that name itself, never through a symlink there.
  */
-async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+async function refreshBackup(file: string, bytes: Buffer, io: FileIo): Promise<void> {
   const path = `${file}.backup`;
   try {
     const own = !(await fsp.lstat(path)).isSymbolicLink();
@@ -438,7 +438,7 @@ export class KeyedFile {
     private readonly dir: string,
     private readonly name: KeyedFileName,
     private content: KeyedContent,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     /** True when the file couldn't be read or set aside: changes stay in memory, never written. */
     private readonly memoryOnly: boolean,
   ) {}
@@ -447,7 +447,7 @@ export class KeyedFile {
   static async load(
     dir: string,
     name: KeyedFileName,
-    ioPart: Partial<SettingsIo> = {},
+    ioPart: Partial<FileIo> = {},
     /** How the folder and a broken file are treated (see `readJsonFile`). */
     options: ReadOptions = {},
   ): Promise<{
@@ -474,7 +474,7 @@ export class KeyedFile {
   private static async open(
     dir: string,
     name: KeyedFileName,
-    ioPart: Partial<SettingsIo>,
+    ioPart: Partial<FileIo>,
     options: ReadOptions,
   ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
     const io = ioOf(ioPart);
