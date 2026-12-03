@@ -224,6 +224,39 @@ export class SettingsService {
     stores.user.onSaveFailed = once;
     stores.machine.onSaveFailed = once;
     stores.state.onSaveFailed = once;
+    // a file locked at the start: said once if it lasts, announced once it reads again
+    for (const store of [stores.user, stores.machine, stores.state])
+      store.onLateNotice = (n) => this.lateNotice(n);
+    stores.user.onReloaded = () => this.announce("user");
+    stores.machine.onReloaded = () => this.announce("machine");
+  }
+
+  private noticeSaid = false;
+  private readonly noticeListeners = new Set<(notice: Notice) => void>();
+  private noticeWaiting: Notice | undefined;
+
+  /** One notice after the start, once a session (a file still locked after 30 s). */
+  private lateNotice(n: Notice): void {
+    if (this.noticeSaid) return;
+    this.noticeSaid = true;
+    if (this.noticeListeners.size === 0) this.noticeWaiting = n;
+    for (const l of this.noticeListeners) l(n);
+  }
+
+  /** Calls `cb` with a notice raised after the start (one held back until someone listens). */
+  onNotice(cb: (notice: Notice) => void): () => void {
+    this.noticeListeners.add(cb);
+    const waiting = this.noticeWaiting;
+    this.noticeWaiting = undefined;
+    if (waiting) cb(waiting);
+    return () => this.noticeListeners.delete(cb);
+  }
+
+  /** Ends the background reads of locked files (the app quits); their pending files stay. */
+  stop(): void {
+    this.stores.user.stop();
+    this.stores.machine.stop();
+    this.stores.state.stop();
   }
 
   /** Called the first time any of the three files fails a save nobody else reports (once per

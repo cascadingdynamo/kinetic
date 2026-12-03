@@ -125,7 +125,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }
   markRunning(userData);
-  app.on("will-quit", () => markCleanExit(userData));
+  app.on("will-quit", () => {
+    // a locked settings file is no longer tried; its pending file waits for the next start
+    settings.stop();
+    markCleanExit(userData);
+  });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());

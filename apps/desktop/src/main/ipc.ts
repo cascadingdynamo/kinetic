@@ -518,6 +518,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (wc && listening) wc.send("app:notice", notice);
     else queue(notice);
   };
+  // a settings file still locked 30 s after the start: one toast (keyed-file.ts, pending-file.ts)
+  const offNotice = services.settings.onNotice((n) => notifyUi(n));
 
   async function runRequest(dir: string, restore: boolean): Promise<void> {
     const wc = uiContents();
@@ -709,6 +711,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     },
     dispose() {
       offChanged();
+      offNotice();
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);

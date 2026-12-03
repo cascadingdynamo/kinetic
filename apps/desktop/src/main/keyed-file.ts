@@ -21,6 +21,18 @@ import {
   writeNewFile,
   writeTextAtomic,
 } from "./atomic-file.js";
+import {
+  addToPending,
+  applyPending,
+  emptyPending,
+  LOCKED_NOTICE,
+  LockWatch,
+  type PendingChanges,
+  readPending,
+  removePending,
+  writePending,
+  writePendingSync,
+} from "./pending-file.js";
 
 export {
   ioOf,
@@ -72,6 +84,9 @@ export type JsonRead<T> =
   /** Broken and set aside as for "reset", and its backup read instead (written back in its place
       unless `memoryOnly`). */
   | { kind: "restored"; value: T; notice: Notice; memoryOnly: boolean }
+  /** Held by another program after the retries (`backup` files only), in a folder that can be
+      written: the backup's value (undefined: none), changes go to `<name>.pending` meanwhile. */
+  | { kind: "locked"; value: T | undefined }
   /** Broken, and left where it is (`setAside: false`): never written until it reads again. */
   | { kind: "broken" };
 
@@ -129,12 +144,16 @@ export async function readJsonFile<T>(
     if (createDir) await fsp.mkdir(dir, { recursive: true });
     bytes = await readWithRetry(io, file);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT") return { kind: "missing" };
     const saved = backup && setAside ? await readBackup(file, parse) : undefined;
+    // held by another program (still locked after the retries): never moved. Its backup (or
+    // the defaults) until it reads, and this session's changes beside it (`pending-file.ts`),
+    // where the folder can be written
+    if (backup && setAside && !REFUSED.has(code) && (await canWrite(dir)))
+      return { kind: "locked", value: saved?.value };
     if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
-    // held by another program (still locked after the retries): never moved; its backup's
-    // values for this session only
-    if (!REFUSED.has((e as NodeJS.ErrnoException).code ?? ""))
+    if (!REFUSED.has(code))
       return {
         kind: "restored",
         value: saved.value,
@@ -218,6 +237,16 @@ async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
       if (wait === undefined || !PASSING.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
+  }
+}
+
+/** True when files can be created in `dir` (a pending file could be written there). */
+async function canWrite(dir: string): Promise<boolean> {
+  try {
+    await fsp.access(dir, fsp.constants.W_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -414,10 +443,20 @@ export type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
   removed?: readonly string[];
 };
 
+/** A keyed file's content as written. */
+const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
+
 export class KeyedFile {
   private readonly writes = new WriteQueue();
   /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
   private readonly pending: PlannedWrite[] = [];
+  /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
+      that reads the file again (`pending-file.ts`). */
+  private lock: { changes: PendingChanges; watch: LockWatch } | undefined;
+  /** A notice that comes after the start (the file still locked after 30 s). */
+  onLateNotice: ((notice: Notice) => void) | undefined;
+  /** Called once the locked file read and the values became its, with the changes on top. */
+  onReloaded: (() => void) | undefined;
 
   private constructor(
     private readonly dir: string,
@@ -436,10 +475,27 @@ export class KeyedFile {
     /** How the folder and a broken file are treated (see `readJsonFile`). */
     options: ReadOptions = {},
   ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
+    const r = await KeyedFile.open(dir, name, ioPart, options);
+    // the app's own files: changes left from a session that ended while the file was locked
+    if (options.backup) await r.file.takePending();
+    return r;
+  }
+
+  private static async open(
+    dir: string,
+    name: KeyedFileName,
+    ioPart: Partial<SettingsIo>,
+    options: ReadOptions,
+  ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
     const io = ioOf(ioPart);
     const read = await readJsonFile(dir, name, parseKeyed, { io: ioPart, ...options });
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
+      case "locked": {
+        const file = new KeyedFile(dir, name, read.value ?? empty(), io, false);
+        file.watchLock();
+        return { file, read: read.kind };
+      }
       case "ok":
         return { file: new KeyedFile(dir, name, read.value, io, false), read: read.kind };
       case "missing":
@@ -471,6 +527,92 @@ export class KeyedFile {
   /** True when changes stay in memory and are never written (see `load`). */
   get isMemoryOnly(): boolean {
     return this.memoryOnly;
+  }
+
+  private get path(): string {
+    return join(this.dir, this.name);
+  }
+
+  /** The file is locked: changes go to the pending file until a background read succeeds. */
+  private watchLock(): void {
+    this.lock = {
+      changes: emptyPending(),
+      watch: new LockWatch(
+        this.path,
+        this.io,
+        (bytes) => this.writes.run(() => this.lockFreed(bytes)),
+        () => this.onLateNotice?.(LOCKED_NOTICE),
+      ),
+    };
+  }
+
+  /** Ends the background reads of a locked file (the app quits); the pending file stays. */
+  stop(): void {
+    this.lock?.watch.stop();
+  }
+
+  /**
+   * At the start: puts the changes a pending file holds on top of the values, then (unless the
+   * file is still locked, or memory-only) saves them and deletes the pending file.
+   */
+  private async takePending(): Promise<void> {
+    const changes = await readPending(this.path);
+    if (!changes) return;
+    const values = applyPending(this.content.values, changes);
+    if (this.lock) {
+      this.lock.changes = changes;
+      this.content = { ...this.content, values };
+      return;
+    }
+    if (this.memoryOnly) {
+      this.content = { ...this.content, values };
+      return;
+    }
+    const next = { ...this.content, values };
+    try {
+      await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
+      await removePending(this.path);
+    } catch {
+      // the pending file stays, and the next start tries again
+    }
+    this.content = next;
+  }
+
+  /**
+   * The locked file read again (in the write queue): its values with this session's changes on
+   * top are saved, the pending file deleted, and saving goes back to normal. False to try later.
+   */
+  private async lockFreed(bytes: Buffer): Promise<boolean> {
+    const lock = this.lock;
+    if (!lock) return true;
+    let read: KeyedContent | undefined;
+    try {
+      read = parseKeyed(parseJsonText(bytes));
+    } catch {
+      // not JSON: below
+    }
+    let next: KeyedContent;
+    if (read) next = { ...read, values: applyPending(read.values, lock.changes) };
+    else {
+      // broken: kept as .corrupt; what this session uses (backup and changes) takes its place
+      const target = await fsp.realpath(this.path);
+      await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+      next = this.content;
+    }
+    try {
+      await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
+    } catch {
+      return false;
+    }
+    await removePending(this.path).catch(() => {});
+    this.lock = undefined;
+    this.content = next;
+    try {
+      this.onReloaded?.();
+    } catch {
+      // listeners must not undo the save
+    }
+    return true;
   }
 
   /** In memory only, never written: for a session whose files couldn't be updated. */
@@ -523,14 +665,24 @@ export class KeyedFile {
     const plans = [...this.pending, ...later];
     if (this.memoryOnly || plans.length === 0) return;
     let values: Record<string, unknown> = { ...this.content.values };
+    let changes = this.lock?.changes;
     for (const plan of plans) {
       try {
         const { patch = {}, removed = [] } = plan(values);
         values = { ...values, ...patch };
         for (const id of removed) delete values[id];
+        if (changes) changes = addToPending(changes, patch, removed);
       } catch {
         // the rest is still worth writing
       }
+    }
+    if (this.lock && changes) {
+      // locked: the changes go beside it, as every write does meanwhile
+      if (writePendingSync(this.dir, this.name, changes)) {
+        this.lock.changes = changes;
+        this.content = { ...this.content, values };
+      }
+      return;
     }
     const next = { ...this.content, values };
     if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
@@ -585,7 +737,12 @@ export class KeyedFile {
     const values = { ...this.content.values, ...patch };
     for (const id of removed) delete values[id];
     const next = { ...this.content, values };
-    if (!this.memoryOnly) {
+    if (this.lock) {
+      // locked: only this session's changes, beside it; never the file or its backup
+      const changes = addToPending(this.lock.changes, patch, removed);
+      await writePending(this.path, changes, this.io);
+      this.lock.changes = changes;
+    } else if (!this.memoryOnly) {
       await writeJsonAtomic(
         this.dir,
         this.name,

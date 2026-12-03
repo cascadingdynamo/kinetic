@@ -867,7 +867,7 @@ describe("a settings file that can't be read", () => {
     chmodSync(dir, 0o755);
   });
 
-  it("a file locked the whole time (EBUSY) is never moved: the backup's values in memory only (I-B)", async () => {
+  it("a file locked the whole time (EBUSY) is never moved: the backup's values, changes kept aside (I-B)", async () => {
     writeFileSync(join(dir, "settings.json.backup"), good);
     writeFileSync(file(), original);
     const r = await load({
@@ -876,8 +876,10 @@ describe("a settings file that can't be read", () => {
         return readFileSync(path);
       },
     });
-    expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
-    expect(r.file.isMemoryOnly).toBe(true);
+    r.file.stop();
+    // no notice yet (one comes if it is still locked after 30 s: settings-pending.test.ts)
+    expect(r.notice).toBeUndefined();
+    expect(r.file.isMemoryOnly).toBe(false);
     expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
     expect(readFileSync(file(), "utf8")).toBe(original);
     expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);

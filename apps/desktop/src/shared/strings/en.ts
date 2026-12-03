@@ -83,6 +83,11 @@ export const en = {
     slot: "toast",
     note: "Warning toast at start: a settings or app state file couldn't be used, and the copy Kinetic kept from the last clean start is in use, but the file couldn't be replaced (a read-only or locked folder), so changes made now stay until Kinetic closes.",
   },
+  "settings.notice.locked": {
+    text: "Settings file is busy, so changes are kept until it's free",
+    slot: "toast",
+    note: "Warning toast, at most once a session: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once it can read it again.",
+  },
   "settings.notice.reset": {
     text: "Settings were damaged and reset to defaults; a copy was kept",
     slot: "toast",
