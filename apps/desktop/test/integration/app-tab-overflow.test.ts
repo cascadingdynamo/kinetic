@@ -987,7 +987,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
       // saved narrow (the dock saves a moment after a layout change), then launched again
       const saved = (await a.ui(`${STATE}.group`)) as number;
       await a.waitFor(
-        `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
+        `window.kinetic.state.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
       );
       apps.splice(apps.indexOf(a), 1);
       await a.quit();

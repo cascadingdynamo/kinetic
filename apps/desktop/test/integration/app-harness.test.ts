@@ -298,7 +298,7 @@ describe("app harness", () => {
   });
 
   const saved = (a: AppHarness) =>
-    JSON.parse(readFileSync(join(a.userDataDir, "settings.json"), "utf8")) as {
+    JSON.parse(readFileSync(join(a.userDataDir, "state.json"), "utf8")) as {
       recent: string[];
       lastProject?: string;
       layout?: unknown;
@@ -311,7 +311,7 @@ describe("app harness", () => {
     expect(saved(a).lastProject).toBe(EXAMPLE_PROJECT);
   });
 
-  it("whenSettled: a layout change is in settings.json once it returns (the delayed autosave)", async () => {
+  it("whenSettled: a layout change is in state.json once it returns (the delayed autosave)", async () => {
     const a = await start();
     await a.whenSettled();
     await a.ui('window.__kineticLayout.closePanel("checks"); 0');
