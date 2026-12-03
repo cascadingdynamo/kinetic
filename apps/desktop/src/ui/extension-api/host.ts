@@ -803,9 +803,11 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       if (!o || typeof id !== "string") throw new Error("A settings section needs an id");
       own("Settings section", id);
       if (!SECTION_ID.test(id)) throw new Error(`Settings section "${id}" is not <owner>.<name>`);
-      const order = o.order ?? DEFAULT_SECTION_ORDER;
-      if (typeof order !== "number" || !Number.isFinite(order))
+      const asked = o.order ?? DEFAULT_SECTION_ORDER;
+      if (typeof asked !== "number" || !Number.isFinite(asked))
         throw new Error(`Settings section "${id}": order must be a number`);
+      // always after Kinetic's own sections: an extension orders only among extensions
+      const order = Math.max(asked, Math.max(...CORE_SECTIONS.map((c) => c.order)) + 1);
       const title = ownKey(owner, `Settings section "${id}": title`, o.title);
       const tab = oneOf(`Settings section "${id}": tab`, o.tab, TABS);
       if (
@@ -967,7 +969,10 @@ export function activateExtensions(
   };
   for (const ext of list) {
     const id = safely(() => ext.id, "?");
-    if (reserved.has(id) || activeOwners.has(id)) {
+    // a built-in's id is its own only: never another module's, running or not
+    const takesBuiltIn =
+      BUILT_IN_EXTENSIONS.some((e) => e.id === id) && !BUILT_IN_EXTENSIONS.includes(ext);
+    if (reserved.has(id) || activeOwners.has(id) || takesBuiltIn) {
       fail(ext, id, () => {}, new Error(`the id "${id}" is Kinetic's own or already in use`));
       continue;
     }

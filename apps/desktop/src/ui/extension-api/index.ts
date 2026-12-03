@@ -157,7 +157,7 @@ export interface ApiSettingsSection {
   /** A strings key of the owner's (a `title` slot), never text. */
   title: string;
   tab: "app" | "project";
-  /** Sort order within its tab, lowest first; default 1000 (after Kinetic's own). */
+  /** Sort order within its tab, lowest first; default 1000. Always after Kinetic's own sections: a lower order is moved there. */
   order?: number;
 }
 

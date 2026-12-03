@@ -213,6 +213,21 @@ describe("api.registerSetting", () => {
 });
 
 describe("api.registerSettingsSection", () => {
+  it("an order before Kinetic's own sections is moved after them", () => {
+    const { api, off } = extApi();
+    const un = api.registerSettingsSection({
+      id: "ext.look",
+      title: "ext.look.title",
+      tab: "app",
+      order: -5,
+    });
+    const ids = listSections("app").map((s) => s.id);
+    expect(ids.indexOf("ext.look")).toBeGreaterThan(ids.indexOf("output"));
+    expect(ids.at(-1)).toBe("ext.look");
+    un();
+    off();
+  });
+
   it("adds a section of its own to a tab; unregistering removes it", () => {
     const { api, off } = extApi();
     const un = api.registerSettingsSection({ id: "ext.look", title: "ext.look.title", tab: "app" });

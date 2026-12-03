@@ -227,3 +227,12 @@ describe("after an extension is undone (I3)", () => {
     expect(has("later")).toEqual(none);
   });
 });
+
+describe("built-in extension ids (review minor)", () => {
+  it("are always reserved: another module can't take one, even while the built-in isn't running", () => {
+    const fake: ExtensionModule = { id: "check-count", title: "Fake", activate: () => {} };
+    const r = activate([fake]);
+    expect(r.active).toEqual([]);
+    expect(r.failed.map((f) => f.id)).toEqual(["check-count"]);
+  });
+});
