@@ -5,7 +5,7 @@
  * closes it. Nothing in the strip moves as it narrows or when the list opens.
  * Set KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the open list.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -13,6 +13,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  newProfileDir,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -923,5 +924,85 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
     a.input({ type: "keyUp", keyCode: "Escape" });
     await a.settle();
     expect(await a.errors()).toEqual([]);
+  });
+});
+
+describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
+  const STRIP_OF = `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-tabs-and-actions-container')`;
+  const GROUP = `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-groupview')`;
+  /** the Inspector's strip: its title and X shown, nothing kept for a button that never shows */
+  const STATE = `(() => {
+    const s = ${STRIP_OF}, c = s.querySelector('.dv-tab'), m = s.querySelector('.k-tab-more');
+    return { group: Math.round(${GROUP}.getBoundingClientRect().width),
+      title: c.querySelector('.k-tab-title').getBoundingClientRect().width,
+      x: getComputedStyle(c.querySelector('.k-tab-close')).display,
+      bare: c.classList.contains('k-tab-bare'), aside: m.classList.contains('k-tab-more--aside'),
+      right: c.getBoundingClientRect().right, end: s.getBoundingClientRect().right };
+  })()`;
+  type S = {
+    group: number;
+    title: number;
+    x: string;
+    bare: boolean;
+    aside: boolean;
+    right: number;
+    end: number;
+  };
+  const expectWhole = (s: S) => {
+    const at = `at ${s.group}px`;
+    expect(s.title, `title ${at}`).toBeGreaterThan(0);
+    expect(s.x, `X ${at}`).not.toBe("none");
+    expect(s.bare, at).toBe(false);
+    expect(s.aside, `no room kept for the button ${at}`).toBe(true);
+    expect(s.right, `inside the strip ${at}`).toBeLessThanOrEqual(s.end + 0.5);
+  };
+  /** Drags the Inspector's left divider until its group is `w` px wide (2 px). */
+  const resize = async (a: AppHarness, w: number) => {
+    const g = (await a.ui(rectOf(GROUP))) as Rect;
+    let x = Math.round(g.x - 2);
+    const y = Math.round(g.y + 200);
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    for (let i = 0; i < 400; i++) {
+      const now = ((await a.ui(rectOf(GROUP))) as Rect).w;
+      if (Math.abs(now - w) <= 2) break;
+      x += now > w ? 2 : -2;
+      a.input({ type: "mouseMove", x, y });
+      await a.settle();
+    }
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.settle();
+  };
+
+  it("keeps its title and X at 150px, at 60px and back at 150px; and after a relaunch at 60px", async () => {
+    const dir = newProfileDir();
+    try {
+      const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir: dir });
+      apps.push(a);
+      await a.waitFor(READY);
+      await a.settle();
+      for (const w of [150, 60, 150, 60]) {
+        await resize(a, w);
+        expectWhole((await a.ui(STATE)) as S);
+      }
+      // saved narrow (the dock saves a moment after a layout change), then launched again
+      const saved = (await a.ui(`${STATE}.group`)) as number;
+      await a.waitFor(
+        `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
+      );
+      apps.splice(apps.indexOf(a), 1);
+      await a.quit();
+      const b = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir: dir });
+      apps.push(b);
+      await b.waitFor(READY);
+      await b.settle();
+      const s = (await b.ui(STATE)) as S;
+      expect(Math.abs(s.group - saved)).toBeLessThanOrEqual(2);
+      expectWhole(s);
+      expect(await b.errors()).toEqual([]);
+    } finally {
+      // the app goes before its profile folder does
+      for (const x of apps.splice(0)) await x.quit();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

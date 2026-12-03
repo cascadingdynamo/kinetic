@@ -80,6 +80,43 @@ describe("fitTabs", () => {
     expect(fitTabs({ widths: [40], active: 0, room: 52, more: 47 }).button).toBe(false);
   });
 
+  it("a group's only tab keeps no room for the button: nothing can be hidden, so it never shows", () => {
+    // the Inspector alone in a narrow column: "Inspector ✕" is 97 wide, 39 without its title
+    const lone = { widths: [97], active: 0, more: 45, least: 39, slim: 22, bare: 13 };
+    // wide enough: whole
+    expect(fitTabs({ ...lone, room: 150 })).toEqual({
+      shown: [true],
+      cap: null,
+      button: false,
+      slim: false,
+      bare: false,
+    });
+    // narrower than the tab: its title is cut to the whole room, its X stays
+    expect(fitTabs({ ...lone, room: 60 })).toEqual({
+      shown: [true],
+      cap: 60,
+      button: false,
+      slim: false,
+      bare: false,
+    });
+    // narrower than the tab without its title: only then does the X go
+    expect(fitTabs({ ...lone, room: 30 })).toEqual({
+      shown: [true],
+      cap: 13,
+      button: false,
+      slim: false,
+      bare: true,
+    });
+    // narrower than even that: capped to the room
+    expect(fitTabs({ ...lone, room: 10 })).toEqual({
+      shown: [true],
+      cap: 10,
+      button: false,
+      slim: false,
+      bare: false,
+    });
+  });
+
   it("a narrowing strip never widens the cut shown tab (its title does not come back)", () => {
     // fractional widths, as measured: the cap stays at the bare width rounded up. (Down to
     // the chevron's room: narrower, the button steps aside and the tab takes the strip.)

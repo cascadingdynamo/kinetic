@@ -5,7 +5,8 @@
    tab had to go (a narrowing strip never brings a tab in). Each pass stops at the first tab that
    does not fit, so no later, smaller tab slips into a gap. Once any tab is hidden, the tabs keep
    clear of the overflow button at the strip's end; a shown tab wider than that room alone is
-   capped to it (its title ends in an ellipsis). The button is the only way to the hidden tabs
+   capped to it (its title ends in an ellipsis); a group's only tab keeps no room for a button
+   that never shows (nothing can be hidden). The button is the only way to the hidden tabs
    by keyboard and screen reader, so in a narrower strip it wins: first the shown tab gives up
    its close button (closing stays on Delete, the tab menu, the Window menu and the overflow
    list, which then lists it first: tab-overflow.ts), then the button its count (the chevron
@@ -71,13 +72,18 @@ export function fitTabs({
     /** the button `b` wide leaves the shown tab `need` */
     const fits = (b: number, need: number) => room - b + SLACK >= need;
     const cap = (b: number) => Math.max(0, Math.floor(room - b));
-    if (fits(more, least)) return { shown, cap: cap(more), button: true, ...all };
+    // a group's only tab: nothing can be hidden, so there is no button and no room is kept for
+    // one (v0.7.2 kept it, and a lone tab in a narrow column went bare for an invisible button)
+    const alone = widths.length === 1;
+    const whole = alone ? 0 : more;
+    if (fits(whole, least)) return { shown, cap: cap(whole), button: !alone, ...all };
     // once bare, the tab stays at its bare width: the room its close button (then the button's
     // count) gives back does not bring the title back while the strip narrows (rounded down, so
     // the cap is the same at every width; at most the SLACK over the button, as `fits` allows)
     const held = Math.max(0, Math.floor(bare));
-    if (fits(more, bare)) return { shown, cap: held, button: true, slim: false, bare: true };
-    if (fits(slim, bare)) return { shown, cap: held, button: true, slim: true, bare: true };
+    if (fits(whole, bare)) return { shown, cap: held, button: !alone, slim: false, bare: true };
+    if (!alone && fits(slim, bare))
+      return { shown, cap: held, button: true, slim: true, bare: true };
     const over = own > room + SLACK ? Math.max(0, Math.floor(room)) : null;
     return { shown, cap: over, button: false, ...all };
   }
