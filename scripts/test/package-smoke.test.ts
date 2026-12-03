@@ -12,11 +12,17 @@ const root = join(import.meta.dirname, "../..");
 const smoke = join(root, "scripts/package/smoke.sh");
 const hasJq = spawnSync("jq", ["--version"]).status === 0;
 
-const dir = mkdtempSync(join(tmpdir(), "kinetic-smoke-test-"));
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+const enabled = process.platform === "linux" && hasJq;
+// Made only where the tests run: a skipped file never runs its afterAll, so a folder made at load
+// time stayed behind on Windows and on Linux without jq (the temp guard caught it).
+const dir = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-test-")) : "";
+afterAll(() => {
+  if (dir) rmSync(dir, { recursive: true, force: true });
+});
 
 const script = (name: string, body: string) => {
   const p = join(dir, name);
+  if (!enabled) return p;
   writeFileSync(p, `#!/usr/bin/env bash\n${body}`);
   chmodSync(p, 0o755);
   return p;
@@ -57,7 +63,7 @@ const runSmoke = (want: string, env: Record<string, string> = {}, bin = launcher
     env: { PATH: `${dir}:${process.env.PATH}`, TMPDIR: dir, ...env },
   });
 
-describe.skipIf(process.platform !== "linux" || !hasJq)("smoke.sh", () => {
+describe.runIf(enabled)("smoke.sh", () => {
   it("fails on a sandbox mismatch and prints the hint it was given", () => {
     const r = runSmoke("false", { SMOKE_SANDBOX_HINT: "the runner image changed" });
     expect(r.status).toBe(1);

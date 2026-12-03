@@ -99,8 +99,15 @@ describe("git-config guard (pre-commit)", () => {
     expect(() => execFileSync("sh", ["-n", GUARD])).not.toThrow();
   });
   it("hook files are checked out with LF line ends on every OS", () => {
-    const attrs = readFileSync(join(__dirname, "../../../.gitattributes"), "utf8");
-    expect(attrs).toMatch(/^\.githooks\/\*\* text eol=lf$/m);
-    expect(attrs).toMatch(/^\*\.sh text eol=lf$/m);
+    // what git applies, not the file's wording (scripts/test/line-endings.test.ts covers the rest)
+    const env: NodeJS.ProcessEnv = { ...process.env };
+    for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[k];
+    const files = [".githooks/pre-commit", ".githooks/git-config-guard.sh", "scripts/x.sh"];
+    const out = execFileSync("git", ["check-attr", "eol", "--", ...files], {
+      cwd: join(__dirname, "../../.."),
+      env,
+      encoding: "utf8",
+    });
+    expect(out.trim().split("\n")).toEqual(files.map((f) => `${f}: eol: lf`));
   });
 });

@@ -107,7 +107,7 @@ describe("openInEditor", () => {
     expect(spawn).toHaveBeenCalledWith("kate", [
       "--line",
       "4",
-      expect.stringMatching(/components\/c\.ts$/),
+      expect.stringMatching(/components[\\/]c\.ts$/),
     ]);
     await expect(
       openInEditor({ dir, editorCommand: "kate {file}", spawn }, join(d, "outside.ts")),

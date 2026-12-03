@@ -516,7 +516,8 @@ describe("release workflow", () => {
 
   it("expects the sandbox on everywhere except the AppImage on 24.04", () => {
     const dir = mkdtempSync(join(tmpdir(), "kinetic-smoke-action-"));
-    const appImage = join(dir, "Kinetic-1.2.3-linux-x64.AppImage");
+    // as bash spells it ($DIR/...), also on Windows, where join() would use backslashes
+    const appImage = `${dir}/Kinetic-1.2.3-linux-x64.AppImage`;
     writeFileSync(appImage, "");
     const launches = (os: string) => {
       const out: string[] = [];

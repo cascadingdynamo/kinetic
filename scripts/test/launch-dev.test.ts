@@ -96,7 +96,9 @@ function run(f: ReturnType<typeof fixture>, extra: string[] = []) {
 const dialogs = (f: ReturnType<typeof fixture>) =>
   existsSync(f.dialogLog) ? readFileSync(f.dialogLog, "utf8") : "";
 
-describe("dev menu launcher (launch-dev.mjs)", () => {
+// Only the Linux menu entry starts it (install-dev-launcher.mjs refuses elsewhere), and its fakes
+// are shebang scripts, which Windows cannot run.
+describe.runIf(process.platform === "linux")("dev menu launcher (launch-dev.mjs)", () => {
   it("rebuilds when a source is newer than dist/main.cjs", () => {
     const f = fixture();
     const fresh = new Date(Date.now() + 5_000);

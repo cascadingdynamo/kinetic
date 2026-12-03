@@ -129,6 +129,19 @@ describe.each([
     await until(a, READY);
     return a;
   };
+  /**
+   * Skips a test that needs the whole window on a screen smaller than it: Windows shrinks such a
+   * window to fit, and the Windows CI runner's screen is 1024x768 (Linux tests run on a
+   * 2600x1700 virtual display).
+   */
+  const needsFullSize = async (a: AppHarness, ctx: { skip: (note?: string) => void }) => {
+    const got = (await a.ui("[screen.availWidth, screen.availHeight]")) as [number, number];
+    // Windows only: elsewhere a small screen is a broken test setup, and the test must fail
+    if (process.platform === "win32" && (got[0] < width || got[1] < height))
+      ctx.skip(
+        `the screen (${got[0]}x${got[1]} available) is smaller than this ${width}x${height} window`,
+      );
+  };
   const relaunch = async (a: AppHarness) => {
     const dir = a.userDataDir;
     apps.splice(apps.indexOf(a), 1);
@@ -242,22 +255,26 @@ describe.each([
     expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
   });
 
-  it("a settings file the app may not read → the app starts with defaults and says so", async () => {
-    const dir = tmpUserData();
-    const file = join(dir, "settings.json");
-    writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
-    chmodSync(file, 0o000);
-    try {
-      const a = await start(dir);
-      await until(
-        a,
-        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read (permission denied)"))`,
-      );
-      expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
-    } finally {
-      chmodSync(file, 0o644);
-    }
-  });
+  // chmod 0o000 makes nothing unreadable on Windows (nor for root)
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "a settings file the app may not read → the app starts with defaults and says so",
+    async () => {
+      const dir = tmpUserData();
+      const file = join(dir, "settings.json");
+      writeFileSync(file, JSON.stringify({ version: 1, uiScale: 1.5 }));
+      chmodSync(file, 0o000);
+      try {
+        const a = await start(dir);
+        await until(
+          a,
+          `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read (permission denied)"))`,
+        );
+        expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+    },
+  );
 
   it("Window menu reopens a closed panel", async () => {
     const a = await start();
@@ -439,8 +456,9 @@ describe.each([
     ).toBe("flex");
   });
 
-  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async () => {
+  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async (ctx) => {
     const a = await start(tmpUserData());
+    await needsFullSize(a, ctx);
     const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
     // The suggestion is decided as the saved layout is restored (Dock.tsx suggestCompactOnce),
     // which start() has waited for; settle() lets a toast it raised render.
@@ -492,8 +510,9 @@ describe.each([
     expect((await settings(b)).userPresets).toHaveLength(1);
   });
 
-  it("double-click a divider evens both sides (within 2 px)", async () => {
+  it("double-click a divider evens both sides (within 2 px)", async (ctx) => {
     const a = await start();
+    await needsFullSize(a, ctx);
     const pr = (await a.ui(groupRect("checks"))) as Rect;
     const pv = (await a.ui(groupRect("preview"))) as Rect;
     expect(Math.abs(pr.w - pv.w)).toBeGreaterThan(20);

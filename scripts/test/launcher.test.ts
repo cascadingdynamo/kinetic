@@ -30,7 +30,17 @@ function run(f: ReturnType<typeof fixture>, dataHome: string) {
   );
 }
 
-describe("dev launcher", () => {
+describe("dev launcher on Windows", () => {
+  it.runIf(process.platform === "win32")("refuses, and says how to start the app", () => {
+    const r = run(fixture(), join(tmp, "data"));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/for Linux desktops.*npm run desktop:dev/);
+    expect(existsSync(join(tmp, "data"))).toBe(false);
+  });
+});
+
+// A freedesktop menu entry: Linux only (the script refuses elsewhere, tested above).
+describe.runIf(process.platform === "linux")("dev launcher", () => {
   it("launcher Exec runs launch-dev.mjs through Electron as Node, with Terminal=false", () => {
     const f = fixture();
     const data = join(tmp, "data");
