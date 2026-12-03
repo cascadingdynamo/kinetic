@@ -91,6 +91,7 @@ ChangeBy = "you" | "ai" | `extension:${owner}` | "outside"
 - **History list:** a small panel (registry) listing entries newest first, each an icon for its source (you, AI, extension, outside, code) and its label; clicking an entry undoes back to it (one batch of undos). Sources are icons with the words in the tooltip, per the badge rule.
 - **Crash reports** get the last 50 entries as type, ids and source, never values (`recordOperation`).
 - History still lasts one session (§7.4); snapshots cover across sessions.
+- **Two tracks ([owner](#owner-decisions-after-approval-2026-12-03)).** Ctrl+Z undoes only your own changes (your edits, Code panel typing, extension actions you start); agent changes and edits by other programs are a second track with its own Undo (a command and shortcut, and the History list). The History list shows both in one timeline. Undo applies an entry's inverse to the current document, value by value; if the other track changed one of the same values since, Undo asks whether to undo both or leave it. This replaces "one Ctrl+Z order" above for anything not yours.
 
 ### 4.4 Format v2 and the first migration
 
@@ -124,7 +125,7 @@ A panel (registry) with a track header column and a time area.
 - **Edits:** move (drag body, also across tracks), trim (drag edges, large grab areas), split at the playhead (S), delete (Delete), snapping to frames, clip edges, keyframes and the playhead, with a magnet toggle (#11). Overlaps are refused by the operation; the drag shows the nearest legal spot instead of letting go into a refusal.
 - **#11:** ripple is commands, not a mode (ripple delete, ripple trim with a modifier key); groups move and select together (`setClipGroup`). Both pending the owner's answer.
 - **Keyframes:** each clip row shows diamonds for its keys; a clip can expand into one lane per animated value. Diamond shape shows the easing (§8).
-- **Ruler:** the kit `Scrubber` (shared with the Preview's scrub bar) with in/out handles (#46, I and O; the range is project-local, Preview plays or loops it).
+- **Ruler:** the kit `Scrubber` (shared with the Preview's scrub bar) with in/out handles (#46, I and O; the range is project-local, Preview plays or loops it). Time shows in seconds, timecode or frames by a user setting, seconds by default (#53, [owner](#owner-decisions-after-approval-2026-12-03)).
 - **Navigation:** the kit `Viewport` (shared with the Preview's zoom): two-finger scroll pans, pinch and Ctrl+wheel zoom around the pointer, keys zoom to fit and to the playhead.
 - **Non-drag twins:** keys nudge the selected clips by 1 frame (10 with Shift), trim to the playhead, move to the next or previous track; every value is typeable in the Inspector. #51 (next or previous edit point) and #52 (next or previous keyframe) are commands. Keys are chosen in the plan from the free set (ADR 0005); ←/→ stay frame step.
 - **No shifts:** the header column has a fixed width, lanes keep their height when a badge or toggle changes, expanding a clip's lanes pushes only content below it and keeps the clicked row in place.
@@ -283,3 +284,10 @@ All ten open questions were answered with the recommended option, and every buil
 8. Changing an animated value at a frame with no keyframe adds a keyframe there.
 9. A component that doesn't declare its size gets a small move, rotate and scale handle at its anchor; components that do get a full box.
 10. Track lock, hide and mute are saved in the project (export leaves out hidden and muted tracks); solo is preview-only.
+
+## Owner decisions after approval (2026-12-03)
+
+- **Undo has two tracks:** yours (Ctrl+Z) and others' (agents, other programs), shown together in the History list; an undo that would overwrite the other track's later change to the same value asks first. (Owner raised it: "I expect undo to undo my change but it undoes the agent's.")
+- **Kit look picks:** number field: drag the name to scrub, the value in a quiet box you click to type; Scrubber: triangle playhead, bracket in/out with the outside dimmed; zoom: Fit, slider and %; keyframe diamonds with easing shapes everywhere; colour field with swatch, hex and alpha.
+- **Time format is a setting** (seconds by default; timecode, frames), used wherever time shows (#53, pulled into M3).
+- **Strings and commands are split by area** before the panel streams run in parallel.
