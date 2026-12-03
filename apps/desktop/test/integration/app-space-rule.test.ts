@@ -198,7 +198,8 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
   it("a menu opened with the mouse and closed with Esc: focus is back on its opener, Space plays", async () => {
     const a = await open();
     await a.ui("location.hash = '#kit'");
-    const opener = ".k-kit button[aria-haspopup=menu]";
+    // the View menu's button (the Lists row's MoreButton before it opens nothing on this page)
+    const opener = ".k-kit .k-kit-menu > button[aria-haspopup=menu]";
     const expanded = `document.querySelector(${JSON.stringify(opener)})?.getAttribute('aria-expanded')`;
     await a.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, {
       label: "the showcase",
