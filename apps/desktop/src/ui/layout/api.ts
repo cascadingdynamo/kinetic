@@ -775,6 +775,8 @@ export const layout = {
     });
     dock?.dispose();
     dock = null;
+    covering = null;
+    screenListeners.clear();
   },
 
   /** Opens the move chooser for `panelId` (default: the panel whose tab has the keyboard, else
@@ -865,7 +867,8 @@ export const layout = {
     return !away && p.api.isVisible && p.group.api.isVisible;
   },
 
-  /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)` : only it counts as on screen meanwhile, whatever its dock tab says. */
+  /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)`: only it
+      counts as on screen meanwhile, whatever its dock tab says. */
   setCovering(panelId: string | null): void {
     if (covering === panelId) return;
     covering = panelId;

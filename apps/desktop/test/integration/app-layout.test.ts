@@ -1654,6 +1654,50 @@ describe.each([
       await a.whenSettled();
       expect(await a.ui("window.__n")).toBe(0);
     });
+
+    it("onScreenChange fires on close, on preset apply and on setCovering", async () => {
+      const a = await start();
+      await a.whenSettled();
+      await a.ui(`window.__n = 0; window.__off = ${L}.onScreenChange(() => { window.__n++; }); 0`);
+      await a.ui(`${L}.closePanel("checks")`);
+      await until(a, "window.__n >= 1");
+      await a.ui("window.__n = 0; 0");
+      expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+      await until(a, "window.__n >= 1");
+      await a.whenSettled();
+      await a.ui("window.__n = 0; 0");
+      await a.ui(`${L}.setCovering("preview")`);
+      expect(await a.ui("window.__n")).toBe(1);
+      await a.ui(`${L}.setCovering(null)`);
+      expect(await a.ui("window.__n")).toBe(2);
+      await a.ui("window.__off(); 0");
+    });
+
+    it("a Preview in a background tab shows its body in fullscreen and counts as on screen", async () => {
+      const a = await start();
+      expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+      await a.whenSettled();
+      const group = (await a.ui(GROUP_OF("checks"))) as string;
+      expect(await a.ui(`${L}.applyDrop("preview", ${LAST_TAB("preview", group)})`)).toBe(true);
+      await a.settle();
+      await a.ui(`${L}.showPanel("checks")`);
+      await until(a, `${onScreen("preview")} === false`);
+      await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+      // its dock tab is off the page (the stand-in with it); the lifted body is what shows
+      await until(a, "!!document.querySelector('body > .k-preview--full')");
+      await a.whenSettled();
+      const shown = (await a.ui(
+        `(() => { const b = document.querySelector('body > .k-preview--full');
+           if (!b) return false;
+           const r = b.getBoundingClientRect();
+           return r.width > 0 && r.height > 0 && getComputedStyle(b).visibility !== "hidden"; })()`,
+      )) as boolean;
+      expect(shown).toBe(true);
+      expect(await a.ui(onScreen("preview"))).toBe(true);
+      await a.ui("window.__kineticTest.api.runCommand('view.exitPreviewFullscreen'), 0");
+      await until(a, "!document.querySelector('body > .k-preview--full')");
+      expect(await a.ui(onScreen("preview"))).toBe(false);
+    });
   });
 });
 
