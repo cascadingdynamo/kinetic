@@ -1,6 +1,6 @@
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as distMod from "../../apps/desktop/bin/dist-use.mjs";
@@ -119,5 +119,18 @@ describe("claimDist", () => {
     rmSync(dist(), { recursive: true });
     claimDist(desktop, "tok-1", 4242);
     expect(distUsers(desktop, ALIVE)).toHaveLength(1);
+  });
+});
+
+describe("build.mjs", () => {
+  it("checks for a claim before it builds, and exits IN_USE_EXIT (75) when refused", () => {
+    const build = readFileSync(
+      resolve(import.meta.dirname, "../../apps/desktop/build.mjs"),
+      "utf8",
+    );
+    expect((distMod as { IN_USE_EXIT: number }).IN_USE_EXIT).toBe(75);
+    expect(build.indexOf("buildRefusal(root)")).toBeGreaterThan(-1);
+    expect(build.indexOf("buildRefusal(root)")).toBeLessThan(build.indexOf("await Promise.all("));
+    expect(build).toContain("process.exit(IN_USE_EXIT)");
   });
 });

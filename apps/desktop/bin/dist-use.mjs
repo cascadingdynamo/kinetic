@@ -15,6 +15,9 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 
+/** build.mjs's exit code when a run's claim refuses it (as heavy-lock's GAVE_UP: try again later). */
+export const IN_USE_EXIT = 75;
+
 const CLAIM = /^\.in-use-(\d+)\.json$/;
 const claimPath = (desktopDir, pid) => join(desktopDir, "dist", `.in-use-${pid}.json`);
 

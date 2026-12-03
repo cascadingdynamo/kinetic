@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
-import { buildRefusal } from "./bin/dist-use.mjs";
+import { buildRefusal, IN_USE_EXIT } from "./bin/dist-use.mjs";
 import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
 import { browserNodeEnv } from "./build-defines.mjs";
 
@@ -104,7 +104,7 @@ const drivers = process.argv.flatMap((a, i) =>
 const refusal = buildRefusal(root);
 if (refusal) {
   console.error(refusal);
-  process.exit(1);
+  process.exit(IN_USE_EXIT);
 }
 mkdirSync(dist, { recursive: true });
 // The stamp names the mode of a complete build (bin/stale.mjs): gone while building, written last.
