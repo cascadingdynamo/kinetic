@@ -1,4 +1,4 @@
-import { en } from "./en.js";
+import { en } from "./en/index.js";
 import { checkMessage, formatMessage, type PlaceholderKind } from "./format.js";
 import type { Slot, StringEntry } from "./types.js";
 

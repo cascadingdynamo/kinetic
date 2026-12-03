@@ -69,7 +69,7 @@ Adding to one of these must not need edits elsewhere.
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
-| New UI text | **Strings file** (`apps/desktop/src/shared/strings/en.ts`) |
+| New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
 
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
@@ -84,7 +84,7 @@ Adding to one of these must not need edits elsewhere.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
 - **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump; see `docs/decisions/0009-settings-registry.md`.
 - **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts`. From an extension: `api.registerSetting({ id: "<owner>.<section>.<name>", section, scope, kind, default, title })` (its own section through `api.registerSettingsSection`; title keys are its own), read with `api.settings.get`, written with `api.settings.set` (own ids only); add a contract test. Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
-- **New UI text:** a key in `apps/desktop/src/shared/strings/en.ts` with its slot and translator note; never a literal. From an extension: an in-tree one adds its keys there under its owner id and reads them with `api.t`; any other calls `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })` (each entry must pass the copy lint) and then `api.t`. Panel and command titles and toasts take only `api.t` text. Guide: `docs/guide/strings.md`.
+- **New UI text:** a key in the area file of `apps/desktop/src/shared/strings/en/` that holds its neighbours, with its slot and translator note; never a literal. From an extension: an in-tree one adds its keys there under its owner id and reads them with `api.t`; any other calls `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })` (each entry must pass the copy lint) and then `api.t`. Panel and command titles and toasts take only `api.t` text. Guide: `docs/guide/strings.md`.
 
 ## When a request doesn't fit an extension point
 Stop and propose where it should plug in (or a new extension point) before writing code. Record the decision in `docs/decisions/` (copy `docs/decisions/0001-three-layers-and-data-first-timing.md` as a template).

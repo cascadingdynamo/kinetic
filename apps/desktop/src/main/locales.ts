@@ -1,7 +1,7 @@
 /**
  * The interface languages this build has: one `<code>.json` per language (flat `{ key: text }`)
  * in the bundle's `locales` folder (build.mjs copies `src/shared/strings/locales/` there).
- * English is built in (`shared/strings/en.ts`) and needs no file. The page reads these through
+ * English is built in (`shared/strings/en/`) and needs no file. The page reads these through
  * `window.kinetic.strings` (docs/guide/strings.md, "Adding a language").
  */
 import { readdir, readFile, stat } from "node:fs/promises";
@@ -50,7 +50,7 @@ export async function loadLocale(
   dir: string,
   code: string,
 ): Promise<Record<string, string> | null> {
-  // English is built in (en.ts): an en.json is never read
+  // English is built in (strings/en/): an en.json is never read
   if (!isLocaleCode(code) || code === "en") return null;
   const file = join(dir, `${code}.json`);
   try {
