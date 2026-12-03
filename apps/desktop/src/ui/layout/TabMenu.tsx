@@ -1,9 +1,8 @@
 /**
  * The tab's right-click menu and the move chooser: the non-drag way to move a panel, in two steps.
  * Step one names a place ("In This Group…", "Tab with Preview…", "Next to Preview…"); step two
- * lists the drops
- * there, exactly the ones a drag can make (`targets.ts`). Focusing or hovering an item calls its
- * `hover` (the overlay draws the drop there).
+ * lists the drops there, exactly the ones a drag can make (`targets.ts`). Focusing or hovering an
+ * item calls its `hover` (the overlay draws the drop there).
  */
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 

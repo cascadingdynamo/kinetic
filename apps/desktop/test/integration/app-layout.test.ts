@@ -12,6 +12,10 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  RECORD_STRIP,
+  STRIP_FRAMES,
+  STRIP_NOW,
+  shiftedFrames,
 } from "./app-harness.js";
 
 const apps: AppHarness[] = [];
@@ -728,10 +732,22 @@ describe.each([
     expect(await menuLabels(a)).toEqual(["First Tab"]);
     await focusByKeys(a, "First Tab");
     await until(a, `document.querySelector('.k-drag-overlay .k-drag-chip')?.dataset.index === "0"`);
+    await until(a, ANIMATIONS_DONE); // the tabs moved over for the chip
+    await a.ui(RECORD_STRIP("preview"));
     await chooseByKeys(a, "First Tab");
     await until(a, "!document.querySelector('[role=menu]')");
     await a.settle();
+    await until(a, ANIMATIONS_DONE);
+    // (the recorder needs no stop on failure: every test here quits its own app)
+    const frames = (await a.ui(STRIP_FRAMES)) as string[];
     expect(await a.ui(ORDER)).toEqual(["inspector", "preview"]);
+    // the tabs are drawn at their new places from the first frame: none slides back from the
+    // room the preview made (no content shift); the recording reached the new order and ends on
+    // the strip as it is now
+    const now = (await a.ui(STRIP_NOW("preview"))) as string;
+    expect(now.replace(/@-?\d+/g, "").split(" ")).toEqual(["inspector", "preview"]);
+    expect(frames.at(-1)).toBe(now);
+    expect(shiftedFrames(frames, now)).toEqual([]);
     await until(a, `(${SAID}) === "Inspector is now the first tab"`);
     // saved (the dock saves a moment after a layout change), then restored in that order
     await until(

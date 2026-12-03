@@ -17,6 +17,7 @@ import {
   useRef,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { motionMs, reducedMotion } from "../look/motion.js";
@@ -357,6 +358,10 @@ function Root({
 
 export interface Overlay {
   render(view: DrawnView | null): void;
+  /** Takes the chip away now, and with it the room its strip made (the tabs' transforms): a drop
+      must move and measure the tabs at their own places, or the moved tab and the ghost flying
+      to it would be off by the chip's width, then jump. Everything else drawn stays. */
+  dropChip(): void;
   /** Flies the ghost back to `to` (its tab) and hides everything (the drag was cancelled). */
   snapBack(to: { x: number; y: number } | null): void;
   /** Says what a drop or a move did, politely, to screen readers. Nothing is shown. */
@@ -385,6 +390,12 @@ export function createOverlay(deps: OverlayDeps = { strip: noStrip }): Overlay {
     render(view) {
       clearTimeout(timer);
       set({ view, returning: false });
+    },
+    dropChip() {
+      const view = state.view;
+      if (!view?.chip) return;
+      // synchronously: the chip's layout effect gives the room back before the caller goes on
+      flushSync(() => set({ view: { ...view, chip: null } }));
     },
     snapBack(to) {
       clearTimeout(timer);

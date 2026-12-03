@@ -7,7 +7,8 @@
 
    - Nothing real moves until the drop. At pick-up the seams between panels and the left, right
      and bottom dock edges show faint ticked tracks, each inside a band that is exactly what can
-     be hit. Tab strips (and the gutter beside each) are cut out of every band.
+     be hit. A dock edge's band is a taller lane grown inward (`edgeHit`, #94). Tab strips (and
+     the gutter beside each) are cut out of every band.
    - Hovering a seam lights its band and redraws its reach with caps. Sliding along it selects
      panels like text, from the entry segment to the pointer's. The bar marks the selection; the
      slot (the planned group's exact box) grows out of it. A selection that rebuilds today's
@@ -51,6 +52,9 @@ import {
 export const DRAG_THRESHOLD = { mouse: 4, touch: 6 } as const;
 /** Half the width of a seam's band, the hit lane around its track (index.html:1136). */
 export const BAND_HALF = { mouse: 9, touch: 14 } as const;
+/** The outer span line's hit lane for touch or a pen is the mouse's (`DragGeometry.edgeHit`, the
+    `--k-dock-edge-hit` token) scaled as a seam's band is. */
+export const EDGE_HIT_TOUCH_SCALE = BAND_HALF.touch / BAND_HALF.mouse;
 /** How far (px) the pointer may leave the home group before it stops being home (index.html:1226). */
 export const HOME_HYSTERESIS = 8;
 /** Where the ghost sits from a mouse pointer: right and down (index.html:1237). */
@@ -90,6 +94,10 @@ export interface DragGeometry {
   tree: DockTree;
   /** the gutter between groups, and around the dock's edge */
   gap: number;
+  /** the hit lane along the left, right and bottom dock edges for a mouse, in px across the line
+      from the dock's outer edge inward (the `--k-dock-edge-hit` token; never thinner than a
+      seam's band) */
+  edgeHit: number;
   strips: Strip[];
   /** the press came from touch or a pen: wider bands, a thicker bar, the ghost above the finger.
       The machine decides it from the press (one source for the threshold and the drawing), so
@@ -396,6 +404,11 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
   const R = layoutRects(tree, dock, gap);
   const home = leavesOf(tree).find((l) => l.tabs.includes(panelId))?.id ?? "";
   const hw = touch ? BAND_HALF.touch : BAND_HALF.mouse;
+  // the outer span line's lane, grown inward (#94); inner seams keep their bands
+  const lane = Math.max(
+    2 * hw,
+    Math.round(touch ? geo.edgeHit * EDGE_HIT_TOUCH_SCALE : geo.edgeHit) || 0,
+  );
   // The top dock edge is not a target: the tab strips sit on it.
   const lines = dropLines(tree, dock, gap);
   const f: Frame = {
@@ -441,9 +454,9 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
     let p1 = L.pos + hw;
     if (L.pos <= e.in0 + 1) {
       p0 = e.lo;
-      p1 = e.lo + 2 * hw;
+      p1 = e.lo + lane;
     } else if (L.pos >= e.in1 - 1) {
-      p0 = e.hi - 2 * hw;
+      p0 = e.hi - lane;
       p1 = e.hi;
     }
     f.spans.set(L, { p0, p1 });
@@ -528,13 +541,14 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
     const index = s.mids.filter((m, i) => i !== own && m < x).length;
     return index === own ? { k: "home" } : { k: "tab", group: s.group, index };
   }
-  // 3. the drawn bands; where two cross, stay on the one being slid along
+  // 3. the drawn bands; where two cross (an edge's taller lane over a seam's band too), stay on
+  //    the one being slid along, else take the nearer line as drawn
   let best: Line | null = null;
   let bd = Number.POSITIVE_INFINITY;
   for (const P of f.pieces) {
     if (!inHalfOpen(P.r, x, y)) continue;
     const keep = (cur?.k === "seam" && cur.line === P.L) || f.memo?.L === P.L;
-    const dd = keep ? -1 : Math.abs((P.L.o === "h" ? y : x) - P.L.pos);
+    const dd = keep ? -1 : Math.abs((P.L.o === "h" ? y : x) - lineAt(f, P.L));
     if (dd < bd) {
       bd = dd;
       best = P.L;

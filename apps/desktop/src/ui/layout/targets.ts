@@ -5,15 +5,14 @@
    edge, `dropLines`), the same entry segments (those with a drop, `openSegments`), every slide
    from each entry to each other open segment, on either side of the seam, picked by the same
    function the drag picks with (`pickOnSeam`), and every slot of every group's strip (its own:
-   a reorder). So
-   the drag and the menus reach the same set of layouts (a unit test drives the drag machine to
-   prove it).
+   a reorder). So the drag and the menus reach the same set of layouts (a unit test drives the
+   drag machine to prove it).
 
    Step one names a place: "In This Group…" when the panel's group has another tab, "Tab with
-   <panels>…" for each other group, "Next to <panels>…" for each
-   group holding another panel. Step two lists the drops there: a group's tab slots ("First Tab",
-   "After <tab>"), or every split that wraps the panel's group, narrowest first, with results
-   already listed (same shape) left out. */
+   <panels>…" for each other group, "Next to <panels>…" for each group holding another panel.
+   Step two lists the drops there: a group's tab slots ("First Tab", "After <tab>"), or every
+   split that wraps the panel's group, narrowest first, with results already listed (same
+   shape) left out. */
 import { type DockTree, groupOf, leavesOf, type MinOf, type Rect, shape } from "./dock-tree.js";
 import { freshId } from "./drag.js";
 import {
@@ -139,10 +138,9 @@ function uniqueShapes(list: DropTarget[]): DropTarget[] {
 }
 
 /** The chooser's two steps for `pid`: "In This Group…" when its group has another tab (a
-    reorder), a "Tab with …" entry per other group (its slots), then a
-    "Next to …" entry per group holding another panel (the splits that wrap it). Both name a
-    group by its tabs, so step two never names a panel the user didn't pick: a group is one
-    place, named once. */
+    reorder), a "Tab with …" entry per other group (its slots), then a "Next to …" entry per
+    group holding another panel (the splits that wrap it). Both name a group by its tabs, so step
+    two never names a panel the user didn't pick: a group is one place, named once. */
 export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveStep[] {
   const home = groupOf(tree, pid);
   if (!home) return [];

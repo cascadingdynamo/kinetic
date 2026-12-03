@@ -23,6 +23,7 @@ import {
 } from "../../src/ui/layout/drag.js";
 import { type Cand, type Line, planSplit, planTab, seamLines } from "../../src/ui/layout/seams.js";
 import { dropTargets, type MoveStep, moveSteps } from "../../src/ui/layout/targets.js";
+import { tokenPx } from "./look-scan.js";
 
 const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
   t: "leaf",
@@ -91,6 +92,7 @@ function geometry(tree: DockTree): DragGeometry {
     dock: AREA,
     tree,
     gap: GAP,
+    edgeHit: tokenPx("--k-dock-edge-hit"),
     strips: leavesOf(tree).map((l) => {
       const b = R.get(l.id) as Rect;
       return {

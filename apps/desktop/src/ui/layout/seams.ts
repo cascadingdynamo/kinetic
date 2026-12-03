@@ -483,7 +483,8 @@ const SIDE_ITEM: Record<DockSide, string> = {
 /** The result sentence, announced after a drop or a move (index.html:1373–1387):
     "Timeline is now a tab with Preview", "Timeline now sits under Preview and Inspector",
     "Problems is now a full-height column on the right", "Timeline now spans the full width at
-    the bottom". A group is named by its active panel. */
+    the bottom"; a reorder in its own group: "Timeline is now the first tab", "Timeline is now
+    after Preview". A group is named by its active panel. */
 export function describe(
   tree: DockTree,
   pid: string,
