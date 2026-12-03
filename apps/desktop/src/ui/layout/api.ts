@@ -269,8 +269,11 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
   return { boxes, moved, signature: signature(boxes), shape: shape(next) };
 }
 
-/** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), a split loads
-    the planned tree through `toSerialized` with the floors it was drawn with. Then the groups
+/** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), unless it
+    empties the panel's group; that one, and a split, loads the planned tree through
+    `toSerialized` with the floors it was drawn with, so the planner's tree is the one truth.
+    (Dockview's own removal of an emptied group evens out the whole row or column, which is not
+    what the plan drew.) Then the groups
     slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
     focus when the move came from the keyboard (`via`), and the result sentence is
     announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
@@ -288,7 +291,10 @@ function doDrop(
   if (!next) return null;
   const from = panel.group.id;
   const before = d.rectsByPanel();
-  if (drop.k === "tab") {
+  // a tab drop that leaves its group empty closes the group: the freed space must go where
+  // the plan put it, so it is loaded like a split
+  const emptied = drop.k === "tab" && drop.group !== from && panel.group.panels.length === 1;
+  if (drop.k === "tab" && !emptied) {
     if (!d.stack(panelId, drop.group, drop.index)) return null;
     // stack is not a load: the target group keeps its old minimum. The microtask after the move
     // would do this too; here it runs before slideFrom reads the rects, so a clamp is part of
@@ -303,7 +309,7 @@ function doDrop(
         gap,
         d.api.toJSON().panels,
         floorsFor(next, minOf, gap),
-        drop.newId,
+        drop.k === "tab" ? drop.group : drop.newId,
       ),
     );
   }

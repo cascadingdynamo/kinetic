@@ -163,6 +163,31 @@ describe.each([
   /** Waits for `js` to become true, and fails if it already is (call before the input). */
   const change = (js: string, label: string) => a.expectChange(js, { label });
 
+  /**
+   * Skips the test when the drop `label` isn't offered to `panel`, which only happens in a window
+   * shrunk below this size (Windows fits a window to a smaller screen; the CI runner's is
+   * 1024x768), where the panels' minimum sizes leave no room for it. At full size it must be
+   * offered: the reason is asserted, so a missing target can't hide behind the skip.
+   */
+  async function offeredOrSkip(
+    ctx: { skip: (note?: string) => void },
+    panel: string,
+    label: string,
+  ) {
+    const offered = await ui<boolean>(
+      `${L}.targets(${JSON.stringify(panel)}).some((t) => t.label === ${JSON.stringify(label)})`,
+    );
+    if (offered) return;
+    const got = await ui<[number, number]>("[innerWidth, innerHeight]");
+    expect(
+      got[0] < width || got[1] < height,
+      `"${label}" for ${panel} is offered in a ${width}x${height} window`,
+    ).toBe(true);
+    ctx.skip(
+      `"${label}" isn't offered for ${panel} in a ${got[0]}x${got[1]} window (minimum sizes)`,
+    );
+  }
+
   /** After a release: every input has been handled, the overlay is gone and no slide is running. */
   async function settled() {
     await a.settle();
@@ -881,6 +906,14 @@ describe.each([
     // Two slides on one group less than a fallback (~400 ms) apart. The page holds the fallback
     // timer each slide sets on preview's group (the timer slideFrom sets right after that
     // group's transitionend listener), so the test fires them itself, in order, with no sleep.
+    // Both moves must keep preview's group element, so neither may empty a group (that one is
+    // loaded, which builds new group elements): Live Checks and Timeline join Inspector first,
+    // and Timeline stays behind there.
+    const gi = await ui<string>(GROUP_OF("inspector"));
+    for (const id of ["checks", "timeline"]) {
+      expect(await a.ui(`${L}.applyDrop("${id}", ${LAST_TAB(id, gi)})`)).toBe(true);
+      await settled();
+    }
     const pv = await ui<string>(GROUP_OF("preview"));
     const r = await ui<{ s0: boolean; afterFirst: boolean; afterSecond: boolean } | string>(
       `new Promise((res) => {
@@ -1104,13 +1137,15 @@ describe.each([
     expect(await ui(SIG)).toBe(before);
   });
 
-  it("a slide past what the tree can make bumps the bar (is-bump, along the seam) and keeps it at the widest span", async () => {
+  it("a slide past what the tree can make bumps the bar (is-bump, along the seam) and keeps it at the widest span", async (ctx) => {
     // Live Checks beside a column of Preview, Inspector and Output, Timeline under both: on the
     // right dock edge, Inspector + Output make a column, Inspector to Timeline doesn't
+    await offeredOrSkip(ctx, "inspector", "Under Preview");
     await a.ui(`${L}.applyDrop("inspector", ${DROP("inspector", "Under Preview")}); true`);
     await a.settle();
     await a.ui(`${L}.showPanel("output"); true`);
     await a.settle();
+    await offeredOrSkip(ctx, "output", "Under Inspector");
     await a.ui(`${L}.applyDrop("output", ${DROP("output", "Under Inspector")}); true`);
     await settled();
     const before = await ui<string>(SIG);
@@ -1182,6 +1217,167 @@ describe.each([
     expect((await a.errors()).slice(errorsBefore)).toEqual([]);
     await a.ui(`${L}.toggleFocus(); true`);
     await until(`${SIG} === ${JSON.stringify(home)}`, "back from Focus");
+  });
+
+  it("no console errors", async () => {
+    expect(await a.errors()).toEqual([]);
+  });
+});
+
+/**
+ * A tab drop that empties its group (the panel was alone there) closes that group; the space it
+ * frees must go where the plan says, not where Dockview's own removal would put it (it evens out
+ * the whole row). Found by the Windows job at a 1024-wide window: Timeline | Preview | Live Checks,
+ * Preview dropped as a tab with Live Checks, drawn 153 | 859, landed 506 | 506.
+ */
+describe.each([
+  [1024, 720],
+  [2259, 1271],
+] as const)("tab drops that empty a group at %ix%i", (width, height) => {
+  let a: AppHarness;
+  const ui = <T>(js: string) => a.ui(js) as Promise<T>;
+  const until = (js: string, label: string) => a.waitFor(js, { label });
+  async function settled() {
+    await a.settle();
+    await until(`!(${OVERLAY}) && !(${SLIDING})`, "overlay gone and no slide running");
+  }
+  /** Applies the drop `dropJs` (evaluated once) to `panel` and returns what was planned for it. */
+  async function apply(panel: string, dropJs: string, via: "pointer" | "keyboard") {
+    const pid = JSON.stringify(panel);
+    const planned = await ui<Planned | null>(`(() => { const d = (window.__testDrop = ${dropJs});
+      const plan = ${L}.previewDrop(${pid}, d); return plan && { panel: ${pid}, kind: d.k,
+        boxes: plan.boxes.map((b) => ({ panels: b.panels, x: b.x, y: b.y, w: b.w, h: b.h })) }; })()`);
+    expect(planned, `a plan for ${panel}`).not.toBeNull();
+    expect(await a.ui(`${L}.applyDrop(${pid}, window.__testDrop, ${JSON.stringify(via)})`)).toBe(
+      true,
+    );
+    await settled();
+    return planned as Planned;
+  }
+  /** Timeline | Preview | Live Checks over Inspector, as the Windows job had it at 1024x720. */
+  const REPORTED = {
+    grid: {
+      root: {
+        type: "branch",
+        data: [
+          {
+            type: "branch",
+            data: [
+              {
+                type: "leaf",
+                data: { views: ["timeline"], activeView: "timeline", id: "4" },
+                size: 70,
+              },
+              {
+                type: "leaf",
+                data: { views: ["preview"], activeView: "preview", id: "1" },
+                size: 160,
+              },
+              {
+                type: "leaf",
+                data: { views: ["checks"], activeView: "checks", id: "2" },
+                size: 778,
+              },
+            ],
+            size: 424,
+          },
+          {
+            type: "leaf",
+            data: { views: ["inspector"], activeView: "inspector", id: "3" },
+            size: 228,
+          },
+        ],
+        size: 1016,
+      },
+      width: 1016,
+      height: 656,
+      orientation: "VERTICAL",
+    },
+    panels: Object.fromEntries(
+      ["timeline", "preview", "checks", "inspector"].map((id) => [
+        id,
+        { id, contentComponent: id },
+      ]),
+    ),
+    activeGroup: "1",
+  };
+  /** The moved tab is the shown tab of the active group. */
+  const shownInActive = (id: string) =>
+    `!!document.querySelector('.dv-groupview.dv-active-group .dv-tab.dv-active-tab .k-tab[data-panel="${id}"]')`;
+  const FOCUSED_TAB =
+    "document.activeElement?.classList.contains('dv-tab') ? document.activeElement.querySelector('.k-tab')?.dataset.panel ?? null : null";
+
+  beforeAll(async () => {
+    a = await launchApp({ folder: EXAMPLE_PROJECT, size: [width, height] });
+    await until(READY, "dock ready");
+  });
+  afterAll(async () => {
+    await a?.quit();
+  });
+  beforeEach(async () => {
+    await a.ui(`${L}.reset(); true`);
+    await settled();
+    await a.ui("document.activeElement?.blur(); true");
+  });
+
+  const loadReported = async () => {
+    expect(await a.ui(`${L}.restoreOrDefault(${JSON.stringify(REPORTED)})`)).toEqual({});
+    await settled();
+    expect(await ui<string[]>(`${L}.openPanels()`)).toHaveLength(4);
+  };
+
+  it("the reported layout: Preview as a tab with Live Checks lands as drawn (a mouse move: the group is active, no tab has the keyboard)", async () => {
+    await loadReported();
+    const planned = await apply(
+      "preview",
+      `({ k: "tab", group: ${GROUP_OF("checks")}, index: 1 })`,
+      "pointer",
+    );
+    expectLanded(planned, await ui<GroupBox[]>(BOXES), "reported layout");
+    expect(await ui(shownInActive("preview"))).toBe(true);
+    expect(await ui(FOCUSED_TAB)).toBeNull();
+  });
+
+  it("the same move from the keyboard lands as drawn and leaves the keyboard on the moved tab", async () => {
+    await loadReported();
+    const planned = await apply(
+      "preview",
+      `({ k: "tab", group: ${GROUP_OF("checks")}, index: 1 })`,
+      "keyboard",
+    );
+    expectLanded(planned, await ui<GroupBox[]>(BOXES), "reported layout, keyboard");
+    expect(await ui(shownInActive("preview"))).toBe(true);
+    expect(await ui(FOCUSED_TAB)).toBe("preview");
+  });
+
+  it("property: 24 seeded random moves (every kind, tab drops that empty a group weighted up) each land as planned", async () => {
+    const rand = rng(width * 17 + 20261203);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
+    await a.ui(`${L}.showPanel("output"); true`);
+    await settled();
+    let emptying = 0;
+    for (let i = 0; i < 24; i++) {
+      const panel = pick(await ui<string[]>(`${L}.openPanels()`));
+      const pid = JSON.stringify(panel);
+      // the panel is alone in its group: each of its tab drops closes that group
+      const alone = await ui<boolean>(
+        `document.querySelector('[data-dock] .k-tab[data-panel=${pid}]').closest('.dv-groupview').querySelectorAll('.k-tab').length === 1`,
+      );
+      const kinds = await ui<string[]>(`${L}.targets(${pid}).map((t) => t.drop.k)`);
+      if (kinds.length === 0) continue;
+      const tabs = kinds.flatMap((k, j) => (k === "tab" ? [j] : []));
+      const j =
+        alone && tabs.length > 0 && rand() < 0.6 ? pick(tabs) : Math.floor(rand() * kinds.length);
+      if (alone && kinds[j] === "tab") emptying++;
+      const via = rand() < 0.5 ? "keyboard" : "pointer";
+      const label = `move ${i} (seed ${width}): ${panel} ${kinds[j]} via ${via}`;
+      const planned = await apply(panel, `${L}.targets(${pid})[${j}].drop`, via);
+      expectLanded(planned, await ui<GroupBox[]>(BOXES), label);
+      expect(await ui(shownInActive(panel)), label).toBe(true);
+      expect(await ui(FOCUSED_TAB), label).toBe(via === "keyboard" ? panel : null);
+      await a.ui("document.activeElement?.blur(); true");
+    }
+    expect(emptying, "tab drops that emptied a group").toBeGreaterThanOrEqual(3);
   });
 
   it("no console errors", async () => {
