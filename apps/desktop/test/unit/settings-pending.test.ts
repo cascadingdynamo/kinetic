@@ -261,7 +261,8 @@ describe("the settings service with a locked file", () => {
     await advance(35_000);
     expect(notices).toEqual([{ key: "settings.notice.locked" }]);
     locked.delete("settings.json");
-    await advance(31_000);
+    // the next try (at 61 s) reads it
+    expect(await advanceUntil(() => changed.length > 0, 60_000)).toBe(true);
     expect(changed).toEqual([["user", undefined]]);
     expect(service.all().user).toEqual({ "kinetic.appearance.uiScale": 1.5 });
     service.stop();
@@ -395,7 +396,9 @@ describe("late notices from the settings service", () => {
       new Date(Date.now() + 60_000),
     );
     locked.delete("settings.json");
-    await advance(31_000);
+    // the tries come 1, 3, 7, 15, 31, 61 s after the start, so the one that reads it may be
+    // the one at 61 s: wait for it, not for a time that lands next to it
+    expect(await advanceUntil(() => notices.length === 2, 60_000)).toBe(true);
     service.stop();
     expect(notices).toEqual([
       { key: "settings.notice.locked" },
