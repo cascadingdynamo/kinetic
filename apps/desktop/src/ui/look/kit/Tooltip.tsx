@@ -6,7 +6,7 @@
  * `aria-keyshortcuts`, and when the title adds to the control's name ("Double-click to edit" on
  * "Frame 124") the control is described by it (`aria-describedby` to a hidden copy, kept on the
  * control even when the control rewrites its own). A title that only repeats the name ("Play" on
- * "Play") is not read twice. `showOnClick` shows the tip at once on a click instead of hiding it
+ * "Play", or "Safe Zones" on "Safe Zones: Reels", `titleRepeatsName`) is not read twice. `showOnClick` shows the tip at once on a click instead of hiding it
  * (a control whose single click does nothing else, such as InlineNumber's readout); `disabled`
  * hides it and keeps it shut.
  * `placement="side"` (a menu item's hint) puts it beside the control instead, to the right, or to
@@ -41,6 +41,17 @@ export function ariaKeyShortcuts(shortcut: string): string {
 /** The name a screen reader gives `el`: its aria-label, else its text. */
 function accessibleName(el: Element): string {
   return (el.getAttribute("aria-label") ?? el.textContent ?? "").trim();
+}
+
+/**
+ * True when a tooltip's `title` says nothing the control's accessible `name` doesn't: the same
+ * words, or the start of a "label: value" name (a caption or text IconButton, "Safe Zones: Reels"
+ * with the tip "Safe Zones"). Such a title is not read again as a description.
+ */
+export function titleRepeatsName(name: string, title: string): boolean {
+  const n = name.trim();
+  const t = title.trim();
+  return n === t || (t !== "" && n.startsWith(`${t}:`));
 }
 
 /** `ids` (a space-separated list) with `id` added or taken out. */
@@ -150,7 +161,7 @@ export function Tooltip({
     const el = anchor.current?.querySelector(FOCUSABLE) ?? anchor.current?.firstElementChild;
     if (!el) return;
     const { title: words, shortcut: keys } = said.current;
-    const repeats = !describes.current || accessibleName(el) === words.trim();
+    const repeats = !describes.current || titleRepeatsName(accessibleName(el), words);
     const ids = el.getAttribute("aria-describedby") ?? "";
     const next = withId(ids, descId, !repeats);
     if (next !== ids) {
