@@ -9,6 +9,7 @@ import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings } from "../shared/settings/core.js";
+import type { AppState } from "../shared/state-schema.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -23,9 +24,11 @@ import {
   systemSettingsFileDialogs,
 } from "./ipc.js";
 import { reportedAppVersion } from "./launch-args.js";
+import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
+import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
@@ -123,7 +126,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }
   markRunning(userData);
   app.on("will-quit", () => markCleanExit(userData));
-  // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash.
+  // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
+  // Windows, logoff and shutdown come as the window's session-end instead (below).
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
   handlers = registerBridgeHandlers({
     settings,
@@ -142,6 +146,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       o.testHooks === true,
       app.isPackaged,
     ),
+    safeZonesDir: safeZonesDir(userData),
+    // Tests never open a file manager (it could appear on the owner's desktop): the folder is
+    // still made, so a test can see it.
+    ...(o.testHooks ? { openFolder: async () => "" } : {}),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {
@@ -183,6 +191,20 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
+  // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
+  // the process right after it: everything it does is synchronous.
+  handleSessionEnd({
+    platform: process.platform,
+    window,
+    markCleanExit: () => markCleanExit(userData),
+    flushSettings: () => {
+      settings.flushSync(() => {
+        const window = saveBounds.now();
+        return window ? { window } : {};
+      });
+    },
+    flushDiagnostics: () => diagnostics.flushSync(),
+  });
   currentWindow = window;
   if (o.folder) {
     o.onFolder?.(o.folder);
@@ -264,14 +286,13 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { flush(): Promise<void> } {
+): { flush(): Promise<void>; now(): AppState["window"] | undefined } {
   let timer: NodeJS.Timeout | undefined;
   let pending: Promise<void> = Promise.resolve();
-  const save = () => {
-    timer = undefined;
-    if (win.isDestroyed()) return;
+  const now = (): AppState["window"] | undefined => {
+    if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
-    const window = {
+    return {
       x: b.x,
       y: b.y,
       width: b.width,
@@ -279,6 +300,11 @@ function trackWindowState(
       maximized: win.isMaximized(),
       displayId: screen.getDisplayMatching(b).id,
     };
+  };
+  const save = () => {
+    timer = undefined;
+    const window = now();
+    if (!window) return;
     pending = settings.state.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
@@ -298,6 +324,8 @@ function trackWindowState(
     }
   });
   return {
+    /** The window's bounds right now, for a synchronous save (undefined once it is gone). */
+    now,
     async flush() {
       if (timer) {
         clearTimeout(timer);

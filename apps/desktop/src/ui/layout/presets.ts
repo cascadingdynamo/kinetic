@@ -1,98 +1,95 @@
-/* The built-in layouts, as Dockview's serialized format so they go through the same
-   validate → fromJSON path as a saved layout. Pure: sizes come from the dock's size.
+/* The built-in layouts, built as dock trees (dock-tree.ts) and serialised through the converters,
+   so they load the way every other layout does. Pure: the tree holds fractions; sizes come from
+   the dock's size when they are serialised.
    Edit:    Live Checks | Preview | Inspector on top, Timeline full width below (the default).
    Focus:   Preview alone.
    Compact: Live Checks and Inspector stacked as tabs left of Preview, Timeline below (1280×800). */
-import { removePanel, type SerializedLayout } from "./tree.js";
+import {
+  type DockLeaf,
+  type DockTree,
+  type Floor,
+  floorsFor,
+  type MinOf,
+  removePanel,
+  type SerializedLayout,
+  toSerialized,
+} from "./dock-tree.js";
 
 export const BUILT_IN_PRESETS = ["Edit", "Focus", "Compact"] as const;
 export type BuiltInPreset = (typeof BUILT_IN_PRESETS)[number];
 export const isBuiltInPreset = (name: string): name is BuiltInPreset =>
   (BUILT_IN_PRESETS as readonly string[]).includes(name);
 
-type Leaf = {
-  type: "leaf";
-  data: { views: string[]; activeView: string; id: string };
-  size: number;
-};
-type Branch = { type: "branch"; data: (Leaf | Branch)[]; size: number };
-
-const leaf = (id: string, views: string[], size: number): Leaf => ({
-  type: "leaf",
-  data: { views, activeView: views[0] as string, id },
-  size,
+const leaf = (id: string, tabs: string[]): DockLeaf => ({
+  t: "leaf",
+  id,
+  tabs,
+  active: tabs[0] as string,
 });
 
 /** Shares of the dock, chosen so Preview gets the most room. */
 const EDIT = { left: 0.2, right: 0.24, bottom: 0.3 };
 const COMPACT = { left: 0.3, bottom: 0.32 };
 
-function build(name: BuiltInPreset, w: number, h: number): Omit<SerializedLayout, "panels"> {
-  if (name === "Focus") {
-    return {
-      grid: {
-        root: { type: "branch", data: [leaf("1", ["preview"], w)], size: h },
-        width: w,
-        height: h,
-        orientation: "HORIZONTAL",
-      },
-      activeGroup: "1",
-    } as unknown as Omit<SerializedLayout, "panels">;
-  }
-  const top: Branch =
+function build(name: BuiltInPreset): DockTree {
+  if (name === "Focus") return leaf("1", ["preview"]);
+  const top: DockTree =
     name === "Edit"
       ? {
-          type: "branch",
-          data: [
-            leaf("2", ["checks"], w * EDIT.left),
-            leaf("1", ["preview"], w * (1 - EDIT.left - EDIT.right)),
-            leaf("3", ["inspector"], w * EDIT.right),
-          ],
-          size: h * (1 - EDIT.bottom),
+          t: "split",
+          dir: "row",
+          kids: [leaf("2", ["checks"]), leaf("1", ["preview"]), leaf("3", ["inspector"])],
+          sizes: [EDIT.left, 1 - EDIT.left - EDIT.right, EDIT.right],
         }
       : {
-          type: "branch",
-          data: [
-            leaf("2", ["checks", "inspector"], w * COMPACT.left),
-            leaf("1", ["preview"], w * (1 - COMPACT.left)),
-          ],
-          size: h * (1 - COMPACT.bottom),
+          t: "split",
+          dir: "row",
+          kids: [leaf("2", ["checks", "inspector"]), leaf("1", ["preview"])],
+          sizes: [COMPACT.left, 1 - COMPACT.left],
         };
-  const bottom = leaf("4", ["timeline"], h * (name === "Edit" ? EDIT.bottom : COMPACT.bottom));
+  const bottom = name === "Edit" ? EDIT.bottom : COMPACT.bottom;
   return {
-    grid: {
-      root: { type: "branch", data: [top, bottom], size: w },
-      width: w,
-      height: h,
-      orientation: "VERTICAL",
-    },
-    activeGroup: "1",
-  } as unknown as Omit<SerializedLayout, "panels">;
+    t: "split",
+    dir: "col",
+    kids: [top, leaf("4", ["timeline"])],
+    sizes: [1 - bottom, bottom],
+  };
 }
 
-function viewsOf(n: Leaf | Branch): string[] {
-  return n.type === "leaf" ? n.data.views : n.data.flatMap(viewsOf);
+/** The built-in preset `name` as a tree holding only panels in `known` (missing ones are taken
+    out and the tree tidied). Null for an unknown name, or when none of its panels are known. */
+export function presetTree(name: string, known: readonly string[]): DockTree | null {
+  if (!isBuiltInPreset(name)) return null;
+  let t: DockTree | null = build(name);
+  const ids = (n: DockTree): string[] => (n.t === "leaf" ? n.tabs : n.kids.flatMap(ids));
+  for (const id of ids(t)) {
+    if (!t || known.includes(id)) continue;
+    t = removePanel(t, id).tree;
+  }
+  return t;
 }
 
-/** The built-in preset `name` for a dock of `size`, holding only panels in `known`
-    (missing ones are taken out and the tree tidied). Null for an unknown name, or when
-    none of its panels are known. */
+const NO_FLOOR = (): Floor => ({ width: 0, height: 0 });
+/** The size a preset is written at when the dock has none yet: only the fractions matter then,
+    and Dockview rescales them to the dock once it is laid out (never every size 0). */
+const UNSIZED = { width: 1000, height: 1000 };
+
+/** The built-in preset `name` as Dockview's JSON for a dock of `size` with gap `gap`, stamped
+    with the floors `minOf` gives (none without it). Null as for `presetTree`. */
 export function presetLayout(
   name: string,
   size: { width: number; height: number },
-  known: string[],
+  known: readonly string[],
   title: (id: string) => string,
+  gap = 0,
+  minOf?: MinOf,
 ): SerializedLayout | null {
-  if (!isBuiltInPreset(name)) return null;
-  const base = build(name, Math.round(size.width), Math.round(size.height));
-  const ids = viewsOf(base.grid.root as unknown as Branch);
-  let j: SerializedLayout = {
-    ...base,
-    panels: Object.fromEntries(
-      ids.map((id) => [id, { id, contentComponent: id, title: title(id) }]),
-    ),
-  } as SerializedLayout;
-  for (const id of ids) if (!known.includes(id)) j = removePanel(j, id);
-  if (Object.keys(j.panels).length === 0) return null;
-  return j;
+  const t = presetTree(name, known);
+  if (!t) return null;
+  const ids = (n: DockTree): string[] => (n.t === "leaf" ? n.tabs : n.kids.flatMap(ids));
+  const panels = Object.fromEntries(
+    ids(t).map((id) => [id, { id, contentComponent: id, title: title(id) }]),
+  ) as SerializedLayout["panels"];
+  const at = size.width >= 1 && size.height >= 1 ? size : UNSIZED;
+  return toSerialized(t, at, gap, panels, minOf ? floorsFor(t, minOf, gap) : NO_FLOOR, "1");
 }

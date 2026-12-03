@@ -10,6 +10,14 @@ import { folderName, openProjectFolder } from "../project.js";
 import { useStore } from "../store.js";
 import { ReportViewer } from "./ReportViewer.js";
 
+/**
+ * Main's answer for this launch, once the page has it: "crashed" (the dialog shows), "clean" (it
+ * never will) or "failed" (the question failed; no dialog). Null until then. For the integration
+ * tests (window.__kineticTest.lastSession), so a "no dialog" check waits for the answer, not time.
+ */
+let answer: "crashed" | "clean" | "failed" | null = null;
+export const lastSessionAnswer = () => answer;
+
 export function CrashDialog() {
   const toast = useStore((s) => s.toast);
   const [session, setSession] = useState<LastSession | null>(null);
@@ -19,8 +27,13 @@ export function CrashDialog() {
     let live = true;
     window.kinetic?.diagnostics
       ?.lastSession()
-      .then((s) => live && s.crashed && setSession(s))
-      .catch(() => {});
+      .then((s) => {
+        answer = s.crashed ? "crashed" : "clean";
+        if (live && s.crashed) setSession(s);
+      })
+      .catch(() => {
+        answer = "failed";
+      });
     return () => {
       live = false;
     };

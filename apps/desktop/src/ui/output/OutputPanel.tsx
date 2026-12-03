@@ -197,6 +197,8 @@ export function OutputPanel() {
       ) : (
         <section
           className="k-output-scroll"
+          // where the keyboard goes when Output is shown (layout.showPanel)
+          data-autofocus
           ref={scroller}
           onScroll={onScroll}
           data-keep-scroll="end"

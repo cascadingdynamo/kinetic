@@ -46,7 +46,8 @@ const set = (id: string, value?: unknown) => ({
   type: "setProjectPref",
   payload: value === undefined ? { id } : { id, value },
 });
-const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+/** chmod does not stop root, and Windows has no POSIX modes. */
+const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 
 /** The text with the prefs member (and the comma before it) cut out. */
 function withoutPrefs(text: string): string {
@@ -186,7 +187,7 @@ describe("applyProjectOperation", () => {
     expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
   });
 
-  it.skipIf(isRoot)("refuses a read-only project.json and leaves it alone", async () => {
+  it.skipIf(noChmod)("refuses a read-only project.json and leaves it alone", async () => {
     writeFileSync(file(), SAMPLE);
     chmodSync(file(), 0o444);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
@@ -195,7 +196,7 @@ describe("applyProjectOperation", () => {
     expect(statSync(file()).mode & 0o777).toBe(0o444);
   });
 
-  it.skipIf(isRoot)("a folder Kinetic can't write in: refused, the file unchanged", async () => {
+  it.skipIf(noChmod)("a folder Kinetic can't write in: refused, the file unchanged", async () => {
     writeFileSync(file(), SAMPLE);
     chmodSync(dir, 0o555);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
@@ -204,7 +205,7 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(SAMPLE);
   });
 
-  it("keeps the file's mode", async () => {
+  it.skipIf(noChmod)("keeps the file's mode", async () => {
     writeFileSync(file(), SAMPLE);
     chmodSync(file(), 0o640);
     await applyProjectOperation(dir, set("test.prefs.flag", true));

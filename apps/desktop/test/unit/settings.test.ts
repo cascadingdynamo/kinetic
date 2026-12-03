@@ -26,6 +26,9 @@ import { StateStore } from "../../src/main/state.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
 
+/** chmod does not stop root, and Windows has no POSIX modes. */
+const noChmod = process.platform === "win32" || process.getuid?.() === 0;
+
 const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 
 let dir: string;
@@ -61,25 +64,28 @@ describe("StateStore.load", () => {
     expect(readFileSync(join(dir, "state.json.bad"), "utf8")).toBe("{ not json");
   });
 
-  it("a state file that can't be read (permission denied) → defaults + notice, never a throw", async () => {
-    const file = join(dir, "state.json");
-    writeFileSync(file, JSON.stringify({ version: 1, recent: ["/kept"] }));
-    chmodSync(file, 0o000);
-    try {
-      const r = await StateStore.load(dir);
-      expect(r.notice).toEqual({
-        key: "settings.notice.unreadable",
-        reason: "permission denied",
-      });
-      expect(r.store.get()).toEqual(DEFAULT_STATE);
-      // Changes work for this session but never overwrite the file it couldn't read.
-      await r.store.update({ recent: ["/new"] });
-      expect(r.store.get().recent).toEqual(["/new"]);
-    } finally {
-      chmodSync(file, 0o644);
-    }
-    expect(readJson("state.json").recent).toEqual(["/kept"]);
-  });
+  it.skipIf(noChmod)(
+    "a state file that can't be read (permission denied) → defaults + notice, never a throw",
+    async () => {
+      const file = join(dir, "state.json");
+      writeFileSync(file, JSON.stringify({ version: 1, recent: ["/kept"] }));
+      chmodSync(file, 0o000);
+      try {
+        const r = await StateStore.load(dir);
+        expect(r.notice).toEqual({
+          key: "settings.notice.unreadable",
+          reason: "permission denied",
+        });
+        expect(r.store.get()).toEqual(DEFAULT_STATE);
+        // Changes work for this session but never overwrite the file it couldn't read.
+        await r.store.update({ recent: ["/new"] });
+        expect(r.store.get().recent).toEqual(["/new"]);
+      } finally {
+        chmodSync(file, 0o644);
+      }
+      expect(readJson("state.json").recent).toEqual(["/kept"]);
+    },
+  );
 
   it("a folder named state.json → defaults + notice, never a throw", async () => {
     mkdirSync(join(dir, "state.json"));
@@ -88,19 +94,22 @@ describe("StateStore.load", () => {
     await expect(r.store.update({ recent: ["/a"] })).resolves.toBeUndefined();
   });
 
-  it("a corrupt file that can't be set aside → defaults + notice, never a throw", async () => {
-    writeFileSync(join(dir, "state.json"), "{ not json");
-    chmodSync(dir, 0o500); // writing the .bad copy fails
-    try {
-      const r = await StateStore.load(dir);
-      expect(r.notice).toEqual({ key: "settings.notice.reset" });
-      await r.store.update({ recent: ["/a"] });
-    } finally {
-      chmodSync(dir, 0o700);
-    }
-    // the original is left alone: it was never backed up
-    expect(readFileSync(join(dir, "state.json"), "utf8")).toBe("{ not json");
-  });
+  it.skipIf(noChmod)(
+    "a corrupt file that can't be set aside → defaults + notice, never a throw",
+    async () => {
+      writeFileSync(join(dir, "state.json"), "{ not json");
+      chmodSync(dir, 0o500); // writing the .bad copy fails
+      try {
+        const r = await StateStore.load(dir);
+        expect(r.notice).toEqual({ key: "settings.notice.reset" });
+        await r.store.update({ recent: ["/a"] });
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+      // the original is left alone: it was never backed up
+      expect(readFileSync(join(dir, "state.json"), "utf8")).toBe("{ not json");
+    },
+  );
 
   it("a folder that can't be created → defaults + notice, never a throw", async () => {
     const blocker = join(dir, "file");
@@ -333,7 +342,7 @@ describe("KeyedFile", () => {
     }
   });
 
-  it("a broken file that can't be set aside is never written (K15)", async () => {
+  it.skipIf(noChmod)("a broken file that can't be set aside is never written (K15)", async () => {
     const path = join(dir, "settings.json");
     writeFileSync(path, "{ not json");
     chmodSync(dir, 0o500); // the .bad copy can't be written
@@ -348,7 +357,7 @@ describe("KeyedFile", () => {
     expect(readFileSync(path, "utf8")).toBe("{ not json");
   });
 
-  it("a file that can't be read → memory only, never written", async () => {
+  it.skipIf(noChmod)("a file that can't be read → memory only, never written", async () => {
     const path = join(dir, "settings.json");
     writeFileSync(path, JSON.stringify({ version: 2, values: { "a.b.c": 1 } }));
     chmodSync(path, 0o000);
@@ -410,7 +419,7 @@ describe("safe file writes", () => {
     expect(JSON.parse(readFileSync(target, "utf8")).values).toEqual({ "a.b.c": 1 });
   });
 
-  it("keeps the file's mode (M11)", async () => {
+  it.skipIf(noChmod)("keeps the file's mode (M11)", async () => {
     const path = join(dir, "machine.json");
     writeFileSync(path, JSON.stringify({ version: 2, values: {} }));
     chmodSync(path, 0o600);

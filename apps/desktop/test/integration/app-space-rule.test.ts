@@ -8,7 +8,13 @@
  * - In an open dialog plain shortcuts stay off.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  tabInto,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -41,9 +47,9 @@ async function spacePlays(a: AppHarness) {
   await a.ui("window.__focus = document.activeElement; true");
   expect(await playing(a)).toBe(false);
   key(a, "Space");
-  await vi.waitFor(async () => expect(await playing(a)).toBe(true));
+  await vi.waitFor(async () => expect(await playing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
   key(a, "Space");
-  await vi.waitFor(async () => expect(await playing(a)).toBe(false));
+  await vi.waitFor(async () => expect(await playing(a)).toBe(false), { timeout: INPUT_WAIT_MS });
   expect(await a.ui("document.activeElement === window.__focus")).toBe(true);
 }
 
@@ -70,7 +76,9 @@ describe("Space with keyboard focus on something Space means nothing to", () => 
     await spacePlays(a);
     await a.ui(`${STORE}.setFrame(10)`);
     key(a, "Right");
-    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.frame`)).toBe(11));
+    await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.frame`)).toBe(11), {
+      timeout: INPUT_WAIT_MS,
+    });
   });
 
   it("the Output log: Space plays and pauses, and does not scroll it", async () => {
@@ -118,7 +126,7 @@ describe("Space after a mouse click on a kit control", () => {
       await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(sw)})`),
     ).toBe(true);
     key(a, "Space");
-    await vi.waitFor(async () => expect(await state()).not.toBe(after));
+    await vi.waitFor(async () => expect(await state()).not.toBe(after), { timeout: INPUT_WAIT_MS });
     expect(await playing(a)).toBe(false);
   });
 
@@ -211,13 +219,17 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     const item = "button.k-status-item";
     await click(a, item);
     key(a, "Escape");
+    // The click opens its panel, which may take the keyboard (a show the user asked for): the
+    // editor gives the focus back to wherever it was when G was pressed.
+    await a.settle();
+    await a.ui("window.__beforeG = document.activeElement; true");
     key(a, "G");
     await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
       label: "the frame editor opened",
     });
     key(a, "Enter");
-    await a.waitFor(`document.activeElement === document.querySelector(${JSON.stringify(item)})`, {
-      label: "focus went back to the status item",
+    await a.waitFor("document.activeElement === window.__beforeG", {
+      label: "focus went back to where it was before G",
     });
     await spacePlays(a);
   });

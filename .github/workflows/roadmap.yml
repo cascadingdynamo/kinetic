@@ -1,0 +1,28 @@
+name: Roadmap
+# Its own small workflow so that editing a PR's body (a new "Closes #N") re-runs only this check,
+# not the whole CI. No npm ci: Node runs the TypeScript script directly.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+permissions:
+  contents: read
+concurrency:
+  group: roadmap-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  roadmap:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+      - name: Check the roadmap changed with the work
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/docs/check-roadmap-touched.ts --base "origin/$BASE_REF"

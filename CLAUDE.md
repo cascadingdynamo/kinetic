@@ -2,7 +2,9 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md` for background).
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-03-after-v0.7.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` for background).
+
+**Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
@@ -15,9 +17,13 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - "If you need text to explain it, it's usually bad UI or bad UX." Fix the picture before adding labels or hints.
 - No content shifts, horizontal or vertical: reserve space, overlay instead of insert, keep scrollbar gutters stable.
 - No "default AI" styling: no accent side stripes, glows, gradient fills, tracked-caps eyebrows, or everything-a-pill.
-- In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports). The words still go in the tooltip and the accessible label.
+- In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports), except a short name label where no icon or badge can tell look-alike things apart. Give it a fixed width and an ellipsis, with the full words in the tooltip and accessible name. Otherwise the words go in the tooltip and the accessible label.
 - Look: "tight but approachable". Design tokens only. Enforced by the look guards; see docs/guide/look.md.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
+
+## Plans (from the owner)
+- Every new task in a plan gets a `**Risk:**` line with a tier and a reason, decided when the task is written: `**Risk:** High|Medium|Low. <reason>`. `npm run docs:check` fails a task without one in plans dated after 2026-12-02.
+- Review depth follows the tier. High: full adversarial review until clean. Medium: full review plus one re-review. Low: a grouped review gate. Reviewers may fix trivial items themselves (`chore(review): …`).
 
 ## Commits and versions
 - Commit messages are Conventional Commits (`feat(engine): add easing`, `fix!: drop field`); a commit-msg hook enforces it. The label decides the version.
@@ -84,6 +90,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
 - **Generated docs:** facts that exist in code (CLI commands, built-in component props, settings) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator; a new setting needs only `npm run docs:gen`.
 - **Doc-touch rule:** on a PR, if code in an area changed, one of that area's docs must change too. If none is affected, add the commit trailer `Docs: unaffected — <reason>` (a reason is required). Docs-only and test-only changes need nothing.
+- **Roadmap rule:** on a PR that closes an issue (`Closes #N`, `Fixes #N`, in a commit or the PR body) or adds or moves a plan (`docs/superpowers/plans/`, `docs/archive/`), `ROADMAP.md` must change too, or a commit carries the trailer `Roadmap: unaffected — <reason>`. The Roadmap workflow checks it, again on every PR body edit; issues linked only in GitHub's Development sidebar are not seen.
 - **Archive rule:** when a plan's release is tagged, move its plan (only the plan) to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` The spec stays where it is: it is the living vision, updated as the app changes. See `docs/archive/README.md`.
 - `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 
@@ -91,10 +98,10 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - `npm run desktop:dev` builds and opens the app window (the "Kinetic (dev)" menu entry rebuilds when stale and shows an error dialog naming its log if that fails)
 - `npm run check:fast` typecheck + lint + arch + unit tests + versioning tests + doc checks (pre-commit)
 - `npm run check` the above plus integration tests (before finishing work). On Linux they run on a private virtual display; if it fails to start, the run stops with exit 1 (`KINETIC_VDISPLAY=fallback` uses the real display then, `=0` always, `=xvfb` forces Xvfb as CI does)
-- `npm run test:integration:stress -- [files...] [--load N] [--runs R]` runs the integration tests R times under full CPU load to shake out races; refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
+- `npm run test:integration:stress -- [files...] [--load N] [--runs R] [--gpu-delay S]` runs the integration tests R times under full CPU load to shake out races (`--gpu-delay` also starts the GPU process late, as a cold CI disk does); refuses below `--min-mem-gb` (2.5) of free memory (guide: `docs/guide/app-shell.md`, Tests)
 - `npm run kit:snapshots` checks the kit showcase screenshots (`-- --update` rewrites them; guide: `docs/guide/look.md`)
 - `npm run typecheck | lint | arch | test | test:integration | test:versioning` run one step
-- `npm run docs:check` doc references, doc map, orphans, generated docs, and that the old working name is gone (outside history folders); `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
+- `npm run docs:check` doc references, doc map, orphans, generated docs, that the old working name is gone (outside history folders), and that every task of a new plan has a risk tier; `npm run docs:gen` regenerate; `npm run docs:size` size and staleness report
 - `npm run api:snapshot` rewrites the extension API surface snapshot after an intended change to `apps/desktop/src/ui/extension-api/index.ts` (then bump `KINETIC_API_VERSION`)
 - `npm run version:next | changelog` preview the next version and the changelog
 - `npm run package` builds the Windows installer, AppImage and `.deb` (`-- --linux` / `-- --win` for one; building the Windows installer on Linux needs `wine`). Guide: `docs/guide/packaging.md`

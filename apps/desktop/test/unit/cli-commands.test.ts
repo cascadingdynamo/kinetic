@@ -123,6 +123,7 @@ describe("the command table", () => {
       problems: 1,
       usage: 2,
       crash: 70,
+      hangup: 129,
       interrupted: 130,
       terminated: 143,
     });

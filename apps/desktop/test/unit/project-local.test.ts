@@ -27,7 +27,8 @@ beforeEach(() => {
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 const local = (...p: string[]) => join(dir, ".kinetic", ...p);
-const isRoot = typeof process.getuid === "function" && process.getuid() === 0;
+/** chmod does not stop root, and Windows has no POSIX modes. */
+const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 /** Loads the prefs and returns them (the load notice aside). */
 const open = async (d = dir) => (await ProjectLocalPrefs.load(d)).prefs;
 const readJson = (path: string) => JSON.parse(readFileSync(path, "utf8"));
@@ -137,7 +138,7 @@ describe("ProjectLocalPrefs", () => {
     expect(readJson(local("prefs.json")).values).toEqual({ "test.x.y": 1, "test.view.zoom": 1 });
   });
 
-  it.skipIf(isRoot)(
+  it.skipIf(noChmod)(
     "an unreadable prefs.json: a notice, and writes reject instead of pretending",
     async () => {
       mkdirSync(local());
@@ -169,7 +170,7 @@ describe("ProjectLocalPrefs", () => {
     },
   );
 
-  it.skipIf(isRoot)("a write that fails rejects with its key", async () => {
+  it.skipIf(noChmod)("a write that fails rejects with its key", async () => {
     const prefs = await open();
     await prefs.set("test.view.zoom", 1);
     chmodSync(local(), 0o555);

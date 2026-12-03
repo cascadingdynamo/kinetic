@@ -61,6 +61,8 @@ export interface Diagnostics {
   listReports(): Promise<CrashSummary[]>;
   readReport(id: string): Promise<CrashReport>;
   flush(): Promise<void>;
+  /** Writes buffered log lines now, synchronously (the process is about to be ended). */
+  flushSync(): void;
   /** Where crash reports get the last Output entries of this run (throws if unreadable). */
   setOutputTail(read: () => OutputEntry[]): void;
 }
@@ -97,6 +99,7 @@ export function initDiagnostics(o: InitOptions): Diagnostics {
     recordOperation: (op) => logger.recordOperation(op),
     addSink: (s) => void sinks.push(s),
     flush: () => logger.flush(),
+    flushSync: () => logger.flushSync(),
     setOutputTail: (read) => {
       readOutputTail = read;
     },

@@ -46,7 +46,7 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       id: "layout.movePanel",
       title: "Move panel…",
       category: "Layout",
-      when: () => layout.openPanels().length > 1,
+      when: () => layout.openPanels().length > 1 && !layout.hasMaximized(),
       run: () => layout.openMoveChooser(),
     },
     {

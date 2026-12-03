@@ -7,6 +7,7 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import { randomBytes } from "node:crypto";
+import { realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import type { Notice } from "../shared/notices.js";
@@ -217,6 +218,34 @@ export async function writeTextAtomic(path: string, text: string, io: SettingsIo
   await syncFolder(dirname(file));
 }
 
+/**
+ * Writes `data` as JSON to `<dir>/<name>` now, synchronously (temp file, then rename; a symlinked
+ * file is written through to its target). For the moment the process is about to be ended
+ * (Windows logoff, `session-end.ts`), when queued async writes would never run. Never throws:
+ * false when the write failed (the old file stays whole).
+ */
+export function writeJsonSync(dir: string, name: string, data: unknown): boolean {
+  let file = join(dir, name);
+  try {
+    file = realpathSync(file);
+  } catch {
+    // no file yet (or a dangling link): write the path itself
+  }
+  const tmp = `${file}.${process.pid}.sync.tmp`;
+  try {
+    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
+    renameSync(tmp, file);
+    return true;
+  } catch {
+    try {
+      rmSync(tmp, { force: true });
+    } catch {
+      // nothing more to do
+    }
+    return false;
+  }
+}
+
 /** One write at a time, each after the last, and the first failure reported once. */
 export class WriteQueue {
   private queue: Promise<unknown> = Promise.resolve();
@@ -267,8 +296,16 @@ export function parseKeyed(json: unknown): KeyedContent | undefined {
 /** The user and machine files, and a project's `.kinetic/prefs.json` (project-local scope). */
 export type KeyedFileName = "settings.json" | "machine.json" | "prefs.json";
 
+/** A write waiting in the queue: what it will set and remove, worked out from the values then. */
+type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
+  patch?: Record<string, unknown>;
+  removed?: readonly string[];
+};
+
 export class KeyedFile {
   private readonly writes = new WriteQueue();
+  /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
+  private readonly pending: PlannedWrite[] = [];
 
   private constructor(
     private readonly dir: string,
@@ -346,7 +383,44 @@ export class KeyedFile {
 
   /** Sets `patch` and removes `removed` in one write. Rejects, changing nothing, if the write fails. */
   setMany(patch: Record<string, unknown>, removed: readonly string[] = []): Promise<void> {
-    return this.writes.run(() => this.write(patch, removed));
+    return this.queued(
+      () => ({ patch, removed }),
+      () => this.write(patch, removed),
+    );
+  }
+
+  /**
+   * Writes the file now, synchronously: the values as they are plus every write still waiting
+   * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
+   * A waiting `update` whose function throws is left out. Never throws.
+   */
+  flushSync(): void {
+    if (this.memoryOnly || this.pending.length === 0) return;
+    let values: Record<string, unknown> = { ...this.content.values };
+    for (const plan of this.pending) {
+      try {
+        const { patch = {}, removed = [] } = plan(values);
+        values = { ...values, ...patch };
+        for (const id of removed) delete values[id];
+      } catch {
+        // the rest is still worth writing
+      }
+    }
+    const next = { ...this.content, values };
+    if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
+      this.content = next;
+  }
+
+  /** Runs `job` in the write queue, keeping `plan` in `pending` until it has finished. */
+  private queued<T>(plan: PlannedWrite, job: () => Promise<T>): Promise<T> {
+    this.pending.push(plan);
+    const done = () => {
+      const i = this.pending.indexOf(plan);
+      if (i >= 0) this.pending.splice(i, 1);
+    };
+    const run = this.writes.run(job);
+    run.then(done, done);
+    return run;
   }
 
   /**
@@ -374,7 +448,7 @@ export class KeyedFile {
       if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
       return { result };
     };
-    return this.writes.run(run).then((r) => {
+    return this.queued(fn, run).then((r) => {
       if ("threw" in r) throw r.threw;
       return r.result;
     });

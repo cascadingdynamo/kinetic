@@ -9,8 +9,6 @@ import {
   ChevronDownIcon,
   CloseIcon,
   CollapseIcon,
-  DockSideIcon,
-  DockStackIcon,
   ErrorIcon,
   ExpandIcon,
   FolderIcon,
@@ -19,7 +17,7 @@ import {
   LoopIcon,
   PauseIcon,
   PlayIcon,
-  SafeAreaIcon,
+  SafeZonesIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -28,7 +26,7 @@ import {
   ToStartIcon,
 } from "./icons.js";
 import { Badge, BadgeSlot } from "./kit/Badge.js";
-import { BadgeGroup } from "./kit/BadgeGroup.js";
+import { BadgeGroup, BadgeWordsProvider } from "./kit/BadgeGroup.js";
 import { Button } from "./kit/Button.js";
 import { Checkbox } from "./kit/Checkbox.js";
 import { Dialog } from "./kit/Dialog.js";
@@ -251,36 +249,48 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
 
       <section className="k-kit-panel" aria-label="Menu and toasts">
         <h3 className="k-kit-head">Menu</h3>
-        <span ref={menuButton} className="k-kit-menu">
-          <Button
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={menuAt !== null}
-            onClick={() => {
-              const r = menuButton.current?.getBoundingClientRect();
-              const gap = Number.parseFloat(
-                getComputedStyle(document.documentElement).getPropertyValue("--k-space-1"),
-              );
-              if (r) setMenuAt({ x: r.left, y: r.bottom + gap });
-            }}
-          >
-            View menu
-          </Button>
-        </span>
+        <div className="k-kit-row">
+          <span ref={menuButton} className="k-kit-menu">
+            <Button
+              size="sm"
+              aria-haspopup="menu"
+              aria-expanded={menuAt !== null}
+              onClick={() => {
+                const r = menuButton.current?.getBoundingClientRect();
+                const gap = Number.parseFloat(
+                  getComputedStyle(document.documentElement).getPropertyValue("--k-space-1"),
+                );
+                if (r) setMenuAt({ x: r.left, y: r.bottom + gap });
+              }}
+            >
+              View menu
+            </Button>
+          </span>
+          {/* A chooser's button: an icon and a short name at one width (the Preview's Safe Zones) */}
+          <IconButton icon={<SafeZonesIcon />} caption="None" label="Safe Zones" />
+        </div>
         {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
-        <span ref={aboveButton} className="k-kit-menu">
-          <Button
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={aboveAt !== null}
-            onClick={() => {
-              const r = aboveButton.current?.getBoundingClientRect();
-              if (r) setAboveAt({ x: r.left, y: r.top });
-            }}
-          >
-            Menu above
-          </Button>
-        </span>
+        <div className="k-kit-row">
+          <span ref={aboveButton} className="k-kit-menu">
+            <Button
+              size="sm"
+              aria-haspopup="menu"
+              aria-expanded={aboveAt !== null}
+              onClick={() => {
+                const r = aboveButton.current?.getBoundingClientRect();
+                if (r) setAboveAt({ x: r.left, y: r.top });
+              }}
+            >
+              Menu above
+            </Button>
+          </span>
+          <IconButton
+            icon={<SafeZonesIcon />}
+            caption="Agency brand kit for vertical stories"
+            label="Safe Zones"
+            on
+          />
+        </div>
         {aboveAt && (
           <Menu
             at={aboveAt}
@@ -292,6 +302,35 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         )}
         <div className="k-kit-menu">
           <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
+        </div>
+        <div className="k-kit-menu">
+          <Menu
+            inline
+            width="chooser"
+            at={{ x: 0, y: 0 }}
+            label="Safe Zones"
+            onClose={closeMenu}
+            items={[
+              { label: "Reels", checked: true, onSelect: () => {} },
+              {
+                label: "TV 16:9",
+                checked: false,
+                disabled: true,
+                hint: "Use with landscape video.",
+                badge: {
+                  icon: <FolderIcon size="sm" />,
+                  label: "From tv.json in the safe zones folder",
+                },
+                onSelect: () => {},
+              },
+              {
+                group: "Viewer",
+                items: [{ label: "Feed", checked: true, onSelect: () => {} }],
+              },
+              { separator: true },
+              { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
+            ]}
+          />
         </div>
         <h3 className="k-kit-head">Toasts</h3>
         <ToastStack inline>
@@ -337,6 +376,13 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
               <Badge key="w" name="warning" tone="warn" icon={<AlertIcon />} count={1} />,
             ]}
           />
+          <BadgeWordsProvider onWords={null}>
+            <BadgeGroup
+              place="tab"
+              label="2 errors, 3 warnings"
+              badges={[<Badge key="e" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
+            />
+          </BadgeWordsProvider>
           <span className="k-kit-gap" />
           <Tooltip title="Go to frame" shortcut="Ctrl+G">
             <Button size="sm">Hover for a tip</Button>
@@ -401,21 +447,14 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <Tile name="CollapseIcon">
             <CollapseIcon />
           </Tile>
-          <Tile name="SafeAreaIcon">
-            <SafeAreaIcon />
+          <Tile name="SafeZonesIcon">
+            <SafeZonesIcon />
           </Tile>
           <Tile name="InfoIcon">
             <InfoIcon />
           </Tile>
           <Tile name="ChevronDownIcon">
             <ChevronDownIcon />
-          </Tile>
-          <Tile name="DockStackIcon">
-            <DockStackIcon />
-          </Tile>
-          <Tile name="DockSideIcon">
-            <DockSideIcon side="left" />
-            <DockSideIcon side="top" span />
           </Tile>
         </div>
       </section>

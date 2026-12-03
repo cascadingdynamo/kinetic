@@ -6,8 +6,9 @@ import * as pkg from "../package/package.mjs";
 // @ts-expect-error plain .mjs script
 import * as stager from "../package/stage.mjs";
 
-const { strictStrings } = defines as {
+const { strictStrings, buildMode } = defines as {
   strictStrings: (env: Record<string, string | undefined>) => boolean;
+  buildMode: (env: Record<string, string | undefined>) => Record<string, unknown>;
 };
 const { packageBuildEnv } = pkg as { packageBuildEnv: (version: string) => Record<string, string> };
 const { stageBuildEnv } = stager as {
@@ -24,5 +25,13 @@ describe("__KINETIC_STRICT_STRINGS__", () => {
     const env = stageBuildEnv({ ...process.env, ...packageBuildEnv("1.2.3") });
     expect(env.KINETIC_VERSION).toBe("1.2.3");
     expect(strictStrings(env)).toBe(false);
+  });
+});
+
+describe("buildMode", () => {
+  it("records the strings mode, so a dev run rebuilds a lenient package build (#75)", () => {
+    expect(buildMode({}).strictStrings).toBe(true);
+    const env = stageBuildEnv({ ...process.env, ...packageBuildEnv("1.2.3") });
+    expect(buildMode(env).strictStrings).toBe(false);
   });
 });

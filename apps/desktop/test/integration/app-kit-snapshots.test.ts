@@ -10,7 +10,6 @@
  * Deterministic by construction: reduced motion on, fonts loaded, no running animations, the
  * caret hidden, the mouse parked outside the window, and every wait is on a condition.
  */
-import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -19,7 +18,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
@@ -28,11 +26,19 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
   tabInto,
 } from "./app-harness.js";
-import { compareShot, MATCH_OPTIONS, type ShotResult, writeReport } from "./snapshot-report.js";
+import { machineId } from "./machine-id.js";
+import {
+  compareShot,
+  keepFailedShot,
+  MATCH_OPTIONS,
+  type ShotResult,
+  writeReport,
+} from "./snapshot-report.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "kit-snapshots");
@@ -40,21 +46,8 @@ const inCi = Boolean(process.env.CI);
 const baselines = join(root, inCi ? `${process.platform}-ci` : process.platform);
 const update = Boolean(process.env.UPDATE_KIT_SNAPSHOTS);
 const stampFile = join(baselines, "machine.txt");
-
-/**
- * This machine, as a one-way app-specific hash (of /etc/machine-id, or the host name where there
- * is none): it tells "the baselines were made here" without putting anything identifying in git.
- */
-function machineId(): string {
-  let raw = "";
-  try {
-    raw = readFileSync("/etc/machine-id", "utf8").trim();
-  } catch {}
-  return createHash("sha256")
-    .update(`kinetic-kit-snapshots:${raw || hostname()}`)
-    .digest("hex")
-    .slice(0, 16);
-}
+/** The salt of this machine's hash in machine.txt (machine-id.ts). */
+const KIT_SALT = "kinetic-kit-snapshots";
 
 /** Why the shots are not compared on this run, or "" when they are. */
 function skipReason(): string {
@@ -66,7 +59,7 @@ function skipReason(): string {
   const stamp = existsSync(stampFile) ? readFileSync(stampFile, "utf8").trim() : "";
   if (!stamp)
     return `kit snapshots not compared: no ${process.platform} baselines from this machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
-  if (stamp !== machineId())
+  if (stamp !== machineId(KIT_SALT))
     return `kit snapshots not compared: the ${process.platform} baselines come from another machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
   return "";
 }
@@ -87,7 +80,7 @@ async function settle(): Promise<void> {
     `(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`,
   );
   await vi.waitFor(async () => expect(await app.ui("document.getAnimations().length")).toBe(0), {
-    timeout: 5000,
+    timeout: INPUT_WAIT_MS,
     interval: 20,
   });
 }
@@ -106,11 +99,24 @@ async function settledRect(selector: string): Promise<void> {
           return a === r();
         })()`),
       ).toBe(true),
-    { timeout: 5000, interval: 20 },
+    { timeout: INPUT_WAIT_MS, interval: 20 },
   );
 }
 
+/** The texts in the app's own toast stack (not the showcase's inline Toast demo). */
+const APP_TOASTS =
+  "[...document.querySelectorAll('.k-toasts:not(.k-toasts--inline) .k-toast-text')].map((t) => t.textContent)";
+/**
+ * The app's toast stack as the baselines have it: the Compact layout hint (it has actions, so it
+ * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
+ * reloaded" on the shared example project, a late notice) would cover part of the page.
+ */
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better."; })()`;
+
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
+  await app.waitFor(ONLY_COMPACT_TOAST, {
+    label: "the toast stack holds only the Compact layout hint",
+  });
   await settle();
   const png = await app.capture();
   const result = compareShot(name, png, baselines, { update, soft });
@@ -123,7 +129,11 @@ async function shot(name: string, ctx: { skip: (why: string) => never }): Promis
     ctx.skip(why);
   }
   if (result.status === "changed") {
-    throw new Error(`${name}: ${result.differing} pixels differ; report: ${reportFile}`);
+    // kept under its own name: the next run rewrites <name>.actual.png and the report
+    const kept = keepFailedShot(result, join(root, "out"));
+    throw new Error(
+      `${name}: ${result.differing} pixels differ; report: ${reportFile}; kept: ${kept.join(", ")}`,
+    );
   }
   return png;
 }
@@ -133,8 +143,9 @@ beforeAll(async () => {
   app = await launchApp({ folder: EXAMPLE_PROJECT, size: SIZE, userDataDir });
   await app.reducedMotion(true);
   await app.ui("location.hash = '#kit'");
-  await vi.waitFor(async () =>
-    expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),
+  await vi.waitFor(
+    async () => expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),
+    { timeout: INPUT_WAIT_MS },
   );
   await app.ui(`(() => {
     const s = document.createElement('style');
@@ -149,7 +160,7 @@ beforeAll(async () => {
 afterAll(async () => {
   // the report is written whatever happened, so a failure can be looked at
   if (results.length) writeReport(results, reportFile);
-  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId()}\n`);
+  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId(KIT_SALT)}\n`);
   const skipped = results.filter((r) => r.status === "skipped").map((r) => r.name);
   if (skipped.length && process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(
@@ -162,6 +173,16 @@ afterAll(async () => {
 
 describe("kit snapshots", () => {
   it("kit-rest matches its baseline", async (ctx) => {
+    await shot("kit-rest", ctx);
+  });
+
+  it("a toast the app raises just before a shot is waited out, not captured", async (ctx) => {
+    await app.ui(
+      `window.__kineticPreview.store.getState().toast("A toast raised before the shot", "info")`,
+    );
+    await app.waitFor(`${APP_TOASTS}.includes("A toast raised before the shot")`, {
+      label: "the stray toast is up",
+    });
     await shot("kit-rest", ctx);
   });
 

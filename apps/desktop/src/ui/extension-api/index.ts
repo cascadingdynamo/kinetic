@@ -1,5 +1,5 @@
 /**
- * The public extension API, `kineticApi` 0.1.
+ * The public extension API, `kineticApi` 0.x.
  *
  * This file is the whole contract a feature behind the API sees: types and one constant, and no
  * import from the app (only React's types), so the store, layout and bridge can change without
@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.2.0";
+export const KINETIC_API_VERSION = "0.3.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -37,6 +37,17 @@ export interface ApiPanel {
    * Timeline when the Timeline is open, otherwise as a new row along the bottom.
    */
   defaultPlacement: ApiPlacement;
+  /**
+   * The smallest the panel may be drawn, in CSS px per axis (a missing axis: 60). Each is a
+   * finite number from 0 to 4000, or the call throws. The dividers stop there.
+   */
+  minSize?: { width?: number; height?: number };
+  /**
+   * Drawn in the panel's tab, after its title, and gets `api` like the panel: a kit `BadgeGroup`
+   * with `place="tab"` and one badge slot (a count, or `null` for none), so the tab keeps its
+   * width. Its label (the words, "2 errors") is the tooltip and joins the tab's name.
+   */
+  tabBadge?: FC<{ api: KineticApi }>;
 }
 
 export interface ApiCommand {

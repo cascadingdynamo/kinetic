@@ -32,14 +32,16 @@ const STAGE_NAMES = [STAGE_MARKER, "dist", "node_modules", "package.json", "pack
 
 /**
  * Whether `name` (a path under apps/desktop/dist) goes into the package: not the test-only
- * entries, the test and source folders, or TypeScript's build cache (.tsbuildinfo).
+ * entries, the test and source folders, TypeScript's build cache (.tsbuildinfo), or the build
+ * stamp the dev launcher reads (build-mode.json, apps/desktop/bin/stale.mjs).
  */
 export function shipsFromDist(name) {
   return !(
     /^test-[^/\\]*\.cjs$/.test(name) ||
     name === "test" ||
     name === "src" ||
-    name === ".tsbuildinfo"
+    name === ".tsbuildinfo" ||
+    name === "build-mode.json"
   );
 }
 
@@ -149,9 +151,9 @@ async function buildApp(env) {
 }
 
 /**
- * The environment of a staged app's build: KINETIC_PACKAGE_BUILD=1 makes UI strings lenient
- * (build-defines.mjs). Set here, so `node scripts/package/stage.mjs` on its own stages the same
- * app `npm run package` does.
+ * The environment of a staged app's build: KINETIC_PACKAGE_BUILD=1 makes it a package build
+ * (apps/desktop/build-defines.mjs: React's production build, and lenient UI strings). Set here,
+ * so `node scripts/package/stage.mjs` on its own stages the same app `npm run package` does.
  */
 export function stageBuildEnv(env = process.env) {
   return { ...env, KINETIC_PACKAGE_BUILD: "1" };

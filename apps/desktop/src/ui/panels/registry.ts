@@ -3,7 +3,7 @@
  * component and default place. Registering it makes it appear in the Window menu, Ctrl+K
  * ("Show Live Checks"), the presets and layout validation. A panel reads and writes only the store.
  */
-import type { FC } from "react";
+import { createElement, type FC, type ReactElement } from "react";
 
 export type Placement = "left" | "centre" | "right" | "bottom";
 
@@ -20,7 +20,25 @@ export interface PanelDef<P extends object = object> {
    * cover this panel: the reason, which the test lists.
    */
   scrollCheckOptOut?: string;
+  /**
+   * The smallest drawn size of the panel's group, in CSS px, per axis; a missing axis gets
+   * DEFAULT_PANEL_MIN's. A group's minimum is the largest of its tabs'. The dividers stop there
+   * (every load stamps it). The drag planner refuses drops below it once it is wired in (Task 10).
+   */
+  minSize?: { width?: number; height?: number };
+  /**
+   * Drawn in the panel's tab, after its title: a kit `BadgeGroup` with `place="tab"`, one fixed
+   * slot holding a count (or nothing). Its words become the tooltip and join the tab's name.
+   * Gets the same `props` as `component`.
+   */
+  tabBadge?: FC<P>;
 }
+
+/** The minimum of a panel that sets none: a tab strip plus a little body. */
+export const DEFAULT_PANEL_MIN: Readonly<{ width: number; height: number }> = Object.freeze({
+  width: 60,
+  height: 60,
+});
 
 // biome-ignore lint/suspicious/noExplicitAny: the registry holds panels of any props type
 const panels = new Map<string, PanelDef<any>>();
@@ -60,4 +78,20 @@ export function getPanels(): PanelDef[] {
 
 export function getPanel(id: string): PanelDef | undefined {
   return panels.get(id);
+}
+
+/** A panel's minimum drawn size, per axis: its `minSize`, else DEFAULT_PANEL_MIN (also for an id
+    that is not registered). Read at call time, so a registration made later counts. */
+export function minOf(panelId: string): { width: number; height: number } {
+  const m = panels.get(panelId)?.minSize;
+  return {
+    width: m?.width ?? DEFAULT_PANEL_MIN.width,
+    height: m?.height ?? DEFAULT_PANEL_MIN.height,
+  };
+}
+
+/** Panel `panelId`'s tab badge, with its props; null when it has none (or is not registered). */
+export function tabBadgeOf(panelId: string): ReactElement | null {
+  const def = panels.get(panelId);
+  return def?.tabBadge ? createElement(def.tabBadge, def.props ?? {}) : null;
 }

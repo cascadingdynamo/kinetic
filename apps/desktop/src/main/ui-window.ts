@@ -15,6 +15,7 @@ import { reportedAppVersion } from "./launch-args.js";
 import { requestScheme, UI_ALLOWED, UI_SCHEME } from "./request-filter.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { registerSchemes } from "./schemes.js";
+import { WINDOW_BACKGROUND } from "./window-background.js";
 
 export { UI_CSP, UI_SCHEME };
 
@@ -90,7 +91,7 @@ export function createUiWindow(o: UiWindowOptions = {}): BrowserWindow {
     ...(o.bounds ? {} : { useContentSize: true }),
     show: !o.offscreen && !o.hidden,
     title: "Kinetic",
-    backgroundColor: "#0e0f12", // --k-bg, so no flash of another colour before the page paints
+    backgroundColor: WINDOW_BACKGROUND,
     webPreferences: {
       partition: PARTITION,
       preload: join(bundleDir, "ui-preload.cjs"),

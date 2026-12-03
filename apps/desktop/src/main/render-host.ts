@@ -21,7 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { access, readFile, rename, rm, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClipError } from "@kinetic/engine";
@@ -32,6 +32,7 @@ import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { HostJob, HostReply, JobLimits, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -478,14 +479,32 @@ export class RenderHost {
     try {
       if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
       await access(folder, constants.W_OK);
-      await (await open(partial, "w")).close();
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
       throw new Error(
         `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
       );
     }
-    const cleanup = () => rm(partial, { force: true });
+    // Removes the .partial a killed export left (only ours), or says why it can't start.
+    let claimed: Awaited<ReturnType<typeof claimPartial>>;
+    try {
+      claimed = await claimPartial(out);
+    } catch (e) {
+      if ((e as Error).message.startsWith("cannot write")) throw e;
+      const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+      throw new Error(`cannot write ${out}: ${partial} can't be replaced (${why})`);
+    }
+    const { handle } = claimed;
+    let handleOpen = true;
+    const closeHandle = async () => {
+      if (!handleOpen) return;
+      handleOpen = false;
+      await handle.close().catch(() => {});
+    };
+    const cleanup = async () => {
+      await closeHandle();
+      await rm(partial, { force: true });
+    };
     let jobId: number | undefined;
     let onAbort: (() => void) | undefined;
     try {
@@ -513,12 +532,9 @@ export class RenderHost {
       const r = await Promise.race([started.result, aborted]);
       if (r.type !== "done") throw new Error("render host sent an unexpected reply");
       if (signal?.aborted) throw abortError();
-      const fh = await open(partial, "w");
-      try {
-        await fh.writeFile(r.mp4);
-      } finally {
-        await fh.close();
-      }
+      // through the handle claimed above, never by opening the name again (it could be a link now)
+      await writeVideo(handle, r.mp4);
+      await closeHandle();
       await rename(partial, out);
       return { problems: [...p.problems, ...started.problems], clipErrors: r.clipErrors };
     } catch (e) {

@@ -2,17 +2,27 @@
 // First: the test input hooks must see input before any app module's listeners (test hooks only).
 import { testInput } from "./test-input.js";
 import "./look/index.css";
+import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { installUiDiagnostics } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
+import { ErrorIcon } from "./look/icons.js";
+import { Badge } from "./look/kit/Badge.js";
+import { BadgeGroup } from "./look/kit/BadgeGroup.js";
+import { Button } from "./look/kit/Button.js";
+import { Dialog } from "./look/kit/Dialog.js";
+import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
+import { loadZoneLibrary } from "./safe-zones/library.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
+import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { MenuBar } from "./shell/MenuBar.js";
+import { toastTimers } from "./shell/Toasts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
 
@@ -25,7 +35,18 @@ exposeForTests("__kineticPreview", {
   PreviewWorker,
   load: () => useStore.getState().project?.load,
   store: useStore,
+  /** Reads the safe zones library again now (as the chooser does when it opens). */
+  reloadZoneLibrary: () => loadZoneLibrary(),
 });
+// Every toast raised on this page, in order (test hooks only): a notice shown at launch times out
+// after TOAST_MS, which can pass before a test that waited for the first frame reads the screen.
+const toastsRaised = new Map<number, string>();
+if (testInput) {
+  useStore.subscribe((s) => {
+    for (const t of s.toasts) if (!toastsRaised.has(t.id)) toastsRaised.set(t.id, t.text);
+  });
+}
+
 exposeForTests("__kineticTest", {
   registerPanel,
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
@@ -34,8 +55,15 @@ exposeForTests("__kineticTest", {
   api: createKineticApi("test"),
   /** The settings runtime, for a test setting (the extension door arrives with kineticApi 0.4.0). */
   settings: { registerSetting, setValue, getValue },
+  /** For a test panel's component (or tab badge), written in page script: React's createElement
+      and useSyncExternalStore, and kit parts. */
+  kit: { h: createElement, useSyncExternalStore, Badge, BadgeGroup, Button, Dialog, ErrorIcon },
   /** The input barrier's state (see installTestInput). */
   input: testInput,
+  /** The text of every toast raised on this page so far, in order. */
+  toasts: () => [...toastsRaised.values()],
+  /** Main's answer about the last session, once the page has it (see CrashDialog). */
+  lastSession: lastSessionAnswer,
   /** Where the page last saw the pointer. */
   get lastPointer() {
     return testInput?.lastPointer ?? null;
@@ -45,9 +73,20 @@ exposeForTests("__kineticTest", {
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
 // never take their keys; they live as long as the page.
 registerDefaultCommands();
+// The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
+// test itself, `advance` makes time pass, `pauses` lists the pauses in force.
+exposeForTests("__kineticToasts", {
+  hold: (on: boolean) => (on ? toastTimers.pause("test") : toastTimers.resume("test")),
+  advance: (ms: number) => toastTimers.advance(ms),
+  pauses: () => toastTimers.pauses(),
+});
 
 // Built-in features start before the first render, so their panels exist when the saved layout is restored.
 activateExtensions(BUILT_IN_EXTENSIONS);
+// The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
+void loadZoneLibrary();
+// "Show Optional Areas", remembered with the layout.
+void loadSafeZonesShowOptional();
 
 // The stored settings load first, then the chosen language, so the first render already uses
 // both (neither rejects: on a failure the defaults and English are in use).

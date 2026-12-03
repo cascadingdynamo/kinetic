@@ -207,8 +207,8 @@ export function CollapseIcon({ size }: IconProps) {
     </Svg>
   );
 }
-/** Safe area: a phone-shaped frame with an inner box. */
-export function SafeAreaIcon({ size }: IconProps) {
+/** Safe zones: a phone-shaped frame with an inner box. */
+export function SafeZonesIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <rect x="3.75" y="1.75" width="8.5" height="12.5" rx="1.5" />
@@ -231,35 +231,6 @@ export function ChevronDownIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <path d="M4.5 6.5 8 10l3.5-3.5" />
-    </Svg>
-  );
-}
-/** The drag compass's "stack as a tab" shape. */
-export function DockStackIcon({ size }: IconProps) {
-  return (
-    <Svg size={size}>
-      <rect x="2.75" y="4.75" width="8.5" height="8.5" rx="1.5" />
-      <path d="M5.25 2.75h6.5a1.5 1.5 0 0 1 1.5 1.5v6.5" />
-    </Svg>
-  );
-}
-/** The drag compass's arrow toward a side; `span` draws the one that spans the whole edge. */
-export function DockSideIcon({
-  side,
-  span,
-  size,
-}: IconProps & { side: "left" | "top" | "right" | "bottom"; span?: boolean }) {
-  // drawn pointing left; turned toward its side
-  const turn = { left: 0, top: 90, right: 180, bottom: 270 }[side];
-  return (
-    <Svg size={size}>
-      <g transform={`rotate(${turn} 8 8)`}>
-        {span ? (
-          <path d="M2.75 3v10M14 8H6M9.5 4.5 6 8l3.5 3.5" />
-        ) : (
-          <path d="M13 8H3.5M7 4.5 3.5 8 7 11.5" />
-        )}
-      </g>
     </Svg>
   );
 }

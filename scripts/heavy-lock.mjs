@@ -4,8 +4,9 @@
 // The lock file does not depend on the checkout or TMPDIR, so every checkout and worktree
 // shares it. Skipped in CI. Re-entrant: a command run under the lock sees
 // KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1); without it (Windows) the
-// command runs unlocked, with a notice. Waits at most KINETIC_HEAVY_LOCK_WAIT_S (default 20 min
-// for a command; 0 waits for ever), repeating who it waits for every 30 s.
+// command runs unlocked, with a notice (on Windows by design, see the guide). Waits at most
+// KINETIC_HEAVY_LOCK_WAIT_S (default 20 min for a command; 0 waits for ever), repeating who it
+// waits for every 30 s.
 // Guide: docs/guide/parallel-work.md
 import { spawn } from "node:child_process";
 import {
@@ -19,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { freemem, constants as osConstants, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
 
@@ -46,6 +47,51 @@ export function findOnPath(name, env = process.env, exists = isExecutable) {
     if (dir && isAbsolute(dir) && exists(join(dir, name))) return join(dir, name);
   }
   return null;
+}
+
+const isFile = (p) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+/** What cmd.exe passes on unchanged: no spaces, quotes, commas, %, ^, &, |, <, >, ( or ). */
+const CMD_SAFE = /^[\w\-.:/\\=@+]+$/;
+
+/**
+ * How the CLI starts `argv` on Windows: { file, args, shell: false } for a program (node gets
+ * its arguments exactly as given), or { file: <command line>, shell: true } for a .cmd or .bat
+ * shim such as npm, which only cmd.exe can run. cmd.exe re-reads that line, so a shim gets only
+ * plain arguments; anything else is refused rather than run as something else. Pure: `exists`
+ * says whether a file is there.
+ */
+export function winSpawn(argv, env = process.env, exists = isFile) {
+  const [name, ...args] = argv;
+  const exts = (env.PATHEXT || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+  // as Windows looks: a name with a PATHEXT extension as it is, else with each extension (the
+  // extensionless `npm` next to npm.cmd is a shell script, not something Windows runs)
+  const hasExt = exts.some((e) => name.toLowerCase().endsWith(e.toLowerCase()));
+  const named = (base) => (hasExt ? [base] : exts.map((e) => base + e)).find((p) => exists(p));
+  let found = null;
+  if (/[\\/]/.test(name)) found = named(name);
+  else {
+    for (const entry of (env.PATH ?? "").split(";")) {
+      const dir = entry.replace(/^"(.*)"$/, "$1"); // PATH may hold a folder in quotes
+      if (dir && win32.isAbsolute(dir)) found = named(win32.join(dir, name));
+      if (found) break;
+    }
+  }
+  // a .cmd or .bat named outright but not found still needs cmd.exe (spawn alone gives EINVAL)
+  const shim = found ?? (/\.(cmd|bat)$/i.test(name) ? name : null);
+  if (!shim || !/\.(cmd|bat)$/i.test(shim)) return { file: found ?? name, args, shell: false };
+  const bad = args.find((a) => !CMD_SAFE.test(a));
+  if (bad !== undefined)
+    throw new Error(
+      `cannot pass ${JSON.stringify(bad)} to ${shim} through cmd.exe unchanged (a .cmd or .bat ` +
+        "gets only ASCII letters, digits and -._:/\\=@+). Run the command directly instead.",
+    );
+  return { file: [`"${shim}"`, ...args].join(" "), shell: true };
 }
 
 /** Start time of a process (clock ticks since boot, /proc field 22), or null if it is gone. */
@@ -397,11 +443,22 @@ if (isMain(import.meta.url)) {
   }
   const win = process.platform === "win32";
   // Its own process group, so the holder can end the whole command if we are killed. On
-  // Windows, one command string (npm is npm.cmd there, and an args array with shell is
-  // deprecated).
-  const child = win
-    ? spawn(argv.join(" "), { stdio: "inherit", env: process.env, shell: true })
-    : spawn(argv[0], argv.slice(1), { stdio: "inherit", env: process.env, detached: true });
+  // Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
+  let child;
+  try {
+    if (win) {
+      const w = winSpawn(argv);
+      child = w.shell
+        ? spawn(w.file, { stdio: "inherit", env: process.env, shell: true })
+        : spawn(w.file, w.args, { stdio: "inherit", env: process.env });
+    } else {
+      child = spawn(argv[0], argv.slice(1), { stdio: "inherit", env: process.env, detached: true });
+    }
+  } catch (e) {
+    console.error(e.message);
+    await lock.release();
+    process.exit(1);
+  }
   if (!win && child.pid) lock.guard(child.pid);
   const forward = (s) => {
     try {

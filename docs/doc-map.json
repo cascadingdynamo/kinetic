@@ -50,6 +50,11 @@
       "docs": ["CLAUDE.md", "README.md", "docs/VERSIONING.md", "docs/guide/packaging.md"]
     },
     {
+      "name": "roadmap",
+      "code": [],
+      "docs": ["ROADMAP.md"]
+    },
+    {
       "name": "tooling",
       "code": [
         "package.json",

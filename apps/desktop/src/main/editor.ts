@@ -6,9 +6,16 @@
  * Electron-free, so it is unit-testable.
  */
 import { spawn } from "node:child_process";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { NO_EDITOR } from "../shared/messages.js";
+import {
+  EditorLaunchError,
+  findWindowsProgram,
+  type WinLaunch,
+  windowsLaunch,
+} from "./win-command.js";
 
 /** Splits a command like a shell would for quotes and backslashes, and does nothing else. */
 export function splitCommand(template: string): string[] {
@@ -131,9 +138,39 @@ export interface EditorDeps {
   onPath?: (name: string) => Promise<boolean>;
 }
 
-/** True when `name` is an executable file in a PATH folder. */
-export async function programOnPath(name: string): Promise<boolean> {
-  for (const d of (process.env.PATH ?? "").split(delimiter)) {
+/**
+ * Whether a program file is at `p`, as Windows would run it. A Microsoft Store app alias (a
+ * 0-byte reparse point in `%LOCALAPPDATA%\Microsoft\WindowsApps`, such as Kate's `kate.exe`)
+ * can't be followed by stat, and lstat reports it as a link; Windows starts it all the same, so
+ * a link stat can't follow counts. A link to a folder does not.
+ */
+export function programFile(
+  p: string,
+  fs: { statSync: typeof statSync; lstatSync: typeof lstatSync } = { statSync, lstatSync },
+): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    try {
+      return fs.lstatSync(p).isSymbolicLink();
+    } catch {
+      return false;
+    }
+  }
+}
+const isFile = (p: string): boolean => programFile(p);
+
+/**
+ * True when `name` is an executable file in a PATH folder. On Windows, as Windows looks: with
+ * each PATHEXT extension, so `code` finds VS Code's code.cmd (not the shell script beside it).
+ */
+export async function programOnPath(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  if (platform === "win32") return findWindowsProgram(name, env, isFile) !== null;
+  for (const d of (env.PATH ?? "").split(delimiter)) {
     if (d === "") continue;
     try {
       await access(join(d, name), constants.X_OK);
@@ -145,16 +182,76 @@ export async function programOnPath(name: string): Promise<boolean> {
   return false;
 }
 
-/** Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start. */
-export function spawnDetached(cmd: string, args: string[]): Promise<void> {
+const readText = (p: string): string | null => {
+  try {
+    return readFileSync(p, "latin1");
+  } catch {
+    return null;
+  }
+};
+
+/** What `spawnDetached` passes to spawn on this platform (exported for tests). */
+export function launchFor(
+  cmd: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (path: string) => boolean = isFile,
+  read: (path: string) => string | null = readText,
+): WinLaunch {
+  return platform === "win32"
+    ? windowsLaunch(cmd, args, env, exists, read)
+    : { file: cmd, args, verbatim: false };
+}
+
+/** How long a .cmd editor gets to fail before it counts as started. */
+export const CMD_FAIL_MS = 2000;
+
+/**
+ * Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start.
+ * On Windows a .cmd or .bat editor (VS Code's code.cmd) starts through cmd.exe with its arguments
+ * passed as win-command.ts says, in a hidden console window. cmd.exe itself always starts, so
+ * there the editor counts as started only once cmd.exe has run for `CMD_FAIL_MS` or ended with
+ * exit code 0; any other exit code is a failure the user is told about.
+ */
+export function spawnDetached(
+  cmd: string,
+  args: string[],
+  launch: typeof launchFor = launchFor,
+  failMs = CMD_FAIL_MS,
+): Promise<void> {
   return new Promise((ok, fail) => {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore", shell: false });
-    child.once("error", () =>
-      fail(new Error(`Couldn't start your editor (${cmd}). Check the editor command in settings.`)),
-    );
+    const cannot = () => new Error(`Couldn't start ${cmd}. Check the editor command in Settings.`);
+    let child: ReturnType<typeof spawn>;
+    let l: WinLaunch;
+    try {
+      l = launch(cmd, args);
+      child = spawn(l.file, l.args, {
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+        ...(l.env ? { env: { ...process.env, ...l.env } } : {}),
+        ...(l.verbatim ? { windowsVerbatimArguments: true, windowsHide: true } : {}),
+      });
+    } catch (e) {
+      // spawn itself can throw (EINVAL on Windows); never show that raw text
+      fail(e instanceof EditorLaunchError ? e : cannot());
+      return;
+    }
+    child.once("error", () => fail(cannot()));
     child.once("spawn", () => {
       child.unref();
-      ok();
+      if (!l.verbatim) {
+        ok();
+        return;
+      }
+      const timer = setTimeout(ok, failMs);
+      timer.unref();
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        if (code === 0) ok();
+        else fail(cannot());
+      });
     });
   });
 }

@@ -4,6 +4,7 @@
  * builds; code under src/ui/extensions/ never imports this file.
  */
 
+import type { FC } from "react";
 import { checkCounts, registerCheckSource, subscribeChecks } from "../checks/registry.js";
 import { type CommandCategory, registerCommand, runCommand } from "../commands/registry.js";
 import type { ToastTone } from "../look/kit/Toast.js";
@@ -95,6 +96,28 @@ function subscribeProject(onChange: () => void): Unregister {
   });
 }
 
+/** The largest minimum a panel may ask for, per axis, in CSS px (larger than any screen). */
+const MAX_PANEL_MIN = 4000;
+
+/** `minSize` as the API allows it (each axis finite, 0 to MAX_PANEL_MIN), or a throw. */
+function checkedMinSize(id: string, v: unknown): { width?: number; height?: number } | undefined {
+  if (v === undefined) return undefined;
+  const o = obj(v);
+  if (!o) throw new Error(`Panel "${id}": minSize must be { width?, height? }`);
+  const out: { width?: number; height?: number } = {};
+  for (const axis of ["width", "height"] as const) {
+    const n = o[axis];
+    if (n === undefined) continue;
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0 || n > MAX_PANEL_MIN) {
+      throw new Error(
+        `Panel "${id}": minSize.${axis} must be a number from 0 to ${MAX_PANEL_MIN} (px)`,
+      );
+    }
+    out[axis] = n;
+  }
+  return out;
+}
+
 export interface HostDeps {
   copyText(text: string): Promise<void>;
   /** Left out: read from the bridge (false without one). */
@@ -130,7 +153,24 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
     }),
     registerPanel(panel) {
       own("Panel", panel.id);
-      return track(registerPanel({ ...panel, props: { api } }));
+      const { id, title, component, defaultPlacement } = panel;
+      // Only the fields the API names: a script can pass anything at run time.
+      const minSize = checkedMinSize(id, (panel as { minSize?: unknown }).minSize);
+      const tabBadge: unknown = (panel as { tabBadge?: unknown }).tabBadge;
+      if (tabBadge !== undefined && typeof tabBadge !== "function") {
+        throw new Error(`Panel "${id}": the component drawn in its tab must be a function`);
+      }
+      return track(
+        registerPanel({
+          id,
+          title,
+          component,
+          defaultPlacement,
+          props: { api },
+          ...(minSize ? { minSize } : {}),
+          ...(tabBadge ? { tabBadge: tabBadge as FC<{ api: KineticApi }> } : {}),
+        }),
+      );
     },
     registerCommand(command) {
       own("Command", command.id);

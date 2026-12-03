@@ -25,10 +25,11 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
-import { placeTip, Tooltip } from "./Tooltip.js";
+import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would). */
@@ -247,23 +248,29 @@ export function InlineNumber({
           onBlur={() => end(false)}
         />
       )}
-      {editing && invalid && (
-        <span
-          ref={bubble}
-          id={`${id}-error`}
-          role="alert"
-          className="k-tip k-inline-num-error"
-          style={bubbleAt ?? { left: 0, top: 0, visibility: "hidden" }}
-        >
-          <span className="k-inline-num-error-icon">
-            <ErrorIcon size="sm" />
-          </span>
-          <span className="k-inline-num-error-text">
-            <span>{error.what}</span>
-            <span>{error.fix}</span>
-          </span>
-        </span>
-      )}
+      {editing &&
+        invalid &&
+        // A portal, as the tooltip's (Tooltip.tsx): a transformed or clipping ancestor (a sliding
+        // dock group, the timecode's clip) must neither move nor clip it. The input's
+        // aria-describedby still reaches it by id.
+        createPortal(
+          <span
+            ref={bubble}
+            id={`${id}-error`}
+            role="alert"
+            className="k-tip k-inline-num-error"
+            style={bubbleAt ?? { left: 0, top: 0, visibility: "hidden" }}
+          >
+            <span className="k-inline-num-error-icon">
+              <ErrorIcon size="sm" />
+            </span>
+            <span className="k-inline-num-error-text">
+              <span>{error.what}</span>
+              <span>{error.fix}</span>
+            </span>
+          </span>,
+          tipLayer(box.current),
+        )}
     </span>
   );
 }

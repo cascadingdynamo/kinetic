@@ -21,7 +21,7 @@ type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
-  | { id: number; cmd: "barrier"; timeoutMs: number }
+  | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
@@ -223,12 +223,13 @@ startWindowApp({
   // that arrives after its barrier timed out cannot satisfy the next one.
   let barriers: Promise<unknown> = Promise.resolve();
   const ids = barrierIds();
-  // Each of the page's two waits (marker seen, frames drawn) has its own timeoutMs bound; the
-  // driver's bound is past both, so the page's own, more specific error comes first.
-  const barrier = (timeoutMs: number) =>
+  // The page's two waits have their own bounds: the marker seen within timeoutMs, then frames
+  // drawn within framesMs (default timeoutMs). The driver's bound is past both, so the page's
+  // own, more specific error comes first; it alone ends a page that never answers.
+  const barrier = (timeoutMs: number, framesMs = timeoutMs) =>
     pageBound(
       "settle",
-      2 * timeoutMs + 2000,
+      timeoutMs + framesMs + 2000,
       true,
       async () => {
         const state = (await wc.executeJavaScript(
@@ -250,7 +251,7 @@ startWindowApp({
         // which counts it as its first, so marker n would never come.
         const seen = await wc.executeJavaScript(`(() => {
         const i = window.__kineticTest?.input;
-        return i && i.page === ${JSON.stringify(state.page)} ? i.whenMarker(${n}, ${timeoutMs}) : "new page";
+        return i && i.page === ${JSON.stringify(state.page)} ? i.whenMarker(${n}, ${timeoutMs}, ${framesMs}) : "new page";
       })()`);
         if (seen === "new page") {
           throw new Error(
@@ -269,7 +270,7 @@ startWindowApp({
         wc.sendInputEvent(c.ev);
         return { ok: true };
       case "barrier": {
-        const go = () => barrier(c.timeoutMs);
+        const go = () => barrier(c.timeoutMs, c.framesMs);
         const run = barriers.then(go, go);
         barriers = run.catch(() => {});
         return await run;
@@ -322,6 +323,11 @@ startWindowApp({
           const mounted = mountedAfter(mounts);
           wc.reload();
           await loaded;
+          // The new page starts without keyboard focus in the hidden off-screen window (a shown
+          // one keeps it from the OS): ask again, as at launch, or :focus, focus events and
+          // everything that follows them (a menu's hover preview) never happen on it.
+          app.window.focus();
+          wc.focus();
           await mounted;
           return { ok: true };
         });

@@ -9,8 +9,16 @@
  * "Play") is not read twice. `showOnClick` shows the tip at once on a click instead of hiding it
  * (a control whose single click does nothing else, such as InlineNumber's readout); `disabled`
  * hides it and keeps it shut.
+ * `placement="side"` (a menu item's hint) puts it beside the control instead, to the right, or to
+ * the left when there is no room, so it covers none of the items around it; its anchor is a block
+ * then, and the text may hold line breaks ("\n").
+ * The bubble is rendered into `document.body` (a portal), so a transformed or clipping ancestor of
+ * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it. Inside an
+ * open modal dialog it goes into the dialog instead: the dialog is in the browser's top layer,
+ * above everything in `body` (`tipLayer`, which InlineNumber's error bubble uses too).
  */
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 const HOVER_DELAY_MS = 450;
 const GAP = 6;
@@ -49,13 +57,29 @@ export function tooltipText(title: string, shortcut?: string): string {
 export interface TooltipProps {
   title: string;
   shortcut?: string | undefined;
+  placement?: "below" | "side";
   children: ReactNode;
   showOnClick?: boolean;
   disabled?: boolean;
+  /** false: the control is not described by the title (its words are already said elsewhere, as
+      a dock tab's badges are in the tab's own name). Default true. */
+  describe?: boolean;
 }
 
-/** Where a floating tip goes: below `a`, or above when there is no room, inside the window. */
-export function placeTip(a: DOMRect, t: DOMRect): { left: number; top: number } {
+/** Where a floating tip goes: below `a`, or above when there is no room, inside the window.
+    `side`: beside `a`, to the right, or to the left when there is no room. */
+export function placeTip(
+  a: DOMRect,
+  t: DOMRect,
+  placement: "below" | "side" = "below",
+): { left: number; top: number } {
+  if (placement === "side") {
+    const right = a.right + GAP + t.width <= window.innerWidth - GAP;
+    return {
+      left: right ? a.right + GAP : Math.max(GAP, a.left - GAP - t.width),
+      top: Math.max(GAP, Math.min(a.top, window.innerHeight - t.height - GAP)),
+    };
+  }
   const below = a.bottom + GAP + t.height <= window.innerHeight;
   const top = below ? a.bottom + GAP : a.top - GAP - t.height;
   const left = Math.min(
@@ -65,7 +89,21 @@ export function placeTip(a: DOMRect, t: DOMRect): { left: number; top: number } 
   return { left, top };
 }
 
-export function Tooltip({ title, shortcut, children, showOnClick, disabled }: TooltipProps) {
+/** Where a floating bubble near `anchor` is rendered (a portal): the open modal dialog it is in,
+    which is in the top layer, else `document.body`. */
+export function tipLayer(anchor: Element | null): Element {
+  return anchor?.closest("dialog[open]") ?? document.body;
+}
+
+export function Tooltip({
+  title,
+  shortcut,
+  placement = "below",
+  children,
+  showOnClick,
+  disabled,
+  describe = true,
+}: TooltipProps) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -105,12 +143,14 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
   const said = useRef({ title, shortcut, keys: null as string | null });
   said.current.title = title;
   said.current.shortcut = shortcut;
+  const describes = useRef(describe);
+  describes.current = describe;
   const sync = useRef(() => {});
   sync.current = () => {
     const el = anchor.current?.querySelector(FOCUSABLE) ?? anchor.current?.firstElementChild;
     if (!el) return;
     const { title: words, shortcut: keys } = said.current;
-    const repeats = accessibleName(el) === words.trim();
+    const repeats = !describes.current || accessibleName(el) === words.trim();
     const ids = el.getAttribute("aria-describedby") ?? "";
     const next = withId(ids, descId, !repeats);
     if (next !== ids) {
@@ -144,14 +184,20 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
 
   useLayoutEffect(() => {
     if (!open || !anchor.current || !tip.current) return;
-    setPos(placeTip(anchor.current.getBoundingClientRect(), tip.current.getBoundingClientRect()));
-  }, [open]);
+    setPos(
+      placeTip(
+        anchor.current.getBoundingClientRect(),
+        tip.current.getBoundingClientRect(),
+        placement,
+      ),
+    );
+  }, [open, placement]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it listens to events bubbling up from the control it wraps
     <span
       ref={anchor}
-      className="k-tip-anchor"
+      className={placement === "side" ? "k-tip-anchor k-tip-anchor--side" : "k-tip-anchor"}
       onPointerEnter={() => show(HOVER_DELAY_MS)}
       onPointerLeave={hide}
       onPointerDown={showOnClick ? undefined : hide}
@@ -165,24 +211,28 @@ export function Tooltip({ title, shortcut, children, showOnClick, disabled }: To
       }}
     >
       {children}
-      {!repeatsName && (
+      {describe && !repeatsName && (
         // Read only through the control's aria-describedby, never as page text of its own.
         <span id={descId} className="k-visually-hidden" aria-hidden="true">
           {tooltipText(title, shortcut)}
         </span>
       )}
-      {open && (
-        <div
-          ref={tip}
-          id={id}
-          role="tooltip"
-          aria-hidden="true"
-          className="k-tip"
-          style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
-        >
-          {tooltipText(title, shortcut)}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={tip}
+            id={id}
+            role="tooltip"
+            aria-hidden="true"
+            className={placement === "side" ? "k-tip k-tip--side" : "k-tip"}
+            style={
+              pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }
+            }
+          >
+            {tooltipText(title, shortcut)}
+          </div>,
+          tipLayer(anchor.current),
+        )}
     </span>
   );
 }

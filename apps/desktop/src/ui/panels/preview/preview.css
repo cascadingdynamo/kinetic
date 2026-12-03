@@ -59,7 +59,7 @@
   box-shadow: var(--k-shadow);
 }
 
-/* ---- safe areas ---- */
+/* ---- safe zones (SafeZones.tsx): every mark is the text colour at a low strength ---- */
 .k-safe {
   position: absolute;
   inset: 0;
@@ -70,25 +70,35 @@
   width: 100%;
   height: 100%;
 }
-.k-safe-band {
+.k-safe-veil {
   fill: var(--k-safe-veil);
 }
-.k-safe-box {
-  fill: none;
-  stroke: var(--k-outline-strong);
-  stroke-width: 1;
-  stroke-dasharray: 4 3;
+.k-safe-hatch-bar {
+  fill: var(--k-safe-hatch);
 }
-.k-safe-label {
-  position: absolute;
-  margin: var(--k-space-1);
-  padding: 0 var(--k-space-1);
-  border-radius: var(--k-radius-sm);
-  background: var(--k-scrim-strong);
-  color: var(--k-text);
-  font-size: var(--k-text-xs);
-  line-height: var(--k-leading);
-  white-space: nowrap;
+.k-safe-sketch {
+  fill: var(--k-safe-sketch);
+}
+.k-safe-line,
+.k-safe-line-faint,
+.k-safe-crop {
+  fill: none;
+  stroke-linejoin: round;
+}
+.k-safe-line {
+  stroke: var(--k-safe-line);
+  stroke-width: 1.5;
+}
+.k-safe-line-faint {
+  stroke: var(--k-safe-line-faint);
+  stroke-width: 1;
+}
+.k-safe-crop {
+  stroke: var(--k-safe-crop);
+  stroke-width: 1.5;
+}
+.k-safe-crop-line {
+  stroke-dasharray: 7 7;
 }
 
 /* ---- transport ---- */
@@ -203,6 +213,7 @@
   .k-transport-time--editing .k-timecode-frame {
     position: absolute;
     top: 0;
+    right: 0;
     bottom: 0;
     left: 0;
     display: flex;
@@ -211,7 +222,8 @@
   .k-transport-time--editing .k-timecode-total {
     display: none;
   }
+  /* at most the time's own column, so the editor never reaches the play controls */
   .k-timecode-num {
-    min-width: 9ch;
+    min-width: min(9ch, 100%);
   }
 }

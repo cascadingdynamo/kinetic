@@ -299,11 +299,16 @@ describe("the documented commands", () => {
   /** Runs a command from the repository root and returns its exit code and output. */
   function sh(cmd: string, args: string[]): Promise<Run> {
     const started = Date.now();
-    const child = spawn(cmd, args, {
+    const opts = {
       cwd: repoRoot,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
       env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
-    });
+    };
+    // npm is npm.cmd on Windows, which only cmd.exe can start (the arguments here are plain words)
+    const child =
+      process.platform === "win32" && cmd === "npm"
+        ? spawn([cmd, ...args].join(" "), { ...opts, shell: true })
+        : spawn(cmd, args, opts);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => {
@@ -402,8 +407,11 @@ describe("crash capture in the CLI", () => {
   );
 });
 
-describe("export interrupted", () => {
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+// Windows cannot send SIGINT, SIGTERM or SIGHUP to another process: child.kill ends it at once, so
+// nothing can clean up there.
+describe.skipIf(process.platform === "win32")("export interrupted", () => {
+  const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     it(`removes <out>.partial on ${signal} and writes no file`, async () => {
       buildOnce();
       const out = join(tmpRoot, `cancel-${signal}.mp4`);
@@ -430,7 +438,7 @@ describe("export interrupted", () => {
       expect(existsSync(`${out}.partial`)).toBe(true);
       child.kill(signal);
       const code = await exited;
-      expect(code, stderr).toBe(signal === "SIGINT" ? 130 : 143);
+      expect(code, stderr).toBe(codes[signal]);
       expect(existsSync(`${out}.partial`)).toBe(false);
       expect(existsSync(out)).toBe(false);
     }, 60_000);

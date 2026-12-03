@@ -18,8 +18,9 @@ export interface Command {
   altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
-  /** false: a palette command only (Ctrl+K), in no menu-bar menu (owner: user-level items such
-      as Export Settings stay out of File). */
+  /** false: a palette command only (Ctrl+K), in no menu-bar menu. E.g. user-level items such as
+      Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
+      Preview toolbar's chooser. */
   menu?: false;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
@@ -186,8 +187,9 @@ function inputType(el: NonNullable<Target>): string {
   return t ?? "";
 }
 
-/** A field the user types into: text inputs, text areas, editable content. */
-function isTextEntry(t: unknown): boolean {
+/** A field the user types into: text inputs, text areas, editable content. Shared with the layout
+    module (a show from code must not pull the keyboard out of a field). */
+export function isTextEntry(t: unknown): boolean {
   const el = t as Target;
   if (!el) return false;
   if (el.tagName === "TEXTAREA" || el.isContentEditable === true) return true;

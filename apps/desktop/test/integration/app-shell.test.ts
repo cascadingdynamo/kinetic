@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, launchApp, newProfileDir } from "./app-harness.js";
+import { type AppHarness, INPUT_WAIT_MS, launchApp, newProfileDir } from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -94,7 +94,7 @@ describe("window state", () => {
     try {
       await first.resize(1000, 700);
       await vi.waitFor(async () => expect(await first.ui("innerWidth")).not.toBe(1280), {
-        timeout: 5000,
+        timeout: INPUT_WAIT_MS,
       });
       size = await first.ui("[innerWidth, innerHeight]");
     } finally {
@@ -137,7 +137,9 @@ describe("single instance", () => {
       });
       expect(code).toBe(0);
       expect(Date.now() - started).toBeLessThan(15000);
-      await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), { timeout: 5000 });
+      await vi.waitFor(async () => expect(await a.folders()).toEqual([folder]), {
+        timeout: INPUT_WAIT_MS,
+      });
     } finally {
       await a.quit();
     }

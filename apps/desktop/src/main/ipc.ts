@@ -32,6 +32,8 @@ import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
+import { listSafeZoneSets } from "./library.js";
+import { showSafeZonesFolder } from "./library-folder.js";
 import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
 import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
@@ -74,6 +76,11 @@ export interface BridgeServices {
   settingsFiles?: SettingsFileDialogs | undefined;
   /** This build's version, written into an exported settings file. */
   appVersion?: string | undefined;
+  /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
+      library is empty. */
+  safeZonesDir?: string | undefined;
+  /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
+  openFolder?: ((dir: string) => Promise<string>) | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -140,6 +147,8 @@ const CHANNELS = [
   "window:isFullScreen",
   "window:setTitle",
   "clipboard:writeText",
+  "library:safeZones",
+  "library:showSafeZonesFolder",
   "project:openDialog",
   "project:open",
   "project:close",
@@ -282,6 +291,22 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("clipboard:writeText expects text up to 1 MB");
     }
     clipboard.writeText(text);
+  });
+
+  // ---- library ----
+  // Read-only: the page gets each file's name and parsed JSON, never a path, and can't choose
+  // what is read (the folder is fixed here; see main/library.ts for the confinement).
+  ipcMain.handle("library:safeZones", async (e) => {
+    requireUi(e, "library:safeZones");
+    return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
+  });
+  // The library code's one write: the folder itself, made empty if missing, at the fixed path.
+  ipcMain.handle("library:showSafeZonesFolder", async (e) => {
+    requireUi(e, "library:showSafeZonesFolder");
+    // Always set by the app's window (window-app.ts); a bare test bridge may have none.
+    if (!services.safeZonesDir)
+      return { reason: "Kinetic has no user data folder in this run.", fix: "Restart Kinetic." };
+    return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 
   // ---- diagnostics ----

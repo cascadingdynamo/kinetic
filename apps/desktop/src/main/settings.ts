@@ -242,6 +242,26 @@ export class SettingsService {
     this.emit(scope, id as string);
   }
 
+  /**
+   * Writes the user and machine files and the state now, synchronously, each with every write
+   * still waiting, the state with `statePatch` last (the window's bounds). For the moment the
+   * process is about to be ended (Windows logoff, `session-end.ts`), when queued writes would
+   * never run. Each file on its own, so one failing doesn't skip the others. Never throws.
+   */
+  flushSync(statePatch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
+    for (const flush of [
+      () => this.stores.state.flushSync(statePatch),
+      () => this.stores.user.flushSync(),
+      () => this.stores.machine.flushSync(),
+    ]) {
+      try {
+        flush();
+      } catch {
+        // nothing more to do while the session ends
+      }
+    }
+  }
+
   /** Removes the stored value, so the default applies. */
   async reset(scope: unknown, id: unknown): Promise<void> {
     checkSettingWrite(scope, id, undefined, this.core);

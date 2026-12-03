@@ -57,6 +57,11 @@ const CLASS_LIST = "joins class names, not words";
 const KEY_MATCH = "compares key names case-blind for a shortcut, not words";
 const SEARCH = "case-blind matching for the palette search, not words";
 const OUTPUT = "an Output log line, English by design (owner decision 3)";
+/** Joins of words a caller gave (a menu item's hint and badge label): those words are the finding. */
+const CALLER_WORDS =
+  "joins words the caller gave (a hint, a badge's label); never words of its own";
+/** A dock layout's shape as a string, to compare two layouts or key a list: never shown. */
+const TREE_SIGNATURE = "a layout's shape signature, to compare layouts or key a list, never shown";
 const REPORT =
   "lines of the crash report's log and Output, shown and copied as is, English by design";
 /**
@@ -64,6 +69,20 @@ const REPORT =
  * for several identical lines). A stale entry fails, so each goes when its line does.
  */
 const OPT_OUTS: Record<string, OptOut> = {
+  'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
+  'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
+    CLASS_LIST,
+  'look/kit/Menu.tsx: aria-description={words.length > 0 ? words.join(" ") : undefined}':
+    CALLER_WORDS,
+  'look/kit/Menu.tsx: title={(cut ? [item.label, ...words] : words).join("\\n")}': CALLER_WORDS,
+  'layout/dock-tree.ts: n.t === "leaf" ? `[${n.tabs.join(",")}]` : `${n.dir}(${n.kids.map(shape).join("|")})`;':
+    { reason: TREE_SIGNATURE, count: 2 },
+  'layout/seams.ts: ? `${n.id}[${n.tabs.join(",")}]`': TREE_SIGNATURE,
+  'layout/seams.ts: : `${n.dir}(${n.kids.map(sigOf).join("|")};${n.sizes.join(",")})`;': {
+    reason: TREE_SIGNATURE,
+    count: 2,
+  },
+  'layout/targets.ts: const key = `${sh}|${[...groups].sort().join(",")}`;': TREE_SIGNATURE,
   'look/kit/Button.tsx: .join(" ");': CLASS_LIST,
   'look/kit/IconButton.tsx: .join(" ");': CLASS_LIST,
   'look/kit/EmptyState.tsx: .join(" ");': CLASS_LIST,
@@ -137,9 +156,13 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "extensions/check-count/CheckCount.tsx": 5,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
-  "layout/api.ts": 5,
+  // drag and dock (v0.7.0, merged in plan Task 13): the tab Close name, the move menus' place
+  // names and their "A, B and C" joiner, and the safe-zone chooser and its commands
+  "layout/DockTabContent.tsx": 1,
+  "layout/api.ts": 4,
   "layout/commands.ts": 13,
-  "layout/drag.ts": 4,
+  "layout/seams.ts": 1,
+  "layout/targets.ts": 2,
   "layout/validate.ts": 1,
   "look/kit/Dialog.tsx": 1,
   "look/kit/Toast.tsx": 3,
@@ -149,10 +172,10 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "panels/PanelErrorBoundary.tsx": 3,
   "panels/builtins.tsx": 5,
   "panels/preview/PreviewPanel.tsx": 6,
-  "panels/preview/SafeArea.tsx": 2,
-  "panels/preview/Transport.tsx": 13,
-  "panels/preview/commands.ts": 36,
-  "panels/preview/format.ts": 2,
+  "panels/preview/Transport.tsx": 11,
+  "panels/preview/commands.ts": 34,
+  "panels/preview/safe-zones-menu.ts": 1,
+  "panels/preview/safe-zones.ts": 8,
   "project.ts": 14,
   "shell/App.tsx": 4,
   "shell/CrashDialog.tsx": 10,

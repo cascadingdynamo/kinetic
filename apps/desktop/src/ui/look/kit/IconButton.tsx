@@ -6,32 +6,54 @@
  * "row" is a 24px square (WCAG 2.5.8) for a button inside a text row, such as a disclosure chevron.
  * `text` shows a short value instead of an icon ("Fit", "100%"), in mono figures; the accessible
  * name then holds it too ("Zoom: Fit", WCAG 2.5.3 Label in Name). Give `icon` or `text`, not both.
+ * `caption` adds a short name after the icon, at one fixed width (`--k-iconbtn-caption-w`), for a
+ * button whose state is a name no icon or badge can tell apart (the Preview's Safe Zones set). A
+ * long name ends in an ellipsis. The accessible name is always "label: caption" ("Safe Zones:
+ * Reels"); the tooltip is the label, or "label: caption" when the caption is cut. The caption is
+ * dim until `on`, like the icon.
+ * `tooltip={false}` drops the tooltip for a control everyone already reads, the close X (owner,
+ * 2026-12-02); `label` stays required and stays the accessible name.
  * `className` is for placement only (margins, grid or flex placement); look-kit.test.ts checks it.
  */
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import {
+  type ButtonHTMLAttributes,
+  type ReactNode,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 
 interface IconButtonBase
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "title"> {
   label: string;
-  shortcut?: string;
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
 }
 
+/** A shortcut shows in the tooltip, so a button without a tooltip takes no shortcut. `false`:
+    no tooltip (a close X); the label is still the accessible name. */
+type IconButtonTip = { tooltip?: true; shortcut?: string } | { tooltip: false; shortcut?: never };
+
 export type IconButtonProps = IconButtonBase &
-  ({ icon: ReactNode; text?: never } | { text: string; icon?: never });
+  IconButtonTip &
+  (
+    | { icon: ReactNode; text?: never; caption?: string }
+    | { text: string; icon?: never; caption?: never }
+  );
 
 export function IconButton({
   icon,
   text,
+  caption,
   label,
   shortcut,
   pressed,
   on,
   size = "md",
+  tooltip = true,
   className,
   ...rest
 }: IconButtonProps) {
@@ -39,24 +61,40 @@ export function IconButton({
     "k-iconbtn",
     size !== "md" && `k-iconbtn--${size}`,
     text !== undefined && "k-iconbtn--text",
+    caption !== undefined && "k-iconbtn--caption",
     on && "k-iconbtn--on",
     className,
   ]
     .filter(Boolean)
     .join(" ");
+  const captionEl = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the caption changes
+  useLayoutEffect(() => {
+    const c = captionEl.current;
+    setCut(!!c && c.scrollWidth > c.clientWidth);
+  }, [caption]);
+  const value = text ?? caption;
+  const button = (
+    <button
+      type="button"
+      className={cls}
+      aria-label={value === undefined ? label : `${label}: ${value}`}
+      {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
+      {...rest}
+    >
+      {text ?? <IconSizeProvider size={size === "lg" ? "lg" : undefined}>{icon}</IconSizeProvider>}
+      {caption !== undefined && (
+        <span ref={captionEl} className="k-iconbtn-caption">
+          {caption}
+        </span>
+      )}
+    </button>
+  );
+  if (!tooltip) return button;
   return (
-    <Tooltip title={label} shortcut={shortcut}>
-      <button
-        type="button"
-        className={cls}
-        aria-label={text === undefined ? label : `${label}: ${text}`}
-        {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
-        {...rest}
-      >
-        {text ?? (
-          <IconSizeProvider size={size === "lg" ? "lg" : undefined}>{icon}</IconSizeProvider>
-        )}
-      </button>
+    <Tooltip title={cut ? `${label}: ${caption}` : label} shortcut={shortcut}>
+      {button}
     </Tooltip>
   );
 }

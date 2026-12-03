@@ -12,6 +12,8 @@ coverage/
 spikes/*/node_modules/
 spikes/*/out*.mp4
 apps/desktop/test/golden/**/*.diff.png
+# Each machine's own golden references (golden.test.ts, planFrame): never committed.
+apps/desktop/test/golden/*-local/
 apps/desktop/test/kit-snapshots/**/*.diff.png
 apps/desktop/release/
 .claude/worktrees/

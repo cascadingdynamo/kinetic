@@ -111,6 +111,21 @@ describe("the barrier's frame wait", () => {
   });
 });
 
+describe("the barrier's two bounds", () => {
+  it("bounds the marker by timeoutMs and the frames by framesMs (default: timeoutMs)", async () => {
+    const w = fakeWindow(true, false);
+    const input = installTestInput(w as never);
+    await expect(input?.whenMarker(1, 20, 1000)).rejects.toThrow(/marker 1 not seen after 20ms/);
+    w.dispatchEvent(marker("keydown"));
+    await expect(input?.whenMarker(1, 20, 40)).rejects.toThrow(
+      /marker 1 was handled but no frame was drawn within 40ms/,
+    );
+    const later = input?.whenMarker(2, 1000, 30);
+    w.dispatchEvent(marker("keydown"));
+    await expect(later).rejects.toThrow(/marker 2 was handled but no frame was drawn within 30ms/);
+  });
+});
+
 describe("barrierIds", () => {
   it("numbers each barrier's marker by what was sent, not by what the page has seen", () => {
     const ids = barrierIds();

@@ -24,8 +24,11 @@ export interface ShotResult {
 /** Share of nothing: one differing pixel is a failure. Exact pixels are valid only on the machine that made the baseline. */
 export const MAX_DIFF_PIXELS = 0;
 
-/** The one pixelmatch setting every comparison uses (baselines, before/after, two captures). */
-export const MATCH_OPTIONS = { threshold: 0.1, includeAA: false } as const;
+/** The one pixelmatch setting every comparison uses (baselines, before/after, two captures).
+    Exact: no colour threshold, and anti-aliased pixels count too. A threshold (0.1 was used)
+    hides small colour changes: the whole-app retheme of the Quiet look moved about two million
+    pixels per shot and was reported as 0, so `--update` did not even write the new baseline. */
+export const MATCH_OPTIONS = { threshold: 0, includeAA: true } as const;
 
 export function compareShot(
   name: string,
@@ -83,6 +86,27 @@ export function compareShot(
  * Before/after of two images that need not match in size (the smaller is padded with transparent
  * pixels), for reports between two baselines or two commits. "changed" when any pixel differs.
  */
+/**
+ * Keeps a failing shot: its actual image (and diff, when there is one) under `dir` as
+ * `<name>.failed-<time>.png`, so the next run, which rewrites `<name>.actual.png`, can't
+ * overwrite the evidence. Returns the paths written.
+ */
+export function keepFailedShot(r: ShotResult, dir: string, now = new Date()): string[] {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const base = join(dir, `${r.name}.failed-${stamp}`);
+  mkdirSync(dir, { recursive: true });
+  const written: string[] = [];
+  if (r.actual) {
+    writeFileSync(`${base}.png`, r.actual);
+    written.push(`${base}.png`);
+  }
+  if (r.diff) {
+    writeFileSync(`${base}.diff.png`, r.diff);
+    written.push(`${base}.diff.png`);
+  }
+  return written;
+}
+
 export function diffBuffers(name: string, expected: Buffer, actual: Buffer): ShotResult {
   const a = PNG.sync.read(actual);
   const e0 = PNG.sync.read(expected);

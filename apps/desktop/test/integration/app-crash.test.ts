@@ -24,6 +24,7 @@ import {
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
+  OPEN_WAIT_MS,
 } from "./app-harness.js";
 import { buildOnce } from "./electron-harness.js";
 
@@ -75,12 +76,23 @@ async function recorded(userDataDir: string, dir: string) {
         existsSync(file) &&
           (JSON.parse(readFileSync(file, "utf8")) as { lastProject?: string }).lastProject,
       ).toBe(dir),
-    { timeout: 15000 },
+    { timeout: OPEN_WAIT_MS },
   );
 }
 
 const DIALOG = "document.querySelector('[data-crash-dialog]')?.closest('dialog[open]')";
 const dialogOpen = (app: AppHarness) => app.ui(`!!${DIALOG}`);
+/**
+ * No crash dialog this launch: the page has main's answer (it asks once, as it starts), the
+ * answer is "clean", so the dialog never opens, and none is open.
+ */
+async function expectNoDialog(app: AppHarness) {
+  await app.waitFor("window.__kineticTest.lastSession() !== null", {
+    label: "the page has main's answer about the last session",
+  });
+  expect(await app.ui("window.__kineticTest.lastSession()")).toBe("clean");
+  expect(await dialogOpen(app)).toBe(false);
+}
 const clickButton = (app: AppHarness, label: string) =>
   app.ui(`(() => {
     const b = [...document.querySelectorAll('dialog[open] button')].find(
@@ -104,7 +116,9 @@ describe("closed unexpectedly", () => {
     await first.kill();
 
     const second = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await second.ui("document.querySelector('dialog[open] h2')?.textContent")).toBe(
       "Kinetic closed unexpectedly last time",
     );
@@ -122,9 +136,7 @@ describe("closed unexpectedly", () => {
     await second.quit();
 
     const third = await launch({ userDataDir, diagnosticsDir });
-    // The page asks main as it starts; give the dialog every chance to appear.
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(third)).toBe(false);
+    await expectNoDialog(third);
   }, 90000);
 
   it("Reopen project opens the project that was open", async () => {
@@ -134,14 +146,16 @@ describe("closed unexpectedly", () => {
     await recorded(userDataDir, EXAMPLE_PROJECT);
     await first.kill();
     const second = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await clickButton(second, "Reopen project")).toBe(true);
     await vi.waitFor(
       async () =>
         expect(await second.ui("window.__kineticPreview.store.getState().project?.name")).toBe(
           "hello-short",
         ),
-      { timeout: 15000 },
+      { timeout: OPEN_WAIT_MS },
     );
     await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
   }, 90000);
@@ -158,7 +172,9 @@ describe("closed unexpectedly", () => {
     await first.kill();
 
     const second = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await buttons(second)).toEqual([
       "View report",
       "Open diagnostics folder",
@@ -259,7 +275,9 @@ describe("closed unexpectedly", () => {
     await second.kill();
 
     const third = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await clickButton(third, "View report")).toBe(true);
     await third.waitFor(
       `!!document.querySelector('[data-report-viewer]')?.textContent?.includes("Test window error")`,
@@ -283,8 +301,7 @@ describe("closed unexpectedly", () => {
     });
     await first.quit();
     const second = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(second)).toBe(false);
+    await expectNoDialog(second);
   }, 90000);
 
   it("the UI renderer crashing → next launch shows the dialog with a ui report", async () => {
@@ -293,11 +310,13 @@ describe("closed unexpectedly", () => {
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
     await first.crashRenderer();
     await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {
-      timeout: 15000,
+      timeout: OPEN_WAIT_MS,
     });
     await first.kill(); // nothing said goodbye after the renderer died
     const second = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await buttons(second)).toContain("View report");
   }, 90000);
 
@@ -314,14 +333,14 @@ describe("closed unexpectedly", () => {
             `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent === "The window stopped responding and was restarted")`,
           ),
         ).toBe(true),
-      { timeout: 20000 },
+      { timeout: OPEN_WAIT_MS },
     );
     await vi.waitFor(
       async () =>
         expect(await first.ui("window.__kineticPreview.store.getState().project?.name")).toBe(
           "hello-short",
         ),
-      { timeout: 15000 },
+      { timeout: OPEN_WAIT_MS },
     );
     // No dialog now: the page already says what happened.
     expect(await dialogOpen(first)).toBe(false);
@@ -331,15 +350,16 @@ describe("closed unexpectedly", () => {
     await first.quit(); // a normal quit after the crash
 
     const second = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), { timeout: 15000 });
+    await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
+      timeout: OPEN_WAIT_MS,
+    });
     expect(await buttons(second)).toContain("View report");
     expect(await clickButton(second, "Dismiss")).toBe(true);
     await second.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
     await second.quit();
 
     const third = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(third)).toBe(false);
+    await expectNoDialog(third);
   }, 120000);
 
   it("a component posting a crash event that claims to be the UI page is recorded as the worker", async () => {
@@ -363,26 +383,31 @@ export default defineComponent<{ size: number; color: string }>({
     );
     const first = await launch({ userDataDir, diagnosticsDir, folder: project });
     await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["worker"]), {
-      timeout: 15000,
+      timeout: OPEN_WAIT_MS,
     });
     await first.quit();
     const second = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(second)).toBe(false);
+    await expectNoDialog(second);
   }, 90000);
 
-  it("SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog", async () => {
-    const userDataDir = temp();
-    const diagnosticsDir = temp();
-    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
-    await first.signal("SIGTERM");
-    const second = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(second)).toBe(false);
-    await second.kill();
-    const third = await launch({ userDataDir, diagnosticsDir });
-    await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), { timeout: 15000 });
-  }, 90000);
+  // Windows has no SIGTERM to send: a kill there is always the hard kind.
+  it.skipIf(process.platform === "win32")(
+    "SIGTERM (logout, shutdown) is a normal quit; SIGKILL still shows the dialog",
+    async () => {
+      const userDataDir = temp();
+      const diagnosticsDir = temp();
+      const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+      await first.signal("SIGTERM");
+      const second = await launch({ userDataDir, diagnosticsDir });
+      await expectNoDialog(second);
+      await second.kill();
+      const third = await launch({ userDataDir, diagnosticsDir });
+      await vi.waitFor(async () => expect(await dialogOpen(third)).toBe(true), {
+        timeout: OPEN_WAIT_MS,
+      });
+    },
+    90000,
+  );
 
   it("a CLI render with a throwing component between sessions → no dialog", async () => {
     const userDataDir = temp();
@@ -420,8 +445,7 @@ export default defineComponent({ name: "Spin", props: {}, draw() { throw new Err
     );
 
     const second = await launch({ userDataDir, diagnosticsDir });
-    await new Promise((r) => setTimeout(r, 1500));
-    expect(await dialogOpen(second)).toBe(false);
+    await expectNoDialog(second);
   }, 90000);
 });
 

@@ -11,6 +11,7 @@ import { t } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
   layout,
+  layoutTestHooks,
   registerLayoutCommands,
   type UserPreset,
 } from "../layout/index.js";
@@ -39,7 +40,7 @@ export function Dock() {
     registerBuiltInPanels();
     layout.mount(el);
     // A handle for the integration tests and for poking at the layout from devtools.
-    exposeForTests("__kineticLayout", layout);
+    exposeForTests("__kineticLayout", { ...layout, ...layoutTestHooks });
     const offCommands = registerLayoutCommands({
       savePreset: () => setNaming(true),
       notify: (t) => toast(t),

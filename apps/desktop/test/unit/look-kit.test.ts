@@ -589,8 +589,6 @@ export function extensionCssFindings(name: string, css: string): string[] {
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
-  'layout/dockview-adapter.ts: const x = document.createElement("button");':
-    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
   "panels/preview/PreviewPanel.tsx: <div":
     "the preview viewport is a pointer zoom and pan surface (the keyboard has the View commands); becomes a kit Viewport when the M3 Timeline needs one",
   "shell/MenuBar.tsx: <button":
@@ -602,10 +600,7 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
   'commands/Palette.tsx: role="option"':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
 };
-const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {
-  'layout/dockview-adapter.ts: \'<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" \' +':
-    "dock tab close button is plain DOM in the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this",
-};
+const KIT_CLASS_OPT_OUTS: Record<string, OptOut> = {};
 
 const KIT_CSS_OPT_OUTS: Record<string, OptOut> = {
   "layout/layout.css: body.k-dragging, body.k-dragging *":
@@ -817,7 +812,6 @@ describe("interactive elements", () => {
       [
         'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
-        'layout/dockview-adapter.ts: const x = document.createElement("button");',
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',
         "shell/MenuBar.tsx: <button",
@@ -1006,7 +1000,8 @@ describe("kit classes in markup", () => {
     expect(kitClassFindings("a.tsx", '<b className="k-kbd k-kbd" />\n', kit)).toHaveLength(1);
   });
 
-  it("opt-outs stay explained", () => {
+  it("opt-outs stay explained (there are none: dock tabs are built from kit parts)", () => {
+    expect(Object.keys(KIT_CLASS_OPT_OUTS)).toEqual([]);
     for (const [key, o] of Object.entries(KIT_CLASS_OPT_OUTS)) {
       expect(key, key).toMatch(/^[\w./-]+: \S/);
       expect((typeof o === "string" ? o : o.reason).trim(), key).not.toBe("");

@@ -8,7 +8,14 @@
  */
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
-import { ioOf, readJsonFile, type SettingsIo, WriteQueue, writeJsonAtomic } from "./keyed-file.js";
+import {
+  ioOf,
+  readJsonFile,
+  type SettingsIo,
+  WriteQueue,
+  writeJsonAtomic,
+  writeJsonSync,
+} from "./keyed-file.js";
 
 const NAME = "state.json";
 
@@ -37,6 +44,8 @@ export function parseState(json: unknown): StateRead | undefined {
 
 export class StateStore {
   private readonly writes = new WriteQueue();
+  /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
+  private readonly pending: Partial<AppState>[] = [];
 
   private constructor(
     private readonly dir: string,
@@ -94,7 +103,8 @@ export class StateStore {
 
   /** Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or a failed write. */
   update(patch: Partial<AppState>): Promise<void> {
-    return this.writes.run(async () => {
+    this.pending.push(patch);
+    const run = this.writes.run(async () => {
       const next = StateSchema.parse({ ...this.current, ...patch });
       const kept = { ...this.kept };
       for (const key of Object.keys(patch)) delete kept[key];
@@ -102,5 +112,41 @@ export class StateStore {
       this.current = next;
       this.kept = kept;
     });
+    const done = () => {
+      const i = this.pending.indexOf(patch);
+      if (i >= 0) this.pending.splice(i, 1);
+    };
+    run.then(done, done);
+    return run;
+  }
+
+  /**
+   * Writes the state now, synchronously: what it is, every update still waiting, then `patch`
+   * (see `writeJsonSync`). For the moment the process is about to be ended (Windows logoff),
+   * when the queued writes would never run. An update that doesn't validate is left out, and so
+   * is `patch` if working it out throws. Never throws.
+   */
+  flushSync(patch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
+    if (this.memoryOnly) return;
+    let last: Partial<AppState> = {};
+    try {
+      last = typeof patch === "function" ? patch() : patch;
+    } catch {
+      // the rest is still worth writing
+    }
+    const updates = [...this.pending, last];
+    if (updates.every((p) => Object.keys(p).length === 0)) return;
+    let next = this.current;
+    const kept = { ...this.kept };
+    for (const p of updates) {
+      const r = StateSchema.safeParse({ ...next, ...p });
+      if (!r.success) continue;
+      next = r.data;
+      for (const key of Object.keys(p)) delete kept[key];
+    }
+    if (writeJsonSync(this.dir, NAME, { ...next, ...kept })) {
+      this.current = next;
+      this.kept = kept;
+    }
   }
 }
