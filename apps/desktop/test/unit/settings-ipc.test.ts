@@ -91,6 +91,40 @@ describe("settings:set", () => {
     });
   });
 
+  it("settings:set and settings:reset resolve only once the file is on disk", async () => {
+    let release: () => void = () => {};
+    let held = 0;
+    const { rename } = await import("node:fs/promises");
+    await start([], {
+      rename: async (from, to) => {
+        if (to.endsWith("settings.json")) {
+          held++;
+          await new Promise<void>((r) => {
+            release = r;
+          });
+        }
+        await rename(from, to);
+      },
+    });
+    let done = false;
+    const set = call("settings:set", ui, "user", "kinetic.appearance.uiScale", 1.5).then(() => {
+      done = true;
+    });
+    await vi.waitFor(() => expect(held).toBe(1));
+    expect(done).toBe(false);
+    release();
+    await set;
+    expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.5);
+    const reset = call("settings:reset", ui, "user", "kinetic.appearance.uiScale").then(() => {
+      done = false;
+    });
+    await vi.waitFor(() => expect(held).toBe(2));
+    expect(done).toBe(true);
+    release();
+    await reset;
+    expect(readJson("settings.json").values).toEqual({});
+  });
+
   it("refuses a core setting in the wrong scope", async () => {
     await start([]);
     await expect(
