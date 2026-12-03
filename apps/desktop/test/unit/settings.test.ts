@@ -752,6 +752,24 @@ describe("the backup of each settings file", () => {
     expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe(good);
   });
 
+  it("a restore whose write fails: the broken file stays in place, the backup's values in memory only (M2, M5)", async () => {
+    const good = keyed({ "kinetic.appearance.uiScale": 1.5 });
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir, {
+      rename: async () => {
+        throw Object.assign(new Error("io"), { code: "EIO" });
+      },
+    });
+    expect(r.notices).toEqual([{ key: "settings.notice.backupUnsaved" }]);
+    expect(r.user.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(r.user.isMemoryOnly).toBe(true);
+    // never missing: the broken file is still there, and its copy too
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe(good);
+  });
+
   it("state.json and machine.json fall back on their backups too", async () => {
     writeFileSync(join(dir, "state.json.backup"), JSON.stringify({ version: 1, recent: ["/b"] }));
     writeFileSync(join(dir, "state.json"), "{ nope");

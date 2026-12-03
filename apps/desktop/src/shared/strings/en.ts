@@ -78,6 +78,11 @@ export const en = {
     slot: "toast",
     note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; it was set aside and the copy Kinetic kept from the last start that read it cleanly is in use instead of defaults.",
   },
+  "settings.notice.backupUnsaved": {
+    text: "Using your settings backup, but changes won't be saved",
+    slot: "toast",
+    note: "Warning toast at start: a settings or app state file couldn't be used, and the copy Kinetic kept from the last clean start is in use, but the file couldn't be replaced (a read-only or locked folder), so changes made now stay until Kinetic closes.",
+  },
   "settings.notice.reset": {
     text: "Settings were damaged and reset to defaults; a copy was kept",
     slot: "toast",

@@ -45,6 +45,8 @@ export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
 export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
 export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
+/** As `BACKUP_NOTICE`, but the file couldn't be replaced: the backup's values stay in memory. */
+export const BACKUP_UNSAVED_NOTICE: Notice = { key: "settings.notice.backupUnsaved" };
 
 /** The notice for a file that can't be read at all (no permission, a folder in its place). */
 export function unreadableNotice(e: unknown): Notice {
@@ -137,25 +139,44 @@ export async function readJsonFile<T>(
     return { kind: "ok", value };
   }
   if (!setAside) return { kind: "broken" };
-  let memoryOnly = false;
+  // the broken bytes are kept first; until that copy is on the disk the file stays where it is
+  let target: string;
   try {
-    const target = await fsp.realpath(file);
+    target = await fsp.realpath(file);
     await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
-    await fsp.rm(target, { force: true });
   } catch {
-    memoryOnly = true;
+    const saved = backup ? await readBackup(file, parse) : undefined;
+    if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+    return {
+      kind: "restored",
+      value: saved.value,
+      notice: BACKUP_UNSAVED_NOTICE,
+      memoryOnly: true,
+    };
   }
   const saved = backup ? await readBackup(file, parse) : undefined;
-  if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly };
-  if (!memoryOnly) {
+  if (saved === undefined) {
     try {
-      // in the broken file's place (through a symlink to its target), so the next start reads it
-      await writeTextAtomic(file, saved.bytes, io);
+      await fsp.rm(target, { force: true });
     } catch {
-      // the store writes the file again on its first change
+      return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
     }
+    return { kind: "reset", notice: RESET_NOTICE, memoryOnly: false };
   }
-  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly };
+  try {
+    // over the broken file (through a symlink, to its target): the rename replaces it, so the
+    // file is never missing, and the next start reads the backup's bytes
+    await writeTextAtomic(file, saved.bytes, io);
+  } catch {
+    // the broken file is still in place: run from the backup's values, writing nothing
+    return {
+      kind: "restored",
+      value: saved.value,
+      notice: BACKUP_UNSAVED_NOTICE,
+      memoryOnly: true,
+    };
+  }
+  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
 }
 
 /** `<file>.backup` when it parses, with its bytes; undefined when missing or unusable. */
