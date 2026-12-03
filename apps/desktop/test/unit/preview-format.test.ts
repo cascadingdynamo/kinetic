@@ -104,17 +104,20 @@ describe("safe-zone commands", () => {
     for (const t of useStore.getState().toasts) useStore.getState().dismissToast(t.id);
     const failure = {
       reason: "Its parent folder is a file: /u/library",
-      fix: "Move or rename that file, then try again.",
+      fix: "Move the file that is in the way, then try again.",
     };
     (globalThis as { window?: unknown }).window = {
       kinetic: { settings: { update }, library: { showSafeZonesFolder: async () => failure } },
     };
     await runCommand("view.safeZones.showFolder");
     expect(listOutput().map((o) => o.text)).toEqual([
-      "Couldn't show the safe zones folder: Its parent folder is a file: /u/library. Move or rename that file, then try again.",
+      "Couldn't show the safe zones folder: Its parent folder is a file: /u/library. Move the file that is in the way, then try again.",
     ]);
     expect(useStore.getState().toasts.map((t) => [t.text, t.tone])).toEqual([
-      ["Couldn't show the safe zones folder. Move or rename that file, then try again.", "bad"],
+      [
+        "Couldn't show the safe zones folder. Move the file that is in the way, then try again.",
+        "bad",
+      ],
     ]);
     // shown: no toast, no Output line
     (globalThis as { window?: unknown }).window = {

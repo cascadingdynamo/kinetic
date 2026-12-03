@@ -168,7 +168,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
     if (!services.safeZonesDir)
-      return { reason: "This run has no user data folder.", fix: "Restart the app." };
+      return { reason: "Kinetic has no user data folder in this run.", fix: "Restart Kinetic." };
     return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 

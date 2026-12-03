@@ -19,7 +19,7 @@ export interface FolderFailure {
   fix: string;
 }
 
-const RETRY = "Move or rename that file, then try again.";
+const RETRY = "Move the file that is in the way, then try again.";
 
 /** The nearest part of `dir`'s path that exists, and what it is (or null when none does). */
 async function nearest(dir: string): Promise<{ path: string; link: boolean; dir: boolean } | null> {
@@ -39,7 +39,7 @@ async function whyNot(dir: string, e: unknown): Promise<FolderFailure> {
   if (c === "EACCES" || c === "EPERM")
     return {
       reason: "Kinetic isn't allowed to make it (permission denied).",
-      fix: `Let your user write to ${dirname(dir)}, then try again.`,
+      fix: `Allow writing to ${dirname(dir)}, then try again.`,
     };
   const at = await nearest(dir);
   if (at && !at.dir) {
