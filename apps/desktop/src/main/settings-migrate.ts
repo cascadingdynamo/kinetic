@@ -333,7 +333,7 @@ async function retireOne(dir: string, name: string, io: SettingsIo): Promise<voi
     bytes = await fsp.readFile(from);
     if (parseKeyed(parseJsonText(bytes)) === undefined) return;
   } catch {
-    return; // not JSON, or unreadable: a reset's .bad copy, not ours to retire
+    return; // not JSON, or unreadable: v0.7's own copy of a broken file, not ours to retire
   }
   for (let n = 1; n < 1000; n++) {
     const to = join(dir, n === 1 ? "settings.v2.json" : `settings.v2.${n}.json`);
