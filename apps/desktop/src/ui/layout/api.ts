@@ -85,6 +85,7 @@ let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
 const changeListeners = new Set<() => void>();
+const screenListeners = new Set<() => void>();
 const presetListeners = new Set<() => void>();
 
 const known = () => getPanels().map((p) => p.id);
@@ -729,6 +730,15 @@ export const layout = {
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
+    const screenChanged = () => {
+      for (const cb of screenListeners) cb();
+    };
+    dock.api.onDidLayoutChange(screenChanged);
+    dock.api.onDidActivePanelChange(screenChanged);
+    dock.api.onDidMaximizedGroupChange(screenChanged);
+    dock.api.onDidAddPanel(screenChanged);
+    dock.api.onDidRemovePanel(screenChanged);
+    dock.api.onDidMovePanel(screenChanged);
     dock.api.onDidAddPanel(later);
     dock.api.onDidRemovePanel(later);
     dock.api.onDidMovePanel(later);
@@ -833,6 +843,27 @@ export const layout = {
   onDropHover(cb: DropHover): () => void {
     hoverListeners.add(cb);
     return () => hoverListeners.delete(cb);
+  },
+
+  /**
+   * True while the panel is open and its content is actually showing: not a background tab, not
+   * in a group hidden behind a maximized one (focus mode closes the other panels, so they are
+   * simply not open). Read fresh from the dock each time. Preview fullscreen lifts the Preview's
+   * body out of the dock to cover the window; the Preview's own tab is what counts here.
+   */
+  isPanelOnScreen(id: string): boolean {
+    if (!dock) return false;
+    const p = dock.api.getPanel(id);
+    if (!p) return false;
+    const away = dock.api.hasMaximizedGroup() && !p.group.api.isMaximized();
+    return !away && p.api.isVisible && p.group.api.isVisible;
+  },
+
+  /** Subscribes to changes that may flip any panel's on-screen state (tab shown, maximize,
+      panel opened, closed or moved, layout loaded). */
+  onScreenChange(cb: () => void): () => void {
+    screenListeners.add(cb);
+    return () => screenListeners.delete(cb);
   },
 
   /** Ids of the panels open now. */

@@ -1538,6 +1538,94 @@ describe.each([
       expect(await a.ui("document.activeElement?.id")).toBe("field");
     });
   });
+  describe("isPanelOnScreen", () => {
+    const onScreen = (id: string) => `${L}.isPanelOnScreen(${JSON.stringify(id)})`;
+
+    it("is true for the shown panels of the default layout", async () => {
+      const a = await start();
+      await a.whenSettled();
+      for (const id of ["preview", "checks", "inspector", "timeline"])
+        expect(await a.ui(onScreen(id)), id).toBe(true);
+    });
+
+    it("is false for a closed panel and for an unknown id", async () => {
+      const a = await start();
+      await a.ui(`${L}.closePanel("preview")`);
+      await until(a, `!${L}.openPanels().includes("preview")`);
+      expect(await a.ui(onScreen("preview"))).toBe(false);
+      expect(await a.ui(onScreen("no-such-panel"))).toBe(false);
+    });
+
+    it("is false for a background tab, true again once its tab is shown", async () => {
+      const a = await start();
+      expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true); // checks + inspector stacked
+      await a.whenSettled();
+      expect(await a.ui(onScreen("checks"))).toBe(true);
+      expect(await a.ui(onScreen("inspector"))).toBe(false);
+      await a.ui(`${L}.showPanel("inspector")`);
+      await until(a, onScreen("inspector"));
+      expect(await a.ui(onScreen("checks"))).toBe(false);
+    });
+
+    it("is false for panels in a group hidden behind a maximized one, true for the maximized one", async () => {
+      const a = await start();
+      await a.ui(`${L}.maximize("preview")`);
+      await until(a, `${L}.isMaximized("preview")`);
+      expect(await a.ui(onScreen("preview"))).toBe(true);
+      for (const id of ["checks", "inspector", "timeline"])
+        expect(await a.ui(onScreen(id)), id).toBe(false);
+      await a.ui(`${L}.restore()`);
+      await until(a, `!${L}.hasMaximized()`);
+      await until(a, onScreen("checks"));
+    });
+
+    it("is false for a panel hidden by focus mode, true again after leaving it", async () => {
+      const a = await start();
+      await a.ui(`${L}.toggleFocus()`);
+      await until(a, `${L}.inFocusMode()`);
+      expect(await a.ui(onScreen("preview"))).toBe(true);
+      expect(await a.ui(onScreen("timeline"))).toBe(false);
+      await a.ui(`${L}.toggleFocus()`);
+      await until(a, `!${L}.inFocusMode()`);
+      await until(a, onScreen("timeline"));
+    });
+
+    it("in Preview fullscreen, matches what the page really shows of the Preview", async () => {
+      const a = await start();
+      await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+      await until(a, "!!document.querySelector('[data-panel-away=preview]')");
+      await a.whenSettled();
+      // the Preview's body is lifted out of the dock to cover the window: it is displayed
+      const shown = (await a.ui(
+        `(() => { const b = document.querySelector('body > .k-preview--full');
+           if (!b) return false;
+           const r = b.getBoundingClientRect();
+           return r.width > 0 && r.height > 0 && getComputedStyle(b).visibility !== "hidden"; })()`,
+      )) as boolean;
+      expect(shown).toBe(true);
+      expect(await a.ui(onScreen("preview"))).toBe(shown);
+      // the other panels sit under the covering Preview
+      await a.ui("window.__kineticTest.api.runCommand('view.exitPreviewFullscreen'), 0");
+      await until(a, "!document.querySelector('[data-panel-away=preview]')");
+    });
+
+    it("onScreenChange fires when a tab is shown, a group maximized, and stops after unsubscribing", async () => {
+      const a = await start();
+      expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+      await a.whenSettled();
+      await a.ui(`window.__n = 0; window.__off = ${L}.onScreenChange(() => { window.__n++; }); 0`);
+      await a.ui(`${L}.showPanel("inspector")`);
+      await until(a, "window.__n >= 1");
+      const n1 = (await a.ui("window.__n")) as number;
+      await a.ui(`${L}.maximize("preview")`);
+      await until(a, "window.__n > " + n1);
+      await a.ui("window.__off(); window.__n = 0; 0");
+      await a.ui(`${L}.restore()`);
+      await until(a, `!${L}.hasMaximized()`);
+      await a.whenSettled();
+      expect(await a.ui("window.__n")).toBe(0);
+    });
+  });
 });
 
 /**
