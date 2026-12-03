@@ -64,12 +64,13 @@ describe("fitTabs", () => {
     // room for the close button beside the whole button: the tab is cut, nothing else
     expect(at(100)).toMatchObject({ button: true, slim: false, bare: false, cap: 53 });
     expect(at(87)).toMatchObject({ button: true, slim: false, bare: false, cap: 40 });
-    // less: the button wins over the shown tab's close button (closing stays on Delete)
-    expect(at(86)).toMatchObject({ button: true, slim: false, bare: true, cap: 39 });
+    // less: the button wins over the shown tab's close button (closing stays on Delete); the
+    // tab keeps its bare width, so the title, already gone, does not come back in the freed room
+    expect(at(86)).toMatchObject({ button: true, slim: false, bare: true, cap: 16 });
     expect(at(63)).toMatchObject({ button: true, slim: false, bare: true, cap: 16 });
     // less again: the button drops its count, the chevron stays (its name keeps the count)
-    expect(at(62)).toMatchObject({ button: true, slim: true, bare: true, cap: 42 });
-    expect(at(52)).toMatchObject({ button: true, slim: true, bare: true, cap: 32 });
+    expect(at(62)).toMatchObject({ button: true, slim: true, bare: true, cap: 16 });
+    expect(at(52)).toMatchObject({ button: true, slim: true, bare: true, cap: 16 });
     expect(at(36)).toMatchObject({ button: true, slim: true, bare: true, cap: 16 });
     // not even the chevron: only then does the button step aside, the tab takes the strip
     const f = at(35);
@@ -77,6 +78,29 @@ describe("fitTabs", () => {
     expect(f).toMatchObject({ button: false, slim: false, bare: false, cap: 35 });
     // nothing hidden: no button
     expect(fitTabs({ widths: [40], active: 0, room: 52, more: 47 }).button).toBe(false);
+  });
+
+  it("a narrowing strip never widens the cut shown tab (its title does not come back)", () => {
+    // fractional widths, as measured: the cap stays at the bare width rounded up. (Down to
+    // the chevron's room: narrower, the button steps aside and the tab takes the strip.)
+    for (const bare of [16, 16.4]) {
+      let prev = Number.POSITIVE_INFINITY;
+      for (let room = 140; room >= 37; room--) {
+        const f = fitTabs({
+          widths: [120, 90],
+          active: 0,
+          room,
+          more: 47,
+          least: 40,
+          slim: 20,
+          bare,
+        });
+        const cap = f.cap ?? Number.POSITIVE_INFINITY;
+        expect(cap, `cap at ${room} (bare ${bare})`).toBeLessThanOrEqual(prev);
+        if (f.bare) expect(cap, `bare cap at ${room}`).toBeLessThanOrEqual(Math.ceil(bare));
+        prev = cap;
+      }
+    }
   });
 
   it("a strip that narrows never brings in a tab: once a kept tab goes, nothing new fills", () => {

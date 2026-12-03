@@ -8,7 +8,8 @@
    capped to it (its title ends in an ellipsis). The button is the only way to the hidden tabs
    by keyboard and screen reader, so in a narrower strip it wins: first the shown tab gives up
    its close button (closing stays on Delete, the tab menu and the Window menu), then the button
-   its count (the chevron stays; its name still says how many). Only when not even the chevron
+   its count (the chevron stays; its name still says how many). A bare tab is held at its bare
+   width, so its title, already cut to nothing, does not come back in the room that frees. Only when not even the chevron
    fits does the button step aside, and the tab takes the strip. */
 
 /** Rounding slack, in px: measured widths are fractional, and a strip exactly as wide as its
@@ -70,8 +71,12 @@ export function fitTabs({
     const fits = (b: number, need: number) => room - b + SLACK >= need;
     const cap = (b: number) => Math.max(0, Math.floor(room - b));
     if (fits(more, least)) return { shown, cap: cap(more), button: true, ...all };
-    if (fits(more, bare)) return { shown, cap: cap(more), button: true, slim: false, bare: true };
-    if (fits(slim, bare)) return { shown, cap: cap(slim), button: true, slim: true, bare: true };
+    // once bare, the tab stays at its bare width: the room its close button (then the button's
+    // count) gives back does not bring the title back while the strip narrows (rounded down, so
+    // the cap is the same at every width; at most the SLACK over the button, as `fits` allows)
+    const held = Math.max(0, Math.floor(bare));
+    if (fits(more, bare)) return { shown, cap: held, button: true, slim: false, bare: true };
+    if (fits(slim, bare)) return { shown, cap: held, button: true, slim: true, bare: true };
     const over = own > room + SLACK ? Math.max(0, Math.floor(room)) : null;
     return { shown, cap: over, button: false, ...all };
   }

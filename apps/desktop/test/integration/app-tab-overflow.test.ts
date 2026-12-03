@@ -224,6 +224,7 @@ describe("narrow tab strip (#93)", () => {
         bare: getComputedStyle(x).display === 'none', compact: h.hasAttribute('data-more-compact'),
         button: getComputedStyle(m).visibility === 'visible', name: m.getAttribute('aria-label'),
         right: c.getBoundingClientRect().right, more: m.getBoundingClientRect().left,
+        title: c.querySelector('.k-tab-title').getBoundingClientRect().width,
         count: getComputedStyle(m.querySelector('.k-badge-count')).display !== 'none' };
     })()`;
     interface S {
@@ -235,6 +236,7 @@ describe("narrow tab strip (#93)", () => {
       name: string;
       right: number;
       more: number;
+      title: number;
       count: boolean;
     }
     const seen: S[] = [];
@@ -263,6 +265,14 @@ describe("narrow tab strip (#93)", () => {
       expect(s.name).toMatch(/^[23] more tabs$/);
       expect(s.right, `tab clear of the button at ${s.w}`).toBeLessThanOrEqual(s.more + 0.5);
       expect(s.count).toBe(!s.compact);
+    }
+    // the shown tab's title only ever narrows: it does not come back when the close button
+    // goes, nor when the button drops its count
+    for (let k = 1; k < seen.length; k++) {
+      const [was, now] = [seen[k - 1] as S, seen[k] as S];
+      expect(now.title, `title width from ${was.w} to ${now.w}`).toBeLessThanOrEqual(
+        was.title + 0.5,
+      );
     }
     // in order: cut, then no close button, then the chevron alone
     const at = (f: (s: S) => boolean) => seen.findIndex(f);
