@@ -22,7 +22,7 @@
  * - `remove` puts an X at the end of the item that removes its thing (closes that tab). The X is
  *   for the pointer and touch only: it is no Tab or arrow stop and is hidden from screen readers,
  *   so the row reads once, as its label. Delete on the focused item does the same (the item says
- *   so with `aria-keyshortcuts`). The X has an accessible label and no tooltip (an X is read
+ *   so with `aria-keyshortcuts`; Backspace works too, as on a dock tab). The X has an accessible label and no tooltip (an X is read
  *   without one). After a removal the keyboard stays on the row now in that place.
  * - `align="end"` puts the menu's right edge at `at.x` (a menu under a button at a row's end).
  * - `fixedSide` keeps the menu on its side of `at.y`: when there is not room enough, it scrolls
@@ -180,6 +180,10 @@ export function Menu({
     if (!item?.remove) return;
     refocus.current = i;
     item.remove.onSelect();
+    // a removal that left the list as it was must not move the keyboard later
+    requestAnimationFrame(() => {
+      if (refocus.current === i) refocus.current = null;
+    });
   };
 
   // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
@@ -247,6 +251,7 @@ export function Menu({
         onClose();
         break;
       case "Delete":
+      case "Backspace":
         // once per press: a held key would go on to the row that takes this one's place
         if (i < 0 || !flat(items)[i]?.remove) return;
         if (!e.repeat) removeAt(i);
@@ -359,7 +364,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       aria-disabled={item.disabled ? true : undefined}
       aria-checked={item.checked}
       aria-description={words.length > 0 ? words.join(" ") : undefined}
-      aria-keyshortcuts={item.remove ? "Delete" : undefined}
+      aria-keyshortcuts={item.remove ? "Delete Backspace" : undefined}
       title={cut && words.length === 0 ? item.label : undefined}
       tabIndex={-1}
       // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.

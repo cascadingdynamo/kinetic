@@ -471,7 +471,13 @@ textarea {
   border-radius: var(--k-radius);
   background: transparent;
   cursor: pointer;
+  /* it takes the pointer even where its holder lets it through (the dock strip's end) */
+  pointer-events: auto;
   transition: background-color var(--k-dur-fast) var(--k-ease);
+}
+/* the ring inside its edge: the button sits in a strip that clips at the group's corner */
+.k-morebtn:focus-visible {
+  outline-offset: calc(-1 * var(--k-focus-offset));
 }
 .k-morebtn:hover,
 .k-morebtn[aria-expanded="true"] {
@@ -482,6 +488,7 @@ textarea {
 }
 .k-morebtn--empty {
   visibility: hidden;
+  pointer-events: none;
 }
 
 /* ---------- Dialog ---------- */

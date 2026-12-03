@@ -45,8 +45,21 @@ export function TabMore({ src }: { src: MoreSource }) {
     const down = (e: PointerEvent) => {
       pressedOpen.current = open.current && !!button.current?.contains(e.target as Node);
     };
+    // The flag lives for one press: cleared after its click (which comes in the same task as the
+    // release), or when the press ends without one, so a later Enter is never swallowed.
+    const up = () => {
+      setTimeout(() => {
+        pressedOpen.current = false;
+      }, 0);
+    };
     window.addEventListener("pointerdown", down, true);
-    return () => window.removeEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
+    return () => {
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
   }, []);
   // a window resize moves the strip: the list closes, as the tab menu does
   useEffect(() => {
@@ -70,7 +83,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   }, [count, src]);
 
   const openList = () => {
-    if (pressedOpen.current) {
+    if (pressedOpen.current && !lastInputWasKeyboard()) {
       pressedOpen.current = false;
       return;
     }

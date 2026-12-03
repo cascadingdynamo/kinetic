@@ -110,7 +110,159 @@ async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, n
   return { a, sash: [x, y] };
 }
 
+/** Saves the strip and what hangs under it (KINETIC_LOOK_SHOTS only). */
+async function stripShot(a: AppHarness, name: string) {
+  if (!shots) return;
+  await a.waitFor(ANIMATIONS_DONE);
+  mkdirSync(shots, { recursive: true });
+  const s = (await a.ui(rectOf(STRIP))) as Rect;
+  writeFileSync(
+    join(shots, name),
+    await a.capture({
+      x: Math.max(0, Math.round(s.x - 8)),
+      y: Math.max(0, Math.round(s.y - 8)),
+      width: Math.round(Math.max(s.w, 260) + 120),
+      height: 160,
+    }),
+  );
+}
+
+/** Drags the divider at `sash` by `dx`, `step` px at a time, until `done` holds; returns where
+    it let go. */
+async function slide(
+  a: AppHarness,
+  sash: [number, number],
+  step: number,
+  done: () => Promise<boolean>,
+  max = 200,
+): Promise<[number, number]> {
+  let [x] = sash;
+  const y = sash[1];
+  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+  for (let i = 0; i < max && !(await done()); i++) {
+    x += step;
+    a.input({ type: "mouseMove", x, y });
+    await a.settle();
+  }
+  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  await a.settle();
+  return [x, y];
+}
+
 describe("narrow tab strip (#93)", () => {
+  it("at a near-exact fit, the strip's empty button area lets the last tab's close button through", async () => {
+    const { a, sash } = await narrowStrip(3);
+    // wider, 1 px at a time, until every tab just fits
+    await slide(a, sash, 1, async () => ((await a.ui(HIDDEN)) as string[]).length === 0, 120);
+    expect(await a.ui(HIDDEN)).toEqual([]);
+    const close = `${STRIP}.querySelector('.k-tab[data-panel="timeline"] .k-tab-close')`;
+    const host = `${STRIP}.querySelector('.k-tab-more')`;
+    const c = (await a.ui(rectOf(close))) as Rect;
+    const h = (await a.ui(rectOf(host))) as Rect;
+    // the test means something: the close button lies under the (empty) button's box
+    expect(c.x + c.w).toBeGreaterThan(h.x);
+    a.input({ type: "mouseMove", x: centre(c)[0], y: centre(c)[1] });
+    await a.waitFor(`getComputedStyle(${close}).visibility === 'visible'`, {
+      label: "hover shows the last tab's close button",
+    });
+    expect(
+      await a.ui(`(() => { const p = document.elementFromPoint(${centre(c).join(",")});
+        return !!p && !!p.closest('.k-tab-close') && ${close}.contains(p); })()`),
+    ).toBe(true);
+    click(a, ...centre(c));
+    await a.waitFor(`!${L}.openPanels().includes("timeline")`, { label: "its X closes it" });
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("a click on a shown tab hides no other shown tab (the shown set stays)", async () => {
+    const { a } = await narrowStrip(3);
+    expect(await a.ui(SHOWN)).toEqual(["checks", "inspector", "output"]);
+    // Timeline from the list: it joins the strip, a later tab gives way
+    await a.ui(`${MORE}.focus()`);
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`);
+    enter(a);
+    await a.waitFor(`(${ACTIVE}) === "timeline"`);
+    await a.settle();
+    const before = (await a.ui(SHOWN)) as string[];
+    expect(before).toContain("timeline");
+    expect(before).toContain("checks");
+    // a click on another shown tab: the same tabs stay, Timeline included
+    const t = (await a.ui(rectOf(`${STRIP}.querySelector('.k-tab[data-panel="checks"]')`))) as Rect;
+    click(a, Math.round(t.x + 12), Math.round(t.y + t.h / 2));
+    await a.waitFor(`(${ACTIVE}) === "checks"`);
+    await a.settle();
+    expect(await a.ui(SHOWN)).toEqual(before);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("a narrow strip cuts the shown tab's title to fit beside the button; its close button stays clear", async () => {
+    const { a, sash } = await narrowStrip(2);
+    // narrower until only the shown tab is left and it is cut, the button still there
+    const cut = `${STRIP}.querySelector('.dv-tab.dv-active-tab.k-tab-capped')`;
+    await slide(a, sash, -2, async () => !!(await a.ui(`!!${cut}`)), 200);
+    expect(await a.ui(`getComputedStyle(${MORE}).visibility`)).toBe("visible");
+    const g = (await a.ui(`(() => {
+      const c = ${cut}, m = ${MORE}.getBoundingClientRect(), x = c.querySelector('.k-tab-close').getBoundingClientRect();
+      const t = c.querySelector('.k-tab-title');
+      return { right: c.getBoundingClientRect().right, xr: x.right, more: m.left, cut: t.scrollWidth > t.clientWidth };
+    })()`)) as { right: number; xr: number; more: number; cut: boolean };
+    expect(g.right).toBeLessThanOrEqual(g.more + 0.5);
+    expect(g.xr).toBeLessThanOrEqual(g.more + 0.5);
+    expect(g.cut).toBe(true);
+    await stripShot(a, "tab-overflow-cut.png");
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("at the group's narrowest the shown tab keeps its close button: it works, nothing scrolls", async () => {
+    const { a, sash } = await narrowStrip(2);
+    // as narrow as the divider goes
+    let last = -1;
+    await slide(a, sash, -10, async () => {
+      const w = ((await a.ui(rectOf(STRIP))) as Rect).w;
+      const stuck = w === last;
+      last = w;
+      return stuck;
+    });
+    expect(await a.ui(SHOWN)).toEqual(["checks"]);
+    const cell = `${STRIP}.querySelector('.dv-tab.dv-active-tab')`;
+    const close = `${cell}.querySelector('.k-tab-close')`;
+    const geo = (await a.ui(`(() => {
+      const c = ${cell}.getBoundingClientRect(), m = ${MORE}.getBoundingClientRect();
+      const x = ${close}.getBoundingClientRect(), s = ${STRIP}.getBoundingClientRect();
+      const list = ${STRIP}.querySelector('.dv-tabs-container');
+      const title = ${cell}.querySelector('.k-tab-title');
+      return { right: c.right, more: m.left, x: [x.left, x.right], strip: [s.left, s.right],
+        scroll: list.scrollWidth - list.clientWidth, cut: title.scrollWidth > title.clientWidth,
+        ellipsis: getComputedStyle(title).textOverflow };
+    })()`)) as {
+      right: number;
+      more: number;
+      x: number[];
+      strip: number[];
+      scroll: number;
+      cut: boolean;
+      ellipsis: string;
+    };
+    // the button stays only where the close button fits beside it; else it steps aside
+    const aside = (await a.ui(`getComputedStyle(${MORE}).visibility`)) === "hidden";
+    const end = aside ? (geo.strip[1] ?? 0) : geo.more;
+    expect(geo.right).toBeLessThanOrEqual(end + 0.5);
+    expect(geo.x[0]).toBeGreaterThanOrEqual(geo.strip[0] ?? 0);
+    expect(geo.x[1]).toBeLessThanOrEqual(end + 0.5);
+    expect(geo.scroll).toBe(0);
+    expect(geo.cut).toBe(true);
+    expect(geo.ellipsis).toBe("ellipsis");
+    const x = (await a.ui(rectOf(close))) as Rect;
+    expect(
+      await a.ui(`(() => { const p = document.elementFromPoint(${centre(x).join(",")});
+        return !!p && ${close}.contains(p); })()`),
+    ).toBe(true);
+    click(a, ...centre(x));
+    await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "its X closes it" });
+    expect(await a.errors()).toEqual([]);
+  });
+
   it("shows whole tabs only, the shown tab always, and a button that counts exactly the hidden ones", async () => {
     const { a } = await narrowStrip(2);
     expect(await a.ui(SHOWN)).toEqual(["checks", "inspector"]);
@@ -167,6 +319,9 @@ describe("narrow tab strip (#93)", () => {
     press(a, "Tab");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
     expect(await a.ui(`document.activeElement.matches(':focus-visible')`)).toBe(true);
+    // its ring is drawn inside its edge, clear of the strip's clipping at the group's corner
+    expect(await a.ui(`getComputedStyle(${MORE}).outlineOffset`)).toMatch(/^-/);
+    await stripShot(a, "tab-overflow-focus.png");
 
     press(a, "Down");
     await a.waitFor(`(${FOCUSED_ROW}) === "Output"`, { label: "Down opens; first row focused" });
@@ -271,7 +426,7 @@ describe("narrow tab strip (#93)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
-  it("keyboard Delete keeps the keyboard in the list and lands on the shown tab when the list empties", async () => {
+  it("keyboard Delete (or Backspace) keeps the keyboard in the list and lands on the shown tab when the list empties", async () => {
     const { a } = await narrowStrip(2);
     await a.ui(`${MORE}.focus()`);
     press(a, "Down");
@@ -279,7 +434,7 @@ describe("narrow tab strip (#93)", () => {
     press(a, "Delete");
     await a.waitFor(`!${L}.openPanels().includes("output")`);
     await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`, { label: "next row focused" });
-    press(a, "Delete");
+    press(a, "Backspace");
     await a.waitFor(`!${MENU}`);
     await a.waitFor(`(${FOCUSED_TAB}) === "checks"`, { label: "focus to the shown tab" });
     expect(await a.errors()).toEqual([]);
@@ -340,19 +495,7 @@ describe("narrow tab strip (#93)", () => {
     await a.waitFor(ANIMATIONS_DONE);
     expect(await read()).toEqual(before);
     expect(await a.ui(rectOf("document.querySelector('[data-dock]')"))).toEqual(page);
-    if (shots) {
-      mkdirSync(shots, { recursive: true });
-      const s = (await a.ui(rectOf(STRIP))) as Rect;
-      writeFileSync(
-        join(shots, "tab-overflow-open.png"),
-        await a.capture({
-          x: Math.max(0, Math.round(s.x - 8)),
-          y: Math.max(0, Math.round(s.y - 8)),
-          width: Math.round(Math.max(s.w, 260) + 120),
-          height: 160,
-        }),
-      );
-    }
+    await stripShot(a, "tab-overflow-open.png");
     expect(await a.errors()).toEqual([]);
   });
 });

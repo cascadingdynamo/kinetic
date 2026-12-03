@@ -190,7 +190,7 @@ describe("Menu remove action", () => {
     const html = menu(rows);
     expect(html).toContain("k-menu--removes");
     expect(html.match(/role="menuitem"/g)).toHaveLength(2);
-    expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Delete"/);
+    expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Delete Backspace"/);
     // the row's wrapper adds no role of its own
     expect(html.match(/class="k-menu-row" role="none"/g)).toHaveLength(2);
   });

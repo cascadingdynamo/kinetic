@@ -11,6 +11,10 @@ import { fitTabs } from "./tab-fit.js";
 /** The class of a tab the strip has no room for (display: none). */
 export const OUT = "k-tab-out";
 
+/** The class of a shown tab wider than the strip's room beside the button: its width stops at
+    `--k-tab-cap` and its title ends in an ellipsis (layout.css). */
+const CAPPED = "k-tab-capped";
+
 const tabCells = (list: Element): HTMLElement[] =>
   [...list.children].filter(
     (c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains("dv-tab"),
@@ -36,6 +40,10 @@ const panelOf = (cell: Element): string | undefined =>
   cell.querySelector<HTMLElement>(":scope > .k-tab")?.dataset.panel;
 
 /**
+ * (The look guard bans setting `tabIndex` in a file that also listens for keys or the pointer.
+ * This file sets the strip's roving `tabIndex` but adds no listener: the Dock in
+ * dockview-adapter.ts listens and calls `stepShownTab`. Keep that split.)
+ *
  * Left/Right, Home/End on a focused tab of a strip with hidden tabs: Dockview's tablist would
  * move the keyboard onto a hidden tab (and lose it); this moves among the shown ones instead.
  * Returns true when it handled the key.
@@ -68,6 +76,8 @@ export function stepShownTab(e: KeyboardEvent): boolean {
 export class TabOverflow implements IHeaderActionsRenderer {
   readonly element = document.createElement("div");
   private hidden: readonly HiddenTab[] = [];
+  /** the panels the strip showed after the last fit: they stay while they still fit */
+  private shownIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
   private offs: (() => void)[] = [];
   private gone = false;
@@ -142,7 +152,10 @@ export class TabOverflow implements IHeaderActionsRenderer {
     const list = this.list();
     if (this.gone || !head || !list) return;
     const cells = tabCells(list);
-    for (const c of cells) c.classList.remove(OUT);
+    for (const c of cells) {
+      c.classList.remove(OUT, CAPPED);
+      c.style.removeProperty("--k-tab-cap");
+    }
     const widths = cells.map((c) => c.getBoundingClientRect().width);
     const s = getComputedStyle(head);
     let room =
@@ -154,15 +167,30 @@ export class TabOverflow implements IHeaderActionsRenderer {
       if (c.matches(".dv-scrollable, .dv-void-container, .dv-right-actions-container")) continue;
       room -= c.getBoundingClientRect().width;
     }
-    const shown = fitTabs({
+    const ids = cells.map(panelOf);
+    const active = cells.findIndex((c) => c.classList.contains("dv-active-tab"));
+    // the shown tab without its title: what it needs to keep its close button
+    const own = cells[active];
+    const w = (sel: string) => own?.querySelector(sel)?.getBoundingClientRect().width ?? 0;
+    const least = own ? (widths[active] ?? 0) - w(".k-tab-title") - w(".k-tab-slot") : 0;
+    const { shown, cap, button } = fitTabs({
       widths,
-      active: cells.findIndex((c) => c.classList.contains("dv-active-tab")),
+      active,
       room,
       more: this.element.getBoundingClientRect().width,
+      kept: ids.map((id) => id !== undefined && this.shownIds.has(id)),
+      least,
     });
+    // too narrow for the button and the shown tab's close button both: the button steps aside
+    this.element.classList.toggle("k-tab-more--aside", !button);
     cells.forEach((c, i) => {
       c.classList.toggle(OUT, !shown[i]);
     });
+    if (cap !== null && own) {
+      own.classList.add(CAPPED);
+      own.style.setProperty("--k-tab-cap", `${cap}px`);
+    }
+    this.shownIds = new Set(ids.filter((id, i): id is string => !!id && !!shown[i]));
     // A hidden tab never holds the strip's one Tab stop: it goes back to the shown tab.
     if (cells.some((c, i) => !shown[i] && c.tabIndex === 0)) {
       for (const c of cells) c.tabIndex = c.classList.contains("dv-active-tab") ? 0 : -1;
