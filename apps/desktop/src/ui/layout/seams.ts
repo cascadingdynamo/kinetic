@@ -333,11 +333,16 @@ export function planSplit(
   return { plan, newId: nl.id, dir: near === e0 ? 1 : -1 };
 }
 
-/** The planned tree for dropping panel pid into group gid's strip at `index`. Null when gid is
-    the panel's own group (its strip is home, not a target) or not in the tree. */
+/** The planned tree for dropping panel pid into group gid's strip at `index` (counting the tabs
+    without pid, so in its own group it is a reorder). Null when gid is not in the tree, or when
+    it is the panel's own group and the panel is already at that place. */
 export function planTab(tree: DockTree, pid: string, gid: string, index: number): DockTree | null {
   const home = groupOf(tree, pid);
-  if (!home || home.id === gid) return null;
+  if (!home) return null;
+  if (home.id === gid) {
+    const last = home.tabs.length - 1;
+    if (Math.max(0, Math.min(index, last)) === home.tabs.indexOf(pid)) return null;
+  }
   const { tree: base } = removePanel(tree, pid);
   if (!base) return null;
   return addTab(base, gid, pid, index);
@@ -478,7 +483,8 @@ const SIDE_ITEM: Record<DockSide, string> = {
 /** The result sentence, announced after a drop or a move (index.html:1373–1387):
     "Timeline is now a tab with Preview", "Timeline now sits under Preview and Inspector",
     "Problems is now a full-height column on the right", "Timeline now spans the full width at
-    the bottom". A group is named by its active panel. */
+    the bottom"; a reorder in its own group: "Timeline is now the first tab", "Timeline is now
+    after Preview". A group is named by its active panel. */
 export function describe(
   tree: DockTree,
   pid: string,
@@ -490,6 +496,12 @@ export function describe(
     const res = planTab(tree, pid, drop.group, drop.index);
     const g = res && leavesOf(res).find((l) => l.id === drop.group);
     if (!g) return "Nothing changed";
+    if (groupOf(tree, pid)?.id === drop.group) {
+      const before = g.tabs[g.tabs.indexOf(pid) - 1];
+      return before === undefined
+        ? `${name} is now the first tab`
+        : `${name} is now after ${titleOf(before)}`;
+    }
     return `${name} is now a tab with ${listNames(g.tabs.filter((p) => p !== pid).map(titleOf))}`;
   }
   const w = splitWords(tree, pid, drop.cand, titleOf);

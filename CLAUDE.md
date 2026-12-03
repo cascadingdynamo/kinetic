@@ -7,7 +7,7 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 **Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 
 ## Git rules (from the owner)
-- `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
+- `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and every check is green on the PR's head SHA (Claude may merge then, with a merge commit, never an admin override; owner, 2026-12-01); releases are tagged semver (v0.1.0, ...). Never commit directly to main.
 - Commit messages: `type(scope): summary`.
 - A pre-commit hook runs `npm run check:fast` (typecheck, lint, architecture, unit tests). Never skip it.
 - **Several worktrees at once:** follow `docs/guide/parallel-work.md` (own worktree and `npm ci`, no plain `git stash`, heavy jobs take turns, the git-config guard).

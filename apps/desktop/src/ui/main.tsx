@@ -65,6 +65,8 @@ exposeForTests("__kineticTest", {
   get lastPointer() {
     return testInput?.lastPointer ?? null;
   },
+  /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
+  unmountApp: () => appRoot?.unmount(),
 });
 
 // The toasts' clock, so a test moves time on instead of sleeping: `hold` pauses the timers for the
@@ -83,4 +85,5 @@ void loadZoneLibrary();
 void loadSafeZonesShowOptional();
 
 const root = document.getElementById("root");
-if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+const appRoot = root ? createRoot(root) : null;
+appRoot?.render(<App menuBar={<MenuBar />} />);

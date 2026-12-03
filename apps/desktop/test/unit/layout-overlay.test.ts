@@ -24,7 +24,7 @@ import {
   type OverlayView,
   type Target,
 } from "../../src/ui/layout/drag.js";
-import { cssDeclarations, UI_DIR } from "./look-scan.js";
+import { cssDeclarations, tokenPx, UI_DIR } from "./look-scan.js";
 
 let reduced = false;
 vi.mock("../../src/ui/look/motion.js", () => ({
@@ -88,6 +88,7 @@ function views(panelId = "timeline"): Record<string, OverlayView> {
       dock: AREA,
       tree,
       gap: GAP,
+      edgeHit: tokenPx("--k-dock-edge-hit"),
       strips: leavesOf(tree).map((l) => {
         const b = R.get(l.id) as Rect;
         return {
@@ -418,6 +419,26 @@ describe("overlay: motion", () => {
       expect([view.slot, view.bar, view.home, view.reach]).toEqual([null, null, null, null]);
       expect([view.bands, view.tracks, view.scrims]).toEqual([[], [], []]);
       vi.advanceTimersByTime(200);
+      expect(get?.().view).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("dropChip takes the chip (and the room it made) out of the view now; the rest stays", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({ className: "", remove: () => {} }),
+      body: { append: () => {} },
+    });
+    try {
+      const o = createOverlay();
+      const v = V.tab as OverlayView;
+      expect(v.chip).not.toBeNull();
+      o.render(v);
+      o.dropChip();
+      expect(get?.().view).toEqual({ ...v, chip: null });
+      o.render(null);
+      o.dropChip(); // nothing drawn: stays nothing
       expect(get?.().view).toBeNull();
     } finally {
       vi.unstubAllGlobals();

@@ -326,6 +326,10 @@ textarea {
 .k-menu--badges .k-menu-item {
   gap: var(--k-space-2);
 }
+/* Every item of a menu with remove Xs keeps room for one at its end (see .k-menu-remove). */
+.k-menu--removes .k-menu-item {
+  padding-right: calc(var(--k-space-5) + var(--k-space-2));
+}
 .k-menu-item .k-kbd {
   flex: none;
 }
@@ -398,6 +402,36 @@ textarea {
   flex: none;
   width: var(--k-icon-sm);
 }
+/* An item with a remove X (Menu `remove`): the X lies over the row's end, a 24px target (WCAG
+   2.5.8) centred in the row, and every item of the menu keeps room for it, so labels line up. */
+.k-menu-row {
+  position: relative;
+}
+.k-menu-remove {
+  position: absolute;
+  top: calc((var(--k-control-h) - var(--k-space-5)) / 2);
+  right: calc((var(--k-control-h) - var(--k-space-5)) / 2);
+  display: inline-grid;
+  place-items: center;
+  width: var(--k-space-5);
+  height: var(--k-space-5);
+  padding: 0;
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-dim);
+  cursor: pointer;
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    color var(--k-dur-fast) var(--k-ease);
+}
+.k-menu-remove:hover {
+  background: var(--k-press);
+  color: var(--k-text);
+}
+.k-menu-remove:active {
+  background: var(--k-line-strong);
+}
 /* A group's label, lined up with the item labels after the check column. */
 .k-menu-group-label {
   display: flex;
@@ -422,6 +456,39 @@ textarea {
   height: var(--k-line-w);
   margin: var(--k-space-1) var(--k-space-2);
   background: var(--k-line);
+}
+
+/* ---------- MoreButton ---------- */
+
+/* A badge (chevron and count) as a menu button: one badge slot wide, the control's height. Hidden
+   with nothing to list, in the same place. */
+.k-morebtn {
+  display: inline-flex;
+  align-items: center;
+  height: var(--k-control-h-sm);
+  padding: 0 var(--k-space-1);
+  border: 0;
+  border-radius: var(--k-radius);
+  background: transparent;
+  cursor: pointer;
+  /* it takes the pointer even where its holder lets it through (the dock strip's end) */
+  pointer-events: auto;
+  transition: background-color var(--k-dur-fast) var(--k-ease);
+}
+/* the ring inside its edge: the button sits in a strip that clips at the group's corner */
+.k-morebtn:focus-visible {
+  outline-offset: calc(-1 * var(--k-focus-offset));
+}
+.k-morebtn:hover,
+.k-morebtn[aria-expanded="true"] {
+  background: var(--k-hover);
+}
+.k-morebtn:active {
+  background: var(--k-press);
+}
+.k-morebtn--empty {
+  visibility: hidden;
+  pointer-events: none;
 }
 
 /* ---------- Dialog ---------- */
@@ -928,6 +995,14 @@ button.k-status-item:hover {
   align-items: center;
   width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
+}
+/* a compact MoreButton (MORE_COMPACT on an ancestor): the chevron alone, the slot as narrow
+   as it */
+[data-more-compact] .k-morebtn .k-badge-count {
+  display: none;
+}
+[data-more-compact] .k-morebtn .k-badge-slot {
+  width: auto;
 }
 /* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
 

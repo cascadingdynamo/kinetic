@@ -7,12 +7,14 @@
 
    - Nothing real moves until the drop. At pick-up the seams between panels and the left, right
      and bottom dock edges show faint ticked tracks, each inside a band that is exactly what can
-     be hit. Tab strips (and the gutter beside each) are cut out of every band.
+     be hit. A dock edge's band is a taller lane grown inward (`edgeHit`, #94). Tab strips (and
+     the gutter beside each) are cut out of every band.
    - Hovering a seam lights its band and redraws its reach with caps. Sliding along it selects
      panels like text, from the entry segment to the pointer's. The bar marks the selection; the
      slot (the planned group's exact box) grows out of it. A selection that rebuilds today's
      layout is the dashed "keep".
-   - A strip is a tab target at the index its midpoints give (the own strip is home); another
+   - A strip is a tab target at the index its midpoints give; in the own strip that is a reorder
+     (the index counts the tabs without the lifted one), and the tab's own place is home. Another
      panel's body adds the panel as its last tab.
    - Release applies exactly what is drawn. Esc, blur, pointercancel, a layout change and a
      release on nothing cancel, and nothing changes.
@@ -50,6 +52,9 @@ import {
 export const DRAG_THRESHOLD = { mouse: 4, touch: 6 } as const;
 /** Half the width of a seam's band, the hit lane around its track (index.html:1136). */
 export const BAND_HALF = { mouse: 9, touch: 14 } as const;
+/** The outer span line's hit lane for touch or a pen is the mouse's (`DragGeometry.edgeHit`, the
+    `--k-dock-edge-hit` token) scaled as a seam's band is. */
+export const EDGE_HIT_TOUCH_SCALE = BAND_HALF.touch / BAND_HALF.mouse;
 /** How far (px) the pointer may leave the home group before it stops being home (index.html:1226). */
 export const HOME_HYSTERESIS = 8;
 /** Where the ghost sits from a mouse pointer: right and down (index.html:1237). */
@@ -89,6 +94,10 @@ export interface DragGeometry {
   tree: DockTree;
   /** the gutter between groups, and around the dock's edge */
   gap: number;
+  /** the hit lane along the left, right and bottom dock edges for a mouse, in px across the line
+      from the dock's outer edge inward (the `--k-dock-edge-hit` token; never thinner than a
+      seam's band) */
+  edgeHit: number;
   strips: Strip[];
   /** the press came from touch or a pen: wider bands, a thicker bar, the ghost above the finger.
       The machine decides it from the press (one source for the threshold and the drawing), so
@@ -395,6 +404,11 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
   const R = layoutRects(tree, dock, gap);
   const home = leavesOf(tree).find((l) => l.tabs.includes(panelId))?.id ?? "";
   const hw = touch ? BAND_HALF.touch : BAND_HALF.mouse;
+  // the outer span line's lane, grown inward (#94); inner seams keep their bands
+  const lane = Math.max(
+    2 * hw,
+    Math.round(touch ? geo.edgeHit * EDGE_HIT_TOUCH_SCALE : geo.edgeHit) || 0,
+  );
   // The top dock edge is not a target: the tab strips sit on it.
   const lines = dropLines(tree, dock, gap);
   const f: Frame = {
@@ -440,9 +454,9 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
     let p1 = L.pos + hw;
     if (L.pos <= e.in0 + 1) {
       p0 = e.lo;
-      p1 = e.lo + 2 * hw;
+      p1 = e.lo + lane;
     } else if (L.pos >= e.in1 - 1) {
-      p0 = e.hi - 2 * hw;
+      p0 = e.hi - lane;
       p1 = e.hi;
     }
     f.spans.set(L, { p0, p1 });
@@ -500,6 +514,15 @@ function seamTarget(f: Frame, panelId: string, L: Line, sel: Sel): Target {
   };
 }
 
+/** Where panel pid sits in group gid's strip, or -1. */
+function ownIndex(tree: DockTree, gid: string, pid: string): number {
+  return (
+    leavesOf(tree)
+      .find((l) => l.id === gid)
+      ?.tabs.indexOf(pid) ?? -1
+  );
+}
+
 /** What is under the pointer, in a fixed order; first match wins (index.html:1190–1228). */
 function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number): Target {
   const { geo } = f;
@@ -510,16 +533,22 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
   // 2. tab strips win
   for (const s of geo.strips) {
     if (!inRect(s.rect, x, y)) continue;
-    if (s.group === f.home) return { k: "home" };
-    return { k: "tab", group: s.group, index: s.mids.filter((m) => m < x).length };
+    if (s.group !== f.home)
+      return { k: "tab", group: s.group, index: s.mids.filter((m) => m < x).length };
+    // the own strip: a reorder, its index counting the tabs without the lifted one; where the
+    // tab already is, it is home
+    const own = ownIndex(geo.tree, f.home, panelId);
+    const index = s.mids.filter((m, i) => i !== own && m < x).length;
+    return index === own ? { k: "home" } : { k: "tab", group: s.group, index };
   }
-  // 3. the drawn bands; where two cross, stay on the one being slid along
+  // 3. the drawn bands; where two cross (an edge's taller lane over a seam's band too), stay on
+  //    the one being slid along, else take the nearer line as drawn
   let best: Line | null = null;
   let bd = Number.POSITIVE_INFINITY;
   for (const P of f.pieces) {
     if (!inHalfOpen(P.r, x, y)) continue;
     const keep = (cur?.k === "seam" && cur.line === P.L) || f.memo?.L === P.L;
-    const dd = keep ? -1 : Math.abs((P.L.o === "h" ? y : x) - P.L.pos);
+    const dd = keep ? -1 : Math.abs((P.L.o === "h" ? y : x) - lineAt(f, P.L));
     if (dd < bd) {
       bd = dd;
       best = P.L;
@@ -545,7 +574,7 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
   // 5. a panel body: add the panel as its last tab
   for (const l of leavesOf(geo.tree)) {
     const b = f.R.get(l.id);
-    if (b && inRect(b, x, y) && planTab(geo.tree, panelId, l.id, l.tabs.length))
+    if (b && l.id !== f.home && inRect(b, x, y) && planTab(geo.tree, panelId, l.id, l.tabs.length))
       return { k: "tab", group: l.id, index: l.tabs.length };
   }
   return { k: "none" };
@@ -565,6 +594,7 @@ function keyOf(f: Frame, t: Target): string {
 function targetPart(
   f: Pick<Frame, "geo" | "host" | "R" | "home" | "bump" | "bumps">,
   t: Target,
+  panelId: string,
   title: string,
   prev: { value: TargetPart; barLine: Line | null } | null,
 ): { value: TargetPart; barLine: Line | null } {
@@ -587,7 +617,11 @@ function targetPart(
       const top = s ? s.y + s.h : b.y;
       out.wash = { x: b.x, y: top, w: b.w, h: b.y + b.h - top };
     }
-    out.chip = { group: t.group, index: t.index, title, w: f.geo.tab.w };
+    // the chip's index is a slot in the strip as drawn; in the own strip the lifted tab is still
+    // there (dashed), so a slot past it is one further on
+    const own = t.group === f.home ? ownIndex(f.geo.tree, f.home, panelId) : -1;
+    const index = own >= 0 && t.index >= own ? t.index + 1 : t.index;
+    out.chip = { group: t.group, index, title, w: f.geo.tab.w };
     return { value: out, barLine: null };
   }
   if (t.k !== "seam") return { value: out, barLine: null };
@@ -660,7 +694,7 @@ export function dropView(
       over: 0,
     };
   }
-  const v = targetPart(f, t, title, null).value;
+  const v = targetPart(f, t, panelId, title, null).value;
   return {
     wash: v.wash,
     slot: v.slot && { ...v.slot, fresh: false },
@@ -728,7 +762,8 @@ export function createDragMachine(deps: DragDeps) {
     } else if (over === 0 || !sameLine) f.bump = 0;
     const title = deps.title(x.panelId);
     const key = `${keyOf(f, t)}|${f.bump}|${f.bumps}`;
-    if (!f.part || f.part.key !== key) f.part = { key, ...targetPart(f, t, title, f.part) };
+    if (!f.part || f.part.key !== key)
+      f.part = { key, ...targetPart(f, t, x.panelId, title, f.part) };
     // the hovered seam: its band (exactly its hit area) brightens; its track shows what the slide can reach
     const onL = t.k === "seam" ? t.line : null;
     let bands = f.bandsFor.get(onL);

@@ -21,6 +21,7 @@ import {
   type DragEnd,
   type DragGeometry,
   type DragHandlers,
+  EDGE_HIT_TOUCH_SCALE,
   GHOST_OFFSET,
   GHOST_OFFSET_TOUCH,
   HOME_HYSTERESIS,
@@ -28,6 +29,10 @@ import {
   type Target,
 } from "../../src/ui/layout/drag.js";
 import { type Line, seamLines } from "../../src/ui/layout/seams.js";
+import { tokenPx } from "./look-scan.js";
+
+/** The outer span line's hit lane for a mouse (#94). */
+const EDGE_HIT = tokenPx("--k-dock-edge-hit");
 
 const leaf = (id: string, tabs: string[]): DockLeaf => ({
   t: "leaf",
@@ -73,12 +78,15 @@ const STRIP_H = 28;
 const TAB_W = 80;
 const MIN60: MinOf = () => ({ width: 60, height: 60 });
 
-function geometry(tree: DockTree, opts: { touch?: boolean; minOf?: MinOf } = {}): DragGeometry {
+type Opts = { touch?: boolean; minOf?: MinOf; edgeHit?: number };
+
+function geometry(tree: DockTree, opts: Opts = {}): DragGeometry {
   const R = layoutRects(tree, AREA, GAP);
   return {
     dock: AREA,
     tree,
     gap: GAP,
+    edgeHit: opts.edgeHit ?? EDGE_HIT,
     strips: leavesOf(tree).map((l) => {
       const b = R.get(l.id) as Rect;
       return {
@@ -94,7 +102,7 @@ function geometry(tree: DockTree, opts: { touch?: boolean; minOf?: MinOf } = {})
   };
 }
 
-function setup(tree: DockTree = edit(), opts: { touch?: boolean; minOf?: MinOf } = {}) {
+function setup(tree: DockTree = edit(), opts: Opts = {}) {
   const views: (OverlayView | null)[] = [];
   const ends: DragEnd[] = [];
   let handlers: DragHandlers | null = null;
@@ -386,6 +394,101 @@ describe("drag: hit order", () => {
     expect(v.bar).toBeNull();
   });
 
+  it("the own strip of a group of two: another place is a reorder, the tab's own place is home", () => {
+    const tree = compact();
+    const t = setup(tree);
+    const g2 = t.box("g2");
+    // problems | inspector: mids at +40 and +120; Inspector is lifted, so only Problems' mid counts
+    t.pick("inspector");
+    t.m.move(t.pt(g2.x + 20, g2.y + 10));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 0 });
+    let v = t.view() as OverlayView;
+    // the chip and the room are the cross-group ones; drawn before Problems (strip slot 0)
+    expect(v.chip).toEqual({ group: "g2", index: 0, title: "Inspector", w: TAB_W });
+    expect(v.home.on).toBe(false);
+    expect(v.wash).toEqual({ x: g2.x, y: g2.y + STRIP_H, w: g2.w, h: g2.h - STRIP_H });
+    // over its own place (after Problems): home, no chip
+    t.m.move(t.pt(g2.x + 60, g2.y + 10));
+    expect(t.target()).toEqual({ k: "home" });
+    t.m.move(t.pt(g2.x + 200, g2.y + 10));
+    expect(t.target()).toEqual({ k: "home" });
+    expect(t.view()?.chip).toBeNull();
+    expect(t.view()?.home.on).toBe(true);
+    t.m.release(t.pt(g2.x + 200, g2.y + 10));
+    expect(t.ends.at(-1)).toEqual({ kind: "cancel", panelId: "inspector", reason: "home" });
+
+    // Problems, first: left of Inspector's mid is its own place; past it is after Inspector
+    const u = setup(tree);
+    u.pick("problems");
+    u.m.move(u.pt(g2.x + 100, g2.y + 10));
+    expect(u.target()).toEqual({ k: "home" });
+    u.m.move(u.pt(g2.x + 200, g2.y + 10));
+    expect(u.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    v = u.view() as OverlayView;
+    // the drop index counts the tabs without Problems; the chip sits after Inspector (strip slot 2)
+    expect(v.chip).toEqual({ group: "g2", index: 2, title: "Problems", w: TAB_W });
+    u.m.release(u.pt(g2.x + 200, g2.y + 10));
+    expect(u.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "problems",
+      drop: { k: "tab", group: "g2", index: 1 },
+    });
+  });
+
+  it("the own strip of a group of three: the index skips the lifted tab, the chip's slot counts it", () => {
+    const tree = split(
+      "col",
+      [
+        split(
+          "row",
+          [leaf("g2", ["problems", "inspector", "checks"]), leaf("g1", ["preview"])],
+          [0.3, 0.7],
+        ),
+        leaf("g4", ["timeline"]),
+      ],
+      [0.68, 0.32],
+    );
+    const t = setup(tree);
+    const g2 = t.box("g2");
+    const y = g2.y + 10;
+    // problems | inspector | checks: mids at +40, +120 and +200; Inspector (the middle) is lifted
+    t.pick("inspector");
+    // past Checks' mid: after Checks (index 2 without Inspector), the chip at the strip's end
+    t.m.move(t.pt(g2.x + 220, y));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 2 });
+    expect(t.view()?.chip).toEqual({ group: "g2", index: 3, title: "Inspector", w: TAB_W });
+    // between Problems and Inspector, and between Inspector and Checks: its own place, home
+    t.m.move(t.pt(g2.x + 80, y));
+    expect(t.target()).toEqual({ k: "home" });
+    expect(t.view()?.chip).toBeNull();
+    t.m.move(t.pt(g2.x + 180, y));
+    expect(t.target()).toEqual({ k: "home" });
+    // before Problems: first, the chip before Problems
+    t.m.move(t.pt(g2.x + 20, y));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 0 });
+    expect(t.view()?.chip).toEqual({ group: "g2", index: 0, title: "Inspector", w: TAB_W });
+    t.m.release(t.pt(g2.x + 20, y));
+    expect(t.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "inspector",
+      drop: { k: "tab", group: "g2", index: 0 },
+    });
+
+    // Problems (first) between Inspector and Checks: index 1 without it, the chip mid-strip at
+    // slot 2 (Problems is still drawn, dashed, at slot 0)
+    const u = setup(tree);
+    u.pick("problems");
+    u.m.move(u.pt(g2.x + 160, y));
+    expect(u.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    expect(u.view()?.chip).toEqual({ group: "g2", index: 2, title: "Problems", w: TAB_W });
+    u.m.release(u.pt(g2.x + 160, y));
+    expect(u.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "problems",
+      drop: { k: "tab", group: "g2", index: 1 },
+    });
+  });
+
   it("a band beats the panel body under it", () => {
     const t = setup();
     t.pick("timeline");
@@ -591,6 +694,138 @@ describe("drag: seams", () => {
     expect(v.bar).toBeNull();
     expect(v.keep).toBeNull();
     expect(v.ghost?.void).toBe(true);
+  });
+});
+
+describe("drag: the outer span line's taller hit lane (#94)", () => {
+  const tree = edit();
+  /** The whole dock, outer gutter included. */
+  const HOST = {
+    x: AREA.x - GAP,
+    y: AREA.y - GAP,
+    r: AREA.x + AREA.w + GAP,
+    b: AREA.y + AREA.h + GAP,
+  };
+  const yTop = yTopOf(tree);
+  const lineOf = (t: ReturnType<typeof setup>) => {
+    const tg = t.target();
+    if (tg.k !== "seam") throw new Error(`expected a seam, got ${JSON.stringify(tg)}`);
+    return tg.line;
+  };
+  const leftEdge = (l: Line) => l.o === "v" && l.pos <= AREA.x + 1;
+  const bottomEdge = (l: Line) => l.o === "h" && l.pos >= AREA.y + AREA.h - 1;
+
+  it("the lane is the --k-dock-edge-hit token for a mouse, scaled for touch, and at least a seam's band", () => {
+    expect(EDGE_HIT).toBeGreaterThanOrEqual(2 * BAND_HALF.mouse);
+    expect(EDGE_HIT_TOUCH_SCALE).toBe(BAND_HALF.touch / BAND_HALF.mouse);
+  });
+
+  it("the left, right and bottom edges' bands grow inward from the window's dock edge to the lane", () => {
+    for (const touch of [false, true]) {
+      const lane = touch ? Math.round(EDGE_HIT * EDGE_HIT_TOUCH_SCALE) : EDGE_HIT;
+      const t = setup(tree, { touch });
+      t.pick("inspector");
+      const bands = (t.view() as OverlayView).bands.map((b) => b.rect);
+      const left = bands.filter((b) => b.h > b.w && b.x === HOST.x);
+      const right = bands.filter((b) => b.h > b.w && b.x + b.w === HOST.r);
+      const bottom = bands.filter((b) => b.w > b.h && b.y + b.h === HOST.b);
+      for (const [name, side] of [
+        ["left", left],
+        ["right", right],
+        ["bottom", bottom],
+      ] as const) {
+        expect(side.length, `${name} ${touch}`).toBeGreaterThan(0);
+        for (const b of side) expect(name === "bottom" ? b.h : b.w, `${name} ${touch}`).toBe(lane);
+      }
+      // an inner seam's band keeps its size
+      const x = xSeam(tree);
+      const inner = bands.find((b) => b.w < b.h && inside(b, x, 300)) as Rect;
+      expect(inner.w).toBe(2 * (touch ? BAND_HALF.touch : BAND_HALF.mouse));
+    }
+  });
+
+  it("deep in the lane (past the old 18 px) is the edge line, with the same drop as near the edge", () => {
+    const t = setup(tree);
+    t.pick("inspector");
+    t.m.move(t.pt(HOST.x + 10, 300));
+    const near = t.target();
+    expect(leftEdge(lineOf(t))).toBe(true);
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(HOST.x + EDGE_HIT - 2, 300));
+    expect(leftEdge(lineOf(u))).toBe(true);
+    expect(u.target()).toEqual(near);
+    // just past the lane: Problems' body again
+    const w = setup(tree);
+    w.pick("inspector");
+    w.m.move(w.pt(HOST.x + EDGE_HIT + 2, 300));
+    expect(w.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    // the bottom edge, deep in its lane over Timeline's body
+    const b = setup(tree);
+    b.pick("inspector");
+    b.m.move(b.pt(640, HOST.b - EDGE_HIT + 2));
+    expect(bottomEdge(lineOf(b))).toBe(true);
+  });
+
+  it("the drawn marks do not change with the lane: the same tracks for any lane size", () => {
+    const views = [2 * BAND_HALF.mouse, EDGE_HIT].map((edgeHit) => {
+      const t = setup(tree, { edgeHit });
+      t.pick("inspector");
+      t.m.move(t.pt(HOST.x + 10, 300));
+      return t.view() as OverlayView;
+    });
+    const [a, b] = views as [OverlayView, OverlayView];
+    expect(b.tracks).toEqual(a.tracks);
+    expect(b.reach).toEqual(a.reach);
+    expect(b.bar).toEqual(a.bar);
+    expect(b.slot).toEqual(a.slot);
+  });
+
+  /** In the crossing of the left lane and the seam above Timeline, 3 px above the seam and well
+      away from the edge's drawn line (the middle of the outer gutter), whatever the lane's size. */
+  const nearSeam = () => ({ x: HOST.x + EDGE_HIT - 6, y: yTop - 3 });
+  /** In the same crossing, ~1 px from the edge's drawn line and 8 px above the seam. */
+  const nearEdge = { x: HOST.x + 3, y: yTop - 8 };
+  /** The point lies in both a left-lane piece and a band of the seam above Timeline (no vacuous pass). */
+  const inBoth = (t: ReturnType<typeof setup>, p: { x: number; y: number }) => {
+    const bands = (t.view() as OverlayView).bands.map((b) => b.rect);
+    const lane = bands.some((b) => b.h > b.w && b.x === HOST.x && inside(b, p.x, p.y));
+    const seam = bands.some(
+      (b) => b.w > b.h && b.x === HOST.x && b.w > EDGE_HIT && inside(b, p.x, p.y),
+    );
+    return lane && seam;
+  };
+
+  it("where the lane crosses a seam's band, a fresh entry takes the nearer line", () => {
+    // the left lane crosses the band of the seam above Timeline (its upper half: Timeline's strip
+    // is cut out below it)
+    const t = setup(tree);
+    t.pick("inspector");
+    const p = nearSeam();
+    expect(inBoth(t, p)).toBe(true);
+    expect(inBoth(t, nearEdge)).toBe(true);
+    t.m.move(t.pt(p.x, p.y));
+    expect(lineOf(t).o).toBe("h");
+    expect(lineOf(t).pos).toBe(yTop);
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(nearEdge.x, nearEdge.y));
+    expect(leftEdge(lineOf(u))).toBe(true);
+  });
+
+  it("where the lane crosses a seam's band, the line being slid along keeps it", () => {
+    // down the left edge into the crossing, near the seam: still the edge
+    const t = setup(tree);
+    t.pick("inspector");
+    t.m.move(t.pt(HOST.x + EDGE_HIT / 2, 300));
+    t.m.move(t.pt(nearSeam().x, nearSeam().y));
+    expect(leftEdge(lineOf(t))).toBe(true);
+    // along the seam into the crossing, near the edge: still the seam
+    const u = setup(tree);
+    u.pick("inspector");
+    u.m.move(u.pt(500, yTop - 3));
+    u.m.move(u.pt(nearEdge.x, nearEdge.y));
+    expect(lineOf(u).o).toBe("h");
   });
 });
 

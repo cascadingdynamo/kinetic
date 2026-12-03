@@ -18,6 +18,7 @@ import type { Rect } from "./dock-tree.js";
 import type { Strip } from "./drag.js";
 import { keepScroll } from "./keep-scroll.js";
 import type { StripTabs } from "./Overlay.js";
+import { focusTabCell, OUT, stepShownTab, TabOverflow } from "./tab-overflow.js";
 
 /** Extra wait after the slide before it is finished by hand (a transition that never ends). */
 const SLIDE_GRACE_MS = 180;
@@ -223,6 +224,9 @@ export class Dock {
     this.api = createDockview(el, {
       disableDnd: true, // Dockview never runs a drag; we do (Task 8)
       disableFloatingGroups: true, // and its Shift-drag-to-float must never fire
+      // Its overflow list is off: our button and list replace it (#93, tab-overflow.ts).
+      disableTabsOverflowList: true,
+      createRightHeaderActionComponent: (group) => new TabOverflow(group),
       theme: this.theme,
       createComponent: ({ name }) => {
         const element = document.createElement("div");
@@ -284,6 +288,13 @@ export class Dock {
       opts.tabs.menu(id, r.left, r.bottom);
     };
     el.addEventListener("keydown", this.onKey);
+    // A strip with hidden tabs: the arrow keys move among the shown tabs only (tab-overflow.ts).
+    this.onStep = (e: KeyboardEvent) => {
+      if (!stepShownTab(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    el.addEventListener("keydown", this.onStep, true);
     // Delete or Backspace on a focused tab closes it (Dockview's tablist), once per press, and
     // Dockview moves focus to a neighbouring tab in the strip. On a group's last tab there is none, and focus
     // would fall to the page: close it here instead and focus the nearest group's shown tab.
@@ -301,7 +312,17 @@ export class Dock {
       const id = tabEl?.querySelector<HTMLElement>(".k-tab")?.dataset.panel;
       const panel = id === undefined ? undefined : this.api.getPanel(id);
       if (!panel) return;
-      if (panel.group.panels.length !== 1) return; // Dockview handles a stacked tab
+      if (panel.group.panels.length !== 1) {
+        // Dockview handles a stacked tab and focuses its neighbour; in a narrow strip that one
+        // may be hidden, and the keyboard would fall to the page: then the shown tab takes it.
+        const g = panel.group;
+        requestAnimationFrame(() => {
+          const a = document.activeElement;
+          if ((!a || a === document.body) && g.activePanel)
+            focusTabCell(g.element, g.activePanel.id);
+        });
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       const centre = (g: { element: HTMLElement }) => {
@@ -337,6 +358,8 @@ export class Dock {
 
   private readonly onKey: (e: KeyboardEvent) => void;
 
+  private readonly onStep: (e: KeyboardEvent) => void;
+
   private readonly onDelete: (e: KeyboardEvent) => void;
 
   /** Keyboard focus on panel `panelId`'s tab (Dockview's `.dv-tab`, where the focus ring is),
@@ -352,6 +375,7 @@ export class Dock {
   dispose(): void {
     this.el.removeEventListener("dblclick", this.onDoubleClick);
     this.el.removeEventListener("keydown", this.onKey);
+    this.el.removeEventListener("keydown", this.onStep, true);
     this.el.removeEventListener("keydown", this.onDelete, true);
     this.el.removeEventListener("mousedown", this.onMouseDown);
     this.api.dispose();
@@ -400,10 +424,28 @@ export class Dock {
       if (!head) continue;
       const rect = box(R(head));
       const tabs: StripBox["tabs"] = [];
+      const hiddenAt = new Set<number>();
       // the whole tab cell makes room (its underline and hover go with it); moving only our
       // .k-tab inside it would cut the label off at the cell's edge
       for (const dv of head.querySelectorAll<HTMLElement>(".dv-tab")) {
-        if (dv.querySelector(":scope > .k-tab")) tabs.push({ el: dv, rect: box(R(dv)) });
+        if (!dv.querySelector(":scope > .k-tab")) continue;
+        if (dv.classList.contains(OUT)) hiddenAt.add(tabs.length);
+        tabs.push({ el: dv, rect: box(R(dv)) });
+      }
+      // A tab hidden in a narrow strip (#93) keeps its place in the order, with no width: at the
+      // left edge of the next shown tab, so a drop's index still counts every tab of the group.
+      // One after the last shown tab sits at that tab's right edge (the strip's start when none
+      // is shown), never at the header's end: a chip drawn there would lie over the overflow
+      // button or past the group.
+      const lastShown = tabs.filter((_, i) => !hiddenAt.has(i)).at(-1);
+      let next = lastShown
+        ? lastShown.rect.x + lastShown.rect.w
+        : rect.x + (Number.parseFloat(getComputedStyle(head).paddingLeft) || 0);
+      for (let i = tabs.length - 1; i >= 0; i--) {
+        const t = tabs[i];
+        if (!t) continue;
+        if (hiddenAt.has(i)) t.rect = { x: next, y: rect.y, w: 0, h: rect.h };
+        else next = t.rect.x;
       }
       out.push({ group: g.id, rect, mids: tabs.map((t) => t.rect.x + t.rect.w / 2), tabs });
     }

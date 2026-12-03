@@ -33,6 +33,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     "measured pixel geometry: the drag overlay's one boxStyle helper places every mark",
   "layout/dockview-adapter.ts: el.style.transform = `translate(${o.left - n.left}px,${o.top - n.top}px) scale(${o.width / n.width},${o.height / n.height})`;":
     "a FLIP animation between measured boxes, not a design value",
+  'layout/tab-overflow.ts: own.style.setProperty("--k-tab-cap", `${cap}px`);':
+    "measured geometry: a narrow strip's room beside its overflow button, in px",
   'panels/preview/PreviewPanel.tsx: <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>':
     "the picture's size is computed from the panel and the video size",
   'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
@@ -186,9 +188,9 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 6 measured-geometry sites in TS
-    // (the hidden twins' placement went with the twins, Task 10)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(7);
+    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
+    // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93)
+    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );
