@@ -6,7 +6,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -34,6 +33,7 @@ import {
 import { StateStore } from "../../src/main/state.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 import { DEFAULT_STATE } from "../../src/shared/state-schema.js";
+import { samePath } from "../helpers/same-path.js";
 
 /** chmod does not stop root, and Windows has no POSIX modes. */
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -256,7 +256,7 @@ describe("StateStore.update", () => {
     const [from, to] = rename.mock.calls[0] as [string, string];
     expect(from).not.toBe(to);
     // the code writes to the real path: on Windows the temp folder's 8.3 short name is expanded
-    expect(to).toBe(realpathSync.native(join(dir, "state.json")));
+    expect(samePath(to, join(dir, "state.json"))).toBe(true);
     expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(before);
     expect(store.get().recent).toEqual(["/a"]);
     expect(readdirSync(dir).filter((f) => f.endsWith(".tmp"))).toEqual([]);

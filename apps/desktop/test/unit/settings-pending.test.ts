@@ -18,10 +18,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { REAL_IO } from "../../src/main/atomic-file.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { StateStore } from "../../src/main/state.js";
+import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 
@@ -40,68 +40,18 @@ afterEach(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** File steps under way on the real disk (through `io`): fake time waits for them. */
-let ioBusy = 0;
-const counted =
-  <A extends unknown[], R>(f: (...args: A) => Promise<R>) =>
-  async (...args: A): Promise<R> => {
-    ioBusy++;
-    try {
-      return await f(...args);
-    } finally {
-      ioBusy--;
-    }
-  };
-
-/** The real file steps, counted; reads refused with EBUSY while the file's name is in `locked`. */
-const io = {
-  readFile: counted(async (path: string) => {
+/** The real file steps, counted (fake time waits for them); reads refused with EBUSY while the
+    file's name is in `locked`. */
+const { io, settle, advance, advanceUntil } = fakeTimeIo({
+  readFile: async (path: string) => {
     for (const name of locked)
       if (path === join(dir, name)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
     return readFileSync(path);
-  }),
-  writeFile: counted(REAL_IO.writeFile),
-  rename: counted(REAL_IO.rename),
-  rm: counted(REAL_IO.rm),
-};
+  },
+});
 const keyed = (values: Record<string, unknown>) =>
   `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
-const realTick = () => new Promise<void>((r) => setImmediate(r));
-
-/** Real time a step waits at most for file work (a hung step fails the test, not this loop). */
-const STEP_WAIT_MS = 10_000;
-
-/**
- * Lets real file steps finish before fake time moves on. A try to read a locked file, and the
- * save it starts, run on the real disk, which can be slow (Windows: a flush, a scanner on a new
- * file); moving fake time on meanwhile would run out a test's budget of fake time before the disk
- * is done (Windows CI saw it). So it waits while a step through `io` is under way, never on a
- * fake timer (a delete or rename tried again waits on one, which only moving the clock ends).
- */
-async function settle() {
-  const start = Date.now();
-  for (let i = 0; i < 20; i++) await realTick();
-  while (ioBusy > 0 && Date.now() - start < STEP_WAIT_MS) await realTick();
-  for (let i = 0; i < 20; i++) await realTick();
-}
-
-/** Moves fake time on by `ms`, in small steps. */
-async function advance(ms: number) {
-  for (let t = 0; t < ms; t += 100) {
-    await vi.advanceTimersByTimeAsync(100);
-    await settle();
-  }
-}
-
-/** Moves fake time on, in small steps, until `done()` (at most `ms`); false if it never was. */
-async function advanceUntil(done: () => boolean, ms: number): Promise<boolean> {
-  for (let t = 0; t < ms && !done(); t += 100) {
-    await vi.advanceTimersByTimeAsync(100);
-    await settle();
-  }
-  return done();
-}
 
 /**
  * Runs `p` to its end, moving fake time on (for the start's read retries) only between its file
