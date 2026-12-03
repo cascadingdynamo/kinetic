@@ -12,7 +12,8 @@
      panels like text, from the entry segment to the pointer's. The bar marks the selection; the
      slot (the planned group's exact box) grows out of it. A selection that rebuilds today's
      layout is the dashed "keep".
-   - A strip is a tab target at the index its midpoints give (the own strip is home); another
+   - A strip is a tab target at the index its midpoints give; in the own strip that is a reorder
+     (the index counts the tabs without the lifted one), and the tab's own place is home. Another
      panel's body adds the panel as its last tab.
    - Release applies exactly what is drawn. Esc, blur, pointercancel, a layout change and a
      release on nothing cancel, and nothing changes.
@@ -500,6 +501,15 @@ function seamTarget(f: Frame, panelId: string, L: Line, sel: Sel): Target {
   };
 }
 
+/** Where panel pid sits in group gid's strip, or -1. */
+function ownIndex(tree: DockTree, gid: string, pid: string): number {
+  return (
+    leavesOf(tree)
+      .find((l) => l.id === gid)
+      ?.tabs.indexOf(pid) ?? -1
+  );
+}
+
 /** What is under the pointer, in a fixed order; first match wins (index.html:1190–1228). */
 function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number): Target {
   const { geo } = f;
@@ -510,8 +520,13 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
   // 2. tab strips win
   for (const s of geo.strips) {
     if (!inRect(s.rect, x, y)) continue;
-    if (s.group === f.home) return { k: "home" };
-    return { k: "tab", group: s.group, index: s.mids.filter((m) => m < x).length };
+    if (s.group !== f.home)
+      return { k: "tab", group: s.group, index: s.mids.filter((m) => m < x).length };
+    // the own strip: a reorder, its index counting the tabs without the lifted one; where the
+    // tab already is, it is home
+    const own = ownIndex(geo.tree, f.home, panelId);
+    const index = s.mids.filter((m, i) => i !== own && m < x).length;
+    return index === own ? { k: "home" } : { k: "tab", group: s.group, index };
   }
   // 3. the drawn bands; where two cross, stay on the one being slid along
   let best: Line | null = null;
@@ -545,7 +560,7 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
   // 5. a panel body: add the panel as its last tab
   for (const l of leavesOf(geo.tree)) {
     const b = f.R.get(l.id);
-    if (b && inRect(b, x, y) && planTab(geo.tree, panelId, l.id, l.tabs.length))
+    if (b && l.id !== f.home && inRect(b, x, y) && planTab(geo.tree, panelId, l.id, l.tabs.length))
       return { k: "tab", group: l.id, index: l.tabs.length };
   }
   return { k: "none" };
@@ -565,6 +580,7 @@ function keyOf(f: Frame, t: Target): string {
 function targetPart(
   f: Pick<Frame, "geo" | "host" | "R" | "home" | "bump" | "bumps">,
   t: Target,
+  panelId: string,
   title: string,
   prev: { value: TargetPart; barLine: Line | null } | null,
 ): { value: TargetPart; barLine: Line | null } {
@@ -587,7 +603,11 @@ function targetPart(
       const top = s ? s.y + s.h : b.y;
       out.wash = { x: b.x, y: top, w: b.w, h: b.y + b.h - top };
     }
-    out.chip = { group: t.group, index: t.index, title, w: f.geo.tab.w };
+    // the chip's index is a slot in the strip as drawn; in the own strip the lifted tab is still
+    // there (dashed), so a slot past it is one further on
+    const own = t.group === f.home ? ownIndex(f.geo.tree, f.home, panelId) : -1;
+    const index = own >= 0 && t.index >= own ? t.index + 1 : t.index;
+    out.chip = { group: t.group, index, title, w: f.geo.tab.w };
     return { value: out, barLine: null };
   }
   if (t.k !== "seam") return { value: out, barLine: null };
@@ -660,7 +680,7 @@ export function dropView(
       over: 0,
     };
   }
-  const v = targetPart(f, t, title, null).value;
+  const v = targetPart(f, t, panelId, title, null).value;
   return {
     wash: v.wash,
     slot: v.slot && { ...v.slot, fresh: false },
@@ -728,7 +748,8 @@ export function createDragMachine(deps: DragDeps) {
     } else if (over === 0 || !sameLine) f.bump = 0;
     const title = deps.title(x.panelId);
     const key = `${keyOf(f, t)}|${f.bump}|${f.bumps}`;
-    if (!f.part || f.part.key !== key) f.part = { key, ...targetPart(f, t, title, f.part) };
+    if (!f.part || f.part.key !== key)
+      f.part = { key, ...targetPart(f, t, x.panelId, title, f.part) };
     // the hovered seam: its band (exactly its hit area) brightens; its track shows what the slide can reach
     const onL = t.k === "seam" ? t.line : null;
     let bands = f.bandsFor.get(onL);

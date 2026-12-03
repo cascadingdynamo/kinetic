@@ -201,16 +201,16 @@ function dragReach(tree: DockTree, pid: string): { shapes: Set<string>; placed: 
         record();
       }
   }
-  // every strip slot of the other groups, and every body
+  // every strip slot (the own strip's too: a reorder), and every other group's body
   const R = layoutRects(tree, AREA, GAP);
   for (const s of geo.strips) {
-    if (s.group === home.id) continue;
     const edges = [s.rect.x + 1, ...s.mids, s.rect.x + s.rect.w - 1];
     for (let i = 0; i + 1 < edges.length; i++) {
       away();
       m.move(pt(((edges[i] as number) + (edges[i + 1] as number)) / 2, s.rect.y + STRIP_H / 2));
       record();
     }
+    if (s.group === home.id) continue;
     const b = R.get(s.group) as Rect;
     away();
     m.move(pt(b.x + b.w / 2, b.y + STRIP_H + (b.h - STRIP_H) / 2));
@@ -285,6 +285,19 @@ const labels = (steps: MoveStep[], step: string) =>
   steps.find((s) => s.label === step)?.items.map((i) => i.label);
 
 describe("targets: the menus reach exactly what the drag reaches", () => {
+  it("the own group's slots are in both: a reorder, by drag and by In This Group…", () => {
+    const tree = bStart();
+    for (const pid of ["inspector", "timeline"]) {
+      const d = dragReach(tree, pid);
+      const own = moveSteps(tree, pid, DEPS).find((s) => s.label === "In This Group…");
+      expect(own?.items.length).toBe(1);
+      for (const t of own?.items ?? []) {
+        expect(d.shapes).toContain(t.shape);
+        expect(d.placed).toContain(`${t.shape}|g3`);
+      }
+    }
+  });
+
   it("Edit and Compact, every panel", () => {
     for (const tree of [edit(), compact()])
       for (const l of leavesOf(tree))
@@ -429,6 +442,63 @@ describe("targets: words and order", () => {
     ]);
   });
 
+  it("In This Group… comes first, only for a group of two or more tabs", () => {
+    const steps = moveSteps(compact(), "inspector", DEPS);
+    expect(steps.map((s) => s.label)).toEqual([
+      "In This Group…",
+      "Tab with Preview…",
+      "Tab with Timeline…",
+      "Next to Problems…",
+      "Next to Preview…",
+      "Next to Timeline…",
+    ]);
+    expect(steps[0]).toMatchObject({
+      id: "tab:g2",
+      kind: "tab",
+      target: "g2",
+      place: "in This Group",
+    });
+    // a panel alone in its group has no place to go in it
+    expect(moveSteps(compact(), "timeline", DEPS).some((s) => s.label === "In This Group…")).toBe(
+      false,
+    );
+    expect(moveSteps(edit(), "preview", DEPS).some((s) => s.label === "In This Group…")).toBe(
+      false,
+    );
+  });
+
+  it("In This Group…'s step two: First Tab / After <tab>, without the place the tab is in now", () => {
+    expect(labels(moveSteps(compact(), "inspector", DEPS), "In This Group…")).toEqual([
+      "First Tab",
+    ]);
+    expect(labels(moveSteps(compact(), "problems", DEPS), "In This Group…")).toEqual([
+      "After Inspector",
+    ]);
+    const three = split(
+      "row",
+      [leaf("a", ["problems", "preview", "inspector"]), leaf("b", ["timeline"])],
+      [0.5, 0.5],
+    );
+    expect(labels(moveSteps(three, "preview", DEPS), "In This Group…")).toEqual([
+      "First Tab",
+      "After Inspector",
+    ]);
+    expect(labels(moveSteps(three, "problems", DEPS), "In This Group…")).toEqual([
+      "After Preview",
+      "After Inspector",
+    ]);
+    expect(labels(moveSteps(three, "inspector", DEPS), "In This Group…")).toEqual([
+      "First Tab",
+      "After Problems",
+    ]);
+    // each one is a reorder in the group, its index counting the tabs without the panel
+    const items = moveSteps(three, "preview", DEPS)[0]?.items ?? [];
+    expect(items.map((i) => i.drop)).toEqual([
+      { k: "tab", group: "a", index: 0 },
+      { k: "tab", group: "a", index: 2 },
+    ]);
+  });
+
   it("dropTargets: a panel not in the tree has none", () => {
     expect(dropTargets(edit(), "nobody", DEPS)).toEqual([]);
   });
@@ -460,5 +530,21 @@ describe("dropView: a menu's preview draws the drag's marks for the drop", () =>
     expect(v?.wash).not.toBeNull();
     expect(v?.slot).toBeNull();
     expect(v?.bar).toBeNull();
+  });
+
+  it("a reorder: the chip at its slot in the strip as drawn, the lifted tab still in it", () => {
+    const tree = compact();
+    // Problems after Inspector: drop index 1 (without Problems), strip slot 2
+    const a = dropView(geometry(tree), "problems", { k: "tab", group: "g2", index: 1 }, "Problems");
+    expect(a?.chip).toMatchObject({ group: "g2", index: 2, title: "Problems" });
+    expect(a?.wash).not.toBeNull();
+    // Inspector first: before Problems, slot 0
+    const b = dropView(
+      geometry(tree),
+      "inspector",
+      { k: "tab", group: "g2", index: 0 },
+      "Inspector",
+    );
+    expect(b?.chip).toMatchObject({ group: "g2", index: 0 });
   });
 });

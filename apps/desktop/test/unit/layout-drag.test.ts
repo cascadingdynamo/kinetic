@@ -386,6 +386,47 @@ describe("drag: hit order", () => {
     expect(v.bar).toBeNull();
   });
 
+  it("the own strip of a group of two: another place is a reorder, the tab's own place is home", () => {
+    const tree = compact();
+    const t = setup(tree);
+    const g2 = t.box("g2");
+    // problems | inspector: mids at +40 and +120; Inspector is lifted, so only Problems' mid counts
+    t.pick("inspector");
+    t.m.move(t.pt(g2.x + 20, g2.y + 10));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 0 });
+    let v = t.view() as OverlayView;
+    // the chip and the room are the cross-group ones; drawn before Problems (strip slot 0)
+    expect(v.chip).toEqual({ group: "g2", index: 0, title: "Inspector", w: TAB_W });
+    expect(v.home.on).toBe(false);
+    expect(v.wash).toEqual({ x: g2.x, y: g2.y + STRIP_H, w: g2.w, h: g2.h - STRIP_H });
+    // over its own place (after Problems): home, no chip
+    t.m.move(t.pt(g2.x + 60, g2.y + 10));
+    expect(t.target()).toEqual({ k: "home" });
+    t.m.move(t.pt(g2.x + 200, g2.y + 10));
+    expect(t.target()).toEqual({ k: "home" });
+    expect(t.view()?.chip).toBeNull();
+    expect(t.view()?.home.on).toBe(true);
+    t.m.release(t.pt(g2.x + 200, g2.y + 10));
+    expect(t.ends.at(-1)).toEqual({ kind: "cancel", panelId: "inspector", reason: "home" });
+
+    // Problems, first: left of Inspector's mid is its own place; past it is after Inspector
+    const u = setup(tree);
+    u.pick("problems");
+    u.m.move(u.pt(g2.x + 100, g2.y + 10));
+    expect(u.target()).toEqual({ k: "home" });
+    u.m.move(u.pt(g2.x + 200, g2.y + 10));
+    expect(u.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    v = u.view() as OverlayView;
+    // the drop index counts the tabs without Problems; the chip sits after Inspector (strip slot 2)
+    expect(v.chip).toEqual({ group: "g2", index: 2, title: "Problems", w: TAB_W });
+    u.m.release(u.pt(g2.x + 200, g2.y + 10));
+    expect(u.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "problems",
+      drop: { k: "tab", group: "g2", index: 1 },
+    });
+  });
+
   it("a band beats the panel body under it", () => {
     const t = setup();
     t.pick("timeline");

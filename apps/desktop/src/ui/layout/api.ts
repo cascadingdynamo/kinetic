@@ -463,7 +463,8 @@ function stepsOf(panelId: string, tree: DockTree): MoveStep[] {
   return moveSteps(tree, panelId, targetDeps());
 }
 
-/** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
+/** Step one: "In This Group…" (a reorder, when the group has another tab), "Tab with …" for
+    each other group, then "Next to …" for each other open panel;
     choosing one opens step two at the same place. An entry with nothing there is disabled. */
 function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
   // a maximised group hides every other: nothing on screen to move next to, as the drag refuses

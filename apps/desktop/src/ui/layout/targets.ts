@@ -4,11 +4,13 @@
    The list is the drag's own reach, enumerated: the same lines (every seam but the dock's top
    edge, `dropLines`), the same entry segments (those with a drop, `openSegments`), every slide
    from each entry to each other open segment, on either side of the seam, picked by the same
-   function the drag picks with (`pickOnSeam`), and every slot of every other group's strip. So
+   function the drag picks with (`pickOnSeam`), and every slot of every group's strip (its own:
+   a reorder). So
    the drag and the menus reach the same set of layouts (a unit test drives the drag machine to
    prove it).
 
-   Step one names a place: "Tab with <panels>…" for each other group, "Next to <panels>…" for each
+   Step one names a place: "In This Group…" when the panel's group has another tab, "Tab with
+   <panels>…" for each other group, "Next to <panels>…" for each
    group holding another panel. Step two lists the drops there: a group's tab slots ("First Tab",
    "After <tab>"), or every split that wraps the panel's group, narrowest first, with results
    already listed (same shape) left out. */
@@ -67,7 +69,8 @@ export interface TargetDeps {
 const SIDE_ORDER = ["top", "bottom", "left", "right"] as const;
 
 /** Every drop the drag can make for `pid` from `tree`: each distinct split (one per layout and
-    wrapped groups), then every tab slot of every other group, in strip order. */
+    wrapped groups), then every tab slot of every group, in strip order (in the panel's own group
+    a reorder, without the place it is in now). */
 export function dropTargets(tree: DockTree, pid: string, deps: TargetDeps): DropTarget[] {
   const home = groupOf(tree, pid);
   if (!home) return [];
@@ -106,8 +109,9 @@ export function dropTargets(tree: DockTree, pid: string, deps: TargetDeps): Drop
     }
   }
   for (const g of leavesOf(tree)) {
-    if (g.id === home.id) continue;
-    for (let index = 0; index <= g.tabs.length; index++) {
+    // the index counts the tabs without the panel
+    const n = g.tabs.filter((p) => p !== pid).length;
+    for (let index = 0; index <= n; index++) {
       const plan = planTab(tree, pid, g.id, index);
       if (!plan) continue;
       const drop: Drop = { k: "tab", group: g.id, index };
@@ -134,7 +138,8 @@ function uniqueShapes(list: DropTarget[]): DropTarget[] {
   return list.filter((t) => !seen.has(t.shape) && !!seen.add(t.shape));
 }
 
-/** The chooser's two steps for `pid`: a "Tab with …" entry per other group (its slots), then a
+/** The chooser's two steps for `pid`: "In This Group…" when its group has another tab (a
+    reorder), a "Tab with …" entry per other group (its slots), then a
     "Next to …" entry per group holding another panel (the splits that wrap it). Both name a
     group by its tabs, so step two never names a panel the user didn't pick: a group is one
     place, named once. */
@@ -145,6 +150,17 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   const { titleOf } = deps;
   const names = (tabs: string[]) => listNames(tabs.filter((p) => p !== pid).map(titleOf));
   const steps: MoveStep[] = [];
+  const slots = (gid: string) => all.filter((t) => t.drop.k === "tab" && t.drop.group === gid);
+  // a reorder: only a group of two or more tabs has another place for the panel
+  if (home.tabs.length > 1)
+    steps.push({
+      id: `tab:${home.id}`,
+      label: "In This Group…",
+      place: "in This Group",
+      kind: "tab",
+      target: home.id,
+      items: slots(home.id),
+    });
   for (const g of leavesOf(tree)) {
     if (g.id === home.id) continue;
     const place = `to a Tab with ${names(g.tabs)}`;
@@ -154,7 +170,7 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
       place,
       kind: "tab",
       target: g.id,
-      items: all.filter((t) => t.drop.k === "tab" && t.drop.group === g.id),
+      items: slots(g.id),
     });
   }
   const splits = all.filter((t) => t.drop.k === "split");

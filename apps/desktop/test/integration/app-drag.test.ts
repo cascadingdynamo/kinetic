@@ -355,6 +355,32 @@ describe.each([
     ).toBe(true);
   });
 
+  it("in its own strip, before the other tab: the chip there, a reorder on release; its own place stays home", async () => {
+    const pv = await ui<string>(GROUP_OF("preview"));
+    expect(await a.ui(`${L}.applyDrop("checks", ${LAST_TAB("checks", pv)})`)).toBe(true);
+    await settled();
+    type Tab = Rect & { panel: string };
+    const tabs = await ui<Tab[]>(STRIP_TABS("preview"));
+    expect(tabs.map((t) => t.panel)).toEqual(["preview", "checks"]);
+    const [t0] = tabs as [Tab, Tab];
+    const p = await pickUp("checks");
+    // still over its own place: home, no chip
+    expect(await ui("!!document.querySelector('.k-drag-chip')")).toBe(false);
+    const at: Pt = [Math.round(t0.x + t0.w / 4), Math.round(t0.y + t0.h / 2)];
+    await aim(
+      p,
+      at,
+      `${AT(at)} && !!document.querySelector('.k-drag-chip[data-index="0"][data-rect]')`,
+      "the chip before Preview",
+    );
+    await release(at, "reorder");
+    expect((await ui<Tab[]>(STRIP_TABS("preview"))).map((t) => t.panel)).toEqual([
+      "checks",
+      "preview",
+    ]);
+    await until(`(${SAID}) === "Live Checks is now the first tab"`, "the reorder announced");
+  });
+
   it("Timeline onto Preview's bottom seam, then a slide right: the bar covers Preview, then Preview and Inspector; the slot's top edge stays on the seam; it lands under both", async () => {
     const gp = await ui<Rect>(groupRect("preview"));
     const gi = await ui<Rect>(groupRect("inspector"));
