@@ -14,8 +14,8 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [app-shell](guide/app-shell.md): the window, panel and command registries, the extension API, layout and drag model, preview, settings, crash dialog; how to add a panel or command.
   - [look](guide/look.md): design tokens, the component kit, how to add a token, and the guards that keep the UI on them.
   - [copy](guide/copy.md): how the UI is worded: voice, case, each text slot, ellipsis, frames and units, ICU plurals, banned patterns, what goes unsaid.
-  - [settings](guide/settings.md): the settings registry: scopes and files, settings vs state, how to add a setting.
-  - [strings](guide/strings.md): the strings file: keys, slots, translator notes, placeholders and plurals, how to add a key.
+  - [settings](guide/settings.md): the settings registry: scopes and files, the v1 migration, the Settings dialog, project prefs and Undo, import and export, extension settings, settings vs state, how to add a setting.
+  - [strings](guide/strings.md): the strings file: keys, slots, translator notes, placeholders and plurals, extension text, how to add a key or a language.
   - [components](guide/components.md): rules for writing draw() and the sandbox limits.
   - [project-format](guide/project-format.md): the project.json file format and its validation rules.
   - [diagnostics](guide/diagnostics.md): where logs and crash reports go, what is in them, privacy.
@@ -24,7 +24,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [packaging](guide/packaging.md): installing on Windows, Ubuntu-based and Arch-based Linux; building the packages; how a release is made.
 
 ## Other folders
-- `decisions/`: numbered decision records (why, not how). Newest is [0008](decisions/0008-packaging-and-release.md) (packaging and the draft-first release). [0007](decisions/0007-extension-api.md): the extension API and roadmap. The app shell: [0004](decisions/0004-docking-drag-model.md), [0005](decisions/0005-commands-extension-point.md), [0006](decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
+- `decisions/`: numbered decision records (why, not how). Newest is [0009](decisions/0009-settings-registry.md) (the settings registry, and why `prefs` needs no format bump). [0008](decisions/0008-packaging-and-release.md): packaging and the draft-first release. [0007](decisions/0007-extension-api.md): the extension API and roadmap. The app shell: [0004](decisions/0004-docking-drag-model.md), [0005](decisions/0005-commands-extension-point.md), [0006](decisions/0006-preview-in-ui-worker-and-app-test-harness.md).
 - `generated/`: files written by `npm run docs:gen`. Never edit by hand.
 - `archive/`: docs for shipped releases, see [archive/README.md](archive/README.md).
 - `superpowers/`: working specs and plans for the current milestone.
