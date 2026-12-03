@@ -87,9 +87,11 @@ async function loadFiles(
   } catch (e) {
     // the same merge as on disk, in memory: the files stay as they were for the next start
     // a look only: nothing is set aside or written, and an unreadable file counts as missing
-    const plan = await planMigration(dir, (await readV1(dir))?.v1, { write: false }).catch(() =>
-      planMigration(dir, undefined, { write: false }),
-    );
+    // never throws: failing even that, the session starts from the defaults
+    const plan = await readV1(dir)
+      .then((v1) => planMigration(dir, v1?.v1, { write: false }))
+      .catch(() => planMigration(dir, undefined, { write: false }))
+      .catch(() => ({ user: { values: {} }, machine: { values: {} }, state: {} }));
     return {
       stores: {
         user: KeyedFile.inMemory(dir, "settings.json", plan.user.values),

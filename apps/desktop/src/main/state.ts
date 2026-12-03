@@ -2,7 +2,7 @@
  * The state store: `<userData>/state.json`, what the app remembers on its own (ADR 0009). Read once
  * at start and written atomically. Each field is read on its own: a bad one falls back to its own
  * default and its raw value stays in the file until that field is written (ADR 0009). Only a file
- * that isn't a JSON object is kept as `state.json.bad` and replaced by defaults; a file that can't
+ * that isn't a JSON object is kept as `state.json.corrupt` and replaced by defaults; a file that can't
  * be read gives defaults for the session only. Fields a newer build adds, and a newer `version`,
  * are kept. Loading never stops the app.
  */

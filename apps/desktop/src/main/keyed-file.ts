@@ -7,9 +7,9 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import { randomBytes } from "node:crypto";
-import { realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 
 /**
@@ -68,7 +68,7 @@ export type JsonRead<T> =
   | { kind: "missing" }
   /** Couldn't be read: use defaults in memory, never write the file. */
   | { kind: "unreadable"; notice: Notice }
-  /** Broken and set aside as `<name>.bad` (or, if that failed, left alone and never written). */
+  /** Broken and set aside as `<name>.corrupt` (or, if that failed, left alone and never written). */
   | { kind: "reset"; notice: Notice; memoryOnly: boolean }
   /** Broken, and left where it is (`setAside: false`): never written until it reads again. */
   | { kind: "broken" };
@@ -77,7 +77,7 @@ export type JsonRead<T> =
 export interface ReadOptions {
   /** False: a missing folder is a missing file, never created by a read (project-local prefs). */
   createDir?: boolean;
-  /** False: a broken file stays where it is ("broken") instead of moving to `<name>.bad`. */
+  /** False: a broken file stays where it is ("broken") instead of moving to `<name>.corrupt`. */
   setAside?: boolean;
 }
 
@@ -90,9 +90,11 @@ export function parseJsonText(text: string | Uint8Array): unknown {
 
 /**
  * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A leading UTF-8 BOM (some
- * Windows editors save one) is ignored. A broken file is copied to `<name>.bad` and removed; if
- * that fails, it is left alone and the caller must not write it. With `setAside: false` a broken
- * file is never moved: "broken".
+ * Windows editors save one) is ignored. A broken file is copied to `<name>.corrupt` (flushed to
+ * the disk) and then removed; if that fails, it is left alone and the caller must not write it. A
+ * symlinked file has its target set aside, beside the target, and the link stays (the next write
+ * goes through it). With `setAside: false` a broken file is never moved: "broken". Not `.bad`:
+ * v0.7 sets its own unreadable files aside under that name, and a downgrade would mix them.
  */
 export async function readJsonFile<T>(
   dir: string,
@@ -118,8 +120,9 @@ export async function readJsonFile<T>(
   if (value !== undefined) return { kind: "ok", value };
   if (!setAside) return { kind: "broken" };
   try {
-    await writeNewFile((n) => (n === 1 ? `${file}.bad` : `${file}.bad.${n}`), bytes);
-    await fsp.rm(file, { force: true });
+    const target = await fsp.realpath(file);
+    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    await fsp.rm(target, { force: true });
   } catch {
     return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
   }
@@ -128,7 +131,8 @@ export async function readJsonFile<T>(
 
 /**
  * Writes `data` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over an existing file
- * (a backup or a `.bad` copy is never lost). Returns the path written.
+ * (a backup or a `.corrupt` copy is never lost), and flushes it to the disk before returning, so
+ * the caller may remove the original. Returns the path written.
  */
 export async function writeNewFile(
   nameOf: (n: number) => string,
@@ -136,12 +140,33 @@ export async function writeNewFile(
 ): Promise<string> {
   for (let n = 1; ; n++) {
     const path = nameOf(n);
+    let fh: Awaited<ReturnType<typeof fsp.open>>;
     try {
-      await fsp.writeFile(path, data, { flag: "wx" });
-      return path;
+      fh = await fsp.open(path, "wx");
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
+      continue;
     }
+    try {
+      await fh.writeFile(data);
+      await fh.sync();
+    } catch (e) {
+      await fh.close().catch(() => {});
+      await fsp.rm(path, { force: true });
+      throw e;
+    }
+    await fh.close();
+    await syncFolder(dirname(path));
+    return path;
+  }
+}
+
+/** Where a symlink at `path` points (relative links resolved), or undefined when it isn't one. */
+function linkTarget(path: string): string | undefined {
+  try {
+    return resolve(dirname(path), readlinkSync(path));
+  } catch {
+    return undefined;
   }
 }
 
@@ -205,7 +230,8 @@ export async function writeTextAtomic(path: string, text: string, io: SettingsIo
   try {
     file = await fsp.realpath(file);
   } catch {
-    // no file yet (or a dangling link): write the path itself
+    // no file yet: write the path itself; a link whose target was set aside: write its target
+    file = linkTarget(path) ?? path;
   }
   let mode: number | undefined;
   try {
@@ -258,7 +284,8 @@ export function writeJsonSync(
   try {
     file = realpathSync(file);
   } catch {
-    // no file yet (or a dangling link): write the path itself
+    // no file yet: write the path itself; a link whose target was set aside: write its target
+    file = linkTarget(file) ?? file;
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {

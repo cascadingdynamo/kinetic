@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { rename as realRename } from "node:fs/promises";
@@ -226,6 +227,19 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(JSON.parse(JSON.stringify({ values: user })).values.constructor).toBe(2);
   });
 
+  it("loading never throws: a failed migration beside a set-aside entry that can't be looked at", async () => {
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    // a dangling link: stat fails on it
+    symlinkSync(join(dir, "gone"), join(dir, "settings.json.bad"));
+    const r = await SettingsStores.load(dir, {
+      rename: async () => {
+        throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+      },
+    });
+    expect(r.notices.map((n) => n.key)).toEqual(["settings.notice.notUpdated"]);
+    expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.25);
+  });
+
   it("a migration that can't write keeps the values for this session and the file as it was", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     const r = await SettingsStores.load(dir, {
@@ -282,12 +296,12 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(readJson("state.json").recent).toBe("oops");
   });
 
-  it("a v1 file with corrupt JSON keeps today's behaviour: .bad copy, defaults, notice", async () => {
+  it("a v1 file with corrupt JSON keeps today's behaviour: .corrupt copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const r = await SettingsStores.load(dir);
     expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(r.user.values()).toEqual({});
-    expect(readFileSync(join(dir, "settings.json.bad"), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
     expect(existsSync(join(dir, "settings.v1.json"))).toBe(false);
   });
 
