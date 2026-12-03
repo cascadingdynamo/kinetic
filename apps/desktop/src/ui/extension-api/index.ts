@@ -264,7 +264,9 @@ export interface KineticApi {
      * place (an object is frozen). Throws for another extension's setting.
      */
     get(id: string): unknown;
-    /** Calls `onChange` when `get(id)` would return something new. Same ids as `get`. */
+    /** Calls `onChange` when `get(id)` would return something new, in a microtask after the
+        change (never inside it, so a callback that sets a value again doesn't recurse). Same
+        ids as `get`. */
     subscribe(id: string, onChange: () => void): Unregister;
     /**
      * Stores a value of one of the owner's own registered settings; rejects for any other id

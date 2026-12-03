@@ -830,14 +830,23 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         const key = readable(owner, id);
         const call = guarded(onChange, `settings.subscribe of "${owner}"`);
         let last = getValue(key);
-        return track(
+        let on = true;
+        const off = track(
           subscribeSettings(() => {
             const next = getValue(key);
             if (Object.is(next, last)) return;
             last = next;
-            call();
+            // in a microtask, never inside the change: a callback that sets a value again
+            // can't recurse, and Kinetic's own listeners have all run first
+            queueMicrotask(() => {
+              if (on) call();
+            });
           }),
         );
+        return () => {
+          on = false;
+          off();
+        };
       },
       async set(id: string, value: unknown): Promise<void> {
         running();

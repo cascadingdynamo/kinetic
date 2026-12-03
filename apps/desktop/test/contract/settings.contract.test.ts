@@ -291,6 +291,29 @@ describe("api.settings.subscribe", () => {
     off();
   });
 
+  it("calls back in a microtask, never inside the change: a callback that sets again doesn't recurse", async () => {
+    const { api, off } = extApi();
+    const un = api.registerSetting(size());
+    let depth = 0;
+    let deepest = 0;
+    let calls = 0;
+    const stop = api.settings.subscribe("ext.look.size", () => {
+      depth++;
+      deepest = Math.max(deepest, depth);
+      calls++;
+      if (calls < 3) void api.settings.set("ext.look.size", 3 + calls);
+      depth--;
+    });
+    const p = api.settings.set("ext.look.size", 3);
+    expect(calls).toBe(0);
+    await p;
+    await vi.waitFor(() => expect(calls).toBe(3));
+    expect(deepest).toBe(1);
+    stop();
+    un();
+    off();
+  });
+
   it("throws for another extension's setting", () => {
     expect(() =>
       createKineticApi("ext", fakeDeps).settings.subscribe("other.a.b", () => {}),
