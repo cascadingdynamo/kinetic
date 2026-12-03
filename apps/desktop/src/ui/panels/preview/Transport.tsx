@@ -51,13 +51,22 @@ const FRESH_WAIT_MS = 150;
  * meanwhile.
  */
 const FIRST_WAIT_MS = 1500;
+/**
+ * The first open's wait, which the integration tests set (window.__kineticPreview, test hooks
+ * only): on a loaded runner a read can take longer than FIRST_WAIT_MS, and the test of which
+ * result the first open shows must not race the clock.
+ */
+export const zoneChooserWait = { firstMs: FIRST_WAIT_MS };
 
 /** The Safe Zones chooser's read on open: on the first open, the first result that comes (the
     launch's own read or this one), with the longer wait. */
 const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
   zoneLibraryLoaded()
     ? { read: loadZoneLibrary(), waitMs: FRESH_WAIT_MS }
-    : { read: Promise.race([loadZoneLibrary(), whenZoneLibraryLoaded()]), waitMs: FIRST_WAIT_MS };
+    : {
+        read: Promise.race([loadZoneLibrary(), whenZoneLibraryLoaded()]),
+        waitMs: zoneChooserWait.firstMs,
+      };
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 

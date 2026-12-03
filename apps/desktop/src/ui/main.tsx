@@ -14,6 +14,7 @@ import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
 import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
+import { zoneChooserWait } from "./panels/preview/Transport.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
@@ -36,6 +37,8 @@ exposeForTests("__kineticPreview", {
   goTo: () => setOverlay("goto"),
   /** Reads the safe zones library again now (as the chooser does when it opens). */
   reloadZoneLibrary: () => loadZoneLibrary(),
+  /** The Safe Zones chooser's first-open wait (`firstMs`), for tests that must not race it. */
+  zoneChooserWait,
 });
 // Every toast raised on this page, in order (test hooks only): a notice shown at launch times out
 // after TOAST_MS, which can pass before a test that waited for the first frame reads the screen.

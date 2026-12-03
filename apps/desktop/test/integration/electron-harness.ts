@@ -125,6 +125,35 @@ export function holdGpu(o: {
   };
 }
 
+/** How long an app's other processes may outlive its browser process after a quit. */
+export const PROCESSES_GONE_MS = 10_000;
+
+/** Is process `pid` running? (EPERM: it runs, as another user's.) */
+function running(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+/**
+ * Resolves once none of `pids` runs; fails naming them after `boundMs`. On Windows a process's
+ * files stay locked until it has ended, so a profile is removed only after this.
+ */
+export async function processesGone(pids: number[], boundMs: number): Promise<void> {
+  const deadline = Date.now() + boundMs;
+  for (;;) {
+    const left = pids.filter((p) => p !== process.pid && running(p));
+    if (left.length === 0) return;
+    if (Date.now() > deadline) {
+      throw new Error(`processes ${left.join(", ")} still ran ${boundMs}ms after the app quit`);
+    }
+    await new Promise((r) => setTimeout(r, 25)); // wait-loop
+  }
+}
+
 export async function startDriver(
   o: {
     script?: string;
@@ -232,10 +261,13 @@ export async function startDriver(
     async quit() {
       if (child.exitCode !== null || child.signalCode !== null) return;
       const exited = new Promise((r) => child.once("exit", r));
-      await driver.call({ cmd: "quit" }).catch(() => {});
+      const r = await driver.call<{ pids?: number[] }>({ cmd: "quit" }).catch(() => ({}));
       const t = setTimeout(() => child.kill("SIGKILL"), 5000);
       await exited;
       clearTimeout(t);
+      // The app's other processes end a little after the browser process; until they have, on
+      // Windows, its files can't be removed (EPERM).
+      await processesGone((r as { pids?: number[] }).pids ?? [], PROCESSES_GONE_MS);
       dropDiag();
     },
   };
