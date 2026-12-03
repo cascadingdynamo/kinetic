@@ -738,6 +738,21 @@ describe("every reader of the migration is BOM-safe and never writes over a file
     expect(readJson("state.json").recent).toEqual(v1.recent);
   });
 
+  it("a corrupt file the migration merges into starts from its backup instead (M3)", async () => {
+    writeFileSync(join(dir, "machine.json"), "[1,");
+    writeFileSync(
+      join(dir, "machine.json.backup"),
+      JSON.stringify({ version: 2, values: { "acme.tool.path": "/opt/acme" } }),
+    );
+    writeFileSync(join(dir, "settings.json"), fixtureText);
+    await runMigrationIfNeeded(dir);
+    expect(readFileSync(join(dir, "machine.json.corrupt"), "utf8")).toBe("[1,");
+    expect(readJson("machine.json").values).toEqual({
+      "acme.tool.path": "/opt/acme",
+      "kinetic.editing.editorCommand": v1.editorCommand,
+    });
+  });
+
   it("a corrupt machine.json is set aside too; a second corrupt one never overwrites the first copy", async () => {
     writeFileSync(join(dir, "machine.json.corrupt"), "older");
     writeFileSync(join(dir, "machine.json"), "[1,");

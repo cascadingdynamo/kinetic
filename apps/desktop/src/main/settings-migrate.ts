@@ -109,7 +109,8 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
  * How the migration reads a file it will write over. `write`: it will be written, so a file that
  * is there but can't be used is first copied byte for byte to `<name>.corrupt` (then `.corrupt.2`,
  * …), and one that can't be read at all throws (the migration stops; nothing is written over it).
- * Without `write` (the in-memory fallback, or a read-only look) both just count as missing.
+ * Without `write` (the in-memory fallback, or a read-only look) both just count as missing. Either
+ * way an unusable file's `<name>.backup`, if it reads cleanly, is the base in its place.
  */
 interface ReadMode {
   write: boolean;
@@ -136,9 +137,15 @@ async function readExisting<T>(
   } catch {
     // not JSON: unusable, below
   }
-  if (value === undefined && write)
+  if (value !== undefined) return value;
+  if (write)
     await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes);
-  return value;
+  // unusable: its backup (the last copy that loaded cleanly) is the base instead, if it reads
+  try {
+    return parse(parseJsonText(await fsp.readFile(`${file}.backup`)));
+  } catch {
+    return undefined;
+  }
 }
 
 /** A keyed file already there (from a crashed earlier run, say): its content, to merge into. */
