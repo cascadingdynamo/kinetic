@@ -12,6 +12,7 @@ import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import {
   ioOf,
+  type JsonRead,
   parseJsonText,
   type ReadOptions,
   readJsonFile,
@@ -23,6 +24,7 @@ import {
 import {
   APPLIED_FIELD,
   applyPending,
+  type FileStamp,
   isStale,
   LOCKED_NOTICE,
   newRecord,
@@ -87,8 +89,10 @@ export class StateStore {
     ioPart: Partial<SettingsIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
     log?: PendingLog,
-  ): Promise<{ store: StateStore; notice?: Notice }> {
+  ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
     const io = ioOf(ioPart);
+    // the file as found, before any repair of Kinetic's own (see `KeyedFile.load`)
+    const found = await stampOf(join(dir, NAME));
     const read = await readJsonFile(dir, NAME, parseState, {
       backup: true,
       io: ioPart,
@@ -97,8 +101,10 @@ export class StateStore {
     const r = StateStore.from(dir, io, read);
     r.store.log = log;
     // changes left from a session that ended while the file was locked
-    const notice = await r.store.startUp(read.kind === "locked");
-    return notice && !r.notice ? { ...r, notice } : r;
+    const notices = r.notice ? [r.notice] : [];
+    const notice = await r.store.startUp(read.kind, found);
+    if (notice) notices.push(notice);
+    return { ...r, notices };
   }
 
   private static from(
@@ -164,30 +170,34 @@ export class StateStore {
   }
 
   /** At the start: as `KeyedFile`'s (a pending file applied, set aside or skipped; a lock's watch). */
-  private async startUp(locked: boolean): Promise<Notice | undefined> {
-    const found = await startPending(
+  private async startUp(
+    read: JsonRead<unknown>["kind"],
+    found: FileStamp | undefined,
+  ): Promise<Notice | undefined> {
+    const locked = read === "locked";
+    const pending = await startPending(
       this.path,
       this.raw()[APPLIED_FIELD],
-      locked,
+      { locked, repaired: read === "restored" || read === "reset", found },
       this.io,
       this.log,
     );
     if (locked) {
-      const record = found.kind === "apply" ? found.record : newRecord(await stampOf(this.path));
-      if (found.kind === "apply") this.adopt(applyPending(this.raw(), record.changes));
+      const record = pending.kind === "apply" ? pending.record : newRecord(found);
+      if (pending.kind === "apply") this.adopt(applyPending(this.raw(), record.changes));
       this.lock = new PendingLock(
         this.path,
         this.io,
         record,
-        found.kind === "apply",
+        pending.kind === "apply",
         (bytes) => this.writes.run(() => this.lockFreed(bytes)),
         () => this.onLateNotice?.(LOCKED_NOTICE),
       );
       return undefined;
     }
-    if (found.kind === "stale") return STALE_NOTICE;
-    if (found.kind !== "apply") return undefined;
-    const raw = StateStore.withPending(this.raw(), found.record);
+    if (pending.kind === "stale") return STALE_NOTICE;
+    if (pending.kind !== "apply") return undefined;
+    const raw = StateStore.withPending(this.raw(), pending.record);
     if (!this.memoryOnly) {
       try {
         await writeJsonAtomic(this.dir, NAME, raw, this.io);

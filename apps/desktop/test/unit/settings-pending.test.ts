@@ -316,7 +316,7 @@ describe("a pending file applied once, and only onto the file it was made for", 
     later(join(dir, "settings.json"), 60);
     locked.clear();
     const next = await loadUser();
-    expect(next.notice).toEqual({ key: "settings.notice.pendingStale" });
+    expect(next.notices).toEqual([{ key: "settings.notice.pendingStale" }]);
     expect(next.file.values()).toEqual({ "x.y.z": 9 });
     expect(existsSync(pendingOf())).toBe(false);
     expect(readFileSync(join(dir, "settings.json.pending.stale"), "utf8")).toBe("an earlier one");
@@ -373,5 +373,71 @@ describe("late notices from the settings service", () => {
       { key: "settings.notice.locked" },
       { key: "settings.notice.pendingStale" },
     ]);
+  });
+});
+
+describe("a pending file at a start that repairs the file (P3)", () => {
+  const good = keyed({ "a.b.c": 1 });
+  /** First session: the file held all along, one change made, then quit. */
+  async function quitWhileLocked() {
+    locked.add("settings.json");
+    const first = await loadUser();
+    await run(first.file.set("n.e.w", 3));
+    first.file.stop();
+    locked.clear();
+  }
+
+  it("a corrupt file replaced by its backup: the pending changes go on top, only backupUsed said", async () => {
+    writeFileSync(join(dir, "settings.json"), "{ broken");
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    await quitWhileLocked();
+    const next = await loadUser();
+    expect(next.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
+    expect(next.file.values()).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(json("settings.json").values).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+    expect(readdirSync(dir).filter((n) => n.includes(".pending"))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32" || noChmod)(
+    "an unreadable file moved aside for its backup: the pending changes go on top",
+    async () => {
+      writeFileSync(join(dir, "settings.json"), good);
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      await quitWhileLocked();
+      const denied = {
+        readFile: async (path: string) => {
+          if (path === join(dir, "settings.json"))
+            throw Object.assign(new Error("denied"), { code: "EACCES" });
+          return readFileSync(path);
+        },
+      };
+      const next = await run(KeyedFile.load(dir, "settings.json", denied, { backup: true }));
+      expect(next.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
+      expect(next.file.values()).toEqual({ "a.b.c": 1, "n.e.w": 3 });
+      expect(readdirSync(dir)).toContain("settings.json.unreadable");
+      expect(readdirSync(dir).filter((n) => n.includes(".pending"))).toEqual([]);
+    },
+  );
+
+  it("an outside edit still sets the changes aside, and its notice joins the read's own", async () => {
+    writeFileSync(join(dir, "settings.json"), good);
+    await quitWhileLocked();
+    writeFileSync(join(dir, "settings.json"), keyed({ "x.y.z": 9 }));
+    const t = new Date(Date.now() + 60_000);
+    utimesSync(join(dir, "settings.json"), t, t);
+    // the file can't be read now (no backup): the unreadable notice, and the stale one
+    const failing = {
+      readFile: async (path: string) => {
+        if (path === join(dir, "settings.json"))
+          throw Object.assign(new Error("io"), { code: "EIO" });
+        return readFileSync(path);
+      },
+    };
+    const next = await run(KeyedFile.load(dir, "settings.json", failing, { backup: true }));
+    expect(next.notices.map((n) => n.key)).toEqual([
+      "settings.notice.unreadable",
+      "settings.notice.pendingStale",
+    ]);
+    expect(readdirSync(dir)).toContain("settings.json.pending.stale");
   });
 });

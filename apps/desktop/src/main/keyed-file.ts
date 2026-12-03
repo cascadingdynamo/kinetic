@@ -25,6 +25,7 @@ import {
 import {
   APPLIED_FIELD,
   applyPending,
+  type FileStamp,
   isStale,
   LOCKED_NOTICE,
   newRecord,
@@ -449,13 +450,25 @@ export class KeyedFile {
     ioPart: Partial<SettingsIo> = {},
     /** How the folder and a broken file are treated (see `readJsonFile`). */
     options: ReadOptions = {},
-  ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
+  ): Promise<{
+    file: KeyedFile;
+    /** The read's notice (see `readJsonFile`). */
+    notice?: Notice;
+    /** Every notice of this start: the read's, then a pending file's (set aside). */
+    notices: Notice[];
+    read: JsonRead<KeyedContent>["kind"];
+  }> {
+    // the file as found: Kinetic's own repair below (a backup put in its place) is not a change
+    // made elsewhere (`startPending`)
+    const found = options.backup ? await stampOf(join(dir, name)) : undefined;
     const r = await KeyedFile.open(dir, name, ioPart, options);
     r.file.log = options.log;
+    const notices = r.notice ? [r.notice] : [];
     // the app's own files: changes left from a session that ended while the file was locked
-    if (!options.backup) return r;
-    const notice = await r.file.startUp(r.read === "locked");
-    return notice && !r.notice ? { ...r, notice } : r;
+    if (!options.backup) return { ...r, notices };
+    const notice = await r.file.startUp(r.read, found);
+    if (notice) notices.push(notice);
+    return { ...r, notices };
   }
 
   private static async open(
@@ -525,17 +538,21 @@ export class KeyedFile {
    * aside when the file changed elsewhere since (the returned notice), or skipped when it was
    * applied before. A locked file: its changes are kept on top, and the watch begins.
    */
-  private async startUp(locked: boolean): Promise<Notice | undefined> {
-    const found = await startPending(
+  private async startUp(
+    read: JsonRead<unknown>["kind"],
+    found: FileStamp | undefined,
+  ): Promise<Notice | undefined> {
+    const locked = read === "locked";
+    const pending = await startPending(
       this.path,
       this.content.rest[APPLIED_FIELD],
-      locked,
+      { locked, repaired: read === "restored" || read === "reset", found },
       this.io,
       this.log,
     );
     if (locked) {
-      const record = found.kind === "apply" ? found.record : newRecord(await stampOf(this.path));
-      if (found.kind === "apply")
+      const record = pending.kind === "apply" ? pending.record : newRecord(found);
+      if (pending.kind === "apply")
         this.content = {
           ...this.content,
           values: applyPending(this.content.values, record.changes),
@@ -544,15 +561,15 @@ export class KeyedFile {
         this.path,
         this.io,
         record,
-        found.kind === "apply",
+        pending.kind === "apply",
         (bytes) => this.writes.run(() => this.lockFreed(bytes)),
         () => this.onLateNotice?.(LOCKED_NOTICE),
       );
       return undefined;
     }
-    if (found.kind === "stale") return STALE_NOTICE;
-    if (found.kind !== "apply") return undefined;
-    const next = this.withPending(this.content, found.record);
+    if (pending.kind === "stale") return STALE_NOTICE;
+    if (pending.kind !== "apply") return undefined;
+    const next = this.withPending(this.content, pending.record);
     if (!this.memoryOnly) {
       try {
         await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);

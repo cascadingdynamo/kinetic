@@ -195,9 +195,14 @@ export async function removePending(file: string, io: SettingsIo, log?: PendingL
  * True when `file` was changed elsewhere after the pending file was made for it: its stamp is not
  * the one the lock began with, and it is newer than the pending file's last write.
  */
-export async function isStale(r: PendingRecord, file: string): Promise<boolean> {
+export async function isStale(
+  r: PendingRecord,
+  file: string,
+  /** The file's stamp as found (before the start read it); now when not given. */
+  found?: FileStamp,
+): Promise<boolean> {
   if (!r.base) return false;
-  const now = await stampOf(file);
+  const now = found ?? (await stampOf(file));
   const pending = await stampOf(`${file}${PENDING_SUFFIX}`);
   if (!now || !pending) return false;
   const changed = now.mtimeMs !== r.base.mtimeMs || now.size !== r.base.size;
@@ -233,12 +238,16 @@ export type StartPending =
 /**
  * The pending file beside `file` at start. Already applied (its id is `appliedId`): deleted,
  * nothing to do. Made for a file changed elsewhere since: set aside ("stale"), unless the file
- * is still locked (then that is decided when the lock clears). Otherwise its changes apply.
+ * is still locked (then that is decided when the lock clears) or Kinetic repaired it at this
+ * start. Otherwise its changes apply.
  */
 export async function startPending(
   file: string,
   appliedId: unknown,
-  locked: boolean,
+  /** How the start found the file: still `locked` (decided when it clears), `repaired` by
+      Kinetic itself (its backup or defaults put in its place: never "changed elsewhere"), and
+      its stamp before the start read it (Kinetic's own repair doesn't count). */
+  at: { locked: boolean; repaired: boolean; found: FileStamp | undefined },
   io: SettingsIo,
   log?: PendingLog,
 ): Promise<StartPending> {
@@ -248,7 +257,7 @@ export async function startPending(
     await removePending(file, io, log);
     return { kind: "none" };
   }
-  if (!locked && (await isStale(record, file))) {
+  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, at.found))) {
     await setAsideStale(file, io, log);
     return { kind: "stale" };
   }

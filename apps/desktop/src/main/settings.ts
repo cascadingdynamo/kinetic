@@ -115,8 +115,8 @@ async function loadFiles(
   const machine = await KeyedFile.load(dir, "machine.json", io, options);
   const state = await StateStore.load(dir, io, onBackupError, log);
   const notices: Notice[] = [];
-  for (const n of [user.notice, machine.notice, state.notice])
-    if (n !== undefined && !notices.some((m) => sameNotice(m, n))) notices.push(n);
+  for (const n of [...user.notices, ...machine.notices, ...state.notices])
+    if (!notices.some((m) => sameNotice(m, n))) notices.push(n);
   return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
 }
 
