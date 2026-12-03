@@ -5,6 +5,7 @@
    The button lies over the strip's empty end (it takes no room in the row), so nothing in the
    strip moves when it comes or goes; once any tab is hidden, the shown tabs keep clear of it. */
 import type { DockviewGroupPanel, IGroupHeaderProps, IHeaderActionsRenderer } from "dockview-core";
+import { MORE_COMPACT } from "../look/kit/MoreButton.js";
 import { type HiddenTab, type MoreSource, mountTabMore } from "./TabMore.js";
 import { fitTabs } from "./tab-fit.js";
 
@@ -14,6 +15,9 @@ export const OUT = "k-tab-out";
 /** The class of a shown tab wider than the strip's room beside the button: its width stops at
     `--k-tab-cap` and its title ends in an ellipsis (layout.css). */
 const CAPPED = "k-tab-capped";
+
+/** The class of a shown tab with no room for its close button beside the button (layout.css). */
+const BARE = "k-tab-bare";
 
 const tabCells = (list: Element): HTMLElement[] =>
   [...list.children].filter(
@@ -153,9 +157,15 @@ export class TabOverflow implements IHeaderActionsRenderer {
     if (this.gone || !head || !list) return;
     const cells = tabCells(list);
     for (const c of cells) {
-      c.classList.remove(OUT, CAPPED);
+      c.classList.remove(OUT, CAPPED, BARE);
       c.style.removeProperty("--k-tab-cap");
     }
+    // the button whole, then with the chevron alone (no paint in between)
+    this.element.removeAttribute(MORE_COMPACT);
+    const more = this.element.getBoundingClientRect().width;
+    this.element.setAttribute(MORE_COMPACT, "");
+    const slim = this.element.getBoundingClientRect().width;
+    this.element.removeAttribute(MORE_COMPACT);
     const widths = cells.map((c) => c.getBoundingClientRect().width);
     const s = getComputedStyle(head);
     let room =
@@ -169,25 +179,38 @@ export class TabOverflow implements IHeaderActionsRenderer {
     }
     const ids = cells.map(panelOf);
     const active = cells.findIndex((c) => c.classList.contains("dv-active-tab"));
-    // the shown tab without its title: what it needs to keep its close button
+    // the shown tab without its title: what it needs to keep its close button; and without its
+    // close button too (and the gap before it): its padding
     const own = cells[active];
     const w = (sel: string) => own?.querySelector(sel)?.getBoundingClientRect().width ?? 0;
+    const tab = own?.querySelector(".k-tab");
+    const gap = tab ? Number.parseFloat(getComputedStyle(tab).columnGap) || 0 : 0;
     const least = own ? (widths[active] ?? 0) - w(".k-tab-title") - w(".k-tab-slot") : 0;
-    const { shown, cap, button } = fitTabs({
+    const bare = Math.max(0, least - w(".k-tab-close") - gap);
+    const fit = fitTabs({
       widths,
       active,
       room,
-      more: this.element.getBoundingClientRect().width,
+      more,
       kept: ids.map((id) => id !== undefined && this.shownIds.has(id)),
       least,
+      slim,
+      bare,
     });
-    // too narrow for the button and the shown tab's close button both: the button steps aside
+    const { shown, cap, button } = fit;
+    // The keyboard on the button when it goes (nothing hidden any more, or no room for it): it
+    // goes to the shown tab rather than fall to the page. Read before the button changes.
+    const a = document.activeElement;
+    const wasOnButton = !!a && this.element.contains(a);
+    // too narrow for the button whole: it drops its count, or steps aside (tab-fit.ts)
+    if (fit.slim) this.element.setAttribute(MORE_COMPACT, "");
     this.element.classList.toggle("k-tab-more--aside", !button);
     cells.forEach((c, i) => {
       c.classList.toggle(OUT, !shown[i]);
     });
     if (cap !== null && own) {
       own.classList.add(CAPPED);
+      own.classList.toggle(BARE, fit.bare);
       own.style.setProperty("--k-tab-cap", `${cap}px`);
     }
     this.shownIds = new Set(ids.filter((id, i): id is string => !!id && !!shown[i]));
@@ -203,14 +226,11 @@ export class TabOverflow implements IHeaderActionsRenderer {
     const same =
       hidden.length === this.hidden.length &&
       hidden.every((h, i) => h.id === this.hidden[i]?.id && h.title === this.hidden[i]?.title);
-    if (same) return;
-    // The keyboard on the button when nothing is hidden any more (the button hides): it goes to
-    // the shown tab rather than fall to the page. Read before the button is drawn again.
-    const a = document.activeElement;
-    const onButton = hidden.length === 0 && !!a && this.element.contains(a);
-    this.hidden = hidden;
-    for (const l of this.listeners) l();
-    if (onButton) {
+    if (!same) {
+      this.hidden = hidden;
+      for (const l of this.listeners) l();
+    }
+    if (wasOnButton && (hidden.length === 0 || !button)) {
       requestAnimationFrame(() => {
         const now = document.activeElement;
         const id = this.group.activePanel?.id;

@@ -214,9 +214,79 @@ describe("narrow tab strip (#93)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
-  it("at the group's narrowest the shown tab keeps its close button: it works, nothing scrolls", async () => {
+  it("narrowing, the button wins: the shown tab drops its close button, then the button its count", async () => {
     const { a, sash } = await narrowStrip(2);
-    // as narrow as the divider goes
+    const cell = `${STRIP}.querySelector('.dv-tab.dv-active-tab')`;
+    const state = `(() => {
+      const c = ${cell}, h = ${STRIP}.querySelector('.k-tab-more'), m = ${MORE};
+      const x = c.querySelector('.k-tab-close');
+      return { w: ${STRIP}.getBoundingClientRect().width, capped: c.classList.contains('k-tab-capped'),
+        bare: getComputedStyle(x).display === 'none', compact: h.hasAttribute('data-more-compact'),
+        button: getComputedStyle(m).visibility === 'visible', name: m.getAttribute('aria-label'),
+        right: c.getBoundingClientRect().right, more: m.getBoundingClientRect().left,
+        count: getComputedStyle(m.querySelector('.k-badge-count')).display !== 'none' };
+    })()`;
+    interface S {
+      w: number;
+      capped: boolean;
+      bare: boolean;
+      compact: boolean;
+      button: boolean;
+      name: string;
+      right: number;
+      more: number;
+      count: boolean;
+    }
+    const seen: S[] = [];
+    let last = -1;
+    let shot = false;
+    await slide(
+      a,
+      sash,
+      -1,
+      async () => {
+        const s = (await a.ui(state)) as S;
+        seen.push(s);
+        if (s.bare && !s.compact && !shot) {
+          shot = true;
+          await stripShot(a, "tab-overflow-narrow.png");
+        }
+        const stuck = s.w === last;
+        last = s.w;
+        return stuck;
+      },
+      400,
+    );
+    // all the way down, the button stays, named with the count, and clear of the shown tab
+    for (const s of seen) {
+      expect(s.button, `button at ${s.w}`).toBe(true);
+      expect(s.name).toMatch(/^[23] more tabs$/);
+      expect(s.right, `tab clear of the button at ${s.w}`).toBeLessThanOrEqual(s.more + 0.5);
+      expect(s.count).toBe(!s.compact);
+    }
+    // in order: cut, then no close button, then the chevron alone
+    const at = (f: (s: S) => boolean) => seen.findIndex(f);
+    const cut = at((s) => s.capped);
+    const bare = at((s) => s.bare);
+    const compact = at((s) => s.compact);
+    expect(cut).toBeGreaterThanOrEqual(0);
+    expect(bare).toBeGreaterThan(cut);
+    expect(compact).toBeGreaterThan(bare);
+    // the widths where each step comes (for the report)
+    const widths = {
+      closeHidesBelow: seen[bare - 1]?.w,
+      closeHiddenAt: seen[bare]?.w,
+      countDropsBelow: seen[compact - 1]?.w,
+      countDroppedAt: seen[compact]?.w,
+      narrowest: seen.at(-1)?.w,
+    };
+    console.log(`tab strip widths: ${JSON.stringify(widths)}`);
+    if (shots) writeFileSync(join(shots, "tab-overflow-widths.json"), JSON.stringify(widths));
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("at the group's narrowest the button is there: named, Tab reaches it, the list opens; nothing scrolls", async () => {
+    const { a, sash } = await narrowStrip(2);
     let last = -1;
     await slide(a, sash, -10, async () => {
       const w = ((await a.ui(rectOf(STRIP))) as Rect).w;
@@ -226,40 +296,49 @@ describe("narrow tab strip (#93)", () => {
     });
     expect(await a.ui(SHOWN)).toEqual(["checks"]);
     const cell = `${STRIP}.querySelector('.dv-tab.dv-active-tab')`;
-    const close = `${cell}.querySelector('.k-tab-close')`;
     const geo = (await a.ui(`(() => {
       const c = ${cell}.getBoundingClientRect(), m = ${MORE}.getBoundingClientRect();
-      const x = ${close}.getBoundingClientRect(), s = ${STRIP}.getBoundingClientRect();
+      const s = ${STRIP}.getBoundingClientRect();
       const list = ${STRIP}.querySelector('.dv-tabs-container');
       const title = ${cell}.querySelector('.k-tab-title');
-      return { right: c.right, more: m.left, x: [x.left, x.right], strip: [s.left, s.right],
+      return { left: c.left, right: c.right, more: [m.left, m.right], strip: [s.left, s.right],
         scroll: list.scrollWidth - list.clientWidth, cut: title.scrollWidth > title.clientWidth,
         ellipsis: getComputedStyle(title).textOverflow };
     })()`)) as {
+      left: number;
       right: number;
-      more: number;
-      x: number[];
+      more: number[];
       strip: number[];
       scroll: number;
       cut: boolean;
       ellipsis: string;
     };
-    // the button stays only where the close button fits beside it; else it steps aside
-    const aside = (await a.ui(`getComputedStyle(${MORE}).visibility`)) === "hidden";
-    const end = aside ? (geo.strip[1] ?? 0) : geo.more;
-    expect(geo.right).toBeLessThanOrEqual(end + 0.5);
-    expect(geo.x[0]).toBeGreaterThanOrEqual(geo.strip[0] ?? 0);
-    expect(geo.x[1]).toBeLessThanOrEqual(end + 0.5);
+    expect(await a.ui(`getComputedStyle(${MORE}).visibility`)).toBe("visible");
+    expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe("3 more tabs");
+    expect(geo.left).toBeGreaterThanOrEqual(geo.strip[0] ?? 0);
+    expect(geo.right).toBeLessThanOrEqual((geo.more[0] ?? 0) + 0.5);
+    expect(geo.more[1]).toBeLessThanOrEqual((geo.strip[1] ?? 0) + 0.5);
     expect(geo.scroll).toBe(0);
     expect(geo.cut).toBe(true);
     expect(geo.ellipsis).toBe("ellipsis");
-    const x = (await a.ui(rectOf(close))) as Rect;
-    expect(
-      await a.ui(`(() => { const p = document.elementFromPoint(${centre(x).join(",")});
-        return !!p && ${close}.contains(p); })()`),
-    ).toBe(true);
-    click(a, ...centre(x));
-    await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "its X closes it" });
+    // the shown tab's close button made way; Delete on the tab still closes it (below)
+    expect(await a.ui(`getComputedStyle(${cell}.querySelector('.k-tab-close')).display`)).toBe(
+      "none",
+    );
+    await stripShot(a, "tab-overflow-narrowest.png");
+    // keyboard: from the shown tab, Tab reaches the button; Down opens the list of the rest
+    await a.ui(`${cell}.focus()`);
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Inspector"`, { label: "the list opens" });
+    expect(await a.ui(ROWS)).toEqual(["Inspector", "Output", "Timeline"]);
+    press(a, "Escape");
+    await a.waitFor(`document.activeElement === ${MORE}`, { label: "Escape returns focus" });
+    // closing the shown tab stays on the keyboard
+    await a.ui(`${cell}.focus()`);
+    press(a, "Delete");
+    await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "Delete closes it" });
     expect(await a.errors()).toEqual([]);
   });
 

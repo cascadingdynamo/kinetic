@@ -7,12 +7,18 @@
  * plays again after a mouse click.
  * Its width is one badge slot ("99+"), so a changing count never moves anything. With a count of
  * 0 it keeps its place but is hidden: no Tab stop, nothing read, no tooltip.
+ * Compact: under an element with the `MORE_COMPACT` attribute (a row too narrow for the count),
+ * it shows the chevron alone, narrower by the count; its name and tooltip still say how many.
+ * An attribute on an ancestor, so a row that measures itself can set it without a render.
  * `className` is for placement only.
  */
 import type { Ref } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { Badge, BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
+
+/** The attribute on an ancestor that makes a MoreButton compact (the chevron alone). */
+export const MORE_COMPACT = "data-more-compact";
 
 export interface MoreButtonProps {
   count: number;

@@ -35,7 +35,7 @@ import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
 import { Kbd } from "./kit/Kbd.js";
 import { Menu } from "./kit/Menu.js";
-import { MoreButton } from "./kit/MoreButton.js";
+import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
@@ -230,11 +230,14 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             </RowButton>
           </div>
         </div>
-        {/* What a row had no room for (a narrow tab strip's hidden tabs): the button, and the
-            list it opens, a name and an X on each row */}
+        {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
+            the chevron alone), and the list it opens, a name and an X on each row */}
         <h3 className="k-kit-head">Lists</h3>
         <div className="k-kit-row">
           <MoreButton count={2} label="2 more tabs" expanded={false} onOpen={() => {}} />
+          <span {...{ [MORE_COMPACT]: "" }}>
+            <MoreButton count={3} label="3 more tabs" expanded={false} onOpen={() => {}} />
+          </span>
           <div className="k-kit-menu">
             <Menu
               inline

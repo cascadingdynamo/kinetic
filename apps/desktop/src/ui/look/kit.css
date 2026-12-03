@@ -996,6 +996,14 @@ button.k-status-item:hover {
   width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
 }
+/* a compact MoreButton (MORE_COMPACT on an ancestor): the chevron alone, the slot as narrow
+   as it */
+[data-more-compact] .k-morebtn .k-badge-count {
+  display: none;
+}
+[data-more-compact] .k-morebtn .k-badge-slot {
+  width: auto;
+}
 /* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
 
 /* A row of fixed badge slots: the same width for any counts. In the status bar it is a status

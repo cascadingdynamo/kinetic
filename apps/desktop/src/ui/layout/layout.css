@@ -95,8 +95,11 @@
 .k-dockview .dv-tab.k-tab-capped {
   max-width: var(--k-tab-cap);
 }
-/* A strip too narrow for both the button and the shown tab's close button (a group at its
-   minimum width): the button steps aside, and the tab takes the strip. */
+/* Narrower still, the button wins (it is the keyboard's and screen reader's way to the hidden
+   tabs): the shown tab drops its close button (k-tab-bare, with the close button's rules below;
+   Delete, the tab menu and the Window menu still close it), then the button its count
+   (MORE_COMPACT). Only a strip too narrow for the chevron alone has the button step aside, and
+   the tab takes the strip. */
 .k-tab-more--aside {
   visibility: hidden;
 }
@@ -138,10 +141,7 @@
   touch-action: none;
 }
 .k-tab-title {
-  min-width: 0;
-  overflow: hidden;
   white-space: nowrap;
-  text-overflow: ellipsis;
 }
 /* a faint tab comes up to the text colour while hovered */
 .k-dockview .dv-tab:hover > .k-tab {
@@ -167,6 +167,9 @@
    slot (clipped, its words stay in the tab's name), never the close button */
 .k-dockview .dv-tab.k-tab-capped .k-tab-title {
   flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .k-dockview .dv-tab.k-tab-capped .k-tab-slot--held {
   flex-shrink: 1;
@@ -191,6 +194,10 @@
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
   visibility: visible;
+}
+/* a capped tab with no room for its close button beside the overflow button (k-tab-bare, above) */
+.k-dockview .dv-tab.k-tab-bare .k-tab-close {
+  display: none;
 }
 
 /* Sashes are hidden for the length of the drag, so a divider can't light up under it. */

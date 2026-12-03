@@ -238,6 +238,20 @@ describe("MoreButton", () => {
     expect(html).toContain('aria-hidden="true"');
     expect(html).toContain('tabindex="-1"');
   });
+
+  it("under a compact row it shows the chevron alone, and its name still holds the count", async () => {
+    const { MORE_COMPACT } = await import("../../src/ui/look/kit/MoreButton.js");
+    expect(MORE_COMPACT).toBe("data-more-compact");
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = (sel: string) =>
+      new RegExp(`\\[data-more-compact\\] ${sel.replace(/\./g, "\\.")} \\{([^}]*)\\}`).exec(
+        css,
+      )?.[1] ?? "";
+    expect(rule(".k-morebtn .k-badge-count")).toMatch(/display:\s*none/);
+    expect(rule(".k-morebtn .k-badge-slot")).toMatch(/width:\s*auto/);
+    expect(more(3)).toContain('aria-label="3 more tabs"');
+  });
 });
 
 describe("Menu height", () => {

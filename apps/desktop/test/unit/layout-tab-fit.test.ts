@@ -42,7 +42,7 @@ describe("fitTabs", () => {
     // a tab that fits is never capped
     expect(fitTabs({ widths: [100, 100, 100], active: 0, room: 250, more: 30 }).cap).toBeNull();
     // no room at all beside the button: it steps aside, the tab takes the strip
-    expect(fitTabs({ widths: [100, 400], active: 1, room: 20, more: 30 }).cap).toBe(20);
+    expect(fitTabs({ widths: [100, 400], active: 1, room: 20, more: 30, least: 25 }).cap).toBe(20);
   });
 
   it("with nothing shown before, fills from the start in strip order", () => {
@@ -56,18 +56,34 @@ describe("fitTabs", () => {
     expect(shown([100, 150, 40], 0, 220, 30, [0, 1, 2])).toEqual([0]);
   });
 
-  it("the button steps aside when even the shown tab's close button would not fit beside it", () => {
-    // room 52, button 47: 5 px beside it, but the tab needs 40 without its title
-    const f = fitTabs({ widths: [120, 90], active: 0, room: 52, more: 47, least: 40 });
+  it("in a narrow group the button stays: the shown tab gives up its close button, then the button its count", () => {
+    // tab 120 wide; 40 without its title, 16 without its title and close button; button 47, or
+    // 20 with the chevron alone
+    const at = (room: number) =>
+      fitTabs({ widths: [120, 90], active: 0, room, more: 47, least: 40, slim: 20, bare: 16 });
+    // room for the close button beside the whole button: the tab is cut, nothing else
+    expect(at(100)).toMatchObject({ button: true, slim: false, bare: false, cap: 53 });
+    expect(at(87)).toMatchObject({ button: true, slim: false, bare: false, cap: 40 });
+    // less: the button wins over the shown tab's close button (closing stays on Delete)
+    expect(at(86)).toMatchObject({ button: true, slim: false, bare: true, cap: 39 });
+    expect(at(63)).toMatchObject({ button: true, slim: false, bare: true, cap: 16 });
+    // less again: the button drops its count, the chevron stays (its name keeps the count)
+    expect(at(62)).toMatchObject({ button: true, slim: true, bare: true, cap: 42 });
+    expect(at(52)).toMatchObject({ button: true, slim: true, bare: true, cap: 32 });
+    expect(at(36)).toMatchObject({ button: true, slim: true, bare: true, cap: 16 });
+    // not even the chevron: only then does the button step aside, the tab takes the strip
+    const f = at(35);
     expect(ids(f.shown)).toEqual([0]);
-    expect(f.button).toBe(false);
-    expect(f.cap).toBe(52);
-    // with room for its close button beside the button, the button stays and the tab is cut
-    const g = fitTabs({ widths: [120, 90], active: 0, room: 100, more: 47, least: 40 });
-    expect(g.button).toBe(true);
-    expect(g.cap).toBe(53);
+    expect(f).toMatchObject({ button: false, slim: false, bare: false, cap: 35 });
     // nothing hidden: no button
     expect(fitTabs({ widths: [40], active: 0, room: 52, more: 47 }).button).toBe(false);
+  });
+
+  it("a strip that narrows never brings in a tab: once a kept tab goes, nothing new fills", () => {
+    // 0 and 2 were shown; 2 no longer fits beside 0, but 1 (60) would: it stays out
+    expect(shown([100, 60, 100, 40], 0, 200, 30, [0, 2])).toEqual([0]);
+    // with nothing dropped, the room left is still filled
+    expect(shown([100, 60, 100, 40], 0, 200, 30, [0])).toEqual([0, 1]);
   });
 
   it("keeps the tabs that were shown: showing another shown tab hides nothing", () => {

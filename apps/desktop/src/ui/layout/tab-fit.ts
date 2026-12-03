@@ -1,12 +1,15 @@
 /* Which tabs a narrow strip shows (#93). Pure: the strip measures, this decides. A tab is shown
    whole or not at all, and the group's shown tab always is. The tabs the strip showed before stay
    while they still fit (in strip order, so a narrower strip lets the later ones go first): a click
-   on a shown tab never hides another one. Room left over is filled in strip order. Each pass
-   stops at the first tab that does not fit, so no later, smaller tab slips into a gap. Once any
-   tab is hidden, the tabs keep clear of the overflow button at the strip's end; a shown tab wider
-   than that room alone is capped to it (its title ends in an ellipsis). In a strip so narrow
-   that the shown tab could not keep even its close button beside the button (a group at its
-   60 px minimum), the button steps aside and the tab takes the strip. */
+   on a shown tab never hides another one. Room left over is filled in strip order, unless a kept
+   tab had to go (a narrowing strip never brings a tab in). Each pass stops at the first tab that
+   does not fit, so no later, smaller tab slips into a gap. Once any tab is hidden, the tabs keep
+   clear of the overflow button at the strip's end; a shown tab wider than that room alone is
+   capped to it (its title ends in an ellipsis). The button is the only way to the hidden tabs
+   by keyboard and screen reader, so in a narrower strip it wins: first the shown tab gives up
+   its close button (closing stays on Delete, the tab menu and the Window menu), then the button
+   its count (the chevron stays; its name still says how many). Only when not even the chevron
+   fits does the button step aside, and the tab takes the strip. */
 
 /** Rounding slack, in px: measured widths are fractional, and a strip exactly as wide as its
     tabs must not flip between showing and hiding one. */
@@ -23,8 +26,12 @@ export interface FitInput {
   more: number;
   /** which tabs the strip showed before (none: a fresh strip, filled from the start) */
   kept?: readonly boolean[];
-  /** the shown tab's width with no title (its padding, badge slot and close button) */
+  /** the shown tab's width with no title (its padding and close button) */
   least?: number;
+  /** the overflow button's width with the chevron alone (no count) */
+  slim?: number;
+  /** the shown tab's width with no title and no close button (its padding) */
+  bare?: number;
 }
 
 export interface Fit {
@@ -34,19 +41,39 @@ export interface Fit {
   cap: number | null;
   /** the overflow button is shown (some tab is hidden and there is room for it) */
   button: boolean;
+  /** the button shows the chevron alone (no room for its count) */
+  slim: boolean;
+  /** the shown tab drops its close button (no room for it beside the button) */
+  bare: boolean;
 }
 
-export function fitTabs({ widths, active, room, more, kept, least = 0 }: FitInput): Fit {
+export function fitTabs({
+  widths,
+  active,
+  room,
+  more,
+  kept,
+  least = 0,
+  slim = more,
+  bare = least,
+}: FitInput): Fit {
   const total = widths.reduce((a, w) => a + w, 0);
-  if (total <= room + SLACK) return { shown: widths.map(() => true), cap: null, button: false };
+  const all = { slim: false, bare: false };
+  if (total <= room + SLACK) {
+    return { shown: widths.map(() => true), cap: null, button: false, ...all };
+  }
   const budget = room - more + SLACK;
   const shown = widths.map((_, i) => i === active);
   const own = widths[active] ?? 0;
   if (own > budget) {
-    if (room - more + SLACK >= least) {
-      return { shown, cap: Math.max(0, Math.floor(room - more)), button: true };
-    }
-    return { shown, cap: own > room + SLACK ? Math.max(0, Math.floor(room)) : null, button: false };
+    /** the button `b` wide leaves the shown tab `need` */
+    const fits = (b: number, need: number) => room - b + SLACK >= need;
+    const cap = (b: number) => Math.max(0, Math.floor(room - b));
+    if (fits(more, least)) return { shown, cap: cap(more), button: true, ...all };
+    if (fits(more, bare)) return { shown, cap: cap(more), button: true, slim: false, bare: true };
+    if (fits(slim, bare)) return { shown, cap: cap(slim), button: true, slim: true, bare: true };
+    const over = own > room + SLACK ? Math.max(0, Math.floor(room)) : null;
+    return { shown, cap: over, button: false, ...all };
   }
   let used = own;
   /** adds tab `i`; false when it does not fit (the pass stops there) */
@@ -58,7 +85,8 @@ export function fitTabs({ widths, active, room, more, kept, least = 0 }: FitInpu
     used += w;
     return true;
   };
-  for (let i = 0; i < widths.length; i++) if (kept?.[i] && !add(i)) break;
-  for (let i = 0; i < widths.length; i++) if (!add(i)) break;
-  return { shown, cap: null, button: shown.some((s) => !s) };
+  let dropped = false;
+  for (let i = 0; i < widths.length && !dropped; i++) if (kept?.[i] && !add(i)) dropped = true;
+  if (!dropped) for (let i = 0; i < widths.length; i++) if (!add(i)) break;
+  return { shown, cap: null, button: shown.some((s) => !s), ...all };
 }

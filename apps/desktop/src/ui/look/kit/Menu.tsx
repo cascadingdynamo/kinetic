@@ -22,8 +22,9 @@
  * - `remove` puts an X at the end of the item that removes its thing (closes that tab). The X is
  *   for the pointer and touch only: it is no Tab or arrow stop and is hidden from screen readers,
  *   so the row reads once, as its label. Delete on the focused item does the same (the item says
- *   so with `aria-keyshortcuts`; Backspace works too, as on a dock tab). The X has an accessible label and no tooltip (an X is read
- *   without one). After a removal the keyboard stays on the row now in that place.
+ *   so with `aria-keyshortcuts`; Backspace works too, as on a dock tab). The X has an accessible
+ *   label and no tooltip (an X is read without one). After a removal the keyboard stays on the
+ *   row now in that place.
  * - `align="end"` puts the menu's right edge at `at.x` (a menu under a button at a row's end).
  * - `fixedSide` keeps the menu on its side of `at.y`: when there is not room enough, it scrolls
  *   there instead of moving over what it opened from (a strip, a button).
