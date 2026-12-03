@@ -254,6 +254,40 @@ describe("reapStale", () => {
       [9, "SIGKILL"],
     ]);
   });
+  it("reaps a run whose record never left its temp file (the wrapper killed before the rename)", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    const w = world({ [tmp]: good }, procs);
+    expect(reapStale("/r", w.d)).toBe(1);
+    expect(w.kills).toEqual([
+      [6, "SIGKILL"],
+      [-7, "SIGKILL"],
+    ]);
+    expect(w.removed).toContain(tmp);
+  });
+  it("leaves a temp record alone while its writer runs", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    const live = { ...procs, 5: { start: "100", cmd: "node" } };
+    for (const v of [good, "{half"]) {
+      const w = world({ [tmp]: v }, live);
+      expect(reapStale("/r", w.d)).toBe(0);
+      expect(w.removed).toEqual([]);
+    }
+  });
+  it("deletes a half-written temp record once its writer is gone, signalling nothing", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    const w = world({ [tmp]: "{half", "kinetic-test-9-x.json.junk.tmp": "{" }, procs);
+    expect(reapStale("/r", w.d)).toBe(0);
+    expect(w.kills).toEqual([]);
+    expect(w.removed).toEqual([tmp]);
+  });
+  it("drops every record file of a reaped run, a temp one whose pid was reused too", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    // pid 5 is alive again, but it is not the wrapper (another start time)
+    const w = world({ [f]: good, [tmp]: "{half" }, { ...procs, 5: { start: "999", cmd: "x" } });
+    expect(reapStale("/r", w.d)).toBe(1);
+    expect(w.removed).toContain(f);
+    expect(w.removed).toContain(tmp);
+  });
   it("reaps nothing without /proc", () => {
     const w = world({ [f]: good }, procs, false);
     expect(reapStale("/r", w.d)).toBe(0);
@@ -298,6 +332,12 @@ describe("killRecorded", () => {
     ]);
     expect(w.removed).toContain(f);
     expect(w.removed).not.toContain("kinetic-test-55-abc.json");
+  });
+  it("also reads a record left in its temp file", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    const w = world({ [tmp]: good }, procs);
+    expect(killRecorded("/r", 5, w.d)).toBe(1);
+    expect(w.removed).toContain(tmp);
   });
   it("still kills the group and drops the files when kwin died after its check", () => {
     // kwin passed same() but exited before its SIGKILL: process.kill throws ESRCH
