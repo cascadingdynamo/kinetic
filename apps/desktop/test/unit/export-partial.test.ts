@@ -4,7 +4,9 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import type { FileHandle } from "node:fs/promises";
@@ -13,6 +15,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   claimPartial,
+  EMPTY_PARTIAL_GRACE_MS,
   PARTIAL_TAG,
   partialState,
   pidAlive,
@@ -42,6 +45,12 @@ const video = Buffer.concat([mp4Head, Buffer.alloc(1 << 20, 7)]);
 /** A video being written by `writeVideo`: the video, then the mark after a newline. */
 const writing = (pid: number) => Buffer.concat([video, Buffer.from(`\n${mark(pid)}`)]);
 
+/** Sets `file`'s modified time well past the grace time, as a file a killed export left. */
+function makeOld(file: string) {
+  const old = new Date(Date.now() - EMPTY_PARTIAL_GRACE_MS - 60_000);
+  utimesSync(file, old, old);
+}
+
 async function claim(alive_ = dead) {
   const c = await claimPartial(out, alive_);
   handles.push(c.handle);
@@ -54,16 +63,48 @@ describe("claimPartial", () => {
     expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
-  it("removes what a killed export left: its mark alone, a video followed by its mark, or an empty file", async () => {
+  it("removes what a killed export left: its mark alone, a video followed by its mark, or an old empty file", async () => {
     // an empty one is what older versions left; it holds no data
     for (const left of [mark(999_999), writing(999_999), ""]) {
       writeFileSync(partial, left);
+      if (left === "") makeOld(partial);
       expect(await partialState(partial, dead)).toBe("stale");
       const c = await claim();
       await c.handle.close();
       expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
       rmSync(partial);
     }
+  });
+
+  it("an empty file only just made is another export's, before its mark is written: kept, and this export stops", async () => {
+    // two exports to the same file started at the same instant (issue #90)
+    writeFileSync(partial, "");
+    expect(await partialState(partial, dead)).toBe("running");
+    await expect(claimPartial(out, dead)).rejects.toThrow(
+      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
+    );
+    expect(readFileSync(partial, "utf8")).toBe("");
+  });
+
+  it("an empty file counts as left over only once it is older than the grace time", async () => {
+    writeFileSync(partial, "");
+    const made = statSync(partial).mtimeMs;
+    expect(await partialState(partial, dead, () => made + EMPTY_PARTIAL_GRACE_MS - 1)).toBe(
+      "running",
+    );
+    expect(await partialState(partial, dead, () => made + EMPTY_PARTIAL_GRACE_MS + 1)).toBe(
+      "stale",
+    );
+    // a time in the future (a clock set back, a network drive's clock ahead) is not old
+    expect(await partialState(partial, dead, () => made - 60_000)).toBe("running");
+  });
+
+  it("removes an old empty file", async () => {
+    writeFileSync(partial, "");
+    makeOld(partial);
+    const c = await claim();
+    await c.handle.close();
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
   it("a mark from this same process counts as left over", async () => {

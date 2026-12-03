@@ -28,6 +28,16 @@ export function pidAlive(pid: number): boolean {
   }
 }
 
+/**
+ * How old an empty `.partial` must be before it counts as left over. An export creates the file
+ * and writes its mark a moment later, so another export to the same file started at the same
+ * instant can find it empty; removing it then lets the two exports rename each other's files
+ * (issue #90). A fresh empty one is treated as another export running. Seconds, not
+ * milliseconds, because some drives keep coarse times (FAT and exFAT USB sticks: 2 s and 10 ms)
+ * and a network drive's clock can differ a little from ours.
+ */
+export const EMPTY_PARTIAL_GRACE_MS = 10_000;
+
 export type PartialState = "none" | "stale" | "running" | "foreign";
 
 /** The pid in the mark of the file open as `fh` (`size` bytes), or null when it has none. */
@@ -46,12 +56,14 @@ async function markedPid(fh: FileHandle, size: number): Promise<number | null> {
 /**
  * What is at `partial` now. Ours is a plain file (not a link, one name only) that ends with our
  * mark: "running" while that process runs (another export to the same file), else "stale". An
- * empty plain file is "stale" too (older versions left one; it holds no data). Anything else,
- * an unmarked video included, is "foreign".
+ * empty plain file is "stale" too once older than `EMPTY_PARTIAL_GRACE_MS` (older versions left
+ * one; it holds no data), and "running" before that (an export about to write its mark).
+ * Anything else, an unmarked video included, is "foreign".
  */
 export async function partialState(
   partial: string,
   alive: (pid: number) => boolean = pidAlive,
+  now: () => number = Date.now,
 ): Promise<PartialState> {
   let st: Awaited<ReturnType<typeof lstat>>;
   try {
@@ -61,8 +73,9 @@ export async function partialState(
     throw e;
   }
   if (!st.isFile() || st.nlink !== 1) return "foreign";
-  // an older Kinetic left an empty one; it holds nothing a user could lose
-  if (st.size === 0) return "stale";
+  // an older Kinetic left an empty one; it holds nothing a user could lose. A fresh one is an
+  // export that has not written its mark yet; a time in the future (clock skew) is fresh too.
+  if (st.size === 0) return now() - st.mtimeMs > EMPTY_PARTIAL_GRACE_MS ? "stale" : "running";
   const fh = await open(partial, "r");
   let pid: number | null;
   try {
@@ -85,9 +98,10 @@ export async function partialState(
 export async function claimPartial(
   out: string,
   alive: (pid: number) => boolean = pidAlive,
+  now: () => number = Date.now,
 ): Promise<{ path: string; handle: FileHandle }> {
   const partial = `${out}.partial`;
-  const state = await partialState(partial, alive);
+  const state = await partialState(partial, alive, now);
   if (state === "foreign") {
     throw new Error(
       `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
