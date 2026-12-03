@@ -322,6 +322,10 @@ describe("safe zones: library and keyboard", () => {
     const files: Record<string, unknown> = {};
     for (let i = 10; i < 50; i++) files[`set-${i}.json`] = userSet(`Set ${i}`);
     const a = await open([1280, 800], profile(files).dir);
+    // The chooser's list is fixed while it is open, and it waits only FRESH_WAIT_MS for its
+    // fresh read: under load it opened while the launch's own library read was still out, with
+    // the built-ins alone (no scroll). Let that read land first.
+    await a.whenSettled();
     await openMenu(a);
     const m = (await a.ui(
       `(() => { const r = ${MENU}.getBoundingClientRect(); const b = ${BUTTON}.getBoundingClientRect();
