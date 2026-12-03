@@ -408,6 +408,57 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     expect(one("{}")).toBe('[{"id":"k_0"}]}}}]}]}');
   });
 
+  it("takes a one-member keyframe's spacing from the keyframe, not the file", () => {
+    // a pretty file (": " and line breaks) holding compact and odd keyframes
+    const pretty = (body: string) =>
+      JSON.stringify(
+        { schemaVersion: 1, tracks: [{ clips: [{ props: { a: { keyframes: ["@"] } } }] }] },
+        null,
+        2,
+      ).replace('"@"', body);
+    const one = (body: string, want: string) => {
+      const r = migrateText(pretty(body), counter());
+      if ("problem" in r) throw new Error(r.problem.message);
+      expect(r.text).toBe(pretty(want).replace('"schemaVersion": 1', '"schemaVersion": 2'));
+    };
+    one('{"frame":0}', '{"id":"k_0","frame":0}');
+    one('{ "frame": 0 }', '{ "id": "k_0", "frame": 0 }');
+    // a blank line after "{" stays once, before the id
+    one(
+      '{\n\n            "frame": 0\n          }',
+      '{\n\n            "id": "k_0",\n            "frame": 0\n          }',
+    );
+    one('{\r\n\r\n\t"frame": 0\r\n}', '{\r\n\r\n\t"id": "k_0",\r\n\t"frame": 0\r\n}');
+  });
+
+  it("takes time in proportion to the keyframe count", () => {
+    const text = (n: number) =>
+      JSON.stringify({
+        schemaVersion: 1,
+        tracks: [
+          {
+            clips: [
+              { props: { a: { keyframes: Array.from({ length: n }, (_, i) => ({ frame: i })) } } },
+            ],
+          },
+        ],
+      });
+    const best = (t: string) => {
+      let ms = Infinity;
+      for (let i = 0; i < 3; i++) {
+        const start = performance.now();
+        const r = migrateText(t, counter());
+        ms = Math.min(ms, performance.now() - start);
+        if ("problem" in r) throw new Error(r.problem.message);
+      }
+      return ms;
+    };
+    const small = best(text(20_000));
+    const big = best(text(80_000));
+    // 4x the keyframes: about 4x the time when linear, 16x when quadratic
+    expect(big / small).toBeLessThan(9);
+  }, 60_000);
+
   it("leaves odd shapes as migrate() does", () => {
     const text = JSON.stringify({
       schemaVersion: 1,

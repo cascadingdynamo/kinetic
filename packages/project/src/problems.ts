@@ -20,7 +20,8 @@ export type ProblemCode =
   | "unknown-modifier"
   | "group-single-clip"
   | "unknown-clip"
-  | "renamed-v1-key";
+  | "renamed-v1-key"
+  | "upgrade-mismatch";
 
 export interface Problem {
   severity: "error" | "warning";

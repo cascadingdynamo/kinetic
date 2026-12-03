@@ -188,7 +188,8 @@ function v1ToV2(doc: Obj, newId: () => string, problems: Problem[]): Obj {
  * version comes back unchanged.
  *
  * The result parses to exactly what `migrate` gives with the same `newId` (same ids, same key
- * order); that is checked before returning, and a mismatch is a problem, never a wrong file.
+ * order); that is checked before returning, and a mismatch is an `upgrade-mismatch` problem
+ * (the file is fine, the upgrade couldn't be written), never a wrong file.
  */
 export function migrateText(
   text: string,
@@ -208,12 +209,13 @@ export function migrateText(
     return { text, fromVersion: mem.fromVersion, problems: mem.problems };
   }
   const refuse = (why: string): { problem: Problem } => ({
-    problem: bad("schema", `Couldn't write the upgrade to format 2 (${why})`, []),
+    problem: bad("upgrade-mismatch", `Couldn't write the upgrade to format 2 (${why})`, []),
   });
   let out: string;
+  let next = 0;
   try {
     out = v1ToV2Text(text, () => {
-      const id = drawn.shift();
+      const id = drawn[next++];
       if (id === undefined) throw new Error("ran out of keyframe ids");
       return id;
     });

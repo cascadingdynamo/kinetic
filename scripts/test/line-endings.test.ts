@@ -5,10 +5,16 @@
  * way to keep this test meaningful).
  */
 import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "../..");
+/** Folders whose files keep their bytes (CRLF, BOM): the v1 to v2 text-upgrade fixtures. */
+const KEPT_AS_WRITTEN = [
+  "packages/project/test/fixtures/v1/",
+  "packages/project/test/fixtures/v1-migrated/",
+];
 const env: NodeJS.ProcessEnv = { ...process.env };
 for (const k of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"]) delete env[k];
 const git = (...args: string[]) => execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
@@ -24,12 +30,19 @@ describe("line endings", () => {
   });
 
   it("no tracked text file in this checkout has CRLF line ends", () => {
-    // "i/lf w/crlf attr/... file" per file: the index, the working tree, the attributes. A file
-    // marked -text in .gitattributes keeps its bytes on purpose (the CRLF project fixture).
+    // "i/lf w/crlf attr/... <tab>path" per file: the index, the working tree, the attributes
     const crlf = git("ls-files", "--eol")
       .split("\n")
-      .filter((l) => /\bw\/(crlf|mixed)\b/.test(l) && !/\battr\/-text\b/.test(l));
+      .filter((l) => /\bw\/(crlf|mixed)\b/.test(l))
+      .filter((l) => !KEPT_AS_WRITTEN.some((dir) => l.includes(`\t${dir}`)));
     expect(crlf).toEqual([]);
+  });
+
+  it("keeps only the project-file fixtures byte for byte (-text), nothing broader", () => {
+    const lines = readFileSync(join(root, ".gitattributes"), "utf8")
+      .split("\n")
+      .filter((l) => /\s-text\b/.test(l));
+    expect(lines).toEqual(KEPT_AS_WRITTEN.map((dir) => `${dir}** -text`));
   });
 
   it("images, fonts, media, archives, wasm and pdf are binary, never converted", () => {

@@ -335,12 +335,26 @@ export interface JsonText {
   arrayAt(at: number): { start: number; end: number }[];
   /**
    * Adds `key: value` as the first member of `obj`, spaced like the object's own members (its
-   * colon, and the gap before its second member: the same line break and indent), else like the
-   * file.
+   * colon, and the separator `firstGap` finds); an empty object takes the file's colon.
    */
   insertFirst(obj: ObjectSpan, key: string, value: string): TextEdit;
   /** The text with `edits` applied; they must not overlap. */
   apply(edits: readonly TextEdit[]): string;
+}
+
+/**
+ * What goes between a member inserted first and the old first member: the gap before the
+ * object's second member when it has one; else a line break and the first member's indent when
+ * it stands on its own line (a blank line after "{" is not copied); else one space if the
+ * object's colon has a space after it, none if not.
+ */
+function firstGap(obj: ObjectSpan, colon: string): string {
+  const [first, second] = obj.members;
+  if (second) return second.gap;
+  const g = first?.gap ?? "";
+  const nl = g.lastIndexOf("\n");
+  if (nl >= 0) return (g.includes("\r\n") ? "\r\n" : "\n") + indentOnly(g.slice(nl + 1));
+  return /[ \t]$/.test(colon) ? " " : "";
 }
 
 export function readJsonText(text: string): JsonText {
@@ -357,8 +371,11 @@ export function readJsonText(text: string): JsonText {
         `${JSON.stringify(key)}${colon}${JSON.stringify(value)}`;
       if (!first) return { from: obj.open + 1, to: obj.open + 1, text: entry(style.colon) };
       const colon = cleanColon(text.slice(first.keyEnd, first.valueStart)) ?? style.colon;
-      const gap = obj.members[1]?.gap ?? (first.gap !== "" ? first.gap : style.sep);
-      return { from: first.keyStart, to: first.keyStart, text: `${entry(colon)},${gap}` };
+      return {
+        from: first.keyStart,
+        to: first.keyStart,
+        text: `${entry(colon)},${firstGap(obj, colon)}`,
+      };
     },
     apply(edits) {
       const sorted = [...edits].sort((a, b) => a.from - b.from);
