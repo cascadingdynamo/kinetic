@@ -5,9 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
-import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
+import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import {
   SegmentedControl,
   SegmentSelect,
@@ -134,11 +135,11 @@ describe("InlineNumber at rest", () => {
   });
   it("reserves room for the widest value, so its neighbours never move", () => {
     expect(html).toContain("--k-inline-num-ch:4");
-    expect(reservedDigits(0, 1439, 7)).toBe(4);
-    expect(reservedDigits(0, 99, 7)).toBe(2);
-    expect(reservedDigits(-100, 99, 7)).toBe(4);
-    expect(reservedDigits(-Infinity, Infinity, 12345)).toBe(5);
-    expect(reservedDigits(0, 0, 0)).toBe(1);
+    expect(reservedChars(0, 1439, 7)).toBe(4);
+    expect(reservedChars(0, 99, 7)).toBe(2);
+    expect(reservedChars(-100, 99, 7)).toBe(4);
+    expect(reservedChars(-Infinity, Infinity, 12345)).toBe(5);
+    expect(reservedChars(0, 0, 0)).toBe(1);
   });
   it("clamps what a custom parse reads, as it clamps a plain number", () => {
     const loose = (t: string) => (t === "?" ? undefined : Number(t));

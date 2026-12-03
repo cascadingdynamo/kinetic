@@ -224,6 +224,9 @@
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */
   --k-settings-number-w: 7em; /* a settings row's number field, next to its slider */
+  --k-num-name-w: 84px; /* an InlineNumber field's name column (a longer name ends in …) */
+  --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
+  --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-kit-tile-min: 200px; /* a showcase tile */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
   --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */

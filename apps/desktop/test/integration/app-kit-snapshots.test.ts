@@ -225,6 +225,134 @@ describe("kit snapshots", () => {
   });
 });
 
+/**
+ * InlineNumber's field form (look page option D) in the real window, on the showcase's fields,
+ * after the shots (they change the fields' values): the pointer and keys the unit tests can't
+ * reach. Fields, in order: X (px, open range), Rotation (step 0.5, -3600..3600), Letter spacing
+ * (mixed, a cut name), Blur (disabled).
+ */
+describe("InlineNumber field in the real window", () => {
+  const FIELD = "[data-kit-fields] > .k-inline-num--field";
+  const part = (i: number, sel: string) => JSON.stringify(`${FIELD}:nth-child(${i + 1}) ${sel}`);
+  const value = (i: number) =>
+    app.ui(`document.querySelector(${part(i, ".k-inline-num-field")}).value`);
+  const typing = (i: number) =>
+    app.ui(`document.activeElement === document.querySelector(${part(i, ".k-inline-num-field")})`);
+  const rect = async (i: number, sel: string) =>
+    (await app.ui(`(() => { const r = document.querySelector(${part(i, sel)}).getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height]; })()`)) as [number, number, number, number];
+  const centre = async (i: number, sel: string): Promise<[number, number]> => {
+    const r = await rect(i, sel);
+    return [Math.round(r[0] + r[2] / 2), Math.round(r[1] + r[3] / 2)];
+  };
+  const key = (keyCode: string, modifiers: ("shift" | "alt")[] = []) => {
+    app.input({ type: "keyDown", keyCode, modifiers });
+    if (keyCode.length === 1) app.input({ type: "char", keyCode, modifiers });
+    app.input({ type: "keyUp", keyCode, modifiers });
+  };
+  const click = ([x, y]: [number, number]) => {
+    app.input({ type: "mouseMove", x, y });
+    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  };
+  const settled = async (js: string, label: string) => app.waitFor(js, { label });
+
+  it("a click on the box types: Enter keeps, the focus goes back, the width holds", async () => {
+    const before = await rect(0, ".k-inline-num-box");
+    click(await centre(0, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
+    // the value is selected, so typing replaces it
+    expect(
+      await app.ui("document.activeElement.selectionEnd - document.activeElement.selectionStart"),
+    ).toBe(3);
+    for (const ch of "-1234") key(ch);
+    expect(await rect(0, ".k-inline-num-box")).toEqual(before);
+    key("Enter");
+    await vi.waitFor(async () => expect(await value(0)).toBe("-1234"), { timeout: INPUT_WAIT_MS });
+    expect(await typing(0)).toBe(false);
+    expect(await rect(0, ".k-inline-num-box")).toEqual(before);
+  });
+
+  it("Esc while typing puts the value back, and the click away after it keeps nothing", async () => {
+    click(await centre(0, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
+    key("5");
+    expect(await value(0)).toBe("5");
+    key("Escape");
+    await vi.waitFor(async () => expect(await value(0)).toBe("-1234"), { timeout: INPUT_WAIT_MS });
+    expect(await typing(0)).toBe(false);
+  });
+
+  it("dragging the name scrubs, 4 px a step", async () => {
+    const [x, y] = await centre(0, ".k-inline-num-name");
+    await app.drag([x, y], [x + 40, y], { steps: 10 });
+    expect(await value(0)).toBe("-1224");
+    expect(await typing(0)).toBe(false);
+  });
+
+  it("a press on the box that moves less than 4 px still types; more scrubs; Esc restores", async () => {
+    const [x, y] = await centre(1, ".k-inline-num-box");
+    await app.drag([x, y], [x + 3, y], { steps: 3 });
+    await vi.waitFor(async () => expect(await typing(1)).toBe(true), { timeout: INPUT_WAIT_MS });
+    expect(await value(1)).toBe("12.5");
+    key("Escape");
+    await vi.waitFor(async () => expect(await typing(1)).toBe(false), { timeout: INPUT_WAIT_MS });
+    // past the threshold it scrubs, and Esc before letting go puts the start value back
+    await app.drag([x, y], [x + 40, y], { steps: 10, esc: true });
+    expect(await value(1)).toBe("12.5");
+    expect(await typing(1)).toBe(false);
+    await app.drag([x, y], [x + 40, y], { steps: 10 });
+    expect(await value(1)).toBe("17.5");
+  });
+
+  it("with keyboard focus the arrows step (Shift ten) and typing replaces the value", async () => {
+    const field = `document.querySelector(${part(1, ".k-inline-num-field")})`;
+    await app.ui(`${field}.focus()`);
+    key("Down");
+    await settled(`${field}.value === "17.0"`, "one step down");
+    key("Down", ["shift"]);
+    await settled(`${field}.value === "12.0"`, "ten steps down");
+    for (const ch of "42") key(ch);
+    key("Enter");
+    await settled(`${field}.value === "42.0"`, "typed");
+    // the keyboard put the focus here: it stays, the value selected for the next entry
+    expect(await typing(1)).toBe(true);
+    await app.ui("document.activeElement.blur()");
+  });
+
+  it("the mixed field shows a dash; typing sets one value", async () => {
+    expect(await value(2)).toBe("–");
+    click(await centre(2, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(2)).toBe(true), { timeout: INPUT_WAIT_MS });
+    expect(await value(2)).toBe("");
+    for (const ch of "1.5") key(ch);
+    key("Enter");
+    await vi.waitFor(async () => expect(await value(2)).toBe("1.50"), { timeout: INPUT_WAIT_MS });
+  });
+
+  it("a cut name ends in an ellipsis inside its column", async () => {
+    const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
+    const [boxX] = await rect(2, ".k-inline-num-box");
+    expect(nameX + nameW).toBeLessThanOrEqual(boxX);
+    expect(
+      await app.ui(
+        `(() => { const n = document.querySelector(${part(2, ".k-inline-num-name")}); return n.scrollWidth > n.clientWidth; })()`,
+      ),
+    ).toBe(true);
+  });
+
+  it("a disabled field takes no focus, no typing and no scrub", async () => {
+    expect(await app.ui(`document.querySelector(${part(3, ".k-inline-num-field")}).disabled`)).toBe(
+      true,
+    );
+    click(await centre(3, ".k-inline-num-box"));
+    const [x, y] = await centre(3, ".k-inline-num-name");
+    await app.drag([x, y], [x + 40, y], { steps: 10 });
+    expect(await typing(3)).toBe(false);
+    expect(await value(3)).toBe("0");
+  });
+});
+
 function compareShotInMemory(a: Buffer, b: Buffer): { differing: number } {
   const x = PNG.sync.read(a);
   const y = PNG.sync.read(b);

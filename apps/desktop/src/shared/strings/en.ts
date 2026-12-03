@@ -2257,6 +2257,18 @@ export const en = {
     slot: "aria",
     note: "Accessible name of the region at the bottom right that holds the notifications (toasts).",
   },
+  // InlineNumber's field form (the Inspector's number fields): one block, moved whole when the
+  // strings file splits by area
+  "kit.inlineNumber.valueText": {
+    text: "{value} {unit}",
+    slot: "aria",
+    note: "What a screen reader says for the value of a number field with a unit: {value} is the number as shown (12.5), {unit} the unit after it (px, %, °). Change the order or the space if your language needs to.",
+  },
+  "kit.inlineNumber.mixed": {
+    text: "Mixed",
+    slot: "aria",
+    note: "What a screen reader says for the value of a number field when the selected clips have different values (the field shows a dash). Typing a number sets them all.",
+  },
   "sandbox-status.label": {
     text: "Sandbox off; install the .deb for full protection",
     slot: "status",

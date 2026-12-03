@@ -126,6 +126,8 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["label", 'Text<"aria">'],
     ["hint", 'Text<"tooltip">'],
     ["error", 'what: Text<"errorWhat">; fix: Text<"errorFix">'],
+    ["name", 'Text<"label">'],
+    ["unit", 'Text<"label">'],
   ],
 };
 

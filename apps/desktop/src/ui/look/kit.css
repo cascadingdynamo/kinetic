@@ -870,6 +870,100 @@ textarea {
   color: var(--k-bad);
 }
 
+/* The field form (an Inspector row, look page option D): the name, then a quiet value box with a
+   unit slot. Every part has a fixed width, so no value, unit or state moves anything. */
+.k-inline-num--field {
+  display: inline-grid;
+  grid-template-columns: var(--k-num-name-w) auto;
+  align-items: center;
+  gap: var(--k-space-2);
+  width: auto;
+  text-align: left;
+  vertical-align: middle;
+}
+/* A cut name's tooltip anchor fills the column, so the name inside it is cut at the column. */
+.k-inline-num--field > .k-tip-anchor {
+  min-width: 0;
+}
+.k-inline-num-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--k-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+/* The name is the scrub handle: the resize cursor says it drags sideways. */
+.k-inline-num--scrub .k-inline-num-name {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-inline-num--scrubbing .k-inline-num-name,
+.k-inline-num--scrub .k-inline-num-name:hover {
+  color: var(--k-text);
+}
+/* No border at rest, a border on hover and while scrubbing, the accent border while typing. */
+.k-inline-num-box {
+  display: inline-flex;
+  align-items: center;
+  height: var(--k-num-field-h);
+  padding: 0 var(--k-space-1) 0 var(--k-space-2);
+  border: var(--k-line-w) solid transparent;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  cursor: text;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-inline-num--scrub .k-inline-num-box {
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-inline-num-box:hover,
+.k-inline-num--scrubbing .k-inline-num-box {
+  border-color: var(--k-line-strong);
+}
+.k-inline-num--field .k-inline-num-box:focus-within {
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+  cursor: text;
+}
+.k-inline-num--field .k-inline-num-box:has([aria-invalid="true"]) {
+  border-color: var(--k-bad);
+}
+/* The input draws nothing of its own: the box shows hover, focus and error. */
+.k-inline-num-field {
+  width: calc(var(--k-inline-num-ch) * 1ch);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  cursor: inherit;
+}
+.k-inline-num-unit {
+  flex: none;
+  width: var(--k-num-unit-w);
+  padding-left: var(--k-space-1);
+  overflow: hidden;
+  color: var(--k-faint);
+  white-space: nowrap;
+}
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-name,
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-field {
+  color: var(--k-faint);
+}
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-box,
+.k-inline-num--field.k-inline-num--disabled .k-inline-num-box:hover {
+  border-color: transparent;
+  background: transparent;
+  cursor: default;
+}
+
 /* ---------- SegmentedControl ---------- */
 
 /* One grid of equal columns as wide as the widest option: choosing or disabling a segment never

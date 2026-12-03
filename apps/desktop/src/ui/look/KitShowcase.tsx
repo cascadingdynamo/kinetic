@@ -104,6 +104,9 @@ export function KitShowcase({
   const [name, setName] = useState("hello-short");
   const [fps, setFps] = useState(30);
   const [frame, setFrame] = useState(124);
+  const [x, setX] = useState(640);
+  const [rotation, setRotation] = useState(12.5);
+  const [spacing, setSpacing] = useState<number | null>(null);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
@@ -244,6 +247,48 @@ export function KitShowcase({
             />
             <span className="k-kit-frame-total"> / 1439</span>
           </span>
+        </div>
+        <div className="k-kit-grid" data-kit-fields>
+          <InlineNumber
+            name={u("X")}
+            value={x}
+            onCommit={setX}
+            unit={u("px")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type a number.") }}
+          />
+          <InlineNumber
+            name={u("Rotation")}
+            value={rotation}
+            onCommit={setRotation}
+            step={0.5}
+            min={-3600}
+            max={3600}
+            unit={u("°")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type -3600 to 3600.") }}
+          />
+          <InlineNumber
+            name={u("Letter spacing")}
+            value={spacing ?? 0}
+            mixed={spacing === null}
+            onCommit={setSpacing}
+            step={0.05}
+            unit={u("em")}
+            scrub
+            error={{ what: u("Not a number."), fix: u("Type a number.") }}
+          />
+          <InlineNumber
+            name={u("Blur")}
+            value={0}
+            onCommit={() => {}}
+            min={0}
+            max={100}
+            unit={u("px")}
+            scrub
+            disabled
+            error={{ what: u("Not a number."), fix: u("Type 0 to 100.") }}
+          />
         </div>
         <h3 className="k-kit-head">Choices</h3>
         <div className="k-kit-grid">
