@@ -81,7 +81,7 @@ export interface StepRange {
 
 /**
  * The value one arrow press away: `dir` steps of `step` (times stepMultiplier), rounded to the
- * field's decimals and kept in min..max. A step smaller than the field shows (Alt on a
+ * field's decimals and kept in min..max. A step smaller than the field shows (Ctrl on a
  * whole-number field) still moves it by its smallest shown unit.
  */
 export function stepValue(value: number, dir: 1 | -1, keys: StepKeys, r: StepRange): number {
@@ -140,7 +140,8 @@ export interface ScrubEvents {
   onStart(): void;
   /** A new value (only when it changed). */
   onValue(value: number): void;
-  /** The gesture ended: kept (true) or put back with Esc (false). */
+  /** The gesture ended: kept on release (true), or cancelled (false) by Esc, a lost pointer or
+      the field going away, with the start value put back. */
   onEnd(committed: boolean): void;
 }
 
@@ -157,7 +158,7 @@ export interface Scrub {
 
 /**
  * A scrub from a press at `o.x`. Each SCRUB_PX_PER_STEP pixels is one step at the speed of the
- * keys held during those pixels, so pressing or letting go of Shift or Alt part way never jumps.
+ * keys held during those pixels, so pressing or letting go of Shift or Ctrl part way never jumps.
  * The value is kept inside min..max as it goes, so turning back past an end moves it at once.
  */
 export function startScrub(o: ScrubStart, on: ScrubEvents): Scrub {

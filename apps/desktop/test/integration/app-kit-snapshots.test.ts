@@ -309,8 +309,20 @@ describe("InlineNumber field in the real window", () => {
     const name = await rect(0, ".k-inline-num-name");
     const box = await rect(0, ".k-inline-num-box");
     const next = await rect(1, ".k-inline-num-name");
+    const zIndex = () =>
+      app.ui(`getComputedStyle(document.querySelector(${part(0, ".k-inline-num-box")})).zIndex`);
+    // at rest and within its room, the box is not raised over its neighbours
+    expect(await zIndex()).toBe("auto");
     click(await centre(0, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     type("-1234567890");
+    await app.waitFor(`${input(0)}.value === "-1234567890"`, { label: "typed" });
+    // while typing, the caret has a character of room: the first character is never cut off
+    expect(
+      await app.ui(
+        `${input(0)}.scrollWidth <= ${input(0)}.clientWidth && ${input(0)}.scrollLeft === 0`,
+      ),
+    ).toBe(true);
     key("Enter");
     await shows(0, "-1234567890");
     const wide = await rect(0, ".k-inline-num-box");
@@ -320,6 +332,9 @@ describe("InlineNumber field in the real window", () => {
     expect(await app.ui(`${input(0)}.scrollWidth <= ${input(0)}.clientWidth`)).toBe(true);
     expect(await rect(0, ".k-inline-num-name")).toEqual(name);
     expect(await rect(1, ".k-inline-num-name")).toEqual(next);
+    // wider than its room: raised over the name it covers
+    await app.ui("(document.activeElement.blur(), true)");
+    expect(await zIndex()).toBe("1");
   });
 
   it("Esc while typing puts the value back, and the click away after it keeps nothing", async () => {

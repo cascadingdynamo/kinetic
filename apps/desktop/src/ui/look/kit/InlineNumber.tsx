@@ -19,9 +19,10 @@
  * quiet value box (no border at rest, a border on hover, the accent border while typing) and a
  * unit slot of fixed width. With `scrub`, dragging the name changes the value (ew-resize cursor),
  * and so does dragging the box once the pointer has moved BOX_SCRUB_PX; a click on the box that
- * does not move starts typing. Shift scrubs and steps ten times as fast, Alt a tenth. A scrub is
- * one gesture (`onGestureStart`, live `onCommit`s, `onGestureEnd(true)`); Esc during it puts the
- * start value back and ends it with `onGestureEnd(false)`. The box is a spin button (named by
+ * does not move starts typing. Shift scrubs and steps ten times as fast, Ctrl a tenth (not Alt,
+ * which Linux desktops take for moving the window). A scrub is one gesture (`onGestureStart`,
+ * live `onCommit`s, `onGestureEnd(true)` on release); Esc, a lost pointer or the field going away
+ * cancel it: the start value is committed again and it ends with `onGestureEnd(false)`. The box is a spin button (named by
  * the name shown): Tab focuses it with the value selected, so typing replaces it; arrows step;
  * Enter keeps what was typed, Esc puts the value back; a click away keeps a valid entry. After
  * a click opened it, Enter and Esc give the focus back to where it was. `mixed` shows a dash
@@ -523,13 +524,17 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const unitCut = useIsCut(unitEl, [unit]);
   const scrubs = scrub && !disabled;
   const reserve = chars ?? reservedChars(min, max, value, decimals, FIELD_OPEN_CHARS);
+  const len = Math.max(reserve, text.length + (focused ? 1 : 0));
   // A longer value or entry grows the box to the left, over the name: nothing beside it moves.
   const style = {
     "--k-inline-num-ch": reserve,
-    "--k-inline-num-len": Math.max(reserve, text.length),
+    // while typing, one more character of room for the caret, so the first one is never cut
+    "--k-inline-num-len": len,
   } as CSSProperties;
   const cls =
     "k-inline-num k-inline-num--field" +
+    // raised over the name only while it is wider than its room (an overlay), not always
+    (len > reserve ? " k-inline-num--over" : "") +
     (scrubs ? " k-inline-num--scrub" : "") +
     (scrubbing ? " k-inline-num--scrubbing" : "") +
     (disabled ? " k-inline-num--disabled" : "") +

@@ -907,10 +907,10 @@ textarea {
 }
 /* No border at rest, a border on hover and while scrubbing, the accent border while typing. A
    value or entry wider than the room grows the box to the left over the name, as an overlay:
-   its column keeps its width, so nothing beside it moves. */
+   its column keeps its width, so nothing beside it moves. It is raised only then (and while it
+   has the focus, so its ring is drawn over a neighbour), never at rest. */
 .k-inline-num-box {
   position: relative;
-  z-index: var(--k-z-raise);
   display: inline-flex;
   align-items: center;
   justify-self: end;
@@ -922,6 +922,10 @@ textarea {
   background: var(--k-panel-2);
   cursor: text;
   transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-inline-num--over .k-inline-num-box,
+.k-inline-num-box:focus-within {
+  z-index: var(--k-z-raise);
 }
 .k-inline-num--scrub .k-inline-num-box {
   cursor: ew-resize;
