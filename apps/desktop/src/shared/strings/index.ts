@@ -1,8 +1,8 @@
-import { en } from "./en.js";
+import { en } from "./en/index.js";
 import { formatMessage, MessageError, strict } from "./format.js";
 import type { UiText, Values } from "./types.js";
 
-export { en } from "./en.js";
+export { en } from "./en/index.js";
 export { checkMessage, formatMessage, MessageError } from "./format.js";
 export type { Slot, StringEntry, UiText, Values } from "./types.js";
 

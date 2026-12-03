@@ -6,10 +6,9 @@
  * (`registerExtensionCommand`).
  */
 import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
-import { registerProjectCommands } from "../commands/project.js";
 import { createKineticApi } from "../extension-api/host.js";
 import { registerOutputStatus } from "../output/status.js";
-import { registerPlaybackCommands } from "../panels/preview/commands.js";
+import { COMMAND_AREAS } from "./command-areas.js";
 
 let failure: { error: unknown } | undefined;
 
@@ -26,8 +25,7 @@ export function startCore(): () => void {
   const offs: (() => void)[] = [];
   failure = undefined;
   try {
-    offs.push(registerProjectCommands());
-    offs.push(registerPlaybackCommands());
+    for (const register of COMMAND_AREAS) offs.push(register());
     offs.push(registerOutputStatus(createKineticApi("output")));
     offs.push(registerBuiltInCheckSources(createKineticApi("checks")));
   } catch (e) {
