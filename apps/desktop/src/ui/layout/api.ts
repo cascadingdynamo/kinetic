@@ -363,12 +363,20 @@ function doDrop(
   return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
 }
 
+/** A modal dialog (Settings, a prompt) is over the dock: its Ctrl shortcuts still run, but the
+    dock behind it is not the user's to change then. The command palette doesn't count: it runs
+    its command as it closes (`moveShownTab` waits for it). */
+function modalOverDock(): boolean {
+  const m = document.querySelector("dialog:modal");
+  return !!m && !m.querySelector("[data-palette]");
+}
+
 /** Move tab left / right's move (#87): the shown tab of the group holding the keyboard (a tab or
     the panel in it), else of the active group, one place `dir`; null when it is at that end, alone,
     a group is maximised (the move chooser's rule) or a tab is being dragged. */
 function shownTabMove(dir: -1 | 1): { panelId: string; drop: Drop } | null {
   const d = dock;
-  if (!d || dragging || d.api.hasMaximizedGroup()) return null;
+  if (!d || dragging || d.api.hasMaximizedGroup() || modalOverDock()) return null;
   const a = document.activeElement;
   const held = a && d.el.contains(a) ? d.api.groups.find((g) => g.element.contains(a)) : undefined;
   const gid = (held ?? d.api.activeGroup)?.id;
@@ -774,13 +782,15 @@ export const layout = {
   /** Move tab left (-1) / right (+1): the focused group's shown tab one place, through the drop
       path (`doDrop`: the slide, the announcement, the saved layout). The keyboard stays on the
       moved tab when it was on a tab; otherwise it stays where it was. Run from the palette, it
-      waits for the palette to close and give focus back first. */
+      waits for the palette to close and give focus back first; behind any other modal dialog it
+      is off, and a dialog still open after the wait leaves the dock alone. */
   moveShownTab(dir: -1 | 1): void {
     const go = (tries: number) => {
       const d = dock;
       if (!d) return;
-      if (document.querySelector("dialog:modal") && tries > 0) {
-        requestAnimationFrame(() => go(tries - 1));
+      if (document.querySelector("dialog:modal")) {
+        // the palette still closing; one that stays (or another dialog) leaves the dock alone
+        if (tries > 0) requestAnimationFrame(() => go(tries - 1));
         return;
       }
       const m = shownTabMove(dir);

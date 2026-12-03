@@ -672,6 +672,37 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
+  it("off behind a modal dialog (Settings), but listed in Ctrl+K and run once the palette closes", async () => {
+    const a = await stacked();
+    const order = ["checks", "inspector", "output", "timeline"];
+    // Settings open: a modal over the dock, which the keys must not reach behind
+    press(a, ",", ["control"]);
+    await a.waitFor("!!document.querySelector('dialog:modal')", { label: "settings open" });
+    expect(await a.ui(`${L}.canMoveShownTab(1)`)).toBe(false);
+    moveTab(a, "right");
+    await a.settle();
+    expect(await a.ui(ORDER)).toEqual(order);
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('dialog:modal')", { label: "settings closed" });
+    await a.settle();
+    expect(await a.ui(ORDER)).toEqual(order);
+    // the palette lists it (it runs its command as it closes) and the move happens after
+    press(a, "K", ["control"]);
+    await a.waitFor("!!document.querySelector('[data-palette]')", { label: "palette open" });
+    expect(await a.ui(`${L}.canMoveShownTab(1)`)).toBe(true);
+    const titles = `[...document.querySelectorAll('[data-palette] .k-palette-title')].map((t) => t.textContent)`;
+    await a.ui(
+      `(() => { const f = document.querySelector('[data-palette] input');
+        const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+        set.call(f, 'move tab right'); f.dispatchEvent(new Event('input', { bubbles: true })); })()`,
+    );
+    await a.waitFor(`${titles}[0] === "Move tab right"`, { label: "Move tab right listed first" });
+    enter(a);
+    await a.waitFor(`(${SAID}) === "Live Checks is now after Inspector"`, { label: "moved" });
+    expect(await a.ui(ORDER)).toEqual(["inspector", "checks", "output", "timeline"]);
+    expect(await a.errors()).toEqual([]);
+  });
+
   it("in a strip with hidden tabs, the moved tab stays shown and the shown set stays", async () => {
     const { a } = await narrowStrip(2);
     expect(await a.ui(SHOWN)).toEqual(["checks", "inspector"]);
