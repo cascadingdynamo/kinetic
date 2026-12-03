@@ -4,8 +4,10 @@
  * file) would otherwise run out a test's budget of fake time before the disk is done. It never
  * waits on a fake timer (a delete or rename tried again waits on one, which only moving the clock
  * ends). Every `FileIo` step counts as in flight, not only the writes and renames: reads, checks
- * and deletes too. A step still running after `stepWaitMs` of real time fails the test, naming
- * the step.
+ * and deletes too. So does any other file request of this thread under way (Node's `FSReq*`
+ * resources): the steps the app takes outside the seam on purpose (`syncFolder`'s folder flush)
+ * or not through it yet (a stat, a backup check), and the test's own. A step still running after
+ * `stepWaitMs` of real time fails the test, naming the step.
  *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */
@@ -18,6 +20,11 @@ export const STEP_WAIT_MS = 10_000;
 const TICKS = 20;
 
 const realTick = () => new Promise<void>((r) => setImmediate(r));
+/** File requests of this thread under way, whoever made them (through the io or not). */
+const fsRequests = () =>
+  process
+    .getActiveResourcesInfo()
+    .filter((r) => r.startsWith("FSReq") || r === "FileHandleCloseReq");
 const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
 
 export interface FakeTimeIo {
@@ -68,11 +75,11 @@ export function fakeTimeIo(
   async function settle(): Promise<void> {
     const start = nowMs();
     for (let i = 0; i < TICKS; i++) await realTick();
-    while (running.size > 0) {
-      if (nowMs() - start >= stepWaitMs)
-        throw new Error(
-          `file step ${[...running.values()].join(", ")} still running after ${stepWaitMs} ms`,
-        );
+    while (running.size > 0 || fsRequests().length > 0) {
+      if (nowMs() - start >= stepWaitMs) {
+        const steps = [...running.values(), ...(running.size > 0 ? [] : fsRequests())];
+        throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);
+      }
       await realTick();
     }
     for (let i = 0; i < TICKS; i++) await realTick();

@@ -1,4 +1,9 @@
 /** `fakeTimeIo`: fake time moves on only while no file step is in flight, and a hung step is named. */
+import { execFileSync } from "node:child_process";
+import { closeSync, mkdtempSync, openSync, rmSync } from "node:fs";
+import * as fsp from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
@@ -36,6 +41,34 @@ describe("fakeTimeIo", () => {
     expect(at200).toBe(true);
     expect(t.busy()).toBe(0);
   });
+
+  // a FIFO's open waits for the other end: a file request that stays in flight until we say
+  it.skipIf(process.platform === "win32")(
+    "holds fake time still while a file request outside the io is in flight (a folder flush, a stat)",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-fti-"));
+      try {
+        const fifo = join(dir, "pipe");
+        execFileSync("mkfifo", [fifo]);
+        const t = fakeTimeIo();
+        let at200 = false;
+        setTimeout(() => {
+          at200 = true;
+        }, 200);
+        const reading = fsp.open(fifo, "r");
+        const moving = t.advance(1000);
+        await realWait(60);
+        expect(at200).toBe(false);
+        const writer = openSync(fifo, "w");
+        await (await reading).close();
+        closeSync(writer);
+        await moving;
+        expect(at200).toBe(true);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 
   it("advanceUntil gives false when the flag never sets, true when it does", async () => {
     const t = fakeTimeIo();
