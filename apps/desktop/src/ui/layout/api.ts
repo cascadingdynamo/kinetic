@@ -288,11 +288,12 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
     the one truth. (Dockview's own removal of an emptied group evens out the whole row or column,
     and its clamp to a raised minimum takes the px where it likes: neither is what the plan drew.)
     `base`, the tree the drop was planned on (a menu's, a drag's): when the dock is no longer
-    that tree, nothing is done. Then the groups
-    slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
-    focus when the move came from the keyboard (`via`), and the result sentence is
-    announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
-    isn't drawn yet), or null when the drop can't be done. */
+    that tree, nothing is done. A preview's chip is taken away first, so no tab is still moved
+    over for it while the tabs move and are measured. Then the groups slide (a new group fades
+    in), the moved panel's group is made active, its tab gets the keyboard focus when the move
+    came from the keyboard (`via`), and the result sentence is announced. Returns where the
+    moved tab is drawn now (for the ghost to fly to; null when it isn't drawn yet), or null when
+    the drop can't be done. */
 function doDrop(
   panelId: string,
   drop: Drop,
@@ -307,6 +308,9 @@ function doDrop(
   const next = droppedTree(tree, panelId, drop);
   if (!next) return null;
   const from = panel.group.id;
+  // a preview's chip (a drag's, a menu's) has moved tabs over by a transform: give the room
+  // back first, so the tabs move from, and are measured at, their own places
+  ov().dropChip();
   const before = d.rectsByPanel();
   const gap = d.gap();
   const floors = floorsFor(next, minOf, gap);

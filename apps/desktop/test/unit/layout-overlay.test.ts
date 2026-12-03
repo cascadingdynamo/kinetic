@@ -424,6 +424,26 @@ describe("overlay: motion", () => {
     }
   });
 
+  it("dropChip takes the chip (and the room it made) out of the view now; the rest stays", () => {
+    vi.stubGlobal("document", {
+      createElement: () => ({ className: "", remove: () => {} }),
+      body: { append: () => {} },
+    });
+    try {
+      const o = createOverlay();
+      const v = V.tab as OverlayView;
+      expect(v.chip).not.toBeNull();
+      o.render(v);
+      o.dropChip();
+      expect(get?.().view).toEqual({ ...v, chip: null });
+      o.render(null);
+      o.dropChip(); // nothing drawn: stays nothing
+      expect(get?.().view).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("announce feeds the live region", () => {
     vi.stubGlobal("document", {
       createElement: () => ({ className: "", remove: () => {} }),

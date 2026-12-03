@@ -80,6 +80,32 @@ function reportSlowStart(line: string): void {
 export const ANIMATIONS_DONE = `document.getAnimations().every((x) => x.playState !== "running" ||
   x.effect?.getComputedTiming().iterations === Infinity)`;
 
+/** Starts recording, on every frame, the tabs of the strip holding panel `id`: each tab's panel
+    and its painted left edge within the strip (transforms included), as one string per frame.
+    Stop it and read the frames with STRIP_FRAMES. */
+export const RECORD_STRIP = (id: string) => `(() => {
+  const frames = (window.__stripFrames = []);
+  window.__stripRec = true;
+  const tick = () => {
+    const s = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]')?.closest('.dv-tabs-container');
+    if (s) {
+      const o = s.getBoundingClientRect().left;
+      frames.push([...s.querySelectorAll('.k-tab')].map((t) =>
+        t.dataset.panel + '@' + Math.round(t.getBoundingClientRect().left - o)).join(' '));
+    }
+    if (window.__stripRec && frames.length < 600) requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true; })()`;
+/** Stops RECORD_STRIP and returns its frames. */
+export const STRIP_FRAMES = "(window.__stripRec = false, window.__stripFrames)";
+/** The frames of a STRIP_FRAMES recording that show the tabs in the order of `last` (the settled
+    strip) but not where `last` has them: a tab drawn away from its place, then moving to it. */
+export function shiftedFrames(frames: string[], last: string): string[] {
+  const order = (f: string) => f.replace(/@-?\d+/g, "");
+  return frames.filter((f) => order(f) === order(last) && f !== last);
+}
+
 export interface WaitOptions {
   /** How long to poll before failing (default INPUT_WAIT_MS). */
   timeoutMs?: number;

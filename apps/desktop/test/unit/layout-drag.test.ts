@@ -427,6 +427,60 @@ describe("drag: hit order", () => {
     });
   });
 
+  it("the own strip of a group of three: the index skips the lifted tab, the chip's slot counts it", () => {
+    const tree = split(
+      "col",
+      [
+        split(
+          "row",
+          [leaf("g2", ["problems", "inspector", "checks"]), leaf("g1", ["preview"])],
+          [0.3, 0.7],
+        ),
+        leaf("g4", ["timeline"]),
+      ],
+      [0.68, 0.32],
+    );
+    const t = setup(tree);
+    const g2 = t.box("g2");
+    const y = g2.y + 10;
+    // problems | inspector | checks: mids at +40, +120 and +200; Inspector (the middle) is lifted
+    t.pick("inspector");
+    // past Checks' mid: after Checks (index 2 without Inspector), the chip at the strip's end
+    t.m.move(t.pt(g2.x + 220, y));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 2 });
+    expect(t.view()?.chip).toEqual({ group: "g2", index: 3, title: "Inspector", w: TAB_W });
+    // between Problems and Inspector, and between Inspector and Checks: its own place, home
+    t.m.move(t.pt(g2.x + 80, y));
+    expect(t.target()).toEqual({ k: "home" });
+    expect(t.view()?.chip).toBeNull();
+    t.m.move(t.pt(g2.x + 180, y));
+    expect(t.target()).toEqual({ k: "home" });
+    // before Problems: first, the chip before Problems
+    t.m.move(t.pt(g2.x + 20, y));
+    expect(t.target()).toEqual({ k: "tab", group: "g2", index: 0 });
+    expect(t.view()?.chip).toEqual({ group: "g2", index: 0, title: "Inspector", w: TAB_W });
+    t.m.release(t.pt(g2.x + 20, y));
+    expect(t.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "inspector",
+      drop: { k: "tab", group: "g2", index: 0 },
+    });
+
+    // Problems (first) between Inspector and Checks: index 1 without it, the chip mid-strip at
+    // slot 2 (Problems is still drawn, dashed, at slot 0)
+    const u = setup(tree);
+    u.pick("problems");
+    u.m.move(u.pt(g2.x + 160, y));
+    expect(u.target()).toEqual({ k: "tab", group: "g2", index: 1 });
+    expect(u.view()?.chip).toEqual({ group: "g2", index: 2, title: "Problems", w: TAB_W });
+    u.m.release(u.pt(g2.x + 160, y));
+    expect(u.ends.at(-1)).toEqual({
+      kind: "apply",
+      panelId: "problems",
+      drop: { k: "tab", group: "g2", index: 1 },
+    });
+  });
+
   it("a band beats the panel body under it", () => {
     const t = setup();
     t.pick("timeline");

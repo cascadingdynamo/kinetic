@@ -8,7 +8,15 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  RECORD_STRIP,
+  STRIP_FRAMES,
+  shiftedFrames,
+} from "./app-harness.js";
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Pt = [number, number];
@@ -373,12 +381,35 @@ describe.each([
       `${AT(at)} && !!document.querySelector('.k-drag-chip[data-index="0"][data-rect]')`,
       "the chip before Preview",
     );
+    // where the ghost flies on release: the first place its snap-back puts it
+    await a.ui(`(() => { window.__snapTo = null; const layer = document.querySelector('.k-drag-layer');
+      const look = () => { const g = layer.querySelector('.k-drag-ghost.is-returning');
+        if (g && !window.__snapTo) window.__snapTo = g.dataset.at; };
+      window.__snapWatch = new MutationObserver(look);
+      window.__snapWatch.observe(layer, { subtree: true, childList: true, attributes: true });
+      return true; })()`);
+    await a.ui(RECORD_STRIP("preview"));
     await release(at, "reorder");
-    expect((await ui<Tab[]>(STRIP_TABS("preview"))).map((t) => t.panel)).toEqual([
-      "checks",
-      "preview",
-    ]);
+    await until(ANIMATIONS_DONE, "the ghost home and nothing moving");
+    const frames = await ui<string[]>(STRIP_FRAMES);
+    await a.ui("window.__snapWatch.disconnect(), true");
+    const after = await ui<Tab[]>(STRIP_TABS("preview"));
+    expect(after.map((t) => t.panel)).toEqual(["checks", "preview"]);
     await until(`(${SAID}) === "Live Checks is now the first tab"`, "the reorder announced");
+    // the ghost flies to where Live Checks settles, not a chip's width right of it
+    const tab = await ui<Rect>(
+      `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"]').getBoundingClientRect();
+        return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`,
+    );
+    const snap = (await ui<string | null>("window.__snapTo"))?.split(",").map(Number);
+    expect(snap, "the ghost flew back").toBeTruthy();
+    const [sx, sy] = snap as [number, number];
+    expect(Math.abs(sx - tab.x), `snap ${snap} vs tab ${JSON.stringify(tab)}`).toBeLessThanOrEqual(
+      1,
+    );
+    expect(Math.abs(sy - tab.y)).toBeLessThanOrEqual(1);
+    // and no tab is drawn away from its new place and then moves to it (no content shift)
+    expect(shiftedFrames(frames, frames.at(-1) as string)).toEqual([]);
   });
 
   it("Timeline onto Preview's bottom seam, then a slide right: the bar covers Preview, then Preview and Inspector; the slot's top edge stays on the seam; it lands under both", async () => {
