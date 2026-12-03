@@ -209,17 +209,27 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
 export const KEYFRAMES_KEYS = ["keyframes"] as const;
 export const KEYFRAME_KEYS = ["id", "frame", "value", "easing"] as const;
 
-const PROP_KINDS: readonly string[] = [
-  "text",
-  "number",
-  "int",
-  "color",
-  "boolean",
-  "select",
-  "asset",
-  "list",
-  "object",
-];
+/**
+ * How each kind behaves when keyframed: `interp` is how a value between two keys is found
+ * (`discrete` holds the earlier key's value until the next key's frame, `none` cannot be
+ * keyframed), `animatableByDefault` is whether `p.*()` makes it animatable unless told otherwise.
+ */
+export const PROP_KIND_TRAITS: Record<
+  PropKind,
+  { interp: "number" | "int" | "color" | "discrete" | "none"; animatableByDefault: boolean }
+> = {
+  text: { interp: "none", animatableByDefault: false },
+  number: { interp: "number", animatableByDefault: true },
+  int: { interp: "int", animatableByDefault: true },
+  color: { interp: "color", animatableByDefault: true },
+  boolean: { interp: "none", animatableByDefault: false },
+  select: { interp: "discrete", animatableByDefault: true },
+  asset: { interp: "discrete", animatableByDefault: true },
+  list: { interp: "none", animatableByDefault: false },
+  object: { interp: "none", animatableByDefault: false },
+};
+
+const PROP_KINDS: readonly string[] = Object.keys(PROP_KIND_TRAITS);
 
 /**
  * Why `v` is not a usable PropDef (as made by `p.*()`), or undefined if it is. Checked when a
