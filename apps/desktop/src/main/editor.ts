@@ -6,9 +6,16 @@
  * Electron-free, so it is unit-testable.
  */
 import { spawn } from "node:child_process";
+import { statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { NO_EDITOR } from "../shared/messages.js";
+import {
+  EditorLaunchError,
+  findWindowsProgram,
+  type WinLaunch,
+  windowsLaunch,
+} from "./win-command.js";
 
 /** Splits a command like a shell would for quotes and backslashes, and does nothing else. */
 export function splitCommand(template: string): string[] {
@@ -131,9 +138,25 @@ export interface EditorDeps {
   onPath?: (name: string) => Promise<boolean>;
 }
 
-/** True when `name` is an executable file in a PATH folder. */
-export async function programOnPath(name: string): Promise<boolean> {
-  for (const d of (process.env.PATH ?? "").split(delimiter)) {
+const isFile = (p: string): boolean => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * True when `name` is an executable file in a PATH folder. On Windows, as Windows looks: with
+ * each PATHEXT extension, so `code` finds VS Code's code.cmd (not the shell script beside it).
+ */
+export async function programOnPath(
+  name: string,
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  if (platform === "win32") return findWindowsProgram(name, env, isFile) !== null;
+  for (const d of (env.PATH ?? "").split(delimiter)) {
     if (d === "") continue;
     try {
       await access(join(d, name), constants.X_OK);
@@ -145,13 +168,44 @@ export async function programOnPath(name: string): Promise<boolean> {
   return false;
 }
 
-/** Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start. */
+/** What `spawnDetached` passes to spawn on this platform (exported for tests). */
+export function launchFor(
+  cmd: string,
+  args: string[],
+  platform: NodeJS.Platform = process.platform,
+  env: NodeJS.ProcessEnv = process.env,
+  exists: (path: string) => boolean = isFile,
+): WinLaunch {
+  return platform === "win32"
+    ? windowsLaunch(cmd, args, env, exists)
+    : { file: cmd, args, verbatim: false };
+}
+
+/**
+ * Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start.
+ * On Windows a .cmd or .bat editor (VS Code's code.cmd) starts through cmd.exe with its arguments
+ * quoted for it (win-command.ts), in a hidden console window.
+ */
 export function spawnDetached(cmd: string, args: string[]): Promise<void> {
   return new Promise((ok, fail) => {
-    const child = spawn(cmd, args, { detached: true, stdio: "ignore", shell: false });
-    child.once("error", () =>
-      fail(new Error(`Couldn't start your editor (${cmd}). Check the editor command in settings.`)),
-    );
+    const cannot = () =>
+      new Error(`Couldn't start your editor (${cmd}). Check the editor command in Settings.`);
+    let child: ReturnType<typeof spawn>;
+    try {
+      const l = launchFor(cmd, args);
+      child = spawn(l.file, l.args, {
+        detached: true,
+        stdio: "ignore",
+        shell: false,
+        ...(l.env ? { env: { ...process.env, ...l.env } } : {}),
+        ...(l.verbatim ? { windowsVerbatimArguments: true, windowsHide: true } : {}),
+      });
+    } catch (e) {
+      // spawn itself can throw (EINVAL on Windows); never show that raw text
+      fail(e instanceof EditorLaunchError ? e : cannot());
+      return;
+    }
+    child.once("error", () => fail(cannot()));
     child.once("spawn", () => {
       child.unref();
       ok();

@@ -28,7 +28,8 @@ Milestones in bold; the other releases are smaller work.
 Smaller work, built in parallel, shipped as one release.
 - **Drag and dock** from the approved prototype, with the built-in safe-zone library. Branch `drag-dock`; Part of [#8](https://github.com/cascadingdynamo/kinetic/issues/8).
 - **Settings registry** ([#22](https://github.com/cascadingdynamo/kinetic/issues/22)) and **strings file** ([#21](https://github.com/cascadingdynamo/kinetic/issues/21)) with the approved copy guide. Branch `settings-strings`, which brings in the copy guide (branch docs/copy-guide). Its later tasks wait for drag and dock to merge.
-- **Windows CI for the dev tooling** ([#39](https://github.com/cascadingdynamo/kinetic/issues/39)): a `windows-latest` job when tooling files change, and the Windows bugs it found (hooks never installed, CRLF checkouts, the lock CLI's arguments, a renamed project folder going unnoticed). Branch `ci/windows-tooling`, PR [#80](https://github.com/cascadingdynamo/kinetic/pull/80).
+- **Windows CI for the dev tooling** ([#39](https://github.com/cascadingdynamo/kinetic/issues/39)): a `windows-latest` job when tooling files change, and the Windows bugs it found (hooks never installed, CRLF checkouts, the lock CLI's arguments, a renamed project folder going unnoticed). Branch `ci/windows-tooling`, PR [#80](https://github.com/cascadingdynamo/kinetic/pull/80) (merged).
+- **Windows-parity fixes** found by the PR #80 review: "Open in editor" starts VS Code's `code.cmd` ([#82](https://github.com/cascadingdynamo/kinetic/issues/82)), a Windows logoff or shutdown no longer shows "closed unexpectedly" ([#83](https://github.com/cascadingdynamo/kinetic/issues/83)), and an export removes the `.partial` a killed export left ([#84](https://github.com/cascadingdynamo/kinetic/issues/84)). Branch `fix/windows-parity`.
 
 ## Next, in this order
 
