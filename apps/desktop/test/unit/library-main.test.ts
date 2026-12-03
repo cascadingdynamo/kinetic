@@ -9,6 +9,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   unlinkSync,
@@ -101,15 +102,19 @@ describe("listSafeZoneSets", () => {
     ]);
   });
 
-  it("lists in name order ignoring case, with a stable tiebreak", async () => {
-    for (const n of ["b.json", "B.json", "a.json", "C.json"]) put(n);
-    expect((await listSafeZoneSets(lib)).map((e) => e.file)).toEqual([
-      "a.json",
-      "B.json",
-      "b.json",
-      "C.json",
-    ]);
-  });
+  // b.json and B.json are one file where names ignore case (Windows, macOS)
+  it.skipIf(process.platform === "win32" || process.platform === "darwin")(
+    "lists in name order ignoring case, with a stable tiebreak",
+    async () => {
+      for (const n of ["b.json", "B.json", "a.json", "C.json"]) put(n);
+      expect((await listSafeZoneSets(lib)).map((e) => e.file)).toEqual([
+        "a.json",
+        "B.json",
+        "b.json",
+        "C.json",
+      ]);
+    },
+  );
 
   it("a file over 256 KB is skipped with its reason", async () => {
     put("big.json", " ".repeat(SAFE_ZONES_FILE_MAX + 1));
@@ -130,13 +135,17 @@ describe("listSafeZoneSets", () => {
     ]);
   });
 
-  it("a symlink to /dev/zero or a folder outside is refused before anything is opened", async () => {
-    symlinkSync("/dev/zero", join(lib, "zero.json"));
-    symlinkSync(root, join(lib, "up.json"));
-    const r = await listSafeZoneSets(lib);
-    expect(errorOf(r, "zero.json")).toBe("It's a link to a file outside the safe zones folder.");
-    expect(errorOf(r, "up.json")).toBe("It's a link to a file outside the safe zones folder.");
-  });
+  // Windows has no /dev/zero: the link would lead nowhere
+  it.skipIf(process.platform === "win32")(
+    "a symlink to /dev/zero or a folder outside is refused before anything is opened",
+    async () => {
+      symlinkSync("/dev/zero", join(lib, "zero.json"));
+      symlinkSync(root, join(lib, "up.json"));
+      const r = await listSafeZoneSets(lib);
+      expect(errorOf(r, "zero.json")).toBe("It's a link to a file outside the safe zones folder.");
+      expect(errorOf(r, "up.json")).toBe("It's a link to a file outside the safe zones folder.");
+    },
+  );
 
   it("a loop of links is skipped with its own reason", async () => {
     symlinkSync("b.json", join(lib, "a.json"));
@@ -380,7 +389,12 @@ describe("readSafeZoneFile refuses names that leave the folder", () => {
 
   it("a plain name inside is read", async () => {
     put("x.json");
-    expect(await readSafeZoneFile(lib, "x.json")).toEqual({ file: "x.json", json: SET });
+    // readSafeZoneFile takes the folder's real path, as listSafeZoneSets passes it (on Windows
+    // the temp folder's own path may hold a short 8.3 name that realpath spells out in full)
+    expect(await readSafeZoneFile(realpathSync(lib), "x.json")).toEqual({
+      file: "x.json",
+      json: SET,
+    });
   });
 });
 
