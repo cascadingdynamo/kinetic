@@ -22,7 +22,12 @@ import {
   type OverlayView,
 } from "../../src/ui/layout/drag.js";
 import { type Cand, type Line, planSplit, planTab, seamLines } from "../../src/ui/layout/seams.js";
-import { dropTargets, type MoveStep, moveSteps } from "../../src/ui/layout/targets.js";
+import {
+  dropTargets,
+  type MoveStep,
+  moveSteps,
+  shownTabStep,
+} from "../../src/ui/layout/targets.js";
 import { tokenPx } from "./look-scan.js";
 
 const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
@@ -548,5 +553,33 @@ describe("dropView: a menu's preview draws the drag's marks for the drop", () =>
       "Inspector",
     );
     expect(b?.chip).toMatchObject({ group: "g2", index: 0 });
+  });
+});
+
+describe("moving the shown tab one place (#87)", () => {
+  const tree = () =>
+    split("row", [leaf("g1", ["a", "b", "c"], "b"), leaf("g2", ["d"])], [0.5, 0.5]);
+  const order = (t: DockTree | null, g: string) => t && leavesOf(t).find((l) => l.id === g)?.tabs;
+
+  it("left and right make a reorder in the group with the planner's own index", () => {
+    const t = tree();
+    const left = shownTabStep(t, "g1", -1);
+    expect(left).toEqual({ panelId: "b", drop: { k: "tab", group: "g1", index: 0 } });
+    expect(order(planTab(t, "b", "g1", 0), "g1")).toEqual(["b", "a", "c"]);
+    const right = shownTabStep(t, "g1", 1);
+    expect(right).toEqual({ panelId: "b", drop: { k: "tab", group: "g1", index: 2 } });
+    expect(order(planTab(t, "b", "g1", 2), "g1")).toEqual(["a", "c", "b"]);
+  });
+
+  it("is null at either end, for a lone tab, and for a group not in the tree", () => {
+    const first = split("row", [leaf("g1", ["a", "b"], "a"), leaf("g2", ["d"])], [0.5, 0.5]);
+    expect(shownTabStep(first, "g1", -1)).toBeNull();
+    expect(shownTabStep(first, "g1", 1)).not.toBeNull();
+    const last = split("row", [leaf("g1", ["a", "b"], "b"), leaf("g2", ["d"])], [0.5, 0.5]);
+    expect(shownTabStep(last, "g1", 1)).toBeNull();
+    expect(shownTabStep(last, "g1", -1)).not.toBeNull();
+    expect(shownTabStep(tree(), "g2", -1)).toBeNull();
+    expect(shownTabStep(tree(), "g2", 1)).toBeNull();
+    expect(shownTabStep(tree(), "nope", 1)).toBeNull();
   });
 });

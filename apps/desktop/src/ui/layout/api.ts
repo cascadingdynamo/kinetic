@@ -38,6 +38,7 @@ import {
   dropTargets,
   type MoveStep,
   moveSteps,
+  shownTabStep,
   type TargetDeps,
 } from "./targets.js";
 import { migrateLayout, validateLayout } from "./validate.js";
@@ -360,6 +361,18 @@ function doDrop(
   if (via === "keyboard") focusTab(d.el, panelId);
   ov().announce(describe(tree, panelId, drop, titleOf));
   return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
+}
+
+/** Move Tab Left / Right's move (#87): the shown tab of the group holding the keyboard (a tab or
+    the panel in it), else of the active group, one place `dir`; null when it is at that end, alone,
+    a group is maximised (the move chooser's rule) or a tab is being dragged. */
+function shownTabMove(dir: -1 | 1): { panelId: string; drop: Drop } | null {
+  const d = dock;
+  if (!d || dragging || d.api.hasMaximizedGroup()) return null;
+  const a = document.activeElement;
+  const held = a && d.el.contains(a) ? d.api.groups.find((g) => g.element.contains(a)) : undefined;
+  const gid = (held ?? d.api.activeGroup)?.id;
+  return gid === undefined ? null : shownTabStep(liveTree(), gid, dir);
 }
 
 /** How a move was made: with the pointer (a drop, a menu item clicked) or the keyboard. Only a
@@ -749,6 +762,32 @@ export const layout = {
       const r = tab.getBoundingClientRect();
       const at = { x: r.left, y: r.bottom };
       showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    };
+    go(30);
+  },
+
+  /** Can Move Tab Left (-1) / Right (+1) move a shown tab now? */
+  canMoveShownTab(dir: -1 | 1): boolean {
+    return shownTabMove(dir) !== null;
+  },
+
+  /** Move Tab Left (-1) / Right (+1): the focused group's shown tab one place, through the drop
+      path (`doDrop`: the slide, the announcement, the saved layout). The keyboard stays on the
+      moved tab when it was on a tab; otherwise it stays where it was. Run from the palette, it
+      waits for the palette to close and give focus back first. */
+  moveShownTab(dir: -1 | 1): void {
+    const go = (tries: number) => {
+      const d = dock;
+      if (!d) return;
+      if (document.querySelector("dialog:modal") && tries > 0) {
+        requestAnimationFrame(() => go(tries - 1));
+        return;
+      }
+      const m = shownTabMove(dir);
+      if (!m) return;
+      const a = document.activeElement;
+      const onTab = !!a && d.el.contains(a) && !!a.closest(".dv-tab");
+      doDrop(m.panelId, m.drop, onTab ? "keyboard" : "pointer");
     };
     go(30);
   },

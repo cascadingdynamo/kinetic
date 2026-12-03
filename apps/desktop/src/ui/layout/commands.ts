@@ -1,4 +1,5 @@
-/* The layout's commands: presets, reset, Ctrl+B and one "Show <panel>" per registered panel.
+/* The layout's commands: presets, reset, Ctrl+B, Move Tab Left / Right (Ctrl+Shift+Page Up /
+   Page Down: the focused group's shown tab one place) and one "Show <panel>" per registered panel.
    They show in the Layout and Window menus and in Ctrl+K. Saved presets get a command each;
    the set is rebuilt whenever the saved presets change. */
 import { type Command, registerCommand } from "../commands/registry.js";
@@ -48,6 +49,22 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
       category: "Layout",
       when: () => layout.openPanels().length > 1 && !layout.hasMaximized(),
       run: () => layout.openMoveChooser(),
+    },
+    {
+      id: "layout.moveTabLeft",
+      title: "Move Tab Left",
+      category: "Layout",
+      shortcut: "Ctrl+Shift+PageUp",
+      when: () => layout.canMoveShownTab(-1),
+      run: () => layout.moveShownTab(-1),
+    },
+    {
+      id: "layout.moveTabRight",
+      title: "Move Tab Right",
+      category: "Layout",
+      shortcut: "Ctrl+Shift+PageDown",
+      when: () => layout.canMoveShownTab(1),
+      run: () => layout.moveShownTab(1),
     },
     {
       id: "layout.reset",

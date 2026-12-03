@@ -185,3 +185,18 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   }
   return steps;
 }
+
+/** Move Tab Left / Right (#87): group `gid`'s shown tab one place left (-1) or right (+1), as a
+    reorder drop (its index counts the tabs without it, as `planTab`'s does). Null at the strip's
+    end, for a lone tab, or when `gid` is not in the tree. */
+export function shownTabStep(
+  tree: DockTree,
+  gid: string,
+  dir: -1 | 1,
+): { panelId: string; drop: Drop } | null {
+  const g = leavesOf(tree).find((l) => l.id === gid);
+  if (!g) return null;
+  const to = g.tabs.indexOf(g.active) + dir;
+  if (to < 0 || to >= g.tabs.length || g.tabs.length < 2) return null;
+  return { panelId: g.active, drop: { k: "tab", group: gid, index: to } };
+}

@@ -8,7 +8,16 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  RECORD_STRIP,
+  STRIP_FRAMES,
+  STRIP_NOW,
+  shiftedFrames,
+} from "./app-harness.js";
 
 const apps: AppHarness[] = [];
 afterEach(async () => {
@@ -42,7 +51,7 @@ const FOCUSED_TAB =
   "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
 const shots = process.env.KINETIC_LOOK_SHOTS;
 
-function press(a: AppHarness, keyCode: string, modifiers: "shift"[] = []) {
+function press(a: AppHarness, keyCode: string, modifiers: ("shift" | "control")[] = []) {
   a.input({ type: "keyDown", keyCode, modifiers });
   a.input({ type: "keyUp", keyCode, modifiers });
 }
@@ -61,12 +70,9 @@ const centre = (r: Rect): [number, number] => [
   Math.round(r.y + r.h / 2),
 ];
 
-/**
- * Launches at 1400x900 (no Compact hint), stacks Inspector, Output and Timeline into Live Checks'
- * group, then drags that group's right divider until the strip shows only `shown` tabs: the
- * narrow strip every test starts from. Returns the divider's place, to narrow it further.
- */
-async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, number] }> {
+/** Launches at 1400x900 (no Compact hint) and stacks Inspector, Output and Timeline into Live
+    Checks' group, Live Checks shown and first: the strip, still wide enough for every tab. */
+async function stacked(): Promise<AppHarness> {
   const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1400, 900] });
   apps.push(a);
   await a.waitFor(READY);
@@ -81,6 +87,15 @@ async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, n
   await a.ui(`${L}.showPanel("checks")`);
   await a.settle();
   expect(await a.ui(ORDER)).toEqual(["checks", "inspector", "output", "timeline"]);
+  return a;
+}
+
+/**
+ * `stacked`, then drags the group's right divider until the strip shows only `shown` tabs: the
+ * narrow strip most tests start from. Returns the divider's place, to narrow it further.
+ */
+async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, number] }> {
+  const a = await stacked();
   const strip = (await a.ui(rectOf(STRIP))) as Rect;
   const gap = 4;
   let x = Math.round(strip.x + strip.w + gap / 2);
@@ -585,6 +600,98 @@ describe("narrow tab strip (#93)", () => {
     expect(await read()).toEqual(before);
     expect(await a.ui(rectOf("document.querySelector('[data-dock]')"))).toEqual(page);
     await stripShot(a, "tab-overflow-open.png");
+    expect(await a.errors()).toEqual([]);
+  });
+});
+
+/** The layout's announcement (the drag layer's live region). */
+const SAID = `document.querySelector('.k-drag-layer [role=status]')?.textContent ?? ''`;
+const SAVED = `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`;
+const moveTab = (a: AppHarness, dir: "left" | "right") =>
+  press(a, dir === "left" ? "PageUp" : "PageDown", ["control", "shift"]);
+
+describe("Move Tab Left / Right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
+  it("move the focused group's shown tab one place: the order, the announcement, the saved layout; nothing jumps; nothing at the ends", async () => {
+    const a = await stacked();
+    // the keyboard in Live Checks' panel (showPanel put it there), not on a tab
+    expect(await a.ui(FOCUSED_TAB)).toBeNull();
+    const strip = await a.ui(STRIP_NOW("checks"));
+    // at the start: Left does nothing
+    moveTab(a, "left");
+    await a.settle();
+    expect(await a.ui(ORDER)).toEqual(["checks", "inspector", "output", "timeline"]);
+    expect(await a.ui(STRIP_NOW("checks"))).toBe(strip);
+    const steps: [string[], string][] = [
+      [["inspector", "checks", "output", "timeline"], "Live Checks is now after Inspector"],
+      [["inspector", "output", "checks", "timeline"], "Live Checks is now after Output"],
+      [["inspector", "output", "timeline", "checks"], "Live Checks is now after Timeline"],
+    ];
+    for (const [order, said] of steps) {
+      await a.ui(RECORD_STRIP("checks"));
+      moveTab(a, "right");
+      await a.waitFor(`JSON.stringify(${ORDER}) === ${JSON.stringify(JSON.stringify(order))}`, {
+        label: `order ${order.join(",")}`,
+      });
+      await a.waitFor(`(${SAID}) === ${JSON.stringify(said)}`, { label: said });
+      await a.waitFor(SAVED, { label: "layout saved" });
+      await a.settle();
+      // no tab drawn away from its new place and then moving to it
+      const now = (await a.ui(STRIP_NOW("checks"))) as string;
+      const frames = (await a.ui(STRIP_FRAMES)) as string[];
+      expect(shiftedFrames(frames, now), `no shift: ${said}`).toEqual([]);
+      // still the shown tab; the keyboard stays where it was (in the panel, not on a tab)
+      expect(await a.ui(ACTIVE)).toBe("checks");
+      expect(await a.ui(FOCUSED_TAB)).toBeNull();
+    }
+    // at the end: Right does nothing
+    const end = await a.ui(STRIP_NOW("checks"));
+    moveTab(a, "right");
+    await a.settle();
+    expect(await a.ui(STRIP_NOW("checks"))).toBe(end);
+    // and back left, one place
+    moveTab(a, "left");
+    await a.waitFor(`(${SAID}) === "Live Checks is now after Output"`, { label: "back left" });
+    expect(await a.ui(ORDER)).toEqual(["inspector", "output", "checks", "timeline"]);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("with the keyboard on the shown tab, it stays on the moved tab", async () => {
+    const a = await stacked();
+    await a.ui(`${STRIP}.querySelector('.dv-tab.dv-active-tab').focus()`);
+    expect(await a.ui(FOCUSED_TAB)).toBe("checks");
+    moveTab(a, "right");
+    await a.waitFor(`(${SAID}) === "Live Checks is now after Inspector"`, { label: "moved" });
+    await a.settle();
+    expect(await a.ui(ORDER)).toEqual(["inspector", "checks", "output", "timeline"]);
+    expect(await a.ui(FOCUSED_TAB)).toBe("checks");
+    // and again, from the tab
+    moveTab(a, "left");
+    await a.waitFor(`(${SAID}) === "Live Checks is now the first tab"`, { label: "back" });
+    await a.settle();
+    expect(await a.ui(FOCUSED_TAB)).toBe("checks");
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("in a strip with hidden tabs, the moved tab stays shown and the shown set stays", async () => {
+    const { a } = await narrowStrip(2);
+    expect(await a.ui(SHOWN)).toEqual(["checks", "inspector"]);
+    const name = await a.ui(`${MORE}.getAttribute('aria-label')`);
+    // past Inspector, then past the hidden Output and Timeline
+    const orders = [
+      ["inspector", "checks", "output", "timeline"],
+      ["inspector", "output", "checks", "timeline"],
+      ["inspector", "output", "timeline", "checks"],
+    ];
+    for (const order of orders) {
+      moveTab(a, "right");
+      await a.waitFor(`JSON.stringify(${ORDER}) === ${JSON.stringify(JSON.stringify(order))}`, {
+        label: `order ${order.join(",")}`,
+      });
+      await a.settle();
+      expect(await a.ui(ACTIVE)).toBe("checks");
+      expect(((await a.ui(SHOWN)) as string[]).sort()).toEqual(["checks", "inspector"]);
+      expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe(name);
+    }
     expect(await a.errors()).toEqual([]);
   });
 });

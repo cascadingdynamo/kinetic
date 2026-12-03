@@ -78,6 +78,8 @@ const GLYPHS: Record<string, string> = {
   ArrowUp: "↑",
   ArrowDown: "↓",
   Escape: "Esc",
+  PageUp: "Page Up",
+  PageDown: "Page Down",
 };
 
 /** How a shortcut reads in menus and tooltips: "Shift+←", "Ctrl+K". */
