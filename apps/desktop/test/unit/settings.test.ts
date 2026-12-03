@@ -900,6 +900,58 @@ describe("a settings file that can't be read", () => {
     expect(reads).toBe(process.platform === "win32" ? RENAME_RETRY_MS.length + 1 : 1);
   }, 10_000);
 
+  /** Runs `fn` with `process.platform` reading as `platform`. */
+  async function onPlatform<T>(platform: string, fn: () => Promise<T>): Promise<T> {
+    const real = Object.getOwnPropertyDescriptor(process, "platform");
+    Object.defineProperty(process, "platform", { value: platform, configurable: true });
+    try {
+      return await fn();
+    } finally {
+      if (real) Object.defineProperty(process, "platform", real);
+    }
+  }
+  const refusing = (code: string) => ({
+    readFile: async (path: string) => {
+      if (path === file()) throw Object.assign(new Error(code), { code });
+      return readFileSync(path);
+    },
+  });
+
+  it.each(["EPERM", "EACCES"])(
+    "on Windows, %s that lasts past the retries is a lock: never moved aside (P2)",
+    async (code) => {
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      writeFileSync(file(), original);
+      const r = await onPlatform("win32", () => load(refusing(code)));
+      r.file.stop();
+      expect(r.notice).toBeUndefined();
+      expect(r.file.isMemoryOnly).toBe(false);
+      expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+      expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "off Windows, permission denied is moved aside for the backup, not a lock (P2)",
+    async () => {
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      writeFileSync(file(), original);
+      const r = await onPlatform("linux", () => load(refusing("EACCES")));
+      expect(r.notice).toEqual({ key: "settings.notice.backupUsed" });
+      expect(readdirSync(dir)).toContain("settings.json.unreadable");
+    },
+  );
+
+  it("an error that doesn't pass with time (EIO) is not a lock: the backup for the session only (Min3)", async () => {
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(file(), original);
+    const r = await load(refusing("EIO"));
+    expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+    expect(r.file.isMemoryOnly).toBe(true);
+    expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+  });
+
   it("a move aside whose unlink fails leaves no stray copy (Min3)", async () => {
     writeFileSync(file(), original);
     await expect(

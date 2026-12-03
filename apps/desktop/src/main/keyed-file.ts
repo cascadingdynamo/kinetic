@@ -7,7 +7,7 @@
  * and run one at a time. Loading never throws (ADR 0009).
  */
 import * as fsp from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
   ioOf,
@@ -150,10 +150,11 @@ export async function readJsonFile<T>(
     // held by another program (still locked after the retries): never moved. Its backup (or
     // the defaults) until it reads, and this session's changes beside it (`pending-file.ts`),
     // where the folder can be written
-    if (backup && setAside && !REFUSED.has(code) && (await canWrite(dir)))
+    if (backup && setAside && passes(code) && (await canWrite(dir)))
       return { kind: "locked", value: saved?.value };
     if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
-    if (!REFUSED.has(code))
+    // anything else (or a lock in a folder nothing can be written in): the backup, this session
+    if (!refused(code))
       return {
         kind: "restored",
         value: saved.value,
@@ -222,9 +223,10 @@ export async function readJsonFile<T>(
 
 /** Read errors that pass with time: a file another program holds. On Windows a scanner also
     shows as permission denied; elsewhere that is lasting, so it fails at once. */
-const PASSING: ReadonlySet<string> = new Set(
-  process.platform === "win32" ? ["EBUSY", "EPERM", "EACCES"] : ["EBUSY"],
-);
+function passes(code: string | undefined): boolean {
+  if (code === "EBUSY") return true;
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+}
 
 /** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
     (a Windows scanner can, for a moment). */
@@ -234,7 +236,7 @@ async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
       return await io.readFile(file);
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || !PASSING.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (wait === undefined || !passes((e as NodeJS.ErrnoException).code)) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
   }
@@ -251,8 +253,12 @@ async function canWrite(dir: string): Promise<boolean> {
 }
 
 /** Errors that say the file itself can't be read (not held by another program for now): such a
-    file may be moved aside for its backup. */
-const REFUSED = new Set(["EACCES", "EPERM", "EISDIR"]);
+    file may be moved aside for its backup. Permission denied only off Windows (there it is a
+    lock: `passes`). */
+function refused(code: string): boolean {
+  if (code === "EISDIR") return true;
+  return process.platform !== "win32" && (code === "EACCES" || code === "EPERM");
+}
 
 /**
  * Moves `from` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over a file there: a
