@@ -8,7 +8,7 @@ import {
   type ResolvableProject,
   resolveFrame,
 } from "@kinetic/engine";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   CURRENT_SCHEMA_VERSION,
   migrate,
@@ -431,33 +431,30 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
     one('{\r\n\r\n\t"frame": 0\r\n}', '{\r\n\r\n\t"id": "k_0",\r\n\t"frame": 0\r\n}');
   });
 
-  it("takes time in proportion to the keyframe count", () => {
-    const text = (n: number) =>
-      JSON.stringify({
-        schemaVersion: 1,
-        tracks: [
-          {
-            clips: [
-              { props: { a: { keyframes: Array.from({ length: n }, (_, i) => ({ frame: i })) } } },
-            ],
-          },
-        ],
-      });
-    const best = (t: string) => {
-      let ms = Infinity;
-      for (let i = 0; i < 3; i++) {
-        const start = performance.now();
-        const r = migrateText(t, counter());
-        ms = Math.min(ms, performance.now() - start);
-        if ("problem" in r) throw new Error(r.problem.message);
-      }
-      return ms;
-    };
-    const small = best(text(20_000));
-    const big = best(text(80_000));
-    // 4x the keyframes: about 4x the time when linear, 16x when quadratic
-    expect(big / small).toBeLessThan(9);
-  }, 60_000);
+  it("never shifts, unshifts or splices an array (each is linear: a loop of them is quadratic)", () => {
+    const text = JSON.stringify({
+      schemaVersion: 1,
+      tracks: [
+        {
+          clips: [
+            {
+              props: { a: { keyframes: Array.from({ length: 3000 }, (_, i) => ({ frame: i })) } },
+            },
+          ],
+        },
+      ],
+    });
+    const spies = (["shift", "unshift", "splice"] as const).map((m) =>
+      vi.spyOn(Array.prototype, m),
+    );
+    try {
+      const r = migrateText(text, counter());
+      expect("text" in r).toBe(true);
+      for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
 
   it("leaves odd shapes as migrate() does", () => {
     const text = JSON.stringify({
