@@ -6,44 +6,35 @@
  * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
  * and run one at a time. Loading never throws (ADR 0009).
  */
-import { randomBytes } from "node:crypto";
-import { readlinkSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
+import {
+  ioOf,
+  parseJsonText,
+  REAL_IO,
+  RENAME_RETRY_MS,
+  renameWithRetry,
+  type SettingsIo,
+  writeJsonAtomic,
+  writeJsonSync,
+  writeNewFile,
+  writeTextAtomic,
+} from "./atomic-file.js";
 
-/**
- * The file writes the stores and the migration make, so a test can fail any write step: `writeFile`
- * (each temp file and the v1 copy) and `rename` (each atomic replace). Reads go to `node:fs`.
- */
-export interface SettingsIo {
-  rename(from: string, to: string): Promise<void>;
-  writeFile(path: string, data: string | Uint8Array): Promise<void>;
-  /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
-  readFile(path: string): Promise<Buffer>;
-}
-
-/** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
-async function durableWrite(path: string, data: string | Uint8Array): Promise<void> {
-  const fh = await fsp.open(path, "w");
-  try {
-    await fh.writeFile(data);
-    await fh.sync();
-  } finally {
-    await fh.close();
-  }
-}
-
-const REAL_IO: SettingsIo = {
-  rename: (from, to) => fsp.rename(from, to),
-  writeFile: durableWrite,
-  readFile: (path) => fsp.readFile(path),
-};
-
-/** `io` with the real operation for each one a test left out. */
-export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
-  return { ...REAL_IO, ...io };
-}
+export {
+  ioOf,
+  parseJsonText,
+  RENAME_RETRY_MS,
+  renameWithRetry,
+  type SettingsIo,
+  type SyncIo,
+  syncFolder,
+  writeJsonAtomic,
+  writeJsonSync,
+  writeNewFile,
+  writeTextAtomic,
+} from "./atomic-file.js";
 
 export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
@@ -109,13 +100,6 @@ const backupWrites = new Set<Promise<void>>();
 /** Resolves once every backup write started so far has ended (tests; a quit needn't wait). */
 export async function whenBackupsWritten(): Promise<void> {
   while (backupWrites.size > 0) await Promise.all([...backupWrites]);
-}
-
-/** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
-    ignored. Throws on text that isn't JSON. Every reader of the settings files uses it. */
-export function parseJsonText(text: string | Uint8Array): unknown {
-  const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
-  return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
 }
 
 /**
@@ -361,195 +345,6 @@ async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promi
   // a failure throws to the caller's log; a missing backup only matters if the file breaks
   // later, and the next start tries again
   await writeTextAtomic(path, bytes, io, { follow: false });
-}
-
-/**
- * Writes `data` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over an existing file
- * (a backup or a `.corrupt` copy is never lost), and flushes it to the disk before returning, so
- * the caller may remove the original. Returns the path written.
- */
-export async function writeNewFile(
-  nameOf: (n: number) => string,
-  data: string | Uint8Array,
-): Promise<string> {
-  for (let n = 1; ; n++) {
-    const path = nameOf(n);
-    let fh: Awaited<ReturnType<typeof fsp.open>>;
-    try {
-      fh = await fsp.open(path, "wx");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
-      continue;
-    }
-    try {
-      await fh.writeFile(data);
-      await fh.sync();
-    } catch (e) {
-      await fh.close().catch(() => {});
-      await fsp.rm(path, { force: true });
-      throw e;
-    }
-    await fh.close();
-    await syncFolder(dirname(path));
-    return path;
-  }
-}
-
-/** Where a symlink at `path` points (relative links resolved), or undefined when it isn't one. */
-function linkTarget(path: string): string | undefined {
-  try {
-    return resolve(dirname(path), readlinkSync(path));
-  } catch {
-    return undefined;
-  }
-}
-
-let tmpCount = 0;
-
-/** Codes a rename gets on Windows while an antivirus scanner or indexer holds the file open. */
-const BUSY = new Set(["EPERM", "EBUSY", "EACCES"]);
-/** Waits between tries of a busy rename: about 2 s in all, as long as a Windows antivirus scan
-    or the indexer can hold a freshly written file. Project writes use the same retry. */
-export const RENAME_RETRY_MS = [50, 100, 200, 400, 600, 700];
-
-export async function renameWithRetry(io: SettingsIo, from: string, to: string): Promise<void> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await io.rename(from, to);
-      return;
-    } catch (e) {
-      const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      await new Promise((r) => setTimeout(r, wait));
-    }
-  }
-}
-
-/** Flushes a folder's entries (the rename) to the disk. POSIX only; best effort. */
-export async function syncFolder(dir: string): Promise<void> {
-  if (process.platform === "win32") return;
-  try {
-    const fh = await fsp.open(dir, "r");
-    try {
-      await fh.sync();
-    } finally {
-      await fh.close();
-    }
-  } catch {
-    // some filesystems can't sync a folder; the file itself is already flushed
-  }
-}
-
-/**
- * Writes `data` as JSON to `<dir>/<name>` atomically: a temp file, flushed, then a rename over the
- * old one. A symlinked file is written through to its target, so the link stays (a dotfiles
- * setup), and the file keeps its mode.
- */
-export async function writeJsonAtomic(
-  dir: string,
-  name: string,
-  data: unknown,
-  io: SettingsIo,
-): Promise<void> {
-  await writeTextAtomic(join(dir, name), `${JSON.stringify(data, null, 2)}\n`, io);
-}
-
-/**
- * Writes `text` to `path` atomically (temp file beside it, flushed, renamed over it, folder
- * synced). A symlinked file is written through to its target and an existing file keeps its mode.
- * On failure the temp file is removed and the old file stays whole.
- */
-export async function writeTextAtomic(
-  path: string,
-  text: string | Uint8Array,
-  io: SettingsIo,
-  /** False: write onto `path` itself, replacing a symlink there instead of writing through it. */
-  { follow = true }: { follow?: boolean } = {},
-): Promise<void> {
-  let file = path;
-  if (follow) {
-    try {
-      file = await fsp.realpath(file);
-    } catch {
-      // no file yet: write the path itself; a link whose target was set aside: write its target
-      file = linkTarget(path) ?? path;
-    }
-  }
-  let mode: number | undefined;
-  try {
-    mode = (await fsp.stat(file)).mode & 0o777;
-  } catch {
-    // a new file: the default mode
-  }
-  // unique per write: two writes at once never share a temp file
-  const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
-  try {
-    await io.writeFile(tmp, text);
-    if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});
-    await renameWithRetry(io, tmp, file);
-  } catch (e) {
-    await fsp.rm(tmp, { force: true });
-    throw e;
-  }
-  await syncFolder(dirname(file));
-}
-
-/** What `writeJsonSync` does that a test replaces: the rename, and the wait between its tries. */
-export interface SyncIo {
-  renameSync(from: string, to: string): void;
-  sleepSync(ms: number): void;
-}
-
-const REAL_SYNC_IO: SyncIo = {
-  renameSync,
-  // blocks this thread only: nothing else may run while the session ends
-  sleepSync: (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
-};
-
-/** Shorter than `RENAME_RETRY_MS`: Windows gives a session-end listener only so long. */
-const SYNC_RETRY_MS = [20, 50, 100];
-
-/**
- * Writes `data` as JSON to `<dir>/<name>` now, synchronously (temp file, then rename; a symlinked
- * file is written through to its target). For the moment the process is about to be ended
- * (Windows logoff, `session-end.ts`), when queued async writes would never run. A rename refused
- * while another program holds the file (`BUSY`) is tried again a few times, at most 170 ms in all,
- * as `renameWithRetry` does. Never throws: false when the write failed (the old file stays whole).
- */
-export function writeJsonSync(
-  dir: string,
-  name: string,
-  data: unknown,
-  io: SyncIo = REAL_SYNC_IO,
-): boolean {
-  let file = join(dir, name);
-  try {
-    file = realpathSync(file);
-  } catch {
-    // no file yet: write the path itself; a link whose target was set aside: write its target
-    file = linkTarget(file) ?? file;
-  }
-  const tmp = `${file}.${process.pid}.sync.tmp`;
-  try {
-    writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`);
-    for (let attempt = 0; ; attempt++) {
-      try {
-        io.renameSync(tmp, file);
-        return true;
-      } catch (e) {
-        const wait = SYNC_RETRY_MS[attempt];
-        if (wait === undefined || !BUSY.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
-        io.sleepSync(wait);
-      }
-    }
-  } catch {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-      // nothing more to do
-    }
-    return false;
-  }
 }
 
 /**
