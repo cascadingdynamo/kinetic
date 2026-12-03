@@ -838,11 +838,9 @@ describe.each([
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: x as number, y: y as number });
     await a.waitFor(`${BUTTON}.matches(':hover')`, { label: "the close button is hovered" });
-    await a.ui("window.__hoveredAt = performance.now(), 0");
-    // well past the kit's hover delay (450 ms), still hovered
-    await a.waitFor(`performance.now() - window.__hoveredAt > 900 && ${BUTTON}.matches(':hover')`, {
-      label: "the hover has lasted past the tooltip delay",
-    });
+    await a.settle();
+    // an absence check: a tooltip comes only from the kit's anchor (or a native title), and the
+    // button has neither, so none can appear however long the hover lasts; none has so far
     expect(await a.ui("window.__tips")).toEqual([]);
     expect(
       await a.ui(

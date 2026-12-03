@@ -233,8 +233,8 @@ function grossFloor(
     `toSerialized`, so the drawn slot and the loaded layout agree.
     - `gross`: whole px summing exactly to `length` rounded (Dockview loads whole px), by largest
       remainder. A child below its floor is raised to it and the px come from its siblings that
-      have room, the last one first (as Dockview clamps on load; spike, Step 3). Only when the
-      floors alone don't fit is the length shared out by the floors instead.
+      have room, the largest one first (an old layout's narrow side panel keeps its size). Only
+      when the floors alone don't fit is the length shared out by the floors instead.
     - `drawn`: gross − gap·(n − 1)/n. The last child also gets `length − round(length)`: a nested
       split is laid out at a fractional length and Dockview's `distributeEmptySpace` gives that
       sub-px rest to the last view.
@@ -259,8 +259,14 @@ function splitPx(
       let need = (mins[i] as number) - (gross[i] as number);
       if (need <= 0) return;
       gross[i] = mins[i] as number;
-      for (let j = gross.length - 1; need > 0 && j >= 0; j--) {
-        if (j === i) continue;
+      // the largest sibling gives first, so a narrow side panel the user set keeps its size; on a
+      // tie, the later one
+      const givers = gross
+        .map((g, j) => ({ j, g }))
+        .filter((x) => x.j !== i)
+        .sort((x, y) => y.g - x.g || y.j - x.j);
+      for (const { j } of givers) {
+        if (need <= 0) break;
         const give = Math.min(need, (gross[j] as number) - (mins[j] as number));
         if (give <= 0) continue;
         gross[j] = (gross[j] as number) - give;

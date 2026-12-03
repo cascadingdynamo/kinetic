@@ -779,13 +779,13 @@ describe("converters: details", () => {
     const row3 = (sizes: number[]) =>
       split("row", [leaf("a", ["a"]), leaf("b", ["b"]), leaf("c", ["c"])], sizes);
 
-    it("a group below its floor takes the space from its siblings, the last one first", () => {
-      // spike, Step 3: Checks at min 300 took the space from Inspector (to its own min), then Preview
+    it("a group below its floor takes the space from its siblings, the largest one first", () => {
+      // a narrow side group keeps its size: the big middle one pays (whole-branch review L3)
       const floorOf = (g: string) =>
         g === "a" ? { width: 300, height: 60 } : { width: 60, height: 60 };
       const t = row3([0.05, 0.75, 0.2]); // 64, 960, 256
       const out = toSerialized(t, DOCK, GAP, panelsFor(t), floorOf);
-      expect(allSizes(out)).toEqual([300, 920, 60]);
+      expect(allSizes(out)).toEqual([300, 724, 256]);
       const r = layoutRects(t, AREA, GAP, floorOf);
       expect((r.get("a") as Rect).w).toBeCloseTo(300 - 8 / 3, 9);
       nearRects(r, dockviewLayout(out, GAP).boxes, 1e-6, "clamped");
@@ -1074,6 +1074,20 @@ describe("loadable: every load is stamped from the registry (Task 4)", () => {
     const out = loadable(j, DOCK, GAP, min240);
     const r = layoutRects(fromSerialized(out, 0), AREA, GAP);
     expect((r.get("g3") as Rect).w).toBeGreaterThanOrEqual(240 - 1e-9);
+  });
+
+  it("an old v0.6 layout (gap 0) with a side column under the new floor: the largest sibling pays, the narrow side panel keeps its size", () => {
+    // the whole-branch review's probe: Live Checks 30 px wide, Preview the big one, Inspector 300
+    const t = edit();
+    (t.kids[0] as DockSplit).sizes = [30 / 1280, 950 / 1280, 300 / 1280];
+    const j = toSerialized(t, DOCK, 0, panelsFor(t), () => ({ width: 0, height: 0 }));
+    const row = (out: SerializedLayout) =>
+      kidsOf(kidsOf(rootOf(out))[0] as JNode).map((k) => k.size as number);
+    const free = row(loadable(j, DOCK, GAP, () => ({ width: 0, height: 0 })));
+    const got = row(loadable(j, DOCK, GAP, FLOOR));
+    expect(got[0]).toBeGreaterThan(free[0] as number); // Live Checks raised to its floor
+    expect(got[2]).toBe(free[2]); // Inspector untouched
+    expect(got[1]).toBe((free[1] as number) - ((got[0] as number) - (free[0] as number)));
   });
 
   it("a dock that measures 0 × 0 lays out at the saved grid's size; no size is ever 0", () => {

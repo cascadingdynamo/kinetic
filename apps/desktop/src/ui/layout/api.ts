@@ -11,6 +11,7 @@ import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../pane
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
 import {
   type DockTree,
+  floorOf,
   floorsFor,
   fromSerialized,
   layoutRects,
@@ -247,6 +248,18 @@ function liveTree(): DockTree {
   return fromSerialized(d.api.toJSON(), d.gap());
 }
 
+/** A tree's arrangement, to tell whether a plan was made on the dock as it is now: its groups,
+    their tabs and the split sizes (to 1/10000), but not which tab is shown. */
+function treeKey(t: DockTree): string {
+  return JSON.stringify(t, (k, v: unknown) =>
+    k === "active"
+      ? undefined
+      : k === "sizes"
+        ? (v as number[]).map((f) => Math.round(f * 1e4))
+        : v,
+  );
+}
+
 /** The tree a drop makes from `tree`: a tab drop is planned here, a split carries its tree. */
 function droppedTree(tree: DockTree, panelId: string, drop: Drop): DockTree | null {
   return drop.k === "tab" ? planTab(tree, panelId, drop.group, drop.index) : drop.plan;
@@ -270,10 +283,12 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
 }
 
 /** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), unless it
-    empties the panel's group; that one, and a split, loads the planned tree through
-    `toSerialized` with the floors it was drawn with, so the planner's tree is the one truth.
-    (Dockview's own removal of an emptied group evens out the whole row or column, which is not
-    what the plan drew.) Then the groups
+    empties the panel's group or raises the target group's floor; those, and a split, load the
+    planned tree through `toSerialized` with the floors it was drawn with, so the planner's tree is
+    the one truth. (Dockview's own removal of an emptied group evens out the whole row or column,
+    and its clamp to a raised minimum takes the px where it likes: neither is what the plan drew.)
+    `base`, the tree the drop was planned on (a menu's, a drag's): when the dock is no longer
+    that tree, nothing is done. Then the groups
     slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
     focus when the move came from the keyboard (`via`), and the result sentence is
     announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
@@ -282,33 +297,42 @@ function doDrop(
   panelId: string,
   drop: Drop,
   via: MoveVia,
+  base?: DockTree,
 ): { tab: { x: number; y: number } | null } | null {
   const d = need();
   const panel = d.api.getPanel(panelId);
   if (!panel) return null;
   const tree = liveTree();
+  if (base && treeKey(base) !== treeKey(tree)) return null;
   const next = droppedTree(tree, panelId, drop);
   if (!next) return null;
   const from = panel.group.id;
   const before = d.rectsByPanel();
-  // a tab drop that leaves its group empty closes the group: the freed space must go where
-  // the plan put it, so it is loaded like a split
+  const gap = d.gap();
+  const floors = floorsFor(next, minOf, gap);
+  // a tab drop that leaves its group empty closes the group, and one that raises the target's
+  // floor makes Dockview clamp: either way the px must go where the plan put them, so it is
+  // loaded like a split
   const emptied = drop.k === "tab" && drop.group !== from && panel.group.panels.length === 1;
-  if (drop.k === "tab" && !emptied) {
+  const raised = (g: string) => {
+    const was = floorOf(tree, g, minOf, gap);
+    const now = floors(g);
+    return now.width > was.width || now.height > was.height;
+  };
+  if (drop.k === "tab" && !emptied && !raised(drop.group)) {
     if (!d.stack(panelId, drop.group, drop.index)) return null;
     // stack is not a load: the target group keeps its old minimum. The microtask after the move
     // would do this too; here it runs before slideFrom reads the rects, so a clamp is part of
     // the slide.
     constrainGroups();
   } else {
-    const gap = d.gap();
     load(
       toSerialized(
         next,
         d.size(),
         gap,
         d.api.toJSON().panels,
-        floorsFor(next, minOf, gap),
+        floors,
         drop.k === "tab" ? drop.group : drop.newId,
       ),
     );
@@ -333,10 +357,12 @@ export type MoveVia = "pointer" | "keyboard";
 /** The drag's window: geometry and effects for drag.ts's state machine. */
 function dragDeps(): DragDeps {
   let lifted: HTMLElement | null = null;
+  let measured: DockTree | undefined;
   return {
     begin(panelId, tabEl) {
       const d = need();
       dragging = panelId;
+      menuWatch?.();
       menuHost?.root.render(null);
       document.body.classList.add("k-dragging");
       // the kit hides the toasts for the length of the drag (visibility only, kit.css)
@@ -347,9 +373,10 @@ function dragDeps(): DragDeps {
       const tab = tabEl.getBoundingClientRect();
       const strips = d.strips();
       dragStrips = new Map(strips.map((st) => [st.group, st]));
+      measured = liveTree();
       return {
         dock: d.area(),
-        tree: liveTree(),
+        tree: measured,
         gap,
         strips,
         minOf,
@@ -368,7 +395,8 @@ function dragDeps(): DragDeps {
       dragging = null;
       // on apply, what was drawn is done and the ghost flies to the moved tab; if it can no
       // longer be done, it flies back home instead
-      const done = e.kind === "apply" ? doDrop(e.panelId, e.drop, "pointer") : null;
+      const done = e.kind === "apply" ? doDrop(e.panelId, e.drop, "pointer", measured) : null;
+      measured = undefined;
       if (done) {
         if (done.tab) ov().snapBack(done.tab);
         else ov().render(null);
@@ -429,10 +457,10 @@ function targetDeps(): TargetDeps {
   return { area: d.area(), gap: d.gap(), minOf, titleOf };
 }
 
-/** The chooser's two steps for `panelId`, on the dock as it is now. */
-function stepsOf(panelId: string): MoveStep[] {
+/** The chooser's two steps for `panelId`, on `tree` (the dock as it is now). */
+function stepsOf(panelId: string, tree: DockTree): MoveStep[] {
   if (!need().api.getPanel(panelId)) return [];
-  return moveSteps(liveTree(), panelId, targetDeps());
+  return moveSteps(tree, panelId, targetDeps());
 }
 
 /** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
@@ -440,12 +468,13 @@ function stepsOf(panelId: string): MoveStep[] {
 function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
   // a maximised group hides every other: nothing on screen to move next to, as the drag refuses
   if (need().api.hasMaximizedGroup()) return [];
-  const steps = stepsOf(panelId);
+  const base = liveTree();
+  const steps = stepsOf(panelId, base);
   const entry = (st: MoveStep): TabMenuItem => ({
     id: st.id,
     label: st.label,
     enabled: st.items.length > 0,
-    run: () => openChooser(panelId, st, at),
+    run: () => openChooser(panelId, st, at, base),
   });
   const tabs = steps.filter((st) => st.kind === "tab").map(entry);
   const next = steps.filter((st) => st.kind === "next").map(entry);
@@ -467,14 +496,14 @@ function tabMenuItems(
     ...moves,
     ...(moves.length ? ["separator" as const] : []),
     {
-      label: maximized ? "Restore size" : "Maximise",
+      label: maximized ? "Restore Size" : "Maximise",
       enabled: d.api.groups.length > 1 || maximized,
       run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
       shortcut: "Double-click",
     },
     { label: "Close", enabled: true, run: () => layout.closePanel(panelId), shortcut: "Delete" },
     {
-      label: "Close others",
+      label: "Close Others",
       enabled: group.panels.length > 1,
       run: () => {
         for (const p of [...group.panels]) if (p.id !== panelId) p.api.close();
@@ -483,6 +512,11 @@ function tabMenuItems(
   ];
 }
 
+/** Stops the open layout menu's watch of the layout and the window (null: no menu open). */
+let menuWatch: (() => void) | null = null;
+
+/** Shows a layout menu. A layout change (Ctrl+B, a preset, a panel opened or closed) or a window
+    resize closes it, as it cancels a drag: its items were made for the layout it opened on. */
 function showMenu(
   label: string,
   at: { x: number; y: number },
@@ -490,10 +524,25 @@ function showMenu(
   panelId: string,
 ): void {
   if (!menuHost) return;
+  menuWatch?.();
+  const d = need();
+  const opened = treeKey(liveTree());
   const close = () => {
+    unwatch();
     menuHost?.root.render(null);
     hover(panelId, null);
   };
+  // a change of the shown tab or the active group alone is not a layout change
+  const onLayout = d.api.onDidLayoutChange(() => {
+    if (dock && treeKey(liveTree()) !== opened) close();
+  });
+  const unwatch = () => {
+    onLayout.dispose();
+    removeEventListener("resize", close);
+    if (menuWatch === unwatch) menuWatch = null;
+  };
+  addEventListener("resize", close);
+  menuWatch = unwatch;
   menuHost.root.render(
     createElement(TabMenu, { key: `${label}:${Date.now()}`, at, label, items, onClose: close }),
   );
@@ -504,9 +553,15 @@ function openTabMenu(panelId: string, x: number, y: number): void {
   showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
 }
 
-/** Step two: the drops of one step-one entry. Focusing or hovering one draws it; choosing it
-    does it, and only a choice made with the keyboard leaves the keyboard on the moved tab. */
-function openChooser(panelId: string, step: MoveStep, at: { x: number; y: number }): void {
+/** Step two: the drops of one step-one entry, planned on `base`. Focusing or hovering one draws
+    it; choosing it does it (nothing when the dock is no longer `base`), and only a choice made
+    with the keyboard leaves the keyboard on the moved tab. */
+function openChooser(
+  panelId: string,
+  step: MoveStep,
+  at: { x: number; y: number },
+  base: DockTree,
+): void {
   const d = need();
   // read once, before any preview makes room in a strip (a later read would see tabs moved)
   const strips = d.strips();
@@ -515,7 +570,7 @@ function openChooser(panelId: string, step: MoveStep, at: { x: number; y: number
   const r = tab?.getBoundingClientRect();
   menuGeo = {
     dock: d.area(),
-    tree: liveTree(),
+    tree: base,
     gap: d.gap(),
     strips,
     touch: false,
@@ -528,7 +583,9 @@ function openChooser(panelId: string, step: MoveStep, at: { x: number; y: number
       id: `${step.id}:${i}`,
       label: t.label,
       enabled: true,
-      run: () => layout.applyDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer"),
+      run: () => {
+        doDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer", base);
+      },
       hover: () => hover(panelId, t.drop),
     }),
   );
@@ -630,6 +687,7 @@ export const layout = {
     hoverListeners.delete(previewHovered);
     overlay?.dispose();
     overlay = null;
+    menuWatch?.();
     menuHost?.root.unmount();
     menuHost?.el.remove();
     menuHost = null;

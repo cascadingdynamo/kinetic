@@ -330,11 +330,11 @@ describe("targets: words and order", () => {
   it("a tab step lists its slots", () => {
     const steps = moveSteps(compact(), "timeline", DEPS);
     expect(labels(steps, "Tab with Problems and Inspector…")).toEqual([
-      "First tab",
+      "First Tab",
       "After Problems",
       "After Inspector",
     ]);
-    expect(labels(steps, "Tab with Preview…")).toEqual(["First tab", "After Preview"]);
+    expect(labels(steps, "Tab with Preview…")).toEqual(["First Tab", "After Preview"]);
   });
 
   it("Next to Preview: narrowest first, above, under, left, right; no layout twice", () => {
@@ -356,7 +356,7 @@ describe("targets: words and order", () => {
   it("the prototype's four 'Try these' cases", () => {
     // (a) Edit: Inspector onto Preview as a tab
     expect(labels(moveSteps(edit(), "inspector", DEPS), "Tab with Preview…")).toEqual([
-      "First tab",
+      "First Tab",
       "After Preview",
     ]);
     // (b) Edit: Timeline under Preview, then slid along under Inspector too
@@ -365,11 +365,11 @@ describe("targets: words and order", () => {
     );
     // (c) Edit: Problems to the right edge, a full-height column
     expect(labels(moveSteps(edit(), "problems", DEPS), "Next to Inspector…")).toContain(
-      "Full-height column on the right",
+      "Full-Height Column on the Right",
     );
     // (d) bStart: Timeline out of Inspector's group, full width at the bottom
     expect(labels(moveSteps(bStart(), "timeline", DEPS), "Next to Preview…")).toContain(
-      "Full width at the bottom",
+      "Full Width at the Bottom",
     );
   });
 
@@ -422,10 +422,10 @@ describe("targets: words and order", () => {
     ]);
     expect(new Set(steps.map((s) => s.id)).size).toBe(4);
     expect(steps.map((s) => s.place)).toEqual([
-      "to a tab with Notes",
-      "to a tab with Notes",
-      "next to Notes",
-      "next to Notes",
+      "to a Tab with Notes",
+      "to a Tab with Notes",
+      "Next to Notes",
+      "Next to Notes",
     ]);
   });
 

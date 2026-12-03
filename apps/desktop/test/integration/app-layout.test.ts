@@ -634,11 +634,11 @@ describe.each([
         "Next to Timeline…",
       ]),
     );
-    expect(first).toEqual(expect.arrayContaining(["Maximise", "Close", "Close others"]));
+    expect(first).toEqual(expect.arrayContaining(["Maximise", "Close", "Close Others"]));
     await clickMenuItem(a, "Next to Preview…");
     await until(
       a,
-      `!!document.querySelector('[role=menu][aria-label="Move Live Checks next to Preview"]')`,
+      `!!document.querySelector('[role=menu][aria-label="Move Live Checks Next to Preview"]')`,
     );
     const second = await menuLabels(a);
     expect(second.slice(0, 2)).toEqual(["Under Preview", "Right of Preview"]);
@@ -646,7 +646,7 @@ describe.each([
     // dashed keep), and the dock's top edge is no target (the tab strips sit on it)
     expect(second).not.toContain("Left of Preview");
     expect(second).not.toContain("Above Preview");
-    expect(second).toContain("Full-height column on the right");
+    expect(second).toContain("Full-Height Column on the Right");
     expect(new Set(second).size).toBe(second.length);
     // every listed place is one of the planner's
     const listed = (await a.ui(`${L}.targets("checks").map((t) => t.label)`)) as string[];
@@ -667,13 +667,13 @@ describe.each([
     // the widest: Inspector next to Preview, a full-height column on the left
     await rightClickTab(a, "inspector");
     await clickMenuItem(a, "Next to Preview…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
-    expect(await menuLabels(a)).toContain("Full-height column on the left");
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
+    expect(await menuLabels(a)).toContain("Full-Height Column on the Left");
     const span = (await a.ui(
-      `${L}.previewDrop("inspector", ${DROP("inspector", "Full-height column on the left")})?.moved`,
+      `${L}.previewDrop("inspector", ${DROP("inspector", "Full-Height Column on the Left")})?.moved`,
     )) as Rect | null;
     expect(span).not.toBeNull();
-    await clickMenuItem(a, "Full-height column on the left");
+    await clickMenuItem(a, "Full-Height Column on the Left");
     const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(2);
     // the height the groups fill: the dock host's content box, inside the gutter at its edges
@@ -689,12 +689,12 @@ describe.each([
     await clickMenuItem(a, "Tab with Preview…");
     await until(
       a,
-      `!!document.querySelector('[role=menu][aria-label="Move Live Checks to a tab with Preview"]')`,
+      `!!document.querySelector('[role=menu][aria-label="Move Live Checks to a Tab with Preview"]')`,
     );
-    expect(await menuLabels(a)).toEqual(["First tab", "After Preview"]);
-    await focusByKeys(a, "First tab");
+    expect(await menuLabels(a)).toEqual(["First Tab", "After Preview"]);
+    await focusByKeys(a, "First Tab");
     await until(a, `document.querySelector('.k-drag-overlay .k-drag-chip')?.dataset.index === "0"`);
-    await chooseByKeys(a, "First tab");
+    await chooseByKeys(a, "First Tab");
     await until(a, "!document.querySelector('[role=menu]')");
     await a.settle();
     expect(
@@ -717,7 +717,7 @@ describe.each([
     press(a, "F10", ["shift"]);
     await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
     await chooseByKeys(a, "Next to Preview…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
     const plan = (await a.ui(`${L}.previewDrop("checks", ${DROP("checks", "Under Preview")})`)) as {
       moved: Rect;
       boxes: (Rect & { panels: string[] })[];
@@ -749,7 +749,7 @@ describe.each([
     await chooseByKeys(a, "Next to Preview…");
     await until(
       a,
-      `!!document.querySelector('[role=menu][aria-label="Move Timeline next to Preview"]')`,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Preview"]')`,
     );
     const BAR = `(() => { const b = document.querySelector('.k-drag-overlay .k-drag-bar');
       if (!b) return null; const r = b.getBoundingClientRect(); return Math.round(r.width) + 'x' + Math.round(r.height); })()`;
@@ -778,7 +778,7 @@ describe.each([
     await until(a, `${L}.isMaximized("preview")`);
     await rightClickTab(a, "preview");
     const items = await menuLabels(a);
-    expect(items).toContain("Restore size");
+    expect(items).toContain("Restore Size");
     expect(items.filter((l) => l.startsWith("Tab with") || l.startsWith("Next to"))).toEqual([]);
     press(a, "Escape");
     await until(a, "!document.querySelector('[role=menu]')");
@@ -820,7 +820,7 @@ describe.each([
     press(a, "F10", ["shift"]);
     await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
     const open = await a.ui(`${L}.openPanels().sort().join()`);
-    await focusByKeys(a, "Close others");
+    await focusByKeys(a, "Close Others");
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
     a.input({ type: "keyDown", keyCode: "Return" });
     a.input({ type: "char", keyCode: "Return" });
@@ -906,7 +906,7 @@ describe.each([
     await chooseByKeys(a, "Next to Preview…");
     await until(
       a,
-      `!!document.querySelector('[role=menu][aria-label="Move Timeline next to Preview"]')`,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Preview"]')`,
     );
     const planned = (await a.ui(
       `${L}.previewDrop("timeline", ${DROP("timeline", "Under Preview and Inspector")}).boxes`,
@@ -920,6 +920,33 @@ describe.each([
       expect(off(got, b), b.panels.join("+")).toBeLessThanOrEqual(2);
     }
     await until(a, `(${SAID}) === "Timeline now sits under Preview and Inspector"`);
+  });
+
+  it("a layout change closes the move chooser: Ctrl+B at step two, then Enter moves nothing and Ctrl+B goes back", async () => {
+    const a = await start();
+    await a.ui(`${L}.showPanel("timeline")`);
+    const GRID = `JSON.stringify(${L}.serialize().grid.root)`;
+    const edit = (await a.ui(GRID)) as string;
+    await a.ui(`${L}.openMoveChooser("timeline")`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
+    await chooseByKeys(a, "Next to Preview…");
+    await until(
+      a,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Preview"]')`,
+    );
+    await focusByKeys(a, "Under Preview and Inspector");
+    press(a, "B", ["control"]);
+    await until(a, "!document.querySelector('[role=menu]')");
+    await a.settle();
+    const focus = (await a.ui(GRID)) as string;
+    expect(focus).not.toBe(edit);
+    a.input({ type: "keyDown", keyCode: "Return" });
+    a.input({ type: "char", keyCode: "Return" });
+    a.input({ type: "keyUp", keyCode: "Return" });
+    await a.settle();
+    expect(await a.ui(GRID)).toBe(focus);
+    press(a, "B", ["control"]);
+    await until(a, `${GRID} === ${JSON.stringify(edit)}`);
   });
 
   it("a user preset saved before the rename (panel id 'problems') loads with Live Checks", async () => {
@@ -947,8 +974,8 @@ describe.each([
     );
     expect(await menuLabels(a)).toEqual(expect.arrayContaining(["Tab with Live Checks…"]));
     await clickMenuItem(a, "Tab with Live Checks…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="a tab with Live Checks"]')`);
-    expect(await menuLabels(a)).toEqual(["First tab", "After Live Checks"]);
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="a Tab with Live Checks"]')`);
+    expect(await menuLabels(a)).toEqual(["First Tab", "After Live Checks"]);
   });
 
   it("closing the last tab of a group leaves no empty group in the dock", async () => {
@@ -976,7 +1003,7 @@ describe.each([
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Live Checks"]')`);
     await chooseByKeys(a, "Next to Preview…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
     await chooseByKeys(a, "Right of Preview");
     const FOCUSED =
       "document.activeElement?.closest('.dv-tab')?.querySelector('.k-tab')?.dataset.panel";
@@ -1001,7 +1028,7 @@ describe.each([
     await a.ui("document.activeElement?.blur()");
     await rightClickTab(a, "checks");
     await clickMenuItemWithMouse(a, "Next to Preview…");
-    await until(a, `!!document.querySelector('[role=menu][aria-label*="next to Preview"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
     await clickMenuItemWithMouse(a, "Right of Preview");
     await until(a, "!document.querySelector('[role=menu]')");
     await a.settle();

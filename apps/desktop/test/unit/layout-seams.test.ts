@@ -984,14 +984,14 @@ describe("describe and menuLabel: the result words", () => {
     expect(describeDrop(edit(), "problems", d, titleOf)).toBe(
       "Problems is now a full-height column on the right",
     );
-    expect(menuLabel(edit(), "problems", d, titleOf)).toBe("Full-height column on the right");
+    expect(menuLabel(edit(), "problems", d, titleOf)).toBe("Full-Height Column on the Right");
   });
   it("Timeline now spans the full width at the bottom", () => {
     const d = splitDrop(bStart(), "timeline", "h", 600, ["g1", "g2", "g3"], "bottom");
     expect(describeDrop(bStart(), "timeline", d, titleOf)).toBe(
       "Timeline now spans the full width at the bottom",
     );
-    expect(menuLabel(bStart(), "timeline", d, titleOf)).toBe("Full width at the bottom");
+    expect(menuLabel(bStart(), "timeline", d, titleOf)).toBe("Full Width at the Bottom");
   });
   it("Left of Preview, Above Preview, Right of Preview, Under Preview", () => {
     const left = splitDrop(edit(), "timeline", "v", 200, ["g1"], "left");
@@ -1013,9 +1013,9 @@ describe("describe and menuLabel: the result words", () => {
     const d = splitDrop(compact(), "timeline", "h", 0, ["g2"], "top");
     expect(menuLabel(compact(), "timeline", d, titleOf)).toBe("Above Problems");
   });
-  it("tab slots: First tab, After <tab>", () => {
+  it("tab slots: First Tab, After <tab>", () => {
     expect(menuLabel(compact(), "timeline", { k: "tab", group: "g2", index: 0 }, titleOf)).toBe(
-      "First tab",
+      "First Tab",
     );
     expect(menuLabel(compact(), "timeline", { k: "tab", group: "g2", index: 1 }, titleOf)).toBe(
       "After Problems",

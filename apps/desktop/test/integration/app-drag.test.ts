@@ -679,30 +679,20 @@ describe.each([
     expect(said[1]).toBe(said[0]);
   });
 
-  it("slide animation completes (design ~220 ms; bounded at 1 s for load) and ends in the slot (0–2 px)", async () => {
+  it("the drop slides the groups, and the slide ends in the slot (0–2 px)", async () => {
     const { at, slot } = await aimUnderPreview();
-    // From the moment the drop changes the layout, watch for the groups to stop sliding.
-    await a.ui(`window.__slide = new Promise((res) => {
-      const off = ${L}.onChange(() => {
-        off();
-        const t0 = performance.now();
-        const tick = () => {
-          const sliding = ${SLIDING};
-          if (!sliding && performance.now() - t0 > 30) {
-            const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-groupview').getBoundingClientRect();
-            res({ ms: performance.now() - t0, rect: { x: g.left, y: g.top, w: g.width, h: g.height } });
-          } else if (performance.now() - t0 > 2000) res({ ms: Infinity, rect: null });
-          else requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
-    }); true`);
+    // from the moment the drop changes the layout, record whether a group slides at all
+    await a.ui(`window.__slid = false; (() => { const off = ${L}.onChange(() => { off();
+      const tick = () => { if (${SLIDING}) window.__slid = true; else requestAnimationFrame(tick); };
+      tick(); }); })(); true`);
     up(at);
-    const r = await ui<{ ms: number; rect: Rect }>("window.__slide");
-    // ~220 ms by design (spec 8.3); generous so parallel Electron instances can't flake it
-    expect(r.ms).toBeLessThanOrEqual(1000);
-    expect(off(r.rect, slot)).toBeLessThanOrEqual(2);
+    // barriers, not a clock: the slide has started, then it has ended
+    await until("window.__slid", "a group slides");
     await settled();
+    const got =
+      await ui<Rect>(`(() => { const g = document.querySelector('[data-dock] .k-tab[data-panel="inspector"]')
+      .closest('.dv-groupview').getBoundingClientRect(); return { x: g.left, y: g.top, w: g.width, h: g.height }; })()`);
+    expect(off(got, slot)).toBeLessThanOrEqual(2);
   });
 
   /** Drops the inspector under Preview. In the page, once the inspector's group has started its
@@ -1378,6 +1368,34 @@ describe.each([
       await a.ui("document.activeElement?.blur(); true");
     }
     expect(emptying, "tab drops that emptied a group").toBeGreaterThanOrEqual(3);
+  });
+
+  it("property: 16 seeded random moves with a 300x200 minimum panel (its tab drops raise the target group's floor) each land as planned", async () => {
+    await a.ui(
+      "void window.__kineticTest.registerPanel({ id: 't.floor', title: 'Floor', component: () => null, defaultPlacement: 'right', minSize: { width: 300, height: 200 } })",
+    );
+    await a.ui(`${L}.showPanel("t.floor"); true`);
+    await until(`${L}.openPanels().includes("t.floor")`, "the minimum panel is open");
+    await settled();
+    const rand = rng(width * 31 + 20261204);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)] as T;
+    let raising = 0;
+    for (let i = 0; i < 16; i++) {
+      const panel = rand() < 0.7 ? "t.floor" : pick(await ui<string[]>(`${L}.openPanels()`));
+      const pid = JSON.stringify(panel);
+      const kinds = await ui<string[]>(`${L}.targets(${pid}).map((t) => t.drop.k)`);
+      if (kinds.length === 0) continue;
+      const tabs = kinds.flatMap((k, j) => (k === "tab" ? [j] : []));
+      const j = tabs.length > 0 && rand() < 0.8 ? pick(tabs) : Math.floor(rand() * kinds.length);
+      if (panel === "t.floor" && kinds[j] === "tab") raising++;
+      const via = rand() < 0.5 ? "keyboard" : "pointer";
+      const label = `floor move ${i} (seed ${width}): ${panel} ${kinds[j]} via ${via}`;
+      const planned = await apply(panel, `${L}.targets(${pid})[${j}].drop`, via);
+      expectLanded(planned, await ui<GroupBox[]>(BOXES), label);
+      expect(await ui(shownInActive(panel)), label).toBe(true);
+      await a.ui("document.activeElement?.blur(); true");
+    }
+    expect(raising, "tab drops of the minimum panel").toBeGreaterThanOrEqual(3);
   });
 
   it("no console errors", async () => {

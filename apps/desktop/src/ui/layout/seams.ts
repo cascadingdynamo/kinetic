@@ -461,6 +461,19 @@ const REL: Record<DockSide, string> = {
   left: "left of",
   right: "right of",
 };
+/** `REL` and the sides as menu words (Title Case: short prepositions stay lowercase). */
+const REL_ITEM: Record<DockSide, string> = {
+  top: "Above",
+  bottom: "Under",
+  left: "Left of",
+  right: "Right of",
+};
+const SIDE_ITEM: Record<DockSide, string> = {
+  top: "Top",
+  bottom: "Bottom",
+  left: "Left",
+  right: "Right",
+};
 
 /** The result sentence, announced after a drop or a move (index.html:1373–1387):
     "Timeline is now a tab with Preview", "Timeline now sits under Preview and Inspector",
@@ -487,9 +500,9 @@ export function describe(
   return `${name} now sits ${REL[w.side]} ${w.names}`;
 }
 
-/** The same words as a menu item, in sentence case with the place first: "Under Preview and
-    Inspector", "Full width at the bottom", "Full-height column on the right", "Left of Preview".
-    A tab drop names its slot: "First tab", "After <tab>". */
+/** The same words as a menu item, in Title Case with the place first: "Under Preview and
+    Inspector", "Full Width at the Bottom", "Full-Height Column on the Right", "Left of Preview".
+    A tab drop names its slot: "First Tab", "After <tab>". */
 export function menuLabel(
   tree: DockTree,
   pid: string,
@@ -500,11 +513,12 @@ export function menuLabel(
     const g = leavesOf(tree).find((l) => l.id === drop.group);
     const tabs = g ? g.tabs.filter((p) => p !== pid) : [];
     const before = tabs[Math.min(drop.index, tabs.length) - 1];
-    return before === undefined ? "First tab" : `After ${titleOf(before)}`;
+    return before === undefined ? "First Tab" : `After ${titleOf(before)}`;
   }
   const w = splitWords(tree, pid, drop.cand, titleOf);
   if (w.full)
-    return isH(w.side) ? `Full width at the ${w.side}` : `Full-height column on the ${w.side}`;
-  const rel = REL[w.side];
-  return `${rel[0]?.toUpperCase()}${rel.slice(1)} ${w.names}`;
+    return isH(w.side)
+      ? `Full Width at the ${SIDE_ITEM[w.side]}`
+      : `Full-Height Column on the ${SIDE_ITEM[w.side]}`;
+  return `${REL_ITEM[w.side]} ${w.names}`;
 }

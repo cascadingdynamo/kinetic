@@ -9,7 +9,7 @@
    prove it).
 
    Step one names a place: "Tab with <panels>…" for each other group, "Next to <panels>…" for each
-   group holding another panel. Step two lists the drops there: a group's tab slots ("First tab",
+   group holding another panel. Step two lists the drops there: a group's tab slots ("First Tab",
    "After <tab>"), or every split that wraps the panel's group, narrowest first, with results
    already listed (same shape) left out. */
 import { type DockTree, groupOf, leavesOf, type MinOf, type Rect, shape } from "./dock-tree.js";
@@ -46,8 +46,8 @@ export interface MoveStep {
   id: string;
   /** the step-one entry's words, "Tab with Preview…" */
   label: string;
-  /** the words without the panel: "tab with Preview", "next to Preview" (the step-two menu is
-      named "Move <panel> " plus these) */
+  /** the words without the panel: "to a Tab with Preview", "Next to Preview" (the step-two menu
+      is named "Move <panel> " plus these, in Title Case) */
   place: string;
   /** "tab": a group's slots; "next": the splits beside a group */
   kind: "tab" | "next";
@@ -147,7 +147,7 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   const steps: MoveStep[] = [];
   for (const g of leavesOf(tree)) {
     if (g.id === home.id) continue;
-    const place = `to a tab with ${names(g.tabs)}`;
+    const place = `to a Tab with ${names(g.tabs)}`;
     steps.push({
       id: `tab:${g.id}`,
       label: `Tab with ${names(g.tabs)}…`,
@@ -163,7 +163,7 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
     steps.push({
       id: `next:${g.id}`,
       label: `Next to ${names(g.tabs)}…`,
-      place: `next to ${names(g.tabs)}`,
+      place: `Next to ${names(g.tabs)}`,
       kind: "next",
       target: g.id,
       items: uniqueShapes(splits.filter((t) => t.groups.includes(g.id)).sort(byWidth)),
