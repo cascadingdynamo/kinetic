@@ -5,7 +5,15 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listChecks, registerCheckSource, subscribeChecks } from "../../src/ui/checks/registry.js";
-import { getCommands, matchShortcut, registerCommand } from "../../src/ui/commands/registry.js";
+import {
+  availableCommands,
+  getCommands,
+  isAvailable,
+  matchShortcut,
+  menuCommands,
+  registerCommand,
+  runCommand,
+} from "../../src/ui/commands/registry.js";
 import {
   activateExtensions,
   createKineticApi,
@@ -518,6 +526,175 @@ describe("extension titles for the Settings dialog (minor 6)", () => {
     offS();
     expect(extensionText("ext.r.title")).toBeUndefined();
     expect(settingHasText(def)).toBe(false);
+    off();
+  });
+});
+
+describe("a command's when that throws (N1)", () => {
+  const ev = { key: "F7", ctrlKey: true, altKey: true, shiftKey: false, metaKey: false };
+
+  it("counts as unavailable: the menus, the palette, the keys and runCommand keep working", async () => {
+    const ran = vi.fn();
+    const offs = [
+      registerCommand({
+        id: "zz.bad",
+        title: "Bad",
+        category: "View",
+        shortcut: "Ctrl+Alt+F7",
+        when: () => {
+          throw new Error("when boom");
+        },
+        run: ran,
+      }),
+      registerCommand({
+        id: "zz.odd",
+        title: "Odd",
+        category: "View",
+        when: (() => "yes") as unknown as () => boolean,
+        run: ran,
+      }),
+      registerCommand({ id: "zz.ok", title: "Ok", category: "View", run: ran }),
+    ];
+    expect(() => availableCommands()).not.toThrow();
+    const available = availableCommands().map((c) => c.id);
+    expect(available).toContain("zz.ok");
+    expect(available).not.toContain("zz.bad");
+    expect(available).not.toContain("zz.odd");
+    expect(menuCommands("View").map((c) => c.id)).toEqual(
+      expect.arrayContaining(["zz.bad", "zz.ok"]),
+    );
+    const bad = getCommands().find((c) => c.id === "zz.bad");
+    if (!bad) throw new Error("not registered");
+    expect(isAvailable(bad)).toBe(false);
+    expect(() => matchShortcut(ev as KeyboardEvent)).not.toThrow();
+    expect(matchShortcut(ev as KeyboardEvent)).toBeUndefined();
+    await expect(runCommand("zz.bad")).resolves.toBeUndefined();
+    expect(ran).not.toHaveBeenCalled();
+    await runCommand("zz.ok");
+    expect(ran).toHaveBeenCalledOnce();
+    for (const off of offs) off();
+  });
+
+  it("an extension's when is wrapped by the host: it gives false, never a throw", () => {
+    const api = createKineticApi("ext", deps);
+    const off = api.registerCommand({
+      id: "ext.w",
+      title: say(api, "Wobbly"),
+      category: "View",
+      when: () => {
+        throw new Error("when boom");
+      },
+      run: () => {},
+    });
+    const c = getCommands().find((x) => x.id === "ext.w");
+    expect(c?.when?.()).toBe(false);
+    off();
+  });
+});
+
+describe("text that is only placeholders (M-a)", () => {
+  it("is refused by the copy lint: an entry must hold words of its own", () => {
+    const api = createKineticApi("ext", deps);
+    for (const text of ["{msg}", "{a}: {b}", "  {msg} ", "{n, number}"])
+      expect(() =>
+        api.registerStrings("en", { "ext.msg": { text, slot: "toast", note: "x" } }),
+      ).toThrow("no-words");
+    const off = api.registerStrings("en", {
+      "ext.msg": { text: "Saved {name}", slot: "toast", note: "{name} is a file name." },
+    });
+    // nor through a translation of an entry that has words
+    expect(() =>
+      api.registerStrings("de", {
+        "ext.msg": { text: "{name}", slot: "toast", note: "x" },
+      }),
+    ).toThrow("no-words");
+    expect(() =>
+      api.registerStrings("de", {
+        "ext.msg": { text: "{name} gespeichert", slot: "toast", note: "x" },
+      }),
+    ).not.toThrow();
+    off();
+  });
+});
+
+describe("the host's own guards (M-b, M-c)", () => {
+  it("reports a throwing settings.subscribe callback under its owner", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("window", { kinetic: { settings: bridge.settings, diagnostics: { send } } });
+    const api = createKineticApi("ext", deps);
+    // a fresh function: each listener is reported once
+    const stop = api.settings.subscribe("kinetic.appearance.uiScale", () => {
+      throw new Error("fresh boom");
+    });
+    await setValue("kinetic.appearance.uiScale", 1.5);
+    const msgs = send.mock.calls.map((c) =>
+      String((c[0] as { payload: { msg: string } }).payload.msg),
+    );
+    expect(msgs.some((m) => m.includes('settings.subscribe of "ext"'))).toBe(true);
+    stop();
+  });
+
+  it("reserves a prefix Kinetic starts using, not only the fixed list", () => {
+    expect(reservedOwners().has("zeta")).toBe(false);
+    const off = registerCommand({
+      id: "zeta.thing",
+      title: "Zeta",
+      category: "View",
+      run: () => {},
+    });
+    expect(reservedOwners().has("zeta")).toBe(true);
+    const r = activateExtensions([{ id: "zeta", title: "Zeta", activate() {} }], deps);
+    expect(r.failed.map((f) => f.id)).toEqual(["zeta"]);
+    off();
+  });
+
+  it("shows a failing extension's name without control or format characters", () => {
+    const title = "Bad\u202Ename\u2066x\u200B\nend\u0007";
+    activateExtensions(
+      [
+        {
+          id: "acme",
+          title,
+          activate() {
+            throw new Error("no");
+          },
+        },
+      ],
+      deps,
+    );
+    const [toast] = useStore.getState().toasts.map((t) => t.text);
+    expect(toast).toBeDefined();
+    expect(toast).not.toMatch(/[\p{Cc}\p{Cf}]/u);
+    expect(toast).toContain("Bad");
+    expect(toast).toContain("end");
+  });
+});
+
+describe("a check source's checks are read once and typed (M-d)", () => {
+  it("drops a list with a badly typed field, and keeps the values it checked", () => {
+    const bad = registerCheckSource({
+      id: "test.typed",
+      get: () =>
+        [{ severity: "error", message: "x", where: 5 }] as unknown as ReturnType<
+          Parameters<typeof registerCheckSource>[0]["get"]
+        >,
+      subscribe: () => () => {},
+    });
+    expect(listChecks().filter((c) => c.sourceId === "test.typed")).toEqual([]);
+    bad();
+    let reads = 0;
+    const check = Object.defineProperty({ severity: "error" }, "message", {
+      enumerable: true,
+      get: () => (reads++ === 0 ? "first" : 5),
+    });
+    const off = registerCheckSource({
+      id: "test.once",
+      get: () => [check] as unknown as ReturnType<Parameters<typeof registerCheckSource>[0]["get"]>,
+      subscribe: () => () => {},
+    });
+    const [got] = listChecks().filter((c) => c.sourceId === "test.once");
+    expect(got?.message).toBe("first");
+    expect(got?.message).toBe("first");
     off();
   });
 });

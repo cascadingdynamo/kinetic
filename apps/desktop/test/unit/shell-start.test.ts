@@ -158,3 +158,19 @@ describe("core start (before any extension)", () => {
     expect(calls).toContain("off registerProjectCommands");
   });
 });
+
+describe("a failed core start", () => {
+  it("stops the shell before the smoke signal, so the smoke run fails", () => {
+    failing = "registerPlaybackCommands";
+    expect(() => startCore()).toThrow();
+    failing = undefined;
+    calls.length = 0;
+    expect(() => startShell(() => {})).toThrow("core");
+    expect(calls).not.toContain("connectProject");
+    failing = undefined;
+    startCore();
+    calls.length = 0;
+    expect(() => startShell(() => {})()).not.toThrow();
+    expect(calls).toContain("connectProject");
+  });
+});

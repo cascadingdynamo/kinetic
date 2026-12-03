@@ -2,7 +2,10 @@
  * The shell's mount setup, run by App's mount effect. connectProject comes last on purpose: its
  * payload subscription makes the preload send "project:listening", which is the release smoke
  * check's "the shell has mounted" signal (main/smoke.ts). So that signal means every setup call
- * here has run; one that throws first stops the signal and fails the smoke run.
+ * here has run, and so has Kinetic's own registration (startCore, called by main.tsx before the
+ * extensions and the first render): a failed startCore makes this throw first, and a setup call
+ * that throws stops the signal too, either way failing the smoke run. An extension that fails to
+ * start does not: it is reported and the shell carries on.
  */
 import { noticeText } from "../../shared/notices.js";
 import { installCommandErrorReporter } from "../command-errors.js";
@@ -11,11 +14,14 @@ import { watchChecksForOutput } from "../output/events.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
+import { coreFailure } from "./core.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
 export function startShell(toast: (text: string, tone: "warn") => void): () => void {
   // Kinetic's own commands, check sources and status items are registered before the extensions
-  // start (core.ts, from main.tsx), not here.
+  // start (core.ts, from main.tsx), not here; if that failed, stop before the smoke signal.
+  const core = coreFailure();
+  if (core) throw new Error("Kinetic's core didn't start", { cause: core.error });
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();

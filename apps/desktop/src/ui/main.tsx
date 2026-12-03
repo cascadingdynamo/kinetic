@@ -121,12 +121,17 @@ const root = document.getElementById("root");
 void loadSettings()
   .then(() => loadLanguage())
   .then(() => {
+    // Separate steps: a failed core still lets the extensions try (and says which step broke);
+    // the shell then refuses to mount (start.ts), so the smoke run fails on a broken core.
     try {
       startCore();
+    } catch (e) {
+      startFailed("core", e);
+    }
+    try {
       activateExtensions(BUILT_IN_EXTENSIONS);
     } catch (e) {
-      startFailed("core and extensions", e);
-    } finally {
-      if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+      startFailed("extensions", e);
     }
+    if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
   });

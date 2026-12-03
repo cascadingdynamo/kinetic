@@ -35,22 +35,44 @@ export function registerCheckSource(s: ApiCheckSource): () => void {
   };
 }
 
-const isCheck = (p: unknown): p is ApiCheck => {
-  const o = p as { severity?: unknown; message?: unknown } | null;
-  return (
-    typeof o === "object" &&
-    o !== null &&
-    (o.severity === "error" || o.severity === "warning") &&
-    typeof o.message === "string"
-  );
-};
+/**
+ * One check as a copy: each field read once and typed (a getter can't pass the check and then
+ * hand over something else), or null when it isn't a check.
+ */
+function checkOf(p: unknown): ApiCheck | null {
+  if (typeof p !== "object" || p === null) return null;
+  const { severity, message, code, where, group, open } = p as Record<string, unknown>;
+  if (severity !== "error" && severity !== "warning") return null;
+  if (typeof message !== "string") return null;
+  if (code !== undefined && typeof code !== "string") return null;
+  if (where !== undefined && typeof where !== "string") return null;
+  if (open !== undefined && typeof open !== "function") return null;
+  let g: { id: string; title: string } | undefined;
+  if (group !== undefined) {
+    if (typeof group !== "object" || group === null) return null;
+    const { id, title } = group as Record<string, unknown>;
+    if (typeof id !== "string" || typeof title !== "string") return null;
+    g = { id, title };
+  }
+  return {
+    severity,
+    message,
+    ...(code !== undefined ? { code } : {}),
+    ...(where !== undefined ? { where } : {}),
+    ...(g ? { group: g } : {}),
+    ...(open !== undefined ? { open: open as () => void } : {}),
+  };
+}
 
 /** A source's checks; one that throws or returns junk counts as none (logged once per version,
     since the list is cached per version). */
 function read(s: ApiCheckSource): readonly ApiCheck[] {
   try {
     const list: unknown = s.get();
-    if (Array.isArray(list) && list.every(isCheck)) return list;
+    if (Array.isArray(list)) {
+      const checks = list.map(checkOf);
+      if (checks.every((c) => c !== null)) return checks as ApiCheck[];
+    }
   } catch {
     // reported below, like junk
   }
@@ -79,12 +101,12 @@ function current() {
   return cache;
 }
 
-/** Every source's checks, in registration order. The same array while nothing changed. */
 /** The ids of the registered sources. */
 export function checkSourceIds(): string[] {
   return [...sources.keys()];
 }
 
+/** Every source's checks, in registration order. The same array while nothing changed. */
 export function listChecks(): readonly CheckEntry[] {
   return current().list;
 }

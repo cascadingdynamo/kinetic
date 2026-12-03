@@ -25,7 +25,8 @@ export interface LintFinding {
     | "plural-forms"
     | "empty"
     | "quotes"
-    | "sentences";
+    | "sentences"
+    | "no-words";
   message: string;
 }
 
@@ -346,13 +347,33 @@ const QUOTED_NAME = /"(?:\{[\p{L}_][\p{L}\p{N}_]*\}|[\p{L}\p{N}][\p{L}\p{N} '’
 const COMMAND_LINE =
   /(?:^|\s)--\p{L}|(?:^|:\s*)[a-z][\w.-]*\s+(?:-\p{L}(?![\p{L}\p{N}-])|\+[\p{N}{])/u;
 
+/** A text placeholder, `{name}`. */
+const TEXT_PLACEHOLDER = /\{\s*[\p{L}_][\p{L}\p{N}_]*\s*\}/gu;
+
+/** Whether a text has a letter outside its `{name}` placeholders. */
+function hasWords(text: string): boolean {
+  return LETTER.test(text.replace(TEXT_PLACEHOLDER, ""));
+}
+
+/** Whether a text is one `{name}` and nothing but spaces and punctuation around it. */
+function isLonePlaceholder(text: string): boolean {
+  const found = text.match(TEXT_PLACEHOLDER) ?? [];
+  return found.length === 1 && !/[\p{L}\p{N}{}]/u.test(text.replace(TEXT_PLACEHOLDER, ""));
+}
+
 export type LintOptOuts = Record<string, { rule: Rule; reason: string }>;
 
 /**
  * Keys allowed to break one rule, each with its reason. Like the look guards' opt-outs, a stale
  * entry (no such key, or the rule no longer fires) fails, so the list only shrinks.
  */
-export const LINT_OPT_OUTS: LintOptOuts = {};
+export const LINT_OPT_OUTS: LintOptOuts = {
+  "app.error.toast": {
+    rule: "no-words",
+    reason:
+      "Only joins two reviewed sentences from this file (what failed, what to do) into one toast; translators can still reorder them.",
+  },
+};
 
 export interface LintOptions {
   /** Opt-outs to apply; default LINT_OPT_OUTS. */
@@ -559,6 +580,10 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
   const caps = SLOT_CAPS[slot];
   const range = WORD_RANGE[slot];
   for (const shown of shownVariants(text, placeholders)) {
+    // only placeholders, numbers, spaces and punctuation: nothing here for the lint to read, and
+    // nothing a translator can word ("{msg}" would show any text unreviewed)
+    if (!hasWords(shown))
+      add("no-words", "no words of its own: an entry is more than placeholders and punctuation");
     const length = [...shown].length;
     if (length > caps)
       add("length", `"${shown}" has ${length} characters; ${slot} text has at most ${caps}`);
@@ -680,6 +705,14 @@ export function lintLocale(
         key,
         rule: "placeholders",
         message: `${code}: placeholders ${got.join(", ") || "(none)"} differ from English ${want.join(", ") || "(none)"}`,
+      });
+    // a translation can't be one bare placeholder when English has words ("{msg}" would pass any
+    // text through unreviewed); a reorder such as "{second}、{first}。" is a real translation
+    if (isLonePlaceholder(text) && hasWords(entry.text))
+      out.push({
+        key,
+        rule: "no-words",
+        message: `${code}: only a placeholder, where English has words`,
       });
     if (!forms) continue;
     for (const p of local.plurals) {

@@ -10,6 +10,7 @@ import {
   CATEGORY_ORDER,
   type CommandCategory,
   getCommandsVersion,
+  isAvailable,
   menuCommands,
   runCommand,
   subscribeCommands,
@@ -66,7 +67,7 @@ export function MenuBar() {
     return menuCommands(category).map((c) => ({
       label: c.title,
       ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-      disabled: c.when?.() === false,
+      disabled: !isAvailable(c),
       onSelect: () => {
         void runCommand(c.id);
       },

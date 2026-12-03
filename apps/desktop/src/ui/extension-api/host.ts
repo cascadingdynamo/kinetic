@@ -41,7 +41,7 @@ import {
   runCommand,
 } from "../commands/registry.js";
 import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
-import { guarded } from "../listeners.js";
+import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
 import { appendOutput } from "../output/log.js";
 import { getPanels, type Placement, registerPanel } from "../panels/registry.js";
@@ -597,6 +597,23 @@ function settingOf(owner: string, raw: unknown): AnySettingDef {
   return def as AnySettingDef;
 }
 
+/**
+ * An extension's `when`, wrapped: true or false only, never a throw (reported once instead), so a
+ * broken one only hides its own command. The registry guards every `when` too (`isAvailable`).
+ */
+function safeWhen(id: string, when: () => boolean): () => boolean {
+  return () => {
+    try {
+      const v: unknown = when();
+      if (typeof v === "boolean") return v;
+      reportListener(when, `when of command "${id}" (not true or false)`, v);
+    } catch (e) {
+      reportListener(when, `when of command "${id}"`, e);
+    }
+    return false;
+  };
+}
+
 /** Ids an owner may read: its own and Kinetic's (`kinetic.…`), never another extension's. */
 function readable(owner: string, id: unknown): string {
   if (typeof id !== "string" || !(id.startsWith(`${owner}.`) || id.startsWith(`${KINETIC}.`)))
@@ -704,7 +721,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
           category,
           run,
           ...(shortcut !== undefined ? { shortcut } : {}),
-          ...(when !== undefined ? { when } : {}),
+          ...(when !== undefined ? { when: safeWhen(id, when) } : {}),
           ...(repeat !== undefined ? { repeat } : {}),
         }),
       );
@@ -842,9 +859,11 @@ function reasonOf(e: unknown): string {
 
 /** A name to show for a module: its title (cut to 60 characters, no control characters), else its id. */
 function nameOf(ext: ExtensionModule, id: string): string {
-  const name = safely(() => ext.title, id).slice(0, 60);
-  // control characters (a line break, a bidi override's neighbours) become spaces
-  return [...name].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join("");
+  // control and format characters (line breaks, bidi overrides and isolates, zero-width marks)
+  // become spaces, so a name can't reorder or hide the toast's own words
+  return safely(() => ext.title, id)
+    .slice(0, 60)
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ");
 }
 
 /**

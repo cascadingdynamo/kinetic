@@ -5,6 +5,7 @@
  */
 
 import { sendDiag } from "../diagnostics.js";
+import { reportListener } from "../listeners.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
@@ -165,9 +166,28 @@ export function menuCommands(category: CommandCategory): Command[] {
   return getCommands().filter((c) => c.category === category && c.menu !== false);
 }
 
-/** Commands that can run right now (`when` allows them). */
+/**
+ * Whether a command can run right now: no `when`, or a `when` that returns true. A `when` that
+ * throws or returns anything but a boolean counts as false (reported once to the diagnostics
+ * log), so one broken command never breaks the menus, the palette or the keys. Every reader of
+ * `when` goes through here.
+ */
+export function isAvailable(c: Command): boolean {
+  const when = c.when;
+  if (when === undefined) return true;
+  try {
+    const v: unknown = when();
+    if (typeof v === "boolean") return v;
+    reportListener(when, `when of command "${c.id}" (not true or false)`, v);
+  } catch (e) {
+    reportListener(when, `when of command "${c.id}"`, e);
+  }
+  return false;
+}
+
+/** Commands that can run right now (`isAvailable`). */
 export function availableCommands(): Command[] {
-  return getCommands().filter((c) => c.when?.() !== false);
+  return getCommands().filter(isAvailable);
 }
 
 let reportError: (command: Command, error: unknown) => void = (c, e) => {
@@ -190,7 +210,7 @@ export function setCommandErrorReporter(r: (command: Command, error: unknown) =>
 export async function runCommand(id: string): Promise<void> {
   const c = commands.get(id);
   if (!c) throw new Error(`No command "${id}"`);
-  if (c.when?.() === false) return;
+  if (!isAvailable(c)) return;
   try {
     await c.run();
   } catch (e) {
@@ -214,7 +234,7 @@ export function getCommandsVersion(): number {
 export function matchShortcut(e: KeyboardEvent): Command | undefined {
   const s = eventToShortcut(e);
   const c = s === undefined ? undefined : byShortcut.get(s);
-  return c && c.when?.() !== false ? c : undefined;
+  return c && isAvailable(c) ? c : undefined;
 }
 
 type Target = {
