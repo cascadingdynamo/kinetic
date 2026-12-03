@@ -578,3 +578,25 @@ deepFreeze(VIDEO);
 deepFreeze(DEVICES);
 deepFreeze(PLATFORMS);
 deepFreeze(BUILTIN_SETS);
+
+/**
+ * The chooser's built-in apps (owner, 2026-12-02): one entry per app, each drawn as the worst case
+ * over every phone of its viewers (`worstOverViewers`). TikTok joins its Android and iPhone
+ * viewers. Reels is the main feed only, without the raised button column (`buttons-up`): the
+ * "From a message" viewer (`reels-msg`) stays in the data, unused by default. The data above is
+ * unchanged; only this choice of viewers and regions is new.
+ */
+export interface BuiltinApp {
+  id: string;
+  name: string;
+  /** Set ids, in order. */
+  viewers: readonly string[];
+  /** Region ids left out of the drawing. */
+  omit?: readonly string[];
+}
+export const BUILTIN_APPS: readonly BuiltinApp[] = [
+  { id: "tiktok", name: "TikTok", viewers: ["tiktok", "tiktok-ios"] },
+  { id: "shorts", name: "Shorts", viewers: ["shorts"] },
+  { id: "reels", name: "Reels", viewers: ["reels"], omit: ["buttons-up"] },
+];
+deepFreeze(BUILTIN_APPS);

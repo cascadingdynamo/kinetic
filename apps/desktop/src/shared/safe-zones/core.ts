@@ -240,8 +240,15 @@ export interface ClearShape {
   box: ClearBox | null;
 }
 
-/** Margin kept between the clear shape and the regions, in video pixels (as in the prototype). */
-const PAD = 16;
+/** Margin kept between the clear shape and the regions, in video pixels of a 1920-tall video (as
+    in the prototype). The Preview scales it with the video (`PAD * video.h / 1920`, see `drawScale`). */
+export const PAD = 16;
+
+/** The factor every drawing constant (and the margin) is multiplied by: the constants are sized
+    for 1080×1920, so 4K and 720p look like 1080p. */
+export function drawScale(video: VideoSize): number {
+  return video.h / 1920;
+}
 
 /** What the regions take away, before the margin: the side lines and the four notch corners. */
 interface Cuts {
@@ -264,16 +271,16 @@ interface Cuts {
 }
 
 /** The box and notches for some cuts, with the margin; null when nothing is left. */
-function boxOf(c: Cuts): { box: ClearBox; area: number } | null {
-  let y0 = c.y0 + PAD;
-  let y1 = c.y1 - PAD;
-  let xl = c.xl + PAD;
-  let xr = c.xr - PAD;
+function boxOf(c: Cuts, pad: number): { box: ClearBox; area: number } | null {
+  let y0 = c.y0 + pad;
+  let y1 = c.y1 - pad;
+  let xl = c.xl + pad;
+  let xr = c.xr - pad;
   // The notch corners with the margin, before they are fitted to the box.
-  const br = { x: c.brX - PAD, y: c.brY - PAD };
-  const tr = { x: c.trX - PAD, y: c.trY + PAD };
-  const bl = { x: c.blX + PAD, y: c.blY - PAD };
-  const tl = { x: c.tlX + PAD, y: c.tlY + PAD };
+  const br = { x: c.brX - pad, y: c.brY - pad };
+  const tr = { x: c.trX - pad, y: c.trY + pad };
+  const bl = { x: c.blX + pad, y: c.blY - pad };
+  const tl = { x: c.tlX + pad, y: c.tlY + pad };
   let xc = 0;
   let yc = 0;
   let xt = 0;
@@ -434,7 +441,8 @@ function cutsAround(c: Cuts, r: ZoneRect): Cuts[] {
 }
 
 /**
- * The clear area left after the given regions and `cropX` video px off each side, padded by 16 px:
+ * The clear area left after the given regions and `cropX` video px off each side, padded by `pad`
+ * (16 px by default, the prototype's margin):
  * a rectangle with up to four corner notches.
  *
  * First each band trims its side, and each box touching a corner (near 0 on both axes) notches that
@@ -452,6 +460,7 @@ export function clearShape(
   rectFor: (id: string) => ZoneRect | undefined,
   cropX: number,
   video: VideoSize,
+  pad: number = PAD,
 ): ClearShape {
   checkVideo(video);
   const INF = Number.POSITIVE_INFINITY;
@@ -510,10 +519,10 @@ export function clearShape(
   }
   // Corner notches that can't share one outline (they split the clear area): start from the bands
   // and sides alone, and let the next step take the corners out one by one.
-  if (corners && !boxOf(c)) c = bands;
+  if (corners && !boxOf(c, pad)) c = bands;
   // Take out whatever is still inside. Each pass clears at least the region it picks; the bound
   // only guards against notches giving way to each other in turn, and then nothing is drawn.
-  let shape = boxOf(c);
+  let shape = boxOf(c, pad);
   for (let pass = 0; shape; pass++) {
     const box = shape.box;
     const r = rects.find((x) => overlaps(box, x));
@@ -521,7 +530,7 @@ export function clearShape(
     if (pass > 4 * rects.length + 4) return { d: "", area: 0, box: null };
     let best: { cuts: Cuts; shape: ReturnType<typeof boxOf> } | null = null;
     for (const cuts of cutsAround(c, r)) {
-      const next = boxOf(cuts);
+      const next = boxOf(cuts, pad);
       if (next && overlaps(next.box, r)) continue;
       if (!best || (next?.area ?? 0) > (best.shape?.area ?? 0)) best = { cuts, shape: next };
     }
@@ -567,6 +576,7 @@ export function tiers(
   screens: readonly Screen[],
   video: VideoSize,
   crop: boolean,
+  pad: number = PAD,
 ): Tiers {
   const rectFor = (id: string) => view.rects.find((r) => r.id === id);
   const always = set.regions.filter((g) => !g.sometimes);
@@ -577,17 +587,98 @@ export function tiers(
     regs.map((g) => rectFor(g.id)).filter((r): r is ZoneRect => r !== undefined);
   return {
     safe: {
-      ...clearShape(always, rectFor, safeCrop, video),
+      ...clearShape(always, rectFor, safeCrop, video, pad),
       crop: safeCrop,
       rects: rectsOf(always),
     },
     safest: {
-      ...clearShape(set.regions, rectFor, safestCrop, video),
+      ...clearShape(set.regions, rectFor, safestCrop, video, pad),
       crop: safestCrop,
       rects: rectsOf(set.regions.filter((g) => g.sometimes)),
     },
     widest: widest > view.crop.x + 0.5,
   };
+}
+
+/** One viewer of an app, as the chooser shows it: the set (as shown, see `shownSet`) and its phones. */
+export interface Viewer {
+  set: Pick<Mappable, "fit" | "videoArea"> & {
+    regions: readonly Pick<Region, "id" | "h" | "v" | "sometimes" | "ghost">[];
+  };
+  screens: readonly Screen[];
+}
+/** A region of the worst case over several viewers. */
+export type ViewerRegion = Pick<Region, "id" | "h" | "v" | "sometimes" | "ghost">;
+/** The worst case over every phone of several viewers of one app (`worstOverViewers`). */
+export interface ViewersView extends WorstView {
+  /** Each region once, in the order first met: its anchors and sketch from the first viewer that
+      has it; optional only if it is optional in every viewer that has it. */
+  regions: ViewerRegion[];
+  /** Every phone of every viewer, in order (a phone shared by two viewers is listed twice). */
+  screens: Screen[];
+}
+
+/**
+ * The worst case over several viewers of one app (TikTok's Android and iPhone views): per region
+ * id, the bounding box over every viewer and every phone; the largest crop and scale. A region is
+ * optional (hatched) only if it is optional in every viewer that has it. With one viewer it is
+ * exactly `worstCase` over its phones.
+ */
+export function worstOverViewers(viewers: readonly Viewer[], video: VideoSize): ViewersView {
+  checkVideo(video);
+  const by = new Map<string, ZoneRect>();
+  const regs = new Map<string, ViewerRegion>();
+  const crop = { x: 0, y: 0 };
+  let scale = 0;
+  const screens: Screen[] = [];
+  for (const v of viewers) {
+    const w = worstCase(v.set, v.screens, video);
+    screens.push(...v.screens);
+    crop.x = Math.max(crop.x, w.crop.x);
+    crop.y = Math.max(crop.y, w.crop.y);
+    scale = Math.max(scale, w.scale);
+    for (const r of v.set.regions) {
+      const seen = regs.get(r.id);
+      const sometimes = r.sometimes === true;
+      if (!seen) regs.set(r.id, { id: r.id, h: r.h, v: r.v, ghost: r.ghost ?? null, sometimes });
+      else if (seen.sometimes && !sometimes) regs.set(r.id, { ...seen, sometimes: false });
+    }
+    for (const r of w.rects) {
+      const b = by.get(r.id);
+      by.set(
+        r.id,
+        b
+          ? {
+              id: r.id,
+              x0: Math.min(b.x0, r.x0),
+              y0: Math.min(b.y0, r.y0),
+              x1: Math.max(b.x1, r.x1),
+              y1: Math.max(b.y1, r.y1),
+            }
+          : { ...r },
+      );
+    }
+  }
+  const regions = [...regs.values()];
+  const rects: ZoneRect[] = [];
+  for (const r of regions) {
+    const rect = by.get(r.id);
+    if (rect) rects.push(rect);
+  }
+  return { scale, crop, rects, regions, screens };
+}
+
+/**
+ * The Safe and Safest shapes of a worst case over viewers (see `tiers`). The view is already the
+ * worst case over every phone, so its crop is the widest one.
+ */
+export function viewersTiers(
+  view: ViewersView,
+  video: VideoSize,
+  crop: boolean,
+  pad: number = PAD,
+): Tiers {
+  return tiers({ fit: "height", regions: view.regions }, view, [], video, crop, pad);
 }
 
 export type ReadResult = { ok: true; set: ZoneSet } | { ok: false; reason: string };

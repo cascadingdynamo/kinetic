@@ -621,13 +621,13 @@ Steps:
 
 **Files:**
 - Replace: `apps/desktop/src/ui/panels/preview/SafeArea.tsx` with `SafeZones.tsx` (the drawing, design §8.3, `index.html:1504`–`1563`: veil, hatch pattern, ghosts, Safe and Safest outlines, crop marks; no words, no phone frame). The icon-guard opt-out key moves with the file, and its reason stays "a drawing of the safe area in video pixels, not an icon".
-  - Phones are looked up per set with `screensOf(set, DEVICES)`, never through one global id→device table (Task 12, M2): the phone menu lists the chosen set's screens.
+  - Phones are looked up per set with `screensOf(set, DEVICES)`, never through one global id→device table (Task 12, M2). There is no phone menu (owner, 2026-12-02): every set draws the worst case over all its phones.
   - Scale with the video (Task 12 review, L2): the 16 px clear-shape margin (`PAD` in `shared/safe-zones/core.ts`) and every drawing constant (`rx 36`, the ghost sizes, ±60, the 40 px crop ticks) are video pixels sized for 1080×1920. Apply one factor, `video.h / 1920`, to all of them together, so 4K and 720p look the same as 1080p.
 - Modify: `apps/desktop/src/ui/store.ts`
-  - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; device: string | "all"; crop: boolean }`;
+  - `view.safeArea` → `view.safeZones: { set: string | null; viewer: string | null; crop: boolean }` (no phone, owner 2026-12-02);
   - a saved choice that no longer exists becomes none.
 - Modify: `apps/desktop/src/ui/panels/preview/commands.ts` and the Preview toolbar menu
-  - commands for each library set, viewer, phone, "Crop marks" and "Show optional areas". The chooser owns the last toggle: it reads and writes `safeZonesShowOptional` (Task 13) through `window.kinetic.settings.update`, so it is remembered with the layout, not in project view state;
+  - commands for each library set, viewer (user sets only), "Crop Marks", "Show Optional Areas" and "Show Safe Zones Folder" (no phone commands). The chooser owns the last toggle: it reads and writes `safeZonesShowOptional` (Task 13) through `window.kinetic.settings.update`, so it is remembered with the layout, not in project view state;
   - the toolbar button and menu have fixed widths.
 - Test:
   - `apps/desktop/test/unit/safe-zones-draw.test.ts`;
@@ -636,17 +636,28 @@ Steps:
 Steps:
 
 - [ ] **Step 1: failing tests.**
-  - Unit: for Reels on the iPhone 17 Pro Max, the drawn paths equal `core.ts`'s rects (veil count, hatched count with optional on, zero with it off), the Safe and Safest paths, and two crop lines on a taller phone. There is no `<text>`, and no warning colour token.
+  - Unit: for Reels (the worst case over its phones; there is no single-phone view any more), the drawn paths equal `core.ts`'s rects (veil count, hatched count with optional on, zero with it off), the Safe and Safest paths, and two crop lines on a taller phone. There is no `<text>`, and no warning colour token.
   - Integration, at both sizes:
     - choosing Reels from the menu draws the overlay over the picture;
     - toggling optional areas adds and removes hatched shapes, and the choice is still there after a relaunch (remembered with the layout);
-    - the Preview toolbar's and the picture's rects are identical across None, TikTok, Shorts, Reels, every phone and both toggles (no content shift);
+    - the Preview toolbar's and the picture's rects are identical across None, every set, a long user name and both toggles (no content shift);
     - no Live Check appears (guidance only);
     - a user set file in the test's library folder appears in the menu.
 - [ ] **Step 2:** Run → FAIL.
 - [ ] **Step 3:** Implement. In-app editing ("Adjust values", Export) is out of scope (Q3: it waits for #8).
 - [ ] **Step 4:** Pass, then the full `npm run check`.
 - [ ] **Step 5:** Commit `feat(preview): safe zones from the library`.
+
+**Owner decisions before the build (2026-12-02, the approved look page `.superpowers/sdd/drag-dock/safe-zones-look.html`):** no phones anywhere (`view.safeZones` is `{ set, viewer, crop }`); one entry per built-in app (TikTok = Android and iPhone together; Reels = main feed only, without `buttons-up`); the button is the icon and the set's name at a fixed width; one fixed-width menu with a check column, choosing any item closes it; with None the toggles stay, greyed out ("Choose a set first."); sets that don't fit are greyed out with the reason, user sets too; "Show Safe Zones Folder" at the end; safe zones are suggestions only. Spec §8.4 is rewritten to match.
+
+**As built (Task 14):**
+- **Core:** `worstOverViewers(viewers, video)` (per region id the box over every viewer and phone; optional only if optional in every viewer that has it; with one viewer it equals `worstCase`) and `viewersTiers(view, video, crop, pad)`. `clearShape` and `tiers` take an optional `pad` (default `PAD`, 16, the prototype's), so parity with the prototype is unchanged; `drawScale(video) = video.h / 1920`. `BUILTIN_APPS` in `builtins.ts` picks the viewers and omitted regions; the measured data is untouched.
+- **Entries:** `ui/safe-zones/apps.ts` (`zoneApps`, `appFits`, `unfitReason`, `appViewers`, `viewersToDraw`). User sets that share `app` are one entry whose files are its viewers; the entry's id is its first set's id. The registry now keeps each user set's file name (`zoneSetFile`) for the badge's words.
+- **Drawing:** `panels/preview/safe-zones-draw.ts` (pure: veil and hatch as one path each, so overlapping areas don't darken twice; sketches; Safe, Safest only when it differs; crop lines and ticks), drawn by `SafeZones.tsx` (the icon-guard opt-out moved with it). Every constant (±60, `rx` 36, sketch sizes, 40 px ticks, the 28/12 hatch, the 16 px margin) is times `drawScale`. At 1080×1920 it reproduces the look page's numbers.
+- **Menu and commands:** `panels/preview/safe-zones-menu.ts` (pure) and `panels/preview/safe-zones.ts` (commands, re-registered whenever the library is read; a choice that no longer exists or doesn't fit the opened video becomes None; Show Optional Areas writes `safeZonesShowOptional` through `window.kinetic.settings.update`, the one write path for settings-strings to repoint). The old `view.safeArea.*` commands, `safeAreaMenu`, `SafeArea.tsx`, `--k-scrim-strong` and `--k-outline-strong` are gone; `SafeAreaIcon` is `SafeZonesIcon`.
+- **Kit:** `Menu` gained `checked` (+ `toggle`), `{ group, items }`, `hint`, `badge` and `width="chooser"`; `Tooltip` gained `placement="side"` (the hint beside the item); `IconButton` gained `caption` (`--k-iconbtn-caption-w`, 120 px; the look page called it `--k-safe-zones-btn-w`, renamed because it is a kit token). The Zoom menu uses the check column too (its "✓ " labels are gone). Menus without `checked` render as before.
+- **Show Safe Zones Folder:** `main/library-folder.ts`, the library code's first and only write (`mkdir -p` of the fixed folder, then `shell.openPath`), behind `library:showSafeZonesFolder` (no arguments). In test runs (`KINETIC_TEST_HOOKS`) the folder is made but no file manager opens. `main/library.ts` still writes nothing.
+- **The menu reads the library again on open:** it opens after the read, or after `FRESH_WAIT_MS` (150 ms) if the read is slow; the Menu places itself again when its item count changes.
 
 ### Task 15: Docs, owner review and the issue sweep
 

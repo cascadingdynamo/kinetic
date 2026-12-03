@@ -8,10 +8,19 @@ import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
-import { safeAreasApply, videoSizeOf } from "./video-size.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
-export type SafeArea = "none" | "tiktok" | "shorts" | "reels";
+/**
+ * The Preview's safe-zone choice (project view state, design §8.1): the chosen entry ("reels", a
+ * user set's id, or null for None), the viewer of a user entry that has several (null: its first),
+ * and the crop marks. No phone: every entry draws the worst case over its phones. A choice that no
+ * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`).
+ */
+export interface SafeZonesView {
+  set: string | null;
+  viewer: string | null;
+  crop: boolean;
+}
 
 export interface ProjectState {
   dir: string;
@@ -48,7 +57,10 @@ export interface StoreState {
   workerProblems: Problem[];
   clipErrors: ClipError[];
   playback: PlaybackState;
-  view: { zoom: "fit" | number; safeArea: SafeArea };
+  view: { zoom: "fit" | number; safeZones: SafeZonesView };
+  /** "Show Optional Areas": remembered per user with the layout (`safeZonesShowOptional` in
+      settings.json), mirrored here; the chooser's command writes both. */
+  safeZonesShowOptional: boolean;
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
@@ -62,7 +74,8 @@ export interface StoreState {
   shuttle(dir: -1 | 0 | 1): void;
   setLoop(b: boolean): void;
   setZoom(z: "fit" | number): void;
-  setSafeArea(s: SafeArea): void;
+  setSafeZones(patch: Partial<SafeZonesView>): void;
+  setSafeZonesShowOptional(on: boolean): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
   toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
@@ -140,7 +153,8 @@ export const useStore = create<StoreState>()((set, get) => ({
   workerProblems: [],
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
-  view: { zoom: "fit", safeArea: "none" },
+  view: { zoom: "fit", safeZones: { set: null, viewer: null, crop: true } },
+  safeZonesShowOptional: true,
   toasts: [],
 
   applyPayload(p) {
@@ -148,10 +162,7 @@ export const useStore = create<StoreState>()((set, get) => ({
     const settings = load ? readSettings(load) : null;
     if (load && settings) {
       const { fps, durationFrames } = settings;
-      const { width, height } = videoSizeOf(load.project);
       set((s) => ({
-        // A safe area picked for a vertical video does not carry over to another shape.
-        view: safeAreasApply(width, height) ? s.view : { ...s.view, safeArea: "none" },
         project: { dir: p.dir, name: p.name, load, fps, durationFrames },
         problems: p.problems,
         workerProblems: [],
@@ -237,8 +248,11 @@ export const useStore = create<StoreState>()((set, get) => ({
   setZoom(zoom) {
     set((s) => ({ view: { ...s.view, zoom } }));
   },
-  setSafeArea(safeArea) {
-    set((s) => ({ view: { ...s.view, safeArea } }));
+  setSafeZones(patch) {
+    set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
+  },
+  setSafeZonesShowOptional(safeZonesShowOptional) {
+    set({ safeZonesShowOptional });
   },
   setClipErrors(clipErrors) {
     set({ clipErrors });

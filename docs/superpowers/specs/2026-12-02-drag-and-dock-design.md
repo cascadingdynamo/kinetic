@@ -282,7 +282,8 @@ The owner's decision (settings addendum, `docs/superpowers/specs/2026-12-01-sett
   - Each file is validated with the schema. A bad file is skipped and named once in Output: "Couldn't read safe zones from tiktok-tv.json: <reason>".
 - **"Show optional areas" is a toggle in the chooser, not a setting** (Q4, decided 2026-12-02 by the owner). Its value (default on) is remembered per user with the layout: a `safeZonesShowOptional` field next to `layout` in `settings.json` (`apps/desktop/src/shared/settings-schema.ts`). It becomes the real setting `kinetic.preview.safeZones.showOptional` when the settings registry (#22) lands, carrying the remembered value over. This build therefore does **not** depend on #22.
 - **The library location** is fixed at the default folder in this build. It becomes a user-scope path setting once the registry (#22) has a folder control.
-- **View state (project-local, as the settings plan says):** which set is shown, the viewer, the phone and crop marks. It replaces today's `view.safeArea`. A saved choice that no longer exists falls back to none.
+- **View state (project-local, as the settings plan says):** `view.safeZones: { set, viewer, crop }`: which set is shown, the viewer (only for a user set with several) and crop marks. There is no phone (owner, 2026-12-02: every set draws the worst case over all its phones). It replaces today's `view.safeArea`. A saved choice that no longer exists, or doesn't fit the video, falls back to none.
+- **The library folder's one write:** "Show Safe Zones Folder" makes the folder (empty) if it is missing, then opens it (owner, 2026-12-02).
 
 ### 8.2 The format (a zone set)
 
@@ -335,13 +336,17 @@ The overlay is drawn in video pixels over the picture, as today's `SafeArea.tsx`
 
 ### 8.4 Choosing (Preview)
 
-- The Preview's safe-area menu becomes **Safe zones**, built from the library, not a fixed list:
-  - the app (None / TikTok / Shorts / Reels / the user's sets);
-  - then Viewer (when the app has more than one) and Phone ("All phones (worst case)" first, then each screen);
-  - then the toggles "Crop marks" and "Show optional areas" (the chooser owns the second one; it is remembered with the layout, §8.1).
+Owner decisions of 2026-12-02 (the approved look page, `.superpowers/sdd/drag-dock/safe-zones-look.html`), replacing this section's first version:
+- **One entry per app, no phones.** No phone names and no Phone group anywhere. Every entry draws the worst case over all its phones (and, for a built-in app, over all its viewers: `worstOverViewers` in `core.ts`).
+  - TikTok is the worst case of its Android and iPhone viewers.
+  - Reels is the main feed only, without the raised button column (`buttons-up`; the taller caption `caption-up` stays). The "From a message" viewer stays in the data, unused.
+  - A Viewer group appears only for a user set that defines viewers (the user's files sharing an `app`).
+- **The menu, one fixed width** (`--k-menu-chooser-w`, 264 px), checks in their own column: None, TikTok, Shorts, Reels; then the user's sets with a folder badge; then the Viewer group; then "Crop Marks" and "Show Optional Areas" (the chooser owns the second one; it is remembered with the layout, §8.1); then, after a line, "Show Safe Zones Folder". Choosing any item closes the menu, the toggles too. The menu reads the library again each time it opens.
+- **With None chosen** the toggles stay in the menu, greyed out, with the tooltip "Choose a set first."
+- **The button:** the icon and the set's name at a fixed width (`--k-iconbtn-caption-w`, 120 px); a long name ends in "…", and the full name is in the tooltip and the accessible name ("Safe Zones: {set}"). The toolbar and the picture never move whatever is chosen.
+- **Sets that don't fit** the video's shape are greyed out, not hidden (`aria-disabled`), with the reason as the tooltip and accessible description: "Use with 9:16 video." or "Use with landscape video.". This applies to user sets too: screens all taller than wide fit vertical video, all wider than tall fit landscape video.
 - Each item is a command, so all of it is reachable from Ctrl+K and the keyboard.
-- **No content shift:** the menu and the toolbar button keep a fixed width whichever set is chosen (the prototype's fixed select widths, `index.html:273`–`274`).
-- The zones apply to vertical video only, as today (`safeAreasApply`). For other shapes the menu shows only user sets whose `fit` and devices make sense, and the built-ins are disabled with the reason in their tooltip.
+- **Suggestions only:** no warnings, no Live Check, nothing enforced.
 - **Not in this build:**
   - the prototype's numbers table (`index.html:1569`), which is text explaining a picture;
   - "Adjust values" with Export (`index.html:422`–`434`), the owner's measuring tool. In-app editing of sets waits for #8 (Q3, decided 2026-12-02 by the owner). This build ships the built-in sets plus the library files.

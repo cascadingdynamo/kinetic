@@ -13,6 +13,7 @@ import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
+import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
@@ -62,6 +63,8 @@ exposeForTests("__kineticToasts", {
 activateExtensions(BUILT_IN_EXTENSIONS);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
+// "Show Optional Areas", remembered with the layout.
+void loadSafeZonesShowOptional();
 
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);

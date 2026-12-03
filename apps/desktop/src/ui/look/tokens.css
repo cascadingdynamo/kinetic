@@ -63,12 +63,6 @@
   --k-hover: color-mix(in oklab, var(--k-text) 5%, transparent);
   --k-press: color-mix(in oklab, var(--k-text) 9%, transparent);
   --k-scrim: color-mix(in oklab, var(--k-bg) 60%, transparent);
-  --k-scrim-strong: color-mix(in oklab, var(--k-bg) 85%, transparent); /* the safe-area labels */
-  --k-outline-strong: color-mix(
-    in oklab,
-    var(--k-text) 70%,
-    transparent
-  ); /* the safe-area outline */
   /* The panel drag's track grammar (drag-and-dock design §2, Overlay.tsx). Every mark has its
      own token, so a theme can recolour the drag alone (look.md lists them). Shapes only: each
      panel's body dimmed, a band (the hit lane) around each faint track, the hovered seam's reach
@@ -100,8 +94,14 @@
   --k-drag-ghost-text: var(--k-text);
   /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
   --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
-  /* the preview's safe-area overlay: a light veil over the covered bands (reads on dark video) */
-  --k-safe-veil: color-mix(in oklab, var(--k-text) 14%, transparent);
+  /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on
+     dark video and nothing looks like a warning */
+  --k-safe-veil: color-mix(in oklab, var(--k-text) 15%, transparent); /* always covered */
+  --k-safe-hatch: color-mix(in oklab, var(--k-text) 30%, transparent); /* sometimes covered */
+  --k-safe-sketch: color-mix(in oklab, var(--k-text) 22%, transparent); /* the apps' buttons */
+  --k-safe-line: color-mix(in oklab, var(--k-text) 42%, transparent); /* the Safe outline */
+  --k-safe-line-faint: color-mix(in oklab, var(--k-text) 20%, transparent); /* Safest */
+  --k-safe-crop: color-mix(in oklab, var(--k-text) 55%, transparent); /* crop marks */
   --k-shadow:
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
@@ -186,6 +186,8 @@
   --k-scrollbar: 10px;
   --k-tip-max-w: 320px;
   --k-menu-min-w: 220px;
+  --k-iconbtn-caption-w: 120px; /* an icon button with a name (the Preview's Safe Zones button) */
+  --k-menu-chooser-w: 264px; /* a chooser menu (width="chooser"): one width whatever is chosen */
   --k-menu-max-w: 360px; /* a longer label ends in an ellipsis */
   --k-dialog-w: 480px;
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */

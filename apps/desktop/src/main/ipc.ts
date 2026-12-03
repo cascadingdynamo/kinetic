@@ -30,6 +30,7 @@ import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
+import { showSafeZonesFolder } from "./library-folder.js";
 import type { OutputRun } from "./output-log.js";
 import { ProjectSession } from "./project-session.js";
 import { addRecent, type SettingsStore } from "./settings.js";
@@ -52,6 +53,8 @@ export interface BridgeServices {
   /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
       library is empty. */
   safeZonesDir?: string | undefined;
+  /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
+  openFolder?: ((dir: string) => Promise<string>) | undefined;
 }
 
 export interface BridgeHandlers {
@@ -78,6 +81,7 @@ const CHANNELS = [
   "window:setTitle",
   "clipboard:writeText",
   "library:safeZones",
+  "library:showSafeZonesFolder",
   "project:openDialog",
   "project:open",
   "project:close",
@@ -158,6 +162,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("library:safeZones", async (e) => {
     requireUi(e, "library:safeZones");
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
+  });
+  // The library code's one write: the folder itself, made empty if missing, at the fixed path.
+  ipcMain.handle("library:showSafeZonesFolder", async (e) => {
+    requireUi(e, "library:showSafeZonesFolder");
+    if (!services.safeZonesDir) throw new Error("There is no safe zones folder.");
+    await showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 
   // ---- diagnostics ----

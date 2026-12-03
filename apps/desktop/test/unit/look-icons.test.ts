@@ -22,7 +22,7 @@ import {
 
 /** Opt-outs: `"<path>: <source line>"`: reason. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
-  "panels/preview/SafeArea.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
+  "panels/preview/SafeZones.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
 };
 
 const ICONS = join(UI_DIR, "look", "icons.tsx");
@@ -178,8 +178,8 @@ describe("icon guard", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    expect(Object.keys(OPT_OUTS)).toEqual(["panels/preview/SafeArea.tsx: <svg"]);
-    expect(OPT_OUTS["panels/preview/SafeArea.tsx: <svg"]).toMatch(/safe area/);
+    expect(Object.keys(OPT_OUTS)).toEqual(["panels/preview/SafeZones.tsx: <svg"]);
+    expect(OPT_OUTS["panels/preview/SafeZones.tsx: <svg"]).toMatch(/safe area/);
   });
 
   it("catches SVG drawn in every form", () => {

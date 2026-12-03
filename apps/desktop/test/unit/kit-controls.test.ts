@@ -4,6 +4,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
+import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 
@@ -80,5 +81,92 @@ describe("Slider name", () => {
   it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
     expect(slider("Interface size")).toContain('aria-label="Interface size"');
     expect(slider()).not.toContain("aria-label");
+  });
+});
+
+describe("IconButton caption (an icon and a name at one width)", () => {
+  const html = renderToStaticMarkup(
+    h(IconButton, { icon: "i", caption: "Reels", label: "Safe Zones", on: true }),
+  );
+  it("names the button 'label: caption', and draws the caption after the icon", () => {
+    expect(html).toContain('aria-label="Safe Zones: Reels"');
+    expect(html).toContain('class="k-iconbtn k-iconbtn--caption k-iconbtn--on"');
+    expect(html).toMatch(/i<span class="k-iconbtn-caption">Reels<\/span><\/button>/);
+  });
+});
+
+describe("Menu choosers", () => {
+  const menu = (items: MenuEntry[], width?: "chooser") =>
+    renderToStaticMarkup(
+      h(Menu, {
+        inline: true,
+        at: { x: 0, y: 0 },
+        label: "Safe Zones",
+        items,
+        onClose: () => {},
+        ...(width ? { width } : {}),
+      }),
+    );
+  const plain: MenuEntry[] = [
+    { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
+    { separator: true },
+    { label: "Reset layout", disabled: true, onSelect: () => {} },
+  ];
+
+  it("a menu without choices is unchanged: no check column, plain menu items", () => {
+    const html = menu(plain);
+    expect(html).toContain('class="k-menu k-menu--inline"');
+    expect(html).not.toContain("k-menu-check");
+    expect(html).not.toContain("aria-checked");
+    expect(html.match(/role="menuitem"/g)).toHaveLength(2);
+  });
+
+  it("choices are radio or checkbox items with aria-checked, the check in its own column", () => {
+    const html = menu([
+      { label: "None", checked: false, onSelect: () => {} },
+      { label: "Reels", checked: true, onSelect: () => {} },
+      { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
+      { label: "Show Safe Zones Folder", onSelect: () => {} },
+    ]);
+    expect(html).toContain("k-menu--checks");
+    expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="false"/);
+    expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="true"/);
+    expect(html).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="true"/);
+    // every item keeps the column (so all labels line up); only the chosen ones draw the check
+    expect(html.match(/class="k-menu-check"/g)).toHaveLength(4);
+    expect(html.match(/<svg/g)).toHaveLength(2);
+    expect(html).toContain(">Reels</span>");
+  });
+
+  it("a group is labelled by its label; a hint and a badge's words describe the item", () => {
+    const html = menu([
+      {
+        group: "Viewer",
+        items: [{ label: "Stories", checked: true, onSelect: () => {} }],
+      },
+      {
+        label: "TV 16:9",
+        checked: false,
+        disabled: true,
+        hint: "Use with landscape video.",
+        badge: { icon: "F", label: "From tv.json in the safe zones folder" },
+        onSelect: () => {},
+      },
+    ]);
+    const group = /<div role="group" aria-labelledby="([^"]+)"/.exec(html);
+    expect(group).not.toBeNull();
+    expect(html).toContain(
+      `id="${group?.[1]}" class="k-menu-group-label" aria-hidden="true">Viewer`,
+    );
+    expect(html).toContain(
+      'aria-description="Use with landscape video. From tv.json in the safe zones folder"',
+    );
+    expect(html).toContain('aria-disabled="true"');
+    expect(html).toContain('<span class="k-menu-badge" aria-hidden="true">F</span>');
+    expect(html).toContain("k-menu--badges");
+  });
+
+  it('width="chooser" gives the menu its fixed-width class', () => {
+    expect(menu(plain, "chooser")).toContain('class="k-menu k-menu--inline k-menu--chooser"');
   });
 });

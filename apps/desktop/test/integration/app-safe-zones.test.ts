@@ -1,0 +1,317 @@
+/**
+ * The Preview's safe zones in the real window (Task 14): the Safe Zones button and its chooser
+ * menu, the overlay over the picture, the remembered Show Optional Areas toggle, the user's
+ * library sets, Show Safe Zones Folder, and no content shift. At 1280×800 and 2259×1271.
+ */
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  newProfileDir,
+} from "./app-harness.js";
+
+const apps: AppHarness[] = [];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const a of apps.splice(0)) await a.quit().catch(() => {});
+  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+});
+
+const STORE = "window.__kineticPreview.store.getState()";
+const BUTTON = `document.querySelector('[aria-haspopup=menu][aria-label^="Safe Zones"]')`;
+const MENU = `document.querySelector('[role=menu][aria-label="Safe Zones"]')`;
+const LONG = "Agency brand kit for vertical stories and ads";
+
+/** A user set for vertical video (the iPhone 17's screen), named `name`. */
+const userSet = (name: string, extra: Record<string, unknown> = {}) => ({
+  kineticSafeZones: 1,
+  name,
+  fit: "height",
+  basis: "estimate",
+  summary: "A test set.",
+  screens: ["iphone-17"],
+  regions: [
+    {
+      id: "bar",
+      label: "Bar",
+      h: null,
+      v: { edge: "bottom", near: 0, far: 120 },
+      src: "estimate",
+    },
+  ],
+  ...extra,
+});
+
+function profile(files: Record<string, unknown> = {}): { dir: string; lib: string } {
+  const dir = newProfileDir();
+  dirs.push(dir);
+  const lib = join(dir, "library", "safe-zones");
+  if (Object.keys(files).length > 0) {
+    mkdirSync(lib, { recursive: true });
+    for (const [f, json] of Object.entries(files))
+      writeFileSync(join(lib, f), JSON.stringify(json));
+  }
+  return { dir, lib };
+}
+
+async function open(size: [number, number], userDataDir: string): Promise<AppHarness> {
+  const a = await launchApp({ size, folder: EXAMPLE_PROJECT, userDataDir });
+  apps.push(a);
+  await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "project open" });
+  await a.waitFor("document.querySelector('[data-preview-canvas]')?.dataset.shown === '0'", {
+    label: "first frame drawn",
+  });
+  return a;
+}
+
+const openMenu = async (a: AppHarness) => {
+  await a.ui(`${BUTTON}.click()`);
+  await a.waitFor(`!!${MENU} && getComputedStyle(${MENU}).visibility !== "hidden"`, {
+    label: "Safe Zones menu open",
+  });
+};
+/** Clicks the menu item whose label is `label`; the menu closes. */
+const choose = async (a: AppHarness, label: string) => {
+  await openMenu(a);
+  await a.ui(
+    `[...${MENU}.querySelectorAll('[role^=menuitem]')].find((i) => i.querySelector('.k-menu-label').textContent === ${JSON.stringify(label)}).click()`,
+  );
+  await a.waitFor(`!${MENU}`, { label: "menu closed" });
+  await a.settle();
+};
+const rect = (js: string) =>
+  `(() => { const r = ${js}.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(","); })()`;
+/** The toolbar, every button in it, the Safe Zones button and the picture, as one string. */
+const LAYOUT = `[${rect("document.querySelector('[data-transport-bar]')")},
+  ...[...document.querySelectorAll('[data-transport-bar] button')].map((b) => ${rect("b")}),
+  ${rect(BUTTON)}, ${rect("document.querySelector('[data-preview-canvas]')")}].join(" | ")`;
+
+for (const size of [
+  [1280, 800],
+  [2259, 1271],
+] as [number, number][]) {
+  describe(`safe zones at ${size[0]}×${size[1]}`, () => {
+    it("choosing Reels draws the overlay over the picture; no Live Check appears", async () => {
+      const a = await open(size, profile().dir);
+      const checks = await a.ui("document.querySelector('[data-status=checks]')?.dataset.count");
+      expect(await a.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe("Safe Zones: None");
+      await choose(a, "Reels");
+      expect(await a.ui(`${STORE}.view.safeZones`)).toEqual({
+        set: "reels",
+        viewer: null,
+        crop: true,
+      });
+      expect(await a.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe("Safe Zones: Reels");
+      await a.waitFor("!!document.querySelector('[data-safe-zones=reels]')", {
+        label: "overlay drawn",
+      });
+      expect(await a.ui(rect("document.querySelector('[data-safe-zones=reels]')"))).toBe(
+        await a.ui(rect("document.querySelector('[data-preview-canvas]')")),
+      );
+      expect(await a.ui("document.querySelectorAll('[data-safe-line]').length")).toBe(2);
+      expect(await a.ui("document.querySelectorAll('[data-safe-crop] line').length")).toBe(2);
+      expect(await a.ui("document.querySelector('[data-safe-zones] text')")).toBe(null);
+      // guidance only: nothing is checked against the zones
+      expect(await a.ui("document.querySelector('[data-status=checks]')?.dataset.count")).toBe(
+        checks,
+      );
+      expect(await a.errors()).toEqual([]);
+    }, 90000);
+
+    it("the menu: one fixed width, checks in their own column, toggles off with None", async () => {
+      const a = await open(size, profile({ "kit.json": userSet(LONG) }).dir);
+      await openMenu(a);
+      const items = (await a.ui(
+        `[...${MENU}.querySelectorAll('[role^=menuitem]')].map((i) => [i.getAttribute('role'), i.querySelector('.k-menu-label').textContent, i.getAttribute('aria-checked'), i.getAttribute('aria-disabled'), i.getAttribute('aria-description')])`,
+      )) as (string | null)[][];
+      expect(items).toEqual([
+        ["menuitemradio", "None", "true", null, null],
+        ["menuitemradio", "TikTok", "false", null, null],
+        ["menuitemradio", "Shorts", "false", null, null],
+        ["menuitemradio", "Reels", "false", null, null],
+        ["menuitemradio", LONG, "false", null, "From kit.json in the safe zones folder"],
+        ["menuitemcheckbox", "Crop Marks", "true", "true", "Choose a set first."],
+        ["menuitemcheckbox", "Show Optional Areas", "true", "true", "Choose a set first."],
+        [
+          "menuitem",
+          "Show Safe Zones Folder",
+          null,
+          null,
+          "Add a set file here to list it in this menu.",
+        ],
+      ]);
+      const width = await a.ui(`${MENU}.getBoundingClientRect().width`);
+      const cssWidth = await a.ui(
+        `parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-menu-chooser-w'))`,
+      );
+      expect(width).toBe(cssWidth);
+      // the long name is cut, its full words in the tooltip
+      expect(
+        await a.ui(
+          `(() => { const l = [...${MENU}.querySelectorAll('.k-menu-label')].find((x) => x.textContent === ${JSON.stringify(LONG)}); return l.scrollWidth > l.clientWidth; })()`,
+        ),
+      ).toBe(true);
+      await a.ui(
+        `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+      );
+      await a.waitFor(`!${MENU}`);
+      // with a set chosen the toggles explain themselves, and the width is the same
+      await choose(a, "Reels");
+      await openMenu(a);
+      expect(await a.ui(`${MENU}.getBoundingClientRect().width`)).toBe(width);
+      const crop = `[...${MENU}.querySelectorAll('[role=menuitemcheckbox]')][0]`;
+      expect(await a.ui(`${crop}.getAttribute('aria-disabled')`)).toBe(null);
+      expect(await a.ui(`${crop}.getAttribute('aria-description')`)).toBe(
+        "Mark where taller phones crop the sides.",
+      );
+    }, 90000);
+
+    it("no content shift: toolbar, buttons and picture stay put across every choice", async () => {
+      const a = await open(size, profile({ "kit.json": userSet(LONG) }).dir);
+      const before = await a.ui(LAYOUT);
+      for (const label of ["TikTok", "Shorts", "Reels", LONG, "Reels"]) {
+        await choose(a, label);
+        expect(await a.ui(LAYOUT), label).toBe(before);
+      }
+      for (const toggle of [
+        "Crop Marks",
+        "Show Optional Areas",
+        "Crop Marks",
+        "Show Optional Areas",
+      ]) {
+        await choose(a, toggle);
+        expect(await a.ui(LAYOUT), toggle).toBe(before);
+      }
+      await choose(a, LONG);
+      expect(await a.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe(`Safe Zones: ${LONG}`);
+      expect(
+        await a.ui(
+          `(() => { const c = ${BUTTON}.querySelector('.k-iconbtn-caption'); return c.scrollWidth > c.clientWidth; })()`,
+        ),
+      ).toBe(true);
+      await choose(a, "None");
+      expect(await a.ui(LAYOUT)).toBe(before);
+    }, 120000);
+
+    it("Show Optional Areas adds and removes the hatching, and is remembered after a relaunch", async () => {
+      const { dir } = profile();
+      const a = await open(size, dir);
+      await choose(a, "Reels");
+      await a.waitFor("!!document.querySelector('[data-safe-hatch]')", { label: "hatched" });
+      await choose(a, "Show Optional Areas");
+      await a.waitFor("!document.querySelector('[data-safe-hatch]')", { label: "hatch gone" });
+      expect(await a.ui("document.querySelectorAll('[data-safe-line]').length")).toBe(1);
+      await a.waitFor(
+        "window.kinetic.settings.get().then((s) => s.safeZonesShowOptional === false)",
+        { label: "saved" },
+      );
+      await a.quit();
+      apps.splice(apps.indexOf(a), 1);
+      expect(
+        JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).safeZonesShowOptional,
+      ).toBe(false);
+      const b = await open(size, dir);
+      await b.waitFor(`${STORE}.safeZonesShowOptional === false`, { label: "remembered" });
+      await choose(b, "Reels");
+      await b.waitFor("!!document.querySelector('[data-safe-zones=reels]')");
+      expect(await b.ui("document.querySelector('[data-safe-hatch]')")).toBe(null);
+      await choose(b, "Show Optional Areas");
+      await b.waitFor("!!document.querySelector('[data-safe-hatch]')", { label: "hatched again" });
+    }, 120000);
+  });
+}
+
+describe("safe zones: library and keyboard", () => {
+  it("a user set file appears in the menu, also one dropped in while the app runs", async () => {
+    const { dir, lib } = profile({ "kit.json": userSet("Brand Kit") });
+    const a = await open([1280, 800], dir);
+    await openMenu(a);
+    const labels = `[...${MENU}.querySelectorAll('.k-menu-label')].map((l) => l.textContent)`;
+    expect(await a.ui(labels)).toContain("Brand Kit");
+    expect(await a.ui(`${MENU}.querySelectorAll('.k-menu-badge').length`)).toBe(1);
+    await a.ui(
+      `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await a.waitFor(`!${MENU}`);
+    writeFileSync(join(lib, "later.json"), JSON.stringify(userSet("Later Kit")));
+    await openMenu(a);
+    await a.waitFor(`${labels}.includes("Later Kit")`, { label: "new file listed" });
+    await a.ui(
+      `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await a.waitFor(`!${MENU}`);
+    await choose(a, "Later Kit");
+    await a.waitFor("!!document.querySelector('[data-safe-zones=\"user.later\"]')", {
+      label: "user set drawn",
+    });
+  }, 90000);
+
+  it("Show Safe Zones Folder makes the missing folder (and opens no file manager in tests)", async () => {
+    const { dir, lib } = profile();
+    const a = await open([1280, 800], dir);
+    expect(existsSync(lib)).toBe(false);
+    await choose(a, "Show Safe Zones Folder");
+    await a.waitFor(
+      `window.kinetic.library.safeZones().then((f) => Array.isArray(f) && f.length === 0)`,
+    );
+    expect(existsSync(lib)).toBe(true);
+    expect(await a.errors()).toEqual([]);
+  }, 90000);
+
+  it("the keyboard: Enter or Up opens with the first item, Escape gives focus back", async () => {
+    const a = await open([1280, 800], profile().dir);
+    for (const key of ["Enter", "ArrowUp"]) {
+      await a.ui(`${BUTTON}.focus()`);
+      const keyCode = key === "Enter" ? "Return" : "Up";
+      a.input({ type: "keyDown", keyCode });
+      if (key === "Enter") a.input({ type: "char", keyCode });
+      a.input({ type: "keyUp", keyCode });
+      await a.waitFor(
+        `document.activeElement?.getAttribute('role') === 'menuitemradio' && document.activeElement.textContent === 'None'`,
+        { label: `${key} opened the menu on None` },
+      );
+      a.input({ type: "keyDown", keyCode: "Escape" });
+      a.input({ type: "keyUp", keyCode: "Escape" });
+      await a.waitFor(`!${MENU} && document.activeElement === ${BUTTON}`, {
+        label: "focus back on the button",
+      });
+    }
+  }, 90000);
+});
+
+const shots = process.env.KINETIC_LOOK_SHOTS;
+describe.skipIf(!shots)("safe zones screenshots", () => {
+  it("saves the button (None, Reels, a long name), the menu and the Reels overlay", async () => {
+    const a = await open([1280, 800], profile({ "kit.json": userSet(LONG) }).dir);
+    await a.ui(`${STORE}.setFrame(200)`);
+    await a.waitFor("document.querySelector('[data-preview-canvas]')?.dataset.shown === '200'");
+    const save = async (name: string, of?: string) => {
+      await a.settle();
+      await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+      const r = of
+        ? ((await a.ui(
+            `(() => { const r = ${of}.getBoundingClientRect(); return { x: Math.floor(r.x), y: Math.floor(r.y), width: Math.ceil(r.width), height: Math.ceil(r.height) }; })()`,
+          )) as { x: number; y: number; width: number; height: number })
+        : undefined;
+      mkdirSync(shots as string, { recursive: true });
+      writeFileSync(join(shots as string, `task-14-${name}.png`), await a.capture(r));
+    };
+    const bar = "document.querySelector('[data-transport-bar]')";
+    await save("button-none", bar);
+    await choose(a, "Reels");
+    await save("button-reels", bar);
+    await save("overlay-reels");
+    await openMenu(a);
+    await save("menu-open");
+    await a.ui(
+      `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await a.waitFor(`!${MENU}`);
+    await choose(a, LONG);
+    await save("button-long", bar);
+  }, 90000);
+});

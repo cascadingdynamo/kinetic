@@ -2,6 +2,9 @@
  * Tooltip: a short label for a control, shown on hover (after a short delay) and at once on
  * keyboard focus. With a shortcut it reads "Title (Shortcut)", e.g. "Play (Space)". Escape hides
  * it. Placed below the control, or above when there is no room, and kept inside the window.
+ * `placement="side"` (a menu item's hint) puts it beside the control instead, to the right, or to
+ * the left when there is no room, so it covers none of the items around it; its anchor is a block
+ * then, and the text may hold line breaks ("\n").
  * The bubble is rendered into `document.body` (a portal), so a transformed or clipping ancestor of
  * the control (Dockview's tab strip, a sliding group) can neither clip it nor move it. Inside an
  * open modal dialog it goes into the dialog instead: the dialog is in the browser's top layer,
@@ -21,10 +24,11 @@ export function tooltipText(title: string, shortcut?: string): string {
 export interface TooltipProps {
   title: string;
   shortcut?: string | undefined;
+  placement?: "below" | "side";
   children: ReactNode;
 }
 
-export function Tooltip({ title, shortcut, children }: TooltipProps) {
+export function Tooltip({ title, shortcut, placement = "below", children }: TooltipProps) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
   const tip = useRef<HTMLDivElement>(null);
@@ -46,6 +50,14 @@ export function Tooltip({ title, shortcut, children }: TooltipProps) {
     if (!open || !anchor.current || !tip.current) return;
     const a = anchor.current.getBoundingClientRect();
     const t = tip.current.getBoundingClientRect();
+    if (placement === "side") {
+      const right = a.right + GAP + t.width <= window.innerWidth - GAP;
+      setPos({
+        left: right ? a.right + GAP : Math.max(GAP, a.left - GAP - t.width),
+        top: Math.max(GAP, Math.min(a.top, window.innerHeight - t.height - GAP)),
+      });
+      return;
+    }
     const below = a.bottom + GAP + t.height <= window.innerHeight;
     const top = below ? a.bottom + GAP : a.top - GAP - t.height;
     const left = Math.min(
@@ -53,13 +65,13 @@ export function Tooltip({ title, shortcut, children }: TooltipProps) {
       window.innerWidth - t.width - GAP,
     );
     setPos({ left, top });
-  }, [open]);
+  }, [open, placement]);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it listens to events bubbling up from the control it wraps
     <span
       ref={anchor}
-      className="k-tip-anchor"
+      className={placement === "side" ? "k-tip-anchor k-tip-anchor--side" : "k-tip-anchor"}
       aria-describedby={open ? id : undefined}
       onPointerEnter={() => show(HOVER_DELAY_MS)}
       onPointerLeave={hide}
@@ -79,7 +91,7 @@ export function Tooltip({ title, shortcut, children }: TooltipProps) {
             ref={tip}
             id={id}
             role="tooltip"
-            className="k-tip"
+            className={placement === "side" ? "k-tip k-tip--side" : "k-tip"}
             style={
               pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }
             }

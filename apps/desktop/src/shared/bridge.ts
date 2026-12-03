@@ -102,6 +102,9 @@ export interface KineticBridge {
         name order. A missing folder gives an empty list. Rejects, with a message fit to show,
         when the folder can't be listed. */
     safeZones(): Promise<SafeZoneFile[]>;
+    /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
+        missing. Takes no path. Rejects with a reason fit to show. */
+    showSafeZonesFolder(): Promise<void>;
   };
   clipboard: {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects

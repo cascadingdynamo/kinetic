@@ -18,6 +18,8 @@ import { appendOutput } from "../output/log.js";
 const SOURCE = "Safe zones";
 
 let userSets: readonly ZoneSet[] = [];
+/** Each user set's file name, by set id. */
+let files = new Map<string, string>();
 let all: readonly ZoneSet[] = BUILTIN_SETS;
 /** What Output was already told, so a reload doesn't say it again ("<file>\0<reason>"). */
 const reported = new Set<string>();
@@ -95,6 +97,11 @@ export function zoneSets(): readonly ZoneSet[] {
   return all;
 }
 
+/** The file a user set was read from ("tv-16x9.json"); undefined for a built-in. */
+export function zoneSetFile(id: string): string | undefined {
+  return files.get(id);
+}
+
 export function zoneSet(id: string): ZoneSet | undefined {
   return all.find((s) => s.id === id);
 }
@@ -124,9 +131,9 @@ export async function loadZoneLibrary(
   read: () => Promise<SafeZoneFile[]> = () => window.kinetic.library.safeZones(),
 ): Promise<void> {
   const mine = ++latest;
-  let files: SafeZoneFile[];
+  let list: SafeZoneFile[];
   try {
-    files = await read();
+    list = await read();
   } catch (e) {
     if (mine !== latest) return;
     const reason = ipcMessage(e);
@@ -137,23 +144,27 @@ export async function loadZoneLibrary(
   if (mine !== latest) return;
   // Every file takes its id, readable or not, so a set's id doesn't move when another file
   // breaks or is fixed.
-  const ids = userSetIds(files.map((f) => f.file));
+  const ids = userSetIds(list.map((f) => f.file));
   const next: ZoneSet[] = [];
-  for (const [i, f] of files.entries()) {
+  const nextFiles = new Map<string, string>();
+  for (const [i, f] of list.entries()) {
     let reason: string;
     if ("error" in f) reason = f.error;
     else {
       const r = readZoneSetFile(f.json, ids[i] as string, DEVICES);
       if (r.ok) {
         next.push(r.set);
+        nextFiles.set(r.set.id, f.file);
         continue;
       }
       reason = r.reason;
     }
     report(`${f.file}\0${reason}`, `Couldn't read safe zones from ${f.file}: ${reason}`);
   }
-  if (JSON.stringify(next) === JSON.stringify(userSets)) return;
+  const sameFiles = JSON.stringify([...nextFiles]) === JSON.stringify([...files]);
+  if (sameFiles && JSON.stringify(next) === JSON.stringify(userSets)) return;
   userSets = next;
+  files = nextFiles;
   all = [...BUILTIN_SETS, ...userSets];
   for (const l of listeners) l();
 }
@@ -161,6 +172,7 @@ export async function loadZoneLibrary(
 /** Back to the built-ins only, with nothing reported yet (tests). */
 export function resetZoneLibrary(): void {
   userSets = [];
+  files = new Map();
   all = BUILTIN_SETS;
   reported.clear();
 }

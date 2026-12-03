@@ -106,6 +106,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
     safeZonesDir: safeZonesDir(userData),
+    // Tests never open a file manager (it could appear on the owner's desktop): the folder is
+    // still made, so a test can see it.
+    ...(o.testHooks ? { openFolder: async () => "" } : {}),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {

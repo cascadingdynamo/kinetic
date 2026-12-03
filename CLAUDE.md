@@ -15,7 +15,7 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - "If you need text to explain it, it's usually bad UI or bad UX." Fix the picture before adding labels or hints.
 - No content shifts, horizontal or vertical: reserve space, overlay instead of insert, keep scrollbar gutters stable.
 - No "default AI" styling: no accent side stripes, glows, gradient fills, tracked-caps eyebrows, or everything-a-pill.
-- In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports). The words still go in the tooltip and the accessible label.
+- In UI, show counts and states as badges. Text belongs only in console-like places (Output, logs, copied reports), except a short name label where no icon or badge can tell look-alike things apart. Give it a fixed width and an ellipsis, with the full words in the tooltip and accessible name. Otherwise the words go in the tooltip and the accessible label.
 - Look: "tight but approachable". Design tokens only. Enforced by the look guards; see docs/guide/look.md.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
 

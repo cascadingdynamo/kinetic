@@ -17,7 +17,7 @@ import {
   LoopIcon,
   PauseIcon,
   PlayIcon,
-  SafeAreaIcon,
+  SafeZonesIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -145,6 +145,13 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
           <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
           <IconButton text="100%" label="Zoom" />
+          <IconButton icon={<SafeZonesIcon />} caption="None" label="Safe Zones" />
+          <IconButton
+            icon={<SafeZonesIcon />}
+            caption="Agency brand kit for vertical stories"
+            label="Safe Zones"
+            on
+          />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…
@@ -275,6 +282,40 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         <div className="k-kit-menu">
           <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
         </div>
+        <div className="k-kit-menu">
+          <Menu
+            inline
+            width="chooser"
+            at={{ x: 0, y: 0 }}
+            label="Safe Zones"
+            onClose={closeMenu}
+            items={[
+              { label: "None", checked: false, onSelect: () => {} },
+              { label: "Reels", checked: true, onSelect: () => {} },
+              {
+                label: "TV 16:9",
+                checked: false,
+                disabled: true,
+                hint: "Use with landscape video.",
+                badge: {
+                  icon: <FolderIcon size="sm" />,
+                  label: "From tv.json in the safe zones folder",
+                },
+                onSelect: () => {},
+              },
+              { separator: true },
+              {
+                group: "Viewer",
+                items: [
+                  { label: "Feed", checked: true, onSelect: () => {} },
+                  { label: "Stories", checked: false, onSelect: () => {} },
+                ],
+              },
+              { separator: true },
+              { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
+            ]}
+          />
+        </div>
         <h3 className="k-kit-head">Toasts</h3>
         <ToastStack inline>
           <Toast text="project.json reloaded" tone="ok" onDismiss={() => {}} />
@@ -390,8 +431,8 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <Tile name="CollapseIcon">
             <CollapseIcon />
           </Tile>
-          <Tile name="SafeAreaIcon">
-            <SafeAreaIcon />
+          <Tile name="SafeZonesIcon">
+            <SafeZonesIcon />
           </Tile>
           <Tile name="InfoIcon">
             <InfoIcon />

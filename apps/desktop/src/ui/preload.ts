@@ -51,6 +51,7 @@ const bridge: KineticBridge = {
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),
+    showSafeZonesFolder: () => ipcRenderer.invoke("library:showSafeZonesFolder"),
   },
   clipboard: {
     writeText: (text) => ipcRenderer.invoke("clipboard:writeText", text),

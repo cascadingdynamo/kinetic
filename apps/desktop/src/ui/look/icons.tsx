@@ -207,8 +207,8 @@ export function CollapseIcon({ size }: IconProps) {
     </Svg>
   );
 }
-/** Safe area: a phone-shaped frame with an inner box. */
-export function SafeAreaIcon({ size }: IconProps) {
+/** Safe zones: a phone-shaped frame with an inner box. */
+export function SafeZonesIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
       <rect x="3.75" y="1.75" width="8.5" height="12.5" rx="1.5" />

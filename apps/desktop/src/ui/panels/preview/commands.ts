@@ -4,10 +4,9 @@
  */
 import { setOverlay } from "../../commands/overlays.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
-import { type SafeArea, useStore } from "../../store.js";
-import { safeAreasApply, videoSizeOf } from "./format.js";
+import { useStore } from "../../store.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
-import { SAFE_AREAS } from "./SafeArea.js";
+import { registerSafeZoneCommands } from "./safe-zones.js";
 
 const s = () => useStore.getState();
 const hasProject = () => s().project !== null;
@@ -29,10 +28,6 @@ export function togglePlayback(): void {
   // Play from the end starts again from the beginning (unless looping, which wraps anyway).
   if (!st.playback.playing && !st.playback.loop && st.playback.frame >= last()) st.setFrame(0);
   st.togglePlay();
-}
-
-export function toggleSafeArea(area: Exclude<SafeArea, "none">): void {
-  s().setSafeArea(s().view.safeArea === area ? "none" : area);
 }
 
 export function registerPlaybackCommands(): () => void {
@@ -160,21 +155,11 @@ export function registerPlaybackCommands(): () => void {
       category: "View",
       run: () => s().setZoom(1),
     },
-    ...SAFE_AREAS.map(
-      (a): Command => ({
-        id: `view.safeArea.${a.id}`,
-        title: `${a.name} safe area`,
-        category: "View",
-        when: () => {
-          const { width, height } = videoSizeOf(s().project?.load.project);
-          return safeAreasApply(width, height);
-        },
-        run: () => toggleSafeArea(a.id),
-      }),
-    ),
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
+  const offSafeZones = registerSafeZoneCommands();
   return () => {
+    offSafeZones();
     for (const off of offs) off();
   };
 }
