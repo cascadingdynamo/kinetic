@@ -69,17 +69,16 @@
   font-weight: var(--k-weight-strong);
 }
 
-/* One row: changed dot | label | control | badges | reset; every slot always there. */
+/* One row: label | control | badges | reset; every slot always there. */
 .k-settings-row {
   display: grid;
   grid-template-columns:
-    var(--k-icon-sm) clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w))
+    clamp(var(--k-settings-label-w-narrow), 19cqi, var(--k-settings-label-w))
     minmax(0, 1fr) calc(3 * var(--k-badge-icon-slot-w)) var(--k-control-h);
   column-gap: var(--k-space-2);
   align-items: start;
   padding: var(--k-space-1) 0;
 }
-.k-settings-dot,
 .k-settings-label-cell,
 .k-settings-control,
 .k-settings-states,
@@ -88,14 +87,6 @@
   align-items: center;
   min-width: 0;
   min-height: var(--k-control-h);
-}
-
-.k-settings-dot {
-  justify-content: center;
-  color: var(--k-dim);
-}
-.k-settings-dot-mark {
-  display: flex;
 }
 
 .k-settings-label-cell {
@@ -153,8 +144,16 @@
   justify-content: flex-start;
 }
 
+/* Reset (there only while the value differs from its default) shows only while the pointer is
+   over the row or the focus is in it: reachable, never a mark on the row. The slot is hidden by
+   visibility, so it keeps its width and a hidden button is out of the Tab order; the focus in
+   the row (on the control, or on the button itself) keeps it shown. No fade: it answers the
+   pointer at once. */
 .k-settings-reset {
   justify-content: center;
+}
+.k-settings-row:not(:hover, :focus-within) .k-settings-reset {
+  visibility: hidden;
 }
 
 /* The footer: the dialog's own feedback at the left (always reserved), Done at the right. */

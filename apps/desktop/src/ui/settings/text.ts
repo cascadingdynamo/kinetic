@@ -2,7 +2,7 @@
  * What the Settings dialog shows of a setting, from its declaration: which ones have a row, their
  * words (every title, description and option title through `extensionText`, Kinetic's and an
  * extension's alike: a key whose text is gone gives undefined, and the row is left out), and a
- * value in words ("100%", "On", "English") for the changed dot and the reset button.
+ * value in words ("100%", "On", "English") for the reset button.
  */
 import { ownerOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";

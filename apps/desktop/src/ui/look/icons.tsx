@@ -312,12 +312,3 @@ export function LockIcon({ size }: IconProps) {
     </Svg>
   );
 }
-
-/** Changed from its default: a filled dot. */
-export function ChangedIcon({ size }: IconProps) {
-  return (
-    <Svg size={size}>
-      <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
-    </Svg>
-  );
-}

@@ -88,6 +88,20 @@ async function hover(a: AppHarness, selector: string) {
 
 const tooltip = "document.querySelector('[role=tooltip]')?.textContent ?? null";
 
+/** "ok" when nothing in the dialog marks a value as changed from its default: no dot, no changed
+    attribute, no count badge beside a section while not searching (owner, 2026-12-03). */
+const NO_CHANGED_MARK = `(() => {
+  const d = document.querySelector('[data-settings]');
+  const mark = d.querySelector('[data-changed], [data-changed-dot], .k-settings-dot');
+  if (mark) return 'marked: ' + mark.outerHTML.slice(0, 80);
+  const count = d.querySelector('.k-seclist-item .k-badge-count');
+  return count ? 'section count: ' + count.textContent : 'ok';
+})()`;
+
+/** Whether the reset button of the row of setting `id` can be seen (and so clicked or reached by Tab). */
+const resetShown = (id: string) =>
+  `(() => { const b = document.querySelector('${row(id)} [data-reset]'); return !!b && getComputedStyle(b).visibility === 'visible'; })()`;
+
 /** Where everything is (rounded px): `frame` is the dialog, its header controls, the ⋯ line,
     the section list (every item's title and badge slot), the pane and the footer (its feedback
     slot and Done); `rows` every slot of every row shown. */
@@ -171,7 +185,7 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     );
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === 1.5)`);
-    await until(app, `!!document.querySelector('${row(UI_SCALE)} [data-changed-dot]')`);
+    await until(app, `!!document.querySelector('${row(UI_SCALE)} [data-reset]')`);
     await app.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
     // at 150% the dialog is clamped to the window: nothing sticks out, nothing covers Done
     expect(await app.ui(NO_OVERFLOW)).toBe("ok");
@@ -232,26 +246,18 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
     expect(await app.ui(LAYOUT)).toEqual(appLayout);
 
-    // Output: a change shows its dot and the section's count; a reset says so in the footer
+    // Output: a change marks nothing (no dot, no section count) and its reset shows only on
+    // hover or with the focus in the row; a reset says so in the footer; nothing moves
     await click(app, "[data-settings] .k-seclist-item[data-value=output]");
     await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
     const output = (await app.ui(LAYOUT)) as Layout;
     await click(app, `${row(INCLUDE)} [role=switch]`);
-    await until(app, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
-    await until(
-      app,
-      "document.querySelector('.k-seclist-item[data-value=output] .k-badge-count')?.textContent === '1'",
-    );
+    await until(app, `!!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+    expect(await app.ui(NO_CHANGED_MARK)).toBe("ok");
     expect(await app.ui(LAYOUT)).toEqual(output);
-    await hover(app, `${row(INCLUDE)} [data-changed-dot]`);
-    await until(app, `(${tooltip}) === 'Changed; the default is On'`);
     await shot(app, `changed-${w}`);
     await click(app, `${row(INCLUDE)} [data-reset]`);
-    await until(app, `!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
-    await until(
-      app,
-      "!document.querySelector('.k-seclist-item[data-value=output] .k-badge-count')",
-    );
+    await until(app, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
     await until(app, "!!document.querySelector('[data-settings-said=reset]')");
     expect(await app.ui(LAYOUT)).toEqual(output);
 
@@ -368,6 +374,89 @@ describe("settings dialog", () => {
     // with no tip to close, Escape closes the dialog
     press(app, "Escape");
     await until(app, `!${DIALOG}`);
+  });
+
+  it("a changed setting is not marked; its reset shows on hover or with the focus in the row, and Tab reaches it", async () => {
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [INCLUDE]: false } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [role=switch]')`,
+      );
+      await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+      // nothing says the value differs from its default; a setting at its default has no reset
+      expect(await app.ui(NO_CHANGED_MARK)).toBe("ok");
+      expect(await app.ui(`!!document.querySelector('${row(SYSTEM)} [data-reset]')`)).toBe(false);
+      const away = "[data-settings] .k-settings-bar";
+      await hover(app, away);
+      const layout = (await app.ui(LAYOUT)) as Layout;
+      // the keyboard in the control: shown, and Tab goes on to it (it keeps itself shown)
+      await until(app, resetShown(INCLUDE));
+      press(app, "Tab");
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [data-reset]')`,
+      );
+      expect(await app.ui(resetShown(INCLUDE))).toBe(true);
+      // the focus and the pointer elsewhere: hidden, out of the Tab order, its slot kept
+      press(app, "Tab");
+      await until(app, `!document.activeElement?.closest('${row(INCLUDE)}')`);
+      await until(app, `!${resetShown(INCLUDE)}`);
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+      await shot(app, "reset-at-rest", "fix-0.8.1");
+      // the pointer over the row: shown; away again: hidden
+      await hover(app, `${row(INCLUDE)} .k-settings-label`);
+      await until(app, resetShown(INCLUDE));
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+      await shot(app, "reset-hover", "fix-0.8.1");
+      await hover(app, away);
+      await until(app, `!${resetShown(INCLUDE)}`);
+      // back with Shift+Tab: the hidden button is skipped, the control gets the focus, and shows it
+      press(app, "Tab", ["shift"]);
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [role=switch]')`,
+      );
+      await until(app, resetShown(INCLUDE));
+      expect(await app.ui(LAYOUT)).toEqual(layout);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
+  });
+
+  it("the focus on reset stays in the row when the value goes back to its default by another route", async () => {
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { [INCLUDE]: false } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir });
+      await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(INCLUDE)} })`);
+      const control = `document.querySelector('${row(INCLUDE)} [role=switch]')`;
+      await until(app, `document.activeElement === ${control}`);
+      press(app, "Tab");
+      await until(
+        app,
+        `document.activeElement === document.querySelector('${row(INCLUDE)} [data-reset]')`,
+      );
+      // reset elsewhere (as another window or a file change would): main tells the page
+      await app.ui(`window.kinetic.settings.reset("user", ${JSON.stringify(INCLUDE)})`);
+      await until(app, `!document.querySelector('${row(INCLUDE)} [data-reset]')`);
+      await until(app, `document.activeElement === ${control}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      removeTestDir(dir);
+    }
   });
 
   it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
@@ -732,7 +821,7 @@ describe("settings search (plan Task 17)", () => {
       await click(a, "[data-settings] .k-seclist-item[data-value=output]");
       await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
       await click(a, `${row(INCLUDE)} [role=switch]`);
-      await until(a, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
+      await until(a, `!!document.querySelector('${row(INCLUDE)} [data-reset]')`);
       const frame = await a.ui(SEARCH_FRAME);
       press(a, "F", ["control"]);
       await until(a, `document.activeElement === document.querySelector('${SEARCH_INPUT}')`);
