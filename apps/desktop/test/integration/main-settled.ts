@@ -1,0 +1,92 @@
+/**
+ * Main's half of the harness's `whenSettled()` (issue #26), for the test driver only: what the
+ * main process still has in progress. The driver installs it before the app starts, so every
+ * IPC handler call the page makes (`settings:update`, `project:open`…) and every settings write
+ * (main's own too: the recent list and last project after an open, the window's bounds) counts
+ * until it has finished. The app itself carries none of this.
+ */
+import type { IpcMain } from "electron";
+
+export interface WorkTracker {
+  /** Counts `p` as work named `label` until it settles; returns `p`. */
+  track<T>(label: string, p: T): T;
+  /** The labels of the work still running. */
+  running(): string[];
+  /** Work started so far: a change between two looks means something new began. */
+  started(): number;
+  /** The labels of the work started since `started()` was `n`, each once. */
+  labelsSince(n: number): string[];
+  /** Resolves once nothing is running (at once if nothing is); rejects, naming the work still
+      running, when `timeoutMs` passes. */
+  idle(timeoutMs: number): Promise<void>;
+}
+
+export function workTracker(): WorkTracker {
+  const live = new Map<number, string>();
+  const log: string[] = [];
+  let count = 0;
+  let waiters: (() => void)[] = [];
+  const wake = () => {
+    if (live.size > 0) return;
+    const w = waiters;
+    waiters = [];
+    for (const f of w) f();
+  };
+  return {
+    track(label, p) {
+      if (!(p instanceof Promise)) return p;
+      const id = count++;
+      live.set(id, label);
+      log.push(label);
+      const end = () => {
+        live.delete(id);
+        wake();
+      };
+      p.then(end, end);
+      return p;
+    },
+    running: () => [...live.values()],
+    started: () => count,
+    labelsSince: (n) => [...new Set(log.slice(Math.max(0, n)))],
+    idle(timeoutMs) {
+      if (live.size === 0) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const done = () => {
+          clearTimeout(t);
+          resolve();
+        };
+        const t = setTimeout(() => {
+          waiters = waiters.filter((w) => w !== done);
+          reject(
+            new Error(`main still busy after ${timeoutMs}ms: ${[...live.values()].join(", ")}`),
+          );
+        }, timeoutMs);
+        waiters.push(done);
+      });
+    },
+  };
+}
+
+/** Calls that wait for a person (a native dialog), not for the app: never counted. */
+const UNTRACKED = new Set(["project:openDialog"]);
+
+/**
+ * Wraps `ipcMain.handle` (before the app registers its handlers) and the settings store's
+ * `update`, so both count as work in `tracker`.
+ */
+export function trackMainWork(
+  tracker: WorkTracker,
+  ipcMain: Pick<IpcMain, "handle">,
+  settingsStore: { prototype: { update(patch: unknown): Promise<void> } },
+): void {
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, listener) =>
+    handle(channel, (...args) => {
+      const r = listener(...args);
+      return UNTRACKED.has(channel) ? r : tracker.track(channel, r);
+    });
+  const update = settingsStore.prototype.update;
+  settingsStore.prototype.update = function (this: unknown, patch: unknown) {
+    return tracker.track("settings write", update.call(this, patch));
+  };
+}

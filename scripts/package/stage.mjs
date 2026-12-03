@@ -41,7 +41,9 @@ export function shipsFromDist(name) {
     name === "test" ||
     name === "src" ||
     name === ".tsbuildinfo" ||
-    name === "build-mode.json"
+    name === "build-mode.json" ||
+    // a test run's claim on dist (apps/desktop/bin/dist-use.mjs)
+    /^\.in-use-\d+\.json$/.test(name)
   );
 }
 

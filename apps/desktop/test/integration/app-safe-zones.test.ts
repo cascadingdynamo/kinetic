@@ -205,10 +205,7 @@ for (const size of [
       await choose(a, "Show Optional Areas");
       await a.waitFor("!document.querySelector('[data-safe-hatch]')", { label: "hatch gone" });
       expect(await a.ui("document.querySelectorAll('[data-safe-line]').length")).toBe(1);
-      await a.waitFor(
-        "window.kinetic.settings.get().then((s) => s.safeZonesShowOptional === false)",
-        { label: "saved" },
-      );
+      await a.whenSettled();
       await a.quit();
       apps.splice(apps.indexOf(a), 1);
       expect(
@@ -321,10 +318,91 @@ describe("safe zones: library and keyboard", () => {
     expect(await a.ui(labels)).toContain("Later Kit");
   }, 90000);
 
+  /** The menu's rows and top edge, to tell whether anything moved. */
+  const LOOK = `JSON.stringify({ labels: [...${MENU}.querySelectorAll('[role^=menuitem]')].map((i) => i.textContent), top: Math.round(${MENU}.getBoundingClientRect().top) })`;
+  const MENU_SHOWN = `!!${MENU} && getComputedStyle(${MENU}).visibility !== "hidden"`;
+  /** The editor, with two user sets and the library's reads held `delays` ms (first read, then
+      each later one; see launchApp's libraryDelayMs). */
+  const slowLibrary = async (delays: number[]) => {
+    const files = { "a.json": userSet("Mine A"), "b.json": userSet("Mine B") };
+    const { dir, lib } = profile(files);
+    const a = await launchApp({
+      size: [1280, 800],
+      folder: EXAMPLE_PROJECT,
+      userDataDir: dir,
+      libraryDelayMs: delays,
+    });
+    apps.push(a);
+    await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "project open" });
+    return Object.assign(a, { lib });
+  };
+  /** Opens the chooser by a click and gives back how it looked when it first showed. */
+  const firstLook = async (a: AppHarness) => {
+    await a.ui(`${BUTTON}.click()`);
+    await a.waitFor(MENU_SHOWN, { label: "Safe Zones menu open" });
+    const first = (await a.ui(LOOK)) as string;
+    expect(first).toContain("Mine A");
+    expect(first).toContain("Mine B");
+    return first;
+  };
+
+  it("the first open shows your sets while the launch's library read is still out, and no row moves after", async () => {
+    // The launch's read takes 4 s; the chooser's own read on open 400 ms (over FRESH_WAIT_MS,
+    // inside FIRST_WAIT_MS). It used to open with the built-ins alone and keep them.
+    const a = await slowLibrary([4000, 400]);
+    const first = await firstLook(a);
+    // the launch's read lands later: the open menu stays as it was
+    await a.whenSettled();
+    expect(await a.ui(LOOK)).toBe(first);
+  }, 90000);
+
+  it("the first open takes the launch's read when it lands first, while the chooser's own read is slow", async () => {
+    // launch read nearly done (300 ms), the chooser's own read 2 s (over FIRST_WAIT_MS)
+    const a = await slowLibrary([300, 2000]);
+    const first = await firstLook(a);
+    await a.whenSettled();
+    expect(await a.ui(LOOK)).toBe(first);
+  }, 90000);
+
+  it("a click on the button while the chooser is open doesn't change its list", async () => {
+    const a = await slowLibrary([0]);
+    const first = await firstLook(a);
+    // a set dropped in now must wait for the next open
+    writeFileSync(join(a.lib, "c.json"), JSON.stringify(userSet("Mine C")));
+    await a.ui(`${BUTTON}.click()`);
+    await a.whenSettled();
+    if (await a.ui(MENU_SHOWN)) expect(await a.ui(LOOK)).toBe(first);
+    else expect(await a.ui(`!!${MENU}`)).toBe(false);
+  }, 90000);
+
+  it("two clicks while the chooser waits: one busy spell, one open, and no row moves", async () => {
+    // The launch's read 4 s, the first click's read 300 ms, any later read 1.4 s: a second click
+    // that read again would bring in the set added below into the open menu.
+    const a = await slowLibrary([4000, 300, 1400]);
+    // every change of the button's busy state, in order
+    await a.ui(`(() => { window.__busy = []; const b = ${BUTTON};
+      new MutationObserver(() => window.__busy.push(b.getAttribute('aria-busy'))).observe(b, { attributeFilter: ['aria-busy'] });
+      return 0; })()`);
+    await a.ui(`${BUTTON}.click()`);
+    await a.waitFor(`${BUTTON}.getAttribute('aria-busy') === 'true'`, { label: "busy" });
+    await a.ui(`${BUTTON}.click()`);
+    await a.waitFor(MENU_SHOWN, { label: "Safe Zones menu open" });
+    const first = (await a.ui(LOOK)) as string;
+    expect(first).toContain("Mine A");
+    writeFileSync(join(a.lib, "c.json"), JSON.stringify(userSet("Mine C")));
+    await a.whenSettled();
+    expect(await a.ui(LOOK)).toBe(first);
+    expect(await a.ui("window.__busy")).toEqual(["true", null]);
+  }, 90000);
+
   it("a long chooser scrolls inside the space above the button, never covering it", async () => {
     const files: Record<string, unknown> = {};
     for (let i = 10; i < 50; i++) files[`set-${i}.json`] = userSet(`Set ${i}`);
     const a = await open([1280, 800], profile(files).dir);
+    // The chooser's list is fixed while it is open, and it waits only FRESH_WAIT_MS for its
+    // fresh read: under load it opened while the launch's own library read was still out, with
+    // the built-ins alone (no scroll). Let that read land first.
+    await a.whenSettled();
     await openMenu(a);
     const m = (await a.ui(
       `(() => { const r = ${MENU}.getBoundingClientRect(); const b = ${BUTTON}.getBoundingClientRect();

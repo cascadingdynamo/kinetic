@@ -68,15 +68,11 @@ function reportProcs(diagnosticsDir: string): string[] {
 
 /** Main has recorded `dir` as the open project. It saves that a moment after the page shows the
     project, and a kill in between (likelier on a loaded machine) leaves nothing to reopen. */
-async function recorded(userDataDir: string, dir: string) {
-  const file = join(userDataDir, "settings.json");
-  await vi.waitFor(
-    () =>
-      expect(
-        existsSync(file) &&
-          (JSON.parse(readFileSync(file, "utf8")) as { lastProject?: string }).lastProject,
-      ).toBe(dir),
-    { timeout: OPEN_WAIT_MS },
+async function recorded(app: AppHarness, dir: string) {
+  await app.whenSettled(OPEN_WAIT_MS);
+  const file = join(app.userDataDir, "settings.json");
+  expect((JSON.parse(readFileSync(file, "utf8")) as { lastProject?: string }).lastProject).toBe(
+    dir,
   );
 }
 
@@ -112,7 +108,7 @@ describe("closed unexpectedly", () => {
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
     expect(await dialogOpen(first)).toBe(false);
-    await recorded(userDataDir, EXAMPLE_PROJECT);
+    await recorded(first, EXAMPLE_PROJECT);
     await first.kill();
 
     const second = await launch({ userDataDir, diagnosticsDir });
@@ -143,7 +139,7 @@ describe("closed unexpectedly", () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
-    await recorded(userDataDir, EXAMPLE_PROJECT);
+    await recorded(first, EXAMPLE_PROJECT);
     await first.kill();
     const second = await launch({ userDataDir, diagnosticsDir });
     await vi.waitFor(async () => expect(await dialogOpen(second)).toBe(true), {
@@ -168,7 +164,7 @@ describe("closed unexpectedly", () => {
     await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toEqual(["ui"]), {
       timeout: INPUT_WAIT_MS,
     });
-    await recorded(userDataDir, EXAMPLE_PROJECT);
+    await recorded(first, EXAMPLE_PROJECT);
     await first.kill();
 
     const second = await launch({ userDataDir, diagnosticsDir });

@@ -3,7 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -321,15 +321,9 @@ describe("menu highlight", () => {
     const userDataDir = newProfileDir();
     profiles.push(userDataDir);
     app = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir });
-    await vi.waitFor(
-      () => {
-        const file = join(userDataDir, "settings.json");
-        expect(existsSync(file) && JSON.parse(readFileSync(file, "utf8")).recent).toEqual([
-          EXAMPLE_PROJECT,
-        ]);
-      },
-      { timeout: OPEN_WAIT_MS },
-    );
+    await app.whenSettled(OPEN_WAIT_MS);
+    const file = join(userDataDir, "settings.json");
+    expect(JSON.parse(readFileSync(file, "utf8")).recent).toEqual([EXAMPLE_PROJECT]);
     return app;
   };
   /** The open menu's items, in order, as the user sees them. */

@@ -139,6 +139,16 @@ export interface AppHarness {
    * it could read the DOM before a frame-driven update. Hidden-mode tests should settle rarely.
    */
   settle(): Promise<void>;
+  /**
+   * `settle()`, then resolves once the app has nothing left in progress (issue #26): no IPC call
+   * or settings write in main (the recent list, the last project, an autosave), no delayed write
+   * waiting in the page, no dock slide or finite animation running, no preview render owed; on
+   * the page, two frames in a row. It looks at the page and main in turn until a look at main
+   * finds no work started since the last one. Wait with it after input whose effect is a write
+   * or a slide, before reading what was saved or measuring. Fails, naming what is still busy,
+   * after `timeoutMs` (default INPUT_WAIT_MS). Needs test hooks.
+   */
+  whenSettled(timeoutMs?: number): Promise<void>;
   /** Polls `ui(js)` until it is truthy; throws `waitFor(<label>): still false after Nms`. */
   waitFor(js: string, opts?: WaitOptions): Promise<void>;
   /**
@@ -212,6 +222,9 @@ export async function launchApp(o: {
   openTimeoutMs?: number;
   /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
   openDelayMs?: number;
+  /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
+      the first value, each later one the next, the last repeating. */
+  libraryDelayMs?: number[];
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
@@ -241,6 +254,7 @@ export async function launchApp(o: {
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
+      ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
   }).catch((e: unknown) => {
     dropOwnDir();
@@ -278,6 +292,43 @@ export async function launchApp(o: {
   const settle = async () => {
     while (held) await held;
     await barrier();
+  };
+  const whenSettled = async (timeoutMs = INPUT_WAIT_MS) => {
+    const t0 = Date.now();
+    await settle();
+    const deadline = Date.now() + timeoutMs;
+    const left = () => Math.max(1, deadline - Date.now());
+    const fail = (why: string) =>
+      new Error(`whenSettled: ${why} (bound ${timeoutMs}ms, ${Date.now() - t0}ms in all)`);
+    let seen = -1;
+    let started: string[] = [];
+    for (;;) {
+      if (seen >= 0 && Date.now() > deadline) {
+        throw fail(`main kept starting work: ${started.join(", ")}`);
+      }
+      const page = (await evalUi(
+        `window.__kineticSettled?.whenSettled(${left()}) ?? { ok: false, busy: ["(no test hooks)"] }`,
+      )) as { ok: boolean; busy?: string[] };
+      if (!page.ok) {
+        const busy = `the page is still busy: ${page.busy?.join(", ")}`;
+        // The look at the page got only what was left of the bound: main's churn is the news.
+        throw fail(
+          started.length > 0 ? `main kept starting work: ${started.join(", ")}; ${busy}` : busy,
+        );
+      }
+      const main = await driver
+        .call<{ started: number; labels: string[] }>({
+          cmd: "idle",
+          timeoutMs: left(),
+          since: Math.max(0, seen),
+        })
+        .catch((e: unknown) => {
+          throw fail((e as Error).message);
+        });
+      if (main.started === seen) return;
+      seen = main.started;
+      started = main.labels;
+    }
   };
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
@@ -326,6 +377,7 @@ export async function launchApp(o: {
     diagnosticsDir: driver.diagDir,
     input,
     settle,
+    whenSettled,
     waitFor,
     expectChange: (js, opts) => waitFor(js, { ...opts, mustStartFalse: true }),
     async ui(js) {

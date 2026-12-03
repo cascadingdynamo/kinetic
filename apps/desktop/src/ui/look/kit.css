@@ -190,6 +190,10 @@ textarea {
     background-color var(--k-dur-fast) var(--k-ease),
     color var(--k-dur-fast) var(--k-ease);
 }
+/* waiting before it opens its menu (the Safe Zones chooser's first read) */
+.k-iconbtn[aria-busy="true"] {
+  cursor: progress;
+}
 .k-iconbtn:hover {
   background: var(--k-hover);
   color: var(--k-text);

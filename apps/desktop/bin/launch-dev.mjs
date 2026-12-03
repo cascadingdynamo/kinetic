@@ -16,7 +16,8 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { isStale } from "./stale.mjs";
+import { IN_USE_EXIT } from "./dist-use.mjs";
+import { builtInMode, isStale } from "./stale.mjs";
 
 const STARTUP_MS = 20000;
 const LOG_KEEP_BYTES = 256 * 1024;
@@ -88,7 +89,16 @@ if (isStale(desktop)) {
     env: childEnv({ asNode: true }),
   });
   closeSync(fd);
-  if (r.error || r.status !== 0) report(`Kinetic couldn't build. Details are in ${log}.`);
+  if (!r.error && r.status === IN_USE_EXIT) {
+    // An integration run holds this checkout's build (dist-use.mjs). The build it made is a
+    // complete one; in the launcher's mode it is fine to start, only a little older.
+    if (!builtInMode(desktop, childEnv({ asNode: true }))) {
+      report("A test run is using this copy of Kinetic. Open it again when the run finishes.");
+    }
+    appendFileSync(log, "Not rebuilt: a test run is using this build. Starting it as it is.\n");
+  } else if (r.error || r.status !== 0) {
+    report(`Kinetic couldn't build. Details are in ${log}.`);
+  }
 }
 
 const fd = openSync(log, "a");

@@ -1,8 +1,11 @@
 /**
  * The harness itself: `settle()` is a real barrier (it returns only after the page has handled
  * every input sent before it), its marker never reaches the app, and `waitFor` / `expectChange`
- * fail loudly instead of passing on a state that was already there.
+ * fail loudly instead of passing on a state that was already there; `whenSettled()` returns only
+ * once what the app was writing is written.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   type AppHarness,
@@ -275,6 +278,57 @@ describe("app harness", () => {
     app = await launchApp({ size: [1280, 800], log: (l) => lines.push(l) });
     expect(app.firstFrameMs).toBeGreaterThan(0);
     expect(lines.length).toBe((app.firstFrameMs ?? 0) > INPUT_WAIT_MS ? 1 : 0);
+  });
+
+  const saved = (a: AppHarness) =>
+    JSON.parse(readFileSync(join(a.userDataDir, "settings.json"), "utf8")) as {
+      recent: string[];
+      lastProject?: string;
+      layout?: unknown;
+    };
+
+  it("whenSettled: after a launch with a folder, main has saved it as recent and last project", async () => {
+    const a = await start();
+    await a.whenSettled();
+    expect(saved(a).recent).toEqual([EXAMPLE_PROJECT]);
+    expect(saved(a).lastProject).toBe(EXAMPLE_PROJECT);
+  });
+
+  it("whenSettled: a layout change is in settings.json once it returns (the delayed autosave)", async () => {
+    const a = await start();
+    await a.whenSettled();
+    await a.ui('window.__kineticLayout.closePanel("checks"); 0');
+    await a.whenSettled();
+    const now = await a.ui("JSON.stringify(window.__kineticLayout.serialize())");
+    expect(JSON.stringify(saved(a).layout)).toBe(now);
+    expect(now).not.toContain('"checks"');
+  });
+
+  it("whenSettled waits out a running animation, and fails naming it when it outlasts the bound", async () => {
+    const a = await start();
+    await a.ui("document.body.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 300 }); 0");
+    await a.whenSettled();
+    expect(await a.ui("document.body.getAnimations().length")).toBe(0);
+    await a.ui(
+      "document.body.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 60000, id: 'long' }); 0",
+    );
+    await expect(a.whenSettled(500)).rejects.toThrow(
+      /the page is still busy: animation long \(bound 500ms, \d+ms in all\)/,
+    );
+  });
+
+  it("whenSettled fails naming the work when main keeps starting more", async () => {
+    const a = await start();
+    // Each call starts as the one before it answers, so a new one is always out before the
+    // harness's next look at the page comes back. (A timer left gaps: Windows' ~15.6 ms timer
+    // granularity made a 20 ms interval fire about once per look, and a look with no new call
+    // is, rightly, settled.)
+    await a.ui(`window.__churn = true;
+      (function go() { if (window.__churn) window.kinetic.library.safeZones().then(go); })(); 0`);
+    await expect(a.whenSettled(1000)).rejects.toThrow(
+      /main kept starting work: library:safeZones.* \(bound 1000ms, \d+ms in all\)/,
+    );
+    await a.ui("window.__churn = false; 0");
   });
 
   it("a normal launch has no barrier listener, and settle says why", async () => {

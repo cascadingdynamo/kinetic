@@ -5,8 +5,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error plain .mjs script
+import * as distUse from "../../bin/dist-use.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
+const { distChangedNote } = distUse as { distChangedNote: (desktopDir: string) => string };
 
 export interface Driver {
   diagDir: string;
@@ -170,7 +174,7 @@ export async function startDriver(
   await new Promise<void>((resolve, reject) => {
     const t = setTimeout(() => {
       child.kill("SIGKILL");
-      reject(new Error(`driver did not start:\n${err}`));
+      reject(new Error(`driver did not start:\n${err}${distChangedNote(desktopDir)}`));
     }, 30000);
     child.on(
       "message",
@@ -191,7 +195,9 @@ export async function startDriver(
     child.on("exit", (code) => {
       clearTimeout(t);
       if (!started) dropDiag();
-      const e = new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
+      const e = new Error(
+        `electron exited (${code}):\n${err}${displayHint(err, env)}${distChangedNote(desktopDir)}`,
+      );
       reject(e);
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();
