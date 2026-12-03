@@ -99,7 +99,7 @@ All new project data lands in **one** format bump, defined before any UI uses it
 - keyframes gain `id`; clips gain optional `name`, `label` (a named colour from a fixed list of theme tokens), `enabled`, `group`, `modifiers[]` (`{ id, type, enabled, props }`); tracks gain optional `locked`, `hidden`, `muted`; the project gains optional `checks.muted[]` (`{ check, clip, reason }`, #15); `select` and `asset` props may be keyframed (discrete, #2).
 - `migrate.ts` turns v1 into v2 (adds keyframe ids, bumps `schemaVersion`). The migration is expressed as minimal edits, so an upgraded file keeps the user's formatting.
 - **Backup first:** before the first upgraded write, the file is copied to `project.json.backup` (never overwritten if it exists: `project.json.backup.1`, …, as settings backups are numbered).
-- When the upgrade is written is an [open question](#open-questions-for-the-owner) (recommended: on the first change, not on open).
+- The upgrade is written on the first change, not on open ([owner](#owner-answers-2026-12-03)).
 - Tests: every sample in `examples/` frozen as a v1 fixture, plus hand-formatted odd v1 files (CRLF, tabs, BOM, one line, unknown keys); each must migrate, validate, render the same frames and keep every untouched byte.
 - A file newer than the app opens read-only with a warning (§7.1).
 
@@ -140,7 +140,7 @@ One panel for whatever is selected, generated from data:
 4. **Modifiers**, in order, each with on/off and a menu (reset, remove, move up or down), then **Add modifier** with search; extension sections appear in the same list.
 
 - **One place to edit each thing (Unity rule):** the Inspector edits only declared props; values inside code are never offered. Code declares, the Inspector edits, the Timeline edits time.
-- **Keyframe control** on every animatable field: a diamond button. Off: the value is static. Click: the value becomes animated with a key at the playhead. Filled when a key sits at the playhead, hollow between keys; arrows beside it jump to the previous or next key (#52). Changing an animated value at a frame without a key adds one (recommended; an [open question](#open-questions-for-the-owner)).
+- **Keyframe control** on every animatable field: a diamond button. Off: the value is static. Click: the value becomes animated with a key at the playhead. Filled when a key sits at the playhead, hollow between keys; arrows beside it jump to the previous or next key (#52). Changing an animated value at a frame without a key adds one ([owner](#owner-answers-2026-12-03)).
 - **Folding:** every header folds; Alt+click folds all; fold state is remembered per kind of section (app state, not project). Folded headers show badges (has keys, has warnings, off). The clicked header stays where it is; content below closes up (scroll anchored to the header).
 - **Several clips selected:** fields they share show the common value or a mixed mark; an edit applies to all as one entry.
 - **Nothing selected:** an empty state (no project section; see the Video settings question).
@@ -157,7 +157,7 @@ One panel for whatever is selected, generated from data:
 
 For the selected visual clip the Preview draws an overlay (never part of the rendered frame): drag inside to move, corner handles to scale (uniform; the transform has one scale), a handle above to rotate (Shift snaps 15°), and the anchor point to drag with Alt. Each drag is one gesture and one entry; on an animated value it adds or changes the key at the playhead, as the Inspector does.
 
-- **Bounds:** a component may declare `bounds(props)` (its content size); built-ins do. Without it, the handles are a compact move, rotate and scale gizmo at the anchor (recommended; an [open question](#open-questions-for-the-owner)).
+- **Bounds:** a component may declare `bounds(props)` (its content size); built-ins do. Without it, the handles are a compact move, rotate and scale gizmo at the anchor ([owner](#owner-answers-2026-12-03)).
 - Twins: the Inspector fields; with the Preview focused, Alt+arrows nudge position (frame step keeps ←/→).
 - Locked tracks and disabled clips show no handles.
 
@@ -166,7 +166,7 @@ For the selected visual clip the Preview draws an overlay (never part of the ren
 Full editing of `components/**` (and `components/lib/`) with CodeMirror 6: TypeScript highlighting, search, multi-cursor, the kit's tokens. `project.json` is not editable here (owner).
 
 - **Which file:** the selected clip's component, unless the panel has focus or unsaved typing; a file list switches files and can create, rename and delete component files (each one history entry).
-- **Saving and history:** typed text is written after a short pause and when focus leaves (the exact trigger is an [open question](#open-questions-for-the-owner)); each write is one code entry in the shared history. While the panel has focus, Ctrl+Z is the editor's own fine-grained undo (like any text field); elsewhere Ctrl+Z steps through the shared history, and an undo that changes an open file updates the editor in place, cursor kept.
+- **Saving and history:** typed text is written after a short pause and when focus leaves (about half a second after typing stops, and on blur; [owner](#owner-answers-2026-12-03)); each write is one code entry in the shared history. While the panel has focus, Ctrl+Z is the editor's own fine-grained undo (like any text field); elsewhere Ctrl+Z steps through the shared history, and an undo that changes an open file updates the editor in place, cursor kept.
 - **Errors at the line:** esbuild errors and render errors with a location show in the gutter and in Live Checks; the last good build keeps rendering (§7.5). #15's grace period keeps errors about the line being typed quiet until the pause.
 - **Another editor at the same time:** a change on disk to the open file with no unsaved typing reloads in place (an outside entry). With unsaved typing, the plan follows the owner's answer (recommended: merge if they touched different lines; otherwise keep the other editor's version and keep your typing one Undo away, with a notice).
 - "Open in editor" (the existing editor command) stays.
