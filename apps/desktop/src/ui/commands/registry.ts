@@ -163,8 +163,8 @@ type Target = {
   closest?: (s: string) => unknown;
 } | null;
 
-/** Input types that take typed text: Space and Enter (and every other key but Esc) are typing. */
-/** Inputs the user types into; date and time fields count (digits, and arrows that step a part). */
+/** Input types the user types into: Space and Enter (and every other key but Esc) are typing.
+    Date and time fields count (digits, and arrows that step a part). */
 const TEXT_TYPES = new Set([
   "",
   "text",

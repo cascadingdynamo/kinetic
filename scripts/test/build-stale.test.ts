@@ -25,9 +25,10 @@ beforeEach(() => {
   writeFileSync(join(desktop, "src/a.ts"), "");
   writeFileSync(join(desktop, "build.mjs"), "");
   writeFileSync(join(desktop, "build-defines.mjs"), "");
+  writeFileSync(join(desktop, "build-locales.mjs"), "");
   // Every input a minute old, so a build made now is current.
   const old = new Date(Date.now() - 60_000);
-  for (const p of ["src/a.ts", "src", "build.mjs", "build-defines.mjs"]) {
+  for (const p of ["src/a.ts", "src", "build.mjs", "build-defines.mjs", "build-locales.mjs"]) {
     utimesSync(join(desktop, p), old, old);
   }
   writeFileSync(join(desktop, "dist/main.cjs"), "");
@@ -62,6 +63,13 @@ describe("isStale (the dev launcher's and the CLI's rebuild check)", () => {
     writeBuildStamp(desktop, DEV_ENV);
     const fresh = new Date(Date.now() + 5_000);
     utimesSync(join(desktop, "build-defines.mjs"), fresh, fresh);
+    expect(isStale(desktop, DEV_ENV)).toBe(true);
+  });
+
+  it("a change to build-locales.mjs (build.mjs's language-file copy) makes the build stale", () => {
+    writeBuildStamp(desktop, DEV_ENV);
+    const fresh = new Date(Date.now() + 5_000);
+    utimesSync(join(desktop, "build-locales.mjs"), fresh, fresh);
     expect(isStale(desktop, DEV_ENV)).toBe(true);
   });
 
