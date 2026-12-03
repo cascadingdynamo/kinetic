@@ -6,9 +6,18 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
-import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  ANIMATIONS_DONE,
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  launchApp,
+  RECORD_STRIP,
+  STRIP_FRAMES,
+  STRIP_NOW,
+  shiftedFrames,
+} from "./app-harness.js";
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Pt = [number, number];
@@ -55,6 +64,8 @@ const DOCK = `(() => { const e = document.querySelector('[data-dock]'), r = e.ge
   return { x: r.left + p, y: r.top + p, w: r.width - 2 * p, h: r.height - 2 * p }; })()`;
 /** The gutter around the dock (the host's padding). */
 const GUTTER = `parseFloat(getComputedStyle(document.querySelector('[data-dock]')).paddingLeft)`;
+/** The outer span line's hit lane for a mouse (the token; #94). */
+const EDGE_HIT = `parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--k-dock-edge-hit'))`;
 /** Every group's tab strip box. */
 const STRIPS = `[...document.querySelectorAll('[data-dock] .dv-groupview > .dv-tabs-and-actions-container')]
   .map((e) => { const r = e.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; })`;
@@ -126,6 +137,21 @@ function rng(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/** Starts watching where the ghost flies back to: the first place its snap-back puts it. */
+const WATCH_SNAP = `(() => { window.__snapTo = null; window.__snapWatch?.disconnect();
+  const layer = document.querySelector('.k-drag-layer');
+  const look = () => { const g = layer.querySelector('.k-drag-ghost.is-returning');
+    if (g && !window.__snapTo) window.__snapTo = g.dataset.at; };
+  window.__snapWatch = new MutationObserver(look);
+  window.__snapWatch.observe(layer, { subtree: true, childList: true, attributes: true });
+  return true; })()`;
+/** Stops WATCH_SNAP and returns where the ghost flew to ("x,y"), or null. */
+const SNAP_TO = "(window.__snapWatch?.disconnect(), window.__snapWatch = null, window.__snapTo)";
+/** Panel `id`'s tab box. */
+const TAB_RECT = (id: string) =>
+  `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
 
 const shots = process.env.KINETIC_LOOK_SHOTS;
 
@@ -237,6 +263,10 @@ describe.each([
   });
   afterAll(async () => {
     await a?.quit();
+  });
+  afterEach(async () => {
+    // a failed test must not leave a watcher or a frame recorder running in the shared window
+    await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
   });
   beforeEach(async () => {
     await reset();
@@ -355,6 +385,73 @@ describe.each([
     ).toBe(true);
   });
 
+  /** Live Checks as Preview's second tab, picked up and held before Preview: the chip at
+      index 0 (both tabs moved over for it). Returns the point it is held at. */
+  async function holdChecksFirst(): Promise<Pt> {
+    const pv = await ui<string>(GROUP_OF("preview"));
+    expect(await a.ui(`${L}.applyDrop("checks", ${LAST_TAB("checks", pv)})`)).toBe(true);
+    await settled();
+    type Tab = Rect & { panel: string };
+    const tabs = await ui<Tab[]>(STRIP_TABS("preview"));
+    expect(tabs.map((t) => t.panel)).toEqual(["preview", "checks"]);
+    const [t0] = tabs as [Tab, Tab];
+    const p = await pickUp("checks");
+    // still over its own place: home, no chip
+    expect(await ui("!!document.querySelector('.k-drag-chip')")).toBe(false);
+    const at: Pt = [Math.round(t0.x + t0.w / 4), Math.round(t0.y + t0.h / 2)];
+    await aim(
+      p,
+      at,
+      `${AT(at)} && !!document.querySelector('.k-drag-chip[data-index="0"][data-rect]')`,
+      "the chip before Preview",
+    );
+    await until(ANIMATIONS_DONE, "the tabs moved over for the chip");
+    return at;
+  }
+
+  /** Preview's strip is in `order` and the ghost flew to Live Checks' tab where it settled
+      (within 1 px). Returns the strip as it is now (a STRIP_NOW frame). */
+  async function expectFlewToTab(order: string[]): Promise<string> {
+    await until(ANIMATIONS_DONE, "the ghost home and nothing moving");
+    const snap = (await ui<string | null>(SNAP_TO))?.split(",").map(Number);
+    expect((await ui<{ panel: string }[]>(STRIP_TABS("preview"))).map((t) => t.panel)).toEqual(
+      order,
+    );
+    const tab = await ui<Rect>(TAB_RECT("checks"));
+    expect(snap, "the ghost flew back").toBeTruthy();
+    const [sx, sy] = snap as [number, number];
+    expect(Math.abs(sx - tab.x), `snap ${snap} vs tab ${JSON.stringify(tab)}`).toBeLessThanOrEqual(
+      1,
+    );
+    expect(Math.abs(sy - tab.y)).toBeLessThanOrEqual(1);
+    const now = await ui<string>(STRIP_NOW("preview"));
+    expect(now.replace(/@-?\d+/g, "").split(" ")).toEqual(order);
+    return now;
+  }
+
+  it("in its own strip, before the other tab: the chip there, a reorder on release; its own place stays home", async () => {
+    const at = await holdChecksFirst();
+    await a.ui(WATCH_SNAP);
+    await a.ui(RECORD_STRIP("preview"));
+    await release(at, "reorder");
+    // the ghost flies to where Live Checks settles, not a chip's width right of it
+    const now = await expectFlewToTab(["checks", "preview"]);
+    // no tab is drawn away from its new place and then moves to it (no content shift); the
+    // recording reached the new order and ends on the strip as it is now
+    const frames = await ui<string[]>(STRIP_FRAMES);
+    expect(frames.at(-1), "the recording ends on the strip as it is now").toBe(now);
+    expect(shiftedFrames(frames, now)).toEqual([]);
+    await until(`(${SAID}) === "Live Checks is now the first tab"`, "the reorder announced");
+  });
+
+  it("in its own strip, the chip before Preview, then Esc: the ghost flies to the tab's own place, not a chip's width off", async () => {
+    await holdChecksFirst();
+    await a.ui(WATCH_SNAP);
+    esc();
+    await settled();
+    await expectFlewToTab(["preview", "checks"]);
+  });
+
   it("Timeline onto Preview's bottom seam, then a slide right: the bar covers Preview, then Preview and Inspector; the slot's top edge stays on the seam; it lands under both", async () => {
     const gp = await ui<Rect>(groupRect("preview"));
     const gi = await ui<Rect>(groupRect("inspector"));
@@ -406,6 +503,82 @@ describe.each([
     expect(Math.abs(ck.x + ck.w - (d.x + d.w))).toBeLessThanOrEqual(2);
     expect(Math.abs(ck.y - d.y)).toBeLessThanOrEqual(2);
     expect(Math.abs(ck.h - d.h)).toBeLessThanOrEqual(2);
+  });
+
+  it("the outer span line's taller lane (#94): deep in it is the edge, past it is not; where it crosses a seam's band a fresh entry takes the nearer line and a slide keeps its own", async () => {
+    const lane = await ui<number>(EDGE_HIT);
+    const d = await ui<Rect>(DOCK);
+    const g = await ui<number>(GUTTER);
+    const hx = d.x - g; // the dock's outer edges, gutter included
+    const hb = d.y + d.h + g;
+    const ck = await ui<Rect>(groupRect("checks"));
+    const pv = await ui<Rect>(groupRect("preview"));
+    const tl = await ui<Rect>(groupRect("timeline"));
+    const yTop = (ck.y + ck.h + tl.y) / 2; // the seam above Timeline
+    const midY = Math.round(ck.y + ck.h / 2);
+    const body: Pt = [Math.round(pv.x + pv.w / 2), Math.round(pv.y + pv.h / 2)];
+    /** The lit band piece under `p` is: the left edge's lane, the bottom edge's, or a seam's band. */
+    const LIT = (p: Pt, is: "left" | "bottom" | "seam") =>
+      `((r) => !!r && ${
+        is === "left"
+          ? `r.h > r.w && Math.abs(r.x - ${hx}) <= 1 && Math.abs(r.w - ${lane}) <= 1`
+          : is === "bottom"
+            ? `r.w > r.h && Math.abs(r.y + r.h - ${hb}) <= 1 && Math.abs(r.h - ${lane}) <= 1`
+            : `r.w > r.h && r.h <= 2 * 9 + 1`
+      })(${MARKS("k-seam-band.is-on")}.find((b) => ${p[0]} >= b.x && ${p[0]} < b.x + b.w &&
+        ${p[1]} >= b.y && ${p[1]} < b.y + b.h) ?? null)`;
+    const UNLIT = `${MARKS("k-seam-band.is-on")}.length === 0`;
+    let at = await pickUp("inspector");
+    /** Back to Preview's body (no band lit), then straight to `to` in one move: a fresh entry. */
+    const fresh = async (to: Pt, is: "left" | "bottom" | "seam", label: string) => {
+      await aim(at, body, `${AT(body)} && ${UNLIT}`, `${label}: back on Preview's body`);
+      await aim(body, to, `${AT(to)} && ${LIT(to, is)}`, label, 1);
+      at = to;
+    };
+    // deep in the left and bottom lanes, past the old 18 px: the edge's line
+    await fresh([Math.round(hx + lane - 3), midY], "left", "deep in the left lane");
+    await fresh(
+      [Math.round(tl.x + tl.w / 2), Math.round(hb - lane + 3)],
+      "bottom",
+      "deep in the bottom lane",
+    );
+    // just past the left lane: Live Checks' body, a tab drop there
+    const past: Pt = [Math.round(hx + lane + 3), midY];
+    await aim(at, past, `${AT(past)} && ${UNLIT}`, "just past the left lane");
+    expect(await ui(`${L}.pendingDrop()?.drop.k`)).toBe("tab");
+    at = past;
+    // the crossing of the left lane and the seam above Timeline (its upper half: Timeline's strip
+    // is cut out below the line); a fresh entry takes the nearer line
+    const nearSeam: Pt = [Math.round(hx + lane - 6), Math.round(yTop - 3)];
+    const nearEdge: Pt = [Math.round(hx + 2), Math.round(yTop - 7)];
+    await fresh(nearSeam, "seam", "a fresh entry near the seam");
+    await fresh(nearEdge, "left", "a fresh entry near the edge");
+    // a slide keeps the line it is on: down the left lane to near the seam is still the edge
+    const inLane: Pt = [Math.round(hx + lane - 6), midY];
+    await fresh(inLane, "left", "on the left lane");
+    await aim(
+      inLane,
+      nearSeam,
+      `${AT(nearSeam)} && ${LIT(nearSeam, "left")}`,
+      "slid down the lane",
+      6,
+    );
+    at = nearSeam;
+    // and along the seam to near the edge is still the seam
+    const onSeam: Pt = [Math.round(ck.x + ck.w / 2), Math.round(yTop - 3)];
+    await fresh(onSeam, "seam", "on the seam above Timeline");
+    await aim(
+      onSeam,
+      nearEdge,
+      `${AT(nearEdge)} && ${LIT(nearEdge, "seam")}`,
+      "slid along the seam",
+      6,
+    );
+    esc();
+    await a.settle();
+    up(nearEdge);
+    await settled();
+    expect(await ui(SIG)).toBe(home);
   });
 
   it("Compact: Timeline into the Live Checks strip, after its last tab", async () => {
@@ -1055,9 +1228,10 @@ describe.each([
     expect(drawn.lines).toBeGreaterThan(0);
     expect(drawn.home).not.toBeNull();
     // no band on the top dock edge (the tab strips sit on it); bands on the left, right and bottom
-    // (the stub of a seam's band in the gutter above a strip is not an edge band: it is no longer
-    // than the band is wide)
-    expect(drawn.bands.some((b) => b.w > 2 * 9 + 1 && b.y + b.h <= d.y + 2)).toBe(false);
+    // (the stub of a band in the gutter above a strip is not a top edge band: it is no longer
+    // than the band, or a side edge's lane, is wide)
+    const lane = await ui<number>(EDGE_HIT);
+    expect(drawn.bands.some((b) => b.w > lane + 1 && b.y + b.h <= d.y + 2)).toBe(false);
     expect(drawn.bands.some((b) => b.h > b.w && b.x <= d.x)).toBe(true);
     expect(drawn.bands.some((b) => b.h > b.w && b.x + b.w >= d.x + d.w)).toBe(true);
     expect(drawn.bands.some((b) => b.w > b.h && b.y + b.h >= d.y + d.h)).toBe(true);
@@ -1399,6 +1573,57 @@ describe.each([
   });
 
   it("no console errors", async () => {
+    expect(await a.errors()).toEqual([]);
+  });
+});
+
+/**
+ * The dock torn down mid-drag the way React does it: the app's root unmounts, so the Dock's
+ * effect cleanup calls `layout.unmount()` while React is committing. Nothing there may flush a
+ * render (the drag's chip drop is a flushSync) or unmount a React root synchronously (the drag
+ * overlay's, the tab menu host's): React's dev build logs both. The drag ends as a cancel, no
+ * overlay is left over or made anew, and the page's drag state is cleared. Its own window: the
+ * app is gone afterwards.
+ */
+describe("unmounting the dock mid-drag", () => {
+  let a: AppHarness;
+  const ui = <T>(js: string) => a.ui(js) as Promise<T>;
+  beforeAll(async () => {
+    a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await a.waitFor(READY, { label: "dock ready" });
+    await a.ui(`${L}.reset(); true`);
+    await a.settle();
+  });
+  afterAll(async () => {
+    await a?.quit();
+  });
+
+  it("with the chip drawn in another strip: React logs nothing; overlay, chip room and drag state all go", async () => {
+    const from = await ui<Pt>(tabPoint("checks"));
+    const to = await ui<Pt>(tabPoint("preview"));
+    void a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    for (const p of [[from[0] + 6, from[1]], [from[0] + 14, from[1]], to] as Pt[])
+      void a.input({ type: "mouseMove", x: p[0], y: p[1], modifiers: ["leftbuttondown"] });
+    await a.waitFor(
+      `${L}.pendingDrop()?.drop.k === "tab" && !!document.querySelector('.is-making-room')`,
+      { label: "the chip in Preview's strip" },
+    );
+    // React's dev warnings go to console.error: keep every one the unmount logs
+    await a.ui(`(() => { window.__logged = []; const was = console.error;
+      console.error = (...args) => { window.__logged.push(args.map(String).join(' ')); was.apply(console, args); };
+      window.__kineticTest.unmountApp(); return true; })()`);
+    await a.settle();
+    expect(await ui("window.__logged")).toEqual([]);
+    expect(
+      await ui(`({ dock: !!document.querySelector('[data-dock]'),
+        layers: document.querySelectorAll('.k-drag-layer, .k-layout-layer').length,
+        dragging: document.body.classList.contains('k-dragging') || document.body.hasAttribute('data-dragging'),
+        lifted: document.querySelectorAll('.is-lifted').length })`),
+    ).toEqual({ dock: false, layers: 0, dragging: false, lifted: 0 });
+    void a.input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+    await a.settle();
+    expect(await ui("document.querySelectorAll('.k-drag-layer').length")).toBe(0);
+    expect(await ui("window.__logged")).toEqual([]);
     expect(await a.errors()).toEqual([]);
   });
 });

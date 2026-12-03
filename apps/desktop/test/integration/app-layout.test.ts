@@ -12,6 +12,10 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  RECORD_STRIP,
+  STRIP_FRAMES,
+  STRIP_NOW,
+  shiftedFrames,
 } from "./app-harness.js";
 
 const apps: AppHarness[] = [];
@@ -707,6 +711,56 @@ describe.each([
       ),
     ).toEqual(["checks", "preview"]);
     await until(a, `(${SAID}) === "Live Checks is now a tab with Preview"`);
+  });
+
+  it("tab menu: In This Group… reorders the tabs; the new order is saved and comes back after a relaunch", async () => {
+    const a = await start(tmpUserData());
+    const pv = (await a.ui(GROUP_OF("preview"))) as string;
+    expect(await a.ui(`${L}.applyDrop("inspector", ${LAST_TAB("inspector", pv)})`)).toBe(true);
+    await a.settle();
+    const ORDER = `[...document.querySelector('[data-dock] .k-tab[data-panel="preview"]').closest('.dv-tabs-container').querySelectorAll('.k-tab')].map((t) => t.dataset.panel)`;
+    expect(await a.ui(ORDER)).toEqual(["preview", "inspector"]);
+    // a panel alone in its group is not offered one
+    await rightClickTab(a, "timeline");
+    expect(await menuLabels(a)).not.toContain("In This Group…");
+    press(a, "Escape");
+    await until(a, "!document.querySelector('[role=menu]')");
+    await rightClickTab(a, "inspector");
+    expect((await menuLabels(a))[0]).toBe("In This Group…");
+    await clickMenuItem(a, "In This Group…");
+    await until(
+      a,
+      `!!document.querySelector('[role=menu][aria-label="Move Inspector in This Group"]')`,
+    );
+    expect(await menuLabels(a)).toEqual(["First Tab"]);
+    await focusByKeys(a, "First Tab");
+    await until(a, `document.querySelector('.k-drag-overlay .k-drag-chip')?.dataset.index === "0"`);
+    await until(a, ANIMATIONS_DONE); // the tabs moved over for the chip
+    await a.ui(RECORD_STRIP("preview"));
+    await chooseByKeys(a, "First Tab");
+    await until(a, "!document.querySelector('[role=menu]')");
+    await a.settle();
+    await until(a, ANIMATIONS_DONE);
+    // (the recorder needs no stop on failure: every test here quits its own app)
+    const frames = (await a.ui(STRIP_FRAMES)) as string[];
+    expect(await a.ui(ORDER)).toEqual(["inspector", "preview"]);
+    // the tabs are drawn at their new places from the first frame: none slides back from the
+    // room the preview made (no content shift); the recording reached the new order and ends on
+    // the strip as it is now
+    const now = (await a.ui(STRIP_NOW("preview"))) as string;
+    expect(now.replace(/@-?\d+/g, "").split(" ")).toEqual(["inspector", "preview"]);
+    expect(frames.at(-1)).toBe(now);
+    expect(shiftedFrames(frames, now)).toEqual([]);
+    await until(a, `(${SAID}) === "Inspector is now the first tab"`);
+    // saved (the dock saves a moment after a layout change), then restored in that order
+    await until(
+      a,
+      `window.kinetic.state.get().then((s) => { const find = (n) => n.type === "leaf" ?
+        (n.data.views.includes("inspector") ? n.data.views : null) : n.data.map(find).find(Boolean);
+        return !!s.layout && JSON.stringify(find(s.layout.grid.root)) === '["inspector","preview"]'; })`,
+    );
+    const b = await relaunch(a);
+    expect(await b.ui(ORDER)).toEqual(["inspector", "preview"]);
   });
 
   it("the move chooser: focusing Under Preview draws its planned slot; choosing it lands within 2 px", async () => {

@@ -68,8 +68,40 @@
 /* The strip is on the panel's own surface with a line under it; tabs are plain text, faint until
    hovered or shown. No dividers between tabs. */
 .k-dockview .dv-tabs-and-actions-container {
+  position: relative;
   padding: 0 var(--k-space-1);
   box-shadow: var(--k-shadow-strip);
+}
+/* A narrow strip (#93, tab-overflow.ts): a tab is shown whole or not at all. The overflow button
+   lies over the strip's empty end, in from its edge like the first tab, and takes no room in the
+   row: nothing in the strip moves when it comes or goes. */
+.k-dockview .dv-tab.k-tab-out {
+  display: none;
+}
+.k-tab-more {
+  position: absolute;
+  top: 0;
+  right: var(--k-space-1);
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  /* only the button itself takes the pointer: hidden (nothing to list), or in the room around
+     it, a tab under this box keeps its close button, hover and drag */
+  pointer-events: none;
+}
+/* A shown tab wider than the room beside the button (a very narrow group): its width stops at
+   the room (--k-tab-cap, set by tab-overflow.ts) and its title gives way first, ending in an
+   ellipsis, so its badge slot and close button stay in the strip. */
+.k-dockview .dv-tab.k-tab-capped {
+  max-width: var(--k-tab-cap);
+}
+/* Narrower still, the button wins (it is the keyboard's and screen reader's way to the hidden
+   tabs): the shown tab drops its close button (k-tab-bare, with the close button's rules below;
+   Delete, the tab menu and the Window menu still close it), then the button its count
+   (MORE_COMPACT). Only a strip too narrow for the chevron alone has the button step aside, and
+   the tab takes the strip. */
+.k-tab-more--aside {
+  visibility: hidden;
 }
 .k-dockview .dv-tab {
   padding: 0;
@@ -100,6 +132,7 @@
 /* Our tab (KTab): DockTabContent's title, badge slot and close button in a row. */
 .k-tab {
   display: flex;
+  min-width: 0;
   align-items: center;
   gap: var(--k-space-1);
   height: 100%;
@@ -130,6 +163,18 @@
   overflow: clip;
   font-size: var(--k-text-xs);
 }
+/* the title gives way first (its share of the shrink far outweighs the slot's), then the badge
+   slot (clipped, its words stay in the tab's name), never the close button */
+.k-dockview .dv-tab.k-tab-capped .k-tab-title {
+  flex-shrink: 1000;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-dockview .dv-tab.k-tab-capped .k-tab-slot--held {
+  flex-shrink: 1;
+  min-width: 0;
+}
 /* The close button (a kit IconButton) always holds its place; it shows on hover, on focus and
    on the shown tab, so the tab never changes width. Hidden, it is also `visibility: hidden`, so a
    press there (a touch tap above all) lands on the tab and shows it, never closes it unseen.
@@ -137,6 +182,7 @@
    it fades out before it hides. */
 .k-tab-close {
   display: flex;
+  flex: none;
   opacity: 0;
   visibility: hidden;
   transition:
@@ -148,6 +194,10 @@
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
   visibility: visible;
+}
+/* a capped tab with no room for its close button beside the overflow button (k-tab-bare, above) */
+.k-dockview .dv-tab.k-tab-bare .k-tab-close {
+  display: none;
 }
 
 /* Sashes are hidden for the length of the drag, so a divider can't light up under it. */

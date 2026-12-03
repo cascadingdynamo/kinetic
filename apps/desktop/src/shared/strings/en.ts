@@ -149,6 +149,22 @@ export const en = {
     slot: "errorFix",
     note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
   },
+  // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
+  "layout.tab.close": {
+    text: "Close {title}",
+    slot: "aria",
+    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {title} is the panel's title (Preview, Timeline...).",
+  },
+  "layout.more.count": {
+    text: "{count, plural, one {# more tab} other {# more tabs}}",
+    slot: "tooltip",
+    note: "Tooltip and accessible name of the button at the end of a narrow tab strip that opens the list of tabs with no room; its face is a chevron and the count. {count} is how many tabs are hidden (1 or more).",
+  },
+  "layout.more.list": {
+    text: "More Tabs",
+    slot: "aria",
+    note: "Accessible name of the list that the hidden-tab button opens: one row per tab the strip has no room for.",
+  },
   // An error shown as a toast: what failed, then what to do (copy.md, Error)
   "app.error.toast": {
     text: "{what} {fix}",

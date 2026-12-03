@@ -10,9 +10,11 @@ import { describe, expect, it } from "vitest";
 import { parseDuration } from "../../src/ui/look/motion.js";
 import {
   checkOptOuts,
+  closeOf,
   cssDeclarations,
   finding,
   inKit,
+  localValue,
   type OptOut,
   rel,
   stripComments,
@@ -64,6 +66,9 @@ const EASING =
 function cssFindings(file: string, css: string = read(file)): string[] {
   const out: string[] = [];
   for (const d of cssDeclarations(css)) {
+    // smooth scrolling is motion that no duration token reaches
+    if (/^scroll-behavior$/.test(d.prop) && !/^auto$/i.test(d.value))
+      out.push(finding(file, d.line));
     if (!MOTION_PROP.test(d.prop)) continue;
     const vars = [...d.value.matchAll(/var\(\s*(--[\w-]+)/g)].map((m) => m[1] as string);
     const rest = withoutVars(d.value);
@@ -73,21 +78,46 @@ function cssFindings(file: string, css: string = read(file)): string[] {
   return out;
 }
 
+/** A motion property in a style object or on `el.style`, vendor forms included (`WebkitTransition`). */
+const MOTION_NAME =
+  "(?:(?:webkit|Webkit|moz|Moz|ms|O)(?:Transition|Animation)|transition|animation)";
 const MOTION_JS: RegExp[] = [
   /prefers-reduced-motion/,
   /(?<![\w$])animate\s*\(/,
-  /\.\s*style\s*\.\s*(transition|animation)\w*/,
-  /\.\s*style\s*\[\s*["'`](transition|animation)/,
-  /\bsetProperty\s*\(\s*["'`](transition|animation)/,
+  new RegExp(`\\.\\s*style\\s*\\.\\s*${MOTION_NAME}\\w*`),
+  /\.\s*style\s*\[\s*["'`](?:-?(?:webkit|moz|ms|o)-|webkit|Webkit|moz|Moz|ms)?(?:transition|animation|Transition|Animation)/,
+  /\bsetProperty\s*\(\s*["'`](?:-(?:webkit|moz|ms|o)-)?(transition|animation)/,
   /\bcssText\b/,
-  /(?<![\w$.])["']?(transition|animation)\w*["']?\s*:/,
+  // a key in a style object: transition:, "animation":, ["transition"]:, WebkitTransition:, "-webkit-transition":
+  new RegExp(
+    `(?<![\\w$.-])\\[?\\s*["'\`]?(?:-(?:webkit|moz|ms|o)-)?${MOTION_NAME}[\\w-]*["'\`]?\\s*\\]?\\s*:`,
+  ),
+  // smooth scrolling is motion too (scrollIntoView, scrollTo, scrollBy)
+  /\bbehavior\s*:\s*["'`]smooth/,
+  // the Web Animations and View Transitions APIs
+  /\bnew\s+(?:Animation|KeyframeEffect)\b/,
+  /\bstartViewTransition\b/,
 ];
 
-/** Every place `text` writes or asks about motion without going through look/motion.ts. */
+/**
+ * Every place `text` writes or asks about motion without going through look/motion.ts. An alias of
+ * an element's style (`const s = el.style`, `const { style } = el`) is read like `el.style`.
+ */
 function jsMotionFindings(file: string, text: string): string[] {
   const code = stripComments(text, "ts");
+  const aliases = [
+    ...code.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*[\w$.]*\.style\s*[;\n]/g),
+  ].map((m) => (m[1] as string).replace(/\$/g, "\\$"));
+  if (/\b(?:const|let|var)\s*\{[^}]*\bstyle\b[^}]*\}\s*=/.test(code)) aliases.push("style");
+  const res = [...MOTION_JS];
+  if (aliases.length)
+    res.push(
+      new RegExp(
+        `(?<![\\w$.])(?:${aliases.join("|")})\\s*(?:\\.\\s*${MOTION_NAME}|\\[\\s*["'\`][-\\w]*(?:transition|animation|Transition|Animation))`,
+      ),
+    );
   const out: string[] = [];
-  for (const re of MOTION_JS)
+  for (const re of res)
     for (const m of code.matchAll(new RegExp(re.source, "g")))
       out.push(lineFinding(file, code, m.index ?? 0));
   return out;
@@ -103,7 +133,10 @@ function lineFinding(file: string, code: string, index: number): string {
 function delayFindings(file: string, text: string): string[] {
   const code = stripComments(text, "ts");
   const out: string[] = [];
-  for (const m of code.matchAll(/\b(setTimeout|setInterval)\s*\(/g)) {
+  // setTimeout(f, delay), setInterval(f, delay), and a sleep helper: sleep(delay), delay(ms), wait(ms)
+  for (const m of code.matchAll(/\b(setTimeout|setInterval|sleep|delay|wait)\s*\(/g)) {
+    const sleep = !/^set/.test(m[1] as string);
+    if (sleep && /\bfunction\s*$|\b(?:async|get|set)\s*$/.test(code.slice(0, m.index))) continue;
     let depth = 1;
     const starts = [(m.index ?? 0) + m[0].length];
     let i = starts[0] as number;
@@ -114,43 +147,87 @@ function delayFindings(file: string, text: string): string[] {
       else if (c === "," && depth === 1) starts.push(i + 1);
     }
     const end = i - 1;
+    // a helper's own definition (`delay(ms: number) {`, `sleep = (ms) =>`) is not a call
+    if (sleep && /^\s*(?::[^={]*)?(?:\{|=>)/.test(code.slice(i))) continue;
     // a trailing comma leaves an empty last argument: drop it
     if (code.slice(starts[starts.length - 1], end).trim() === "") starts.pop();
-    if (starts.length < 2) continue; // no delay argument
+    if (starts.length < (sleep ? 1 : 2)) continue; // no delay argument
     const expr = code.slice(starts[starts.length - 1], end).trim();
+    // delay() and wait() are common names: read them only when the argument looks like a time
+    // (a number, a `*_MS` or `*Ms` name, motionMs); sleep() is always a pause
+    const timeLike = /\d|_MS\b|[a-z]Ms\b|\bms\b|motionMs/.test(expr);
+    if (/^(?:delay|wait)$/.test(m[1] as string) && !timeLike) continue;
     if (!delayOk(expr, code)) out.push(lineFinding(file, code, m.index ?? 0));
   }
   return out;
 }
 
-/** A delay is `motionMs(token)`, `0`, a listed `*_MS` timer, or an identifier that is none of the raw kind. */
-function delayOk(expr: string, code: string): boolean {
+/** The local names `code` imports (default, named, aliased and namespace imports). */
+function importedNames(code: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of code.matchAll(/\bimport\s+(?:type\s+)?([^;]*?)\s+from\s*["']/g)) {
+    const spec = (m[1] as string).replace(/\btype\s+/g, "");
+    for (const n of spec.replace(/\{([^}]*)\}/, ",$1,").split(",")) {
+      const name = /(?:\bas\s+)?([\w$]+)\s*$/.exec(n.trim())?.[1];
+      if (name) out.add(name);
+    }
+  }
+  return out;
+}
+
+/**
+ * A delay is `motionMs(token)`, `0`, a listed `*_MS` timer, or a local name whose own value is one
+ * of these (followed through `const`s). A raw number, an unlisted `*_MS` and a name imported from
+ * another file (where its value cannot be read) fail.
+ */
+function delayOk(expr: string, code: string, seen: Set<string> = new Set()): boolean {
   const rest = expr.replace(/motionMs\(\s*["'`]--k-dur[\w-]*["'`]\s*\)/g, "0");
   for (const n of rest.matchAll(/(?<![\w$.])\d[\w.]*/g)) if (Number(n[0]) !== 0) return false;
+  const imported = importedNames(code);
   for (const id of rest.matchAll(/(?<![\w$.])([A-Za-z_$][\w$]*)(?![\w$(])/g)) {
     const name = id[1] as string;
     if (name in TIMERS) continue;
-    if (/_MS$/.test(name)) return false;
-    // a local constant that is a raw number
-    const decl = new RegExp(
-      `\\b(const|let)\\s+${name.replace(/\$/g, "\\$")}\\s*=\\s*([^;\\n]+)`,
-    ).exec(code);
-    if (decl && /^[\d\s.e_+*/()-]+$/i.test(decl[2] as string)) return false;
+    if (/_MS$/.test(name) || imported.has(name)) return false;
+    // a local constant: its value is held to the same rule
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const value = localValue(code, name);
+    if (value !== null && !delayOk(value, code, seen)) return false;
   }
   return true;
 }
 
-/** The text inside the `{ }` that follows `prelude` in `css`. */
-function blockAfter(css: string, prelude: string): string {
-  const at = css.indexOf(prelude);
-  expect(at, `${prelude} not found`).toBeGreaterThan(-1);
-  const open = css.indexOf("{", at);
-  let depth = 0;
-  for (let i = open; i < css.length; i++) {
-    if (css[i] === "{") depth++;
-    else if (css[i] === "}" && --depth === 0) return css.slice(open + 1, i);
+/**
+ * The text inside every `@media` block whose condition is `prefers-reduced-motion: reduce` (any
+ * spacing, comments stripped), joined, and the stylesheet without those blocks: a token zeroed in
+ * a second block counts, a commented-out block does not.
+ */
+function reducedBlocks(rawCss: string): { inside: string; outside: string } {
+  const css = stripComments(rawCss, "css");
+  const inside: string[] = [];
+  let outside = "";
+  let from = 0;
+  for (const m of css.matchAll(/@media\s*([^{]*)\{/g)) {
+    if (!/prefers-reduced-motion\s*:\s*reduce/i.test(m[1] as string)) continue;
+    const at = m.index ?? 0;
+    const open = at + m[0].length - 1;
+    const close = closeOf(css, open);
+    inside.push(css.slice(open + 1, close - 1));
+    outside += css.slice(from, at);
+    from = close;
   }
-  throw new Error(`unclosed ${prelude}`);
+  return { inside: inside.join("\n"), outside: outside + css.slice(from) };
+}
+
+/** The `--k-dur*` tokens defined outside the reduce blocks, and those the blocks set to `0ms`. */
+function durationTokens(css: string): { defined: string[]; zeroed: string[] } {
+  const { inside, outside } = reducedBlocks(css);
+  const names = (decls: { prop: string; value: string }[]): string[] =>
+    [...new Set(decls.filter((d) => /^--k-dur/.test(d.prop)).map((d) => d.prop))].sort();
+  return {
+    defined: names(cssDeclarations(outside)),
+    zeroed: names(cssDeclarations(inside).filter((d) => d.value === "0ms")),
+  };
 }
 
 describe("motion guard", () => {
@@ -180,19 +257,18 @@ describe("motion guard", () => {
   });
 
   it("every duration token is zeroed under reduced motion", () => {
-    const css = read(TOKENS);
-    const names = (decls: { prop: string; value: string }[]): string[] =>
-      decls
-        .filter((d) => /^--k-dur/.test(d.prop))
-        .map((d) => d.prop)
-        .sort();
-    const media = "@media (prefers-reduced-motion: reduce)";
-    const block = blockAfter(css, media);
-    const defined = names(cssDeclarations(css.replace(block, "")));
-    const reduced = cssDeclarations(block);
-    const zeroed = names(reduced.filter((d) => d.value === "0ms"));
+    const { defined, zeroed } = durationTokens(read(TOKENS));
     expect(defined.length).toBeGreaterThan(0);
     expect(zeroed).toEqual(defined);
+  });
+
+  it("the reduced-motion check reads every reduce block, and no commented one", () => {
+    const two =
+      ":root { --k-dur: 1ms; --k-dur-fast: 1ms; }\n@media (prefers-reduced-motion: reduce) { :root { --k-dur: 0ms; } }\n@media (prefers-reduced-motion:reduce) { :root { --k-dur-fast: 0ms; } }";
+    expect(durationTokens(two).zeroed).toEqual(["--k-dur", "--k-dur-fast"]);
+    const commented =
+      ":root { --k-dur: 1ms; }\n/* @media (prefers-reduced-motion: reduce) { :root { --k-dur: 0ms; } } */";
+    expect(durationTokens(commented)).toEqual({ defined: ["--k-dur"], zeroed: [] });
   });
 
   it("JS motion goes through look/motion.ts", () => {
@@ -221,6 +297,41 @@ describe("motion guard", () => {
     for (const src of bad) expect(jsMotionFindings("/x/a.ts", src), src).toHaveLength(1);
     const ok = ["el.style.opacity = x;", "const t = 1; // transition: x", "const animated = 1;"];
     for (const src of ok) expect(jsMotionFindings("/x/a.ts", src), src).toEqual([]);
+  });
+
+  it("the JS motion guard catches quoted keys, aliases, vendor forms and the motion APIs", () => {
+    const bad = [
+      '<div style={{ ["transition"]: "none" }} />',
+      "const s = { 'transition-duration': x };",
+      '<div style={{ WebkitTransition: "none" }} />',
+      'const s = { "-webkit-animation": x };',
+      'el.style.webkitTransition = "none";',
+      'el.style["webkitAnimation"] = x;',
+      'el.style.setProperty("-webkit-transition", "none");',
+      'const s = el.style;\ns.transition = "none";',
+      "const st = this.root.style;\nst.animationName = x;",
+      'const { style } = el;\nstyle.transition = "none";',
+      'el.scrollIntoView({ behavior: "smooth" });',
+      "window.scrollTo({ top: 0, behavior: 'smooth' });",
+      "const a = new Animation(effect);",
+      "const k = new KeyframeEffect(el, frames, opts);",
+      "document.startViewTransition(() => go());",
+    ];
+    for (const src of bad) expect(jsMotionFindings("/x/a.ts", src), src).toHaveLength(1);
+    const ok = [
+      'el.scrollIntoView({ block: "nearest" });',
+      'el.scrollIntoView({ behavior: "auto" });',
+      "const style = 1;",
+      "const s = el.style;\ns.opacity = x;",
+      "const transitionEnd = 1;",
+      "type Transition = { a: 1 };",
+    ];
+    for (const src of ok) expect(jsMotionFindings("/x/a.ts", src), src).toEqual([]);
+  });
+
+  it("the CSS guard catches smooth scrolling", () => {
+    expect(cssFindings("/x/a.css", "a { scroll-behavior: smooth; }")).toHaveLength(1);
+    expect(cssFindings("/x/a.css", "a { scroll-behavior: auto; }")).toEqual([]);
   });
 
   it("timer constants are listed as timers, not motion", () => {
@@ -265,6 +376,36 @@ describe("motion guard", () => {
       'setTimeout(f, motionMs("--k-dur") + SLIDE_GRACE_MS);',
       "setTimeout(() => g(1, 2), this.frameTimeoutMs);",
       "const ms = this.stall;\nsetTimeout(f, ms);",
+    ];
+    for (const src of ok) expect(delayFindings("/x/a.ts", src), src).toEqual([]);
+  });
+
+  it("the delay guard follows local names, rejects imported delays and reads sleep helpers", () => {
+    const bad = [
+      'import { DELAY } from "./timing.js";\nsetTimeout(f, DELAY);',
+      'import timing from "./timing.js";\nsetTimeout(f, timing.hold);',
+      'import * as T from "./timing.js";\nsetTimeout(f, T.HOLD);',
+      'import { HOLD as h } from "./timing.js";\nsetInterval(f, h);',
+      "const base = 300;\nconst d = base + 10;\nsetTimeout(f, d);",
+      "const d = SOMETHING_MS;\nsetTimeout(f, d);",
+      "await sleep(400);",
+      "await delay(250);",
+      "await wait(1e3);",
+      "await this.sleep(400);",
+    ];
+    for (const src of bad) expect(delayFindings("/x/a.ts", src), src).toHaveLength(1);
+    const ok = [
+      'import { TOAST_MS } from "./toasts.js";\nsetTimeout(f, TOAST_MS);',
+      'const wait = motionMs("--k-dur-snap") + SNAP_GRACE_MS;\nsetTimeout(f, wait);',
+      "const ms = this.stallTimeoutMs;\nsetTimeout(f, ms);",
+      "function sleep(ms: number) {\n  return new Promise((r) => setTimeout(r, ms));\n}",
+      "async delay(ms: number): Promise<void> {}",
+      "await sleep(TOAST_MS);",
+      "store().pause();",
+      // delay() and wait() are common names: only a time-looking argument is read
+      "const p = load();\nawait wait(p);",
+      "const ready = 2;\nawait delay(ready);",
+      "const n = 3;\nwait(n);",
     ];
     for (const src of ok) expect(delayFindings("/x/a.ts", src), src).toEqual([]);
   });

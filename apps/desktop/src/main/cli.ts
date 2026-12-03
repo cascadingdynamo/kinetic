@@ -256,7 +256,7 @@ class Cli {
     const tty = !o.json && process.stdout.isTTY === true;
     const started = Date.now();
     // Ctrl+C, a kill or a closed terminal (SIGHUP; on Windows, closing the console window)
-    // stops the export: exportMp4 then removes <out>.partial.
+    // stops the export: exportMp4 then removes <out>.partial (only if it is still its own).
     const ac = new AbortController();
     let stoppedBy: StopSignal | undefined;
     const handlers = STOP_SIGNALS.map((sig) => {

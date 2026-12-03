@@ -17,6 +17,17 @@
  * - `badge` is a small icon in a column at the end; its words join the tooltip and the
  *   description.
  * - `width="chooser"` gives the menu one fixed width (`--k-menu-chooser-w`), whatever its labels.
+ *
+ * Lists of things (the dock strip's hidden tabs):
+ * - `remove` puts an X at the end of the item that removes its thing (closes that tab). The X is
+ *   for the pointer and touch only: it is no Tab or arrow stop and is hidden from screen readers,
+ *   so the row reads once, as its label. Delete on the focused item does the same (the item says
+ *   so with `aria-keyshortcuts`; Backspace works too, as on a dock tab). The X has an accessible
+ *   label and no tooltip (an X is read without one). After a removal the keyboard stays on the
+ *   row now in that place.
+ * - `align="end"` puts the menu's right edge at `at.x` (a menu under a button at a row's end).
+ * - `fixedSide` keeps the menu on its side of `at.y`: when there is not room enough, it scrolls
+ *   there instead of moving over what it opened from (a strip, a button).
  */
 import {
   createContext,
@@ -28,7 +39,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { CheckIcon, IconSizeProvider } from "../icons.js";
+import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 import { Tooltip } from "./Tooltip.js";
@@ -47,6 +58,9 @@ export interface MenuItemEntry {
   hint?: string;
   /** An icon after the label, with its words (they join the tooltip and the description). */
   badge?: { icon: ReactNode; label: string };
+  /** An X at the end that removes the item's thing (pointer and touch); Delete does the same.
+      `label` is the X's accessible label ("Close Output"). */
+  remove?: { label: string; onSelect: () => void };
   onSelect: () => void;
   /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
   onHover?: () => void;
@@ -74,6 +88,10 @@ export interface MenuProps {
   inline?: boolean;
   /** "chooser": one fixed width (`--k-menu-chooser-w`), so the menu never changes width. */
   width?: "chooser";
+  /** "end": `at.x` is where the menu's right edge goes (default "start": its left edge). */
+  align?: "start" | "end";
+  /** The menu never crosses `at.y`: short of room, it scrolls on its side instead. */
+  fixedSide?: boolean;
 }
 
 const EDGE = 4;
@@ -90,6 +108,8 @@ export function Menu({
   inline = false,
   placement = "below",
   width,
+  align = "start",
+  fixedSide = false,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
@@ -105,11 +125,20 @@ export function Menu({
     if (!el || inline) return;
     // A long menu scrolls inside the room it has: above the opener when it opens above (so it
     // never covers it), else the window's height.
-    const room = Math.max(0, placement === "above" ? at.y - EDGE : window.innerHeight - 2 * EDGE);
+    // With `fixedSide`, below the opener too.
+    const room = Math.max(
+      0,
+      placement === "above"
+        ? at.y - EDGE
+        : fixedSide
+          ? window.innerHeight - at.y - EDGE
+          : window.innerHeight - 2 * EDGE,
+    );
     const height = Math.min(el.scrollHeight, room);
     const r = el.getBoundingClientRect();
+    const x = align === "end" ? at.x - r.width : at.x;
     setPos({
-      left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
+      left: Math.max(EDGE, Math.min(x, window.innerWidth - r.width - EDGE)),
       top: Math.max(
         EDGE,
         Math.min(placement === "above" ? at.y - height : at.y, window.innerHeight - height - EDGE),
@@ -119,7 +148,30 @@ export function Menu({
     // The list's size is a dependency: a menu whose list grows while it is open is placed again,
     // its bottom edge still at `at.y` when it opens above. (The Preview's chooser keeps its list
     // fixed while open, so its rows never move.)
-  }, [at.x, at.y, inline, placement, size]);
+  }, [at.x, at.y, inline, placement, size, align, fixedSide]);
+
+  // After a removal, the keyboard stays on the row now in the removed one's place (the last row
+  // when it was the last): the focused button left the page with its row.
+  const refocus = useRef<number | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the list's size changes
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const i = refocus.current;
+    if (!el || i === null) return;
+    refocus.current = null;
+    const list = menuItems(el);
+    list[Math.min(i, list.length - 1)]?.focus();
+  }, [size]);
+  const removeAt = (i: number) => {
+    const item = flat(items)[i];
+    if (!item?.remove) return;
+    refocus.current = i;
+    item.remove.onSelect();
+    // a removal that left the list as it was must not move the keyboard later
+    requestAnimationFrame(() => {
+      if (refocus.current === i) refocus.current = null;
+    });
+  };
 
   // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
   // focus hidden elements. On close, focus goes back to whatever opened the menu.
@@ -185,6 +237,12 @@ export function Menu({
         if (inline) return;
         onClose();
         break;
+      case "Delete":
+      case "Backspace":
+        // once per press: a held key would go on to the row that takes this one's place
+        if (i < 0 || !flat(items)[i]?.remove) return;
+        if (!e.repeat) removeAt(i);
+        break;
       default:
         return;
     }
@@ -200,6 +258,7 @@ export function Menu({
     width === "chooser" && "k-menu--chooser",
     checks && "k-menu--checks",
     all.some((i) => i.badge) && "k-menu--badges",
+    all.some((i) => i.remove) && "k-menu--removes",
   ]
     .filter(Boolean)
     .join(" ");
@@ -216,7 +275,9 @@ export function Menu({
       style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}
     >
       <ChecksColumn.Provider value={checks}>
-        <Entries items={items} onClose={onClose} />
+        <RemoveContext.Provider value={(item) => removeAt(all.indexOf(item))}>
+          <Entries items={items} onClose={onClose} />
+        </RemoveContext.Provider>
       </ChecksColumn.Provider>
     </div>
   );
@@ -230,6 +291,9 @@ function countEntries(items: readonly MenuEntry[]): number {
 
 /** True when the menu has a check column: every item keeps it, so all labels line up. */
 const ChecksColumn = createContext(false);
+
+/** Runs an item's `remove` the way the menu does (keeping the keyboard on the list). */
+const RemoveContext = createContext<(item: MenuItemEntry) => void>(() => {});
 
 function Entries({ items, onClose }: { items: readonly MenuEntry[]; onClose: () => void }) {
   return items.map((item, i) =>
@@ -267,6 +331,7 @@ function Group({
 
 function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void }): ReactNode {
   const checks = useContext(ChecksColumn);
+  const remove = useContext(RemoveContext);
   const text = useRef<HTMLSpanElement>(null);
   // the full words as hover text, only when the label is cut (then it repeats no visible text)
   const [cut, setCut] = useState(false);
@@ -286,6 +351,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       aria-disabled={item.disabled ? true : undefined}
       aria-checked={item.checked}
       aria-description={words.length > 0 ? words.join(" ") : undefined}
+      aria-keyshortcuts={item.remove ? "Delete Backspace" : undefined}
       title={cut && words.length === 0 ? item.label : undefined}
       tabIndex={-1}
       // Hover moves the selection (and focus) to the item, so the arrow keys go on from there.
@@ -323,16 +389,39 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
     </button>
   );
-  if (words.length === 0) return button;
   // The tooltip: the cut label's full words first, then the hint and the badge's words.
+  const face =
+    words.length === 0 ? (
+      button
+    ) : (
+      <Tooltip
+        placement="side"
+        describe={false}
+        title={(cut ? [item.label, ...words] : words).join("\n")}
+      >
+        {button}
+      </Tooltip>
+    );
+  if (!item.remove) return face;
+  const { label } = item.remove;
   return (
-    <Tooltip
-      placement="side"
-      describe={false}
-      title={(cut ? [item.label, ...words] : words).join("\n")}
-    >
-      {button}
-    </Tooltip>
+    // The X lies over the item's end (the item keeps room for it), beside it, never inside it.
+    <div className="k-menu-row" role="none">
+      {face}
+      <button
+        type="button"
+        className="k-menu-remove"
+        tabIndex={-1}
+        aria-hidden="true"
+        aria-label={label}
+        // a press keeps the keyboard where it is (on the row)
+        onPointerDown={(e) => e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => remove(item)}
+      >
+        <CloseIcon size="sm" />
+      </button>
+    </div>
   );
 }
 

@@ -197,8 +197,9 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
-    // Reached by keyboard: Space opens a control's menu only when the keyboard put the focus there.
-    await tabInto(a, ".k-dock [aria-haspopup=menu]");
+    // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
+    // Space opens a control's menu only when the keyboard put the focus there.
+    await tabInto(a, ".k-dock .k-kit-menu [aria-haspopup=menu]");
     key(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
       timeout: INPUT_WAIT_MS,

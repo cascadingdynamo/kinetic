@@ -933,6 +933,22 @@ describe("planTab", () => {
   it("is null for an unknown group", () => {
     expect(planTab(edit(), "timeline", "nope", 0)).toBeNull();
   });
+  it("reorders within the panel's own group, the index counting the tabs without it", () => {
+    const first = planTab(compact(), "inspector", "g2", 0) as DockTree;
+    expect((groupOf(first, "inspector") as DockLeaf).tabs).toEqual(["inspector", "problems"]);
+    expect((groupOf(first, "inspector") as DockLeaf).active).toBe("inspector");
+    expect(shape(first)).toBe(shape(compact()).replace("problems,inspector", "inspector,problems"));
+    const last = planTab(compact(), "problems", "g2", 1) as DockTree;
+    expect((groupOf(last, "problems") as DockLeaf).tabs).toEqual(["inspector", "problems"]);
+    // the sizes and every other group stay as they are
+    expect(leavesOf(last).map((l) => l.id)).toEqual(leavesOf(compact()).map((l) => l.id));
+  });
+  it("is null where the panel already is, and for a lone panel's own group", () => {
+    expect(planTab(compact(), "inspector", "g2", 1)).toBeNull();
+    expect(planTab(compact(), "inspector", "g2", 5)).toBeNull(); // clamped: still last
+    expect(planTab(compact(), "problems", "g2", 0)).toBeNull();
+    expect(planTab(edit(), "preview", "g1", 1)).toBeNull();
+  });
 });
 
 describe("describe and menuLabel: the result words", () => {
@@ -1012,6 +1028,17 @@ describe("describe and menuLabel: the result words", () => {
   it("names a group by its active panel", () => {
     const d = splitDrop(compact(), "timeline", "h", 0, ["g2"], "top");
     expect(menuLabel(compact(), "timeline", d, titleOf)).toBe("Above Problems");
+  });
+  it("a reorder in the panel's own group names its new place", () => {
+    const d = (index: number): Drop => ({ k: "tab", group: "g2", index });
+    expect(describeDrop(compact(), "inspector", d(0), titleOf)).toBe(
+      "Inspector is now the first tab",
+    );
+    expect(describeDrop(compact(), "problems", d(1), titleOf)).toBe(
+      "Problems is now after Inspector",
+    );
+    expect(menuLabel(compact(), "inspector", d(0), titleOf)).toBe("First Tab");
+    expect(menuLabel(compact(), "problems", d(1), titleOf)).toBe("After Inspector");
   });
   it("tab slots: First Tab, After <tab>", () => {
     expect(menuLabel(compact(), "timeline", { k: "tab", group: "g2", index: 0 }, titleOf)).toBe(

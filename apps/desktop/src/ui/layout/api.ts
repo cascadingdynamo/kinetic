@@ -39,6 +39,7 @@ import {
   dropTargets,
   type MoveStep,
   moveSteps,
+  shownTabStep,
   type TargetDeps,
 } from "./targets.js";
 import { migrateLayout, validateLayout } from "./validate.js";
@@ -90,6 +91,13 @@ const titleOf = (id: string) => getPanel(id)?.title ?? id;
 function need(): Dock {
   if (!dock) throw new Error("layout.mount() has not run");
   return dock;
+}
+
+/** The outer span line's hit lane (`--k-dock-edge-hit`, #94) as the dock sees it, in px; 0 when
+    unset (the drag then keeps an ordinary band there). */
+function edgeHit(d: Dock): number {
+  const v = Number.parseFloat(getComputedStyle(d.el).getPropertyValue("--k-dock-edge-hit"));
+  return Number.isFinite(v) && v > 0 ? v : 0;
 }
 
 function signature(boxes: Box[]): string {
@@ -281,9 +289,10 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
     the one truth. (Dockview's own removal of an emptied group evens out the whole row or column,
     and its clamp to a raised minimum takes the px where it likes: neither is what the plan drew.)
     `base`, the tree the drop was planned on (a menu's, a drag's): when the dock is no longer
-    that tree, nothing is done. Then the groups
-    slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
-    focus when the move came from the keyboard (`via`), and the result sentence is
+    that tree, nothing is done. A chip still drawn (a drop through `applyDrop` mid-drag) is
+    taken away first, so no tab is moved over for it while the tabs move and are measured. Then
+    the groups slide (a new group fades in), the moved panel's group is made active, its tab gets
+    the keyboard focus when the move came from the keyboard (`via`), and the result sentence is
     announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
     isn't drawn yet), or null when the drop can't be done. */
 function doDrop(
@@ -300,6 +309,10 @@ function doDrop(
   const next = droppedTree(tree, panelId, drop);
   if (!next) return null;
   const from = panel.group.id;
+  // a chip still drawn (a drag's, when this comes through applyDrop) has moved tabs over by a
+  // transform: give the room back first, so the tabs move from, and are measured at, their own
+  // places (the drag's end and a menu's close have already taken theirs away)
+  ov().dropChip();
   const before = d.rectsByPanel();
   const gap = d.gap();
   const floors = floorsFor(next, minOf, gap);
@@ -343,6 +356,26 @@ function doDrop(
   return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
 }
 
+/** A modal dialog (Settings, a prompt) is over the dock: its Ctrl shortcuts still run, but the
+    dock behind it is not the user's to change then. The command palette doesn't count: it runs
+    its command as it closes (`moveShownTab` waits for it). */
+function modalOverDock(): boolean {
+  const m = document.querySelector("dialog:modal");
+  return !!m && !m.querySelector("[data-palette]");
+}
+
+/** Move tab left / right's move (#87): the shown tab of the group holding the keyboard (a tab or
+    the panel in it), else of the active group, one place `dir`; null when it is at that end, alone,
+    a group is maximised (the move chooser's rule) or a tab is being dragged. */
+function shownTabMove(dir: -1 | 1): { panelId: string; drop: Drop } | null {
+  const d = dock;
+  if (!d || dragging || d.api.hasMaximizedGroup() || modalOverDock()) return null;
+  const a = document.activeElement;
+  const held = a && d.el.contains(a) ? d.api.groups.find((g) => g.element.contains(a)) : undefined;
+  const gid = (held ?? d.api.activeGroup)?.id;
+  return gid === undefined ? null : shownTabStep(liveTree(), gid, dir);
+}
+
 /** How a move was made: with the pointer (a drop, a menu item clicked) or the keyboard. Only a
     keyboard move puts the keyboard on the moved tab (the owner's Space rule). */
 export type MoveVia = "pointer" | "keyboard";
@@ -371,6 +404,7 @@ function dragDeps(): DragDeps {
         dock: d.area(),
         tree: measured,
         gap,
+        edgeHit: edgeHit(d),
         strips,
         minOf,
         tab: { w: tab.width, h: tab.height },
@@ -381,6 +415,12 @@ function dragDeps(): DragDeps {
     isMaximized: () => need().api.hasMaximizedGroup(),
     render: (v) => ov().render(v),
     end(e) {
+      // the overlay as it is: none when the dock is being torn down (`unmount` disposes it
+      // first, and nothing here may make a new one or render into React mid-teardown)
+      const o = overlay;
+      // the chip's room goes first: the tabs it moved over must be back at their places before
+      // the drop moves them or the ghost's way home (a cancel's too) is measured
+      o?.dropChip();
       document.body.classList.remove("k-dragging");
       document.body.toggleAttribute("data-dragging", false);
       lifted?.classList.remove("is-lifted");
@@ -395,9 +435,10 @@ function dragDeps(): DragDeps {
         else ov().render(null);
         return;
       }
+      if (!o) return;
       const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
       const r = tab?.getBoundingClientRect();
-      ov().snapBack(r ? { x: r.left, y: r.top } : null);
+      o.snapBack(r ? { x: r.left, y: r.top } : null);
     },
     listen(h) {
       const key = (e: KeyboardEvent) => {
@@ -456,7 +497,8 @@ function stepsOf(panelId: string, tree: DockTree): MoveStep[] {
   return moveSteps(tree, panelId, targetDeps());
 }
 
-/** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
+/** Step one: "In This Group…" (a reorder, when the group has another tab), "Tab with …" for
+    each other group, then "Next to …" for each other open panel;
     choosing one opens step two at the same place. An entry with nothing there is disabled. */
 function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
   // a maximised group hides every other: nothing on screen to move next to, as the drag refuses
@@ -565,6 +607,7 @@ function openChooser(
     dock: d.area(),
     tree: base,
     gap: d.gap(),
+    edgeHit: edgeHit(d),
     strips,
     touch: false,
     minOf,
@@ -681,17 +724,26 @@ export const layout = {
 
   /** Tears the dock down (tests, hot reload). */
   unmount(): void {
+    // This runs in the Dock's effect cleanup, inside React's commit: nothing here may flush a
+    // render or unmount a React root synchronously (React warns of both, and the root's unmount
+    // could race the commit). So the overlay is let go before the drag ends (the drag's end then
+    // skips its chip drop, a flushSync, and its snap-back), and its root and the menu host's are
+    // unmounted in a microtask, as the panel hosts are.
+    const o = overlay;
+    overlay = null;
     drag?.cancel("blur");
     drag = null;
     offPanels?.();
     offPanels = null;
     hoverListeners.delete(previewHovered);
-    overlay?.dispose();
-    overlay = null;
     menuWatch?.();
-    menuHost?.root.unmount();
-    menuHost?.el.remove();
+    const m = menuHost;
     menuHost = null;
+    queueMicrotask(() => {
+      o?.dispose();
+      m?.root.unmount();
+      m?.el.remove();
+    });
     dock?.dispose();
     dock = null;
   },
@@ -719,6 +771,34 @@ export const layout = {
       const r = tab.getBoundingClientRect();
       const at = { x: r.left, y: r.bottom };
       showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    };
+    go(30);
+  },
+
+  /** Can Move tab left (-1) / right (+1) move a shown tab now? */
+  canMoveShownTab(dir: -1 | 1): boolean {
+    return shownTabMove(dir) !== null;
+  },
+
+  /** Move tab left (-1) / right (+1): the focused group's shown tab one place, through the drop
+      path (`doDrop`: the slide, the announcement, the saved layout). The keyboard stays on the
+      moved tab when it was on a tab; otherwise it stays where it was. Run from the palette, it
+      waits for the palette to close and give focus back first; behind any other modal dialog it
+      is off, and a dialog still open after the wait leaves the dock alone. */
+  moveShownTab(dir: -1 | 1): void {
+    const go = (tries: number) => {
+      const d = dock;
+      if (!d) return;
+      if (document.querySelector("dialog:modal")) {
+        // the palette still closing; one that stays (or another dialog) leaves the dock alone
+        if (tries > 0) requestAnimationFrame(() => go(tries - 1));
+        return;
+      }
+      const m = shownTabMove(dir);
+      if (!m) return;
+      const a = document.activeElement;
+      const onTab = !!a && d.el.contains(a) && !!a.closest(".dv-tab");
+      doDrop(m.panelId, m.drop, onTab ? "keyboard" : "pointer");
     };
     go(30);
   },

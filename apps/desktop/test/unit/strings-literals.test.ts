@@ -81,6 +81,8 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,
+  'look/kit/MoreButton.tsx: const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");':
+    CLASS_LIST,
   'look/kit/Menu.tsx: aria-description={words.length > 0 ? words.join(" ") : undefined}':
     CALLER_WORDS,
   'look/kit/Menu.tsx: title={(cut ? [item.label, ...words] : words).join("\\n")}': CALLER_WORDS,
@@ -163,13 +165,17 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "commands/project.ts": 8,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
-  // drag and dock (v0.7.0, merged in plan Task 13): the tab Close name, the move menus' place
-  // names and their "A, B and C" joiner, and the safe-zone chooser and its commands
-  "layout/DockTabContent.tsx": 1,
+  // drag and dock (v0.7.0, merged in plan Task 13): the move menus' place names and their
+  // "A, B and C" joiner, and the safe-zone chooser and its commands. Docking polish (v0.7.2):
+  // +4 in layout/commands.ts, the titles and "Layout" categories of Move tab left / right (the
+  // Task 20 sweep takes them with the file's other titles, whose Title Case renames them all);
+  // +1 in layout/targets.ts, "In This Group…" (with the other step-one place names). The drop
+  // sentences of layout/seams.ts `describe` (the reorder's "is now the first tab" / "is now after"
+  // among them) are templates the scanner does not count: the sweep takes the whole function.
   "layout/api.ts": 4,
-  "layout/commands.ts": 13,
+  "layout/commands.ts": 17,
   "layout/seams.ts": 1,
-  "layout/targets.ts": 2,
+  "layout/targets.ts": 3,
   "layout/validate.ts": 1,
   "look/kit/Dialog.tsx": 1,
   "look/kit/Toast.tsx": 3,

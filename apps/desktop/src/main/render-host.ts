@@ -21,7 +21,7 @@
  */
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { access, readFile, rename, rm, stat } from "node:fs/promises";
+import { access, readFile, stat } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ClipError } from "@kinetic/engine";
@@ -495,16 +495,6 @@ export class RenderHost {
       throw new Error(`cannot write ${out}: ${partial} can't be replaced (${why})`);
     }
     const { handle } = claimed;
-    let handleOpen = true;
-    const closeHandle = async () => {
-      if (!handleOpen) return;
-      handleOpen = false;
-      await handle.close().catch(() => {});
-    };
-    const cleanup = async () => {
-      await closeHandle();
-      await rm(partial, { force: true });
-    };
     let jobId: number | undefined;
     let onAbort: (() => void) | undefined;
     try {
@@ -534,11 +524,12 @@ export class RenderHost {
       if (signal?.aborted) throw abortError();
       // through the handle claimed above, never by opening the name again (it could be a link now)
       await writeVideo(handle, r.mp4);
-      await closeHandle();
-      await rename(partial, out);
+      // renames only if <out>.partial is still our file, else says so
+      await claimed.finish(out);
       return { problems: [...p.problems, ...started.problems], clipErrors: r.clipErrors };
     } catch (e) {
-      await cleanup();
+      // removes <out>.partial only if it is still our file
+      await claimed.discard();
       throw e;
     } finally {
       if (onAbort) signal?.removeEventListener("abort", onAbort);

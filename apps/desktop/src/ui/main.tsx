@@ -73,6 +73,8 @@ exposeForTests("__kineticTest", {
   get lastPointer() {
     return testInput?.lastPointer ?? null;
   },
+  /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
+  unmountApp: () => appRoot?.unmount(),
 });
 
 // The default commands (Undo and Redo among them) come before any extension, so an extension can
@@ -118,6 +120,7 @@ function startFailed(step: string, error: unknown): void {
 // titles (`api.t`) are in the chosen language, and their panels exist when the saved layout is
 // restored. Whatever fails on the way, the window renders.
 const root = document.getElementById("root");
+const appRoot = root ? createRoot(root) : null;
 void loadSettings()
   .then(() => loadLanguage())
   .then(() => {
@@ -133,5 +136,5 @@ void loadSettings()
     } catch (e) {
       startFailed("extensions", e);
     }
-    if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+    appRoot?.render(<App menuBar={<MenuBar />} />);
   });
