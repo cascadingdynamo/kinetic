@@ -250,6 +250,11 @@ describe("closed unexpectedly", () => {
     // The choices are settings: untick system info, quit, and the next launch remembers it.
     await second.ui(`${sysBox}.click()`);
     expect(await second.ui(`${sysBox}.checked`)).toBe(false);
+    // Every click above wrote the setting (false, true, now false), one write after another.
+    // The file can read false while the write of `true` is still on its way (a slow disk:
+    // Windows flushes each write), and a kill then would leave `true`: wait until main has
+    // no write left before reading it.
+    await second.whenSettled();
     const settingsFile = join(userDataDir, "settings.json");
     await vi.waitFor(
       () =>
