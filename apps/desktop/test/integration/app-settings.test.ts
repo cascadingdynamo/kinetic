@@ -2,7 +2,7 @@
  * The Settings dialog in the real window (Ctrl+,). Set KINETIC_LOOK_SHOTS=<folder> to save a
  * screenshot of it.
  */
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -646,20 +646,27 @@ describe("settings dialog", () => {
     }
   });
 
-  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  it.skipIf(process.platform === "win32")(
     "a failed save says so once, in the dialog's footer: no toast, not main's notice either",
     async () => {
       app = await launchApp({ size: [1280, 800] });
       await openDialog(app);
       await click(app, "[data-settings] .k-seclist-item[data-value=output]");
       await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
-      const dir = app.userDataDir;
-      chmodSync(dir, 0o555);
+      // only settings.json can't be written (a folder in its place): a read-only user data
+      // folder would also fail main's own writes (the window's bounds, saved 300 ms after a
+      // move or resize), whose failure is main's notice: a toast this test must not see
+      const file = join(app.userDataDir, "settings.json");
+      const saved = existsSync(file) ? readFileSync(file) : undefined;
+      rmSync(file, { force: true });
+      mkdirSync(file);
       try {
         await click(app, `${row(INCLUDE)} [role=switch]`);
+        // the notice shown, not the whole slot: its screen reader line holds the same words
+        // until it clears, a moment later (VisuallyHidden.tsx `Announce`)
         await until(
           app,
-          "document.querySelector('[data-settings-said=failed]')?.textContent === \"Couldn't save Include Output. Check that the disk has space and isn't read-only.\"",
+          "document.querySelector('[data-settings-said=failed] .k-notice')?.textContent === \"Couldn't save Include Output. Check that the disk has space and isn't read-only.\"",
         );
         await app.settle();
         expect(await app.ui(toastCount("Couldn't save"))).toBe(0);
@@ -671,7 +678,8 @@ describe("settings dialog", () => {
           `document.querySelector('${row(INCLUDE)} [role=switch]').getAttribute('aria-checked') === 'true'`,
         );
       } finally {
-        chmodSync(dir, 0o755);
+        rmSync(file, { recursive: true, force: true });
+        if (saved) writeFileSync(file, saved);
       }
     },
   );
