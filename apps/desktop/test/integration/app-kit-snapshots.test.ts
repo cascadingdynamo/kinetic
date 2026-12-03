@@ -111,7 +111,7 @@ const APP_TOASTS =
  * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
  * reloaded" on the shared example project, a late notice) would cover part of the page.
  */
-const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better."; })()`;
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better"; })()`;
 
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
   await app.waitFor(ONLY_COMPACT_TOAST, {

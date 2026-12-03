@@ -18,6 +18,7 @@ import { Badge } from "./look/kit/Badge.js";
 import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
+import { listOutput } from "./output/log.js";
 import { startPage } from "./page-start.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
@@ -76,6 +77,8 @@ exposeForTests("__kineticTest", {
   input: testInput,
   /** The text of every toast raised on this page so far, in order. */
   toasts: () => [...toastsRaised.values()],
+  /** The text of every Output line of this page, in order. */
+  output: () => listOutput().map((e) => e.text),
   /** Main's answer about the last session, once the page has it (see CrashDialog). */
   lastSession: lastSessionAnswer,
   /** Where the page last saw the pointer. */

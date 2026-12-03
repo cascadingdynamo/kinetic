@@ -1,5 +1,9 @@
 /** The status bar's playback facts: frame and time, the shuttle speed while playing, dropping frames. */
 import { describeSize } from "@kinetic/project";
+import { t, userText } from "../../shared/strings/index.js";
+import { AlertIcon } from "../look/icons.js";
+import { Badge } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { formatTime } from "../panels/preview/clock.js";
 import { useStore } from "../store.js";
@@ -16,7 +20,7 @@ export function PlaybackStatus() {
     <>
       <span className="k-status-group" data-status="frame">
         <StatusItem>
-          Frame {frame} · {formatTime(frame, project.fps)}
+          {t("status.frame", { frame, time: userText(formatTime(frame, project.fps)) })}
         </StatusItem>
       </span>
       {playing && speed !== 1 && (
@@ -24,12 +28,29 @@ export function PlaybackStatus() {
           <StatusItem>{`${speed}×`}</StatusItem>
         </span>
       )}
-      {dropping && (
-        <span className="k-status-group" data-status="dropping">
-          <StatusItem tone="warn">Dropping frames</StatusItem>
-        </span>
-      )}
+      <DroppingStatus dropping={dropping} />
     </>
+  );
+}
+
+/**
+ * Dropping frames (E26): a warning badge whose words are its tooltip and accessible name. Its slot
+ * is there whenever a project is open, so the badge coming and going moves nothing.
+ */
+export function DroppingStatus({ dropping }: { dropping: boolean }) {
+  return (
+    <span className="k-status-group" data-status="dropping">
+      <BadgeGroup
+        label={dropping ? t("status.dropping") : ""}
+        announce={false}
+        slots="icon"
+        badges={[
+          dropping ? (
+            <Badge key="dropping" name="dropping" tone="warn" icon={<AlertIcon />} />
+          ) : null,
+        ]}
+      />
+    </span>
   );
 }
 
@@ -44,9 +65,9 @@ export function VideoSizeStatus() {
       className="k-status-group"
       data-status="size"
       role="img"
-      aria-label={`Video size: ${text}`}
+      aria-label={t("status.size.aria", { size: userText(text) })}
     >
-      <StatusItem tooltip="Video size and aspect ratio">{text}</StatusItem>
+      <StatusItem tooltip={t("status.size")}>{text}</StatusItem>
     </span>
   );
 }

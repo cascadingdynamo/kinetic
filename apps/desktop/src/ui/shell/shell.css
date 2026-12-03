@@ -316,3 +316,16 @@
 .k-report-fact {
   display: contents;
 }
+
+/* Two words in one place (Save Layout Preset's Save and Replace): both hold the room of the
+   wider, only the one in use shows, so the switch moves nothing */
+.k-swap {
+  display: inline-grid;
+}
+.k-swap-word {
+  grid-area: 1 / 1;
+  text-align: center;
+}
+.k-swap-word--off {
+  visibility: hidden;
+}

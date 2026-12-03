@@ -451,12 +451,14 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
     try {
       const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
       undo.push(registerDefaultCommands());
-      const inMenus = (["File", "Edit", "View", "Window", "Help"] as const).flatMap((c) =>
-        menuCommands(c).map((x) => x.id),
+      const inMenus = (["File", "Edit", "View", "Window", "Help", "Settings"] as const).flatMap(
+        (c) => menuCommands(c).map((x) => x.id),
       );
       expect(inMenus).not.toContain("app.settings.export");
       expect(inMenus).not.toContain("app.settings.import");
-      expect(inMenus).toContain("app.settings");
+      // Settings itself is in the Kinetic menu (the "Settings" category), not in File
+      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.settings"]);
+      expect(menuCommands("File").map((x) => x.id)).not.toContain("app.settings");
       const found = searchCommands("Settings").map((c) => c.id);
       expect(found).toEqual(expect.arrayContaining(["app.settings.export", "app.settings.import"]));
     } finally {

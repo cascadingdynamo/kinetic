@@ -6,6 +6,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
 
@@ -81,12 +82,13 @@ export interface StoreState {
   stopAndReturn(): void;
 }
 
-const GONE: Problem = {
+/** Read when raised: the language loads after this module. */
+const gone = (): Problem => ({
   severity: "error",
   code: "project-folder-gone",
-  message: "project folder is gone",
+  message: t("project.problem.gone"),
   path: [],
-};
+});
 
 const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
 const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
@@ -181,11 +183,15 @@ export const useStore = create<StoreState>()((set, get) => ({
       extra.push({
         severity: "error",
         code: "schema",
-        message: "project settings (fps, durationFrames) are missing or invalid",
+        // E17: what failed, then what to do, as one line of Live Checks
+        message: t("app.error.toast", {
+          what: t("project.problem.settings.what"),
+          fix: t("project.problem.settings.fix"),
+        }),
         path: ["settings"],
       });
     }
-    if (p.reason === "gone") extra.push(GONE);
+    if (p.reason === "gone") extra.push(gone());
     set({ problems: [...p.problems, ...extra], workerProblems: [] });
   },
 

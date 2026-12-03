@@ -430,7 +430,7 @@ export const en = {
   "app.error.toast": {
     text: "{what} {fix}",
     slot: "toast",
-    note: "An error toast: {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated. Keep the order unless your language needs another.",
+    note: "An error toast, or an error line in Live Checks: {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated. Keep the order unless your language needs another.",
   },
   // Saving a change to the open project's project.json (shared/project-write.ts)
   "project.write.save.what": {
@@ -549,12 +549,12 @@ export const en = {
   "command.app.settings.export": {
     text: "Export Settings…",
     slot: "menu",
-    note: "File menu item and command: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
+    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: saves the user's own settings (interface size, language, layout presets…) to a file chosen next, to move them to another computer or keep as a backup. Settings tied to this computer are left out.",
   },
   "command.app.settings.import": {
     text: "Import Settings…",
     slot: "menu",
-    note: "File menu item and command: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
+    note: "Command in the palette's Settings group and the Settings dialog's ⋯ menu: reads a file made by Export Settings and sets the settings in it; a file is chosen next.",
   },
   "settings.export.done": {
     text: "Settings exported",
@@ -681,6 +681,660 @@ export const en = {
     text: "{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}",
     slot: "status",
     note: "Status bar check count, tooltip and accessible name when errors and warnings both fail; {errors} and {warnings} are how many of each (1 or more).",
+  },
+  // The menu bar's menus and the palette's groups (plan Task 19; commands/registry.ts)
+  "menu.kinetic": {
+    text: "Kinetic",
+    slot: "menu",
+    note: "Name of the first menu of the menu bar: the app's own items (Settings today). On macOS this is the system's app menu. The product name; usually not translated.",
+  },
+  "menu.file": {
+    text: "File",
+    slot: "menu",
+    note: "Menu bar menu with the project items (Open Project…, Close Project, recent projects).",
+  },
+  "menu.edit": {
+    text: "Edit",
+    slot: "menu",
+    note: "Menu bar menu with Undo and Redo.",
+  },
+  "menu.view": {
+    text: "View",
+    slot: "menu",
+    note: "Menu bar menu with what the window shows (the command palette).",
+  },
+  "menu.playback": {
+    text: "Playback",
+    slot: "menu",
+    note: "Menu bar menu with play, pause and frame stepping.",
+  },
+  "menu.layout": {
+    text: "Layout",
+    slot: "menu",
+    note: "Menu bar menu with the panel layout presets and panel moves.",
+  },
+  "menu.window": {
+    text: "Window",
+    slot: "menu",
+    note: "Menu bar menu with Full Screen and the panels to show.",
+  },
+  "menu.help": {
+    text: "Help",
+    slot: "menu",
+    note: "Menu bar menu with Keyboard Shortcuts and the guides.",
+  },
+  "command.group.settings": {
+    text: "Settings",
+    slot: "title",
+    note: "Group name in the command palette and the keyboard shortcut list for Settings, Export Settings…, Import Settings… and one entry per setting. In the menu bar these sit in the Kinetic menu.",
+  },
+  // Built-in commands: menu items and palette entries (commands/defaults.ts, commands/project.ts)
+  "command.app.palette": {
+    text: "Command Palette",
+    slot: "menu",
+    note: "View menu item and command (Ctrl+K): opens the command palette, a search over every command.",
+  },
+  "command.app.shortcuts": {
+    text: "Keyboard Shortcuts",
+    slot: "menu",
+    note: "Help menu item and command (?): shows the list of keyboard shortcuts.",
+  },
+  "command.app.fullscreen": {
+    text: "Full Screen",
+    slot: "menu",
+    note: "Window menu item and command (F11), checked while the window fills the screen; choosing it turns full screen on or off.",
+  },
+  "command.help.sandboxGuide": {
+    text: "Sandbox Guide",
+    slot: "menu",
+    note: "Help menu item and command, only while Chromium's sandbox is off: opens the guide on how to run Kinetic with it on.",
+  },
+  "command.app.settings": {
+    text: "Settings",
+    slot: "menu",
+    note: "Kinetic menu item and command (Ctrl+,): opens the Settings dialog. No ellipsis: it opens a window and asks nothing first.",
+  },
+  "command.file.open": {
+    text: "Open Project…",
+    slot: "menu",
+    note: "File menu item and command (Ctrl+O): asks for a project folder, then opens it. Also the Open button's tooltip on the start screen.",
+  },
+  "command.file.close": {
+    text: "Close Project",
+    slot: "menu",
+    note: "File menu item and command: closes the open project and shows the start screen.",
+  },
+  "command.file.revealFolder": {
+    text: "Show Project Folder",
+    slot: "menu",
+    note: "File menu item and command: shows the project's folder in the system's file manager.",
+  },
+  "command.file.openRecent": {
+    text: "Open Recent: {project}",
+    slot: "menu",
+    note: "File menu item and command, one per recently opened project; {project} is the project's folder name.",
+  },
+  // The command palette and the shortcut list (commands/Palette.tsx, commands/ShortcutList.tsx)
+  "palette.title": {
+    text: "Command Palette",
+    slot: "title",
+    note: "Title of the command palette (Ctrl+K), read by screen readers: a search over every command.",
+  },
+  "palette.search": {
+    text: "Search Commands",
+    slot: "label",
+    note: "Accessible name of the command palette's search field.",
+  },
+  "palette.placeholder": {
+    text: "Type a command",
+    slot: "placeholder",
+    note: "Placeholder in the command palette's empty search field.",
+  },
+  "palette.none": {
+    text: "No commands match “{query}”",
+    slot: "emptyTitle",
+    note: "Command palette, when no command matches the search; {query} is what the user typed.",
+  },
+  "palette.list": {
+    text: "Commands",
+    slot: "aria",
+    note: "Accessible name of the command palette's result list.",
+  },
+  "shortcuts.title": {
+    text: "Keyboard Shortcuts",
+    slot: "title",
+    note: "Title of the dialog listing every keyboard shortcut, grouped like the menus.",
+  },
+  "shortcuts.done": {
+    text: "Done",
+    slot: "button",
+    note: "Closes the keyboard shortcut list.",
+  },
+  "shortcuts.none": {
+    text: "No shortcuts",
+    slot: "emptyTitle",
+    note: "Keyboard shortcut list when no command has a shortcut.",
+  },
+  // The shell: menu bar, status bar and window title (shell/App.tsx, shell/PlaybackStatus.tsx, project.ts)
+  "app.name": {
+    text: "Kinetic",
+    slot: "title",
+    note: "The product name, next to its mark at the left of the menu bar, and the window title while no project is open. Usually not translated.",
+  },
+  "app.menuBar": {
+    text: "Menu Bar",
+    slot: "aria",
+    note: "Accessible name of the bar with the menus at the top of the window.",
+  },
+  "app.noProject": {
+    text: "No project open",
+    slot: "status",
+    note: "Status bar, left, where the project's name shows once one is open.",
+  },
+  "app.version": {
+    text: "Kinetic {version}",
+    slot: "status",
+    note: "Status bar, right: the app and its version; {version} is like 0.7.2.",
+  },
+  "app.window.title": {
+    text: "{project} – Kinetic",
+    slot: "title",
+    note: "Window title (taskbar and window switcher) while a project is open; {project} is its folder name.",
+  },
+  "app.window.titleErrors": {
+    text: "{project} (Errors) – Kinetic",
+    slot: "title",
+    note: "Window title while the open project has errors (Live Checks lists them); {project} is its folder name.",
+  },
+  "status.frame": {
+    text: "Frame {frame} ({time})",
+    slot: "status",
+    note: "Status bar: the playhead's frame, then the same point as a time; {frame} is the frame number, {time} like 0:05 or 1:02:10.",
+  },
+  "status.dropping": {
+    text: "Dropping frames",
+    slot: "status",
+    note: "Status bar warning badge (an icon), tooltip and accessible name: playback can't keep up, so frames are skipped.",
+  },
+  "status.size": {
+    text: "Frame size and aspect ratio",
+    slot: "tooltip",
+    note: "Tooltip of the status bar's video size, like 1920 × 1080 (16:9).",
+  },
+  "status.size.aria": {
+    text: "Frame Size: {size}",
+    slot: "aria",
+    note: "Accessible name of the status bar's video size; {size} is like 1920 × 1080 (16:9).",
+  },
+  // Failed commands and the diagnostics folder (command-errors.ts, shell/CrashDialog.tsx)
+  "app.internalError.what": {
+    text: "Internal error.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, when a command failed inside Kinetic (not the user's project). The next sentence says where the details are.",
+  },
+  "app.internalError.fix": {
+    text: "Details are in the diagnostics folder.",
+    slot: "errorFix",
+    note: "Follows 'Internal error.': the failure was written to the diagnostics log, in the folder Show Diagnostics Folder opens.",
+  },
+  "app.diagnostics.show": {
+    text: "Show Diagnostics Folder",
+    slot: "button",
+    note: "Button on the internal-error toast and in the crash dialog: shows the folder with Kinetic's logs and crash reports in the file manager.",
+  },
+  "app.diagnostics.showFailed": {
+    text: "Couldn't show the diagnostics folder",
+    slot: "toast",
+    note: "Error toast when the file manager couldn't be asked to show the diagnostics folder.",
+  },
+  // The start screen and dropping a folder (shell/StartScreen.tsx, shell/FileDropOverlay.tsx)
+  "start.title": {
+    text: "Open a Project",
+    slot: "title",
+    note: "Heading of the start screen, shown while no project is open.",
+  },
+  "start.body": {
+    text: "A project is a folder with a project.json file. Pick one, or drop it anywhere in this window.",
+    slot: "description",
+    note: "Start screen, under the heading. project.json is a file name: never translated.",
+  },
+  "start.open": {
+    text: "Open Project…",
+    slot: "button",
+    note: "Start screen's main button (Ctrl+O): asks for a project folder, then opens it.",
+  },
+  "start.recent": {
+    text: "Recent",
+    slot: "title",
+    note: "Start screen heading over the recently opened projects.",
+  },
+  "start.recent.none": {
+    text: "No recent projects",
+    slot: "emptyTitle",
+    note: "Start screen, under Recent, before any project was opened.",
+  },
+  "drop.title": {
+    text: "Open Project",
+    slot: "title",
+    note: "Large overlay while a folder is dragged over the window.",
+  },
+  "drop.body": {
+    text: "Release to open this folder.",
+    slot: "description",
+    note: "Overlay under 'Open Project' while a folder is dragged over the window.",
+  },
+  "drop.announce": {
+    text: "Release to open this project folder.",
+    slot: "description",
+    note: "Read by screen readers when a folder is dragged over the window (the overlay says 'Open Project').",
+  },
+  "drop.several.what": {
+    text: "Can't open several items.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, after several files or folders were dropped on the window.",
+  },
+  "drop.several.fix": {
+    text: "Drop one project folder.",
+    slot: "errorFix",
+    note: "Follows 'Can't open several items.'",
+  },
+  "drop.file.what": {
+    text: "That's a file.",
+    slot: "errorWhat",
+    note: "Warning toast, first sentence, after a file (not a folder) was dropped on the window.",
+  },
+  "drop.file.fix": {
+    text: "Drop the project folder instead.",
+    slot: "errorFix",
+    note: "Follows 'That's a file.'",
+  },
+  "drop.path.what": {
+    text: "Couldn't read that folder's location.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence, when the dropped folder's path couldn't be read.",
+  },
+  "drop.path.fix": {
+    text: "Use Open Project instead.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't read that folder's location.': Open Project is the File menu item (Ctrl+O).",
+  },
+  // The crash dialog and the crash report viewer (shell/CrashDialog.tsx, shell/ReportViewer.tsx). The copied report stays English.
+  "crash.title": {
+    text: "Kinetic Quit Unexpectedly",
+    slot: "title",
+    note: "Title of the dialog at launch when the last session didn't end normally.",
+  },
+  "crash.saved": {
+    text: "Kinetic saved a report on this computer. Nothing was sent anywhere.",
+    slot: "description",
+    note: "Crash dialog text when a crash report was saved.",
+  },
+  "crash.notSaved": {
+    text: "Kinetic didn't get to save a report. It may have been stopped from outside.",
+    slot: "description",
+    note: "Crash dialog text when no report was saved (the app was killed, say).",
+  },
+  "crash.notReopened": {
+    text: "It didn't reopen {project} on its own, in case that caused this.",
+    slot: "description",
+    note: "Crash dialog note; {project} is the folder name of the project that was open.",
+  },
+  "crash.viewReport": {
+    text: "View Report",
+    slot: "button",
+    note: "Crash dialog button: opens the crash report viewer.",
+  },
+  "crash.reopen": {
+    text: "Reopen {project}",
+    slot: "button",
+    note: "Crash dialog button: opens the project that was open; {project} is its folder name.",
+  },
+  "crash.dismiss": {
+    text: "Dismiss",
+    slot: "button",
+    note: "Crash dialog's main button: closes it.",
+  },
+  "report.title": {
+    text: "Crash Report",
+    slot: "title",
+    note: "Title of the crash report viewer.",
+  },
+  "report.includeOutput": {
+    text: "Include Output Log",
+    slot: "label",
+    note: "Checkbox in the crash report viewer: copy the Output lines of that run with the report.",
+  },
+  "report.includeOutput.none": {
+    text: "This report has no Output log.",
+    slot: "tooltip",
+    note: "Tooltip of the greyed Include Output Log checkbox: the report has no Output lines.",
+  },
+  "report.includeSystem": {
+    text: "Include System Info",
+    slot: "label",
+    note: "Checkbox in the crash report viewer: copy the system facts (OS, graphics, runtime versions) with the report.",
+  },
+  "report.includeSystem.hint": {
+    text: "OS, graphics and runtime versions",
+    slot: "tooltip",
+    note: "Tooltip of Include System Info: what the system facts are.",
+  },
+  "report.copy": {
+    text: "Copy as Text",
+    slot: "button",
+    note: "Crash report viewer button: copies the report, as plain text, to the clipboard.",
+  },
+  "report.close": {
+    text: "Close",
+    slot: "button",
+    note: "Crash report viewer's main button.",
+  },
+  "report.loading": {
+    text: "Loading",
+    slot: "status",
+    note: "Crash report viewer while the report is read.",
+  },
+  "report.unreadable.what": {
+    text: "Couldn't read this report.",
+    slot: "errorWhat",
+    note: "Crash report viewer, first sentence, when the report file couldn't be read.",
+  },
+  "report.unreadable.fix": {
+    text: "It may have been deleted.",
+    slot: "errorFix",
+    note: "Follows 'Couldn't read this report.'",
+  },
+  "report.copied": {
+    text: "Report copied",
+    slot: "toast",
+    note: "Toast after the crash report was copied.",
+  },
+  "report.copyFailed": {
+    text: "Couldn't copy the report",
+    slot: "toast",
+    note: "Error toast when the crash report couldn't be copied.",
+  },
+  "report.section.what": {
+    text: "What Happened",
+    slot: "title",
+    note: "Crash report viewer section: the error message, when and where.",
+  },
+  "report.section.stack": {
+    text: "Stack",
+    slot: "title",
+    note: "Crash report viewer section: the error's stack trace.",
+  },
+  "report.section.setup": {
+    text: "System",
+    slot: "title",
+    note: "Crash report viewer section: the app's version, the OS and the runtime versions.",
+  },
+  "report.section.edits": {
+    text: "Recent Edits",
+    slot: "title",
+    note: "Crash report viewer section: the last edits before the crash.",
+  },
+  "report.section.output": {
+    text: "Output of That Run",
+    slot: "title",
+    note: "Crash report viewer section: the Output panel's lines of the session that crashed.",
+  },
+  "report.section.log": {
+    text: "Recent Log",
+    slot: "title",
+    note: "Crash report viewer section: the diagnostics log's last lines.",
+  },
+  "report.stack": {
+    text: "Stack Trace",
+    slot: "aria",
+    note: "Accessible name of the scrolling box with the stack trace.",
+  },
+  "report.edits": {
+    text: "Recent Edits",
+    slot: "aria",
+    note: "Accessible name of the scrolling box with the recent edits.",
+  },
+  "report.outputLines": {
+    text: "Output Lines",
+    slot: "aria",
+    note: "Accessible name of the scrolling box with the Output lines.",
+  },
+  "report.logLines": {
+    text: "Recent Log Lines",
+    slot: "aria",
+    note: "Accessible name of the scrolling box with the diagnostics log lines.",
+  },
+  "report.none.edits": {
+    text: "No edits before this",
+    slot: "emptyTitle",
+    note: "Recent Edits section when nothing was edited before the crash.",
+  },
+  "report.none.output": {
+    text: "Output was empty",
+    slot: "emptyTitle",
+    note: "Output section when the Output panel had no lines.",
+  },
+  "report.none.log": {
+    text: "Nothing was logged",
+    slot: "emptyTitle",
+    note: "Recent Log section when the log had no lines.",
+  },
+  "report.fact.when": {
+    text: "When",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the date and time of the crash.",
+  },
+  "report.fact.kind": {
+    text: "Kind",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is what kind of failure.",
+  },
+  "report.fact.where": {
+    text: "Where",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is which part of Kinetic failed.",
+  },
+  "report.fact.kinetic": {
+    text: "Kinetic",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is Kinetic's version (product name, usually not translated).",
+  },
+  "report.fact.system": {
+    text: "System",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the operating system and processor.",
+  },
+  "report.fact.electron": {
+    text: "Electron",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the Electron version (a product name, not translated).",
+  },
+  "report.fact.chromium": {
+    text: "Chromium",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the Chromium version (a product name, not translated).",
+  },
+  "report.fact.node": {
+    text: "Node",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the Node.js version (a product name, not translated).",
+  },
+  "report.fact.graphics": {
+    text: "Graphics",
+    slot: "label",
+    note: "Crash report viewer, a fact's name; its value is the graphics card and driver.",
+  },
+  "report.kind.exception": {
+    text: "Unexpected error",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: an error nothing caught.",
+  },
+  "report.kind.rejection": {
+    text: "Unhandled error in a background task",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: an error in work that ran in the background.",
+  },
+  "report.kind.rendererGone": {
+    text: "A window process stopped",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: the process drawing a window stopped.",
+  },
+  "report.kind.workerError": {
+    text: "Error in the render worker",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: the background process that renders frames failed.",
+  },
+  "report.kind.childProcessGone": {
+    text: "A helper process stopped",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: a helper process (GPU, utility) stopped.",
+  },
+  "report.kind.native": {
+    text: "Native crash",
+    slot: "status",
+    note: "Crash report viewer, the value of Kind: a crash below JavaScript.",
+  },
+  "report.part.main": {
+    text: "Kinetic",
+    slot: "status",
+    note: "Crash report viewer, the value of Where: the app itself.",
+  },
+  "report.part.ui": {
+    text: "Kinetic window",
+    slot: "status",
+    note: "Crash report viewer, the value of Where: the window's page.",
+  },
+  "report.part.cli": {
+    text: "Command line",
+    slot: "status",
+    note: "Crash report viewer, the value of Where: the kinetic command.",
+  },
+  "report.part.host": {
+    text: "Render window",
+    slot: "status",
+    note: "Crash report viewer, the value of Where: the hidden window that renders videos.",
+  },
+  "report.part.worker": {
+    text: "Render worker",
+    slot: "status",
+    note: "Crash report viewer, the value of Where: the background process that renders frames.",
+  },
+  // The dock: layout presets and the Compact suggestion (shell/Dock.tsx)
+  "layout.compact.suggest": {
+    text: "The Compact layout fits this window better",
+    slot: "toast",
+    note: "Toast, once, when the window is narrow. Compact is a layout preset's name.",
+  },
+  "layout.compact.use": {
+    text: "Use Compact",
+    slot: "button",
+    note: "Toast button: switches to the Compact layout preset.",
+  },
+  "layout.compact.dismiss": {
+    text: "Don't Ask Again",
+    slot: "button",
+    note: "Toast button: never suggest the Compact layout again.",
+  },
+  "layout.save.title": {
+    text: "Save Layout Preset",
+    slot: "title",
+    note: "Title of the dialog that names a layout preset (Layout menu, Save Layout Preset…).",
+  },
+  "layout.save.name": {
+    text: "Name",
+    slot: "label",
+    note: "Save Layout Preset dialog: the preset's name.",
+  },
+  "layout.save.cancel": {
+    text: "Cancel",
+    slot: "button",
+    note: "Save Layout Preset dialog: closes it without saving.",
+  },
+  "layout.save.save": {
+    text: "Save",
+    slot: "button",
+    note: "Save Layout Preset dialog's main button while the name is new.",
+  },
+  "layout.save.replace": {
+    text: "Replace",
+    slot: "button",
+    note: "Save Layout Preset dialog's main button while the name is a saved preset's: it replaces that preset.",
+  },
+  "layout.save.replaces": {
+    text: "Replaces the saved “{name}” layout.",
+    slot: "description",
+    note: "Hint under the name while it matches a saved preset; {name} is that name.",
+  },
+  "layout.save.noName": {
+    text: "Type a name for this layout.",
+    slot: "errorFix",
+    note: "Error under the name field when Save is pressed with no name.",
+  },
+  "layout.save.builtIn": {
+    text: "“{name}” is a built-in layout. Pick another name.",
+    slot: "errorFix",
+    note: "Error under the name field: {name} is a built-in preset's name (Edit, Focus, Compact).",
+  },
+  "layout.save.saved": {
+    text: "Layout “{name}” saved",
+    slot: "toast",
+    note: "Toast after a new layout preset was saved; {name} is its name.",
+  },
+  "layout.save.replaced": {
+    text: "Layout “{name}” replaced",
+    slot: "toast",
+    note: "Toast after a saved layout preset was replaced; {name} is its name.",
+  },
+  // Reloads and problems of the open project (project.ts, store.ts)
+  "project.reload.gone": {
+    text: "Project folder is gone, showing the last good version",
+    slot: "toast",
+    note: "Error toast when the open project's folder was deleted or moved; the window keeps showing the last version that loaded.",
+  },
+  "project.reload.errors": {
+    text: "Project has errors, showing the last good version",
+    slot: "toast",
+    note: "Error toast when a change on disk broke the project; the window keeps showing the last version that loaded. Live Checks lists the errors.",
+  },
+  "project.reload.json": {
+    text: "project.json reloaded",
+    slot: "console",
+    note: "Output line after project.json changed on disk. project.json is a file name: never translated.",
+  },
+  "project.reload.components": {
+    text: "{count, plural, one {# component rebuilt} other {# components rebuilt}}",
+    slot: "console",
+    note: "Output line after component files changed on disk; {count} is how many were rebuilt.",
+  },
+  "project.reload.assets": {
+    text: "{count, plural, one {# asset reloaded} other {# assets reloaded}}",
+    slot: "console",
+    note: "Output line after asset files (images, audio) changed on disk; {count} is how many.",
+  },
+  "project.reload.same": {
+    text: "Project reloaded",
+    slot: "console",
+    note: "Output line after a change on disk that changed none of the above.",
+  },
+  "project.pickerFailed": {
+    text: "Couldn't show the folder picker",
+    slot: "toast",
+    note: "Error toast when the system's folder picker (Open Project…) couldn't be shown.",
+  },
+  "project.problem.gone": {
+    text: "Project folder is gone.",
+    slot: "errorWhat",
+    note: "Live Checks error when the open project's folder was deleted or moved.",
+  },
+  "project.problem.settings.what": {
+    text: "Project settings are invalid.",
+    slot: "errorWhat",
+    note: "Live Checks error, first sentence: project.json's fps or durationFrames is missing or not valid.",
+  },
+  "project.problem.settings.fix": {
+    text: "Set fps and durationFrames in project.json.",
+    slot: "errorFix",
+    note: "Follows 'Project settings are invalid.': fps, durationFrames and project.json are names in the file, never translated.",
   },
   // The kit's own words
   "kit.dialog.close": {

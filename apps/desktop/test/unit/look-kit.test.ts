@@ -735,7 +735,7 @@ const INTERACTIVE_OPT_OUTS: Record<string, OptOut> = {
     "the menu bar is one composite widget (roving arrow keys, click-to-close timing); becomes a kit MenuBar if a second menu bar appears",
   'panels/preview/Transport.tsx: role="slider"':
     "the frame scrub bar is a frame-accurate custom control; becomes a kit Scrubber when the M3 Timeline needs it",
-  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">':
+  'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
   'commands/Palette.tsx: role="option"':
     "the command palette is one combobox widget; becomes a kit ListBox if a second list needs it",
@@ -1013,7 +1013,7 @@ describe("interactive elements", () => {
   it("lists the opt-outs (with their reasons)", () => {
     expect(Object.keys(INTERACTIVE_OPT_OUTS).sort()).toEqual(
       [
-        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label="Commands" className="k-palette-list">',
+        'commands/Palette.tsx: <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">',
         'commands/Palette.tsx: role="option"',
         "panels/preview/PreviewPanel.tsx: <div",
         'panels/preview/Transport.tsx: role="slider"',

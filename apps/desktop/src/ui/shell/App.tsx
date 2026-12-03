@@ -4,6 +4,7 @@
  * and toasts from the store. `#kit` shows the kit showcase in the dock area (for look reviews).
  */
 import { type ReactNode, useEffect, useState } from "react";
+import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
@@ -43,9 +44,9 @@ export function App({ menuBar, children }: AppProps) {
       <header className="k-menubar">
         <span className="k-mark">
           <KineticMark />
-          Kinetic
+          {t("app.name")}
         </span>
-        <nav className="k-menubar-slot" aria-label="Menu bar">
+        <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
           {menuBar}
         </nav>
       </header>
@@ -69,13 +70,17 @@ export function App({ menuBar, children }: AppProps) {
             <KitStatus />
           ) : (
             <>
-              <StatusItem>{project ? project.name : "No project"}</StatusItem>
+              <StatusItem>{project ? project.name : t("app.noProject")}</StatusItem>
               <VideoSizeStatus />
               <PlaybackStatus />
             </>
           )
         }
-        right={<StatusItem>Kinetic {window.kinetic?.app.version}</StatusItem>}
+        right={
+          <StatusItem>
+            {t("app.version", { version: userText(window.kinetic?.app.version ?? "") })}
+          </StatusItem>
+        }
       />
       <Palette open={overlay === "palette"} />
       <ShortcutList open={overlay === "shortcuts"} />

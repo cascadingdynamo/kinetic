@@ -45,7 +45,7 @@ describe("opening a project", () => {
   it("no last project → start screen with Open and Recent, and no example button", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
-    expect(await app.ui(buttons)).toEqual(["Open project…"]);
+    expect(await app.ui(buttons)).toEqual(["Open Project…"]);
     expect(
       await app.ui(
         "[...document.querySelectorAll('[data-start-screen] button, [data-start-screen] a')].filter(b => /example/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '') + ' ' + (b.title ?? ''))).length",
@@ -58,13 +58,13 @@ describe("opening a project", () => {
     await shot(app, "task-9-start-screen.png");
   });
 
-  it("opening hello-short → title 'hello-short · Kinetic', recent has it, relaunch reopens it", async () => {
+  it("opening hello-short → title 'hello-short – Kinetic', recent has it, relaunch reopens it", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
     await app.ui(`window.kinetic.project.open(${JSON.stringify(example)}).then(() => 0)`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
     const settings = (await app.ui("window.kinetic.state.get()")) as {
@@ -81,7 +81,7 @@ describe("opening a project", () => {
 
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
   });
@@ -104,10 +104,12 @@ describe("opening a project", () => {
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
     await until(app, `!${START}`);
     // Through the File menu, as a user would.
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')][0].click()");
+    await app.ui(
+      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",
+    );
     await until(app, "!!document.querySelector('[role=menu]')");
     await app.ui(
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close project')).click()",
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close Project')).click()",
     );
     await until(app, START);
     expect(await app.title()).toBe("Kinetic");
@@ -204,7 +206,7 @@ describe("a project that won't open, with the start screen up", () => {
 });
 
 describe("dropping a folder", () => {
-  it("dropping exactly one folder shows 'Open project' overlay and opens it; a file shows nothing", async () => {
+  it("dropping exactly one folder shows 'Open Project' overlay and opens it; a file shows nothing", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
 
@@ -238,13 +240,13 @@ describe("dropping a folder", () => {
     // after the page had drawn what the drag made.
     expect(await dragOver([example])).toBe(true);
     expect(await app.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
-      "Open project",
+      "Open Project",
     );
     await shot(app, "task-9-drop-overlay.png");
     await app.dragFiles("drop", [example]);
     await until(app, `!${DROP}`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
   });
@@ -264,7 +266,7 @@ describe("second launch", () => {
     });
     expect(code).toBe(0);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await app.folders()).toEqual([example]);

@@ -76,7 +76,7 @@ How it loads:
 - **JSX text** (`jsxTexts`): words between tags, a run split over lines counted once, text after a value (`{count} clips`), and string or template literals that are children (`{"Save"}`, `` {`Saved ${n}`} ``, `{"Frame " + n}`, `{n + " clips"}`, the branches of `{on ? "On" : "Off"}`). A shortcut written out (`<Kbd>Ctrl+K</Kbd>`) counts: it comes from the command's definition.
 - **Text props, keys and calls** (`textLiterals`):
   - JSX attributes (`TEXT_PROPS`): `title`, `aria-label`, `aria-valuetext`, `aria-description`, `aria-roledescription`, `aria-placeholder` (and their camelCase forms), `placeholder`, `label`, `hint`, `tooltip`, `alt`, `legend`, `heading`, `children`, `text`, `content`, `valueText` (a function's literals too: `` valueText={(v) => `${v} percent`} ``);
-  - object keys: the same except `alt` and `content`, plus `description`, `message`, `category` (the menu names), `what` and `fix` (an error's halves) and `disabledReason`, quoted keys included;
+  - object keys: the same except `alt` and `content`, plus `description`, `message`, `what` and `fix` (an error's halves) and `disabledReason`, quoted keys included;
   - the first argument of `toast(`, `notice(`, `confirm(`, `alert(`, `fail(`, `notify(` and `setError(` (`api.toast(`, `window.confirm(` too), a value assigned to `textContent`, `innerText` or `document.title`, and a part pushed to `parts`.
 
   Pieces joined with `+` are read whole. A key-shaped literal is a key only as an object key's value (`title: "settings.section.video"`, a registry entry); in a JSX attribute or a call it would show the raw key, so it is a finding. Not text: a literal compared with `===`, a type argument (`label: Text<"label">`, a kit prop's slot), a `t("…")` argument, and anything inside `console.*(…)` or `appendOutput(…)` (Output log lines stay English).
@@ -84,14 +84,16 @@ How it loads:
 - **Computed keys** (`keyCalls`): `t(key)` or `` t(`a.${b}`) ``. The usage check can't see which key that is. `t?.("a.b")` and `t("a.b" as StringKey)` name their key.
 - **Text builders** (`textBuilders`): `.join(` with a non-empty literal separator, `plural(`, `pluralize(` or `count(`, a choice on 1 (`n === 1 ? "" : "s"`, `n === 1 ? "clip" : "clips"`, `n > 1 ? …`), words glued with " · " in a literal (`` `${name} · Kinetic` ``), `toUpperCase`, `toLowerCase` and their locale forms, a `textTransform` style, and in CSS a `text-transform` other than `none`. Write one message with a plural instead, and store text already cased.
 - **Known limits** (the sweep checks these by hand; a green guard does not mean a file is done):
-  - text in a constant or a function's return value passed on by name (`INTERNAL_ERROR` in `apps/desktop/src/ui/command-errors.ts`);
-  - text in a type: the `CommandCategory` union and `CATEGORY_ORDER` in `apps/desktop/src/ui/commands/registry.ts` (each `category:` use is counted);
+  - text in a constant or a function's return value passed on by name;
+  - text in a type.
+
+  A command's `category` is not text: it is an id of the `CommandCategory` union, and its names are keys (`menuName` for the menu bar, `groupName` for the palette and the shortcut list, in `apps/desktop/src/ui/commands/registry.ts`), so the guard doesn't read it.
   - an array of words as a child (`{["Save", " ", "file"]}`);
   - a thrown `Error` whose message reaches the user;
   - text built in a variable, and `apps/desktop/src/ui/index.html`.
 - **Opt-outs:** `OPT_OUTS` at the top of the test, the look guards' format (`"<path>: <source line>": "<reason>"`, or `{ reason, count }` for identical lines). Only for findings that are not shown text: class lists joined with `" "`, the layout signature, a shortcut's canonical form, case-blind matching, Output log lines and the crash report's log lines (English by design). Each needs its reason, and a stale one fails.
 - **Exempt files:** `EXEMPT_FILES`, path and reason: only `apps/desktop/src/ui/look/KitShowcase.tsx` (sample words for the kit snapshots, dev only).
-- **Not yet swept:** until the sweep moves the app's text into this file, `NOT_YET_SWEPT` lists each file that still shows literals with its exact count of findings (249 in 37 files after the Task 3 review). A listed file may not gain one, a file that loses one must lower its count, and every other file, new ones included, is held to zero. The sweep deletes entries (shell and commands first, then the rest) until the list is gone.
+- **Not yet swept:** until the sweep moves the app's text into this file, `NOT_YET_SWEPT` lists each file that still shows literals with its exact count of findings (249 in 37 files after the Task 3 review; 88 in 18 files after the first sweep, which took the shell, the commands, the project and the store). A listed file may not gain one, a file that loses one must lower its count, and every other file, new ones included, is held to zero. The sweep deletes entries (shell and commands first, then the rest) until the list is gone.
 
 ## The key-usage check
 `apps/desktop/test/unit/strings-usage.test.ts` reads every script under `apps/desktop/src/ui` and `apps/desktop/src/shared`. A key is used by a `t("…")` call (`api.t(`, `t?.(` and `t("…" as StringKey)` too) or as a key-shaped value of a text object key (registries keep keys; `t` reads them later). A raw key in a JSX attribute is not a use: the guard reports it. Every used key must be in `en`, and every key in `en` must be used, or listed in `UNUSED_OK` with a reason (today the 12 settings keys, until the settings registry declares them). A stale `UNUSED_OK` entry fails. At run time, a key English lacks throws in dev and test builds (see "Using a string").

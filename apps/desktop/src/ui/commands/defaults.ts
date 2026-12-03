@@ -8,56 +8,88 @@ import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
+/**
+ * Whether the window fills the screen, as last asked of main: the Full Screen item's check. Asked
+ * again at start, after the command and on every resize (full screen in and out resizes the page,
+ * whoever started it: F11, the Preview's full screen, the window manager).
+ */
+let fullScreen = false;
+export const isFullScreen = (): boolean => fullScreen;
+async function refreshFullScreen(): Promise<void> {
+  try {
+    fullScreen = await window.kinetic.window.isFullScreen();
+  } catch {
+    // keep the last answer
+  }
+}
+
 export function registerDefaultCommands(): () => void {
+  void refreshFullScreen();
+  const onResize = () => void refreshFullScreen();
+  const win = typeof window === "undefined" ? undefined : window;
+  win?.addEventListener?.("resize", onResize);
   const defs: Command[] = [
     {
       id: "app.palette",
-      title: "Open command palette",
+      get title() {
+        return t("command.app.palette");
+      },
       category: "View",
       shortcut: "Ctrl+K",
       run: () => toggleOverlay("palette"),
     },
     {
       id: "app.shortcuts",
-      title: "Show keyboard shortcuts",
+      get title() {
+        return t("command.app.shortcuts");
+      },
       category: "Help",
       shortcut: "?",
       run: () => setOverlay("shortcuts"),
     },
     {
       id: "app.fullscreen",
-      title: "Toggle full screen",
+      get title() {
+        return t("command.app.fullscreen");
+      },
       category: "Window",
       shortcut: "F11",
+      checked: isFullScreen,
       run: async () => {
         const w = window.kinetic.window;
         await w.setFullScreen(!(await w.isFullScreen()));
+        await refreshFullScreen();
       },
     },
     {
       // The status bar's sandbox badge runs this; only there while the sandbox is off.
       id: "help.sandboxGuide",
-      title: "Open sandbox guide",
+      get title() {
+        return t("command.help.sandboxGuide");
+      },
       category: "Help",
       when: () => window.kinetic?.app?.sandboxDisabled === true,
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {
       id: "app.settings",
-      title: "Open settings",
-      category: "File",
+      get title() {
+        return t("command.app.settings");
+      },
+      // the Kinetic menu (the "Settings" category), apart from File's project items (owner)
+      category: "Settings",
       shortcut: "Ctrl+,",
       run: () => openSettings(),
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
-      // the palette only (owner): user-level items stay out of File, next to project items;
-      // the Settings dialog's ⋯ menu runs them too
+      // the palette's Settings group and the Settings dialog's ⋯ menu, in no menu-bar menu
+      // (owner: user-level items stay out of File; the Kinetic menu look page kept them out)
       id: "app.settings.export",
       get title() {
         return t("command.app.settings.export");
       },
-      category: "File",
+      category: "Settings",
       menu: false,
       run: exportSettingsToFile,
     },
@@ -66,7 +98,7 @@ export function registerDefaultCommands(): () => void {
       get title() {
         return t("command.app.settings.import");
       },
-      category: "File",
+      category: "Settings",
       menu: false,
       run: importSettingsFromFile,
     },
@@ -105,6 +137,7 @@ export function registerDefaultCommands(): () => void {
     }),
   );
   return () => {
+    win?.removeEventListener?.("resize", onResize);
     for (const off of offs) off();
   };
 }

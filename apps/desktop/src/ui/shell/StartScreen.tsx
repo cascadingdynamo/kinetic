@@ -6,6 +6,7 @@
  * launch, the last project). Both spots already have room, so nothing moves.
  */
 import { useRef } from "react";
+import { t } from "../../shared/strings/index.js";
 import { runCommand } from "../commands/registry.js";
 import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
@@ -50,19 +51,16 @@ export function StartScreen() {
         <div className="k-start-icon" aria-hidden="true">
           <FolderIcon size="lg" />
         </div>
-        <h1 className="k-start-title">Open a project</h1>
-        <p className="k-start-body">
-          A project is a folder with a project.json file. Pick one, or drop it anywhere in this
-          window.
-        </p>
+        <h1 className="k-start-title">{t("start.title")}</h1>
+        <p className="k-start-body">{t("start.body")}</p>
         <div className="k-start-actions">
           <Button
             variant="primary"
-            tooltip="Open project"
+            tooltip={t("command.file.open")}
             shortcut="Ctrl+O"
             onClick={() => void runCommand("file.open")}
           >
-            Open project…
+            {t("start.open")}
           </Button>
           {failure?.slot === "actions" && (
             <Notice
@@ -79,10 +77,10 @@ export function StartScreen() {
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
           <h2 className="k-start-recent-title" id="k-start-recent-title">
-            Recent
+            {t("start.recent")}
           </h2>
           {rows.length === 0 ? (
-            <p className="k-start-recent-empty">Projects you open show up here.</p>
+            <p className="k-start-recent-empty">{t("start.recent.none")}</p>
           ) : (
             <ul className="k-start-recent-list">
               {rows.map((dir) => {

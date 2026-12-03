@@ -267,7 +267,7 @@ describe("Output lines (Task 11 review I1, M4)", () => {
 });
 
 describe("the commands", () => {
-  it("File › Export Settings… and Import Settings… run the two calls", async () => {
+  it("Export Settings… and Import Settings… (palette, Settings group) run the two calls", async () => {
     const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
     const registry = await import("../../src/ui/commands/registry.js");
     bridge.exportTo.mockResolvedValue({ cancelled: true });
@@ -279,8 +279,8 @@ describe("the commands", () => {
         .filter((c) => c.id.startsWith("app.settings."))
         .map((c) => [c.id, c.title, c.category, c.shortcut]);
       expect(mine).toEqual([
-        ["app.settings.export", "Export Settings…", "File", undefined],
-        ["app.settings.import", "Import Settings…", "File", undefined],
+        ["app.settings.export", "Export Settings…", "Settings", undefined],
+        ["app.settings.import", "Import Settings…", "Settings", undefined],
       ]);
       await registry.runCommand("app.settings.export");
       await registry.runCommand("app.settings.import");

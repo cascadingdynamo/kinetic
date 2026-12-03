@@ -7,7 +7,7 @@
  *  - text between JSX tags and literals that are JSX children (`jsxTexts`);
  *  - literals given as shown text (`textLiterals`): the TEXT_PROPS attributes (`title`,
  *    `aria-label`, `aria-valuetext`, `placeholder`, `label`, `heading`, `children`, `text`,
- *    `valueText`…), the object keys (the same, plus `description`, `message`, `category`, `what`, `fix`, `disabledReason`), the
+ *    `valueText`…), the object keys (the same, plus `description`, `message`, `what`, `fix`, `disabledReason`), the
  *    first argument of TEXT_CALLS (`toast(`, `notice(`, `confirm(`, `alert(`, `fail(`, `notify(`,
  *    `setError(`), `textContent`/`innerText`/`document.title` assignments and `parts.push(…)`.
  *    A key-shaped literal is a key only as an object key's value (a registry entry); anywhere else
@@ -18,10 +18,11 @@
  *    choice on 1, words glued with " · ", `toUpperCase`/`toLowerCase`, `textTransform`, and
  *    `text-transform` in CSS.
  * Known limits: text in a plain constant or a function's return value passed on by name
- * (`const MSG = "Saved"`, `INTERNAL_ERROR` in command-errors.ts), text in a type (the
- * `CommandCategory` union; its uses as `category:` are counted), an array of words as a child
+ * (`const MSG = "Saved"`), text in a type, an array of words as a child
  * (`{["Save", " ", "file"]}`), a thrown `Error` message shown to the user, text built in a
- * variable, and `index.html` (outside `uiSources`).
+ * variable, and `index.html` (outside `uiSources`). A command's `category` is no text: an id of
+ * the `CommandCategory` union, whose menu and group names are keys (`menuName`, `groupName` in
+ * commands/registry.ts).
  *
  * Until the sweep (plan Tasks 19 and 20), files that still hold literals are listed in
  * NOT_YET_SWEPT with their exact count of findings. A listed file may not gain a finding, and
@@ -129,7 +130,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     "the error's stack lines for the Output log, English by design",
   'output/log.ts: .join("\\n")}`;': OUTPUT,
   'output/log.ts: .join("\\n");': OUTPUT,
-  'shell/ReportViewer.tsx: <ScrollText label="Recent edits" text={r.recentOperations.map(line).join("\\n")} />':
+  'shell/ReportViewer.tsx: <ScrollText label={t("report.edits")} text={r.recentOperations.map(line).join("\\n")} />':
     REPORT,
   'shell/ReportViewer.tsx: `${e.level} ${e.source} ${e.text}${e.detail ? `\\n  ${e.detail.split("\\n").join("\\n  ")}` : ""}`,':
     { reason: REPORT, count: 2 },
@@ -156,24 +157,19 @@ const OPT_OUTS: Record<string, OptOut> = {
  */
 const NOT_YET_SWEPT: Record<string, number> = {
   "checks/builtin-sources.ts": 3,
-  "command-errors.ts": 2,
-  "commands/Palette.tsx": 6,
-  "commands/ShortcutList.tsx": 3,
-  // +2 (plan Task 10): the "Edit" category of Undo and Redo; +2 (plan Task 11): the "File"
-  // category of Export Settings… and Import Settings…; categories are swept in Task 19
-  "commands/defaults.ts": 15,
-  "commands/project.ts": 8,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
   // drag and dock (v0.7.0, merged in plan Task 13): the move menus' place names and their
   // "A, B and C" joiner, and the safe-zone chooser and its commands. Docking polish (v0.7.2):
-  // +4 in layout/commands.ts, the titles and "Layout" categories of Move tab left / right (the
-  // Task 20 sweep takes them with the file's other titles, whose Title Case renames them all);
+  // +2 in layout/commands.ts, the titles of Move tab left / right (the Task 20 sweep takes them
+  // with the file's other titles, whose Title Case renames them all);
   // +1 in layout/targets.ts, "In This Group…" (with the other step-one place names). The drop
   // sentences of layout/seams.ts `describe` (the reorder's "is now the first tab" / "is now after"
   // among them) are templates the scanner does not count: the sweep takes the whole function.
   "layout/api.ts": 4,
-  "layout/commands.ts": 17,
+  // Task 19: a command's `category` is an id, not text (its names are keys), so the category
+  // lines left layout/commands.ts (-9), panels/preview/commands.ts (-17) and safe-zones.ts (-6)
+  "layout/commands.ts": 8,
   "layout/seams.ts": 1,
   "layout/targets.ts": 3,
   "layout/validate.ts": 1,
@@ -188,18 +184,9 @@ const NOT_YET_SWEPT: Record<string, number> = {
   // text keys now; PreviewPanel's notice line is read as its `text` and its `what`
   "panels/preview/PreviewPanel.tsx": 8,
   "panels/preview/Transport.tsx": 11,
-  "panels/preview/commands.ts": 34,
+  "panels/preview/commands.ts": 17,
   "panels/preview/safe-zones-menu.ts": 1,
-  "panels/preview/safe-zones.ts": 9,
-  "project.ts": 14,
-  "shell/App.tsx": 4,
-  "shell/CrashDialog.tsx": 10,
-  "shell/Dock.tsx": 12,
-  "shell/FileDropOverlay.tsx": 6,
-  "shell/PlaybackStatus.tsx": 4,
-  "shell/ReportViewer.tsx": 22,
-  "shell/StartScreen.tsx": 6,
-  "store.ts": 2,
+  "panels/preview/safe-zones.ts": 3,
 };
 
 /** Every finding of the guard in one file (script or CSS), in the shared finding format. */
@@ -256,7 +243,6 @@ describe("the literal-text guard finds", () => {
     ["a text attribute", '<IconButton text="Fit" />'],
     ["a content attribute", '<Meta content="Kinetic" />'],
     ["an image alt", '<img alt="Logo" />'],
-    ["a menu category", 'registerCommand({ id: "a.b", category: "File" });'],
     ["a confirm", 'confirm("Delete it?");'],
     ["an alert", 'window.alert("Done");'],
     ["a failure helper", 'fail("Couldn\'t show it");'],
@@ -346,6 +332,8 @@ describe("the literal-text guard finds", () => {
 describe("the literal-text guard leaves alone", () => {
   it.each([
     ["a key through t", '<Button title={t("app.open")} />'],
+    // a category is an id of the CommandCategory union; its menu name is a key (menuName)
+    ["a menu category", 'registerCommand({ id: "a.b", category: "File" });'],
     ["a class name", '<div className="k-x" />'],
     ["a value child", "<p>{name}</p>"],
     ["a label from a value", "<IconButton aria-label={label} />"],

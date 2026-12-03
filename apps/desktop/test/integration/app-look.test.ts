@@ -150,7 +150,7 @@ describe("look", () => {
 
   it("tooltips show the shortcut", async () => {
     app = await launchApp({ size: [1280, 800] });
-    // Focus the last menu bar button, then Tab moves on to the start screen's "Open project"
+    // Focus the last menu bar button, then Tab moves on to the start screen's "Open Project…"
     // button, as a keyboard user would.
     await app.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     app.input({ type: "keyDown", keyCode: "Tab" });
@@ -158,7 +158,7 @@ describe("look", () => {
     await vi.waitFor(
       async () =>
         expect(await app?.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
-          "Open project (Ctrl+O)",
+          "Open Project… (Ctrl+O)",
         ),
       { timeout: INPUT_WAIT_MS },
     );
@@ -168,7 +168,7 @@ describe("look", () => {
     );
     expectTipUnder(
       (await app.ui(TIP_PLACE("document.activeElement"))) as TipPlace | null,
-      "Open project (Ctrl+O)",
+      "Open Project… (Ctrl+O)",
     );
   });
 });
@@ -483,7 +483,7 @@ describe("menu highlight", () => {
   it("opened by click: focus moves into the menu, nothing is selected until hover", async () => {
     const a = await open();
     const c =
-      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     a.input({ type: "mouseMove", x: c[0] as number, y: c[1] as number });
     a.input({
@@ -519,7 +519,7 @@ describe("menu highlight", () => {
 
   const clickFile = async (a: AppHarness) => {
     const c =
-      (await a.ui(`(() => { const r = document.querySelector('.k-menubar-btn').getBoundingClientRect();
+      (await a.ui(`(() => { const r = [...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'File').getBoundingClientRect();
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     const [x, y] = [c[0] as number, c[1] as number];
     a.input({ type: "mouseMove", x, y });

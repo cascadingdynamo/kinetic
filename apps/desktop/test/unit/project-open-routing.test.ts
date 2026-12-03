@@ -31,7 +31,7 @@ describe("a failed open takes the right route", () => {
     bridge(async () => ({ ok: false, message: "No project.json in this folder", project: true }));
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput().map((e) => [e.source, e.text])).toEqual([
-      ["Open project", "No project.json in this folder"],
+      ["Open Project…", "No project.json in this folder"],
     ]);
     expect(unseenErrors()).toBe(1);
     expect(useStore.getState().toasts).toHaveLength(0);
@@ -43,7 +43,7 @@ describe("a failed open takes the right route", () => {
     expect(await openProjectFolder("/x")).toBe(false);
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Kinetic hit an internal error",
+      "Internal error. Details are in the diagnostics folder.",
     ]);
     expect(sent).toHaveLength(1);
   });
@@ -80,7 +80,7 @@ describe("one route for every way of opening", () => {
       message: "No project.json in this folder",
       slot: "actions",
     });
-    expect(listOutput().map((e) => e.source)).toEqual(["Open project"]);
+    expect(listOutput().map((e) => e.source)).toEqual(["Open Project…"]);
     expect(useStore.getState().toasts).toHaveLength(0);
   });
 
@@ -98,7 +98,7 @@ describe("one route for every way of opening", () => {
     expect(getStartFailure()).toBeNull();
     expect(listOutput()).toHaveLength(0);
     expect(useStore.getState().toasts.map((t) => t.text)).toEqual([
-      "Kinetic hit an internal error",
+      "Internal error. Details are in the diagnostics folder.",
     ]);
   });
 

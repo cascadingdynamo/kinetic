@@ -44,6 +44,11 @@
   color: var(--k-dim);
   font-size: var(--k-text-xs);
 }
+/* an on/off command that is on ("Full Screen"), the menus' check; off: nothing, the title keeps its room */
+.k-palette-check {
+  display: inline-flex;
+  flex: none;
+}
 .k-palette-cat {
   /* dim, not faint: faint is under 4.5:1 on the highlighted row (panel-2 under --k-press) */
   color: var(--k-dim);

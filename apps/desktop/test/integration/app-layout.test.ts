@@ -104,13 +104,14 @@ async function openMenuBar(a: AppHarness, title: string) {
 }
 async function menuLabels(a: AppHarness): Promise<string[]> {
   return (await a.ui(
-    "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent)",
+    // the label, not the check column a menu with an on/off item (Window's Full Screen) has
+    "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)",
   )) as string[];
 }
 async function clickMenuItem(a: AppHarness, label: string) {
   const ok = await a.ui(
-    `(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
-       .find(b => b.firstChild.textContent === ${JSON.stringify(label)});
+    `(() => { const b = [...document.querySelectorAll('[role=menu] [role^=menuitem]')]
+       .find(b => b.querySelector('.k-menu-label').textContent === ${JSON.stringify(label)});
        if (!b || b.getAttribute('aria-disabled') === 'true') return false; b.click(); return true; })()`,
   );
   expect(ok, `menu item "${label}"`).toBe(true);
@@ -1140,7 +1141,7 @@ describe.each([
     ).toBe("flex");
   });
 
-  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't ask again' persists", async (ctx) => {
+  it("Compact is suggested once when the window is narrower than 1400 px; 'Don't Ask Again' persists", async (ctx) => {
     const a = await start(tmpUserData());
     await needsFullSize(a, ctx);
     const SUGGESTION = `[...document.querySelectorAll('.k-toast')].filter(t => t.textContent.includes("Use Compact"))`;
@@ -1157,7 +1158,7 @@ describe.each([
     await a.settle(); // the page's resize handling has run and rendered
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(1);
     await a.ui(
-      `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't ask again").click()`,
+      `[...${SUGGESTION}[0].querySelectorAll('button')].find(b => b.textContent === "Don't Ask Again").click()`,
     );
     await until(a, "window.kinetic.state.get().then(s => s.dismissedCompactHint === true)");
     expect(await a.ui(`${SUGGESTION}.length`)).toBe(0);
@@ -1183,6 +1184,36 @@ describe.each([
     await openMenuBar(a, "Layout");
     expect(await menuLabels(a)).toContain("“Mine” layout (saved)");
     press(a, "Escape");
+
+    // E24: the same name again turns Save into Replace and shows the hint, in place: the button
+    // keeps its width and the hint its line, so nothing in the dialog moves
+    await sleep(350);
+    await openMenuBar(a, "Layout");
+    await clickMenuItem(a, "Save layout as preset…");
+    await until(a, "document.activeElement?.tagName === 'INPUT'");
+    const SAVE = "document.querySelector('[data-save-button]')";
+    const NOTE = "document.querySelector('[data-save-preset] .k-field-error--line')";
+    const look = () =>
+      a.ui(
+        `(() => { const b = ${SAVE}.getBoundingClientRect(), n = ${NOTE}.getBoundingClientRect(); return { text: ${SAVE}.innerText.trim(), hint: ${NOTE}.textContent, w: b.width, x: b.x, nh: n.height, ny: n.y }; })()`,
+      ) as Promise<{ text: string; hint: string; w: number; x: number; nh: number; ny: number }>;
+    type(a, "Min");
+    await until(a, `document.querySelector('[data-save-preset] input').value === "Min"`);
+    const fresh = await look();
+    expect(fresh.text).toBe("Save");
+    expect(fresh.hint).toBe("");
+    type(a, "e");
+    await until(a, `${SAVE}.innerText.trim() === "Replace"`);
+    const same = await look();
+    expect(same.hint).toBe("Replaces the saved “Mine” layout.");
+    expect(same.w).toBe(fresh.w);
+    expect(same.x).toBe(fresh.x);
+    expect(same.nh).toBe(fresh.nh);
+    expect(same.ny).toBe(fresh.ny);
+    expect(await a.ui(`${SAVE}.textContent.includes("Save")`)).toBe(true); // held, not shown
+    press(a, "Enter");
+    await until(a, "!document.querySelector('dialog[open]')");
+    await until(a, `window.__kineticTest.toasts().includes("Layout “Mine” replaced")`);
 
     const b = await relaunch(a);
     await b.ui(`${L}.reset()`);

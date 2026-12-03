@@ -753,7 +753,7 @@ export const TEXT_PROPS = [
  * Object keys whose value is shown text: the props above except `alt` and `content` (as keys they
  * are a key map and CSS), and these.
  */
-export const TEXT_KEYS = ["description", "message", "category", "what", "fix", "disabledReason"];
+export const TEXT_KEYS = ["description", "message", "what", "fix", "disabledReason"];
 const OBJECT_TEXT_KEYS = [
   ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),
   ...TEXT_KEYS,

@@ -4,13 +4,19 @@
  * one shortcut and one implementation.
  */
 
+import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { reportListener } from "../listeners.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
-/** "Settings" holds the user-level settings commands, apart from File's project items (owner): a
-    palette group only for now, its commands all `menu: false`. */
+/**
+ * A command's menu (and palette group): an id, never shown. Its name is a key (`menuName`,
+ * `groupName`). "Settings" holds the app's own items, apart from File's project items (owner): in
+ * the menu bar it is the first menu, named "Kinetic" (on macOS the system's app menu: still this
+ * one definition); in the palette and the shortcut list it is the "Settings" group, with one entry
+ * per setting (those are `menu: false`).
+ */
 export type CommandCategory =
   | "File"
   | "Edit"
@@ -38,6 +44,9 @@ export interface Command {
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
   menu?: false;
+  /** An on/off state: the menu item and the palette entry show a check while it returns true
+      ("Full Screen"). Read when shown. */
+  checked?: () => boolean;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -60,7 +69,7 @@ const KEY_OWNERS = new Map<string, string>(
   ).map(([k, id]) => [canonicalShortcut(k), id]),
 );
 
-/** Menu order; categories with no available command are left out of the menu bar. */
+/** Group order in the palette and the shortcut list. */
 export const CATEGORY_ORDER: CommandCategory[] = [
   "File",
   "Edit",
@@ -71,6 +80,40 @@ export const CATEGORY_ORDER: CommandCategory[] = [
   "Settings",
   "Help",
 ];
+
+/** Menu bar order: the app's own menu (Kinetic) first. Menus with no available command are left out. */
+export const MENU_ORDER: CommandCategory[] = [
+  "Settings",
+  ...CATEGORY_ORDER.filter((c) => c !== "Settings"),
+];
+
+/** The menu bar's name of a category. Read when shown (the language loads after registration). */
+export function menuName(category: CommandCategory): UiText<"menu"> {
+  switch (category) {
+    case "Settings":
+      return t("menu.kinetic");
+    case "File":
+      return t("menu.file");
+    case "Edit":
+      return t("menu.edit");
+    case "View":
+      return t("menu.view");
+    case "Playback":
+      return t("menu.playback");
+    case "Layout":
+      return t("menu.layout");
+    case "Window":
+      return t("menu.window");
+    case "Help":
+      return t("menu.help");
+  }
+}
+
+/** A category's group name in the palette and the shortcut list: the menu's name, except the
+    Kinetic menu's commands, which are the Settings group there. */
+export function groupName(category: CommandCategory): UiText<"menu"> | UiText<"title"> {
+  return category === "Settings" ? t("command.group.settings") : menuName(category);
+}
 
 const commands = new Map<string, Command>();
 const byShortcut = new Map<string, Command>();

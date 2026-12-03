@@ -233,6 +233,8 @@ export const PROPER_NOUNS: readonly string[] = [
   "Timeline",
   "Inspector",
   "Settings",
+  // the built-in layout presets' names (Layout menu)
+  "Compact",
   "Windows",
   "Linux",
   "JSON",
@@ -276,6 +278,10 @@ export const BUTTON_VERBS: readonly string[] = [
   "Locate",
   "Go",
   "Cancel",
+  "View",
+  "Dismiss",
+  // "Don't Ask Again", "Don't Save" (copy.md)
+  "Don't",
 ];
 
 /** Words a button never is, whatever follows. */

@@ -3,7 +3,9 @@
  * `labelledBy` names it by an element outside it (a settings row's label): no label or hint of
  * its own then. `reserveError` keeps the error line's height (`--k-field-error-h`) whether or
  * not there is an error, so an error appearing or clearing moves nothing; the line is the error
- * icon and the words, one line, and is the field's description while it shows.
+ * icon and the words, one line, and is the field's description while it shows. With its own
+ * label, a hint shows in that line while there is no error (a hint that comes and goes, such as
+ * Save Layout Preset's "Replaces the saved … layout.", moves nothing either).
  */
 import { type ReactNode, useId } from "react";
 import { ErrorIcon } from "../icons.js";
@@ -90,7 +92,7 @@ export function TextField({
           : {})}
       aria-labelledby={labelledBy}
       aria-invalid={error ? true : undefined}
-      aria-describedby={idList((reserveError ? error : note) && `${id}-note`, describedBy)}
+      aria-describedby={idList(note && `${id}-note`, describedBy)}
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
@@ -119,12 +121,21 @@ export function TextField({
         </div>
       )}
       {reserveError ? (
-        <span id={error ? `${id}-note` : undefined} className="k-field-error k-field-error--line">
-          {error && (
+        <span
+          id={note ? `${id}-note` : undefined}
+          className={
+            error || !note
+              ? "k-field-error k-field-error--line"
+              : "k-field-hint k-field-error--line"
+          }
+        >
+          {error ? (
             <>
               <ErrorIcon size="sm" />
               <span className="k-field-error-text">{error}</span>
             </>
+          ) : (
+            note && <span className="k-field-error-text">{note}</span>
           )}
         </span>
       ) : (

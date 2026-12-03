@@ -6,7 +6,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { coreSetting } from "../../shared/settings/core.js";
-import { t } from "../../shared/strings/index.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
   layout,
@@ -27,7 +27,6 @@ export const AUTOSAVE_MS = 300;
 export const COMPACT_BELOW = 1400;
 /** Saved layout presets: a setting (user scope); the layout itself is state. */
 const PRESETS = coreSetting("kinetic.layout.presets", "json");
-const COMPACT_TEXT = "The Compact layout fits this window better.";
 
 export function Dock() {
   const ref = useRef<HTMLDivElement>(null);
@@ -103,10 +102,10 @@ function suggestCompactOnce(
     if (asked || window.innerWidth >= COMPACT_BELOW) return;
     asked = true;
     window.removeEventListener("resize", check);
-    toast(COMPACT_TEXT, "info", [
-      { label: "Use Compact", run: () => layout.applyPreset("Compact") },
+    toast(t("layout.compact.suggest"), "info", [
+      { label: t("layout.compact.use"), run: () => layout.applyPreset("Compact") },
       {
-        label: "Don't ask again",
+        label: t("layout.compact.dismiss"),
         run: () => void window.kinetic.state.update({ dismissedCompactHint: true }),
       },
     ]);
@@ -116,10 +115,17 @@ function suggestCompactOnce(
   return () => window.removeEventListener("resize", check);
 }
 
+/** The name typed in Save Layout Preset, trimmed, and whether saving replaces a saved preset (E24). */
+export function presetName(typed: string, saved: readonly { name: string }[]) {
+  const name = typed.trim();
+  return { name, replacing: name !== "" && saved.some((p) => p.name === name) };
+}
+
 function SavePresetDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [name, setName] = useState("");
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<UiText<"errorFix"> | undefined>();
   const toast = useStore((s) => s.toast);
+  const typed = presetName(name, open ? layout.userPresets() : []);
 
   useEffect(() => {
     if (!open) return;
@@ -132,43 +138,57 @@ function SavePresetDialog({ open, onClose }: { open: boolean; onClose: () => voi
   }, [open]);
 
   const save = () => {
-    const n = name.trim();
-    if (!n) return setError("Type a name for this layout.");
+    const { name: n, replacing } = presetName(name, layout.userPresets());
+    if (!n) return setError(t("layout.save.noName"));
     if ((BUILT_IN_PRESETS as readonly string[]).includes(n)) {
-      return setError(`“${n}” is a built-in layout. Pick another name.`);
+      return setError(t("layout.save.builtIn", { name: userText(n) }));
     }
-    const replacing = layout.userPresets().some((p) => p.name === n);
     layout.savePreset(n);
     onClose();
+    const shown = userText(n);
     toast(
-      replacing ? `Layout “${n}” updated.` : `Layout “${n}” saved. Find it in the Layout menu.`,
+      replacing
+        ? t("layout.save.replaced", { name: shown })
+        : t("layout.save.saved", { name: shown }),
     );
   };
 
   return (
     <Dialog
       open={open}
-      title="Save layout as preset"
+      title={t("layout.save.title")}
       onClose={onClose}
       footer={
         <>
-          <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" onClick={save}>
-            Save
+          <Button onClick={onClose}>{t("layout.save.cancel")}</Button>
+          <Button variant="primary" onClick={save} data-save-button>
+            {/* Both words hold the button's room, so Save turning into Replace moves nothing;
+                the hidden one is not read. */}
+            <span className="k-swap">
+              <span className={typed.replacing ? "k-swap-word k-swap-word--off" : "k-swap-word"}>
+                {t("layout.save.save")}
+              </span>
+              <span className={typed.replacing ? "k-swap-word" : "k-swap-word k-swap-word--off"}>
+                {t("layout.save.replace")}
+              </span>
+            </span>
           </Button>
         </>
       }
     >
       <div data-save-preset>
         <TextField
-          label="Name"
+          label={t("layout.save.name")}
           value={name}
           onChange={(v) => {
             setName(v);
             setError(undefined);
           }}
-          placeholder="e.g. Review"
-          hint="Saving under an existing name replaces that layout."
+          // the hint's line is always there: an error, the Replace hint, or empty (E24)
+          reserveError
+          {...(typed.replacing
+            ? { hint: t("layout.save.replaces", { name: userText(typed.name) }) }
+            : {})}
           error={error}
           onEnter={save}
         />

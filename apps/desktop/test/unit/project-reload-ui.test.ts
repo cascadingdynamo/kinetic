@@ -1,7 +1,7 @@
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
-import { connectProject, reloadToast, titleFor } from "../../src/ui/project.js";
+import { connectProject, reloadLines, reloadToast, titleFor } from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 
 const bad: Problem = { severity: "error", code: "json-syntax", message: "x", path: [] };
@@ -20,34 +20,41 @@ const payload = (over: Partial<ProjectPayload> = {}): ProjectPayload => ({
   ...over,
 });
 
-describe("reloadToast", () => {
-  it("says what changed", () => {
-    expect(reloadToast(payload({ changed: ["project.json"] }))?.text).toBe("project.json reloaded");
-    expect(
-      reloadToast(payload({ changed: ["components/A.ts", "components/lib/b.ts"] }))?.text,
-    ).toBe("2 components rebuilt");
-    expect(reloadToast(payload({ changed: ["components/A.ts"] }))?.text).toBe(
+describe("a reload that worked: no toast, Output says what changed (E22)", () => {
+  it("one Output line per kind of file, and no toast", () => {
+    const lines = (changed: string[]) => reloadLines(payload({ changed }));
+    expect(lines(["project.json"])).toEqual(["project.json reloaded"]);
+    expect(lines(["components/A.ts", "components/lib/b.ts"])).toEqual(["2 components rebuilt"]);
+    expect(lines(["components/A.ts"])).toEqual(["1 component rebuilt"]);
+    expect(lines(["project.json", "components/A.ts"])).toEqual([
+      "project.json reloaded",
       "1 component rebuilt",
-    );
-    expect(reloadToast(payload({ changed: ["project.json", "components/A.ts"] }))?.text).toBe(
-      "project.json reloaded · 1 component rebuilt",
-    );
-    expect(reloadToast(payload({ changed: ["assets/a.png"] }))?.text).toBe("1 asset reloaded");
+    ]);
+    expect(lines(["assets/a.png"])).toEqual(["1 asset reloaded"]);
+    expect(lines([])).toEqual(["Project reloaded"]);
+    for (const changed of [["project.json"], ["components/A.ts"], ["assets/a.png"], []])
+      expect(reloadToast(payload({ changed }))).toBeNull();
   });
+  it("an open, a broken change or a gone folder adds no reload line", () => {
+    expect(reloadLines(payload({ reason: "open" }))).toEqual([]);
+    expect(reloadLines(payload({ load: null, problems: [bad] }))).toEqual([]);
+    expect(reloadLines(payload({ load: null, reason: "gone" }))).toEqual([]);
+  });
+});
+
+describe("reloadToast: only a failure is said", () => {
   it("a broken change says the last good version is showing", () => {
     expect(reloadToast(payload({ load: null, problems: [bad] }))).toEqual({
-      text: "Project has errors · showing the last good version",
+      text: "Project has errors, showing the last good version",
       tone: "bad",
     });
   });
   it("a version that renders with errors is not 'showing the last good version'", () => {
-    expect(reloadToast(payload({ problems: [bad], changed: ["project.json"] }))?.text).toBe(
-      "project.json reloaded",
-    );
+    expect(reloadToast(payload({ problems: [bad], changed: ["project.json"] }))).toBeNull();
   });
   it("folder gone and open", () => {
     expect(reloadToast(payload({ load: null, reason: "gone" }))?.text).toBe(
-      "Project folder is gone · showing the last good version",
+      "Project folder is gone, showing the last good version",
     );
     expect(reloadToast(payload({ reason: "open" }))).toBeNull();
   });
@@ -55,8 +62,8 @@ describe("reloadToast", () => {
 
 describe("window title", () => {
   it("titleFor", () => {
-    expect(titleFor("p")).toBe("p · Kinetic");
-    expect(titleFor("p", true)).toBe("p · Kinetic — errors");
+    expect(titleFor("p")).toBe("p – Kinetic");
+    expect(titleFor("p", true)).toBe("p (Errors) – Kinetic");
     expect(titleFor(null, true)).toBe("Kinetic");
   });
 
@@ -90,10 +97,10 @@ describe("window title", () => {
 
   it("updates when only the problems change, and back", () => {
     push(payload({ reason: "open" }));
-    expect(titles.at(-1)).toBe("p · Kinetic");
+    expect(titles.at(-1)).toBe("p – Kinetic");
     push(payload({ load: null, problems: [bad] }));
-    expect(titles.at(-1)).toBe("p · Kinetic — errors");
+    expect(titles.at(-1)).toBe("p (Errors) – Kinetic");
     push(payload());
-    expect(titles.at(-1)).toBe("p · Kinetic");
+    expect(titles.at(-1)).toBe("p – Kinetic");
   });
 });
