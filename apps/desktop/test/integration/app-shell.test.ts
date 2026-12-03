@@ -1,12 +1,11 @@
 /** The window app: one secure UI window opened from the custom scheme, and the CLI still works. */
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AppHarness, INPUT_WAIT_MS, launchApp, newProfileDir } from "./app-harness.js";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
@@ -106,7 +105,7 @@ describe("window state", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 

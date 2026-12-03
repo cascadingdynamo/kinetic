@@ -3,13 +3,14 @@
  * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const example = join(desktopDir, "..", "..", "examples", "hello-short");
@@ -19,7 +20,7 @@ const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 const temp = (): string => {
   const d = mkdtempSync(join(tmpdir(), "kinetic-open-"));
@@ -202,7 +203,7 @@ describe("a project that won't open, with the start screen up", () => {
     app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
     await until(app, `!${START}`);
     await app.quit();
-    rmSync(dir, { recursive: true, force: true });
+    removeTestDir(dir);
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
     await until(app, `${ERROR}?.textContent.includes("Check that the folder still exists")`);

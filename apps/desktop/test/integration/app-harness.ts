@@ -3,12 +3,12 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
-import { startDriver } from "./electron-harness.js";
+import { startDriver, withNotes } from "./electron-harness.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -246,16 +246,14 @@ export async function launchApp(o: {
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
-  // A profile the harness made goes when the app has exited, however it ended.
-  const dropOwnDir = () => {
-    if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
-  };
   const started = Date.now();
   let firstFrameMs: number | null = null;
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
     ...(o.gpuHoldMs ? { gpuHoldMs: o.gpuHoldMs } : {}),
+    // a profile the harness made goes with the app, however it ended (`tearDown`)
+    ...(ownDir ? { ownedDirs: [userDataDir] } : {}),
     env: {
       // golden shots must not move with the latest git tag (the status bar shows the version)
       KINETIC_TEST_APP_VERSION: "0.0.0-test",
@@ -271,9 +269,6 @@ export async function launchApp(o: {
       ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
       ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
-  }).catch((e: unknown) => {
-    dropOwnDir();
-    throw e;
   });
 
   // Messages to the driver are ordered, so fire-and-forget keeps events in sequence. While an
@@ -454,15 +449,12 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
-      dropOwnDir();
     },
     async kill() {
       await driver.kill();
-      dropOwnDir();
     },
     async quit() {
       await driver.quit();
-      dropOwnDir();
     },
   };
   try {
@@ -499,9 +491,13 @@ export async function launchApp(o: {
       );
     }
   } catch (e) {
-    // the caller never gets the harness, so nothing else would quit this app
-    await harness.quit().catch(() => {});
-    throw e;
+    // the caller never gets the harness, so nothing else would quit this app; a quit that
+    // fails is a note after the launch's own error, never in its place
+    const notes: string[] = [];
+    await harness.quit().catch((q: unknown) => {
+      notes.push(q instanceof Error ? q.message : String(q));
+    });
+    throw e instanceof Error ? withNotes(e, notes) : e;
   }
   return harness;
 }

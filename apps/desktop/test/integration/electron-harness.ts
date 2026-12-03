@@ -154,6 +154,68 @@ export async function processesGone(pids: number[], boundMs: number): Promise<vo
   }
 }
 
+/**
+ * Removes a test folder (a profile, a diagnostics folder, a temp copy). Tried again for a while:
+ * on Windows a file can stay held a moment after its process has ended (the scanner). Every
+ * integration test removes its folders through this.
+ */
+export function removeTestDir(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 30, retryDelay: 100 });
+}
+
+/** The steps of ending one app, for `tearDown`. */
+export interface TeardownSteps {
+  /** Ends the app (quit, kill, a signal) once its browser process has exited; may give the
+      app's processes, as the app reported them at the end. */
+  stop(): Promise<number[] | undefined>;
+  /** The app's processes as last reported (at its start). */
+  pids(): number[];
+  /** Resolves once none of `pids` runs (`processesGone`). */
+  gone(pids: number[]): Promise<void>;
+  /** Removes one folder (`removeTestDir`). */
+  remove(dir: string): void;
+  /** The folders the harness made for this app, removed last. */
+  dirs: string[];
+}
+
+/**
+ * The one way the harness ends an app, however it ends (quit, kill, a signal, a launch that
+ * failed or timed out): stop it, wait until every process of it has ended (on Windows they hold
+ * files in the profile until then), then remove its folders. Every step runs even if one before
+ * it failed; what failed comes back as notes, never thrown, so a cleanup can't take the place of
+ * the error a test should see (`withNotes`).
+ */
+export async function tearDown(s: TeardownSteps): Promise<string[]> {
+  const notes: string[] = [];
+  const say = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  let pids = s.pids();
+  try {
+    const reported = await s.stop();
+    if (reported) pids = [...new Set([...pids, ...reported])];
+  } catch (e) {
+    notes.push(`stopping the app: ${say(e)}`);
+  }
+  try {
+    await s.gone(pids);
+  } catch (e) {
+    notes.push(say(e));
+  }
+  for (const dir of s.dirs) {
+    try {
+      s.remove(dir);
+    } catch (e) {
+      notes.push(`removing ${dir}: ${say(e)}`);
+    }
+  }
+  return notes;
+}
+
+/** `e` with the cleanup's notes after its own message (its message stays first). */
+export function withNotes(e: Error, notes: readonly string[]): Error {
+  if (notes.length > 0) e.message += `\n(cleanup afterwards: ${notes.join("; ")})`;
+  return e;
+}
+
 export async function startDriver(
   o: {
     script?: string;
@@ -161,6 +223,8 @@ export async function startDriver(
     args?: string[];
     /** Test of the harness only: hold the GPU process at its start this long (see gpuHoldMs). */
     gpuHoldMs?: number;
+    /** Folders that go with this app (its profile), removed once all its processes have ended. */
+    ownedDirs?: string[];
   } = {},
 ): Promise<Driver> {
   buildOnce();
@@ -169,11 +233,11 @@ export async function startDriver(
   const given = o.env?.KINETIC_DIAGNOSTICS_DIR;
   const diagDir = given ?? mkdtempSync(join(tmpdir(), "kinetic-diag-"));
   const env = { ...process.env, ...o.env, KINETIC_DIAGNOSTICS_DIR: diagDir };
-  // A diagnostics folder the driver made goes once Electron has exited, however it ended.
-  const dropDiag = () => {
-    if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
-      rmSync(diagDir, { recursive: true, force: true });
-  };
+  // A diagnostics folder the driver made goes with the app (`tearDown`), however it ended.
+  const owned = [
+    ...(o.ownedDirs ?? []),
+    ...(!given && !process.env.KEEP_TEST_DIAGNOSTICS ? [diagDir] : []),
+  ];
   const hold = gpuHoldMs(process.env, o.gpuHoldMs);
   const child: ChildProcess = spawn(
     electron,
@@ -200,6 +264,32 @@ export async function startDriver(
   const waiting = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
   let nextId = 1;
   let started = false;
+  // The app's processes as it last reported them (each message from the driver carries them).
+  let knownPids: number[] = [];
+  const exited = new Promise<void>((r) => child.once("exit", () => r()));
+  const ended = () => child.exitCode !== null || child.signalCode !== null;
+  /** Kills the browser process (unless it has exited) and waits for its exit. */
+  const killNow = async () => {
+    if (!ended()) child.kill("SIGKILL");
+    await exited;
+  };
+  let torn: Promise<string[]> | undefined;
+  /** Ends the app once, by `stop`, through `tearDown`; a second call gets the first's notes. */
+  const end = (stop: () => Promise<number[] | undefined>) => {
+    torn ??= tearDown({
+      stop,
+      pids: () => knownPids,
+      gone: (pids) => processesGone(pids, PROCESSES_GONE_MS),
+      remove: removeTestDir,
+      dirs: owned,
+    });
+    return torn;
+  };
+  /** Ends the app; for a test's own quit or kill, a cleanup that failed fails it. */
+  const endOrThrow = async (stop: () => Promise<number[] | undefined>) => {
+    const notes = await end(stop);
+    if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
+  };
   await new Promise<void>((resolve, reject) => {
     // A launch that fails is ended, and rejects only once Electron has exited and its diagnostics
     // folder is gone: rejected at once, the test file could end (and its worker with it) before
@@ -214,10 +304,13 @@ export async function startDriver(
       (m: {
         ready?: boolean;
         startError?: string;
+        pids?: number[];
         id?: number;
         result?: unknown;
         error?: unknown;
       }) => {
+        // every message from the driver carries the app's processes as they are then
+        if (m.pids) knownPids = m.pids;
         if (m.startError !== undefined && !started) {
           clearTimeout(t);
           failed = `driver did not start: ${m.startError}\n${err}`;
@@ -239,7 +332,6 @@ export async function startDriver(
     );
     child.on("exit", (code) => {
       clearTimeout(t);
-      if (!started) dropDiag();
       // the dist note at exit: a rebuild mid-launch is the likeliest cause of either failure
       const e =
         failed !== undefined
@@ -247,9 +339,15 @@ export async function startDriver(
           : new Error(
               `electron exited (${code}):\n${err}${displayHint(err, env)}${distChangedNote(desktopDir)}`,
             );
-      reject(e);
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();
+      if (started) {
+        reject(e);
+        return;
+      }
+      // a launch that failed: its processes end and its folders go before it rejects, and a
+      // cleanup that fails is a note after the launch's own error, never in its place
+      void end(async () => undefined).then((notes) => reject(withNotes(e, notes)));
     });
   });
   const driver: Driver = {
@@ -263,32 +361,31 @@ export async function startDriver(
       });
     },
     async signal(sig) {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      const exited = new Promise((r) => child.once("exit", r));
-      child.kill(sig);
-      const t = setTimeout(() => child.kill("SIGKILL"), 8000);
-      await exited;
-      clearTimeout(t);
-      dropDiag();
+      await endOrThrow(async () => {
+        if (!ended()) child.kill(sig);
+        const t = setTimeout(() => child.kill("SIGKILL"), 8000);
+        await exited;
+        clearTimeout(t);
+        return undefined;
+      });
     },
     async kill() {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      const exited = new Promise((r) => child.once("exit", r));
-      child.kill("SIGKILL");
-      await exited;
-      dropDiag();
+      await endOrThrow(async () => {
+        await killNow();
+        return undefined;
+      });
     },
     async quit() {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      const exited = new Promise((r) => child.once("exit", r));
-      const r = await driver.call<{ pids?: number[] }>({ cmd: "quit" }).catch(() => ({}));
-      const t = setTimeout(() => child.kill("SIGKILL"), 5000);
-      await exited;
-      clearTimeout(t);
-      // The app's other processes end a little after the browser process; until they have, on
-      // Windows, its files can't be removed (EPERM).
-      await processesGone((r as { pids?: number[] }).pids ?? [], PROCESSES_GONE_MS);
-      dropDiag();
+      await endOrThrow(async () => {
+        if (ended()) return undefined;
+        const r = await driver.call<{ pids?: number[] }>({ cmd: "quit" }).catch(() => ({}));
+        const t = setTimeout(() => child.kill("SIGKILL"), 5000);
+        await exited;
+        clearTimeout(t);
+        // The app's other processes end a little after the browser process; until they have,
+        // on Windows, its files can't be removed (EPERM): `tearDown` waits for them.
+        return (r as { pids?: number[] }).pids;
+      });
     },
   };
   return driver;

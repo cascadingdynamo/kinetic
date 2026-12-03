@@ -3,7 +3,7 @@
  * focus, and the shell frame. Set KINETIC_LOOK_SHOTS=<folder> to also save screenshots of the
  * kit showcase (#kit) at 1280x800 and 4K, for reviewing the look.
  */
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +16,7 @@ import {
   OPEN_WAIT_MS,
   tabInto,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 /** Where the open tooltip is drawn, against `control` (a page expression for the element it
     labels): the gap under the control, whether it lies inside the window, whether it is visible,
@@ -56,7 +57,7 @@ const profiles: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of profiles.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of profiles.splice(0)) removeTestDir(d);
 });
 
 describe("look", () => {
@@ -110,7 +111,7 @@ describe("look", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 
@@ -649,7 +650,7 @@ describe.skipIf(!shots).each([
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 });

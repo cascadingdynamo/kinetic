@@ -10,7 +10,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -26,7 +25,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const desktopDir = join(here, "..", "..");
@@ -38,7 +37,7 @@ const apps: AppHarness[] = [];
 const temps: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit().catch(() => {});
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 function temp(): string {

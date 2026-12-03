@@ -14,6 +14,7 @@ import {
   launchApp,
   newProfileDir,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -479,8 +480,8 @@ describe("settings dialog", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(locales, { recursive: true, force: true });
+      removeTestDir(dir);
+      removeTestDir(locales);
     }
   });
 
@@ -527,8 +528,8 @@ describe("settings dialog", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(locales, { recursive: true, force: true });
+      removeTestDir(dir);
+      removeTestDir(locales);
     }
   });
 
@@ -641,8 +642,8 @@ describe("settings dialog", () => {
         app = undefined;
       }
     } finally {
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(locales, { recursive: true, force: true });
+      removeTestDir(dir);
+      removeTestDir(locales);
     }
   });
 
@@ -678,7 +679,7 @@ describe("settings dialog", () => {
           `document.querySelector('${row(INCLUDE)} [role=switch]').getAttribute('aria-checked') === 'true'`,
         );
       } finally {
-        rmSync(file, { recursive: true, force: true });
+        removeTestDir(file);
         if (saved) writeFileSync(file, saved);
       }
     },
@@ -933,7 +934,7 @@ describe("the language (plan Task 8)", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
+      removeTestDir(dir);
     }
   });
 
@@ -952,7 +953,7 @@ describe("the language (plan Task 8)", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
+      removeTestDir(dir);
     }
   });
 });
@@ -1019,8 +1020,8 @@ describe("settings import and export (plan Task 11)", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(out, { recursive: true, force: true });
+      removeTestDir(dir);
+      removeTestDir(out);
     }
   });
 
@@ -1088,8 +1089,8 @@ describe("settings import and export (plan Task 11)", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(dir, { recursive: true, force: true });
-      rmSync(out, { recursive: true, force: true });
+      removeTestDir(dir);
+      removeTestDir(out);
     }
   });
 });

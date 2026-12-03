@@ -3,7 +3,7 @@
  * the tab menu, the Compact suggestion and the dividers. Set KINETIC_LOOK_SHOTS=<folder> to save
  * screenshots of the Edit preset and of the open tab menu.
  */
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -17,12 +17,13 @@ import {
   STRIP_NOW,
   shiftedFrames,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit();
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

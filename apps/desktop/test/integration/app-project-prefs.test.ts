@@ -4,18 +4,19 @@
  * holds Undo and Redo. Ctrl+Z in a text field undoes the typing, never the project. The project is
  * a copy of hello-short in a temp folder.
  */
-import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {

@@ -5,7 +5,7 @@
  * closes it. Nothing in the strip moves as it narrows or when the list opens.
  * Set KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the open list.
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -19,6 +19,7 @@ import {
   STRIP_NOW,
   shiftedFrames,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 afterEach(async () => {
@@ -1002,7 +1003,7 @@ describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
     } finally {
       // the app goes before its profile folder does
       for (const x of apps.splice(0)) await x.quit();
-      rmSync(dir, { recursive: true, force: true });
+      removeTestDir(dir);
     }
   });
 });

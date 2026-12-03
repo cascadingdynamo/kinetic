@@ -24,6 +24,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
@@ -33,7 +34,7 @@ const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 function temp(): string {
   const d = mkdtempSync(join(tmpdir(), "kinetic-checks-"));

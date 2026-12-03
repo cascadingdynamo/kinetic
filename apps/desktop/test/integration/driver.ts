@@ -148,15 +148,19 @@ app.whenReady().then(async () => {
         await host.close();
         await diagnostics.flush();
         setTimeout(() => app.exit(0), 50);
-        return { ok: true };
+        // every process of the app: the harness waits for them all (`tearDown`)
+        return { ok: true, pids: app.getAppMetrics().map((m) => m.pid) };
     }
   };
 
   process.on("message", (m: Cmd) => {
+    // each reply carries the app's processes now: the harness waits for them all when it ends
+    // the app, however it ends (`tearDown`)
     handle(m).then(
-      (result) => send({ id: m.id, result }),
-      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+      (result) => send({ id: m.id, result, pids: app.getAppMetrics().map((m) => m.pid) }),
+      (e: unknown) =>
+        send({ id: m.id, error: errInfo(e), pids: app.getAppMetrics().map((m) => m.pid) }),
     );
   });
-  send({ ready: true });
+  send({ ready: true, pids: app.getAppMetrics().map((m) => m.pid) });
 });

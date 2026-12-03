@@ -5,15 +5,7 @@
  * Show Safe Zones Folder, and no content shift. At 1280×800 and 2259×1271. Each test opens its
  * own copy of hello-short, so a remembered set never leaks into another test or the repo.
  */
-import {
-  cpSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -25,12 +17,13 @@ import {
   newProfileDir,
   tabInto,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit().catch(() => {});
-  for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of dirs.splice(0)) removeTestDir(d);
 });
 
 const STORE = "window.__kineticPreview.store.getState()";

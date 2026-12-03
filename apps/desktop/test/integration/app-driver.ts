@@ -477,9 +477,11 @@ startWindowApp({
     }
   };
   process.on("message", (m: Cmd) => {
+    // each reply carries the app's processes now: the harness waits for them all when it ends
+    // the app, however it ends (`tearDown`)
     handle(m).then(
-      (result) => send({ id: m.id, result }),
-      (e: unknown) => send({ id: m.id, error: errInfo(e) }),
+      (result) => send({ id: m.id, result, pids: appPids() }),
+      (e: unknown) => send({ id: m.id, error: errInfo(e), pids: appPids() }),
     );
   });
   // A page that loads but never mounts its shell fails the launch by name, before the
@@ -491,12 +493,13 @@ startWindowApp({
       mountReport.send(wc, (why) =>
         process.send?.({
           startError: `the page loaded but the shell never mounted (no project:listening) in ${NEVER_MOUNTED_MS} ms; ${why}`,
+          pids: appPids(),
         }),
       ),
     NEVER_MOUNTED_MS,
   );
   void mountedAfter(0).then(() => {
     clearTimeout(neverMounted);
-    send({ ready: true });
+    send({ ready: true, pids: appPids() });
   });
 });

@@ -10,14 +10,7 @@
  * Deterministic by construction: reduced motion on, fonts loaded, no running animations, the
  * caret hidden, the mouse parked outside the window, and every wait is on a condition.
  */
-import {
-  appendFileSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
@@ -31,6 +24,7 @@ import {
   newProfileDir,
   tabInto,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 import { machineId } from "./machine-id.js";
 import {
   compareShot,
@@ -182,7 +176,7 @@ afterAll(async () => {
       `> [!WARNING]\n> ${skip || "kit snapshots not compared"} (skipped: ${skipped.join(", ")})\n`,
     );
   await app?.quit();
-  rmSync(userDataDir, { recursive: true, force: true });
+  removeTestDir(userDataDir);
 });
 
 describe("kit snapshots", () => {
