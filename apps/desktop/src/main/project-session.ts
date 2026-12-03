@@ -305,8 +305,18 @@ export class ProjectSession {
     this.stopWatching();
   }
 
+  /** Whether any watch is open: the folder's own, or its parent's (see watchParent). */
   get isWatching(): boolean {
-    return this.watcher !== undefined;
+    return this.watcher !== undefined || this.parentWatcher !== undefined;
+  }
+
+  /**
+   * Tests only: closes the folder's own watch and leaves the parent's, as Windows effectively
+   * does for the folder's rename, so Linux runs prove the parent watch too.
+   */
+  closeFolderWatchForTest(): void {
+    this.watcher?.close();
+    this.watcher = undefined;
   }
 
   get isClosed(): boolean {

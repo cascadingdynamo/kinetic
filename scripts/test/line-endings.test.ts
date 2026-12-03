@@ -31,8 +31,10 @@ describe("line endings", () => {
     expect(crlf).toEqual([]);
   });
 
-  it("images and fonts are binary, never converted", () => {
-    const out = git("check-attr", "text", "--", "a.png", "a.ttf");
-    expect(out.trim().split("\n")).toEqual(["a.png: text: unset", "a.ttf: text: unset"]);
+  it("images, fonts, media, archives, wasm and pdf are binary, never converted", () => {
+    const files = ["a.png", "a.ttf", "a.woff2", "a.ico", "a.jpg", "a.mp4", "a.wav", "a.zip"];
+    const more = ["a.wasm", "a.pdf"];
+    const out = git("check-attr", "text", "--", ...files, ...more);
+    expect(out.trim().split("\n")).toEqual([...files, ...more].map((f) => `${f}: text: unset`));
   });
 });

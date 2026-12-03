@@ -278,6 +278,31 @@ describe("ProjectSession watching", () => {
     expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
   });
 
+  it("folder renamed with only the parent's watch left (as on Windows) → 'gone', both watches closed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got, s } = await openCopy();
+    // Windows: the folder's own watch never hears of the folder's rename; only the parent's does
+    s.closeFolderWatchForTest();
+    expect(s.isWatching).toBe(true); // the parent's watch is still open
+    renameSync(dir, `${dir}-moved`);
+    temps.push(`${dir}-moved`);
+    await until("'gone'", () => got.some((p) => p.reason === "gone"));
+    expect(got.filter((p) => p.reason === "gone")).toHaveLength(1);
+    expect(s.isWatching).toBe(false);
+  });
+
+  it("with only the parent's watch left, a write in the folder is not 'gone'", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { dir, got, s } = await openCopy();
+    s.closeFolderWatchForTest();
+    writeFileSync(join(dir, "project.json"), readJson(dir, 4));
+    await new Promise((r) => setImmediate(r));
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(got.some((p) => p.reason === "gone")).toBe(false);
+    s.close();
+    expect(s.isWatching).toBe(false);
+  });
+
   // chmod 0o000 makes nothing unreadable on Windows (nor for root)
   it.skipIf(!canChmod)(
     "a folder that cannot be watched: bounded retries, then one clear problem, no loop",

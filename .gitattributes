@@ -3,5 +3,23 @@
 # a change, and hooks and shell scripts break under sh. The Windows tooling CI job checks out
 # with core.autocrlf=true to keep this true (docs/guide/parallel-work.md, Windows).
 * text=auto eol=lf
+# Binary formats, as one list (never converted, never diffed as text). Add a new binary type here.
 *.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.icns binary
 *.ttf binary
+*.otf binary
+*.woff binary
+*.woff2 binary
+*.mp4 binary
+*.webm binary
+*.mov binary
+*.mp3 binary
+*.wav binary
+*.zip binary
+*.wasm binary
+*.pdf binary

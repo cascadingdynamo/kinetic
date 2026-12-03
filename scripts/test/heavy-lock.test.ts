@@ -423,6 +423,20 @@ describe("winSpawn (how the CLI starts its command on Windows)", () => {
       );
     }
   });
+  it("says what to do instead when it refuses", () => {
+    expect(() => winSpawn(["npm", "run", "a b"], env, on("C:\\node\\npm.CMD"))).toThrow(
+      /only ASCII letters, digits and -\._:\/\\=@\+.*Run the command directly/,
+    );
+  });
+  it("reads a PATH entry written in quotes", () => {
+    const quoted = { ...env, PATH: '"C:\\Quoted Dir";C:\\bin' };
+    const plan = winSpawn(["tool", "x"], quoted, on("C:\\Quoted Dir\\tool.EXE"));
+    expect(plan).toEqual({ file: "C:\\Quoted Dir\\tool.EXE", args: ["x"], shell: false });
+  });
+  it("treats a .bat or .cmd it cannot find as a shim: same rules, same clear refusal", () => {
+    expect(winSpawn(["X.BAT", "run"], env, on())).toEqual({ file: '"X.BAT" run', shell: true });
+    expect(() => winSpawn(["X.bat", "a&b"], env, on())).toThrow(/cannot pass/);
+  });
   it("leaves a name it cannot find to spawn, which reports it", () => {
     expect(winSpawn(["nope", "a"], env, on())).toEqual({ file: "nope", args: ["a"], shell: false });
   });

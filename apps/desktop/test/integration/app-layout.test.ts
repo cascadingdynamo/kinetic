@@ -136,7 +136,8 @@ describe.each([
    */
   const needsFullSize = async (a: AppHarness, ctx: { skip: (note?: string) => void }) => {
     const got = (await a.ui("[screen.availWidth, screen.availHeight]")) as [number, number];
-    if (got[0] < width || got[1] < height)
+    // Windows only: elsewhere a small screen is a broken test setup, and the test must fail
+    if (process.platform === "win32" && (got[0] < width || got[1] < height))
       ctx.skip(
         `the screen (${got[0]}x${got[1]} available) is smaller than this ${width}x${height} window`,
       );

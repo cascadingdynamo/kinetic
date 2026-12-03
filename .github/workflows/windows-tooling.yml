@@ -1,20 +1,10 @@
 name: Windows tooling
 # The dev tooling (hooks, check:fast, the heavy-job lock, the temp guard, the integration runner)
 # on Windows. No developer machine runs it there, so this job is its only Windows coverage
-# (docs/guide/parallel-work.md, Windows). Only when tooling files change.
+# (docs/guide/parallel-work.md, Windows). Pull requests that change tooling files only: a run on
+# main would test the merge result a PR run already tested.
 on:
-  push:
-    branches: [main]
-    paths:
-      - "scripts/**"
-      - ".githooks/**"
-      - "package.json"
-      - "package-lock.json"
-      - "vitest.config.ts"
-      - ".gitattributes"
-      - ".github/workflows/windows-tooling.yml"
   pull_request:
-    # the same list as push
     paths:
       - "scripts/**"
       - ".githooks/**"

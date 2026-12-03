@@ -76,16 +76,22 @@ export function winSpawn(argv, env = process.env, exists = isFile) {
   let found = null;
   if (/[\\/]/.test(name)) found = named(name);
   else {
-    for (const dir of (env.PATH ?? "").split(";")) {
+    for (const entry of (env.PATH ?? "").split(";")) {
+      const dir = entry.replace(/^"(.*)"$/, "$1"); // PATH may hold a folder in quotes
       if (dir && win32.isAbsolute(dir)) found = named(win32.join(dir, name));
       if (found) break;
     }
   }
-  if (!found || !/\.(cmd|bat)$/i.test(found)) return { file: found ?? name, args, shell: false };
+  // a .cmd or .bat named outright but not found still needs cmd.exe (spawn alone gives EINVAL)
+  const shim = found ?? (/\.(cmd|bat)$/i.test(name) ? name : null);
+  if (!shim || !/\.(cmd|bat)$/i.test(shim)) return { file: found ?? name, args, shell: false };
   const bad = args.find((a) => !CMD_SAFE.test(a));
   if (bad !== undefined)
-    throw new Error(`cannot pass ${JSON.stringify(bad)} to ${found} through cmd.exe unchanged`);
-  return { file: [`"${found}"`, ...args].join(" "), shell: true };
+    throw new Error(
+      `cannot pass ${JSON.stringify(bad)} to ${shim} through cmd.exe unchanged (a .cmd or .bat ` +
+        "gets only ASCII letters, digits and -._:/\\=@+). Run the command directly instead.",
+    );
+  return { file: [`"${shim}"`, ...args].join(" "), shell: true };
 }
 
 /** Start time of a process (clock ticks since boot, /proc field 22), or null if it is gone. */
