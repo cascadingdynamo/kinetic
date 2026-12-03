@@ -1,0 +1,54 @@
+/**
+ * MoreButton: opens the list of what a row had no room for (the dock strip's hidden tabs). Its
+ * face is a badge: a chevron and the count. `label` ("2 more tabs") is its accessible name and
+ * its tooltip. It is a menu button (`aria-haspopup`, `expanded`): the caller opens a kit `Menu`
+ * under it in `onOpen`. Not for a fixed set of actions (that is a plain button and a Menu).
+ * Keyboard: Enter, Space or Down opens. A click does not move the keyboard focus to it, so Space
+ * plays again after a mouse click.
+ * Its width is one badge slot ("99+"), so a changing count never moves anything. With a count of
+ * 0 it keeps its place but is hidden: no Tab stop, nothing read, no tooltip.
+ * `className` is for placement only.
+ */
+import type { Ref } from "react";
+import { ChevronDownIcon } from "../icons.js";
+import { Badge, BadgeSlot } from "./Badge.js";
+import { Tooltip } from "./Tooltip.js";
+
+export interface MoreButtonProps {
+  count: number;
+  /** the words: the accessible name and the tooltip ("2 more tabs") */
+  label: string;
+  /** the list is open */
+  expanded: boolean;
+  onOpen: () => void;
+  ref?: Ref<HTMLButtonElement>;
+  className?: string;
+}
+
+export function MoreButton({ count, label, expanded, onOpen, ref, className }: MoreButtonProps) {
+  const empty = count === 0;
+  const cls = ["k-morebtn", empty && "k-morebtn--empty", className].filter(Boolean).join(" ");
+  const button = (
+    <button
+      ref={ref}
+      type="button"
+      className={cls}
+      aria-label={label}
+      aria-haspopup="menu"
+      aria-expanded={expanded}
+      {...(empty ? { "aria-hidden": true, tabIndex: -1 } : {})}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key !== "ArrowDown" || expanded) return;
+        e.preventDefault();
+        onOpen();
+      }}
+    >
+      <BadgeSlot>
+        <Badge tone="dim" icon={<ChevronDownIcon />} count={count} name="more" />
+      </BadgeSlot>
+    </button>
+  );
+  return empty ? button : <Tooltip title={label}>{button}</Tooltip>;
+}

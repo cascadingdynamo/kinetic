@@ -1,0 +1,202 @@
+/* A narrow strip (#93): which tabs it shows, and its overflow button. Dockview's own overflow
+   list is off (it listed the shown tab too, kept a tab half shown and opened at the pointer).
+   Each group's right header action holds the button (TabMore); this file measures the strip and
+   hides the tabs that do not fit whole (`k-tab-out`, layout.css), after tab-fit.ts decides.
+   The button lies over the strip's empty end (it takes no room in the row), so nothing in the
+   strip moves when it comes or goes; once any tab is hidden, the shown tabs keep clear of it. */
+import type { DockviewGroupPanel, IGroupHeaderProps, IHeaderActionsRenderer } from "dockview-core";
+import { type HiddenTab, type MoreSource, mountTabMore } from "./TabMore.js";
+import { fitTabs } from "./tab-fit.js";
+
+/** The class of a tab the strip has no room for (display: none). */
+export const OUT = "k-tab-out";
+
+const tabCells = (list: Element): HTMLElement[] =>
+  [...list.children].filter(
+    (c): c is HTMLElement => c instanceof HTMLElement && c.classList.contains("dv-tab"),
+  );
+
+/** Keyboard focus on panel `panelId`'s tab cell in `root` (where the strip's keys and ring are),
+    on the next frame if it is not there or not shown yet. */
+export function focusTabCell(root: ParentNode, panelId: string, retry = true): void {
+  const tab = root
+    .querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`)
+    ?.closest<HTMLElement>(".dv-tab");
+  if (tab && !tab.classList.contains(OUT)) {
+    // the strip's one Tab stop moves with the keyboard (Dockview's roving tabindex)
+    for (const c of tab.parentElement ? tabCells(tab.parentElement) : []) c.tabIndex = -1;
+    tab.tabIndex = 0;
+    tab.focus({ preventScroll: true });
+    if (document.activeElement === tab) return;
+  }
+  if (retry) requestAnimationFrame(() => focusTabCell(root, panelId, false));
+}
+
+const panelOf = (cell: Element): string | undefined =>
+  cell.querySelector<HTMLElement>(":scope > .k-tab")?.dataset.panel;
+
+/**
+ * Left/Right, Home/End on a focused tab of a strip with hidden tabs: Dockview's tablist would
+ * move the keyboard onto a hidden tab (and lose it); this moves among the shown ones instead.
+ * Returns true when it handled the key.
+ */
+export function stepShownTab(e: KeyboardEvent): boolean {
+  const keys = ["ArrowLeft", "ArrowRight", "Home", "End"];
+  if (!keys.includes(e.key) || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+  const cell = e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+  const list = cell?.parentElement;
+  if (!cell || !list) return false;
+  const all = tabCells(list);
+  if (!all.some((c) => c.classList.contains(OUT))) return false;
+  const shown = all.filter((c) => !c.classList.contains(OUT));
+  const i = shown.indexOf(cell);
+  const last = shown.length - 1;
+  const to =
+    e.key === "Home"
+      ? 0
+      : e.key === "End"
+        ? last
+        : Math.max(0, Math.min(last, i + (e.key === "ArrowRight" ? 1 : -1)));
+  const next = shown[to];
+  if (!next) return false;
+  for (const c of all) c.tabIndex = c === next ? 0 : -1;
+  next.focus();
+  return true;
+}
+
+/** The overflow button of one group's strip (Dockview's right header action). */
+export class TabOverflow implements IHeaderActionsRenderer {
+  readonly element = document.createElement("div");
+  private hidden: readonly HiddenTab[] = [];
+  private readonly listeners = new Set<() => void>();
+  private offs: (() => void)[] = [];
+  private gone = false;
+
+  constructor(private readonly group: DockviewGroupPanel) {
+    this.element.className = "k-tab-more";
+  }
+
+  init(_p: IGroupHeaderProps): void {
+    const g = this.group;
+    const src: MoreSource = {
+      get: () => this.hidden,
+      subscribe: (cb) => {
+        this.listeners.add(cb);
+        return () => this.listeners.delete(cb);
+      },
+      show: (id, keyboard) => {
+        g.panels.find((p) => p.id === id)?.api.setActive();
+        this.fit(); // at once: the tab is in the strip before the keyboard goes to it
+        if (keyboard) focusTabCell(g.element, id);
+      },
+      close: (id) => g.panels.find((p) => p.id === id)?.api.close(),
+      bottom: () => this.head()?.getBoundingClientRect().bottom ?? 0,
+      focusShown: () => {
+        const a = g.activePanel;
+        if (a) focusTabCell(g.element, a.id);
+      },
+    };
+    this.offs.push(mountTabMore(this.element, src));
+    const d = g.api.onDidActivePanelChange(() => this.fit());
+    this.offs.push(() => d.dispose());
+    // Dockview puts this element in the strip right after init.
+    queueMicrotask(() => this.watch());
+  }
+
+  /** The strip (Dockview's header): this element's container's parent. */
+  private head(): HTMLElement | null {
+    const h = this.element.parentElement?.parentElement;
+    return h?.classList.contains("dv-tabs-and-actions-container") ? h : null;
+  }
+
+  private list(): HTMLElement | null {
+    return this.head()?.querySelector<HTMLElement>(".dv-tabs-container") ?? null;
+  }
+
+  private watch(): void {
+    if (this.gone) return;
+    const head = this.head();
+    const list = this.list();
+    if (!head || !list) return;
+    // The strip's width (a resize, a divider), and the tabs (added, closed, moved, renamed, a
+    // badge): measured again before the next paint. Only the strip's own box is observed, which
+    // hiding a tab never changes, so a fit never sets off another.
+    const ro = new ResizeObserver(() => this.fit());
+    ro.observe(head);
+    const mo = new MutationObserver(() => this.fit());
+    mo.observe(list, { childList: true, subtree: true, characterData: true });
+    const fonts = () => this.fit();
+    document.fonts?.addEventListener("loadingdone", fonts);
+    this.offs.push(() => {
+      ro.disconnect();
+      mo.disconnect();
+      document.fonts?.removeEventListener("loadingdone", fonts);
+    });
+    this.fit();
+  }
+
+  /** Measures every tab whole (all shown for the measure, in the same task, so nothing paints
+      in between), decides, and hides the ones that do not fit. */
+  fit(): void {
+    const head = this.head();
+    const list = this.list();
+    if (this.gone || !head || !list) return;
+    const cells = tabCells(list);
+    for (const c of cells) c.classList.remove(OUT);
+    const widths = cells.map((c) => c.getBoundingClientRect().width);
+    const s = getComputedStyle(head);
+    let room =
+      head.clientWidth -
+      (Number.parseFloat(s.paddingLeft) || 0) -
+      (Number.parseFloat(s.paddingRight) || 0);
+    // anything else in the row (Dockview's empty action slots) takes its share
+    for (const c of head.children) {
+      if (c.matches(".dv-scrollable, .dv-void-container, .dv-right-actions-container")) continue;
+      room -= c.getBoundingClientRect().width;
+    }
+    const shown = fitTabs({
+      widths,
+      active: cells.findIndex((c) => c.classList.contains("dv-active-tab")),
+      room,
+      more: this.element.getBoundingClientRect().width,
+    });
+    cells.forEach((c, i) => {
+      c.classList.toggle(OUT, !shown[i]);
+    });
+    // A hidden tab never holds the strip's one Tab stop: it goes back to the shown tab.
+    if (cells.some((c, i) => !shown[i] && c.tabIndex === 0)) {
+      for (const c of cells) c.tabIndex = c.classList.contains("dv-active-tab") ? 0 : -1;
+    }
+    const titles = new Map(this.group.panels.map((p) => [p.id, p.title ?? p.id]));
+    const hidden = cells.flatMap((c, i) => {
+      const id = panelOf(c);
+      return shown[i] || id === undefined ? [] : [{ id, title: titles.get(id) ?? id }];
+    });
+    const same =
+      hidden.length === this.hidden.length &&
+      hidden.every((h, i) => h.id === this.hidden[i]?.id && h.title === this.hidden[i]?.title);
+    if (same) return;
+    // The keyboard on the button when nothing is hidden any more (the button hides): it goes to
+    // the shown tab rather than fall to the page. Read before the button is drawn again.
+    const a = document.activeElement;
+    const onButton = hidden.length === 0 && !!a && this.element.contains(a);
+    this.hidden = hidden;
+    for (const l of this.listeners) l();
+    if (onButton) {
+      requestAnimationFrame(() => {
+        const now = document.activeElement;
+        const id = this.group.activePanel?.id;
+        if (id && (!now || now === document.body || this.element.contains(now))) {
+          focusTabCell(this.group.element, id);
+        }
+      });
+    }
+  }
+
+  dispose(): void {
+    this.gone = true;
+    for (const off of this.offs) off();
+    this.offs = [];
+    this.listeners.clear();
+  }
+}

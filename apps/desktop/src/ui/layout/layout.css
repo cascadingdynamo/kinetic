@@ -68,8 +68,23 @@
 /* The strip is on the panel's own surface with a line under it; tabs are plain text, faint until
    hovered or shown. No dividers between tabs. */
 .k-dockview .dv-tabs-and-actions-container {
+  position: relative;
   padding: 0 var(--k-space-1);
   box-shadow: var(--k-shadow-strip);
+}
+/* A narrow strip (#93, tab-overflow.ts): a tab is shown whole or not at all. The overflow button
+   lies over the strip's empty end, in from its edge like the first tab, and takes no room in the
+   row: nothing in the strip moves when it comes or goes. */
+.k-dockview .dv-tab.k-tab-out {
+  display: none;
+}
+.k-tab-more {
+  position: absolute;
+  top: 0;
+  right: var(--k-space-1);
+  bottom: 0;
+  display: flex;
+  align-items: center;
 }
 .k-dockview .dv-tab {
   padding: 0;

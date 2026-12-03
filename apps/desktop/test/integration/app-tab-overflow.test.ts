@@ -1,0 +1,358 @@
+/**
+ * A narrow tab strip (#93): tabs shown whole or not at all, the shown tab always; a real button
+ * at the strip's end counts the hidden tabs and opens their list under it (the kit Menu), from a
+ * fixed point below the strip, never at the pointer. A row's name shows the tab, its X or Delete
+ * closes it. Nothing in the strip moves as it narrows or when the list opens.
+ * Set KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the open list.
+ */
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { ANIMATIONS_DONE, type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+
+const apps: AppHarness[] = [];
+afterEach(async () => {
+  for (const a of apps.splice(0)) await a.quit();
+});
+
+type Rect = { x: number; y: number; w: number; h: number };
+const L = "window.__kineticLayout";
+const READY = `!!${L} && document.querySelectorAll('[data-dock] .k-tab').length > 0`;
+const GROUP_OF = (id: string) =>
+  `(() => { const find = (n) => n.type === "leaf" ? (n.data.views.includes("${id}") ? n.data.id : null)
+     : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
+const LAST_TAB = (pid: string, group: string) =>
+  `${L}.targets(${JSON.stringify(pid)}).filter((t) => t.drop.k === "tab" && t.drop.group === ${JSON.stringify(group)}).at(-1).drop`;
+const rectOf = (el: string) =>
+  `(() => { const e = ${el}; if (!e) return null; const r = e.getBoundingClientRect();
+     return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
+/** The strip (Dockview's header) of the group holding `checks`: the test's narrow group. */
+const STRIP = `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tabs-and-actions-container')`;
+const MORE = `${STRIP}.querySelector('.k-tab-more .k-morebtn')`;
+const CELLS = `[...${STRIP}.querySelectorAll('.dv-tab')]`;
+const HIDDEN = `${CELLS}.filter((c) => c.classList.contains('k-tab-out')).map((c) => c.querySelector('.k-tab').dataset.panel)`;
+const SHOWN = `${CELLS}.filter((c) => !c.classList.contains('k-tab-out')).map((c) => c.querySelector('.k-tab').dataset.panel)`;
+const ORDER = `${CELLS}.map((c) => c.querySelector('.k-tab').dataset.panel)`;
+const ACTIVE = `${STRIP}.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel`;
+const MENU = "document.querySelector('[role=menu]')";
+const ROWS =
+  "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map((b) => b.textContent)";
+const FOCUSED_ROW = "document.activeElement?.closest('[role=menuitem]')?.textContent ?? null";
+const FOCUSED_TAB =
+  "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
+const shots = process.env.KINETIC_LOOK_SHOTS;
+
+function press(a: AppHarness, keyCode: string, modifiers: "shift"[] = []) {
+  a.input({ type: "keyDown", keyCode, modifiers });
+  a.input({ type: "keyUp", keyCode, modifiers });
+}
+/** Enter as a button sees it (it acts on the keypress the char event makes). */
+function enter(a: AppHarness) {
+  a.input({ type: "keyDown", keyCode: "Return" });
+  a.input({ type: "char", keyCode: "Return" });
+  a.input({ type: "keyUp", keyCode: "Return" });
+}
+function click(a: AppHarness, x: number, y: number) {
+  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+}
+const centre = (r: Rect): [number, number] => [
+  Math.round(r.x + r.w / 2),
+  Math.round(r.y + r.h / 2),
+];
+
+/**
+ * Launches at 1400x900 (no Compact hint), stacks Inspector, Output and Timeline into Live Checks'
+ * group, then drags that group's right divider until the strip shows only `shown` tabs: the
+ * narrow strip every test starts from. Returns the divider's place, to narrow it further.
+ */
+async function narrowStrip(shown = 2): Promise<{ a: AppHarness; sash: [number, number] }> {
+  const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1400, 900] });
+  apps.push(a);
+  await a.waitFor(READY);
+  await a.ui(`${L}.showPanel("output")`); // not open by default
+  await a.waitFor(`${L}.openPanels().includes("output")`);
+  const g = (await a.ui(GROUP_OF("checks"))) as string;
+  for (const id of ["inspector", "output", "timeline"]) {
+    expect(await a.ui(`${L}.applyDrop("${id}", ${LAST_TAB(id, g)})`), id).toBe(true);
+    await a.settle();
+  }
+  // Live Checks shown, first in the strip
+  await a.ui(`${L}.showPanel("checks")`);
+  await a.settle();
+  expect(await a.ui(ORDER)).toEqual(["checks", "inspector", "output", "timeline"]);
+  const strip = (await a.ui(rectOf(STRIP))) as Rect;
+  const gap = 4;
+  let x = Math.round(strip.x + strip.w + gap / 2);
+  const y = Math.round(strip.y + 120);
+  a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+  // wide enough for every tab first, then narrower a few px at a time
+  x += 300;
+  a.input({ type: "mouseMove", x, y });
+  await a.settle();
+  expect(await a.ui(HIDDEN), "all tabs fit when wide").toEqual([]);
+  const count = async () => ((await a.ui(SHOWN)) as string[]).length;
+  // past the width where `shown` tabs fit, then back by 1 px to the narrowest strip that shows
+  // them (so no other tab, once one is closed, would fit beside them)
+  for (let i = 0; i < 120 && (await count()) >= shown; i++) {
+    x -= 4;
+    a.input({ type: "mouseMove", x, y });
+    await a.settle();
+  }
+  for (let i = 0; i < 12 && (await count()) < shown; i++) {
+    x += 1;
+    a.input({ type: "mouseMove", x, y });
+    await a.settle();
+  }
+  a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  await a.settle();
+  expect(((await a.ui(SHOWN)) as string[]).length, "shown tabs after narrowing").toBe(shown);
+  return { a, sash: [x, y] };
+}
+
+describe("narrow tab strip (#93)", () => {
+  it("shows whole tabs only, the shown tab always, and a button that counts exactly the hidden ones", async () => {
+    const { a } = await narrowStrip(2);
+    expect(await a.ui(SHOWN)).toEqual(["checks", "inspector"]);
+    expect(await a.ui(HIDDEN)).toEqual(["output", "timeline"]);
+    // Dockview's own overflow list is gone
+    expect(await a.ui(`!!document.querySelector('.dv-tabs-overflow-dropdown-root')`)).toBe(false);
+    // the button: its badge counts only the hidden tabs; its name says so
+    expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe("2 more tabs");
+    expect(await a.ui(`${MORE}.querySelector('.k-badge-count').textContent`)).toBe("2");
+    expect(await a.ui(`${MORE}.getAttribute('aria-haspopup')`)).toBe("menu");
+    expect(await a.ui(`getComputedStyle(${MORE}).visibility`)).toBe("visible");
+    // every shown tab is whole: inside the strip and clear of the button; nothing scrolls
+    const geo = (await a.ui(`(() => {
+      const s = ${STRIP}.getBoundingClientRect(), m = ${MORE}.getBoundingClientRect();
+      const cells = ${CELLS}.filter((c) => !c.classList.contains('k-tab-out')).map((c) => c.getBoundingClientRect());
+      const list = ${STRIP}.querySelector('.dv-tabs-container');
+      return { s: [s.left, s.right], m: [m.left, m.right], cells: cells.map((r) => [r.left, r.right]),
+        scroll: list.scrollWidth - list.clientWidth };
+    })()`)) as { s: number[]; m: number[]; cells: number[][]; scroll: number };
+    for (const [l = 0, r = 0] of geo.cells) {
+      expect(l).toBeGreaterThanOrEqual(geo.s[0] ?? 0);
+      expect(r).toBeLessThanOrEqual((geo.m[0] ?? 0) + 0.5);
+    }
+    expect(geo.scroll).toBe(0);
+    // the button sits at the strip's end, in from its edge
+    expect(geo.m[1]).toBeLessThan(geo.s[1] ?? 0);
+    expect((geo.s[1] ?? 0) - (geo.m[1] ?? 0)).toBeLessThanOrEqual(8);
+
+    // showing a hidden tab keeps it in the strip; the count stays honest
+    await a.ui(`${L}.showPanel("timeline")`);
+    await a.settle();
+    expect(await a.ui(ACTIVE)).toBe("timeline");
+    expect(await a.ui(SHOWN)).toContain("timeline");
+    const hidden = (await a.ui(HIDDEN)) as string[];
+    expect(hidden).not.toContain("timeline");
+    expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe(`${hidden.length} more tabs`);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("keyboard: Tab reaches the button, Down opens the list under it, arrows move, Enter shows the tab; Escape returns focus", async () => {
+    const { a } = await narrowStrip(2);
+    // the strip's tab stop is the shown tab; Left/Right skip the hidden tabs
+    await a.ui(`${STRIP}.querySelector('.dv-tab.dv-active-tab').focus()`);
+    expect(await a.ui(FOCUSED_TAB)).toBe("checks");
+    press(a, "Right");
+    await a.waitFor(`(${FOCUSED_TAB}) === "inspector"`);
+    press(a, "Right");
+    await a.settle();
+    expect(await a.ui(FOCUSED_TAB), "Right stops at the last shown tab").toBe("inspector");
+    press(a, "End");
+    await a.settle();
+    expect(await a.ui(FOCUSED_TAB)).toBe("inspector");
+    // Tab goes on from the strip to the button
+    press(a, "Tab");
+    await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
+    expect(await a.ui(`document.activeElement.matches(':focus-visible')`)).toBe(true);
+
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Output"`, { label: "Down opens; first row focused" });
+    expect(await a.ui(ROWS)).toEqual(["Output", "Timeline"]);
+    expect(await a.ui(`${MORE}.getAttribute('aria-expanded')`)).toBe("true");
+    expect(await a.ui(`${MENU}.getAttribute('aria-label')`)).toBe("More tabs");
+    // under the button: right edges lined up, top at the strip's bottom edge (never over it)
+    const m = (await a.ui(rectOf(MORE))) as Rect;
+    const s = (await a.ui(rectOf(STRIP))) as Rect;
+    const list = (await a.ui(rectOf(MENU))) as Rect;
+    expect(Math.abs(list.x + list.w - (m.x + m.w))).toBeLessThanOrEqual(1);
+    expect(Math.abs(list.y - (s.y + s.h))).toBeLessThanOrEqual(1);
+
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`);
+    press(a, "Up");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Output"`);
+    press(a, "Escape");
+    await a.waitFor(`!${MENU}`);
+    await a.waitFor(`document.activeElement === ${MORE}`, { label: "Escape returns focus" });
+    expect(await a.ui(`${MORE}.getAttribute('aria-expanded')`)).toBe("false");
+
+    // Enter opens too; Enter on a row shows that tab and the keyboard lands on it
+    enter(a);
+    await a.waitFor(`(${FOCUSED_ROW}) === "Output"`);
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`);
+    enter(a);
+    await a.waitFor(`!${MENU}`);
+    await a.waitFor(`(${ACTIVE}) === "timeline"`);
+    await a.waitFor(`(${FOCUSED_TAB}) === "timeline"`, { label: "focus on the shown tab" });
+    expect(await a.ui(SHOWN)).toContain("timeline");
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("mouse: the list opens at the same fixed place wherever the button is clicked; a name shows its tab", async () => {
+    const { a } = await narrowStrip(2);
+    const m = (await a.ui(rectOf(MORE))) as Rect;
+    const places: Rect[] = [];
+    for (const [dx, dy] of [
+      [2, 2],
+      [m.w - 3, m.h - 3],
+    ] as const) {
+      click(a, Math.round(m.x + dx), Math.round(m.y + dy));
+      await a.waitFor(`!!${MENU} && ${MENU}.style.visibility !== 'hidden'`);
+      await a.waitFor(ANIMATIONS_DONE);
+      places.push((await a.ui(rectOf(MENU))) as Rect);
+      // a click on the button again closes it (and does not open it again)
+      click(a, Math.round(m.x + dx), Math.round(m.y + dy));
+      await a.settle();
+      expect(await a.ui(`!${MENU}`), "second click closes").toBe(true);
+    }
+    expect(places[0]).toEqual(places[1]);
+    // the mouse does not take the keyboard focus (Space plays after a click)
+    expect(await a.ui(`document.activeElement === ${MORE}`)).toBe(false);
+
+    click(a, ...centre(m));
+    await a.waitFor(`!!${MENU}`);
+    const row = (await a.ui(
+      rectOf(
+        "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((b) => b.textContent === 'Output')",
+      ),
+    )) as Rect;
+    // click the name, well left of the X
+    click(a, Math.round(row.x + 20), Math.round(row.y + row.h / 2));
+    await a.waitFor(`!${MENU}`);
+    await a.waitFor(`(${ACTIVE}) === "output"`);
+    expect(await a.ui(SHOWN)).toContain("output");
+    expect(await a.ui(`${L}.openPanels().includes("output")`)).toBe(true);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("the X closes that hidden tab and the list stays; Delete closes the focused row; the last one closes the list", async () => {
+    const { a } = await narrowStrip(2);
+    const m = (await a.ui(rectOf(MORE))) as Rect;
+    click(a, ...centre(m));
+    await a.waitFor(`!!${MENU}`);
+    // the X: labelled, no Tab stop, not read (the row reads once, as the tab's name), no tooltip
+    const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Output')`;
+    expect(await a.ui(`${x}.tabIndex`)).toBe(-1);
+    expect(await a.ui(`${x}.getAttribute('aria-hidden')`)).toBe("true");
+    const xr = (await a.ui(rectOf(x))) as Rect;
+    expect(xr.w).toBeGreaterThanOrEqual(24);
+    expect(xr.h).toBeGreaterThanOrEqual(24);
+    // no tooltip: nothing wraps it in one, and it has no hover title
+    expect(await a.ui(`!!${x}.closest('.k-tip-anchor') || ${x}.hasAttribute('title')`)).toBe(false);
+    click(a, ...centre(xr));
+    await a.waitFor(`!${L}.openPanels().includes("output")`, { label: "X closes Output" });
+    expect(await a.ui(ROWS)).toEqual(["Timeline"]);
+    expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe("1 more tab");
+    // the keyboard stays in the list, on the row now in that place
+    expect(await a.ui(FOCUSED_ROW)).toBe("Timeline");
+    expect(await a.ui(`${L}.openPanels().includes("timeline")`)).toBe(true);
+
+    // Delete on the focused row closes it; with nothing hidden left the list closes
+    press(a, "Delete");
+    await a.waitFor(`!${L}.openPanels().includes("timeline")`, { label: "Delete closes Timeline" });
+    await a.waitFor(`!${MENU}`);
+    expect(await a.ui(HIDDEN)).toEqual([]);
+    expect(await a.ui(`getComputedStyle(${MORE}).visibility`)).toBe("hidden");
+    expect(await a.ui(`${L}.openPanels().includes("checks")`)).toBe(true);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("keyboard Delete keeps the keyboard in the list and lands on the shown tab when the list empties", async () => {
+    const { a } = await narrowStrip(2);
+    await a.ui(`${MORE}.focus()`);
+    press(a, "Down");
+    await a.waitFor(`(${FOCUSED_ROW}) === "Output"`);
+    press(a, "Delete");
+    await a.waitFor(`!${L}.openPanels().includes("output")`);
+    await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`, { label: "next row focused" });
+    press(a, "Delete");
+    await a.waitFor(`!${MENU}`);
+    await a.waitFor(`(${FOCUSED_TAB}) === "checks"`, { label: "focus to the shown tab" });
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("the keyboard on the button goes to the shown tab when the strip widens and nothing is hidden", async () => {
+    const { a } = await narrowStrip(2);
+    await a.ui(`${MORE}.focus()`);
+    expect(await a.ui(`document.activeElement === ${MORE}`)).toBe(true);
+    // a wider window, with no pointer press that would move the keyboard
+    await a.resize(2500, 900);
+    await a.waitFor(`(${HIDDEN}).length === 0`, { label: "every tab shown" });
+    expect(await a.ui(`getComputedStyle(${MORE}).visibility`)).toBe("hidden");
+    await a.waitFor(`(${FOCUSED_TAB}) === "checks"`, { label: "focus to the shown tab" });
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("nothing moves: narrowing never shifts a shown tab, the button follows the strip's end, opening the list moves nothing", async () => {
+    const { a, sash } = await narrowStrip(3);
+    const read = () =>
+      a.ui(`(() => {
+        const cells = Object.fromEntries(${CELLS}.filter((c) => !c.classList.contains('k-tab-out'))
+          .map((c) => { const r = c.getBoundingClientRect(); return [c.querySelector('.k-tab').dataset.panel, [r.left, r.top, r.width, r.height]]; }));
+        const s = ${STRIP}.getBoundingClientRect(), m = ${MORE}.getBoundingClientRect();
+        return { cells, end: s.right - m.right, top: m.top - s.top, mw: m.width, sh: s.height };
+      })()`) as Promise<{
+        cells: Record<string, number[]>;
+        end: number;
+        top: number;
+        mw: number;
+        sh: number;
+      }>;
+    const first = await read();
+    let [x] = sash;
+    const y = sash[1];
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    for (let i = 0; i < 12; i++) {
+      x -= 6;
+      a.input({ type: "mouseMove", x, y });
+      await a.settle();
+      const now = await read();
+      for (const [id, r] of Object.entries(now.cells)) {
+        expect(r, `${id} at step ${i}`).toEqual(first.cells[id]);
+      }
+      expect(now.cells.checks, "the shown tab stays").toBeDefined();
+      expect(now.end).toBeCloseTo(first.end, 1);
+      expect(now.top).toBeCloseTo(first.top, 1);
+      expect(now.mw).toBe(first.mw);
+      expect(now.sh).toBe(first.sh);
+    }
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.settle();
+    const before = await read();
+    const page = await a.ui(rectOf("document.querySelector('[data-dock]')"));
+    const m = (await a.ui(rectOf(MORE))) as Rect;
+    click(a, ...centre(m));
+    await a.waitFor(`!!${MENU}`);
+    await a.waitFor(ANIMATIONS_DONE);
+    expect(await read()).toEqual(before);
+    expect(await a.ui(rectOf("document.querySelector('[data-dock]')"))).toEqual(page);
+    if (shots) {
+      mkdirSync(shots, { recursive: true });
+      const s = (await a.ui(rectOf(STRIP))) as Rect;
+      writeFileSync(
+        join(shots, "tab-overflow-open.png"),
+        await a.capture({
+          x: Math.max(0, Math.round(s.x - 8)),
+          y: Math.max(0, Math.round(s.y - 8)),
+          width: Math.round(Math.max(s.w, 260) + 120),
+          height: 160,
+        }),
+      );
+    }
+    expect(await a.errors()).toEqual([]);
+  });
+});

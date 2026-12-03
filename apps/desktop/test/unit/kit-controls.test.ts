@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
+import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 
@@ -168,6 +169,74 @@ describe("Menu choosers", () => {
 
   it('width="chooser" gives the menu its fixed-width class', () => {
     expect(menu(plain, "chooser")).toContain('class="k-menu k-menu--inline k-menu--chooser"');
+  });
+});
+
+describe("Menu remove action", () => {
+  const menu = (items: MenuEntry[]) =>
+    renderToStaticMarkup(
+      h(Menu, { inline: true, at: { x: 0, y: 0 }, label: "More tabs", items, onClose: () => {} }),
+    );
+  const rows: MenuEntry[] = [
+    {
+      label: "Inspector",
+      remove: { label: "Close Inspector", onSelect: () => {} },
+      onSelect: () => {},
+    },
+    { label: "Output", remove: { label: "Close Output", onSelect: () => {} }, onSelect: () => {} },
+  ];
+
+  it("each row is one menu item named by its label; Delete is its keyboard way to remove", () => {
+    const html = menu(rows);
+    expect(html).toContain("k-menu--removes");
+    expect(html.match(/role="menuitem"/g)).toHaveLength(2);
+    expect(html).toMatch(/role="menuitem"[^>]*aria-keyshortcuts="Delete"/);
+    // the row's wrapper adds no role of its own
+    expect(html.match(/class="k-menu-row" role="none"/g)).toHaveLength(2);
+  });
+
+  it("the X is pointer and touch only: no Tab stop, hidden from the accessibility tree, labelled, no tooltip", () => {
+    const html = menu(rows);
+    const x = /<button[^>]*class="k-menu-remove"[^>]*>/.exec(html)?.[0] ?? "";
+    expect(x).toContain('tabindex="-1"');
+    expect(x).toContain('aria-hidden="true"');
+    expect(x).toContain('aria-label="Close Inspector"');
+    expect(x).not.toContain("title=");
+    expect(html).not.toContain("k-tip-anchor");
+    // the X sits outside the menu item (never a control inside a control)
+    expect(html).not.toMatch(/role="menuitem"[^>]*>(?:(?!<\/button>).)*k-menu-remove/);
+  });
+
+  it("a menu without remove actions is unchanged", () => {
+    const html = menu([{ label: "Zoom to fit", onSelect: () => {} }]);
+    expect(html).not.toContain("k-menu-row");
+    expect(html).not.toContain("k-menu--removes");
+    expect(html).not.toContain("aria-keyshortcuts");
+  });
+});
+
+describe("MoreButton", () => {
+  const more = (count: number, expanded = false) =>
+    renderToStaticMarkup(
+      h(MoreButton, { count, label: `${count} more tabs`, expanded, onOpen: () => {} }),
+    );
+
+  it("is a menu button named by its words, with the count as a badge in a fixed slot", () => {
+    const html = more(2);
+    expect(html).toMatch(/<button[^>]*class="k-morebtn"/);
+    expect(html).toContain('aria-label="2 more tabs"');
+    expect(html).toContain('aria-haspopup="menu"');
+    expect(html).toContain('aria-expanded="false"');
+    expect(html).toContain("data-badge-slot");
+    expect(html).toContain('<span class="k-badge-count">2</span>');
+    expect(more(2, true)).toContain('aria-expanded="true"');
+  });
+
+  it("with nothing to list, it keeps its place but is hidden (no Tab stop, no name read)", () => {
+    const html = more(0);
+    expect(html).toContain("k-morebtn--empty");
+    expect(html).toContain('aria-hidden="true"');
+    expect(html).toContain('tabindex="-1"');
   });
 });
 

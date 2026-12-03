@@ -197,7 +197,10 @@ describe("kit behaviour", () => {
 
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
-    await a.ui("document.querySelector('.k-dock [aria-haspopup=menu]').focus()");
+    // the showcase's View menu (the MoreButton before it opens nothing there)
+    await a.ui(
+      "[...document.querySelectorAll('.k-dock [aria-haspopup=menu]')].find((b) => b.textContent === 'View menu').focus()",
+    );
     key(a, "Space");
     await vi.waitFor(async () => expect((await focused(a)).role).toBe("menuitem"), {
       timeout: INPUT_WAIT_MS,

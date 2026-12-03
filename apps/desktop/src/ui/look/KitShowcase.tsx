@@ -35,6 +35,7 @@ import { Fieldset } from "./kit/Fieldset.js";
 import { IconButton } from "./kit/IconButton.js";
 import { Kbd } from "./kit/Kbd.js";
 import { Menu } from "./kit/Menu.js";
+import { MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
@@ -227,6 +228,25 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
               <span>hello-short</span>
               <Kbd>Ctrl+O</Kbd>
             </RowButton>
+          </div>
+        </div>
+        {/* What a row had no room for (a narrow tab strip's hidden tabs): the button, and the
+            list it opens, a name and an X on each row */}
+        <h3 className="k-kit-head">Lists</h3>
+        <div className="k-kit-row">
+          <MoreButton count={2} label="2 more tabs" expanded={false} onOpen={() => {}} />
+          <div className="k-kit-menu">
+            <Menu
+              inline
+              at={{ x: 0, y: 0 }}
+              label="More tabs"
+              onClose={closeMenu}
+              items={["Inspector", "Output"].map((t) => ({
+                label: t,
+                remove: { label: `Close ${t}`, onSelect: () => {} },
+                onSelect: () => {},
+              }))}
+            />
           </div>
         </div>
       </section>
