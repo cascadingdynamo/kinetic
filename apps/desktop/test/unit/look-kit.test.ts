@@ -24,13 +24,17 @@ import { describe, expect, it } from "vitest";
 import {
   checkOptOuts,
   classTokens,
+  closeOf,
   cssDeclarations,
   decodeCss,
   decodeJs,
   finding,
   inKit,
+  inlineSpreads,
   joinStrings,
   kitClasses,
+  localNames,
+  localValue,
   type OptOut,
   rel,
   selectedClasses,
@@ -40,6 +44,8 @@ import {
 } from "./look-scan.js";
 
 const ROLES = "status|alert|log|timer|marquee";
+/** The functions that make an element: `createElement` and the JSX runtime's `jsx`, `jsxs`, `jsxDEV`. */
+const CREATORS = "createElement(?:NS)?|_?jsxs?|_?jsxDEV";
 const ROLE_TOKEN = new RegExp(`^(?:${ROLES})$`, "i");
 
 /**
@@ -56,14 +62,19 @@ function codeLines(src: string): string {
     .join("\n");
 }
 
-/** Source text with escapes, entities and split names read as the characters they stand for. */
+/**
+ * Source text with escapes, entities and split names read as the characters they stand for, and a
+ * spread of a local object literal written in its place (`<div {...p}>` with `const p = { ... }`).
+ */
 function fold(src: string): string {
-  return joinStrings(
-    decodeJs(codeLines(src))
-      .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
-        String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
-      )
-      .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
+  return inlineSpreads(
+    joinStrings(
+      decodeJs(codeLines(src))
+        .replace(/&#x([0-9a-f]{1,6});?/gi, (_m, h: string) =>
+          String.fromCodePoint(Number.parseInt(h, 16) || 0xfffd),
+        )
+        .replace(/&#(\d{1,7});?/g, (_m, d: string) => String.fromCodePoint(Number(d) || 0xfffd)),
+    ),
   );
 }
 
@@ -105,10 +116,22 @@ export function tsFindings(file: string, src: string): string[] {
   const noticeLines = new Set<string>();
   for (const m of text.matchAll(/\bk-notice/gi)) noticeLines.add(lineAt(text, m.index));
   // a polite Notice must be always mounted: one that comes and goes is `urgent` or `live={false}`
+  // (an aliased import, `import { Notice as N }`, is the same component)
   const politeLines = new Set<string>();
-  for (const m of text.matchAll(/<Notice\b(?:[^>{]|\{[^}]*\})*>/g))
-    if (!/\burgent(?!\s*=\s*\{\s*false\s*\})\b|\blive=\{false\}/.test(m[0]))
-      politeLines.add(lineAt(text, m.index));
+  const notice = localNames(text, "Notice").join("|");
+  const polite = (props: string): boolean =>
+    !/\burgent(?!\s*(?:=\s*\{\s*false\s*\}|:\s*false\b))\b|\blive\s*(?:=\s*\{\s*false\s*\}|:\s*false\b)/.test(
+      props,
+    );
+  for (const m of text.matchAll(new RegExp(`<(?:${notice})\\b(?:[^>{]|\\{[^}]*\\})*>`, "g")))
+    if (polite(m[0])) politeLines.add(lineAt(text, m.index));
+  // createElement(Notice, { tone: "bad" }) and jsx(Notice, ...)
+  for (const m of text.matchAll(
+    new RegExp(`(?<![\\w$])(?:${CREATORS})\\(\\s*(?:${notice})\\s*(?:,|\\))`, "g"),
+  )) {
+    const open = text.indexOf("(", m.index);
+    if (polite(text.slice(open, closeOf(text, open)))) politeLines.add(lineAt(text, m.index));
+  }
   return [...roleLines, ...liveLines, ...outputLines, ...noticeLines, ...politeLines].map((l) =>
     finding(file, l),
   );
@@ -234,6 +257,14 @@ describe("live regions", () => {
       '<Notice\n  tone="bad"\n  icon={<AlertIcon />}\n>\n  x\n</Notice>',
       '<Notice tone="bad" urgent={false}>x</Notice>',
       '<Notice tone="bad" urgent = { false }>x</Notice>',
+      // an aliased or default-imported Notice, or one made without JSX
+      'import { Notice as N } from "../look/kit/Notice.js";\n<N tone="bad">x</N>',
+      'import Note from "../look/kit/Notice.js";\n<Note tone="warn">x</Note>',
+      'const Say = Notice;\n<Say tone="info">x</Say>',
+      'createElement(Notice, { tone: "bad" }, "x");',
+      'jsx(Notice, { tone: "bad", urgent: false });',
+      // a live role in a spread object
+      'const p = { role: "alert" };\n<div {...p} />',
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -263,6 +294,10 @@ describe("live regions", () => {
       '<p data-role="alert" />',
       'const p = { "data-role": "alert" };',
       'import { Notice } from "../look/kit/Notice.js";',
+      'import { Notice as N } from "../look/kit/Notice.js";\n<N tone="bad" urgent>x</N>',
+      'createElement(Notice, { tone: "bad", urgent: true }, "x");',
+      'jsx(Notice, { tone: "bad", live: false });',
+      "<NoticeBoard />",
       "// see http://x.com\nconst a = 1;",
       '// <p role="alert"> in a comment\nconst a = 1;',
       "/* aria-live in a comment */\nconst a = 1;",
@@ -365,20 +400,27 @@ const WIDGET_ROLES =
   "listbox|option|combobox|dialog|alertdialog|radio|radiogroup|spinbutton|textbox|searchbox|link|" +
   "treeitem|scrollbar";
 const WIDGET_TOKEN = new RegExp(`^(?:${WIDGET_ROLES})$`, "i");
-const RAW_TAGS = "button|input|select|textarea|dialog|details|summary|form|iframe";
+const RAW_TAGS =
+  "button|input|select|textarea|dialog|details|summary|form|iframe|fieldset|legend|label|option|" +
+  "optgroup|datalist|progress|meter|menu";
 /** A handler that makes a plain element a control. (Pointer-move and drag handlers are not.) */
 const CONTROL_HANDLER =
-  /\bon(?:Click|DoubleClick|AuxClick|KeyDown|KeyUp|KeyPress|Press|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
+  /\bon(?:Click|DoubleClick|DblClick|AuxClick|KeyDown|KeyUp|KeyPress|Press|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/i;
 /** Handlers that make a plain element act on a press, with or without focus (keys need a tabIndex too). */
 const PRESS_HANDLER =
-  /\bon(?:Click|DoubleClick|AuxClick|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/;
-const DOM_PRESS_EVENT =
-  /addEventListener\(\s*["'`](?:click|dblclick|auxclick|keydown|keyup|keypress|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend)["'`]/;
+  /\bon(?:Click|DoubleClick|DblClick|AuxClick|PointerDown|PointerUp|MouseDown|MouseUp|TouchStart|TouchEnd)(?:Capture)?\b/i;
+const PRESS_EVENTS =
+  "click|dblclick|auxclick|keydown|keyup|keypress|pointerdown|pointerup|mousedown|mouseup|touchstart|touchend";
+/** A DOM press listener: by name, through a variable event name, or as an `on*` property. */
+const DOM_PRESS_EVENT = new RegExp(
+  `addEventListener\\(\\s*(?:["'\`](?:${PRESS_EVENTS})["'\`]|[^"'\`\\s)])|\\.on(?:${PRESS_EVENTS})\\s*=(?!=)|setAttribute\\(\\s*["'\`]on(?:${PRESS_EVENTS})["'\`]`,
+  "i",
+);
 
 /** `<tag ...>` openers of lowercase (HTML) tags: [index, text]. Braces and quotes are balanced. */
 function openingTags(text: string): [number, string][] {
   const out: [number, string][] = [];
-  for (const m of text.matchAll(/<([a-z][\w-]*)(?=[\s/>])/g)) {
+  for (const m of text.matchAll(/<([a-z][\w-]*(?:\.[\w-]+)*)(?=[\s/>])/g)) {
     let depth = 0;
     let quote = "";
     let i = m.index + m[0].length;
@@ -405,12 +447,20 @@ export function interactiveFindings(file: string, src: string): string[] {
     lines.add(text.slice(0, index).split("\n").length - 1);
   };
   // <button>, <input type=...>, ... in JSX or in a string of HTML (not the kit's <Button>)
-  for (const m of text.matchAll(new RegExp(`<(${RAW_TAGS})(?![\\w-])`, "gi")))
+  // (also as the last part of a dotted name: <motion.button>, <styled.input>)
+  for (const m of text.matchAll(new RegExp(`<(?:[a-z][\\w-]*\\.)*(${RAW_TAGS})(?![\\w-])`, "gi")))
     if (!/^[A-Z][a-z]+$/.test(m[1] as string)) add(m.index);
-  // createElement("button"), createElementNS(ns, "input"), React.createElement('select')
+  // createElement("button"), createElementNS(ns, "input"), React.createElement('select'),
+  // jsx("button", ...), _jsxs("input"), and any local alias of one (`import { createElement as h }`)
+  const creators = [
+    CREATORS,
+    ...["createElement", "createElementNS", "jsx", "jsxs", "jsxDEV"].flatMap((n) =>
+      localNames(text, n).slice(1),
+    ),
+  ].join("|");
   for (const m of text.matchAll(
     new RegExp(
-      `createElement(?:NS)?\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
+      `(?<![\\w$])(?:${creators})\\(\\s*(?:(?:"[^"]*"|'[^']*'|\`[^\`]*\`|\\w+)\\s*,\\s*)?["'\`]\\s*(?:${RAW_TAGS})\\s*["'\`]`,
       "gi",
     ),
   ))
@@ -435,7 +485,7 @@ export function interactiveFindings(file: string, src: string): string[] {
   // (<div tabIndex={0} onClick=...>, <div onPointerDown=...>); an element with a widget role is
   // reported above already
   for (const [index, tag] of openingTags(text)) {
-    const name = /^<([a-z][\w-]*)/.exec(tag)?.[1] ?? "";
+    const name = /^<(?:[a-z][\w-]*\.)*([a-z][\w-]*)/.exec(tag)?.[1] ?? "";
     if (new RegExp(`^(?:${RAW_TAGS})$`).test(name)) continue;
     if (name === "a" && /(?<![\w-])href\b/.test(tag)) add(index);
     if (
@@ -448,9 +498,10 @@ export function interactiveFindings(file: string, src: string): string[] {
     if (focusable || PRESS_HANDLER.test(tag)) add(index);
   }
   // React.createElement("div", { tabIndex: 0, onClick: go }) and the like
-  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*:(?!\s*-1\b)/g)) {
+  // (shorthand too: { tabIndex, onClick })
+  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*(?::(?!\s*-1\b)|(?=\s*[,}]))/g)) {
     const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
-    if (new RegExp(`${CONTROL_HANDLER.source}\\s*:`).test(around)) add(m.index);
+    if (new RegExp(`${CONTROL_HANDLER.source}\\s*[:,}]`, "i").test(around)) add(m.index);
   }
   // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
   if (DOM_PRESS_EVENT.test(text))
@@ -497,47 +548,28 @@ export function kitClassFindings(file: string, src: string, kit: Set<string>): s
 }
 
 /**
- * Tags the kit's controls are made of. A rule outside the kit that names one reaches into a kit
- * component (`.k-output-row button`), whatever class it hangs on.
+ * The only element types a stylesheet outside the kit may name: the page's roots, the keyframe
+ * stops, and the description-list parts the kit never renders (the report's facts). Any other
+ * element type (`.k-output-row button`, `.k-x ol`, `strong`, `img`, `table`...) may be what a kit
+ * component renders, now or later; style your own markup through your own class. A test holds this
+ * list apart from every tag the kit writes in its markup.
  */
-const KIT_TAGS = new Set([
-  "button",
-  "input",
-  "select",
-  "textarea",
-  "option",
-  "label",
-  "fieldset",
-  "legend",
-  "svg",
-  "path",
-  "kbd",
-  "dialog",
-  "summary",
-  "h1",
-  "h2",
-  "h3",
-  "h4",
-  "h5",
-  "h6",
-  "p",
-  "section",
-  "header",
-  "footer",
-  "nav",
-  "span",
-  "div",
-  "ul",
-  "li",
-  "a",
-  "figure",
-  "figcaption",
-]);
+const ALLOWED_TAGS = new Set(["html", "body", "from", "to", "dt", "dd"]);
+
+/** Every lowercase tag written in the kit's markup (`look/kit/**`, `look/icons.tsx`). */
+function kitTags(): Set<string> {
+  const out = new Set<string>();
+  for (const f of uiSources("script").filter((f) => /^look\/(?:kit\/|icons\.tsx$)/.test(rel(f))))
+    for (const m of stripComments(read(f), "ts").matchAll(/<([a-z][a-z0-9]*)(?=[\s/>])/g))
+      out.add(m[1] as string);
+  return out;
+}
 
 /** The element types a selector names (`button.k-x`, `.k-row > svg`), attribute values and pseudo-classes aside. */
 function selectorTags(sel: string): string[] {
   const bare = sel
     .replace(/"[^"]*"|'[^']*'/g, "")
+    .replace(/:(?:nth-[\w-]+|lang|dir)\([^)]*\)/gi, " ")
     .replace(/\[[^\]]*\]/g, " ")
     .replace(/::?[\w-]+/g, " ")
     .replace(/[.#][-\w]+/g, " ");
@@ -571,7 +603,7 @@ export function kitClassCssFindings(file: string, rawCss: string, kit: Set<strin
       const v = ((m[2] ?? m[3] ?? m[4]) as string).toLowerCase();
       return [...kit].some((k) => k.includes(v) || (v.length > 0 && v.includes(k)));
     });
-    const tags = selectorTags(sel).some((t) => KIT_TAGS.has(t));
+    const tags = selectorTags(sel).some((t) => !ALLOWED_TAGS.has(t));
     const noClass = sel.replace(/"[^"]*"|'[^']*'/g, "");
     // *, and [attr] with nothing of the caller's own before it
     const bareStar = /(?<![\w\]-])\*/.test(noClass.replace(/\[[^\]]*\]/g, " "));
@@ -744,6 +776,38 @@ describe("interactive elements", () => {
       'React.createElement("div", { tabIndex: 0, onClick: go });',
       'React.createElement("div", { onKeyDown: go, tabIndex: 0 });',
       'createElement("div", { tabIndex: 0, onClickCapture: go });',
+      // G1: shorthand properties
+      'React.createElement("div", { tabIndex: 0, onClick });',
+      'createElement("div", { tabIndex, onKeyDown });',
+      // G2: lowercase HTML handlers in a string
+      "el.innerHTML = '<div tabindex=0 onclick=\"go()\">x</div>';",
+      "el.innerHTML = '<span onmousedown=\"go()\">x</span>';",
+      // G3: the JSX runtime and aliased creators
+      'jsx("button", {});',
+      '_jsx("input", { type: "range" });',
+      '_jsxs("select", { children: x });',
+      'import { createElement as h } from "react";\nh("button");',
+      'const make = React.createElement;\nmake("textarea");',
+      // G4: a property handler, or a listener through a variable event name
+      'el.onclick = go;\nel.setAttribute("tabindex", "0");',
+      "el.tabIndex = 0;\nel.addEventListener(evt, go);",
+      'el.setAttribute("onclick", "go()");\nel.tabIndex = 0;',
+      // G5: dotted tags
+      "<motion.div onClick={go} />",
+      "<styled.span tabIndex={0} onKeyDown={go} />",
+      "<motion.button>x</motion.button>",
+      // G6: props spread from a local object
+      "const p = { onClick: go };\n<div {...p} />",
+      "const p = {\n  tabIndex: 0,\n  onKeyDown: go,\n};\n<li {...p}>x</li>",
+      'const r = { role: "button" };\n<div {...r} />',
+      // G8: raw tags the kit has a primitive for, or that make a control
+      "<fieldset><legend>x</legend></fieldset>",
+      "<label>x</label>",
+      "<datalist id='a'><option value='x' /></datalist>",
+      "<optgroup label='a' />",
+      "<progress value={1} />",
+      "<meter value={1} />",
+      "<menu><li>x</li></menu>",
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -796,6 +860,15 @@ describe("interactive elements", () => {
       "// <button> in a comment\nconst a = 1;",
       '/* role="button" */\nconst a = 1;',
       '/**\n * <input type="checkbox" />\n */\nconst a = 1;',
+      "<Fieldset legend={x}>y</Fieldset>",
+      "<Label />",
+      "<Menu at={a} items={b} />",
+      "jsx(Button, { onClick: go });",
+      'const p = { title: "x" };\n<div {...p} />',
+      "<div {...rest} />",
+      "<motion.div animate={x} />",
+      "el.onclick = go;\nel.tabIndex = -1;",
+      'createElement("div", { tabIndex: -1, onClick });',
     ])
       expect(f(ok), ok).toEqual([]);
   });
@@ -954,6 +1027,19 @@ describe("kit classes in markup", () => {
       '[class*=" k-b"] { top: 0; }',
       '[class*="  k-iconbtn "] { top: 0; }',
       '[class~=" "] { top: 0; }',
+      // T8: any element type, not only a fixed list
+      ".k-x details { top: 0; }",
+      ".k-x ol { top: 0; }",
+      ".k-x strong { top: 0; }",
+      ".k-x img { top: 0; }",
+      ".k-x code { top: 0; }",
+      ".k-x table { top: 0; }",
+      ".k-x form { top: 0; }",
+      ".k-x menu { top: 0; }",
+      ".k-x hr { top: 0; }",
+      ".k-x > circle { top: 0; }",
+      ".k-x em { top: 0; }",
+      ".k-x:not(span) { top: 0; }",
     ])
       expect(f(bad), bad).not.toEqual([]);
     for (const ok of [
@@ -964,10 +1050,20 @@ describe("kit classes in markup", () => {
       '.k-row[class*="k-output"] { top: 0; }',
       '.k-row[data-kind="button"] { top: 0; }',
       ".k-row:not(.k-on) { top: 0; }",
-      "/* .k-iconbtn */ em { top: 0; }",
-      "em { content: '.k-iconbtn'; }",
+      "/* .k-iconbtn */ .k-x { top: 0; }",
+      "body.k-dragging .k-x { top: 0; }",
+      ".k-x:nth-child(odd) { top: 0; }",
+      ".k-x:nth-of-type(2n + 1) { top: 0; }",
+      ".k-x { content: '.k-iconbtn'; }",
     ])
       expect(f(ok), ok).toEqual([]);
+  });
+
+  it("the allowed element types are none the kit renders", () => {
+    const tags = kitTags();
+    for (const t of ["button", "span", "path", "label", "option"])
+      expect(tags.has(t), t).toBe(true);
+    expect([...ALLOWED_TAGS].filter((t) => tags.has(t))).toEqual([]);
   });
 
   it("each class is styled by one stylesheet", () => {
@@ -1060,24 +1156,46 @@ function componentTags(text: string): { tag: string; top: string; index: number 
   return out;
 }
 
+/**
+ * The values a component tag gives the prop `name`: as an attribute (`name="x"`, `name={x}`) or
+ * as a key of a spread object literal (`{...{ name: x }}`, which is how `fold` writes a spread of
+ * a local object). A value that is only a local name (`{cls}`) is replaced by what that name holds.
+ * Each value is source text: `"k-a"`, `{on ? "k-a" : "k-b"}`, `<AlertIcon />`.
+ */
+function propValues(text: string, tag: string, top: string, name: string): string[] {
+  const out: string[] = [];
+  const valueAt = (from: number): string => {
+    const rest = tag.slice(from);
+    if (/^[{(]/.test(rest)) return rest.slice(0, closeOf(rest, 0));
+    if (/^["'`]/.test(rest)) return /^(["'`])(?:\\.|(?!\1)[^\\])*\1/.exec(rest)?.[0] ?? "";
+    // an object value: up to the next , or } at this depth
+    let i = 0;
+    while (i < rest.length && !",}".includes(rest[i] as string))
+      i = "{([\"'`".includes(rest[i] as string) ? closeOf(rest, i) || i + 1 : i + 1;
+    return rest.slice(0, i);
+  };
+  const attr = new RegExp(`(?<![\\w-])${name}\\s*=\\s*`).exec(top);
+  if (attr) out.push(valueAt(attr.index + attr[0].length));
+  for (const m of tag.matchAll(/\{\s*\.\.\.\s*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    const body = tag.slice(open, closeOf(tag, open));
+    for (const k of body.matchAll(new RegExp(`(?<=[{,]\\s*)["']?${name}["']?\\s*:\\s*`, "g")))
+      out.push(valueAt(open + k.index + k[0].length));
+  }
+  return out.map((v) => {
+    const id = /^\{?\s*([A-Za-z_$][\w$]*)\s*\}?$/.exec(v.trim())?.[1];
+    const held = id && !/^(?:true|false|null|undefined)$/.test(id) ? localValue(text, id) : null;
+    return held ?? v;
+  });
+}
+
 export function kitCallerClasses(src: string): string[] {
   const out = new Set<string>();
-  for (const { tag, top } of componentTags(fold(src))) {
-    const at = /\bclassName\s*=\s*/.exec(top);
-    if (!at) continue;
-    let rest = tag.slice(at.index + at[0].length);
-    if (rest.startsWith("{")) {
-      let d = 0;
-      let j = 0;
-      for (; j < rest.length; j++) {
-        if (rest[j] === "{") d++;
-        else if (rest[j] === "}" && --d === 0) break;
-      }
-      rest = rest.slice(0, j + 1);
-    } else rest = /^(["'])[^"']*\1/.exec(rest)?.[0] ?? "";
-    for (const s of rest.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g))
-      for (const t of classTokens(s[1] ?? s[2] ?? s[3] ?? "")) out.add(t);
-  }
+  const text = fold(src);
+  for (const { tag, top } of componentTags(text))
+    for (const v of propValues(text, tag, top, "className"))
+      for (const s of v.matchAll(/"([^"]*)"|'([^']*)'|`([^`]*)`/g))
+        for (const t of classTokens(s[1] ?? s[2] ?? s[3] ?? "")) out.add(t);
   return [...out];
 }
 
@@ -1146,6 +1264,17 @@ describe("a kit component's className places it, never restyles it", () => {
       kitCallerClasses(`${imp}<Button footer={<div className="k-a" />} className="k-b">x</Button>`),
     ).toEqual(["k-b"]);
     expect(kitCallerClasses(`${imp}<div className="k-a" />`)).toEqual([]);
+    // through a spread or a local name
+    expect(kitCallerClasses(`const p = { className: "k-s" };\n<Button {...p}>x</Button>`)).toEqual([
+      "k-s",
+    ]);
+    expect(kitCallerClasses(`<Button {...{ className: "k-t" }}>x</Button>`)).toEqual(["k-t"]);
+    expect(kitCallerClasses(`const cls = "k-v";\n<Button className={cls}>x</Button>`)).toEqual([
+      "k-v",
+    ]);
+    expect(
+      kitCallerClasses(`const cls = on ? "k-w" : "k-x";\n<Button className={cls}>x</Button>`),
+    ).toEqual(["k-w", "k-x"]);
     const c = new Set(["k-zoom-btn"]);
     const f = (css: string) => restyleFindings("x.css", css, c);
     for (const bad of [
@@ -1189,12 +1318,13 @@ export function errorShapeFindings(file: string, src: string): string[] {
   const text = fold(src);
   const found: string[] = [];
   for (const { tag, top, index } of componentTags(text)) {
-    const tone = /\btone\s*=\s*/.exec(top);
-    const value = tone ? tag.slice(tone.index + tone[0].length) : "";
-    if (!/^(?:["']bad["']|\{\s*["'`]bad["'`]\s*\})/.test(value)) continue;
-    const at = /\bicon\s*=\s*\{/.exec(top);
-    if (at && /^\{\s*\(?\s*<AlertIcon\b/.test(tag.slice(at.index + at[0].length - 1)))
-      found.push(finding(file, lineAt(text, index)));
+    const bad = propValues(text, tag, top, "tone").some((v) =>
+      /^(?:["'`]bad["'`]|\{\s*["'`]bad["'`]\s*\})$/.test(v.trim()),
+    );
+    const triangle = propValues(text, tag, top, "icon").some((v) =>
+      /^\{?\s*\(?\s*<AlertIcon\b/.test(v.trim()),
+    );
+    if (bad && triangle) found.push(finding(file, lineAt(text, index)));
   }
   return found;
 }
@@ -1212,6 +1342,10 @@ describe("the error tone has one shape", () => {
       '<Notice tone="bad" icon={<AlertIcon />} live={false}>x</Notice>',
       '<EmptyState\n  icon={<AlertIcon />}\n  title={t}\n  tone="bad"\n/>',
       "<Notice tone={'bad'} icon={ <AlertIcon size=\"sm\" /> }>x</Notice>",
+      // through a spread or a local name
+      'const p = { tone: "bad", icon: <AlertIcon /> };\n<Notice {...p}>x</Notice>',
+      'const t = "bad";\n<Notice tone={t} icon={<AlertIcon />}>x</Notice>',
+      'const p = { tone: "bad" };\n<Notice {...p} icon={<AlertIcon />}>x</Notice>',
     ])
       expect(f(bad), bad).toHaveLength(1);
     for (const ok of [
