@@ -36,19 +36,21 @@ describe("layout commands follow the panel registry", () => {
   });
 });
 
-describe("Move Tab Left / Move Tab Right (#87)", () => {
+describe("Move tab left / Move tab right (#87)", () => {
   const key = (k: string) =>
     ({ key: k, ctrlKey: true, shiftKey: true, altKey: false, metaKey: false }) as KeyboardEvent;
 
-  it("are Layout commands on Ctrl+Shift+Page Up / Page Down, in the palette and the Layout menu", () => {
+  it("are Layout commands on Ctrl+Shift+Page Up / Page Down, in Ctrl+K only", () => {
     layoutCommands();
     const left = getCommands().find((c) => c.id === "layout.moveTabLeft");
     const right = getCommands().find((c) => c.id === "layout.moveTabRight");
-    expect(left).toMatchObject({ title: "Move Tab Left", category: "Layout" });
-    expect(right).toMatchObject({ title: "Move Tab Right", category: "Layout" });
-    expect(menuCommands("Layout").map((c) => c.id)).toEqual(
-      expect.arrayContaining(["layout.moveTabLeft", "layout.moveTabRight"]),
-    );
+    expect(left).toMatchObject({ title: "Move tab left", category: "Layout" });
+    expect(right).toMatchObject({ title: "Move tab right", category: "Layout" });
+    // Ctrl+K only, in no menu-bar menu (the owner keeps the menus short)
+    const inMenu = menuCommands("Layout").map((c) => c.id);
+    expect(inMenu).not.toContain("layout.moveTabLeft");
+    expect(inMenu).not.toContain("layout.moveTabRight");
+    expect([left?.menu, right?.menu]).toEqual([false, false]);
     expect(canonicalShortcut(left?.shortcut ?? "")).toBe("Ctrl+Shift+PageUp");
     expect(canonicalShortcut(right?.shortcut ?? "")).toBe("Ctrl+Shift+PageDown");
     expect(formatShortcut(left?.shortcut ?? "")).toBe("Ctrl+Shift+Page Up");

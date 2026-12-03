@@ -363,7 +363,7 @@ function doDrop(
   return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
 }
 
-/** Move Tab Left / Right's move (#87): the shown tab of the group holding the keyboard (a tab or
+/** Move tab left / right's move (#87): the shown tab of the group holding the keyboard (a tab or
     the panel in it), else of the active group, one place `dir`; null when it is at that end, alone,
     a group is maximised (the move chooser's rule) or a tab is being dragged. */
 function shownTabMove(dir: -1 | 1): { panelId: string; drop: Drop } | null {
@@ -766,12 +766,12 @@ export const layout = {
     go(30);
   },
 
-  /** Can Move Tab Left (-1) / Right (+1) move a shown tab now? */
+  /** Can Move tab left (-1) / right (+1) move a shown tab now? */
   canMoveShownTab(dir: -1 | 1): boolean {
     return shownTabMove(dir) !== null;
   },
 
-  /** Move Tab Left (-1) / Right (+1): the focused group's shown tab one place, through the drop
+  /** Move tab left (-1) / right (+1): the focused group's shown tab one place, through the drop
       path (`doDrop`: the slide, the announcement, the saved layout). The keyboard stays on the
       moved tab when it was on a tab; otherwise it stays where it was. Run from the palette, it
       waits for the palette to close and give focus back first. */

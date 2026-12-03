@@ -610,7 +610,7 @@ const SAVED = `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout
 const moveTab = (a: AppHarness, dir: "left" | "right") =>
   press(a, dir === "left" ? "PageUp" : "PageDown", ["control", "shift"]);
 
-describe("Move Tab Left / Right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
+describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
   it("move the focused group's shown tab one place: the order, the announcement, the saved layout; nothing jumps; nothing at the ends", async () => {
     const a = await stacked();
     // the keyboard in Live Checks' panel (showPanel put it there), not on a tab

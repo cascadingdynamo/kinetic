@@ -186,7 +186,7 @@ export function moveSteps(tree: DockTree, pid: string, deps: TargetDeps): MoveSt
   return steps;
 }
 
-/** Move Tab Left / Right (#87): group `gid`'s shown tab one place left (-1) or right (+1), as a
+/** Move tab left / right (#87): group `gid`'s shown tab one place left (-1) or right (+1), as a
     reorder drop (its index counts the tabs without it, as `planTab`'s does). Null at the strip's
     end, for a lone tab, or when `gid` is not in the tree. */
 export function shownTabStep(
