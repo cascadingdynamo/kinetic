@@ -102,13 +102,26 @@ export function fieldParse<T>(type: ValueType<T>): (text: string) => T | undefin
   };
 }
 
-/** Defines a value type; returns a function that removes it. Core code (see the file comment). */
+/**
+ * Defines a value type; returns a function that removes it, and with it every kind of that type
+ * (their hosts and their open box too). Core code (see the file comment).
+ */
 export function defineValueType<T>(type: ValueType<T>): () => void {
   if (types.has(type.id)) throw new Error(`Value type "${type.id}" is already defined`);
   types.set(type.id, type);
   return () => {
-    if (types.get(type.id) === type) types.delete(type.id);
+    if (types.get(type.id) !== type) return;
+    types.delete(type.id);
+    for (const kind of [...kinds.values()]) if (kind.type === type.id) removeKind(kind);
   };
+}
+
+/** Removes `kind` (if it is still the one defined), its hosts and its open box. */
+function removeKind(kind: ValueKind<Any>): void {
+  if (kinds.get(kind.id) !== kind) return;
+  kinds.delete(kind.id);
+  hosts.delete(kind.id);
+  if (getValueBox()?.kindId === kind.id) setOverlay(null);
 }
 
 function add(kind: ValueKind<Any>): () => void {
@@ -116,12 +129,7 @@ function add(kind: ValueKind<Any>): () => void {
   if (!types.has(kind.type))
     throw new Error(`Value kind "${kind.id}": no value type "${kind.type}"`);
   kinds.set(kind.id, kind);
-  return () => {
-    if (kinds.get(kind.id) !== kind) return;
-    kinds.delete(kind.id);
-    hosts.delete(kind.id);
-    if (getValueBox()?.kindId === kind.id) setOverlay(null);
-  };
+  return () => removeKind(kind);
 }
 
 /**
@@ -177,13 +185,14 @@ export function registerValueHost<T>(kindId: string, host: ValueHost<T>): () => 
  * Asks for a value of `kindId` for a command:
  * - "home": its home field is on screen and opened in place with `req`;
  * - "box": the quick value box opened with `req` (no home on screen, or its host failed to open);
- * - "none": there is no value to edit now (no project); nothing opened.
+ * - "none": there is no value to edit now (no project), or its type is gone; nothing opened.
  * The on-screen state is read once. A request while the box is open replaces that box's request.
  */
 export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home" | "box" | "none" {
   const kind = kinds.get(kindId) as ValueKind<T> | undefined;
   if (!kind) throw new Error(`No value kind "${kindId}"`);
-  if (currentOf(kind) === null) return "none";
+  // Removing a type removes its kinds, so this only guards against a type gone some other way.
+  if (!types.has(kind.type) || currentOf(kind) === null) return "none";
   const host = hosts.get(kindId)?.at(-1) as ValueHost<T> | undefined;
   if (host && isOnScreen(host.panelId)) {
     try {

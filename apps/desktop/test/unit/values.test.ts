@@ -270,6 +270,27 @@ describe("value kinds", () => {
     expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
   });
 
+  it("removing a value type removes its kinds, their hosts and their open box", () => {
+    const offType = keep(defineValueType({ ...frameType, id: "count" }));
+    keep(defineBuiltInValueKind(kind({ id: "clips", type: "count" })));
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("clips", { panelId: "preview", open }));
+    expect(requestValue("clips", { title, apply: () => {} })).toBe("box");
+    expect(getValueRequest()?.kind.id).toBe("clips");
+    offType();
+    expect(getValueBox()).toBeNull();
+    expect(() => requestValue("clips", { title, apply: () => {} })).toThrow(/clips/);
+    // a kind of another type stays
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    // the id is free again, with no host left over
+    keep(defineValueType({ ...frameType, id: "count" }));
+    keep(defineBuiltInValueKind(kind({ id: "clips", type: "count" })));
+    onScreen.add("preview");
+    expect(requestValue("clips", { title, apply: () => {} })).toBe("box");
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("a host must be for a known kind and sit in that kind's home", () => {
     expect(() => registerValueHost("playhead", { panelId: "preview", open: () => {} })).toThrow(
       /playhead/,
