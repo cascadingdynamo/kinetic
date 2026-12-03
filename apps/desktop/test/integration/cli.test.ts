@@ -407,10 +407,11 @@ describe("crash capture in the CLI", () => {
   );
 });
 
-// Windows cannot send SIGINT or SIGTERM to another process: child.kill ends it at once, so
+// Windows cannot send SIGINT, SIGTERM or SIGHUP to another process: child.kill ends it at once, so
 // nothing can clean up there.
 describe.skipIf(process.platform === "win32")("export interrupted", () => {
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  const codes = { SIGINT: 130, SIGTERM: 143, SIGHUP: 129 } as const;
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     it(`removes <out>.partial on ${signal} and writes no file`, async () => {
       buildOnce();
       const out = join(tmpRoot, `cancel-${signal}.mp4`);
@@ -437,7 +438,7 @@ describe.skipIf(process.platform === "win32")("export interrupted", () => {
       expect(existsSync(`${out}.partial`)).toBe(true);
       child.kill(signal);
       const code = await exited;
-      expect(code, stderr).toBe(signal === "SIGINT" ? 130 : 143);
+      expect(code, stderr).toBe(codes[signal]);
       expect(existsSync(`${out}.partial`)).toBe(false);
       expect(existsSync(out)).toBe(false);
     }, 60_000);

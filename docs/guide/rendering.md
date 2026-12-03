@@ -20,7 +20,8 @@ Build the bundles with `npm run build -w @kinetic/desktop` (writes the gitignore
 - A component module that builds but fails when it is loaded (for example a top-level `import()` that is refused) does not block: it is a `component-build` problem and its clips draw placeholders with `unknown-component` clip errors.
 
 ## Export rules
-- The file is written as `<out>.partial` and renamed when complete. On an error or abort the partial file is deleted.
+- The file is written as `<out>.partial` and renamed when complete. On an error or abort the partial file is deleted. The CLI stops an export cleanly on SIGINT, SIGTERM and SIGHUP (a closed terminal; on Windows, closing the console window).
+- A hard kill (SIGKILL, Task Manager) leaves `<out>.partial`, so the next export to the same `<out>` removes it first (`apps/desktop/src/main/export-partial.ts`). It removes only a file an export made: a plain file, not a link, that holds the placeholder an export writes first (`kinetic export in progress, pid N`, whose process is gone), starts like an MP4, or is empty. Anything else named `<out>.partial` is left alone and the export stops before rendering (`cannot write ...`), as it does while another export to the same file is still running.
 - If the destination folder is missing or not writable, export fails before rendering anything (`cannot write ...`).
 - Aborting (the `AbortSignal`) rejects with an `AbortError`.
 

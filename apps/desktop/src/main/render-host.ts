@@ -32,6 +32,7 @@ import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { HostJob, HostReply, JobLimits, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { claimPartial } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
 import { buildLoadPayload } from "./load-payload.js";
@@ -478,12 +479,19 @@ export class RenderHost {
     try {
       if (!(await stat(folder)).isDirectory()) throw new Error("not a folder");
       await access(folder, constants.W_OK);
-      await (await open(partial, "w")).close();
     } catch (e) {
       const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
       throw new Error(
         `cannot write ${out}: the folder ${folder} is missing or not writable (${why})`,
       );
+    }
+    // Removes the .partial a killed export left (only ours), or says why it can't start.
+    try {
+      await claimPartial(out);
+    } catch (e) {
+      if ((e as Error).message.startsWith("cannot write")) throw e;
+      const why = (e as NodeJS.ErrnoException).code ?? (e as Error).message;
+      throw new Error(`cannot write ${out}: ${partial} can't be created (${why})`);
     }
     const cleanup = () => rm(partial, { force: true });
     let jobId: number | undefined;
