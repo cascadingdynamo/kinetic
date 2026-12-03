@@ -11,18 +11,21 @@ import { userText } from "../../src/shared/strings/index.js";
 import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import {
   BOX_SCRUB_PX,
+  fieldKeyValue,
   formatNumber,
   reservedChars,
   SCRUB_PX_PER_STEP,
   startScrub,
   stepMultiplier,
   stepValue,
+  wireScrub,
 } from "../../src/ui/look/kit/number-scrub.js";
 
 const u = userText;
-const NONE = { shiftKey: false, altKey: false };
-const SHIFT = { shiftKey: true, altKey: false };
-const ALT = { shiftKey: false, altKey: true };
+const NONE = { shiftKey: false, ctrlKey: false };
+const SHIFT = { shiftKey: true, ctrlKey: false };
+/** Ctrl is the fine modifier: Alt+drag moves the window on several Linux desktops. */
+const FINE = { shiftKey: false, ctrlKey: true };
 
 describe("formatNumber", () => {
   it("shows the value at its decimals, and never a minus zero", () => {
@@ -50,22 +53,42 @@ describe("reservedChars: the width never follows the value", () => {
 });
 
 describe("arrow steps", () => {
-  it("Shift steps ten times, Alt a tenth", () => {
+  it("Shift steps ten times, Ctrl a tenth; Alt is not a modifier", () => {
     expect(stepMultiplier(NONE)).toBe(1);
     expect(stepMultiplier(SHIFT)).toBe(10);
-    expect(stepMultiplier(ALT)).toBe(0.1);
+    expect(stepMultiplier(FINE)).toBe(0.1);
+    const altOnly = { shiftKey: false, ctrlKey: false, altKey: true };
+    expect(stepMultiplier(altOnly)).toBe(1);
   });
   it("steps by step, rounded to the decimals, inside min..max", () => {
     const r = { step: 1, decimals: 1, min: -10, max: 100 };
     expect(stepValue(5, 1, NONE, r)).toBe(6);
     expect(stepValue(5, -1, SHIFT, r)).toBe(-5);
-    expect(stepValue(5, 1, ALT, r)).toBe(5.1);
-    expect(stepValue(0.1, 1, ALT, { ...r })).toBe(0.2); // no 0.30000000000000004
+    expect(stepValue(5, 1, FINE, r)).toBe(5.1);
+    expect(stepValue(0.1, 1, FINE, { ...r })).toBe(0.2); // no 0.30000000000000004
     expect(stepValue(95, 1, SHIFT, r)).toBe(100);
     expect(stepValue(-9, -1, SHIFT, r)).toBe(-10);
   });
   it("a tenth step on a whole-number field still moves by one", () => {
-    expect(stepValue(5, 1, ALT, { step: 1, decimals: 0, min: 0, max: 9 })).toBe(6);
+    expect(stepValue(5, 1, FINE, { step: 1, decimals: 0, min: 0, max: 9 })).toBe(6);
+  });
+});
+
+describe("the spin button's keys (APG)", () => {
+  const r = { step: 1, decimals: 0, min: 0, max: 100 };
+  it("arrows step, PageUp/PageDown step ten, Home/End go to min and max", () => {
+    expect(fieldKeyValue("ArrowUp", NONE, 5, r)).toBe(6);
+    expect(fieldKeyValue("ArrowLeft", NONE, 5, r)).toBe(4);
+    expect(fieldKeyValue("PageUp", NONE, 5, r)).toBe(15);
+    expect(fieldKeyValue("PageDown", NONE, 5, r)).toBe(0);
+    expect(fieldKeyValue("Home", NONE, 5, r)).toBe(0);
+    expect(fieldKeyValue("End", NONE, 5, r)).toBe(100);
+    expect(fieldKeyValue("Enter", NONE, 5, r)).toBeUndefined();
+  });
+  it("an open end has no Home or End", () => {
+    const open = { ...r, min: -Infinity, max: Infinity };
+    expect(fieldKeyValue("Home", NONE, 5, open)).toBeUndefined();
+    expect(fieldKeyValue("End", NONE, 5, open)).toBeUndefined();
   });
 });
 
@@ -110,14 +133,14 @@ describe("scrub", () => {
     s.end();
     expect(calls).toEqual(["start", "value 20", "value 22", "end true"]);
   });
-  it("Shift scrubs ten times as fast, Alt a tenth, from where the pointer is", () => {
+  it("Shift scrubs ten times as fast, Ctrl a tenth, from where the pointer is", () => {
     const fast = scrub();
     fast.s.move(100 + 4 * SCRUB_PX_PER_STEP, SHIFT);
     expect(fast.onValue).toHaveBeenLastCalledWith(50);
     const slow = scrub({ decimals: 1 });
-    slow.s.move(100 + 4 * SCRUB_PX_PER_STEP, ALT);
+    slow.s.move(100 + 4 * SCRUB_PX_PER_STEP, FINE);
     expect(slow.onValue).toHaveBeenLastCalledWith(10.4);
-    // let go of Alt part way: the next pixels count at full speed, without a jump
+    // let go of Ctrl part way: the next pixels count at full speed, without a jump
     slow.s.move(100 + 5 * SCRUB_PX_PER_STEP, NONE);
     expect(slow.onValue).toHaveBeenLastCalledWith(11.4);
   });
@@ -162,6 +185,70 @@ describe("scrub", () => {
     const { s, onValue } = scrub();
     s.move(101, NONE);
     expect(onValue).not.toHaveBeenCalled();
+  });
+});
+
+describe("scrub on a mixed field", () => {
+  it("Esc reports committed: false without committing one value over all of them", () => {
+    const { s, calls } = scrub({ restoreOnCancel: false });
+    s.move(100 + 3 * SCRUB_PX_PER_STEP, NONE);
+    s.cancel();
+    expect(calls).toEqual(["start", "value 13", "end false"]);
+  });
+});
+
+/** A pointer event as the wiring reads it. */
+const pointer = (type: string, clientX = 0) =>
+  Object.assign(new Event(type), { clientX, shiftKey: false, ctrlKey: false });
+
+describe("wireScrub: which pointer event ends the gesture how", () => {
+  function wired(threshold = 0) {
+    const el = new EventTarget();
+    const win = new EventTarget();
+    const r = scrub({ threshold });
+    const onClick = vi.fn();
+    const abort = wireScrub({ target: el, keys: win, scrub: r.s, onClick });
+    return { el, win, ...r, onClick, abort };
+  }
+  it("a release keeps the scrub", () => {
+    const w = wired();
+    w.el.dispatchEvent(pointer("pointermove", 120));
+    w.el.dispatchEvent(pointer("pointerup", 120));
+    expect(w.calls).toEqual(["start", "value 15", "end true"]);
+  });
+  it("a release before it started is a click", () => {
+    const w = wired(BOX_SCRUB_PX);
+    w.el.dispatchEvent(pointer("pointermove", 102));
+    w.el.dispatchEvent(pointer("pointerup", 102));
+    expect(w.calls).toEqual([]);
+    expect(w.onClick).toHaveBeenCalledOnce();
+  });
+  for (const lost of ["pointercancel", "lostpointercapture"])
+    it(`${lost} without a release cancels: start value back, committed: false`, () => {
+      const w = wired();
+      w.el.dispatchEvent(pointer("pointermove", 120));
+      w.el.dispatchEvent(pointer(lost));
+      w.el.dispatchEvent(pointer("pointerup", 140));
+      expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+      expect(w.onClick).not.toHaveBeenCalled();
+    });
+  it("Esc cancels, stops the key there, and the release after it is no click", () => {
+    const w = wired(BOX_SCRUB_PX);
+    w.el.dispatchEvent(pointer("pointermove", 120));
+    const esc = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    w.win.dispatchEvent(esc);
+    expect(esc.defaultPrevented).toBe(true);
+    w.el.dispatchEvent(pointer("pointerup", 120));
+    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
+    expect(w.onClick).not.toHaveBeenCalled();
+  });
+  it("abort (the field unmounting mid-scrub) cancels, and nothing listens after", () => {
+    const w = wired();
+    w.el.dispatchEvent(pointer("pointermove", 120));
+    w.abort();
+    w.el.dispatchEvent(pointer("pointermove", 200));
+    w.el.dispatchEvent(pointer("pointerup", 200));
+    expect(w.calls).toEqual(["start", "value 15", "value 10", "end false"]);
   });
 });
 
@@ -217,6 +304,26 @@ describe("InlineNumber field: what a screen reader meets", () => {
     expect(html).toContain('disabled=""');
     expect(html).not.toContain('tabindex="0"');
     expect(html).not.toContain("k-inline-num--scrub");
+  });
+  it("a mixed field that scrubs must hear how the gesture ended (a type error otherwise)", () => {
+    const props = {
+      name: u("Scale"),
+      value: 100,
+      onCommit: () => {},
+      error: { what: u("Not a number."), fix: u("Type a number.") },
+    };
+    const mixed: boolean = Math.random() < 2;
+    // @ts-expect-error: scrub + possibly mixed needs onGestureEnd (Esc must put every clip back)
+    h(InlineNumber, { ...props, scrub: true, mixed });
+    expect(field({ mixed, onGestureEnd: () => {} })).toContain('aria-valuetext="Mixed"');
+    // without scrub, or never mixed, it is optional
+    h(InlineNumber, { ...props, mixed });
+    h(InlineNumber, { ...props, scrub: true });
+  });
+  it("a value wider than the room grows to the left over the name, the room stays", () => {
+    const html = field({ value: -123456789.5, decimals: 1, min: undefined, max: undefined });
+    expect(html).toMatch(/--k-inline-num-ch:8;/);
+    expect(html).toMatch(/--k-inline-num-len:12/);
   });
   it("the width is the same for 0 and -1234.56", () => {
     const width = (value: number) =>

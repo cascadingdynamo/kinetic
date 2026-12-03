@@ -873,8 +873,11 @@ textarea {
 /* The field form (an Inspector row, look page option D): the name, then a quiet value box with a
    unit slot. Every part has a fixed width, so no value, unit or state moves anything. */
 .k-inline-num--field {
+  /* the box's padding, border and the unit's gap, and its room: held whatever it shows */
+  --k-num-box-edges: calc(var(--k-space-2) + 2 * var(--k-space-1) + 2 * var(--k-line-w));
+  --k-num-box-w: calc(var(--k-inline-num-ch) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   display: inline-grid;
-  grid-template-columns: var(--k-num-name-w) auto;
+  grid-template-columns: var(--k-num-name-w) var(--k-num-box-w);
   align-items: center;
   gap: var(--k-space-2);
   width: auto;
@@ -902,10 +905,16 @@ textarea {
 .k-inline-num--scrub .k-inline-num-name:hover {
   color: var(--k-text);
 }
-/* No border at rest, a border on hover and while scrubbing, the accent border while typing. */
+/* No border at rest, a border on hover and while scrubbing, the accent border while typing. A
+   value or entry wider than the room grows the box to the left over the name, as an overlay:
+   its column keeps its width, so nothing beside it moves. */
 .k-inline-num-box {
+  position: relative;
+  z-index: var(--k-z-raise);
   display: inline-flex;
   align-items: center;
+  justify-self: end;
+  width: calc(var(--k-inline-num-len) * 1ch + var(--k-num-unit-w) + var(--k-num-box-edges));
   height: var(--k-num-field-h);
   padding: 0 var(--k-space-1) 0 var(--k-space-2);
   border: var(--k-line-w) solid transparent;
@@ -932,7 +941,7 @@ textarea {
 }
 /* The input draws nothing of its own: the box shows hover, focus and error. */
 .k-inline-num-field {
-  width: calc(var(--k-inline-num-ch) * 1ch);
+  width: calc(var(--k-inline-num-len) * 1ch);
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -945,12 +954,15 @@ textarea {
   text-align: right;
   cursor: inherit;
 }
+/* 3ch of room for the unit's own letters, its gap to the value on top */
 .k-inline-num-unit {
+  box-sizing: content-box;
   flex: none;
   width: var(--k-num-unit-w);
   padding-left: var(--k-space-1);
   overflow: hidden;
   color: var(--k-faint);
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 .k-inline-num--field.k-inline-num--disabled .k-inline-num-name,

@@ -12,13 +12,16 @@ export const BOX_SCRUB_PX = 4;
 
 export interface StepKeys {
   shiftKey: boolean;
-  altKey: boolean;
+  ctrlKey: boolean;
 }
 
-/** Shift: ten steps; Alt: a tenth of one. */
+/**
+ * Shift: ten steps; Ctrl: a tenth of one (both: one), for arrows and scrubs alike. Not Alt:
+ * several Linux desktops (Plasma 5, Xfce, Cinnamon, MATE) move the window on Alt+drag.
+ */
 export function stepMultiplier(keys: StepKeys): number {
-  if (keys.shiftKey && !keys.altKey) return 10;
-  if (keys.altKey && !keys.shiftKey) return 0.1;
+  if (keys.shiftKey && !keys.ctrlKey) return 10;
+  if (keys.ctrlKey && !keys.shiftKey) return 0.1;
   return 1;
 }
 
@@ -93,12 +96,43 @@ export function stepValue(value: number, dir: 1 | -1, keys: StepKeys, r: StepRan
   return n;
 }
 
+/** The steps the spin button's keys make (WAI-ARIA APG spinbutton). */
+const KEY_STEPS: Record<string, 1 | -1> = {
+  ArrowUp: 1,
+  ArrowRight: 1,
+  ArrowDown: -1,
+  ArrowLeft: -1,
+};
+
+/**
+ * The value a key gives a field, or undefined when the key is not one of its own: arrows step
+ * (stepMultiplier), PageUp and PageDown step ten, Home and End go to min and max (when the range
+ * has that end).
+ */
+export function fieldKeyValue(
+  key: string,
+  keys: StepKeys,
+  value: number,
+  r: StepRange,
+): number | undefined {
+  const dir = KEY_STEPS[key];
+  if (dir) return stepValue(value, dir, keys, r);
+  if (key === "PageUp" || key === "PageDown")
+    return stepValue(value, key === "PageUp" ? 1 : -1, { shiftKey: true, ctrlKey: false }, r);
+  if (key === "Home") return Number.isFinite(r.min) ? r.min : undefined;
+  if (key === "End") return Number.isFinite(r.max) ? r.max : undefined;
+  return undefined;
+}
+
 export interface ScrubStart extends StepRange {
   value: number;
   /** Pixels to move before the scrub starts (0 on the name, BOX_SCRUB_PX on the box). */
   threshold: number;
   /** Where the press was (clientX). */
   x: number;
+  /** Cancel commits the start value again (default). False on a mixed field: one value can't
+      put several back, so cancel only reports `onEnd(false)` and the owner restores them. */
+  restoreOnCancel?: boolean;
 }
 
 export interface ScrubEvents {
@@ -165,8 +199,65 @@ export function startScrub(o: ScrubStart, on: ScrubEvents): Scrub {
       if (done) return;
       done = true;
       if (!started) return;
-      if (current !== o.value) on.onValue(o.value);
+      if (current !== o.value && o.restoreOnCancel !== false) on.onValue(o.value);
       on.onEnd(false);
     },
   };
+}
+
+export interface ScrubWiring {
+  /** The element that has the pointer (captured). */
+  target: EventTarget;
+  /** Where Esc is heard first: the window, in the capture phase. */
+  keys: EventTarget;
+  scrub: Scrub;
+  /** Released before the scrub started: a click (on the box, it starts typing). */
+  onClick?: (() => void) | undefined;
+}
+
+type PointerLike = Event & { clientX: number; shiftKey: boolean; ctrlKey: boolean };
+
+/**
+ * Wires a scrub to its pointer and Esc until it ends, and returns `abort` (the field unmounting
+ * mid-scrub). Only a release keeps what the scrub reached; Esc, a lost pointer (pointercancel,
+ * or the capture lost without a release) and `abort` cancel it, with nothing written (spec 4.3).
+ */
+export function wireScrub(w: ScrubWiring): () => void {
+  let live = true;
+  const move = (e: Event) => w.scrub.move((e as PointerLike).clientX, e as PointerLike);
+  let cancelled = false;
+  const up = () => {
+    finish();
+    if (!w.scrub.started && !cancelled) w.onClick?.();
+    w.scrub.end(); // keeps a started scrub; nothing after a cancel
+  };
+  const cancel = () => {
+    cancelled = true;
+    w.scrub.cancel();
+  };
+  const lost = () => {
+    finish();
+    cancel();
+  };
+  const key = (e: Event) => {
+    if ((e as KeyboardEvent).key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    cancel();
+  };
+  function finish() {
+    if (!live) return;
+    live = false;
+    w.target.removeEventListener("pointermove", move);
+    w.target.removeEventListener("pointerup", up);
+    w.target.removeEventListener("pointercancel", lost);
+    w.target.removeEventListener("lostpointercapture", lost);
+    w.keys.removeEventListener("keydown", key, true);
+  }
+  w.target.addEventListener("pointermove", move);
+  w.target.addEventListener("pointerup", up);
+  w.target.addEventListener("pointercancel", lost);
+  w.target.addEventListener("lostpointercapture", lost);
+  w.keys.addEventListener("keydown", key, true);
+  return lost;
 }

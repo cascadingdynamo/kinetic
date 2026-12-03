@@ -229,15 +229,15 @@ describe("kit snapshots", () => {
  * InlineNumber's field form (look page option D) in the real window, on the showcase's fields,
  * after the shots (they change the fields' values): the pointer and keys the unit tests can't
  * reach. Fields, in order: X (px, open range), Rotation (step 0.5, -3600..3600), Letter spacing
- * (mixed, a cut name), Blur (disabled).
+ * (mixed, a cut name), Blur (disabled). Each test sets the values it starts from, so any one of
+ * them runs alone; only the mixed test uses Letter spacing's value.
  */
 describe("InlineNumber field in the real window", () => {
   const FIELD = "[data-kit-fields] > .k-inline-num--field";
   const part = (i: number, sel: string) => JSON.stringify(`${FIELD}:nth-child(${i + 1}) ${sel}`);
-  const value = (i: number) =>
-    app.ui(`document.querySelector(${part(i, ".k-inline-num-field")}).value`);
-  const typing = (i: number) =>
-    app.ui(`document.activeElement === document.querySelector(${part(i, ".k-inline-num-field")})`);
+  const input = (i: number) => `document.querySelector(${part(i, ".k-inline-num-field")})`;
+  const value = (i: number) => app.ui(`${input(i)}.value`);
+  const typing = (i: number) => app.ui(`document.activeElement === ${input(i)}`);
   const rect = async (i: number, sel: string) =>
     (await app.ui(`(() => { const r = document.querySelector(${part(i, sel)}).getBoundingClientRect();
       return [r.x, r.y, r.width, r.height]; })()`)) as [number, number, number, number];
@@ -245,52 +245,128 @@ describe("InlineNumber field in the real window", () => {
     const r = await rect(i, sel);
     return [Math.round(r[0] + r[2] / 2), Math.round(r[1] + r[3] / 2)];
   };
-  const key = (keyCode: string, modifiers: ("shift" | "alt")[] = []) => {
+  type Mod = "shift" | "control";
+  const key = (keyCode: string, modifiers: Mod[] = []) => {
     app.input({ type: "keyDown", keyCode, modifiers });
     if (keyCode.length === 1) app.input({ type: "char", keyCode, modifiers });
     app.input({ type: "keyUp", keyCode, modifiers });
+  };
+  const type = (text: string) => {
+    for (const ch of text) key(ch);
   };
   const click = ([x, y]: [number, number]) => {
     app.input({ type: "mouseMove", x, y });
     app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
     app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
   };
-  const settled = async (js: string, label: string) => app.waitFor(js, { label });
+  /** Presses at `from`, moves right by `dx` in 4 px moves holding `modifiers`, releases. */
+  const scrubBy = async ([x, y]: [number, number], dx: number, modifiers: Mod[] = []) => {
+    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    for (let d = 4; d <= dx; d += 4)
+      app.input({ type: "mouseMove", x: x + d, y, button: "left", modifiers });
+    app.input({ type: "mouseUp", x: x + dx, y, button: "left", clickCount: 1 });
+    await app.settle();
+  };
+  const shows = (i: number, text: string) =>
+    app.waitFor(`${input(i)}.value === ${JSON.stringify(text)}`, {
+      label: `field ${i} shows ${text}`,
+    });
+  /** Sets field `i` by typing, as a user would, and leaves it unfocused. */
+  const set = async (i: number, text: string, shown = text) => {
+    await app.ui(`(${input(i)}.focus(), ${input(i)}.select(), true)`);
+    type(text);
+    key("Enter");
+    await shows(i, shown);
+    await app.ui("(document.activeElement.blur(), true)");
+    await app.waitFor(`document.activeElement !== ${input(i)}`, { label: "blurred" });
+  };
 
   it("a click on the box types: Enter keeps, the focus goes back, the width holds", async () => {
+    await set(0, "640");
     const before = await rect(0, ".k-inline-num-box");
     click(await centre(0, ".k-inline-num-box"));
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
     // the value is selected, so typing replaces it
-    expect(
-      await app.ui("document.activeElement.selectionEnd - document.activeElement.selectionStart"),
-    ).toBe(3);
-    for (const ch of "-1234") key(ch);
+    expect(await app.ui(`${input(0)}.selectionEnd - ${input(0)}.selectionStart`)).toBe(3);
+    type("-1234");
     expect(await rect(0, ".k-inline-num-box")).toEqual(before);
     key("Enter");
-    await vi.waitFor(async () => expect(await value(0)).toBe("-1234"), { timeout: INPUT_WAIT_MS });
+    await shows(0, "-1234");
     expect(await typing(0)).toBe(false);
     expect(await rect(0, ".k-inline-num-box")).toEqual(before);
+  });
+
+  it("units show whole in their slot", async () => {
+    for (const i of [0, 1, 2])
+      expect(
+        await app.ui(`(() => { const u = document.querySelector(${part(i, ".k-inline-num-unit")});
+          return u.scrollWidth <= u.clientWidth; })()`),
+      ).toBe(true);
+  });
+
+  it("a value wider than the room grows left over the name; nothing else moves", async () => {
+    await set(0, "1");
+    const name = await rect(0, ".k-inline-num-name");
+    const box = await rect(0, ".k-inline-num-box");
+    const next = await rect(1, ".k-inline-num-name");
+    click(await centre(0, ".k-inline-num-box"));
+    type("-1234567890");
+    key("Enter");
+    await shows(0, "-1234567890");
+    const wide = await rect(0, ".k-inline-num-box");
+    // the right edge holds, the box grew to the left, and its minus sign shows
+    expect(wide[0] + wide[2]).toBe(box[0] + box[2]);
+    expect(wide[2]).toBeGreaterThan(box[2]);
+    expect(await app.ui(`${input(0)}.scrollWidth <= ${input(0)}.clientWidth`)).toBe(true);
+    expect(await rect(0, ".k-inline-num-name")).toEqual(name);
+    expect(await rect(1, ".k-inline-num-name")).toEqual(next);
   });
 
   it("Esc while typing puts the value back, and the click away after it keeps nothing", async () => {
+    await set(0, "640");
     click(await centre(0, ".k-inline-num-box"));
     await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
-    key("5");
+    type("5");
     expect(await value(0)).toBe("5");
     key("Escape");
-    await vi.waitFor(async () => expect(await value(0)).toBe("-1234"), { timeout: INPUT_WAIT_MS });
+    await shows(0, "640");
     expect(await typing(0)).toBe(false);
   });
 
-  it("dragging the name scrubs, 4 px a step", async () => {
-    const [x, y] = await centre(0, ".k-inline-num-name");
-    await app.drag([x, y], [x + 40, y], { steps: 10 });
-    expect(await value(0)).toBe("-1224");
+  it("dragging the name scrubs: 4 px a step, Shift ten, Ctrl a tenth", async () => {
+    await set(0, "0");
+    const at = await centre(0, ".k-inline-num-name");
+    await scrubBy(at, 40);
+    expect(await value(0)).toBe("10");
+    await scrubBy(at, 8, ["shift"]);
+    expect(await value(0)).toBe("30");
+    await set(1, "0", "0.0");
+    await scrubBy(await centre(1, ".k-inline-num-name"), 40, ["control"]);
+    // ten steps of a tenth of 0.5
+    expect(await value(1)).toBe("0.5");
     expect(await typing(0)).toBe(false);
+    expect(await typing(1)).toBe(false);
+  });
+
+  it("while typing, dragging the name keeps a valid entry and scrubs from it", async () => {
+    await set(0, "0");
+    click(await centre(0, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
+    type("5");
+    await scrubBy(await centre(0, ".k-inline-num-name"), 40);
+    expect(await value(0)).toBe("15");
+    // an entry that is not a value is dropped, with no error on the way
+    click(await centre(0, ".k-inline-num-box"));
+    await vi.waitFor(async () => expect(await typing(0)).toBe(true), { timeout: INPUT_WAIT_MS });
+    type("abc");
+    await scrubBy(await centre(0, ".k-inline-num-name"), 40);
+    expect(await value(0)).toBe("25");
+    expect(await app.ui("document.querySelectorAll('.k-inline-num-error').length")).toBe(0);
+    await app.ui("(document.activeElement.blur(), true)");
   });
 
   it("a press on the box that moves less than 4 px still types; more scrubs; Esc restores", async () => {
+    await set(1, "12.5");
     const [x, y] = await centre(1, ".k-inline-num-box");
     await app.drag([x, y], [x + 3, y], { steps: 3 });
     await vi.waitFor(async () => expect(await typing(1)).toBe(true), { timeout: INPUT_WAIT_MS });
@@ -305,19 +381,27 @@ describe("InlineNumber field in the real window", () => {
     expect(await value(1)).toBe("17.5");
   });
 
-  it("with keyboard focus the arrows step (Shift ten) and typing replaces the value", async () => {
-    const field = `document.querySelector(${part(1, ".k-inline-num-field")})`;
-    await app.ui(`${field}.focus()`);
+  it("with keyboard focus: arrows (Shift ten, Ctrl a tenth), PageUp/Down, Home/End, typing", async () => {
+    await set(1, "17.5");
+    await app.ui(`(${input(1)}.focus(), true)`);
     key("Down");
-    await settled(`${field}.value === "17.0"`, "one step down");
+    await shows(1, "17.0");
     key("Down", ["shift"]);
-    await settled(`${field}.value === "12.0"`, "ten steps down");
-    for (const ch of "42") key(ch);
+    await shows(1, "12.0");
+    key("Up", ["control"]);
+    await shows(1, "12.1");
+    key("PageDown");
+    await shows(1, "7.1");
+    key("Home");
+    await shows(1, "-3600.0");
+    key("End");
+    await shows(1, "3600.0");
+    type("42");
     key("Enter");
-    await settled(`${field}.value === "42.0"`, "typed");
+    await shows(1, "42.0");
     // the keyboard put the focus here: it stays, the value selected for the next entry
     expect(await typing(1)).toBe(true);
-    await app.ui("document.activeElement.blur()");
+    await app.ui("(document.activeElement.blur(), true)");
   });
 
   it("the mixed field shows a dash; typing sets one value", async () => {
@@ -325,9 +409,9 @@ describe("InlineNumber field in the real window", () => {
     click(await centre(2, ".k-inline-num-box"));
     await vi.waitFor(async () => expect(await typing(2)).toBe(true), { timeout: INPUT_WAIT_MS });
     expect(await value(2)).toBe("");
-    for (const ch of "1.5") key(ch);
+    type("1.5");
     key("Enter");
-    await vi.waitFor(async () => expect(await value(2)).toBe("1.50"), { timeout: INPUT_WAIT_MS });
+    await shows(2, "1.50");
   });
 
   it("a cut name ends in an ellipsis inside its column", async () => {
@@ -342,12 +426,9 @@ describe("InlineNumber field in the real window", () => {
   });
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {
-    expect(await app.ui(`document.querySelector(${part(3, ".k-inline-num-field")}).disabled`)).toBe(
-      true,
-    );
+    expect(await app.ui(`${input(3)}.disabled`)).toBe(true);
     click(await centre(3, ".k-inline-num-box"));
-    const [x, y] = await centre(3, ".k-inline-num-name");
-    await app.drag([x, y], [x + 40, y], { steps: 10 });
+    await scrubBy(await centre(3, ".k-inline-num-name"), 40);
     expect(await typing(3)).toBe(false);
     expect(await value(3)).toBe("0");
   });

@@ -107,6 +107,7 @@ export function KitShowcase({
   const [x, setX] = useState(640);
   const [rotation, setRotation] = useState(12.5);
   const [spacing, setSpacing] = useState<number | null>(null);
+  const spacingWasMixed = useRef(false);
   const [safe, setSafe] = useState<Safe>("tiktok");
   const [snap, setSnap] = useState(true);
   const [size, setSize] = useState(100);
@@ -273,6 +274,13 @@ export function KitShowcase({
             value={spacing ?? 0}
             mixed={spacing === null}
             onCommit={setSpacing}
+            onGestureEnd={(kept) => {
+              // a cancelled scrub puts every clip's own value back: here, the mixed state
+              if (!kept && spacingWasMixed.current) setSpacing(null);
+            }}
+            onGestureStart={() => {
+              spacingWasMixed.current = spacing === null;
+            }}
             step={0.05}
             unit={u("em")}
             scrub

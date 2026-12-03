@@ -51,12 +51,12 @@ import { clampNumber, parseNumber } from "./NumberField.js";
 import {
   BOX_SCRUB_PX,
   decimalsOf,
+  fieldKeyValue,
   formatNumber,
   reservedChars,
   roundTo,
-  type Scrub,
   startScrub,
-  stepValue,
+  wireScrub,
 } from "./number-scrub.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -105,27 +105,50 @@ export interface InlineNumberReadoutProps extends SharedProps {
 }
 
 /** The field form: a name, a quiet value box and a unit (an Inspector row). */
-export interface InlineNumberFieldProps extends SharedProps {
+interface FieldBaseProps extends SharedProps {
   /** The name shown before the box, and the field's accessible name; the scrub handle. Cut with
       an ellipsis at its fixed width, its whole words then its tooltip. */
   name: Text<"label">;
-  /** Shown after the value in a slot of fixed width ("px", "%", "°"); read after the value. */
+  /** Shown after the value in a slot of fixed width ("px", "%", "°"), cut with an ellipsis (its
+      words then its tooltip); read after the value. */
   unit?: Text<"label"> | undefined;
   /** What an arrow press or SCRUB_PX_PER_STEP pixels of scrub add. Default 1. */
   step?: number;
-  /** Drag the name (or the box, once moved) to change the value. */
-  scrub?: boolean;
   /** Dimmed, out of the Tab order, no scrub. */
   disabled?: boolean;
-  /** Several values (a multi-selection): shows the mixed mark; typing sets them all. */
-  mixed?: boolean;
   /** A scrub started: the `onCommit`s until `onGestureEnd` are one gesture's live values. */
   onGestureStart?: () => void;
-  /** The scrub ended: kept (true), or put back with Esc (false). On false, an owner that keeps
-      history drops the gesture; the field has already committed the start value again, unless
-      the field was mixed (one value can't put several back: the owner restores them). */
-  onGestureEnd?: (committed: boolean) => void;
 }
+
+/** How a scrub ends: kept (true), or cancelled (false: Esc, a lost pointer, the field going
+    away). On false an owner that keeps history drops the gesture; the field has already
+    committed the start value again, unless it was mixed (see the mixed variant). */
+type GestureEnd = (committed: boolean) => void;
+
+/** A field that scrubs and may show several values: it must hear how a scrub ended. */
+interface MixedScrubProps extends FieldBaseProps {
+  scrub: boolean;
+  /** Several values (a multi-selection): shows the mixed mark; typing sets them all. */
+  mixed: boolean;
+  /** Required here: on a mixed field, `false` means the caller must put every clip's own value
+      back itself (the field can't: it committed one value to all of them while scrubbing). */
+  onGestureEnd: GestureEnd;
+}
+/** A field that scrubs but is never mixed. */
+interface ScrubProps extends FieldBaseProps {
+  /** Drag the name (or the box, once moved) to change the value. */
+  scrub?: boolean;
+  mixed?: false;
+  onGestureEnd?: GestureEnd;
+}
+/** A field that never scrubs, mixed or not. */
+interface NoScrubProps extends FieldBaseProps {
+  scrub?: false;
+  mixed?: boolean;
+  onGestureEnd?: GestureEnd;
+}
+
+export type InlineNumberFieldProps = MixedScrubProps | ScrubProps | NoScrubProps;
 
 export type InlineNumberProps = InlineNumberReadoutProps | InlineNumberFieldProps;
 
@@ -362,30 +385,31 @@ function InlineNumberReadout({
   );
 }
 
-/** The arrow keys a field steps with, and which way. */
-const ARROWS: Record<string, 1 | -1> = { ArrowUp: 1, ArrowRight: 1, ArrowDown: -1, ArrowLeft: -1 };
+/** Keys that move the caret once something is typed, and step or jump the value before. */
+const CARET_KEYS = new Set(["ArrowLeft", "ArrowRight", "Home", "End"]);
 
-function InlineNumberField({
-  value,
-  min = -Infinity,
-  max = Infinity,
-  parse,
-  onCommit,
-  onEditingChange,
-  error,
-  chars,
-  decimals: decimalsProp,
-  className,
-  ref,
-  name,
-  unit,
-  step = 1,
-  scrub = false,
-  disabled = false,
-  mixed = false,
-  onGestureStart,
-  onGestureEnd,
-}: InlineNumberFieldProps) {
+function InlineNumberField(props: InlineNumberFieldProps) {
+  const {
+    value,
+    min = -Infinity,
+    max = Infinity,
+    parse,
+    onCommit,
+    onEditingChange,
+    error,
+    chars,
+    decimals: decimalsProp,
+    className,
+    ref,
+    name,
+    unit,
+    step = 1,
+    scrub = false,
+    disabled = false,
+    mixed = false,
+    onGestureStart,
+    onGestureEnd,
+  } = props;
   const id = useId();
   const nameId = `${id}-name`;
   const errorId = `${id}-error`;
@@ -393,6 +417,7 @@ function InlineNumberField({
   const box = useRef<HTMLSpanElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
+  const unitEl = useRef<HTMLSpanElement>(null);
   /** Typing is open (the input has the focus). */
   const open = useRef(false);
   /** Where the focus was when a click opened typing; Enter and Esc give it back there. Null when
@@ -400,7 +425,8 @@ function InlineNumberField({
   const back = useRef<{ el: Element | null; how: Modality | undefined } | null>(null);
   /** Select the whole text after this render (after a step or Enter, the value is replaced). */
   const reselect = useRef(false);
-  const gesture = useRef<Scrub | null>(null);
+  /** Cancels a running scrub (the field unmounting mid-scrub). */
+  const abortScrub = useRef<(() => void) | null>(null);
   /** The scrub's value while it runs: shown at once, whatever the owner does with onCommit. */
   const [live, setLive] = useState<number | undefined>(undefined);
   const [scrubbing, setScrubbing] = useState(false);
@@ -443,65 +469,32 @@ function InlineNumberField({
       restoreFocus(to.el, to.how);
     else input.current?.blur();
   };
-  /** Commits typed text; false when it is not a value (the error tip shows). */
-  const commitText = (typed: string): boolean => {
-    if (typed.trim() === "") return true;
+  /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */
+  const commit = (n: number) => {
+    if (n !== value || mixed) onCommit(n);
+  };
+  /** Commits typed text; false when it is not a value (the error tip shows, unless `quiet`). */
+  const commitText = (typed: string, quiet = false): number | false | undefined => {
+    if (typed.trim() === "") return undefined;
     const n = readEntry(typed, min, max, parse, decimals);
     if (n === undefined) {
-      setInvalid(true);
+      if (!quiet) setInvalid(true);
       return false;
     }
-    if (n !== value || mixed) onCommit(n);
-    return true;
+    commit(n);
+    return n;
   };
 
   // --- the scrub -------------------------------------------------------------------------------
-  const stopScrub = useRef<() => void>(() => {});
   const beginScrub = (
     e: ReactPointerEvent<HTMLElement>,
     threshold: number,
+    from: number,
     onClick?: () => void,
   ) => {
-    const el = e.currentTarget;
-    const pointer = e.pointerId;
     const startedMixed = mixed;
-    let cancelling = false;
-    let aborted = false;
-    const onKey = (k: KeyboardEvent) => {
-      if (k.key !== "Escape") return;
-      k.preventDefault();
-      k.stopPropagation();
-      aborted = true;
-      cancelling = true;
-      gesture.current?.cancel();
-      cancelling = false;
-    };
-    const finish = () => {
-      el.removeEventListener("pointermove", move);
-      el.removeEventListener("pointerup", up);
-      el.removeEventListener("pointercancel", lost);
-      el.removeEventListener("lostpointercapture", lost);
-      window.removeEventListener("keydown", onKey, true);
-      stopScrub.current = () => {};
-    };
-    const move = (m: PointerEvent) => gesture.current?.move(m.clientX, m);
-    const up = () => {
-      const g = gesture.current;
-      gesture.current = null;
-      finish();
-      if (!g) return;
-      if (g.started) g.end();
-      else if (!aborted) onClick?.();
-    };
-    const lost = () => {
-      // The system took the pointer (or it was released): keep what the scrub reached.
-      const g = gesture.current;
-      gesture.current = null;
-      finish();
-      g?.end();
-    };
-    gesture.current = startScrub(
-      { value: current, ...range, threshold, x: e.clientX },
+    const g = startScrub(
+      { value: from, ...range, threshold, x: e.clientX, restoreOnCancel: !startedMixed },
       {
         onStart: () => {
           setScrubbing(true);
@@ -509,32 +502,32 @@ function InlineNumberField({
         },
         onValue: (n) => {
           setLive(n);
-          // Esc on a mixed field: one value can't put several back; the owner restores them.
-          if (!(cancelling && startedMixed)) onCommit(n);
+          onCommit(n);
         },
         onEnd: (committed) => {
+          abortScrub.current = null;
           setScrubbing(false);
           setLive(undefined);
           onGestureEnd?.(committed);
         },
       },
     );
-    el.setPointerCapture?.(pointer);
-    el.addEventListener("pointermove", move);
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointercancel", lost);
-    el.addEventListener("lostpointercapture", lost);
-    window.addEventListener("keydown", onKey, true);
-    stopScrub.current = lost;
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    abortScrub.current = wireScrub({ target: e.currentTarget, keys: window, scrub: g, onClick });
   };
-  // Unmounted mid-scrub (the panel closed): the gesture still ends, kept.
-  useEffect(() => () => stopScrub.current(), []);
+  // Unmounted mid-scrub (the panel closed): the gesture is cancelled, nothing written.
+  useEffect(() => () => abortScrub.current?.(), []);
   useEndOnUnmount(open, onEditingChange);
 
   const nameCut = useIsCut(nameEl, [name]);
+  const unitCut = useIsCut(unitEl, [unit]);
   const scrubs = scrub && !disabled;
   const reserve = chars ?? reservedChars(min, max, value, decimals, FIELD_OPEN_CHARS);
-  const style = { "--k-inline-num-ch": reserve } as CSSProperties;
+  // A longer value or entry grows the box to the left, over the name: nothing beside it moves.
+  const style = {
+    "--k-inline-num-ch": reserve,
+    "--k-inline-num-len": Math.max(reserve, text.length),
+  } as CSSProperties;
   const cls =
     "k-inline-num k-inline-num--field" +
     (scrubs ? " k-inline-num--scrub" : "") +
@@ -552,14 +545,29 @@ function InlineNumberField({
       onPointerDown={
         scrubs
           ? (e) => {
-              if (e.button !== 0 || open.current) return;
+              if (e.button !== 0) return;
               e.preventDefault();
-              beginScrub(e, 0);
+              // Typing is open: a valid entry is kept and the scrub starts from it; anything
+              // else is dropped quietly (no error flashes on the way to a drag).
+              let from = current;
+              if (open.current) {
+                const typed = draftNow.current;
+                const kept = typed === null ? undefined : commitText(typed, true);
+                if (typeof kept === "number") from = kept;
+                setDraft(null);
+                setInvalid(false);
+              }
+              beginScrub(e, 0, from);
             }
           : undefined
       }
     >
       {name}
+    </span>
+  );
+  const unitSlot = (
+    <span ref={unitEl} className="k-inline-num-unit" aria-hidden="true">
+      {unit}
     </span>
   );
 
@@ -577,14 +585,14 @@ function InlineNumberField({
         ref={box}
         className="k-inline-num-box"
         onMouseDown={(e) => {
-          // Typing places the caret where clicked; otherwise a press never takes the focus
-          // (it may become a scrub, and a click opens typing on release).
+          // Typing places the caret and selects text where pressed; otherwise a press never
+          // takes the focus (it may become a scrub, and a click opens typing on release).
           if (!open.current) e.preventDefault();
         }}
         onPointerDown={(e) => {
           if (disabled || e.button !== 0 || open.current) return;
           e.preventDefault();
-          if (scrub) beginScrub(e, BOX_SCRUB_PX, openTyping);
+          if (scrub) beginScrub(e, BOX_SCRUB_PX, current, openTyping);
           else openTyping();
         }}
       >
@@ -622,7 +630,7 @@ function InlineNumberField({
           }}
           onBlur={() => {
             // a click away keeps a valid entry; anything else goes back to the value
-            if (draftNow.current !== null) commitText(draftNow.current);
+            if (draftNow.current !== null) commitText(draftNow.current, true);
             open.current = false;
             back.current = null;
             setDraft(null);
@@ -635,26 +643,16 @@ function InlineNumberField({
             setInvalid(false);
           }}
           onKeyDown={(e) => {
-            const dir = ARROWS[e.key];
-            if (dir && !(e.ctrlKey || e.metaKey)) {
-              // Left and Right move the caret once something is typed; Up and Down always step.
-              if (draft !== null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
-              e.preventDefault();
-              const typed =
-                draft === null ? undefined : readEntry(draft, min, max, parse, decimals);
-              const n = stepValue(typed ?? value, dir, e, range);
-              setDraft(null);
-              setInvalid(false);
-              reselect.current = true;
-              if (n !== value || mixed) onCommit(n);
-            } else if (e.key === "Enter") {
+            if (e.key === "Enter") {
               e.preventDefault();
               if (e.repeat) return;
-              if (draft !== null && !commitText(draft)) return;
+              if (draft !== null && commitText(draft) === false) return;
               setDraft(null);
               if (back.current) giveBack();
               else reselect.current = true;
-            } else if (e.key === "Escape") {
+              return;
+            }
+            if (e.key === "Escape") {
               if (draft === null && !back.current && !invalid) return; // not ours: a dialog's
               e.preventDefault();
               e.stopPropagation();
@@ -662,12 +660,29 @@ function InlineNumberField({
               setInvalid(false);
               if (back.current) giveBack();
               else reselect.current = true;
+              return;
             }
+            // Alt and Meta keys are not the field's (Ctrl is the fine step).
+            if (e.altKey || e.metaKey) return;
+            // Once something is typed, Left, Right, Home and End move the caret.
+            if (draft !== null && CARET_KEYS.has(e.key)) return;
+            const typed = draft === null ? undefined : readEntry(draft, min, max, parse, decimals);
+            const n = fieldKeyValue(e.key, e, typed ?? value, range);
+            if (n === undefined) return;
+            e.preventDefault();
+            setDraft(null);
+            setInvalid(false);
+            reselect.current = true;
+            commit(n);
           }}
         />
-        <span className="k-inline-num-unit" aria-hidden="true">
-          {unit}
-        </span>
+        {unitCut && unit ? (
+          <Tooltip title={unit} describe={false}>
+            {unitSlot}
+          </Tooltip>
+        ) : (
+          unitSlot
+        )}
       </span>
       {invalid && <ErrorTip id={errorId} anchor={box} error={error} />}
     </span>
