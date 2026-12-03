@@ -51,7 +51,7 @@ import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
 import { SectionList } from "./kit/SectionList.js";
-import { SegmentedControl } from "./kit/SegmentedControl.js";
+import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
@@ -303,6 +303,25 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
                 { value: "draft", title: u("Draft") },
                 { value: "half", title: u("Half") },
                 { value: "full", title: u("Full Quality") },
+              ]}
+              value={quality}
+              onChange={setQuality}
+            />
+          </span>
+          {/* the same choice as a settings row shows it when its titles would be cut
+              (whenCut="select"): a disabled choice stays listed, disabled */}
+          <span data-kit-seg="select">
+            <SegmentSelect
+              label={u("Preview quality")}
+              options={[
+                { value: "draft", title: u("Draft") },
+                { value: "half", title: u("Half") },
+                {
+                  value: "full",
+                  title: u("Full Quality"),
+                  disabled: true,
+                  disabledReason: u("Needs a project open."),
+                },
               ]}
               value={quality}
               onChange={setQuality}

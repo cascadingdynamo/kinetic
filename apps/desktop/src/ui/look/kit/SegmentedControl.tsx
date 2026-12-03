@@ -20,12 +20,14 @@
  * `labelledBy` names the group by an element outside it (a settings row's label) instead of
  * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
-import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { idList } from "./ids.js";
 import { Select } from "./Select.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
+import { VisuallyHidden } from "./VisuallyHidden.js";
 
 export interface SegmentOption<V extends string> {
   value: V;
@@ -82,6 +84,12 @@ export function segmentArrow(e: {
   return 0;
 }
 
+/** Whether the segments fit: their whole box (`need`, border included) within the cell's
+    `room`; a cell not laid out yet (no room) keeps the segments. */
+export function segmentsFit(room: number, need: number): boolean {
+  return room === 0 || need <= room;
+}
+
 export function SegmentedControl<V extends string>(props: SegmentedControlProps<V>) {
   return props.whenCut === "select" ? <SegmentedOrSelect {...props} /> : <Segments {...props} />;
 }
@@ -96,19 +104,19 @@ function SegmentedOrSelect<V extends string>(props: SegmentedControlProps<V>) {
   const cell = useRef<HTMLDivElement>(null);
   const copy = useRef<HTMLDivElement>(null);
   const [fits, setFits] = useState(true);
+  const shown = useRef(true);
   // where the keyboard was when the control swapped, to put it in the new one
   const moving = useRef<{ how: Modality | undefined } | null>(null);
   const measure = useRef(() => {});
   measure.current = () => {
-    const room = cell.current?.clientWidth ?? 0;
-    const need = copy.current?.scrollWidth ?? 0;
-    const now = room === 0 || need <= room;
-    setFits((was) => {
-      if (was === now) return was;
-      const active = document.activeElement;
-      moving.current = cell.current?.contains(active) ? { how: focusModality(active) } : null;
-      return now;
-    });
+    const room = cell.current?.getBoundingClientRect().width ?? 0;
+    const need = copy.current?.getBoundingClientRect().width ?? 0;
+    const now = segmentsFit(room, need);
+    if (now === shown.current) return;
+    const active = document.activeElement;
+    moving.current = cell.current?.contains(active) ? { how: focusModality(active) } : null;
+    shown.current = now;
+    setFits(now);
   };
   const titles = JSON.stringify(options.map((o) => o.title));
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the titles change
@@ -144,19 +152,42 @@ function SegmentedOrSelect<V extends string>(props: SegmentedControlProps<V>) {
           ))}
         </div>
       </div>
-      {fits ? (
-        <Segments {...props} />
-      ) : (
-        <Select
-          label={label}
-          labelledBy={labelledBy}
-          describedBy={describedBy}
-          value={value}
-          options={options.map((o) => ({ value: o.value, label: o.title }))}
-          onChange={onChange}
-        />
-      )}
+      {fits ? <Segments {...props} /> : <SegmentSelect {...props} />}
     </div>
+  );
+}
+
+/**
+ * The select a segmented choice becomes when its titles would be cut: a disabled choice stays
+ * listed and disabled; when the chosen one is disabled, its reason is the select's description.
+ */
+export function SegmentSelect<V extends string>({
+  label,
+  options,
+  value,
+  onChange,
+  labelledBy,
+  describedBy,
+}: SegmentedControlProps<V>) {
+  const reasonId = useId();
+  const chosen = options.find((o) => o.value === value);
+  const reason = chosen?.disabled ? chosen.disabledReason : undefined;
+  return (
+    <>
+      <Select
+        label={label}
+        labelledBy={labelledBy}
+        describedBy={idList(describedBy, reason !== undefined && reasonId)}
+        value={value}
+        options={options.map((o) => ({ value: o.value, label: o.title, disabled: o.disabled }))}
+        onChange={onChange}
+      />
+      {reason !== undefined && (
+        <VisuallyHidden id={reasonId} describes>
+          {reason}
+        </VisuallyHidden>
+      )}
+    </>
   );
 }
 

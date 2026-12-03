@@ -9,8 +9,10 @@ import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
 import {
   SegmentedControl,
+  SegmentSelect,
   segmentArrow,
   segmentKey,
+  segmentsFit,
 } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
@@ -417,6 +419,38 @@ describe("SegmentedControl", () => {
     }
     expect(read("use-is-cut.ts")).toMatch(/new ResizeObserver/);
     expect(read("Notice.tsx")).toMatch(/useIsCut\(/);
+  });
+
+  it("the segments fit only while their whole box (border too) fits the cell", () => {
+    expect(segmentsFit(200, 200)).toBe(true);
+    expect(segmentsFit(200, 199)).toBe(true);
+    // the 2 px of border past the room: the select
+    expect(segmentsFit(200, 202)).toBe(false);
+    // not laid out yet (no room): the segments
+    expect(segmentsFit(0, 120)).toBe(true);
+  });
+
+  it("the select fallback keeps a disabled choice disabled, and the chosen one's reason heard", () => {
+    const opts = [
+      { value: "a", title: "Fast" },
+      { value: "b", title: "Slow", disabled: true, disabledReason: "Needs a project" },
+    ] as const;
+    const html = (value: "a" | "b") =>
+      renderToStaticMarkup(
+        h(SegmentSelect<"a" | "b">, {
+          label: "Pace",
+          options: [...opts],
+          value,
+          onChange: () => {},
+          describedBy: "row-desc",
+        }),
+      );
+    expect(html("a")).toMatch(/<option value="b" disabled="">Slow<\/option>/);
+    expect(html("a")).not.toContain("Needs a project");
+    const chosen = html("b");
+    const id = /<span id="([^"]+)"[^>]*>Needs a project<\/span>/.exec(chosen)?.[1];
+    expect(id).toBeDefined();
+    expect(chosen).toMatch(new RegExp(`aria-describedby="row-desc ${id}"`));
   });
 
   it("every segment has the width of the widest (one grid of equal columns)", async () => {

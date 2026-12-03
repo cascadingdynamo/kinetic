@@ -10,6 +10,8 @@ import type { Text } from "./text.js";
 export interface SelectOption<T extends string> {
   value: T;
   label: Text<"label">;
+  /** Shown, not choosable. */
+  disabled?: boolean | undefined;
 }
 
 export interface SelectProps<T extends string> {
@@ -55,7 +57,7 @@ export function Select<T extends string>({
           onChange={(e) => onChange(e.target.value as T)}
         >
           {options.map((o) => (
-            <option key={o.value} value={o.value}>
+            <option key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
             </option>
           ))}

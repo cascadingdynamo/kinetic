@@ -5,6 +5,8 @@
  * entry when it registers and takes it away when it goes. A setting whose words are gone (no row)
  * or whose section is on the Project tab while no project is open is not offered.
  */
+
+import { currentLocale } from "../../shared/strings/index.js";
 import { openSettings } from "../commands/overlays.js";
 import { type Command, type CommandCategory, registerCommand } from "../commands/registry.js";
 import { extensionText } from "../extension-api/host.js";
@@ -25,14 +27,33 @@ function offered(id: string, projectOpen: () => boolean): boolean {
   return section.tab !== "project" || projectOpen();
 }
 
+/**
+ * How many offered settings have each title. The palette reads every entry's detail in one
+ * render, so the count is built once and kept for the rest of that task (dropped in a
+ * microtask), or until the settings, the sections, the open project or the language change.
+ */
+let titleCounts: { key: readonly unknown[]; counts: Map<string, number> } | undefined;
+function titleCountsNow(projectOpen: () => boolean): Map<string, number> {
+  const key = [listSettings(), listSections(), projectOpen(), currentLocale()];
+  if (titleCounts?.key.every((k, i) => k === key[i])) return titleCounts.counts;
+  const counts = new Map<string, number>();
+  for (const d of listSettings())
+    if (offered(d.id, projectOpen)) {
+      const title = keyText(d.title);
+      counts.set(title, (counts.get(title) ?? 0) + 1);
+    }
+  if (!titleCounts) queueMicrotask(() => (titleCounts = undefined));
+  titleCounts = { key, counts };
+  return counts;
+}
+
 /** The section's title, when the entry needs it to be told apart (see `entry`). */
 function detailOf(id: string, projectOpen: () => boolean): string | undefined {
   const def = listSettings().find((d) => d.id === id);
   if (!def) return undefined;
   const title = keyText(def.title);
-  const twin = listSettings().some(
-    (d) => d.id !== id && keyText(d.title) === title && offered(d.id, projectOpen),
-  );
+  const mine = offered(id, projectOpen) ? 1 : 0;
+  const twin = (titleCountsNow(projectOpen).get(title) ?? 0) > mine;
   if (!twin && !fromExtension(def)) return undefined;
   const section = listSections().find((s) => s.id === def.section);
   return section ? keyText(section.title) : undefined;
