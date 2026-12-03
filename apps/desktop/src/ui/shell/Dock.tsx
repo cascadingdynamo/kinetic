@@ -19,6 +19,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 import { registerBuiltInPanels } from "../panels/builtins.js";
 import { getValue, setValue } from "../settings/registry.js";
+import { beginWork } from "../settled.js";
 import { useStore } from "../store.js";
 import { exposeForTests } from "../test-hooks.js";
 
@@ -46,6 +47,7 @@ export function Dock() {
     });
     let alive = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let endSave = () => {};
     let offChange = () => {};
     let offPresets = () => {};
     let offResize = () => {};
@@ -58,8 +60,15 @@ export function Dock() {
       if (notice) toast(notice, "warn");
       offChange = layout.onChange(() => {
         clearTimeout(timer);
+        endSave();
+        // until the save is written (test hooks' whenSettled)
+        const end = beginWork("layout autosave");
+        endSave = end;
         timer = setTimeout(() => {
-          void window.kinetic.state.update({ layout: layout.serialize() }).catch(() => {});
+          void window.kinetic.state
+            .update({ layout: layout.serialize() })
+            .catch(() => {})
+            .finally(end);
         }, AUTOSAVE_MS);
       });
       offPresets = layout.onPresetsChange(() => {
@@ -74,6 +83,7 @@ export function Dock() {
     return () => {
       alive = false;
       clearTimeout(timer);
+      endSave();
       offChange();
       offPresets();
       offResize();

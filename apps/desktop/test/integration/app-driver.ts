@@ -14,9 +14,11 @@ import {
   type WebContents,
 } from "electron";
 import { SHELL_MOUNTED_CHANNEL } from "../../src/main/smoke.js";
+import { StateStore } from "../../src/main/state.js";
 import { UI_URL } from "../../src/main/ui-window.js";
 import { startWindowApp } from "../../src/main/window-app.js";
 import { BARRIER_INPUT, barrierIds } from "../../src/ui/test-hooks.js";
+import { trackMainWork, workTracker } from "./main-settled.js";
 
 type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
@@ -24,6 +26,7 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
+  | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
@@ -172,6 +175,35 @@ const mountedAfter = (seen: number) =>
     mountWaiters.add(check);
     check();
   });
+
+// Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
+const mainWork = workTracker();
+trackMainWork(mainWork, ipcMain, StateStore);
+
+// Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
+// the first read waits the first value, each later read the next, the last value repeats (the
+// chooser's first open must still show the user's sets while the launch's read is out).
+// Installed after trackMainWork, so it wraps outermost: the delay counts as main's work, and
+// whenSettled() waits it out.
+const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
+  .split(",")
+  .filter((v) => v !== "")
+  .map(Number);
+if (libraryDelays.length > 0) {
+  let reads = 0;
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, listener) =>
+    handle(
+      channel,
+      channel !== "library:safeZones"
+        ? listener
+        : async (...args) => {
+            const ms = libraryDelays[Math.min(reads++, libraryDelays.length - 1)] ?? 0;
+            await new Promise((r) => setTimeout(r, ms));
+            return await listener(...args);
+          },
+    );
+}
 
 startWindowApp({
   onFolder: (f) => folders.push(f),
@@ -357,6 +389,11 @@ startWindowApp({
         barriers = run.catch(() => {});
         return await run;
       }
+      case "idle":
+        // How much work had started once main was idle (the harness looks again if it grew), and
+        // what started since its last look (`since`), to name it if main never stops.
+        await mainWork.idle(c.timeoutMs);
+        return { started: mainWork.started(), labels: mainWork.labelsSince(c.since) };
       case "capture":
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":

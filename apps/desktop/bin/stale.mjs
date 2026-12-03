@@ -37,6 +37,13 @@ export function writeBuildStamp(desktopDir, env = process.env) {
   writeFileSync(join(desktopDir, "dist", STAMP), `${modeText(env)}\n`);
 }
 
+/** Is there a complete build in dist made in the mode a build with `env` would have? */
+export function builtInMode(desktopDir, env = process.env) {
+  return (
+    existsSync(join(desktopDir, "dist", "main.cjs")) && stampedMode(desktopDir) === modeText(env)
+  );
+}
+
 /**
  * @param {string} desktopDir the apps/desktop folder
  * @param {Record<string, string | undefined>} env the environment a build would run with now

@@ -3,6 +3,8 @@
  * under it, a kit Menu of the tabs the strip has no room for, in strip order. The list hangs from
  * a fixed point, the strip's bottom edge with its right edge on the button's, never from the
  * pointer, and never covers the strip. A row's name shows that tab; its X (or Delete) closes it.
+ * When the shown tab has no room for its own X (bare), it is listed too, first and checked, so the
+ * pointer can still close it; the button still counts the hidden tabs only.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -16,11 +18,14 @@ import { panelName } from "../panels/registry.js";
 export interface HiddenTab {
   id: string;
   title: string;
+  /** the group's shown tab, listed because its own X has no room (first in the list) */
+  current?: boolean;
 }
 
 /** What the strip tells the button, and what the button asks of the strip. */
 export interface MoreSource {
-  /** the hidden tabs, in strip order (the same array until it changes) */
+  /** the listed tabs: the shown one first when it is bare, then the hidden ones in strip order
+      (the same array until it changes) */
   get(): readonly HiddenTab[];
   subscribe(cb: () => void): () => void;
   /** shows the tab; `keyboard`: the keyboard goes to it */
@@ -35,9 +40,37 @@ export interface MoreSource {
 /** "2 more tabs" */
 export const moreWords = (n: number) => t("layout.more.count", { count: n });
 
+/** The list's rows. With `column` (fixed when the list opens: the shown tab was listed then)
+    every row is a choice, the shown tab the checked one, so the kit's check column is there for
+    every row until the list closes and no label moves (even when the shown tab leaves it). */
+export function moreItems(
+  listed: readonly HiddenTab[],
+  column: boolean,
+  src: Pick<MoreSource, "show" | "close">,
+): MenuEntry[] {
+  return listed.map((tab) => ({
+    id: tab.id,
+    label: panelName(tab.title),
+    ...(column ? { checked: !!tab.current } : {}),
+    onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
+    remove: {
+      label: t("layout.tab.close", { panel: tab.title }),
+      onSelect: () => src.close(tab.id),
+    },
+  }));
+}
+
+/** The row the keyboard starts on: the first tab not shown already. */
+export const firstToShow = (listed: readonly HiddenTab[]): number =>
+  Math.max(
+    0,
+    listed.findIndex((t) => !t.current),
+  );
+
 export function TabMore({ src }: { src: MoreSource }) {
-  const hidden = useSyncExternalStore(src.subscribe, src.get);
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const listed = useSyncExternalStore(src.subscribe, src.get);
+  /** where the list hangs, and whether it has the check column (fixed when it opens) */
+  const [at, setAt] = useState<{ x: number; y: number; column: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const open = useRef(false);
   open.current = at !== null;
@@ -74,7 +107,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   // Nothing hidden any more (the last one closed or shown, the strip widened): the list closes,
   // and a keyboard that was in it goes to the shown tab (the strip does the same for one that
   // was on the button: tab-overflow.ts).
-  const count = hidden.length;
+  const count = listed.filter((t) => !t.current).length;
   useLayoutEffect(() => {
     if (count > 0 || !open.current) return;
     setAt(null);
@@ -92,17 +125,9 @@ export function TabMore({ src }: { src: MoreSource }) {
     }
     const r = button.current?.getBoundingClientRect();
     if (!r || count === 0) return;
-    setAt({ x: r.right, y: src.bottom() });
+    setAt({ x: r.right, y: src.bottom(), column: listed.some((t) => t.current) });
   };
-  const items: MenuEntry[] = hidden.map((tab) => ({
-    id: tab.id,
-    label: panelName(tab.title),
-    onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
-    remove: {
-      label: t("layout.tab.close", { panel: tab.title }),
-      onSelect: () => src.close(tab.id),
-    },
-  }));
+  const items = moreItems(listed, at?.column ?? false, src);
   const words = moreWords(count);
   return (
     <>
@@ -122,6 +147,7 @@ export function TabMore({ src }: { src: MoreSource }) {
             fixedSide
             label={t("layout.more.list")}
             items={items}
+            start={firstToShow(listed)}
             onClose={() => setAt(null)}
           />,
           document.body,

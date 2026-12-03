@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { buildRefusal, IN_USE_EXIT } from "./bin/dist-use.mjs";
 import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
 import { browserNodeEnv, strictStrings } from "./build-defines.mjs";
 import { copyLocales } from "./build-locales.mjs";
@@ -103,6 +104,12 @@ const drivers = process.argv.flatMap((a, i) =>
   a === "--driver" && process.argv[i + 1] ? [process.argv[i + 1]] : [],
 );
 
+// Never under a running integration run's feet (bin/dist-use.mjs): its launches read this dist.
+const refusal = buildRefusal(root);
+if (refusal) {
+  console.error(refusal);
+  process.exit(IN_USE_EXIT);
+}
 mkdirSync(dist, { recursive: true });
 // The stamp names the mode of a complete build (bin/stale.mjs): gone while building, written last.
 clearBuildStamp(root);

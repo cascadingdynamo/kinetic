@@ -295,6 +295,18 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     ]);
   }, 60_000);
 
+  it("catches a test run's claim on dist in the asar", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        win: { esbuild: "win32-x64", asarFiles: ["dist/main.cjs", "dist/.in-use-4242.json"] },
+      }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-windows-x64-setup.exe: ships app.asar/dist/.in-use-4242.json",
+    ]);
+  }, 60_000);
+
   // #40: esbuild bundled React's development build into the packaged UI until package builds
   // defined process.env.NODE_ENV as "production" (apps/desktop/build-defines.mjs).
   it("catches React's development build in the packaged UI", async () => {

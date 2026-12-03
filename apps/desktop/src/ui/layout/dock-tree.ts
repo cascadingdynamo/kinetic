@@ -122,6 +122,22 @@ export function addTab(tree: DockTree, gid: string, pid: string, index: number):
   return t;
 }
 
+/** `plan`, a move of `pid` planned on an earlier tree (a menu's, a drag's), with the shown tabs
+    of `live`, the dock now: which tab is shown is not part of the arrangement a plan is checked
+    against, so it may have changed since (#91). Every group in both shows the tab `live` shows,
+    or, when that is `pid` (which leaves), the tab a move from `live` would show (`removePanel`'s
+    rule); the moved tab's own group, and anything else not in `live`, keeps the plan's. */
+export function keepShown(plan: DockTree, live: DockTree, pid: string): DockTree {
+  const left = removePanel(live, pid).tree;
+  const now = new Map(left ? leavesOf(left).map((l) => [l.id, l.active]) : []);
+  const t = clone(plan);
+  for (const l of leavesOf(t)) {
+    const a = now.get(l.id);
+    if (a !== undefined && l.tabs.includes(a) && !l.tabs.includes(pid)) l.active = a;
+  }
+  return t;
+}
+
 /** Put `nl` on `side` of the node (or run of consecutive siblings) holding exactly the groups in W.
     The new slot takes `share` of the wrapped node only; nothing else changes size. */
 export function wrapLeaves(

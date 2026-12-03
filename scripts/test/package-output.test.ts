@@ -238,10 +238,17 @@ describe("stage folder guard", () => {
     expect(existsSync(join(prev, "package.json"))).toBe(true);
   });
 
-  it("copies only what the app runs from dist: no tests, sources, .tsbuildinfo or build stamp", () => {
+  it("copies only what the app runs from dist: no tests, sources, .tsbuildinfo, build stamp or a test run's dist claim", () => {
     for (const name of ["main.cjs", "ui.js", "ui.css", "host.html", "locales", "locales/de.json"])
       expect(shipsFromDist(name), name).toBe(true);
-    for (const name of [".tsbuildinfo", "test-driver.cjs", "test", "src", "build-mode.json"])
+    for (const name of [
+      ".tsbuildinfo",
+      "test-driver.cjs",
+      "test",
+      "src",
+      "build-mode.json",
+      ".in-use-4242.json",
+    ])
       expect(shipsFromDist(name), name).toBe(false);
   });
 

@@ -49,6 +49,8 @@ const TIMERS: Record<string, string> = {
     "how long the first render waits for the language file before it renders in English",
   SLIDE_GRACE_MS: "fallback if transitionend never fires after a panel slide",
   FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
+  FIRST_WAIT_MS:
+    "how long the Safe Zones menu waits, on its first open, for the first read of the library",
 };
 
 const read = (f: string): string => readFileSync(f, "utf8");
@@ -158,13 +160,39 @@ function delayFindings(file: string, text: string): string[] {
     if (starts.length < (sleep ? 1 : 2)) continue; // no delay argument
     const expr = code.slice(starts[starts.length - 1], end).trim();
     // delay() and wait() are common names: read them only when the argument looks like a time
-    // (a number, a `*_MS` or `*Ms` name, motionMs); sleep() is always a pause
-    const timeLike = /\d|_MS\b|[a-z]Ms\b|\bms\b|motionMs/.test(expr);
+    // (a number, a `*_MS` or `*Ms` name, motionMs, a name that says it is one such as `pause`);
+    // sleep() is always a pause
+    const timeLike =
+      /\d|_MS\b|[a-z]Ms\b|\bms\b|motionMs/.test(expr) ||
+      [...expr.matchAll(/[A-Za-z_$][\w$]*/g)].some((n) => namesTime(n[0]));
     if (/^(?:delay|wait)$/.test(m[1] as string) && !timeLike) continue;
     if (!delayOk(expr, code)) out.push(lineFinding(file, code, m.index ?? 0));
   }
   return out;
 }
+
+/** Words that make a name read as a time (`pause`, `holdFor`, `LINGER`), not a count or a flag. */
+const TIME_WORDS = new Set([
+  "pause",
+  "delay",
+  "wait",
+  "hold",
+  "linger",
+  "grace",
+  "timeout",
+  "interval",
+  "duration",
+  "debounce",
+  "throttle",
+  "dwell",
+]);
+/** Does this name, split at camelCase humps and underscores, hold a time word? */
+const namesTime = (name: string): boolean =>
+  name
+    .replace(/([a-z\d])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[\s_$]+/)
+    .some((w) => TIME_WORDS.has(w));
 
 /** The local names `code` imports (default, named, aliased and namespace imports). */
 function importedNames(code: string): Set<string> {
@@ -396,6 +424,9 @@ describe("motion guard", () => {
       "await delay(250);",
       "await wait(1e3);",
       "await this.sleep(400);",
+      // a numeric local named like a time, given to delay() or wait() (#24)
+      "const pause = 400;\nawait delay(pause);",
+      "const hold = 250;\nconst linger = hold;\nawait wait(linger);",
     ];
     for (const src of bad) expect(delayFindings("/x/a.ts", src), src).toHaveLength(1);
     const ok = [
@@ -410,6 +441,7 @@ describe("motion guard", () => {
       "const p = load();\nawait wait(p);",
       "const ready = 2;\nawait delay(ready);",
       "const n = 3;\nwait(n);",
+      "const threshold = 3;\nawait wait(threshold);",
     ];
     for (const src of ok) expect(delayFindings("/x/a.ts", src), src).toEqual([]);
   });

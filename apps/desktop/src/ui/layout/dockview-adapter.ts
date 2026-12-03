@@ -13,6 +13,7 @@ import {
 import type { ReactNode } from "react";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
+import { beginWork } from "../settled.js";
 import { type DockTabContentProps, mountTabContent, type TabContent } from "./DockTabContent.js";
 import type { Rect } from "./dock-tree.js";
 import type { Strip } from "./drag.js";
@@ -486,7 +487,9 @@ export class Dock {
       slides.get(el)?.();
       let live = true;
       let timer: ReturnType<typeof setTimeout> | undefined;
+      const endWork = beginWork("dock slide");
       const cancel = () => {
+        endWork();
         live = false;
         clearTimeout(timer);
         el.removeEventListener("transitionend", done);

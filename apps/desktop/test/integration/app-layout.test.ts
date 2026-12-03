@@ -78,22 +78,13 @@ const GROUP_OF = (id: string) =>
      : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
 const off = (a: Rect, b: Rect) =>
   Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
-/** Panel `id`'s group rect once the slide is over: no group sliding or waiting to slide, no
-    animation running inside the dock (a tooltip or toast elsewhere does not hold it), and the
-    same rect on two looks in a row. */
+/** Panel `id`'s group rect once the slide is over (`whenSettled`: no slide waiting or running,
+    no animation). */
 async function settledRect(a: AppHarness, id: string): Promise<Rect> {
-  let last = "";
-  for (let i = 0; i < 100; i++) {
-    const r = (await a.ui(`(() => {
-      const dock = document.querySelector('[data-dock]');
-      const busy = !dock || dock.getAnimations({ subtree: true }).length > 0 ||
-        !!dock.querySelector('.k-sliding, [style*="translate("]');
-      return busy ? "" : JSON.stringify(${groupRect(id)}); })()`)) as string;
-    if (r !== "" && r === last) return JSON.parse(r) as Rect;
-    last = r;
-    await new Promise((r) => setTimeout(r, 50)); // wait-loop
-  }
-  throw new Error(`the group of ${id} never settled`);
+  await a.whenSettled();
+  const r = (await a.ui(groupRect(id))) as Rect | null;
+  if (!r) throw new Error(`no group holds ${id}`);
+  return r;
 }
 
 async function openMenuBar(a: AppHarness, title: string) {
@@ -981,6 +972,36 @@ describe.each([
     await until(a, `(${SAID}) === "Timeline now sits under Preview and Inspector"`);
   });
 
+  it("a split chosen after another group's shown tab changed keeps the tab shown now (#91)", async () => {
+    const a = await start();
+    const pv = (await a.ui(GROUP_OF("preview"))) as string;
+    expect(await a.ui(`${L}.applyDrop("inspector", ${LAST_TAB("inspector", pv)})`)).toBe(true);
+    await a.settle();
+    /** The tab group `pv` shows, from the serialized layout. */
+    const SHOWN = `(() => { const find = (n) => n.type === "leaf" ? (n.data.id === ${JSON.stringify(pv)}
+      ? n.data.activeView : null) : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
+    expect(await a.ui(SHOWN)).toBe("inspector");
+    const full = (await a.ui(groupRect("timeline"))) as Rect;
+    await a.ui(`${L}.openMoveChooser("timeline")`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
+    await chooseByKeys(a, "Next to Live Checks…");
+    await until(
+      a,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks"]')`,
+    );
+    const [choice] = await menuLabels(a);
+    // only the shown tab changes: not a layout change, so the chooser stays open
+    await a.ui(`${L}.showPanel("preview")`);
+    await until(a, `(${SHOWN}) === "preview"`);
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true);
+    await clickMenuItemWithMouse(a, choice as string);
+    await until(a, "!document.querySelector('[role=menu]')");
+    await a.settle();
+    // the split was made: the Timeline no longer runs the full width
+    expect((await settledRect(a, "timeline")).w).toBeLessThan(full.w - 100);
+    expect(await a.ui(SHOWN)).toBe("preview");
+  });
+
   it("a layout change closes the move chooser: Ctrl+B at step two, then Enter moves nothing and Ctrl+B goes back", async () => {
     const a = await start();
     await a.ui(`${L}.showPanel("timeline")`);
@@ -1515,5 +1536,96 @@ describe.each([
       await frames(a, 10);
       expect(await a.ui("document.activeElement?.id")).toBe("field");
     });
+  });
+});
+
+/**
+ * Dockview's own stylesheet moves things with fixed times our --k motion tokens don't reach
+ * (the split view's slide, the sash's hover, the drop targets' 300 ms and 70 ms). layout.css puts
+ * each on a token, so reduced motion stops them. Every Dockview rule that moves something gets a
+ * probe built from its selector inside the dock, so a Dockview update that adds one is caught
+ * here; the rules that need a pointer state (the sash's :hover/:active) are checked on a real
+ * sash under the pointer.
+ */
+describe("Dockview's own motion", () => {
+  /** Builds a probe per Dockview motion rule and reads its computed durations. */
+  const PROBE = `(() => {
+    const dock = document.querySelector('.k-dockview');
+    const root = document.createElement('div');
+    root.hidden = true;
+    root.dataset.motionProbe = '';
+    dock.append(root);
+    const rules = [];
+    const walk = (list) => { for (const r of list) {
+      if (r.cssRules && !(r instanceof CSSStyleRule)) walk(r.cssRules);
+      else if (r instanceof CSSStyleRule && /\\.dv-/.test(r.selectorText) && !/\\.k-/.test(r.selectorText)) {
+        const s = r.style;
+        const moves = (s.transitionProperty && s.transitionProperty !== 'none') || s.transition.includes('var(')
+          || s.transitionDuration || (s.animationName && s.animationName !== 'none') || s.animationDuration
+          || (s.transition && s.transition !== 'none') || (s.animation && s.animation !== 'none');
+        if (moves) rules.push(r.selectorText);
+      } } };
+    for (const sh of document.styleSheets) walk(sh.cssRules);
+    const out = { probed: [], pointer: [], unmatched: [] };
+    for (const sel of rules.flatMap((t) => t.split(','))) {
+      const s = sel.trim();
+      if (/:(hover|active)/.test(s)) { out.pointer.push(s); continue; }
+      const parts = s.replace(/:not\\([^)]*\\)/g, '').replace(/::?[a-z-]+/g, '').split(/\\s*>\\s*|\\s+/).filter(Boolean);
+      let at = root;
+      for (const p of parts) {
+        const el = document.createElement('div');
+        el.className = p.split('.').filter(Boolean).join(' ');
+        at.append(el);
+        at = el;
+      }
+      if (!at.matches(s)) { out.unmatched.push(s); continue; }
+      const cs = getComputedStyle(at);
+      out.probed.push({ sel: s, t: cs.transitionDuration, a: cs.animationDuration });
+    }
+    root.remove();
+    return out;
+  })()`;
+  const secs = (v: string) =>
+    v.split(",").map((d) => Number.parseFloat(d) * (d.trim().endsWith("ms") ? 0.001 : 1));
+  type Probed = {
+    probed: { sel: string; t: string; a: string }[];
+    pointer: string[];
+    unmatched: string[];
+  };
+
+  it("every transition and animation of Dockview's own stylesheet is instant under reduced motion", async () => {
+    const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    apps.push(a);
+    await until(a, READY);
+    // without reduced motion they move: the probes reach real rules
+    const moving = (await a.ui(PROBE)) as Probed;
+    expect(moving.unmatched, "probe can't build this selector; extend PROBE").toEqual([]);
+    expect(moving.probed.length).toBeGreaterThan(8);
+    expect(moving.probed.filter((p) => secs(p.t).some((s) => s > 0)).length).toBeGreaterThan(8);
+
+    await a.reducedMotion(true);
+    const still = (await a.ui(PROBE)) as Probed;
+    expect(still.unmatched, "probe can't build this selector; extend PROBE").toEqual([]);
+    const running = still.probed.filter(
+      (p) => secs(p.t).some((s) => s > 0) || secs(p.a).some((s) => s > 0),
+    );
+    expect(running, JSON.stringify(running)).toEqual([]);
+
+    // the pointer-state rules are the sash's: hover a real one
+    expect(still.pointer.length).toBeGreaterThan(0);
+    for (const s of still.pointer) expect(s).toMatch(/\.dv-sash/);
+    const SASH = `(() => { const s = [...document.querySelectorAll('.k-dockview .dv-sash:not(.disabled)')]
+      .find((e) => e.getBoundingClientRect().width > 0); s.dataset.probe = ''; const r = s.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
+    const [x, y] = (await a.ui(SASH)) as [number, number];
+    a.input({ type: "mouseMove", x, y });
+    await until(a, "!!document.querySelector('[data-probe]')?.matches(':hover')");
+    const t = (await a.ui(
+      "getComputedStyle(document.querySelector('[data-probe]')).transitionDuration",
+    )) as string;
+    expect(
+      secs(t).every((s) => s === 0),
+      t,
+    ).toBe(true);
   });
 });

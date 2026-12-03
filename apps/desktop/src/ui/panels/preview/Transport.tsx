@@ -35,7 +35,11 @@ import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
-import { loadZoneLibrary } from "../../safe-zones/library.js";
+import {
+  loadZoneLibrary,
+  whenZoneLibraryLoaded,
+  zoneLibraryLoaded,
+} from "../../safe-zones/library.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
@@ -47,8 +51,25 @@ import { useZoneApps } from "./SafeZones.js";
 import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
 import { safeZonesMenu } from "./safe-zones-menu.js";
 
-/** How long a chooser waits for its fresh list before it opens anyway (it updates when it comes). */
+/**
+ * How long a chooser waits for its fresh list before it opens anyway. The open menu's list is
+ * fixed (no row moves under the pointer), so a list that comes later shows on the next open.
+ */
 const FRESH_WAIT_MS = 150;
+/**
+ * The Safe Zones chooser's wait on its first open, while the app's first read of the library is
+ * still out: without it the menu would open with the built-ins alone and keep them (it opens
+ * upward, so sets added while it is open would push the rows above them). The button is busy
+ * meanwhile.
+ */
+const FIRST_WAIT_MS = 1500;
+
+/** The Safe Zones chooser's read on open: on the first open, the first result that comes (the
+    launch's own read or this one), with the longer wait. */
+const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
+  zoneLibraryLoaded()
+    ? { read: loadZoneLibrary(), waitMs: FRESH_WAIT_MS }
+    : { read: Promise.race([loadZoneLibrary(), whenZoneLibraryLoaded()]), waitMs: FIRST_WAIT_MS };
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
@@ -201,7 +222,8 @@ function FrameReadout({
 /**
  * A small icon button, or one showing a short value (`text`) or an icon and a name (`caption`),
  * that opens a menu above itself. Click, Enter, Space or Up opens it. `beforeOpen` runs first
- * (e.g. reading a library again); the menu opens once it is done, or after a short wait.
+ * (e.g. reading a library again); the menu opens once it is done, or after its wait
+ * (FRESH_WAIT_MS unless it gives its own), with the button busy meanwhile.
  */
 function MenuButton({
   label,
@@ -218,7 +240,7 @@ function MenuButton({
   items: MenuEntry[];
   pressed?: boolean;
   width?: "chooser";
-  beforeOpen?: () => Promise<void>;
+  beforeOpen?: () => Promise<void> | { read: Promise<void>; waitMs: number };
   /** Called just before the menu shows (true) and when it closes (false). */
   onOpenChange?: (open: boolean) => void;
 } & (
@@ -226,20 +248,38 @@ function MenuButton({
   | { text: Text<"label">; children?: never; caption?: never }
 )) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  // An open still waiting for beforeOpen: a second click or key then does nothing (no second
+  // read or wait, the busy state holds until the menu opens).
+  const pending = useRef(false);
   const open = async (el: HTMLElement) => {
+    if (pending.current) return;
+    // Already open: its list stays as it is (onOpenChange is not called again).
+    if (at) return;
+    pending.current = true;
     const r = el.getBoundingClientRect();
-    if (beforeOpen) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        beforeOpen().catch(() => {}),
-        new Promise<void>((done) => {
-          timer = setTimeout(done, FRESH_WAIT_MS);
-        }),
-      ]);
-      clearTimeout(timer);
+    try {
+      if (beforeOpen) {
+        const before = beforeOpen();
+        const { read, waitMs } =
+          before instanceof Promise ? { read: before, waitMs: FRESH_WAIT_MS } : before;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // busy only for a long wait: a short one would flash the cursor on every open
+        setBusy(waitMs > FRESH_WAIT_MS);
+        await Promise.race([
+          read.catch(() => {}),
+          new Promise<void>((done) => {
+            timer = setTimeout(done, waitMs);
+          }),
+        ]);
+        clearTimeout(timer);
+        setBusy(false);
+      }
+      onOpenChange?.(true);
+      setAt({ x: r.left, y: r.top - 4 });
+    } finally {
+      pending.current = false;
     }
-    onOpenChange?.(true);
-    setAt({ x: r.left, y: r.top - 4 });
   };
   const look =
     text === undefined
@@ -253,6 +293,7 @@ function MenuButton({
         aria-haspopup="menu"
         aria-expanded={at !== null}
         on={pressed === true}
+        aria-busy={busy || undefined}
         onMouseDown={keepFocus}
         onClick={(e) => void open(e.currentTarget)}
         onKeyDown={(e) => {
@@ -290,7 +331,8 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
-  // FRESH_WAIT_MS) shows on the next open, so no row moves under the pointer.
+  // its wait, FRESH_WAIT_MS or FIRST_WAIT_MS) shows on the next open, so no row moves under the
+  // pointer.
   const [openApps, setOpenApps] = useState<ZoneApp[] | null>(null);
   const { full } = usePreviewUi();
   const [editingFrame, setEditingFrame] = useState(false);
@@ -356,7 +398,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             items={safeItems}
             pressed={chosenApp !== null}
             width="chooser"
-            beforeOpen={loadZoneLibrary}
+            beforeOpen={zonesBeforeOpen}
             onOpenChange={(on) => setOpenApps(on ? currentZoneApps() : null)}
           >
             <SafeZonesIcon />

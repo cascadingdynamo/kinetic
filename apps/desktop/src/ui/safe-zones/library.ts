@@ -24,8 +24,30 @@ let all: readonly ZoneSet[] = BUILTIN_SETS;
 /** What Output was already told, so a reload doesn't say it again ("<file>\0<reason>"). */
 const reported = new Set<string>();
 const listeners = new Set<() => void>();
-/** Each load takes a number; one that is no longer the newest when its read ends is dropped. */
+/** Each load takes a number, in the order the loads start. */
 let latest = 0;
+/** The newest read whose result is in place: an older read that ends after it is dropped. */
+let applied = 0;
+/** Whether a read has finished (its result in place, or failed), and the promise for it. */
+let loaded = false;
+let markLoaded: () => void = () => {};
+let firstLoad = new Promise<void>((r) => {
+  markLoaded = r;
+});
+const finishLoad = () => {
+  loaded = true;
+  markLoaded();
+};
+
+/** Has a read of the library finished (succeeded or failed) since the app started? */
+export function zoneLibraryLoaded(): boolean {
+  return loaded;
+}
+
+/** Resolves once the first read of the library has finished (at once if one has). */
+export function whenZoneLibraryLoaded(): Promise<void> {
+  return firstLoad;
+}
 
 const cutBmp = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
 
@@ -135,13 +157,19 @@ export async function loadZoneLibrary(
   try {
     list = await read();
   } catch (e) {
-    if (mine !== latest) return;
+    // A newer read's result is already in place: this one has nothing to add.
+    if (mine < applied) return;
+    finishLoad();
     const reason = ipcMessage(e);
     report(`\0folder\0${reason}`, `Couldn't read the safe zones folder: ${reason}`);
     return;
   }
-  // A newer load started while this one waited: its result stands, this one is dropped whole.
-  if (mine !== latest) return;
+  // A newer read's result is already in place: it stands, this one is dropped whole. A newer read
+  // that is only started does not drop this one (the launch read must not be thrown away by the
+  // chooser's read on open, which may be slow).
+  if (mine < applied) return;
+  applied = mine;
+  finishLoad();
   // Every file takes its id, readable or not, so a set's id doesn't move when another file
   // breaks or is fixed.
   const ids = userSetIds(list.map((f) => f.file));
@@ -175,4 +203,9 @@ export function resetZoneLibrary(): void {
   files = new Map();
   all = BUILTIN_SETS;
   reported.clear();
+  applied = latest;
+  loaded = false;
+  firstLoad = new Promise<void>((r) => {
+    markLoaded = r;
+  });
 }

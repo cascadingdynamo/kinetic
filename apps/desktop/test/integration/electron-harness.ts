@@ -5,8 +5,12 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+// @ts-expect-error plain .mjs script
+import * as distUse from "../../bin/dist-use.mjs";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+/** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
+const { distChangedNote } = distUse as { distChangedNote: (desktopDir: string) => string };
 
 export interface Driver {
   diagDir: string;
@@ -207,10 +211,13 @@ export async function startDriver(
     child.on("exit", (code) => {
       clearTimeout(t);
       if (!started) dropDiag();
+      // the dist note at exit: a rebuild mid-launch is the likeliest cause of either failure
       const e =
         failed !== undefined
-          ? new Error(failed)
-          : new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
+          ? new Error(`${failed}${distChangedNote(desktopDir)}`)
+          : new Error(
+              `electron exited (${code}):\n${err}${displayHint(err, env)}${distChangedNote(desktopDir)}`,
+            );
       reject(e);
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();

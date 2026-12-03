@@ -22,7 +22,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
@@ -37,6 +37,7 @@ import {
   keepFailedShot,
   MATCH_OPTIONS,
   type ShotResult,
+  stampAfterUpdate,
   writeReport,
 } from "./snapshot-report.js";
 
@@ -71,6 +72,10 @@ const reportFile = join(root, "out", "kit-snapshots.html");
 const SIZE: [number, number] = [1280, 1600];
 
 const results: ShotResult[] = [];
+/** Every shot the baselines hold: `--update` stamps machine.txt only once all of them are written. */
+const SHOTS = ["kit-rest", "kit-focus"];
+/** Did any test fail? Then `--update` leaves machine.txt as it was (a failed beforeAll runs no shot). */
+let failed = false;
 let app: AppHarness;
 let userDataDir: string;
 
@@ -157,10 +162,19 @@ beforeAll(async () => {
   app.input({ type: "mouseMove", x: SIZE[0] + 200, y: SIZE[1] + 200 });
 });
 
+beforeEach(({ onTestFailed }) => {
+  onTestFailed(() => {
+    failed = true;
+  });
+});
+
 afterAll(async () => {
   // the report is written whatever happened, so a failure can be looked at
   if (results.length) writeReport(results, reportFile);
-  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId(KIT_SALT)}\n`);
+  if (update && !inCi && stampAfterUpdate(results, SHOTS, failed))
+    writeFileSync(stampFile, `${machineId(KIT_SALT)}\n`);
+  else if (update && !inCi)
+    console.warn("kit snapshots: machine.txt not stamped: a shot failed or did not run");
   const skipped = results.filter((r) => r.status === "skipped").map((r) => r.name);
   if (skipped.length && process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(

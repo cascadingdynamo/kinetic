@@ -16,6 +16,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 const launcher = resolve(import.meta.dirname, "../../apps/desktop/bin/launch-dev.mjs");
 const TEXT_START = "Kinetic couldn't start. Details are in ";
 const TEXT_BUILD = "Kinetic couldn't build. Details are in ";
+const TEXT_IN_USE =
+  "A test run is using this copy of Kinetic. Open it again when the run finishes.";
+/** build.mjs's exit code when a test run's claim on dist refuses the build (bin/dist-use.mjs). */
+const IN_USE = 75;
 
 let tmp: string;
 beforeEach(() => {
@@ -162,6 +166,28 @@ describe.runIf(process.platform === "linux")("dev menu launcher (launch-dev.mjs)
     expect(r.status).toBe(1);
     expect(dialogs(f)).toContain(`kdialog ["--error","${TEXT_BUILD}${f.log}."]`);
     expect(readFileSync(f.log, "utf8")).toContain("boom-output");
+    expect(existsSync(join(tmp, "electron-env"))).toBe(false);
+  });
+
+  it("a build a test run refuses starts the existing build when it is in the launcher's mode", () => {
+    const f = fixture({ tools: ["kdialog"], build: `process.exit(${IN_USE});` });
+    const fresh = new Date(Date.now() + 5_000);
+    utimesSync(join(f.desktop, "src/a.ts"), fresh, fresh);
+    const r = run(f);
+    expect(r.status).toBe(0);
+    expect(dialogs(f)).toBe("");
+    const app = JSON.parse(readFileSync(join(tmp, "electron-env"), "utf8"));
+    process.kill(app.pid);
+    expect(readFileSync(f.log, "utf8")).toContain("a test run is using this build");
+  });
+
+  it("a build a test run refuses, with no usable build, says so in plain words (not 'couldn't build')", () => {
+    const f = fixture({ tools: ["kdialog"], build: `process.exit(${IN_USE});` });
+    // a package build is the wrong mode for the launcher, so it can't be started instead
+    writeFileSync(join(f.desktop, "dist/build-mode.json"), '{"nodeEnv":"production"}\n');
+    const r = run(f);
+    expect(r.status).toBe(1);
+    expect(dialogs(f)).toContain(`kdialog ["--error","${TEXT_IN_USE}"]`);
     expect(existsSync(join(tmp, "electron-env"))).toBe(false);
   });
 
