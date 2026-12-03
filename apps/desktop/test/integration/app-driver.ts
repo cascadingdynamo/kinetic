@@ -62,9 +62,15 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
+// Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
+const mainWork = workTracker();
+trackMainWork(mainWork, ipcMain, SettingsStore);
+
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
 // chooser's first open must still show the user's sets while the launch's read is out).
+// Installed after trackMainWork, so it wraps outermost: the delay counts as main's work, and
+// whenSettled() waits it out.
 const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
   .split(",")
   .filter((v) => v !== "")
@@ -84,10 +90,6 @@ if (libraryDelays.length > 0) {
           },
     );
 }
-
-// Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
-const mainWork = workTracker();
-trackMainWork(mainWork, ipcMain, SettingsStore);
 
 startWindowApp({
   onFolder: (f) => folders.push(f),

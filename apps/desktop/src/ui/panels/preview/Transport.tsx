@@ -179,26 +179,37 @@ function MenuButton({
 )) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [busy, setBusy] = useState(false);
+  // An open still waiting for beforeOpen: a second click or key then does nothing (no second
+  // read or wait, the busy state holds until the menu opens).
+  const pending = useRef(false);
   const open = async (el: HTMLElement) => {
+    if (pending.current) return;
+    // Already open: its list stays as it is (onOpenChange is not called again).
+    if (at) return;
+    pending.current = true;
     const r = el.getBoundingClientRect();
-    if (beforeOpen) {
-      const before = beforeOpen();
-      const { read, waitMs } =
-        before instanceof Promise ? { read: before, waitMs: FRESH_WAIT_MS } : before;
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      // busy only for a long wait: a short one would flash the cursor on every open
-      setBusy(waitMs > FRESH_WAIT_MS);
-      await Promise.race([
-        read.catch(() => {}),
-        new Promise<void>((done) => {
-          timer = setTimeout(done, waitMs);
-        }),
-      ]);
-      clearTimeout(timer);
-      setBusy(false);
+    try {
+      if (beforeOpen) {
+        const before = beforeOpen();
+        const { read, waitMs } =
+          before instanceof Promise ? { read: before, waitMs: FRESH_WAIT_MS } : before;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        // busy only for a long wait: a short one would flash the cursor on every open
+        setBusy(waitMs > FRESH_WAIT_MS);
+        await Promise.race([
+          read.catch(() => {}),
+          new Promise<void>((done) => {
+            timer = setTimeout(done, waitMs);
+          }),
+        ]);
+        clearTimeout(timer);
+        setBusy(false);
+      }
+      onOpenChange?.(true);
+      setAt({ x: r.left, y: r.top - 4 });
+    } finally {
+      pending.current = false;
     }
-    onOpenChange?.(true);
-    setAt({ x: r.left, y: r.top - 4 });
   };
   const look =
     text === undefined
