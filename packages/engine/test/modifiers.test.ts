@@ -5,12 +5,15 @@ import {
   BUILTIN_MODIFIERS,
   type ComponentRegistry,
   clipBounds,
+  createLayerPool,
   type DrawItem,
   defaultProps,
   defaultTransform,
   defineComponent,
   defineModifier,
+  ERROR_PLACEHOLDER_COLOR,
   getModifier,
+  type Layer,
   type ModifierRegistry,
   modifierTypes,
   type RenderAssets,
@@ -43,21 +46,32 @@ function item(modifiers?: DrawItem["modifiers"]): DrawItem {
   };
 }
 
-function draw(it: DrawItem, mods: ModifierRegistry = BUILTIN_MODIFIERS) {
+/** Fake layers: each a recording context with a marker canvas, made on demand. */
+function fakeLayers() {
+  const made: { canvas: { layer: number }; calls: Call[] }[] = [];
+  const pool = createLayerPool((): Layer => {
+    const f = fakeCtx();
+    const canvas = { layer: made.length };
+    made.push({ canvas, calls: f.calls });
+    return { canvas: canvas as unknown as CanvasImageSource, ctx: f.ctx };
+  });
+  return { pool, made };
+}
+
+function draw(items: DrawItem[], mods: ModifierRegistry = BUILTIN_MODIFIERS) {
   const { ctx, calls } = fakeCtx();
+  const { pool, made } = fakeLayers();
   const { errors } = renderFrame(
-    { frame: 0, width: W, height: H, background: "#000000", items: [it] },
+    { frame: 0, width: W, height: H, background: "#000000", items },
     ctx,
     components,
     assets,
-    new Set(),
-    mods,
+    { modifiers: mods, layers: pool },
   );
-  return { calls, errors };
+  return { calls, errors, made };
 }
 
-/** The clip's own fillRect (the background fill is the first one). */
-const clipRect = (calls: Call[]) => calls.filter((c) => c.op === "fillRect")[1];
+const ops = (calls: Call[], ...names: string[]) => calls.filter((c) => names.includes(c.op));
 
 describe("defineModifier", () => {
   it("rejects a bad type, a non-prop and a missing apply", () => {
@@ -90,72 +104,164 @@ describe("built-in modifiers", () => {
     expect(b?.props.radius).toMatchObject({ animatable: true, meta: { min: 0, max: 200 } });
   });
 
-  it("Shadow sets the canvas shadow before the clip draws", () => {
+  it("a clip with a Shadow draws into a layer, and the layer onto the frame with one shadow", () => {
     const props = { color: "#102030", blur: 12, x: 4, y: -6, opacity: 0.5 };
-    const { calls, errors } = draw(item([{ type: "Shadow", props }]));
+    const tf = { x: 10, scale: 2 };
+    const it = {
+      ...item([{ type: "Shadow", props }]),
+      transform: { ...defaultTransform(W, H), ...tf },
+    };
+    const { calls, errors, made } = draw([it]);
     expect(errors).toEqual([]);
-    const at = calls.indexOf(clipRect(calls) as Call);
-    const sets = calls.slice(0, at).filter((c) => c.op.startsWith("set:shadow"));
-    expect(sets.map((c) => [c.op, c.args[0]])).toEqual([
+    // The clip (and its transform) went to layer 0, cleared first.
+    const layer = made[0]?.calls ?? [];
+    expect(ops(layer, "clearRect", "fillRect", "scale").map((c) => c.op)).toEqual([
+      "clearRect",
+      "scale",
+      "fillRect",
+    ]);
+    expect(ops(calls, "fillRect")).toHaveLength(1); // only the background on the frame
+    // The frame got the layer once, with the shadow set.
+    const onFrame = ops(
+      calls,
+      "drawImage",
+      "set:shadowColor",
+      "set:shadowBlur",
+      "set:shadowOffsetX",
+      "set:shadowOffsetY",
+    );
+    expect(onFrame.map((c) => [c.op, c.op === "drawImage" ? c.args : c.args[0]])).toEqual([
       ["set:shadowColor", "#10203080"],
       ["set:shadowBlur", 12],
       ["set:shadowOffsetX", 4],
       ["set:shadowOffsetY", -6],
+      ["drawImage", [{ layer: 0 }, 0, 0]],
+    ]);
+    // The frame's own transform is not applied again.
+    expect(ops(calls, "scale")).toEqual([]);
+  });
+
+  it("Blur draws the layer through a blur filter; radius 0 draws it plain", () => {
+    const { calls } = draw([item([{ type: "Blur", props: { radius: 7 } }])]);
+    const seq = ops(calls, "set:filter", "drawImage").map((c) => c.args[0]);
+    expect(seq).toEqual(["none", "blur(7px)", { layer: 0 }]);
+    const zero = draw([item([{ type: "Blur", props: { radius: 0 } }])]).calls;
+    expect(ops(zero, "set:filter", "drawImage").map((c) => c.args[0])).toEqual([
+      "none",
+      { layer: 0 },
     ]);
   });
 
-  it("Blur adds to the canvas filter before the clip draws; radius 0 leaves it alone", () => {
-    const { calls } = draw(item([{ type: "Blur", props: { radius: 7 } }]));
-    const at = calls.indexOf(clipRect(calls) as Call);
-    const filters = calls.slice(0, at).filter((c) => c.op === "set:filter");
-    expect(filters.at(-1)?.args[0]).toBe("blur(7px)");
-    const zero = draw(item([{ type: "Blur", props: { radius: 0 } }])).calls;
-    expect(zero.filter((c) => c.op === "set:filter")).toHaveLength(1); // the clean-slate reset
+  it("a clip without modifiers uses no layer", () => {
+    const { calls, made } = draw([item()]);
+    expect(made).toEqual([]);
+    expect(ops(calls, "fillRect")[1]?.args).toEqual([1, 2, 3, 4]);
   });
 
-  it("modifier state does not leak into the next clip", () => {
+  it("modifiers stack in array order, the first innermost, passing each output on", () => {
+    const log: string[] = [];
+    const rec = (type: string) =>
+      defineModifier({
+        type,
+        props: {},
+        apply(dst, src) {
+          log.push(`${type}: ${JSON.stringify(src)}`);
+          dst.drawImage(src, 0, 0);
+        },
+      });
+    const mods: ModifierRegistry = new Map([
+      ["First", rec("First")],
+      ["Second", rec("Second")],
+      ["Third", rec("Third")],
+    ]);
+    const { calls, made } = draw(
+      [
+        item([
+          { type: "First", props: {} },
+          { type: "Second", props: {} },
+          { type: "Third", props: {} },
+        ]),
+      ],
+      mods,
+    );
+    // Two layers, ping-ponged: clip → 0, First 0 → 1, Second 1 → 0, Third 0 → frame.
+    expect(log).toEqual(['First: {"layer":0}', 'Second: {"layer":1}', 'Third: {"layer":0}']);
+    expect(made).toHaveLength(2);
+    expect(ops(made[1]?.calls ?? [], "drawImage")[0]?.args[0]).toEqual({ layer: 0 });
+    expect(ops(calls, "drawImage").map((c) => c.args[0])).toEqual([{ layer: 0 }]);
+    // Each layer is cleared before it is drawn into.
+    expect(ops(made[0]?.calls ?? [], "clearRect")).toHaveLength(2);
+  });
+
+  it("layers are reused across clips and frames", () => {
+    const { pool, made } = fakeLayers();
+    const run = () =>
+      renderFrame(
+        {
+          frame: 0,
+          width: W,
+          height: H,
+          background: "#000000",
+          items: [
+            item([{ type: "Blur", props: { radius: 2 } }]),
+            item([{ type: "Blur", props: { radius: 3 } }]),
+          ],
+        },
+        fakeCtx().ctx,
+        components,
+        assets,
+        { layers: pool },
+      );
+    run();
+    run();
+    expect(made).toHaveLength(1);
+  });
+
+  it("modifier state does not leak: an unbalanced save or a stray restore is contained", () => {
+    const messy = defineModifier({
+      type: "Messy",
+      props: {},
+      apply(dst, src) {
+        dst.restore();
+        dst.restore();
+        dst.save();
+        dst.globalAlpha = 0.1;
+        dst.drawImage(src, 0, 0);
+      },
+    });
     const { ctx, calls } = fakeCtx();
+    const { pool } = fakeLayers();
     renderFrame(
       {
         frame: 0,
         width: W,
         height: H,
         background: "#000000",
-        items: [item([{ type: "Blur", props: { radius: 3 } }]), item()],
+        items: [item([{ type: "Messy", props: {} }]), item()],
       },
       ctx,
       components,
       assets,
+      { modifiers: new Map([["Messy", messy]]), layers: pool },
     );
-    const depthAtEnd = calls.filter((c) => c.op === "save").length;
-    expect(calls.filter((c) => c.op === "restore")).toHaveLength(depthAtEnd);
+    expect(ops(calls, "save")).toHaveLength(ops(calls, "restore").length);
+    // The next clip draws at full alpha.
+    const second = ops(calls, "fillRect").at(-1);
+    expect(second?.args).toEqual([1, 2, 3, 4]);
+    expect(calls.filter((c) => c.op === "set:globalAlpha").at(-1)?.args[0]).toBe(1);
   });
 
-  it("modifiers apply in array order, each wrapping the rest", () => {
-    const log: string[] = [];
-    const rec = (type: string) =>
-      defineModifier({
-        type,
-        props: {},
-        apply(_ctx, _props, drawClip) {
-          log.push(`${type}>`);
-          drawClip();
-          log.push(`<${type}`);
-        },
-      });
-    const mods: ModifierRegistry = new Map([
-      ["First", rec("First")],
-      ["Second", rec("Second")],
-    ]);
-    const { calls } = draw(
-      item([
-        { type: "Second", props: {} },
-        { type: "First", props: {} },
-      ]),
-      mods,
-    );
-    expect(log).toEqual(["Second>", "First>", "<First", "<Second"]);
-    expect(clipRect(calls)?.args).toEqual([1, 2, 3, 4]);
+  it("a modifier runs in the sandbox: an impure call is a clip error", () => {
+    const impure = defineModifier({
+      type: "Impure",
+      props: {},
+      apply(dst, src) {
+        dst.globalAlpha = Math.random();
+        dst.drawImage(src, 0, 0);
+      },
+    });
+    const { errors } = draw([item([{ type: "Impure", props: {} }])], new Map([["Impure", impure]]));
+    expect(errors.map((e) => e.kind)).toEqual(["impure-call"]);
   });
 
   it("a throwing modifier is a clip error with a placeholder", () => {
@@ -166,8 +272,26 @@ describe("built-in modifiers", () => {
         throw new Error("nope");
       },
     });
-    const { errors } = draw(item([{ type: "Bad", props: {} }]), new Map([["Bad", bad]]));
+    const { errors, calls } = draw([item([{ type: "Bad", props: {} }])], new Map([["Bad", bad]]));
     expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", "nope"]]);
+    expect(ops(calls, "fillRect").at(-1)?.fillStyle).toBe(ERROR_PLACEHOLDER_COLOR);
+  });
+
+  it("modifiers without layers are a clip error, not a silent plain draw", () => {
+    const { ctx } = fakeCtx();
+    const { errors } = renderFrame(
+      {
+        frame: 0,
+        width: W,
+        height: H,
+        background: "#000000",
+        items: [item([{ type: "Blur", props: { radius: 2 } }])],
+      },
+      ctx,
+      components,
+      assets,
+    );
+    expect(errors.map((e) => e.message)).toEqual([expect.stringMatching(/layers/)]);
   });
 });
 
@@ -210,7 +334,9 @@ describe("resolveFrame modifiers", () => {
     const pr = project([{ id: "m1", type: "Blur", enabled: false, props: { radius: 9 } }]);
     const it = resolveFrame(pr, components, 0).items[0] as DrawItem;
     expect(it.modifiers).toEqual([]);
-    expect(draw(it).calls).toEqual(draw(item()).calls);
+    const off = draw([it]);
+    expect(off.calls).toEqual(draw([item()]).calls);
+    expect(off.made).toEqual([]);
   });
 
   it("skips an unknown type and falls back on a bad value, noting both", () => {

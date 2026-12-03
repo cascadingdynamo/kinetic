@@ -1,3 +1,4 @@
+import { BUILTIN_MODIFIERS, defineModifier, p } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import {
   CLIP_LABELS,
@@ -88,7 +89,7 @@ describe("format v2", () => {
   });
 
   it("validates a project with every new member, and keeps them", () => {
-    const r = validateProject(full(), registry);
+    const r = validateProject(full(), registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([]);
     expect(r.project?.schemaVersion).toBe(2);
     const c = r.project?.tracks[0]?.clips[0];
@@ -106,17 +107,17 @@ describe("format v2", () => {
       extra: 1,
     };
     (j.checks as Json).later = true;
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([]);
     expect(r.project?.checks).toMatchObject({ later: true, muted: [{ extra: 1 }] });
   });
 
   it("validates a keyframed select value", () => {
-    const r = validateProject(full(), registry);
+    const r = validateProject(full(), registry, BUILTIN_MODIFIERS);
     expect(r.problems).toEqual([]);
     const j = full();
     (visualClip(j).props as Json).shape = { keyframes: [kf("k3", 0, "triangle")] };
-    expect(view(validateProject(j, registry).problems)).toEqual([
+    expect(view(validateProject(j, registry, BUILTIN_MODIFIERS).problems)).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.props.shape.keyframes.0.value"],
     ]);
   });
@@ -127,7 +128,7 @@ describe("format v2", () => {
     (visualClip(j).props as Json).img = {
       keyframes: [kf("k6", 0, "pic"), kf("k7", 5, "gone"), kf("k8", 9, "snd"), kf("k9", 12, "")],
     };
-    expect(view(validateProject(j, registry).problems)).toEqual([
+    expect(view(validateProject(j, registry, BUILTIN_MODIFIERS).problems)).toEqual([
       ["unknown-asset", "error", "tracks.0.clips.0.props.img.keyframes.1.value"],
       ["asset-kind-mismatch", "error", "tracks.0.clips.0.props.img.keyframes.2.value"],
     ]);
@@ -178,7 +179,9 @@ describe("format v2", () => {
     it(`reports a wrong ${name} as one error at its path`, () => {
       const j = full();
       change(j);
-      const errors = validateProject(j, registry).problems.filter((x) => x.severity === "error");
+      const errors = validateProject(j, registry, BUILTIN_MODIFIERS).problems.filter(
+        (x) => x.severity === "error",
+      );
       expect(errors.map((x) => x.path.join("."))).toEqual([path]);
     });
   }
@@ -196,7 +199,7 @@ describe("format v2", () => {
         }),
       ],
     };
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.transform.x.keyframes.1.id"],
       ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.0.id"],
@@ -214,7 +217,7 @@ describe("format v2", () => {
     visualClip(j).modifiers = [
       { id: "m1", type: "blur", props: { r: { keyframes: [{ id: null, frame: 0, value: 1 }] } } },
     ];
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems.filter((x) => x.code === "invalid-prop"))).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.1.id"],
       ["invalid-prop", "error", "tracks.0.clips.0.props.nope.keyframes.0.id"],
@@ -235,7 +238,7 @@ describe("format v2", () => {
         }),
       ],
     };
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([
       ["duplicate-id", "error", "tracks.0.clips.1.transform.x.keyframes.1.id"],
     ]);
@@ -245,12 +248,25 @@ describe("format v2", () => {
   it("refuses a modifier type it does not know, naming it", () => {
     const j = full();
     visualClip(j).modifiers = [{ id: "m1", type: "blur", enabled: false, props: { r: 2 } }];
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([
       ["unknown-modifier", "error", "tracks.0.clips.0.modifiers.0.type"],
     ]);
     expect(r.project).not.toBeNull();
     expect(r.problems[0]?.message).toContain('"blur"');
+  });
+
+  it("knows the modifiers of the registry it is given, not a fixed list", () => {
+    const j = full();
+    const Glow = defineModifier({ type: "Glow", props: { r: p.number() }, apply: () => {} });
+    visualClip(j).modifiers = [
+      { id: "m1", type: "Glow", props: { r: 2 } },
+      { id: "m2", type: "Shadow", props: {} },
+    ];
+    const r = validateProject(j, registry, new Map([["Glow", Glow]]));
+    expect(view(r.problems)).toEqual([
+      ["unknown-modifier", "error", "tracks.0.clips.0.modifiers.1.type"],
+    ]);
   });
 
   it("accepts the built-in modifiers, keyframed values included", () => {
@@ -264,7 +280,7 @@ describe("format v2", () => {
         props: { radius: { keyframes: [kf("km1", 0, 0), kf("km2", 10, 20)] } },
       },
     ];
-    expect(validateProject(j, registry).problems).toEqual([]);
+    expect(validateProject(j, registry, BUILTIN_MODIFIERS).problems).toEqual([]);
   });
 
   it("checks modifier values against the modifier's props, like component props", () => {
@@ -273,7 +289,7 @@ describe("format v2", () => {
       { id: "m1", type: "Blur", props: { radius: 500, radious: 3 } },
       { id: "m2", type: "Shadow", props: { opacity: { keyframes: [kf("km1", 0, "x")] } } },
     ];
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.modifiers.0.props.radius"],
       ["unknown-prop", "warning", "tracks.0.clips.0.modifiers.0.props.radious"],
@@ -286,7 +302,9 @@ describe("format v2", () => {
     const j = full();
     const m = (id: string) => ({ id, type: "blur", props: {} });
     visualClip(j).modifiers = [m("m1"), m("m2"), m("m1")];
-    const dup = validateProject(j, registry).problems.filter((x) => x.code === "duplicate-id");
+    const dup = validateProject(j, registry, BUILTIN_MODIFIERS).problems.filter(
+      (x) => x.code === "duplicate-id",
+    );
     expect(view(dup)).toEqual([["duplicate-id", "error", "tracks.0.clips.0.modifiers.2.id"]]);
 
     const k = full();
@@ -294,7 +312,9 @@ describe("format v2", () => {
       clip("c1", 0, 30, { modifiers: [m("m1")] }),
       clip("c2", 30, 30, { modifiers: [m("m1")] }),
     ];
-    expect(validateProject(k, registry).problems.map((x) => x.code)).not.toContain("duplicate-id");
+    expect(
+      validateProject(k, registry, BUILTIN_MODIFIERS).problems.map((x) => x.code),
+    ).not.toContain("duplicate-id");
   });
 
   it("counts keyframes inside modifier props in the project's keyframe ids", () => {
@@ -306,7 +326,7 @@ describe("format v2", () => {
         props: { r: { keyframes: [{ frame: 0, value: 1 }, kf("k1", 5, 2)] } },
       },
     ];
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems.filter((x) => x.code !== "unknown-modifier"))).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.modifiers.0.props.r.keyframes.0.id"],
       ["duplicate-id", "error", "tracks.0.clips.0.modifiers.0.props.r.keyframes.1.id"],
@@ -316,7 +336,7 @@ describe("format v2", () => {
   it("warns about a group with only one clip", () => {
     const j = full();
     delete audioClip(j).group;
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([["group-single-clip", "warning", "tracks.0.clips.0.group"]]);
     expect(r.problems[0]?.clipId).toBe("c1");
     expect(r.problems[0]?.message).toContain("g1");
@@ -331,7 +351,7 @@ describe("format v2", () => {
         { check: "acme.contrast", clip: "gone", reason: "old" },
       ],
     };
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(view(r.problems)).toEqual([["unknown-clip", "warning", "checks.muted.1.clip"]]);
     expect(r.problems[0]?.message).toContain("gone");
   });

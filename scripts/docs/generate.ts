@@ -51,7 +51,7 @@ generators.push({
     }
     parts.push(
       "# Modifiers\n",
-      "A clip's `modifiers` list (project format) uses these types. They apply in list order.\n",
+      "A clip's `modifiers` list (project format) uses these types. They stack in list order: the first applies to the clip, each next one to the result.\n",
     );
     for (const def of [...BUILTIN_MODIFIERS.values()].sort((a, b) =>
       a.type.localeCompare(b.type),

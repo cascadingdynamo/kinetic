@@ -137,7 +137,9 @@ describe("renderFrame", () => {
     let called = 0;
     const C = defineComponent<unknown>({ name: "C", props: {}, draw: () => void called++ });
     const { ctx, calls } = fakeCtx();
-    const { errors } = renderFrame(list(item("a", "C")), ctx, registry(C), assets, new Set(["a"]));
+    const { errors } = renderFrame(list(item("a", "C")), ctx, registry(C), assets, {
+      skip: new Set(["a"]),
+    });
     expect(called).toBe(0);
     expect(errors).toEqual([]);
     expect(ops(calls, "fillRect")[1]?.fillStyle).toBe("#ff2d55");

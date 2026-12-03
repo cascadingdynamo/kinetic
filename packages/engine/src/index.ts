@@ -21,10 +21,12 @@ export {
   type Keyframe,
   resolveAnimatable,
 } from "./keyframes.js";
+export { createLayerPool, type Layer, type LayerFactory, type LayerPool } from "./layers.js";
 export {
   type ApplyFn,
   defineModifier,
   type ModifierDef,
+  type ModifierEnv,
   type ModifierRegistry,
 } from "./modifiers/define.js";
 export { BUILTIN_MODIFIERS, getModifier, modifierTypes } from "./modifiers/registry.js";
@@ -46,6 +48,7 @@ export {
   type ClipError,
   ERROR_PLACEHOLDER_COLOR,
   type RenderAssets,
+  type RenderOptions,
   renderFrame,
 } from "./render.js";
 export {

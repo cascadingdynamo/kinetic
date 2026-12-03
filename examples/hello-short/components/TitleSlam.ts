@@ -56,29 +56,31 @@ export default defineComponent<{
     exitFrames: p.int({ min: 1, default: 14, animatable: false }),
     exitEasing: p.select({ options: EASINGS, default: "easeInCubic" }),
   },
-  // The text once it has landed: the title's ink, plus the subtitle box and kicker when set.
-  // (The glow is decoration and stays out.) Keep in step with the layout in draw.
+  // The text once it has landed (bounds have no time, so the slam and exit are not in it): the
+  // title's line, plus the subtitle box and kicker when set. The glow is decoration and stays
+  // out. Lines span the font's ascent and descent, not the ink, so the box keeps its height
+  // while the text is typed. Keep in step with the layout in draw.
   bounds(props, env) {
     const family = env.font(props.font);
     const cx = env.width / 2;
     const cy = env.height * 0.45;
     const boxes: { x: number; y: number; width: number; height: number }[] = [];
-    const ink = (text: string, font: string, letterSpacing: string, x: number, y: number) => {
+    const line = (text: string, font: string, letterSpacing: string, x: number, y: number) => {
       const m = env.measureText(text, { font, letterSpacing, textAlign: "center" });
       boxes.push({
         x: x - m.actualBoundingBoxLeft,
-        y: y - m.actualBoundingBoxAscent,
+        y: y - m.fontBoundingBoxAscent,
         width: m.actualBoundingBoxLeft + m.actualBoundingBoxRight,
-        height: m.actualBoundingBoxAscent + m.actualBoundingBoxDescent,
+        height: m.fontBoundingBoxAscent + m.fontBoundingBoxDescent,
       });
     };
-    ink(props.title, `330px "${family}"`, "-10px", cx, cy);
+    line(props.title, `330px "${family}"`, "-10px", cx, cy);
     if (props.subtitle !== "") {
       const style = { font: `96px "${family}"`, letterSpacing: "6px" };
       const boxW = env.measureText(props.subtitle, style).width + 72;
       boxes.push({ x: cx - boxW / 2, y: cy + 60, width: boxW, height: 136 });
     }
-    if (props.kicker !== "") ink(props.kicker, `40px "${family}"`, "12px", cx + 6, cy - 300);
+    if (props.kicker !== "") line(props.kicker, `40px "${family}"`, "12px", cx + 6, cy - 300);
     const x = Math.min(...boxes.map((b) => b.x));
     const y = Math.min(...boxes.map((b) => b.y));
     const right = Math.max(...boxes.map((b) => b.x + b.width));

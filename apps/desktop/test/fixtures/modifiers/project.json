@@ -4,55 +4,20 @@
     "width": 540,
     "height": 960,
     "fps": 30,
-    "durationFrames": 20,
+    "durationFrames": 40,
     "background": "#e8e4dc"
   },
-  "assets": [],
+  "assets": [
+    {
+      "id": "inter",
+      "type": "font",
+      "path": "assets/fonts/Inter-Bold.ttf"
+    }
+  ],
   "tracks": [
     {
-      "id": "off",
-      "name": "Modifier off",
-      "kind": "visual",
-      "clips": [
-        {
-          "id": "plain",
-          "component": "Rect",
-          "from": 0,
-          "duration": 20,
-          "props": {
-            "w": 240,
-            "h": 240,
-            "fill": "#ff5533",
-            "radius": 24
-          },
-          "transform": {
-            "y": 200
-          },
-          "modifiers": [
-            {
-              "id": "s2",
-              "type": "Shadow",
-              "enabled": false,
-              "props": {
-                "blur": 60,
-                "y": 60
-              }
-            },
-            {
-              "id": "b2",
-              "type": "Blur",
-              "enabled": false,
-              "props": {
-                "radius": 40
-              }
-            }
-          ]
-        }
-      ]
-    },
-    {
-      "id": "with",
-      "name": "With modifier",
+      "id": "top",
+      "name": "Top",
       "kind": "visual",
       "clips": [
         {
@@ -116,6 +81,140 @@
               "type": "Blur",
               "props": {
                 "radius": 16
+              }
+            }
+          ]
+        },
+        {
+          "id": "caption",
+          "component": "Caption",
+          "from": 20,
+          "duration": 10,
+          "props": {
+            "text": "Shadow",
+            "font": "inter",
+            "size": 64,
+            "color": "#ffffff",
+            "boxColor": "#3355ff",
+            "padding": 24,
+            "y": -200
+          },
+          "modifiers": [
+            {
+              "id": "s3",
+              "type": "Shadow",
+              "props": {
+                "color": "#000000",
+                "blur": 20,
+                "x": 0,
+                "y": 16,
+                "opacity": 0.8
+              }
+            }
+          ]
+        },
+        {
+          "id": "stacked",
+          "component": "Rect",
+          "from": 30,
+          "duration": 10,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#3355ff",
+            "radius": 24
+          },
+          "transform": {
+            "y": -200
+          },
+          "modifiers": [
+            {
+              "id": "s4",
+              "type": "Shadow",
+              "props": {
+                "color": "#000000",
+                "blur": 0,
+                "x": 40,
+                "y": 40,
+                "opacity": 1
+              }
+            },
+            {
+              "id": "b4",
+              "type": "Blur",
+              "props": {
+                "radius": 10
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bottom",
+      "name": "Bottom",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "plain",
+          "component": "Rect",
+          "from": 0,
+          "duration": 20,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#ff5533",
+            "radius": 24
+          },
+          "transform": {
+            "y": 200
+          },
+          "modifiers": [
+            {
+              "id": "s2",
+              "type": "Shadow",
+              "enabled": false,
+              "props": {
+                "blur": 60,
+                "y": 60
+              }
+            },
+            {
+              "id": "b2",
+              "type": "Blur",
+              "enabled": false,
+              "props": {
+                "radius": 40
+              }
+            }
+          ]
+        },
+        {
+          "id": "turned",
+          "component": "Rect",
+          "from": 30,
+          "duration": 10,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#ff5533",
+            "radius": 24
+          },
+          "transform": {
+            "y": 200,
+            "rotation": 30,
+            "scale": 0.6
+          },
+          "modifiers": [
+            {
+              "id": "s5",
+              "type": "Shadow",
+              "props": {
+                "color": "#000000",
+                "blur": 12,
+                "x": 30,
+                "y": 30,
+                "opacity": 0.8
               }
             }
           ]

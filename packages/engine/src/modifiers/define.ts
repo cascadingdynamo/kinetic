@@ -1,14 +1,23 @@
 import { type PropDef, propDefProblem } from "../props.js";
 
+/** What a modifier may know besides its props: the frame size in pixels. */
+export interface ModifierEnv {
+  width: number;
+  height: number;
+}
+
 /**
- * Changes how a clip is drawn: set canvas state on `ctx`, then call `drawClip()` (the clip, with
- * any later modifiers in its list). Props are resolved for the frame (keyframes included) with
- * defaults filled in, exactly like component props.
+ * One effect in a clip's stack. `src` is a frame-sized layer holding the clip so far (the clip
+ * with its transform, and every earlier modifier's output); draw it onto `dst` (a cleared layer,
+ * or the frame for the last modifier) with the effect, e.g. set `dst.shadow*` and
+ * `dst.drawImage(src, 0, 0)`. Props are resolved for the frame (keyframes included) with
+ * defaults filled in, like component props. Runs in the same sandbox as draw().
  */
 export type ApplyFn<P> = (
-  ctx: OffscreenCanvasRenderingContext2D,
+  dst: OffscreenCanvasRenderingContext2D,
+  src: CanvasImageSource,
   props: P,
-  drawClip: () => void,
+  env: ModifierEnv,
 ) => void;
 
 export interface ModifierDef<P> {

@@ -5,7 +5,8 @@ import {
   MissingAssetError,
 } from "./component.js";
 import { ease } from "./easing.js";
-import type { ModifierRegistry } from "./modifiers/define.js";
+import type { LayerPool } from "./layers.js";
+import type { ModifierDef, ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { defaultProps } from "./props.js";
 import { seededRandom } from "./random.js";
@@ -65,9 +66,22 @@ function messageOf(e: unknown): string {
 }
 
 class AsyncDrawError extends Error {
-  constructor() {
-    super("draw() must be synchronous (it returned a Promise)");
+  constructor(what: string) {
+    super(`${what} must be synchronous (it returned a Promise)`);
   }
+}
+
+/** Throws AsyncDrawError when a draw or apply returned a thenable (and silences its rejection). */
+function rejectThenable(ret: unknown, what: string): void {
+  if (ret === null || ret === undefined) return;
+  let thenable = false;
+  try {
+    thenable = typeof (ret as { then?: unknown }).then === "function";
+    if (thenable) Promise.resolve(ret).catch(() => {});
+  } catch {
+    // ignore hostile return values
+  }
+  if (thenable) throw new AsyncDrawError(what);
 }
 
 interface Env {
@@ -78,7 +92,23 @@ interface Env {
   list: DrawList;
   components: ComponentRegistry;
   modifiers: ModifierRegistry;
+  layers: LayerPool | undefined;
   assets: RenderAssets;
+}
+
+export interface RenderOptions {
+  /** Clips drawn as a placeholder (the watchdog stopped them). */
+  skip?: ReadonlySet<string>;
+  /** Default: the built-in modifiers. */
+  modifiers?: ModifierRegistry;
+  /** Where clips with modifiers are drawn first; required once a clip has modifiers. */
+  layers?: LayerPool;
+}
+
+class NoLayersError extends Error {
+  constructor() {
+    super("This clip has modifiers, but the renderer was given no layers (RenderOptions.layers)");
+  }
 }
 
 /** Runs fn inside one save()/restore() and unwinds any save() the fn left unbalanced. */
@@ -168,36 +198,76 @@ function drawNamed(
     lerp: (a, b, t) => a + (b - a) * t,
   };
   const ret: unknown = withSandbox(() => def.draw(env.guarded, props, time, h));
-  if (ret !== null && ret !== undefined) {
-    let thenable = false;
-    try {
-      thenable = typeof (ret as { then?: unknown }).then === "function";
-      if (thenable) Promise.resolve(ret).catch(() => {});
-    } catch {
-      // ignore hostile return values
-    }
-    if (thenable) throw new AsyncDrawError();
-  }
+  rejectThenable(ret, "draw()");
+}
+
+/** An Env that draws into `ctx` (a layer), with its own save/restore bookkeeping. */
+function layerEnv(env: Env, ctx: OffscreenCanvasRenderingContext2D): Env {
+  const counter = { depth: 0, floor: 0 };
+  return { ...env, real: ctx, guarded: guardCtx(ctx, counter), counter };
+}
+
+/** Runs fn on a cleared layer, inside its own save/restore. */
+function onLayer(target: Env, list: DrawList, fn: () => void): void {
+  scoped(target, () => {
+    target.real.setTransform(1, 0, 0, 1, 0, 0);
+    target.real.clearRect(0, 0, list.width, list.height);
+    fn();
+  });
+}
+
+/** Runs a modifier like a draw: guarded context, sandbox, no Promise. */
+function runApply(
+  // biome-ignore lint/suspicious/noExplicitAny: props were resolved against this def's own PropDefs
+  def: ModifierDef<any>,
+  props: Record<string, unknown>,
+  src: CanvasImageSource,
+  target: Env,
+): void {
+  const frozen = deepFreeze(structuredClone(props));
+  const size = Object.freeze({ width: target.list.width, height: target.list.height });
+  const ret: unknown = withSandbox(() => def.apply(target.guarded, src, frozen, size));
+  rejectThenable(ret, `Modifier "${def.type}"`);
 }
 
 /**
- * Draws the clip through its modifiers: the first wraps the rest, each in its own save/restore,
- * so modifier state never outlives the clip. A modifier missing from the registry is skipped
- * (resolveFrame already left out unknown types).
+ * A clip with modifiers: drawn (with its transform) into layer 0, then each modifier draws the
+ * layer so far onto the next one, in list order (the first is innermost), the last onto the
+ * frame. Two layers take turns, so a stack of any length needs two.
  */
-function drawWithModifiers(item: DrawItem, env: Env, i = 0): void {
-  const m = item.modifiers?.[i];
-  if (!m) {
+function drawWithModifiers(item: DrawItem, env: Env): void {
+  const mods = (item.modifiers ?? []).flatMap((m) => {
+    const def = env.modifiers.get(m.type);
+    return def ? [{ def, props: m.props }] : [];
+  });
+  if (mods.length === 0) {
+    applyTransform(env.real, item.transform);
     drawNamed(item.component, item.props, item, env);
     return;
   }
-  const def = env.modifiers.get(m.type);
-  if (!def) {
-    drawWithModifiers(item, env, i + 1);
-    return;
-  }
-  const props = deepFreeze(structuredClone({ ...defaultProps(def), ...m.props }));
-  scoped(env, () => def.apply(env.real, props, () => drawWithModifiers(item, env, i + 1)));
+  const { layers, list } = env;
+  if (!layers) throw new NoLayersError();
+  // Slot 1 only when the stack has more than one modifier.
+  const slots = mods.length > 1 ? [0, 1] : [0];
+  const taken = slots.map((slot) => layers.layer(slot, list.width, list.height));
+  const envs = taken.map((l) => layerEnv(env, l.ctx));
+  const first = envs[0] as Env;
+  onLayer(first, list, () => {
+    applyTransform(first.real, item.transform);
+    drawNamed(item.component, item.props, item, first);
+  });
+  let cur = 0;
+  mods.forEach(({ def, props }, i) => {
+    const src = (taken[cur] as { canvas: CanvasImageSource }).canvas;
+    if (i === mods.length - 1) {
+      scoped(env, () => runApply(def, props, src, env));
+      return;
+    }
+    const next = 1 - cur;
+    const target = envs[next] as Env;
+    onLayer(target, list, () => runApply(def, props, src, target));
+    cur = next;
+  });
 }
 
 /** Draws a resolved frame. A failing clip draws a placeholder and is reported; the frame survives. */
@@ -206,9 +276,9 @@ export function renderFrame(
   ctx: OffscreenCanvasRenderingContext2D,
   components: ComponentRegistry,
   assets: RenderAssets,
-  skip: ReadonlySet<string> = new Set(),
-  modifiers: ModifierRegistry = BUILTIN_MODIFIERS,
+  options: RenderOptions = {},
 ): { errors: ClipError[] } {
+  const { skip = new Set(), modifiers = BUILTIN_MODIFIERS, layers } = options;
   const errors: ClipError[] = [];
   const counter = { depth: 0, floor: 0 };
   const env: Env = {
@@ -218,6 +288,7 @@ export function renderFrame(
     list,
     components,
     modifiers,
+    layers,
     assets,
   };
   // Clean slate: a previous frame (or caller) may have left state behind.
@@ -234,7 +305,6 @@ export function renderFrame(
     }
     try {
       scoped(env, () => {
-        applyTransform(ctx, item.transform);
         const before = impureHits();
         drawWithModifiers(item, env);
         const swallowed = lastImpureError();

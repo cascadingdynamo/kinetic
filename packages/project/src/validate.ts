@@ -1,9 +1,9 @@
 import {
   type ComponentRegistry,
-  getModifier,
   isKeyframed,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
+  type ModifierRegistry,
   type PropDef,
   p,
   propValueSchema,
@@ -24,6 +24,7 @@ const numberAnimatable = propValueSchema(p.number());
 export function validateProject(
   json: unknown,
   components: ComponentRegistry,
+  modifiers: ModifierRegistry,
   file?: string,
 ): { project: Project | null; problems: Problem[] } {
   const problems: Problem[] = [];
@@ -309,7 +310,7 @@ export function validateProject(
       ids.add(m.id);
       for (const [key, value] of Object.entries(m.props))
         checkKeyframes(value, [...mp, "props", key], clipId);
-      const def = getModifier(m.type);
+      const def = modifiers.get(m.type);
       if (!def) {
         add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
         return;

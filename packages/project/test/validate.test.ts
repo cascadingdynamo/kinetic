@@ -6,11 +6,12 @@ type Json = Record<string, unknown>;
 function setClips(j: Json, clips: unknown[]): void {
   ((j.tracks as Json[])[0] as Json).clips = clips;
 }
-const codes = (j: unknown) => validateProject(j, registry).problems.map((x) => x.code);
+const codes = (j: unknown) =>
+  validateProject(j, registry, BUILTIN_MODIFIERS).problems.map((x) => x.code);
 
 describe("validateProject", () => {
   it("accepts a minimal project", () => {
-    const r = validateProject(minimal(), registry);
+    const r = validateProject(minimal(), registry, BUILTIN_MODIFIERS);
     expect(r.problems).toEqual([]);
     expect(r.project).not.toBeNull();
     expect(hasErrors(r.problems)).toBe(false);
@@ -18,15 +19,15 @@ describe("validateProject", () => {
 
   it("accepts a project with prefs, and keeps them", () => {
     const j = { ...minimal(), prefs: { "acme.a.b": { any: ["json"] } } };
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems).toEqual([]);
     expect(r.project?.prefs).toEqual({ "acme.a.b": { any: ["json"] } });
-    expect(validateProject(minimal(), registry).project?.prefs).toBeUndefined();
+    expect(validateProject(minimal(), registry, BUILTIN_MODIFIERS).project?.prefs).toBeUndefined();
   });
 
   it("warns about prefs that are not an object, opens the project and ignores them", () => {
     for (const prefs of [5, [1], null, "x"]) {
-      const r = validateProject({ ...minimal(), prefs }, registry);
+      const r = validateProject({ ...minimal(), prefs }, registry, BUILTIN_MODIFIERS);
       expect(r.project).not.toBeNull();
       expect(r.project?.prefs).toBeUndefined();
       expect(r.problems).toEqual([
@@ -39,7 +40,7 @@ describe("validateProject", () => {
   it("warns on an odd width or height, naming the fix", () => {
     const j = minimal();
     (j.settings as Json).width = 1081;
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toMatchObject({
       code: "odd-size",
@@ -50,13 +51,16 @@ describe("validateProject", () => {
     expect(r.project).not.toBeNull();
     const k = minimal();
     (k.settings as Json).height = 721;
-    expect(validateProject(k, registry).problems[0]?.path).toEqual(["settings", "height"]);
+    expect(validateProject(k, registry, BUILTIN_MODIFIERS).problems[0]?.path).toEqual([
+      "settings",
+      "height",
+    ]);
   });
 
   it("never suggests a size below 2", () => {
     const j = minimal();
     (j.settings as Json).width = 1;
-    expect(validateProject(j, registry).problems[0]?.message).toBe(
+    expect(validateProject(j, registry, BUILTIN_MODIFIERS).problems[0]?.message).toBe(
       "Export needs an even width and height. Change 1 to 2.",
     );
   });
@@ -64,7 +68,7 @@ describe("validateProject", () => {
   it("flags overlapping clips on the later clip", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30), clip("b", 20, 30)]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     const pr = r.problems.find((x) => x.code === "clip-overlap");
     expect(pr?.path).toEqual(["tracks", 0, "clips", 1]);
     expect(pr?.clipId).toBe("b");
@@ -80,7 +84,7 @@ describe("validateProject", () => {
   it("warns on out-of-range clips", () => {
     const j = minimal();
     setClips(j, [clip("a", 440, 20)]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toMatchObject({ code: "clip-out-of-range", severity: "warning" });
     expect(hasErrors(r.problems)).toBe(false);
@@ -99,7 +103,7 @@ describe("validateProject", () => {
           },
         }),
       ]);
-      const r = validateProject(j, registry);
+      const r = validateProject(j, registry, BUILTIN_MODIFIERS);
       expect(r.problems.map((x) => x.code)).toEqual(["keyframes-unordered"]);
       expect(r.problems[0]?.path).toEqual([
         "tracks",
@@ -119,7 +123,7 @@ describe("validateProject", () => {
     setClips(j, [
       clip("a", 0, 30, { props: { size: { keyframes: [{ id: "k1", frame: 1.5, value: 1 }] } } }),
     ]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toMatchObject({
       code: "invalid-prop",
@@ -136,7 +140,7 @@ describe("validateProject", () => {
         transform: { x: { keyframes: [{ id: "k3", frame: 0, value: 0, frmae: 2 }] } },
       }),
     ]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.transform.x.keyframes.0.frmae"],
       ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.0.ease"],
@@ -154,7 +158,7 @@ describe("validateProject", () => {
         props: { size: { keyframes: [{ id: "k4", frame: 0, value: 0 }], loop: true, keyframe: 1 } },
       }),
     ]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => [x.code, x.severity, x.path.join("."), x.message])).toEqual([
       [
         "invalid-prop",
@@ -186,7 +190,7 @@ describe("validateProject", () => {
         },
       }),
     ]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => x.code)).toEqual(["keyframes-unordered"]);
     expect(r.problems[0]?.path).toEqual([
       "tracks",
@@ -203,7 +207,7 @@ describe("validateProject", () => {
   it("flags bad transform values and keys", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30, { transform: { x: "left", wobble: 1 } })]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => [x.code, x.severity])).toEqual([
       ["invalid-prop", "error"],
       ["unknown-prop", "warning"],
@@ -214,7 +218,7 @@ describe("validateProject", () => {
   it("flags unknown components but keeps the project", () => {
     const j = minimal();
     setClips(j, [{ ...clip("a", 0, 30), component: "Nope" }]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems).toHaveLength(1);
     expect(r.problems[0]).toMatchObject({ code: "unknown-component", clipId: "a" });
     expect(r.project).not.toBeNull();
@@ -223,7 +227,7 @@ describe("validateProject", () => {
   it("flags invalid and unknown props without changing values", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30, { props: { size: -5, colour: "#fff" } })]);
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
       ["invalid-prop", "error", "tracks.0.clips.0.props.size"],
       ["unknown-prop", "warning", "tracks.0.clips.0.props.colour"],
@@ -243,7 +247,7 @@ describe("validateProject", () => {
         props: { box: { w: 1, extra: 2 }, items: [{ w: 1, zz: 1 }] },
       },
     ]);
-    const r = validateProject(j, Card);
+    const r = validateProject(j, Card, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => [x.code, x.severity, x.path.join(".")])).toEqual([
       ["unknown-prop", "warning", "tracks.0.clips.0.props.box.extra"],
       ["unknown-prop", "warning", "tracks.0.clips.0.props.items.0.zz"],
@@ -261,10 +265,10 @@ describe("validateProject", () => {
   });
 
   it("rejects newer and unsupported versions with a null project", () => {
-    const r = validateProject({ ...minimal(), schemaVersion: 3 }, registry);
+    const r = validateProject({ ...minimal(), schemaVersion: 3 }, registry, BUILTIN_MODIFIERS);
     expect(r.project).toBeNull();
     expect(r.problems[0]?.code).toBe("newer-version");
-    const old = validateProject({ ...minimal(), schemaVersion: 0 }, registry);
+    const old = validateProject({ ...minimal(), schemaVersion: 0 }, registry, BUILTIN_MODIFIERS);
     expect(old.project).toBeNull();
     expect(old.problems[0]?.code).toBe("unsupported-version");
   });
@@ -272,10 +276,10 @@ describe("validateProject", () => {
   it("reports structural problems as schema with a null project", () => {
     const j = minimal();
     (j.settings as Json).fps = "fast";
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.project).toBeNull();
     expect(r.problems[0]).toMatchObject({ code: "schema", path: ["settings", "fps"] });
-    expect(validateProject(null, registry).project).toBeNull();
+    expect(validateProject(null, registry, BUILTIN_MODIFIERS).project).toBeNull();
   });
 
   it("validates audio clips against assets", () => {
@@ -294,7 +298,7 @@ describe("validateProject", () => {
         { id: "a3", asset: "ghost", from: 20, duration: 10 },
       ],
     });
-    const r = validateProject(j, registry);
+    const r = validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(r.problems.map((x) => x.code)).toEqual(["asset-kind-mismatch", "unknown-asset"]);
     expect(r.project).not.toBeNull();
   });
@@ -303,12 +307,12 @@ describe("validateProject", () => {
     const j = minimal();
     setClips(j, [clip("a", 0, 30, { props: { size: -5, colour: 1 } }), clip("a", 10, 30)]);
     const before = structuredClone(j);
-    validateProject(j, registry);
+    validateProject(j, registry, BUILTIN_MODIFIERS);
     expect(j).toEqual(before);
   });
 });
 
-import { defineComponent, p } from "@kinetic/engine";
+import { BUILTIN_MODIFIERS, defineComponent, p } from "@kinetic/engine";
 
 function cardRegistry() {
   const Card = defineComponent<unknown>({

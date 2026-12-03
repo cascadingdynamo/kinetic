@@ -54,7 +54,7 @@
 
 # Modifiers
 
-A clip's `modifiers` list (project format) uses these types. They apply in list order.
+A clip's `modifiers` list (project format) uses these types. They stack in list order: the first applies to the clip, each next one to the result.
 
 ## Blur
 

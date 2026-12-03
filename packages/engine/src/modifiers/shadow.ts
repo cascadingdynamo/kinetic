@@ -3,8 +3,8 @@ import { p } from "../props.js";
 import { defineModifier } from "./define.js";
 
 /**
- * A drop shadow under everything the clip draws. Blur and offset are in frame pixels (canvas
- * shadows ignore the clip's scale and rotation).
+ * A drop shadow of the whole clip (everything it draws, as one shape). Blur and offset are in
+ * frame pixels: they do not turn or scale with the clip's transform.
  */
 export const Shadow = defineModifier<{
   color: string;
@@ -21,12 +21,12 @@ export const Shadow = defineModifier<{
     y: p.number({ default: 8 }),
     opacity: p.number({ min: 0, max: 1, default: 0.6 }),
   },
-  apply(ctx, props, drawClip) {
+  apply(dst, src, props) {
     const c = parseColor(props.color) ?? [0, 0, 0, 255];
-    ctx.shadowColor = formatColor([c[0], c[1], c[2], Math.round(c[3] * props.opacity)]);
-    ctx.shadowBlur = props.blur;
-    ctx.shadowOffsetX = props.x;
-    ctx.shadowOffsetY = props.y;
-    drawClip();
+    dst.shadowColor = formatColor([c[0], c[1], c[2], Math.round(c[3] * props.opacity)]);
+    dst.shadowBlur = props.blur;
+    dst.shadowOffsetX = props.x;
+    dst.shadowOffsetY = props.y;
+    dst.drawImage(src, 0, 0);
   },
 });
