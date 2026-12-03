@@ -80,7 +80,7 @@ export function cmdLine(
   return { line: [`"${shim}"`, ...parts].join(" "), vars };
 }
 
-/** Why `arg` can't reach a .cmd or .bat unchanged, or undefined when it can. */
+/** What in `arg` can't reach a .cmd or .bat unchanged, or undefined when nothing. */
 function unpassable(arg: string): string | undefined {
   const m = UNPASSABLE.exec(arg);
   if (!m) return undefined;
@@ -88,37 +88,66 @@ function unpassable(arg: string): string | undefined {
 }
 
 /**
+ * The longest line cmd.exe will read for this launch, with the arguments put in: our own line,
+ * and each line of the batch file that hands `%*` on (with `%~dp0` as the batch file's folder).
+ * VS Code's code.cmd adds its folder twice there, so our line alone is not enough. A batch file
+ * that can't be read counts as its folder twice plus 64 characters.
+ */
+export function longestLine(
+  shim: string,
+  comspecLine: string,
+  vars: Record<string, string>,
+  read: (path: string) => string | null,
+): number {
+  const fill = (text: string) =>
+    text.replace(/%(KINETIC_EDITOR_ARG_\d+)%/g, (m, k: string) => vars[k] ?? m);
+  const ours = fill(comspecLine);
+  const tail = fill(comspecLine.slice(comspecLine.indexOf(`"${shim}"`) + shim.length + 2, -1));
+  const text = read(shim);
+  if (text === null) return Math.max(ours.length, tail.length + 2 * shim.length + 64);
+  const dir = `${win32.dirname(shim)}\\`;
+  let longest = ours.length;
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.includes("%*")) continue;
+    const filled = line.replace(/%~dp0/gi, () => dir).replace(/%\*/g, () => tail);
+    longest = Math.max(longest, filled.length);
+  }
+  return longest;
+}
+
+/**
  * How to start `cmd` with `args` on Windows. A program found on PATH (or by its folder) starts
- * directly; a .cmd or .bat starts through cmd.exe, its arguments passed as `cmdLine` says. An
- * argument that can't be passed safely, or a line too long for cmd.exe, throws an
- * `EditorLaunchError` that says what to change. A name that isn't found is passed to spawn as it
- * is, which then reports it can't start it.
+ * directly; a .cmd or .bat starts through cmd.exe, its arguments passed as `cmdLine` says. A name
+ * that isn't found, an argument that can't be passed safely, or a line too long for cmd.exe
+ * throws an `EditorLaunchError` that says what to change. A name that isn't found never goes to
+ * spawn bare: Windows would look in the current folder first.
  */
 export function windowsLaunch(
   cmd: string,
   args: string[],
   env: NodeJS.ProcessEnv,
   exists: (path: string) => boolean,
+  read: (path: string) => string | null = () => null,
 ): WinLaunch {
-  const found = findWindowsProgram(cmd, env, exists);
-  // a .cmd or .bat named outright but not found still needs cmd.exe (spawn alone gives EINVAL)
-  const shim = found ?? (SHIM.test(cmd) ? cmd : null);
-  if (!shim || !SHIM.test(shim)) return { file: found ?? cmd, args, verbatim: false };
   // the name as the user wrote it (`code`), not as PATHEXT spells the file (`code.CMD`)
-  const base = win32.basename(cmd);
-  if (unpassable(shim) || shim.includes("%")) {
+  const name = win32.basename(cmd);
+  const found = findWindowsProgram(cmd, env, exists);
+  if (!found) {
+    throw new EditorLaunchError(`Couldn't find ${cmd}. Check the editor command in Settings.`);
+  }
+  if (!SHIM.test(found)) return { file: found, args, verbatim: false };
+  const shim = found;
+  const what = unpassable(shim) ?? (shim.includes("%") ? "a % sign" : undefined);
+  if (what) {
     throw new EditorLaunchError(
-      `Couldn't start your editor: its path (${shim}) has a character a .cmd or .bat file ` +
-        "can't be started from safely. Set the editor command in Settings to the editor's .exe.",
+      `Couldn't start ${name}: its folder path has ${what}. Set the editor command in Settings to the editor's .exe.`,
     );
   }
   for (const a of args) {
     const why = unpassable(a);
     if (why) {
       throw new EditorLaunchError(
-        `Couldn't start your editor: ${base} is a .cmd or .bat file, and ${why} in ` +
-          `${JSON.stringify(a)} can't be passed to one safely. Remove it from the editor ` +
-          "command in Settings, or set the command to the editor's .exe.",
+        `Couldn't start ${name}: a .cmd editor can't take ${why}. Remove it from the editor command in Settings, or use the editor's .exe.`,
       );
     }
   }
@@ -130,14 +159,9 @@ export function windowsLaunch(
     env: vars,
     verbatim: true,
   };
-  // the limit counts the line after cmd.exe has put the arguments in
-  const expanded = launch.args.join(" ").length + comspec.length + 1;
-  const extra = Object.entries(vars).reduce((n, [k, v]) => n + v.length - k.length - 2, 0);
-  if (expanded + extra > CMD_MAX) {
+  if (longestLine(shim, `${comspec} ${launch.args.join(" ")}`, vars, read) > CMD_MAX) {
     throw new EditorLaunchError(
-      `Couldn't start your editor: the command for ${base} is longer than Windows lets a .cmd or ` +
-        ".bat file have. Move the project to a shorter folder path, or set the editor command " +
-        "in Settings to the editor's .exe.",
+      `Couldn't start ${name}: the file's path is too long for a .cmd editor. Move the project to a shorter path, or use the editor's .exe in Settings.`,
     );
   }
   return launch;

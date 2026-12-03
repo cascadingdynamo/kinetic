@@ -3,12 +3,13 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchFor, openInEditor, programOnPath } from "../../src/main/editor.js";
+import { launchFor, openInEditor, programOnPath, spawnDetached } from "../../src/main/editor.js";
 import {
   CMD_MAX,
   cmdLine,
   EditorLaunchError,
   findWindowsProgram,
+  longestLine,
   windowsLaunch,
 } from "../../src/main/win-command.js";
 
@@ -228,13 +229,17 @@ describe("windowsLaunch", () => {
     });
   });
 
-  it("a name that isn't found goes to spawn as it is; a .bat named outright still uses cmd.exe", () => {
-    expect(windowsLaunch("ghost", ["x"], ENV, has())).toEqual({
-      file: "ghost",
-      args: ["x"],
-      verbatim: false,
-    });
-    const l = windowsLaunch("C:\\tools\\ed.BAT", ["x"], ENV, has());
+  it("a name that isn't found is refused, never handed to spawn bare (Windows would search the current folder)", () => {
+    for (const name of ["ghost", "C:\\tools\\ed.BAT"]) {
+      expect(() => windowsLaunch(name, ["x"], ENV, has())).toThrow(
+        `Couldn't find ${name}. Check the editor command in Settings.`,
+      );
+    }
+  });
+
+  it("a .bat named with its folder starts through cmd.exe", () => {
+    const bat = "C:\\tools\\ed.BAT";
+    const l = windowsLaunch(bat, ["x"], ENV, has(bat));
     expect(l.file).toBe(ENV.ComSpec);
     expect(l.args.at(-1)).toBe('""C:\\tools\\ed.BAT" "%KINETIC_EDITOR_ARG_1%""');
     expect(l.env).toEqual({ KINETIC_EDITOR_ARG_1: "x" });
@@ -245,23 +250,53 @@ describe("windowsLaunch", () => {
       expect(() => windowsLaunch("code", [bad], ENV, has(SHIM))).toThrow(EditorLaunchError);
     }
     expect(() => windowsLaunch("code", ['say "hi"'], ENV, has(SHIM))).toThrow(
-      `Couldn't start your editor: code is a .cmd or .bat file, and a double quote in "say \\"hi\\"" can't be passed to one safely. Remove it from the editor command in Settings, or set the command to the editor's .exe.`,
+      "Couldn't start code: a .cmd editor can't take a double quote. Remove it from the editor command in Settings, or use the editor's .exe.",
+    );
+    expect(() => windowsLaunch("code", ["a\tb"], ENV, has(SHIM))).toThrow(
+      "Couldn't start code: a .cmd editor can't take a control character. Remove it from the editor command in Settings, or use the editor's .exe.",
     );
   });
 
   it("refuses a .cmd whose own path has a % sign", () => {
     const odd = "C:\\100%\\code.cmd";
     expect(() => windowsLaunch(odd, [], ENV, has(odd))).toThrow(
-      "Couldn't start your editor: its path (C:\\100%\\code.cmd) has a character a .cmd or .bat file can't be started from safely. Set the editor command in Settings to the editor's .exe.",
+      "Couldn't start code.cmd: its folder path has a % sign. Set the editor command in Settings to the editor's .exe.",
     );
   });
 
+  const TOO_LONG =
+    "Couldn't start code: the file's path is too long for a .cmd editor. Move the project to a shorter path, or use the editor's .exe in Settings.";
+
   it("refuses a line longer than cmd.exe reads, and accepts one just under", () => {
     const long = `C:\\${"a".repeat(CMD_MAX)}.ts`;
-    expect(() => windowsLaunch("code", [long], ENV, has(SHIM))).toThrow(
-      "Couldn't start your editor: the command for code is longer than Windows lets a .cmd or .bat file have. Move the project to a shorter folder path, or set the editor command in Settings to the editor's .exe.",
-    );
+    expect(() => windowsLaunch("code", [long], ENV, has(SHIM))).toThrow(TOO_LONG);
     expect(() => windowsLaunch("code", [`C:\\${"a".repeat(7900)}`], ENV, has(SHIM))).not.toThrow();
+  });
+
+  it("counts the batch file's own line too: code.cmd adds its folder twice before %*", () => {
+    const codeCmd = [
+      "@echo off",
+      "setlocal",
+      '"%~dp0..\\Code.exe" "%~dp0..\\resources\\app\\out\\cli.js" %*',
+      "endlocal",
+    ].join("\r\n");
+    const read = (p: string) => (p === SHIM ? codeCmd : null);
+    const plain = () => "@echo off\r\nexit /b 0\r\n"; // hands nothing on: only our line counts
+    const arg = `C:\\${"a".repeat(8080)}`; // fits our line, not code.cmd's
+    expect(() => windowsLaunch("code", [arg], ENV, has(SHIM), plain)).not.toThrow();
+    expect(() => windowsLaunch("code", [arg], ENV, has(SHIM), read)).toThrow(TOO_LONG);
+    expect(() =>
+      windowsLaunch("code", [`C:\\${"a".repeat(8050)}`], ENV, has(SHIM), read),
+    ).not.toThrow();
+    // a batch file that can't be read counts as its folder twice plus 64
+    expect(
+      longestLine(
+        SHIM,
+        `cmd /c ""${SHIM}" "%KINETIC_EDITOR_ARG_1%""`,
+        { KINETIC_EDITOR_ARG_1: "x" },
+        () => null,
+      ),
+    ).toBe(' "x"'.length + 2 * SHIM.length + 64);
   });
 
   it("only Windows takes this path: elsewhere the program and arguments go to spawn unchanged", () => {
@@ -270,6 +305,35 @@ describe("windowsLaunch", () => {
       args: ["a & b"],
       verbatim: false,
     });
+  });
+});
+
+describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => {
+  // node stands in for cmd.exe, so this runs everywhere; the Windows block below uses the real one
+  const via = (code: string) => () => ({
+    file: process.execPath,
+    args: ["-e", code],
+    verbatim: true,
+  });
+
+  it("an exit code other than 0 is a plain error", async () => {
+    await expect(spawnDetached("code", [], via("process.exit(1)"), 5000)).rejects.toThrow(
+      "Couldn't start code. Check the editor command in Settings.",
+    );
+  });
+
+  it("exit code 0, or still running after the wait, counts as started", async () => {
+    await expect(spawnDetached("code", [], via("process.exit(0)"), 5000)).resolves.toBeUndefined();
+    await expect(
+      spawnDetached("code", [], via("setTimeout(() => {}, 1500)"), 100),
+    ).resolves.toBeUndefined();
+  });
+
+  it("a refusal from the launch comes through as it is", async () => {
+    const refuse = () => {
+      throw new EditorLaunchError("Couldn't find ghost. Check the editor command in Settings.");
+    };
+    await expect(spawnDetached("ghost", [], refuse)).rejects.toThrow("Couldn't find ghost.");
   });
 });
 
@@ -323,6 +387,15 @@ describe.runIf(process.platform === "win32")(
         expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(args);
       }
     });
+
+    it("a .cmd that fails gives a plain error, not silence", async () => {
+      const { bin } = fakeEditor("code");
+      writeFileSync(join(bin, "broken.cmd"), "@echo off\r\nexit /b 3\r\n");
+      vi.stubEnv("PATH", `${bin};${process.env.PATH ?? ""}`);
+      await expect(spawnDetached("broken", ["x"])).rejects.toThrow(
+        "Couldn't start broken. Check the editor command in Settings.",
+      );
+    }, 30_000);
 
     it("Open in editor finds `code` on PATH and opens an awkwardly named project file", async () => {
       const { bin, out } = fakeEditor("code");

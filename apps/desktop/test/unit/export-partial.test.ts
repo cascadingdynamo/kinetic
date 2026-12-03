@@ -7,6 +7,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type { FileHandle } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -15,70 +16,84 @@ import {
   PARTIAL_TAG,
   partialState,
   pidAlive,
+  writeVideo,
 } from "../../src/main/export-partial.js";
 
 let dir: string;
 let out: string;
 let partial: string;
+const handles: FileHandle[] = [];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-partial-"));
   out = join(dir, "video.mp4");
   partial = `${out}.partial`;
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  for (const h of handles.splice(0)) await h.close().catch(() => {});
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const dead = () => false;
 const alive = () => true;
-const placeholder = (pid: number) => `${PARTIAL_TAG}${pid}\n`;
-/** The start of an MP4 as the encoder writes it: a box size, then `ftyp`. */
+const mark = (pid: number) => `${PARTIAL_TAG}${pid}\n`;
+/** The start of an MP4 (also MOV, HEIC, M4A): a box size, then `ftyp`. */
 const mp4Head = Buffer.from([0, 0, 0, 0x20, ...Buffer.from("ftypisom"), 0, 0, 2, 0, 1, 2, 3]);
+const video = Buffer.concat([mp4Head, Buffer.alloc(1 << 20, 7)]);
+/** A video being written by `writeVideo`: the video, then the mark after a newline. */
+const writing = (pid: number) => Buffer.concat([video, Buffer.from(`\n${mark(pid)}`)]);
+
+async function claim(alive_ = dead) {
+  const c = await claimPartial(out, alive_);
+  handles.push(c.handle);
+  return c;
+}
 
 describe("claimPartial", () => {
-  it("with nothing there, creates <out>.partial holding this export's placeholder", async () => {
-    expect(await claimPartial(out)).toBe(partial);
-    expect(readFileSync(partial, "utf8")).toBe(placeholder(process.pid));
+  it("with nothing there, creates <out>.partial holding this export's mark", async () => {
+    expect((await claim()).path).toBe(partial);
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
-  it("removes what a killed export left: its placeholder, a half-written MP4, or an empty file", async () => {
-    for (const left of [
-      placeholder(999_999),
-      mp4Head,
-      Buffer.concat([mp4Head, Buffer.alloc(1 << 20)]),
-      "",
-    ]) {
+  it("removes what a killed export left: its mark alone, or a video followed by its mark", async () => {
+    for (const left of [mark(999_999), writing(999_999)]) {
       writeFileSync(partial, left);
       expect(await partialState(partial, dead)).toBe("stale");
-      await claimPartial(out, dead);
-      expect(readFileSync(partial, "utf8")).toBe(placeholder(process.pid));
+      const c = await claim();
+      await c.handle.close();
+      expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
       rmSync(partial);
     }
   });
 
-  it("a placeholder from this same process counts as left over", async () => {
-    writeFileSync(partial, placeholder(process.pid));
+  it("a mark from this same process counts as left over", async () => {
+    writeFileSync(partial, mark(process.pid));
     expect(await partialState(partial, alive)).toBe("stale");
   });
 
-  it("refuses while another export to the same file is running, and leaves its file alone", async () => {
-    writeFileSync(partial, placeholder(999_999));
-    await expect(claimPartial(out, alive)).rejects.toThrow(
-      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
-    );
-    expect(readFileSync(partial, "utf8")).toBe(placeholder(999_999));
+  it("never removes the file of an export still running, rendering or writing its video", async () => {
+    for (const running of [mark(999_999), writing(999_999)]) {
+      writeFileSync(partial, running);
+      await expect(claimPartial(out, alive)).rejects.toThrow(
+        `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
+      );
+      expect(readFileSync(partial)).toEqual(Buffer.from(running));
+    }
   });
 
-  it("never touches a user's own file of that name", async () => {
+  it("never touches a user's own file of that name: a video, an empty file, text", async () => {
     const userFiles = [
+      video, // an MP4, MOV or HEIC without our mark
+      mp4Head,
+      "",
       "my notes",
-      `${placeholder(999_999)}and more`, // our first line, but more after it
-      `x${placeholder(999_999)}`,
-      Buffer.from("ftyp at the wrong place"),
+      `${mark(999_999)}and more`, // our mark, but not at the end
+      `x${mark(999_999)}`, // not on a line of its own
       Buffer.alloc(3, 1),
     ];
     for (const content of userFiles) {
       writeFileSync(partial, content);
       await expect(claimPartial(out, dead)).rejects.toThrow(
-        `cannot write ${out}: ${partial} already exists and wasn't made by a Kinetic export, so it was left alone. Move or rename it, then export again.`,
+        `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
       );
       expect(readFileSync(partial)).toEqual(Buffer.from(content));
     }
@@ -86,10 +101,10 @@ describe("claimPartial", () => {
 
   it("never touches a folder, or a file with a second name (hard link)", async () => {
     mkdirSync(partial);
-    await expect(claimPartial(out, dead)).rejects.toThrow("wasn't made by a Kinetic export");
+    await expect(claimPartial(out, dead)).rejects.toThrow("isn't from an export");
     rmSync(partial, { recursive: true });
     const other = join(dir, "elsewhere.bin");
-    writeFileSync(other, "");
+    writeFileSync(other, mark(999_999));
     linkSync(other, partial);
     expect(await partialState(partial, dead)).toBe("foreign");
   });
@@ -99,12 +114,45 @@ describe("claimPartial", () => {
     "never follows or removes a symlink, even one to a file that looks like ours",
     async () => {
       const target = join(dir, "target.partial");
-      writeFileSync(target, placeholder(999_999));
+      writeFileSync(target, mark(999_999));
       symlinkSync(target, partial);
-      await expect(claimPartial(out, dead)).rejects.toThrow("wasn't made by a Kinetic export");
-      expect(readFileSync(target, "utf8")).toBe(placeholder(999_999));
+      await expect(claimPartial(out, dead)).rejects.toThrow("isn't from an export");
+      expect(readFileSync(target, "utf8")).toBe(mark(999_999));
     },
   );
+});
+
+describe("writeVideo", () => {
+  it("leaves exactly the video, and the file stays marked as ours until the video is complete", async () => {
+    const { handle } = await claim();
+    // what another export would see at each step: never a file it may take for a user's
+    const seen: string[] = [];
+    const spy = new Proxy(handle, {
+      get(t, k) {
+        const v = Reflect.get(t, k) as unknown;
+        if (typeof v !== "function") return v;
+        return async (...a: unknown[]) => {
+          const r = await (v as (...x: unknown[]) => Promise<unknown>).apply(t, a);
+          if (k !== "sync") seen.push(`${String(k)}:${await partialState(partial, alive)}`);
+          return r;
+        };
+      },
+    });
+    await writeVideo(spy, video);
+    expect(seen).toEqual(["write:stale", "write:stale", "truncate:foreign"]);
+    await handle.close();
+    expect(readFileSync(partial)).toEqual(video);
+  });
+
+  it("writes through the handle, not the name: a link put in its place gets nothing", async () => {
+    const { handle } = await claim();
+    rmSync(partial);
+    const target = join(dir, "target.bin");
+    writeFileSync(target, "keep");
+    if (process.platform !== "win32") symlinkSync(target, partial);
+    await writeVideo(handle, video);
+    expect(readFileSync(target, "utf8")).toBe("keep");
+  });
 });
 
 describe("pidAlive", () => {

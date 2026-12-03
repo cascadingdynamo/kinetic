@@ -88,7 +88,7 @@ Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With 
 
 The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.
 
-An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` an export made is removed: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1).
+An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1).
 
 | Argument | Required | Meaning |
 |---|---|---|

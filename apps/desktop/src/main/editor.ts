@@ -6,7 +6,7 @@
  * Electron-free, so it is unit-testable.
  */
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { NO_EDITOR } from "../shared/messages.js";
@@ -168,6 +168,14 @@ export async function programOnPath(
   return false;
 }
 
+const readText = (p: string): string | null => {
+  try {
+    return readFileSync(p, "latin1");
+  } catch {
+    return null;
+  }
+};
+
 /** What `spawnDetached` passes to spawn on this platform (exported for tests). */
 export function launchFor(
   cmd: string,
@@ -175,24 +183,35 @@ export function launchFor(
   platform: NodeJS.Platform = process.platform,
   env: NodeJS.ProcessEnv = process.env,
   exists: (path: string) => boolean = isFile,
+  read: (path: string) => string | null = readText,
 ): WinLaunch {
   return platform === "win32"
-    ? windowsLaunch(cmd, args, env, exists)
+    ? windowsLaunch(cmd, args, env, exists, read)
     : { file: cmd, args, verbatim: false };
 }
+
+/** How long a .cmd editor gets to fail before it counts as started. */
+export const CMD_FAIL_MS = 2000;
 
 /**
  * Starts `cmd` detached with no shell; resolves once it is running, rejects if it can't start.
  * On Windows a .cmd or .bat editor (VS Code's code.cmd) starts through cmd.exe with its arguments
- * quoted for it (win-command.ts), in a hidden console window.
+ * passed as win-command.ts says, in a hidden console window. cmd.exe itself always starts, so
+ * there the editor counts as started only once cmd.exe has run for `CMD_FAIL_MS` or ended with
+ * exit code 0; any other exit code is a failure the user is told about.
  */
-export function spawnDetached(cmd: string, args: string[]): Promise<void> {
+export function spawnDetached(
+  cmd: string,
+  args: string[],
+  launch: typeof launchFor = launchFor,
+  failMs = CMD_FAIL_MS,
+): Promise<void> {
   return new Promise((ok, fail) => {
-    const cannot = () =>
-      new Error(`Couldn't start your editor (${cmd}). Check the editor command in Settings.`);
+    const cannot = () => new Error(`Couldn't start ${cmd}. Check the editor command in Settings.`);
     let child: ReturnType<typeof spawn>;
+    let l: WinLaunch;
     try {
-      const l = launchFor(cmd, args);
+      l = launch(cmd, args);
       child = spawn(l.file, l.args, {
         detached: true,
         stdio: "ignore",
@@ -208,7 +227,17 @@ export function spawnDetached(cmd: string, args: string[]): Promise<void> {
     child.once("error", () => fail(cannot()));
     child.once("spawn", () => {
       child.unref();
-      ok();
+      if (!l.verbatim) {
+        ok();
+        return;
+      }
+      const timer = setTimeout(ok, failMs);
+      timer.unref();
+      child.once("exit", (code) => {
+        clearTimeout(timer);
+        if (code === 0) ok();
+        else fail(cannot());
+      });
     });
   });
 }

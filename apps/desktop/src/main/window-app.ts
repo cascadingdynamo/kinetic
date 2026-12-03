@@ -5,6 +5,7 @@
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
+import type { Settings } from "../shared/settings-schema.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -147,16 +148,17 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
-  // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this.
+  // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
+  // the process right after it: everything it does is synchronous.
   handleSessionEnd({
     platform: process.platform,
     window,
     markCleanExit: () => markCleanExit(userData),
-    flushSettings: async () => {
-      await saveBounds.flush();
-      await settings.flush();
+    flushSettings: () => {
+      const window = saveBounds.now();
+      settings.flushSync(window ? { window } : {});
     },
-    flushDiagnostics: () => diagnostics.flush(),
+    flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;
   if (o.folder) {
@@ -221,14 +223,13 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsStore,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { flush(): Promise<void> } {
+): { flush(): Promise<void>; now(): Settings["window"] | undefined } {
   let timer: NodeJS.Timeout | undefined;
   let pending: Promise<void> = Promise.resolve();
-  const save = () => {
-    timer = undefined;
-    if (win.isDestroyed()) return;
+  const now = (): Settings["window"] | undefined => {
+    if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
-    const window = {
+    return {
       x: b.x,
       y: b.y,
       width: b.width,
@@ -236,6 +237,11 @@ function trackWindowState(
       maximized: win.isMaximized(),
       displayId: screen.getDisplayMatching(b).id,
     };
+  };
+  const save = () => {
+    timer = undefined;
+    const window = now();
+    if (!window) return;
     pending = settings.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
@@ -255,6 +261,8 @@ function trackWindowState(
     }
   });
   return {
+    /** The window's bounds right now, for a synchronous save (undefined once it is gone). */
+    now,
     async flush() {
       if (timer) {
         clearTimeout(timer);

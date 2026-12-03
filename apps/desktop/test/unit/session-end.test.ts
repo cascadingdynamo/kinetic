@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { lastSession, markCleanExit, markRunning } from "../../src/main/crash-marker.js";
 import { endSession, handleSessionEnd } from "../../src/main/session-end.js";
 import { SettingsStore } from "../../src/main/settings.js";
@@ -16,29 +16,27 @@ const tempDir = () => {
   temps.push(d);
   return d;
 };
+const savedScale = (dir: string) =>
+  (JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")) as { uiScale: number }).uiScale;
 
 function deps(calls: string[], over: Partial<Parameters<typeof endSession>[0]> = {}) {
   return {
     markCleanExit: () => calls.push("mark"),
-    flushSettings: async () => {
-      calls.push("settings");
-    },
-    flushDiagnostics: async () => {
-      calls.push("diagnostics");
-    },
+    flushSettings: () => calls.push("settings"),
+    flushDiagnostics: () => calls.push("diagnostics"),
     ...over,
   };
 }
 
+// Electron ends the process as soon as the session-end listeners return, so nothing here awaits:
+// whatever isn't done when emit() returns would never happen on Windows.
 describe("Windows logoff and shutdown (session-end)", () => {
-  it("on Windows, session-end marks a clean exit first, then flushes settings and diagnostics", async () => {
+  it("on Windows, marks a clean exit, then writes settings and the log, all before emit returns", () => {
     const win = new EventEmitter();
     const calls: string[] = [];
     handleSessionEnd({ platform: "win32", window: win, ...deps(calls) });
     win.emit("session-end");
-    // the marker is written synchronously in the event, before Windows can end the process
-    expect(calls[0]).toBe("mark");
-    await vi.waitFor(() => expect(calls).toEqual(["mark", "settings", "diagnostics"]));
+    expect(calls).toEqual(["mark", "settings", "diagnostics"]);
   });
 
   it("on Linux and macOS it adds no listener (will-quit and SIGTERM cover them)", () => {
@@ -49,56 +47,55 @@ describe("Windows logoff and shutdown (session-end)", () => {
     }
   });
 
-  it("a failing flush doesn't skip the other one, and nothing rejects", async () => {
+  it("a step that throws doesn't skip the others, and nothing throws out", () => {
     const calls: string[] = [];
-    await endSession(
-      deps(calls, {
-        flushSettings: () => Promise.reject(new Error("disk full")),
-      }),
-    );
-    expect(calls).toEqual(["mark", "diagnostics"]);
-    await expect(
-      endSession(
-        deps([], {
-          markCleanExit: () => {
-            throw new Error("x");
-          },
-        }),
-      ),
-    ).resolves.toBeUndefined();
+    const boom = () => {
+      throw new Error("disk full");
+    };
+    expect(() =>
+      endSession(deps(calls, { markCleanExit: boom, flushSettings: boom })),
+    ).not.toThrow();
+    expect(calls).toEqual(["diagnostics"]);
   });
 
-  it("with the real marker and settings: the next launch sees no crash, and the settings are on disk", async () => {
+  it("with the real marker and settings: by the time emit returns, the next launch sees no crash and the settings are on disk", async () => {
     const userData = tempDir();
     markRunning(userData);
     const { store } = await SettingsStore.load(userData);
-    void store.update({ uiScale: 1.25 }); // still being written when the session ends
+    await store.update({ uiScale: 1.5 });
+    // a change still queued, which the process would never get to write
+    const queued = store.update({ uiScale: 1.25 });
     const win = new EventEmitter();
     handleSessionEnd({
       platform: "win32",
       window: win,
       markCleanExit: () => markCleanExit(userData),
-      flushSettings: () => store.flush(),
-      flushDiagnostics: async () => {},
+      flushSettings: () => store.flushSync({ lastProject: "/p" }),
+      flushDiagnostics: () => {},
     });
     expect(lastSession(userData, []).crashed).toBe(true); // what a logoff leaves today
     win.emit("session-end");
     expect(lastSession(userData, []).crashed).toBe(false);
-    await vi.waitFor(() => {
-      const saved = JSON.parse(readFileSync(join(userData, "settings.json"), "utf8"));
-      expect(saved.uiScale).toBe(1.25);
-    });
+    expect(savedScale(userData)).toBe(1.25);
+    expect(JSON.parse(readFileSync(join(userData, "settings.json"), "utf8")).lastProject).toBe(
+      "/p",
+    );
+    await queued;
   });
 });
 
-describe("SettingsStore.flush", () => {
-  it("resolves after every earlier update is written, failed ones included", async () => {
+describe("SettingsStore.flushSync", () => {
+  it("writes the settings, queued updates and the patch before it returns, skipping ones that don't validate", async () => {
     const dir = tempDir();
     const { store } = await SettingsStore.load(dir);
-    void store.update({ uiScale: 1.5 });
+    const a = store.update({ uiScale: 1.5 });
     const bad = store.update({ uiScale: -1 }).catch(() => "rejected");
-    await store.flush();
-    expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).uiScale).toBe(1.5);
+    store.flushSync({ lastProject: "/x" });
+    const saved = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));
+    expect(saved.uiScale).toBe(1.5);
+    expect(saved.lastProject).toBe("/x");
+    expect(store.get().lastProject).toBe("/x");
+    await a;
     expect(await bad).toBe("rejected");
   });
 });

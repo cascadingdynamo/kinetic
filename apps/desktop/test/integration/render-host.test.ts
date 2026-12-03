@@ -446,7 +446,7 @@ describe("RenderHost.exportMp4", () => {
     writeFileSync(`${mine}.partial`, "my notes");
     const f = await d.call<ExportResult>({ cmd: "export", dir: okFixture, out: mine });
     expect(f.ok).toBe(false);
-    expect(f.error?.message).toContain("wasn't made by a Kinetic export");
+    expect(f.error?.message).toContain("isn't from an export");
     expect(f.progress).toEqual([]);
     expect(readFileSync(`${mine}.partial`, "utf8")).toBe("my notes");
     expect(existsSync(mine)).toBe(false);
