@@ -18,7 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KeyedFile } from "../../src/main/keyed-file.js";
+import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
   DEFAULT_EXPORT_NAME,
@@ -40,8 +40,9 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-transfer-"));
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await whenBackupsWritten();
   rmSync(dir, { recursive: true, force: true });
 });
 

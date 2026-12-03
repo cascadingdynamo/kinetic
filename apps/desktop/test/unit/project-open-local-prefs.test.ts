@@ -9,6 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 
 type Handler = (e: unknown, ...args: unknown[]) => unknown;
 const handlers = new Map<string, Handler>();
@@ -87,8 +88,9 @@ beforeEach(async () => {
   });
   dispose = () => h.dispose();
 });
-afterEach(() => {
+afterEach(async () => {
   dispose();
+  await whenBackupsWritten();
   rmSync(home, { recursive: true, force: true });
   rmSync(project, { recursive: true, force: true });
 });

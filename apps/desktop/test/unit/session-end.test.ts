@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lastSession, markCleanExit, markRunning } from "../../src/main/crash-marker.js";
-import { KeyedFile, writeJsonSync } from "../../src/main/keyed-file.js";
+import { KeyedFile, whenBackupsWritten, writeJsonSync } from "../../src/main/keyed-file.js";
 import { endSession, handleSessionEnd } from "../../src/main/session-end.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 
 const temps: string[] = [];
-afterEach(() => {
+afterEach(async () => {
+  await whenBackupsWritten();
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const tempDir = () => {

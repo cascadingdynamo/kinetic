@@ -108,9 +108,11 @@ async function loadFiles(
     };
   }
   // each keeps a backup to fall back on (`readJsonFile`)
-  const user = await KeyedFile.load(dir, "settings.json", io, { backup: true });
-  const machine = await KeyedFile.load(dir, "machine.json", io, { backup: true });
-  const state = await StateStore.load(dir, io);
+  const onBackupError = (file: string, e: unknown) =>
+    log("Could not write a settings backup", { file, error: reasonOf(e) });
+  const user = await KeyedFile.load(dir, "settings.json", io, { backup: true, onBackupError });
+  const machine = await KeyedFile.load(dir, "machine.json", io, { backup: true, onBackupError });
+  const state = await StateStore.load(dir, io, onBackupError);
   const notices: Notice[] = [];
   for (const n of [user.notice, machine.notice, state.notice])
     if (n !== undefined && !notices.some((m) => sameNotice(m, n))) notices.push(n);

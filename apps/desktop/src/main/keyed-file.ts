@@ -95,6 +95,16 @@ export interface ReadOptions {
   backup?: boolean;
   /** The writes the backup (and a restore) make; a test can fail them. */
   io?: Partial<SettingsIo>;
+  /** Told when a backup couldn't be written (for the log); a backup never fails a load. */
+  onBackupError?: (path: string, error: unknown) => void;
+}
+
+/** Backup writes still in flight: a load never waits for them (the bytes are in memory). */
+const backupWrites = new Set<Promise<void>>();
+
+/** Resolves once every backup write started so far has ended (tests; a quit needn't wait). */
+export async function whenBackupsWritten(): Promise<void> {
+  while (backupWrites.size > 0) await Promise.all([...backupWrites]);
 }
 
 /** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
@@ -116,7 +126,13 @@ export async function readJsonFile<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  { createDir = true, setAside = true, backup = false, io: ioPart = {} }: ReadOptions = {},
+  {
+    createDir = true,
+    setAside = true,
+    backup = false,
+    io: ioPart = {},
+    onBackupError = () => {},
+  }: ReadOptions = {},
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
   let bytes: Buffer;
@@ -135,7 +151,14 @@ export async function readJsonFile<T>(
   }
   const io = ioOf(ioPart);
   if (value !== undefined) {
-    if (backup) await refreshBackup(file, bytes, io);
+    if (backup) {
+      // not awaited: the values are already read; a failure is only logged
+      const write = refreshBackup(file, bytes, io).catch((e: unknown) =>
+        onBackupError(`${file}.backup`, e),
+      );
+      backupWrites.add(write);
+      void write.finally(() => backupWrites.delete(write));
+    }
     return { kind: "ok", value };
   }
   if (!setAside) return { kind: "broken" };
@@ -194,7 +217,8 @@ async function readBackup<T>(
 }
 
 /**
- * Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Best effort. The
+ * Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Throws if it
+ * can't. The
  * backup is the app's own file: written onto that name itself, never through a symlink there.
  */
 async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
@@ -205,11 +229,9 @@ async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promi
   } catch {
     // none yet (or unreadable): write it
   }
-  try {
-    await writeTextAtomic(path, bytes, io, { follow: false });
-  } catch {
-    // a missing backup only matters if the file breaks later; the next start tries again
-  }
+  // a failure throws to the caller's log; a missing backup only matters if the file breaks
+  // later, and the next start tries again
+  await writeTextAtomic(path, bytes, io, { follow: false });
 }
 
 /**

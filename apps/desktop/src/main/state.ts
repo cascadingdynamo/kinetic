@@ -10,6 +10,7 @@ import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import {
   ioOf,
+  type ReadOptions,
   readJsonFile,
   type SettingsIo,
   WriteQueue,
@@ -61,9 +62,14 @@ export class StateStore {
   static async load(
     dir: string,
     ioPart: Partial<SettingsIo> = {},
+    onBackupError?: ReadOptions["onBackupError"],
   ): Promise<{ store: StateStore; notice?: Notice }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, NAME, parseState, { backup: true, io: ioPart });
+    const read = await readJsonFile(dir, NAME, parseState, {
+      backup: true,
+      io: ioPart,
+      ...(onBackupError ? { onBackupError } : {}),
+    });
     const defaults = () => structuredClone(DEFAULT_STATE);
     switch (read.kind) {
       case "ok":

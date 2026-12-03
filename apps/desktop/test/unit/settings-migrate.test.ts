@@ -13,11 +13,19 @@ import { rename as realRename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { migrateV1, runMigrationIfNeeded } from "../../src/main/settings-migrate.js";
 import { StateStore } from "../../src/main/state.js";
 import { coreSetting } from "../../src/shared/settings/core.js";
 
+/** SettingsStores.load, then its backup writes (a load doesn't wait for them), so a test that
+    lists the folder sees them. */
+async function loadSettled(...args: Parameters<typeof SettingsStores.load>) {
+  const r = await SettingsStores.load(...args);
+  await whenBackupsWritten();
+  return r;
+}
 const FIXTURE = join(__dirname, "../fixtures/settings/v1-full.json");
 const fixtureText = readFileSync(FIXTURE, "utf8");
 const v1 = JSON.parse(fixtureText);
@@ -26,7 +34,10 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-migrate-"));
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
+afterEach(async () => {
+  await whenBackupsWritten();
+  rmSync(dir, { recursive: true, force: true });
+});
 
 const readJson = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 
@@ -93,7 +104,7 @@ describe("migrateV1", () => {
 describe("the v1 migration, with a real v0.6.0 file", () => {
   it("loses nothing, keeps a byte copy, and runs once", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.badIds).toEqual([]);
     expectEveryValueInItsHome();
@@ -106,7 +117,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
     expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(await runMigrationIfNeeded(dir)).toBe("none");
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expectEveryValueInItsHome();
   });
 
@@ -231,7 +242,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
     // a dangling link: stat fails on it
     symlinkSync(join(dir, "gone"), join(dir, "settings.json.bad"));
-    const r = await SettingsStores.load(dir, {
+    const r = await loadSettled(dir, {
       rename: async () => {
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
@@ -242,7 +253,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 
   it("a migration that can't write keeps the values for this session and the file as it was", async () => {
     writeFileSync(join(dir, "settings.json"), fixtureText);
-    const r = await SettingsStores.load(dir, {
+    const r = await loadSettled(dir, {
       rename: async () => {
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
@@ -259,7 +270,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       join(dir, "settings.json"),
       JSON.stringify({ version: 1, uiScale: 5, recent: ["/a"], editorCommand: "kate {file}" }),
     );
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.badIds).toEqual(["kinetic.appearance.uiScale"]);
     expect(r.state.get().recent).toEqual(["/a"]);
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe("kate {file}");
@@ -270,7 +281,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 
   it("keeps a size v0.6 saved from a typed percent, and accepts another (I1)", async () => {
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, uiScale: 1.23 }));
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.badIds).toEqual([]);
     expect(r.notices).toEqual([]);
     const service = new SettingsService(r);
@@ -284,7 +295,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       join(dir, "settings.json"),
       JSON.stringify({ ...v1, recent: "oops", window: { ...v1.window, width: 0 } }),
     );
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.state.get()).toMatchObject({
       lastProject: v1.lastProject,
@@ -298,7 +309,7 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
 
   it("a v1 file with corrupt JSON keeps today's behaviour: .corrupt copy, defaults, notice", async () => {
     writeFileSync(join(dir, "settings.json"), "{ not json");
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(r.user.values()).toEqual({});
     expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
@@ -336,7 +347,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
 
   async function upgradeThenUse(): Promise<void> {
     writeFileSync(join(dir, "settings.json"), fixtureText);
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     await r.user.set("kinetic.output.runsKept", 42);
     await r.state.update({ recent: ["/new/a", "/new/b"] });
   }
@@ -344,7 +355,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("brings back v2-only values, keeps v2 values v0.6 only had as defaults, merges recent", async () => {
     await upgradeThenUse();
     const v06Text = runV06({ recent: ["/old/x", "/new/b"] });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     // both backups, byte for byte; the first is never overwritten
     expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(fixtureText);
@@ -369,7 +380,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("lets what the old app changed win, since it is the most recent", async () => {
     await upgradeThenUse();
     runV06({ uiScale: 1.5, lastProject: "/old/x", editorCommand: "code -g {file}" });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.5);
     expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe("code -g {file}");
@@ -381,7 +392,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(readJson("settings.json").values[SHOW_OPTIONAL]).toBe(false);
     // v0.7.0 is v0.6 plus this one default in its v1 file
     runV06({ safeZonesShowOptional: true });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
@@ -389,10 +400,10 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
 
   it("lets v0.7 turning the safe-zone toggle off win over the newer build's on", async () => {
     await upgradeThenUse();
-    const r1 = await SettingsStores.load(dir);
+    const r1 = await loadSettled(dir);
     await r1.user.set(SHOW_OPTIONAL, true);
     runV06({ safeZonesShowOptional: false });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
   });
 
@@ -406,7 +417,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
       }),
     );
     writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 1, oldThing: true }));
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readJson("settings.json")).toEqual({
       version: 3,
       profile: "p",
@@ -420,7 +431,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     const v2 = readFileSync(join(dir, "settings.json"));
     writeFileSync(join(dir, "settings.json.bad"), v2);
     rmSync(join(dir, "settings.json"));
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(v1.uiScale);
@@ -430,7 +441,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     expect(readdirSync(dir).filter((f) => f.startsWith("settings.json.bad"))).toEqual([]);
     // idempotent: a second start changes nothing
     const files = readdirSync(dir).sort();
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readdirSync(dir).sort()).toEqual(files);
   });
 
@@ -445,10 +456,10 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("a reset after a restore stays a reset: deleting settings.json gives defaults (R7, S1)", async () => {
     await upgradeThenUse();
     runV06NoWrite();
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     await r.user.set("kinetic.output.runsKept", 7);
     rmSync(join(dir, "settings.json"));
-    const again = await SettingsStores.load(dir);
+    const again = await loadSettled(dir);
     expect(again.user.values()).toEqual({});
     expect(existsSync(join(dir, "settings.json"))).toBe(false);
   });
@@ -456,16 +467,16 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("an announced reset isn't undone by a later start (R7, S2)", async () => {
     await upgradeThenUse();
     runV06NoWrite();
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     await r.user.set("kinetic.output.runsKept", 7);
     // no backup to fall back on (that case: settings.test.ts), so this is a reset
     rmSync(join(dir, "settings.json.backup"));
     writeFileSync(join(dir, "settings.json"), "{ not json");
-    const reset = await SettingsStores.load(dir);
+    const reset = await loadSettled(dir);
     expect(reset.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(reset.user.values()).toEqual({});
     // a session that writes no user setting, then a restart
-    const next = await SettingsStores.load(dir);
+    const next = await loadSettled(dir);
     expect(next.notices).toEqual([]);
     expect(next.user.values()).toEqual({});
   });
@@ -474,13 +485,13 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     await upgradeThenUse();
     const first = readFileSync(join(dir, "settings.json"));
     runV06({});
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readFileSync(join(dir, "settings.v2.json")).equals(first)).toBe(true);
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     await r.user.set("kinetic.output.runsKept", 9);
     const second = readFileSync(join(dir, "settings.json"));
     runV06({});
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readFileSync(join(dir, "settings.v2.json")).equals(first)).toBe(true);
     expect(readFileSync(join(dir, "settings.v2.2.json")).equals(second)).toBe(true);
     expect(readdirSync(dir).filter((f) => f.startsWith("settings.json.bad"))).toEqual([]);
@@ -497,7 +508,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     await upgradeThenUse();
     runV06NoWrite();
     const log = vi.fn();
-    const r = await SettingsStores.load(dir, epermOnRetire, log);
+    const r = await loadSettled(dir, epermOnRetire, log);
     expect(r.notices).toEqual([]);
     expect(log).toHaveBeenCalledWith("Could not retire a set-aside settings file", {
       file: "settings.json.bad",
@@ -507,7 +518,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     await r.user.set("kinetic.output.runsKept", 43);
     expect(readJson("settings.json").values["kinetic.output.runsKept"]).toBe(43);
     expect(existsSync(join(dir, "settings.json.bad"))).toBe(true);
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);
     expect(existsSync(join(dir, "settings.v2.json"))).toBe(true);
   });
@@ -515,7 +526,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("after a migration whose cleanup failed, memory matches the disk (R8, F2)", async () => {
     await upgradeThenUse();
     runV06({ uiScale: 1.5 });
-    const r = await SettingsStores.load(dir, epermOnRetire);
+    const r = await loadSettled(dir, epermOnRetire);
     expect(r.notices).toEqual([]);
     expect(r.user.values()["kinetic.appearance.uiScale"]).toBe(1.5);
     expect(readJson("settings.json").values["kinetic.appearance.uiScale"]).toBe(1.5);
@@ -525,7 +536,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     await upgradeThenUse();
     const v2 = runV06NoWrite();
     mkdirSync(join(dir, "settings.v2.json"));
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     await r.user.set("kinetic.output.runsKept", 44);
     expect(readJson("settings.json").values["kinetic.output.runsKept"]).toBe(44);
@@ -535,7 +546,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
   it("a session that can't write merges the same way, in memory (R4, probe P-k)", async () => {
     await upgradeThenUse();
     runV06({ recent: ["/old/x"] });
-    const r = await SettingsStores.load(dir, {
+    const r = await loadSettled(dir, {
       rename: async () => {
         throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       },
@@ -553,26 +564,26 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     const { store } = await StateStore.load(dir);
     await store.update({ recent: many("new") });
     runV06({ recent: many("old") });
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readJson("state.json").recent).toEqual([...many("old"), "/new/0", "/new/1"]);
   });
 
   it("a v1 value that only looks like a default in part still wins (M26)", async () => {
     await upgradeThenUse();
     runV06({ window: {} });
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readJson("state.json").window).toEqual({});
   });
 
   it("is idempotent, and a crash retry writes no second backup", async () => {
     await upgradeThenUse();
     runV06({});
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     const files = readdirSync(dir).sort();
     const settings = readFileSync(join(dir, "settings.json"), "utf8");
     const state = readFileSync(join(dir, "state.json"), "utf8");
     expect(await runMigrationIfNeeded(dir)).toBe("none");
-    await SettingsStores.load(dir);
+    await loadSettled(dir);
     expect(readdirSync(dir).sort()).toEqual(files);
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
     expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(state);
@@ -601,7 +612,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
   it("a state file's value becomes the user setting and leaves state; a second load changes nothing", async () => {
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
     user({ [UI_SCALE_ID]: 1.5 });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.user.values()).toEqual({ [UI_SCALE_ID]: 1.5, [SHOW_OPTIONAL]: false });
     expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
@@ -615,7 +626,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
     const settings = readFileSync(join(dir, "settings.json"), "utf8");
     const state = readFileSync(join(dir, "state.json"), "utf8");
     const files = readdirSync(dir).sort();
-    const again = await SettingsStores.load(dir);
+    const again = await loadSettled(dir);
     expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
     expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(state);
@@ -624,7 +635,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
 
   it("with no settings.json yet, makes one holding only the setting", async () => {
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(readJson("settings.json")).toEqual({ version: 2, values: { [SHOW_OPTIONAL]: false } });
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
@@ -636,7 +647,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
       JSON.stringify({ ...STATE, safeZonesShowOptional: true }),
     );
     user({ [SHOW_OPTIONAL]: false });
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
@@ -651,12 +662,12 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
         await realRename(from, to);
       },
     };
-    const r = await SettingsStores.load(dir, stateFails);
+    const r = await loadSettled(dir, stateFails);
     expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
     // the user turns it on; the next start finishes the move without undoing that
     await r.user.set(SHOW_OPTIONAL, true);
-    const again = await SettingsStores.load(dir);
+    const again = await loadSettled(dir);
     expect(again.user.values()[SHOW_OPTIONAL]).toBe(true);
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
@@ -667,7 +678,7 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
       JSON.stringify({ ...STATE, safeZonesShowOptional: "no" }),
     );
     user({});
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.badIds).toEqual([]);
     expect(r.user.values()).toEqual({});
@@ -677,11 +688,11 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
   it("a broken settings.json is left to the loader: the state value waits for the next start", async () => {
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
     writeFileSync(join(dir, "settings.json"), "{ not json");
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
     // the next start finds a fresh settings.json and moves it
-    const again = await SettingsStores.load(dir);
+    const again = await loadSettled(dir);
     expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
@@ -695,10 +706,10 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
         await realRename(from, to);
       },
     };
-    const r = await SettingsStores.load(dir, failing);
+    const r = await loadSettled(dir, failing);
     expect(r.user.values()).toEqual({});
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
-    const again = await SettingsStores.load(dir);
+    const again = await loadSettled(dir);
     expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
@@ -710,7 +721,7 @@ describe("every reader of the migration is BOM-safe and never writes over a file
 
   it("a BOM'd v1 file migrates (it is not reset as corrupt), its backup byte for byte", async () => {
     writeFileSync(join(dir, "settings.json"), BOM + fixtureText);
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.notices).toEqual([]);
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
     expect(r.user.values()[UI_SCALE_ID]).toBe(v1.uiScale);
@@ -773,7 +784,7 @@ describe("every reader of the migration is BOM-safe and never writes over a file
       writeFileSync(join(dir, "settings.json"), fixtureText);
       try {
         await expect(runMigrationIfNeeded(dir)).rejects.toThrow();
-        const r = await SettingsStores.load(dir);
+        const r = await loadSettled(dir);
         expect(r.notices.map((n) => n.key)).toEqual(["settings.notice.notUpdated"]);
         expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
         expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(fixtureText);
@@ -787,7 +798,7 @@ describe("every reader of the migration is BOM-safe and never writes over a file
   it("a BOM'd v2 file an old build set aside is restored, then retired", async () => {
     const v2 = `${BOM}{ "version": 2, "values": { "kinetic.output.runsKept": 42 } }`;
     writeFileSync(join(dir, "settings.json.bad"), v2);
-    const r = await SettingsStores.load(dir);
+    const r = await loadSettled(dir);
     expect(r.user.values()["kinetic.output.runsKept"]).toBe(42);
     expect(readFileSync(join(dir, "settings.v2.json"), "utf8")).toBe(v2);
     expect(existsSync(join(dir, "settings.json.bad"))).toBe(false);

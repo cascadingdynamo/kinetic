@@ -10,6 +10,7 @@ import {
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "../../src/main/output-log.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
@@ -20,7 +21,8 @@ import {
 } from "../../src/shared/output-entry.js";
 
 const temps: string[] = [];
-afterEach(() => {
+afterEach(async () => {
+  await whenBackupsWritten();
   for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
 });
 const temp = () => {

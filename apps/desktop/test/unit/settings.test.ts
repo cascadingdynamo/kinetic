@@ -21,6 +21,7 @@ import {
   RENAME_RETRY_MS,
   reasonOf,
   renameWithRetry,
+  whenBackupsWritten,
 } from "../../src/main/keyed-file.js";
 import {
   addRecent,
@@ -41,8 +42,9 @@ let dir: string;
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-settings-"));
 });
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks();
+  await whenBackupsWritten();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -712,6 +714,7 @@ describe("the backup of each settings file", () => {
     writeFileSync(join(dir, "settings.json"), `﻿${keyed({ "kinetic.appearance.uiScale": 1.5 })}`);
     writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/a"] }));
     await SettingsStores.load(dir);
+    await whenBackupsWritten();
     expect(bytes("settings.json.backup").equals(bytes("settings.json"))).toBe(true);
     expect(bytes("state.json.backup").equals(bytes("state.json"))).toBe(true);
     expect(existsSync(join(dir, "machine.json.backup"))).toBe(false);
@@ -723,18 +726,49 @@ describe("the backup of each settings file", () => {
     symlinkSync(elsewhere, join(dir, "settings.json.backup"));
     writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
     await SettingsStores.load(dir);
+    await whenBackupsWritten();
     expect(lstatSync(join(dir, "settings.json.backup")).isSymbolicLink()).toBe(false);
     expect(bytes("settings.json.backup").equals(bytes("settings.json"))).toBe(true);
     expect(readFileSync(elsewhere, "utf8")).toBe("someone else's file");
   });
 
+  it("a load doesn't wait for its backups; a backup that can't be written is logged (M8)", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const logged: string[] = [];
+    const r = await SettingsStores.load(
+      dir,
+      {
+        rename: async (from, to) => {
+          if (to.endsWith(".backup")) {
+            await held;
+            throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
+          }
+          await realRename(from, to);
+        },
+      },
+      (msg, data) => logged.push(`${msg} ${String(data?.file)}`),
+    );
+    // loaded while the backup's write is still held up
+    expect(r.user.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(existsSync(join(dir, "settings.json.backup"))).toBe(false);
+    release();
+    await whenBackupsWritten();
+    expect(logged).toEqual([expect.stringMatching(/backup.*settings\.json\.backup/)]);
+  });
+
   it("is refreshed only by a clean load: never by a write during the session", async () => {
     writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
     const first = await SettingsStores.load(dir);
+    await whenBackupsWritten();
     const before = bytes("settings.json.backup");
     await first.user.set("kinetic.appearance.uiScale", 2);
     expect(bytes("settings.json.backup").equals(before)).toBe(true);
     await SettingsStores.load(dir);
+    await whenBackupsWritten();
     expect(JSON.parse(bytes("settings.json.backup").toString()).values).toEqual({
       "kinetic.appearance.uiScale": 2,
     });
