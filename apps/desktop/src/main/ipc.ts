@@ -107,7 +107,11 @@ export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDial
       return r.canceled || !r.filePath ? null : r.filePath;
     },
     async chooseImport(win) {
-      const options = { defaultPath, filters, properties: ["openFile" as const] };
+      const options = {
+        defaultPath,
+        filters,
+        properties: ["openFile" as const],
+      };
       const r = win
         ? await dialog.showOpenDialog(win, options)
         : await dialog.showOpenDialog(options);
@@ -230,7 +234,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       await writeExportFile(path, out.text);
       return { path };
     } catch (err) {
-      services.diagnostics?.log("warn", "Settings weren't exported", { error: String(err) });
+      services.diagnostics?.log("warn", "Settings weren't exported", {
+        error: String(err),
+      });
       return { problem: { key: "settings.export.failed" } };
     }
   });
@@ -242,7 +248,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if ("problem" in read) return read;
     const r = await transfer.importText(read.text);
     if ("problem" in r)
-      services.diagnostics?.log("warn", "Settings weren't imported", { problem: r.problem.key });
+      services.diagnostics?.log("warn", "Settings weren't imported", {
+        problem: r.problem.key,
+      });
     return r;
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
@@ -311,7 +319,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
     if (!services.safeZonesDir)
-      return { reason: "Kinetic has no user data folder in this run.", fix: "Restart Kinetic." };
+      return {
+        reason: "Kinetic has no user data folder in this run.",
+        fix: "Restart Kinetic.",
+      };
     return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 
@@ -319,7 +330,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // Events from the UI page (its own errors, the preview worker's crashes and watchdog stops) are
   // written by main only; the page is untrusted, so they get the host relay's checks and limits.
   const relay = new HostDiagnosticsRelay(
-    services.diagnostics ?? { log() {}, ingest() {}, reportCrash: async () => "" },
+    services.diagnostics ?? {
+      log() {},
+      ingest() {},
+      reportCrash: async () => "",
+    },
     undefined,
     undefined,
     ["ui", "worker"],
@@ -377,7 +392,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     try {
       services.outputRun?.append(clean);
     } catch (err) {
-      services.diagnostics?.log("warn", "Could not save an Output entry", { error: String(err) });
+      services.diagnostics?.log("warn", "Could not save an Output entry", {
+        error: String(err),
+      });
     }
   });
   // The folder only, never a file inside it: a file would be opened by whatever the system picks.
@@ -454,22 +471,24 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         project: true,
       };
     }
+    // The project-local prefs travel in the open payload, so the page's first frame of the
+    // project already has them (the remembered safe-zone set, never None and then the set).
+    // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
+    const loaded = await ProjectLocalPrefs.load(next.dir);
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
     }
     session?.close();
     session = next;
-    // a damaged or unreadable .kinetic/prefs.json is left as it is, with one toast
-    localNow = undefined;
-    const loading = ProjectLocalPrefs.load(next.dir).then((r) => {
-      if (r.notice) notifyUi(r.notice);
-      if (local === loading) localNow = r.prefs;
-      return r.prefs;
-    });
-    local = loading;
+    if (loaded.notice) notifyUi(loaded.notice); // one toast
+    localNow = loaded.prefs;
+    local = Promise.resolve(loaded.prefs);
     lastPayload = payload;
-    wc.send("project:payload", payload);
+    wc.send("project:payload", {
+      ...payload,
+      localPrefs: { ...loaded.prefs.values() },
+    });
     await services.settings.state
       .update({
         recent: addRecent(services.settings.state.get().recent, next.dir),
@@ -511,8 +530,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       pending = undefined;
       void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
-      // The page was reloaded: it starts empty, so it gets the open project again.
-      e.sender.send("project:payload", lastPayload);
+      // The page was reloaded: it starts empty, so it gets the open project again, with its
+      // project-local prefs as they are now.
+      e.sender.send(
+        "project:payload",
+        localNow ? { ...lastPayload, localPrefs: { ...localNow.values() } } : lastPayload,
+      );
     }
   });
   ipcMain.handle("project:openDialog", async (e) => {
@@ -565,7 +588,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // Where a failing clip's code is, so its row can open the file.
   ipcMain.handle("project:locateClip", async (e, clip: unknown) => {
     requireUi(e, "project:locateClip");
-    const c = clip as { clipId?: unknown; component?: unknown; kind?: unknown } | null;
+    const c = clip as {
+      clipId?: unknown;
+      component?: unknown;
+      kind?: unknown;
+    } | null;
     if (
       !session ||
       typeof c?.clipId !== "string" ||
@@ -574,7 +601,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ) {
       return null;
     }
-    return findClipSource(session.dir, { clipId: c.clipId, component: c.component, kind: c.kind });
+    return findClipSource(session.dir, {
+      clipId: c.clipId,
+      component: c.component,
+      kind: c.kind,
+    });
   });
 
   // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.

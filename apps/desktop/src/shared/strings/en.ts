@@ -134,7 +134,7 @@ export const en = {
     note: "Settings row label (a switch), the same words as the item in the Preview's Safe Zones menu: also hatch the areas an app covers only sometimes.",
   },
   "settings.preview.safeZones.showOptional.description": {
-    text: "Safe zones hatch the areas an app covers only sometimes.",
+    text: "Also hatch the areas an app covers only sometimes.",
     slot: "description",
     note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
   },

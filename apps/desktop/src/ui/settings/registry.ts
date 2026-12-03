@@ -5,8 +5,8 @@
  *
  * Values: user and machine values come from main (`window.kinetic.settings`), loaded once by
  * `loadSettings` and read again after each change main announces. Project values come with each
- * project payload (`setProjectValues`, the `prefs` of project.json) and project-local ones from
- * `project.localPrefs` when a project opens (`setLocalValues`). Each is used through
+ * project payload (`setProjectValues`, the `prefs` of project.json) and project-local ones with
+ * the open payload (`localPrefs`, read by main before it sends the open; `setLocalValues`). Each is used through
  * `resolveValue`, so a bad stored value gives the default and `isBad`, and stays in its file.
  * With no project open the project scopes read their defaults and a write rejects.
  *

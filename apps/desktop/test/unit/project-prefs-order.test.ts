@@ -89,7 +89,10 @@ afterEach(() => {
 });
 
 /** An answer main gives at once: the inverse, and the write's number. */
-const wrote = (inverse: OperationCall, write: number) => async () => ({ inverse, write });
+const wrote = (inverse: OperationCall, write: number) => async () => ({
+  inverse,
+  write,
+});
 
 describe("a reload read before a write never puts an older value back", () => {
   it("set, Undo, then the set's late reload: the value stays as Undo left it", async () => {
@@ -152,5 +155,40 @@ describe("a reload read before a write never puts an older value back", () => {
     expect(rt.getValue(FLAG)).toBe(false); // A's change is not shown in B
     push(payload({ dir: "/b", name: "b", prefs: { [FLAG]: true }, writes: 0 }));
     expect(rt.getValue(FLAG)).toBe(true);
+  });
+});
+
+describe("an open payload brings the project-local prefs with it (Task 18 review, M1)", () => {
+  const LOCAL = "test.prefs.local";
+  it("they are in use before the store shows the project, and main isn't asked again", async () => {
+    rt.registerSetting({
+      id: LOCAL,
+      section: "video",
+      scope: "project-local",
+      kind: { type: "string", maxLength: 40 },
+      default: "",
+      title: "settings.section.video",
+      since: "0.7.0",
+    });
+    const { useStore } = await import("../../src/ui/store.js");
+    const seen: unknown[] = [];
+    const offStore = useStore.subscribe((now, before) => {
+      if (now.project !== before.project) seen.push(rt.getValue(LOCAL));
+    });
+    const asked = vi.fn(async () => ({}));
+    (
+      window as unknown as { kinetic: { project: { localPrefs: unknown } } }
+    ).kinetic.project.localPrefs = asked;
+    push(
+      payload({
+        reason: "open",
+        prefs: {},
+        writes: 0,
+        localPrefs: { [LOCAL]: "reels" },
+      }),
+    );
+    offStore();
+    expect(seen).toEqual(["reels"]);
+    expect(asked).not.toHaveBeenCalled();
   });
 });

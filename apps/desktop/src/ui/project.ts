@@ -207,7 +207,10 @@ export function connectProject(): () => void {
       clearHistory();
       clearProjectValues();
       markProjectOpen();
-      void loadLocalPrefs(p.dir);
+      // main sends them with the open, so the first frame has them (the remembered safe-zone
+      // set, never None first); asked for only if a payload came without them
+      if (p.localPrefs) setLocalValues(p.localPrefs);
+      else void loadLocalPrefs(p.dir);
     }
     // a payload read before the newest write (an Undo the page already shows) has older prefs;
     // the reload main sends after that write brings them

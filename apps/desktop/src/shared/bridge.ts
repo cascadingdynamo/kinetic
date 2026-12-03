@@ -31,6 +31,10 @@ export interface ProjectPayload {
       used. Main asks for a reload after every write and tries a failed one once more; if that
       fails too, the next change to the files reloads. Absent on a payload that read nothing. */
   writes?: number;
+  /** The project-local prefs (`.kinetic/prefs.json`, unknown ids kept), on an open payload only:
+      main reads them before it sends the open, so the page's first frame of the project has them
+      ({} when there are none or the file can't be used). */
+  localPrefs?: Record<string, unknown>;
 }
 
 /**

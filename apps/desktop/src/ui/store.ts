@@ -17,7 +17,8 @@ export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
  * and the crop marks. No phone: every entry draws the worst case over its phones. A choice that no
  * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`). The entry
  * is remembered per project (the setting `kinetic.preview.safeZones.lastSet`): a newly opened
- * project starts at None, and its remembered entry is chosen once its prefs are read.
+ * project starts at None, and its remembered entry is chosen in the same update (its prefs come
+ * with the open payload, so no frame shows None first).
  */
 export interface SafeZonesView {
   set: string | null;
@@ -170,7 +171,7 @@ export const useStore = create<StoreState>()((set, get) => ({
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
             : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
-        // a newly opened project shows its own remembered set, once its prefs are read
+        // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
         ...(p.reason === "open"
           ? { view: { ...s.view, safeZones: { ...s.view.safeZones, set: null, viewer: null } } }
           : {}),

@@ -58,7 +58,10 @@ const userSet = (name: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-function profile(files: Record<string, unknown> = {}): { dir: string; lib: string } {
+function profile(files: Record<string, unknown> = {}): {
+  dir: string;
+  lib: string;
+} {
   const dir = newProfileDir();
   dirs.push(dir);
   const lib = join(dir, "library", "safe-zones");
@@ -71,10 +74,10 @@ function profile(files: Record<string, unknown> = {}): { dir: string; lib: strin
 }
 
 /** A copy of hello-short in a temp folder (removed after the test). */
-function projectCopy(): string {
+function projectCopy(name = "hello-short"): string {
   const dir = mkdtempSync(join(tmpdir(), "kinetic-zones-"));
   dirs.push(dir);
-  const proj = join(dir, "hello-short");
+  const proj = join(dir, name);
   cpSync(EXAMPLE_PROJECT, proj, { recursive: true });
   return proj;
 }
@@ -86,7 +89,9 @@ async function open(
 ): Promise<AppHarness> {
   const a = await launchApp({ size, folder, userDataDir });
   apps.push(a);
-  await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "project open" });
+  await a.waitFor(`${STORE}.project?.name === "hello-short"`, {
+    label: "project open",
+  });
   await a.waitFor("document.querySelector('[data-preview-canvas]')?.dataset.shown === '0'", {
     label: "first frame drawn",
   });
@@ -234,11 +239,17 @@ for (const size of [
       const folder = projectCopy();
       const a = await open(size, dir, folder);
       await choose(a, "Reels");
-      await a.waitFor("!!document.querySelector('[data-safe-hatch]')", { label: "hatched" });
+      await a.waitFor("!!document.querySelector('[data-safe-hatch]')", {
+        label: "hatched",
+      });
       await choose(a, "Show Optional Areas");
-      await a.waitFor("!document.querySelector('[data-safe-hatch]')", { label: "hatch gone" });
+      await a.waitFor("!document.querySelector('[data-safe-hatch]')", {
+        label: "hatch gone",
+      });
       expect(await a.ui("document.querySelectorAll('[data-safe-line]').length")).toBe(1);
-      await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v === false)`, { label: "saved" });
+      await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v === false)`, {
+        label: "saved",
+      });
       await a.quit();
       apps.splice(apps.indexOf(a), 1);
       expect(JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values).toMatchObject({
@@ -248,14 +259,18 @@ for (const size of [
         "safeZonesShowOptional",
       );
       const b = await open(size, dir, folder);
-      await b.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, { label: "remembered" });
+      await b.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, {
+        label: "remembered",
+      });
       // the project's set comes back with it
       await b.waitFor("!!document.querySelector('[data-safe-zones=reels]')", {
         label: "Reels remembered",
       });
       expect(await b.ui("document.querySelector('[data-safe-hatch]')")).toBe(null);
       await choose(b, "Show Optional Areas");
-      await b.waitFor("!!document.querySelector('[data-safe-hatch]')", { label: "hatched again" });
+      await b.waitFor("!!document.querySelector('[data-safe-hatch]')", {
+        label: "hatched again",
+      });
     }, 120000);
   });
 }
@@ -284,7 +299,9 @@ describe("safe zones: library and keyboard", () => {
     a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
     a.input({ type: "char", keyCode: "K", modifiers: ["control"] });
     a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
-    await a.waitFor("!!document.querySelector('[data-palette]')", { label: "palette open" });
+    await a.waitFor("!!document.querySelector('[data-palette]')", {
+      label: "palette open",
+    });
     for (const ch of "safe zones") {
       a.input({ type: "keyDown", keyCode: ch === " " ? "Space" : ch });
       a.input({ type: "char", keyCode: ch });
@@ -458,12 +475,16 @@ describe("safe zones: registered settings (Task 18)", () => {
     await a.ui(
       `window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SHOW_OPTIONAL)} }) && 0`,
     );
-    await a.waitFor(`!!document.querySelector('${ROW}')`, { label: "Settings on the row" });
+    await a.waitFor(`!!document.querySelector('${ROW}')`, {
+      label: "Settings on the row",
+    });
     await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
   };
   const closeSettings = async (a: AppHarness) => {
     await a.ui("document.querySelector('[data-settings-done]').click()");
-    await a.waitFor("!document.querySelector('[data-settings]')", { label: "Settings closed" });
+    await a.waitFor("!document.querySelector('[data-settings]')", {
+      label: "Settings closed",
+    });
   };
   const switchOn = (a: AppHarness) =>
     a.ui(`document.querySelector('${SWITCH}').getAttribute('aria-checked')`);
@@ -487,7 +508,9 @@ describe("safe zones: registered settings (Task 18)", () => {
     await closeSettings(a);
     await choose(a, "Reels");
     await choose(a, "Show Optional Areas");
-    await a.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, { label: "off" });
+    await a.waitFor(`${settingValue(SHOW_OPTIONAL)} === false`, {
+      label: "off",
+    });
     await openSettings(a);
     expect(await switchOn(a)).toBe("false");
     await a.ui(`document.querySelector('${SWITCH}').click()`);
@@ -495,10 +518,14 @@ describe("safe zones: registered settings (Task 18)", () => {
       label: "row on",
     });
     // saved: on is the default, so main may keep it as true or as no value at all
-    await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v !== false)`, { label: "saved" });
+    await a.waitFor(`${storedUser(SHOW_OPTIONAL)}.then((v) => v !== false)`, {
+      label: "saved",
+    });
     expect(await a.ui(settingValue(SHOW_OPTIONAL))).toBe(true);
     await closeSettings(a);
-    await a.waitFor("!!document.querySelector('[data-safe-hatch]')", { label: "hatched again" });
+    await a.waitFor("!!document.querySelector('[data-safe-hatch]')", {
+      label: "hatched again",
+    });
     await openMenu(a);
     expect(
       await a.ui(
@@ -511,7 +538,9 @@ describe("safe zones: registered settings (Task 18)", () => {
   it("Ctrl+K lists the row as a setting; Settings search finds it by its safe-zone words", async () => {
     const a = await open([1280, 800], profile().dir);
     press(a, "K", ["control"]);
-    await a.waitFor("!!document.querySelector('[data-palette] input')", { label: "palette open" });
+    await a.waitFor("!!document.querySelector('[data-palette] input')", {
+      label: "palette open",
+    });
     for (const ch of "optional") {
       a.input({ type: "keyDown", keyCode: ch });
       a.input({ type: "char", keyCode: ch });
@@ -526,9 +555,13 @@ describe("safe zones: registered settings (Task 18)", () => {
     )) as [string, string][];
     expect(items).toContainEqual(["Show Optional Areas", "Settings"]);
     press(a, "Escape");
-    await a.waitFor("!document.querySelector('[data-palette]')", { label: "palette closed" });
+    await a.waitFor("!document.querySelector('[data-palette]')", {
+      label: "palette closed",
+    });
     await a.ui("window.__kineticTest.openSettings({}) && 0");
-    await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings open" });
+    await a.waitFor("!!document.querySelector('[data-settings]')", {
+      label: "Settings open",
+    });
     await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
     press(a, "F", ["control"]);
     await a.waitFor(
@@ -540,7 +573,9 @@ describe("safe zones: registered settings (Task 18)", () => {
       a.input({ type: "char", keyCode: ch });
       a.input({ type: "keyUp", keyCode: ch });
     }
-    await a.waitFor(`!!document.querySelector('${ROW}')`, { label: "found by a keyword" });
+    await a.waitFor(`!!document.querySelector('${ROW}')`, {
+      label: "found by a keyword",
+    });
     expect(await a.ui("document.querySelectorAll('[data-settings] .k-settings-row').length")).toBe(
       1,
     );
@@ -554,21 +589,33 @@ describe("safe zones: registered settings (Task 18)", () => {
     const before = [json(first), json(second)];
     const a = await open([1280, 800], dir, first);
     await choose(a, "Reels");
-    await a.waitFor(`${settingValue(LAST_SET)} === "reels"`, { label: "remembered" });
+    await a.waitFor(`${settingValue(LAST_SET)} === "reels"`, {
+      label: "remembered",
+    });
     const reopen = async (folder: string) => {
       await a.ui(`window.kinetic.project.open(${JSON.stringify(folder)}).then(() => 0)`);
-      await a.waitFor(`${STORE}.project?.dir === ${JSON.stringify(folder)}`, { label: "opened" });
+      await a.waitFor(`${STORE}.project?.dir === ${JSON.stringify(folder)}`, {
+        label: "opened",
+      });
       await a.settle();
     };
     await reopen(second);
     // nothing chosen in the second
-    await a.waitFor(`${STORE}.view.safeZones.set === null`, { label: "None in the second" });
+    await a.waitFor(`${STORE}.view.safeZones.set === null`, {
+      label: "None in the second",
+    });
     expect(await a.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe("Safe Zones: None");
     await reopen(first);
-    await a.waitFor(`${STORE}.view.safeZones.set === "reels"`, { label: "Reels in the first" });
-    await a.waitFor("!!document.querySelector('[data-safe-zones=reels]')", { label: "drawn" });
+    await a.waitFor(`${STORE}.view.safeZones.set === "reels"`, {
+      label: "Reels in the first",
+    });
+    await a.waitFor("!!document.querySelector('[data-safe-zones=reels]')", {
+      label: "drawn",
+    });
     await reopen(second);
-    await a.waitFor(`${STORE}.view.safeZones.set === null`, { label: "None again" });
+    await a.waitFor(`${STORE}.view.safeZones.set === null`, {
+      label: "None again",
+    });
     expect(await a.ui("document.querySelector('[data-safe-zones]')")).toBe(null);
     expect(JSON.parse(readFileSync(join(first, ".kinetic", "prefs.json"), "utf8")).values).toEqual({
       [LAST_SET]: "reels",
@@ -579,8 +626,56 @@ describe("safe zones: registered settings (Task 18)", () => {
     await a.quit();
     apps.splice(apps.indexOf(a), 1);
     const b = await open([1280, 800], dir, first);
-    await b.waitFor(`${STORE}.view.safeZones.set === "reels"`, { label: "Reels after a relaunch" });
+    await b.waitFor(`${STORE}.view.safeZones.set === "reels"`, {
+      label: "Reels after a relaunch",
+    });
     expect(await b.ui(`${BUTTON}.getAttribute("aria-label")`)).toBe("Safe Zones: Reels");
     expect(await b.errors()).toEqual([]);
   }, 150000);
+
+  it("opening a project with a remembered set never shows None first (Task 18 review, M1)", async () => {
+    const other = projectCopy();
+    const remembered = projectCopy("zones-first");
+    const a = await open([1280, 800], profile().dir, other);
+    const switchTo = async (folder: string) => {
+      await a.ui(`window.kinetic.project.open(${JSON.stringify(folder)}).then(() => 0)`);
+      await a.waitFor(`${STORE}.project?.dir === ${JSON.stringify(folder)}`, {
+        label: "opened",
+      });
+      await a.settle();
+    };
+    await switchTo(remembered);
+    await choose(a, "Reels");
+    await a.waitFor(`${settingValue(LAST_SET)} === "reels"`, {
+      label: "remembered",
+    });
+    await switchTo(other);
+    await a.waitFor(`${STORE}.view.safeZones.set === null`, {
+      label: "None in the other",
+    });
+    // from here on, every change to the page records which project it shows and the button's name
+    await a.ui(`(() => {
+      window.__zonesSeen = [];
+      const note = () => window.__zonesSeen.push([
+        document.body.textContent.includes("zones-first"),
+        ${BUTTON}?.getAttribute("aria-label") ?? null,
+      ]);
+      new MutationObserver(note).observe(document.body, {
+        subtree: true, childList: true, attributes: true, characterData: true,
+      });
+      return 0;
+    })()`);
+    await switchTo(remembered);
+    await a.waitFor(`${STORE}.view.safeZones.set === "reels"`, {
+      label: "Reels",
+    });
+    await a.waitFor("!!document.querySelector('[data-safe-zones=reels]')", {
+      label: "drawn",
+    });
+    const seen = (await a.ui("window.__zonesSeen")) as [boolean, string | null][];
+    const shown = seen.filter(([first]) => first).map(([, label]) => label);
+    expect(shown.length).toBeGreaterThan(0);
+    expect(shown.filter((l) => l !== "Safe Zones: Reels")).toEqual([]);
+    expect(await a.errors()).toEqual([]);
+  }, 120000);
 });

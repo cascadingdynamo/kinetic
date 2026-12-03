@@ -20,8 +20,8 @@
  *   row in Settings, Preview section);
  * - the chosen entry is remembered per project in the project-local setting
  *   `kinetic.preview.safeZones.lastSet` (`.kinetic/prefs.json`, never project.json): choosing an
- *   entry (None too) writes it; a newly opened project starts at None and gets its remembered
- *   entry once its prefs are read. A remembered entry that no longer exists or doesn't fit the
+ *   entry (None too) writes it; a newly opened project gets its remembered entry on its first
+ *   frame (main sends the prefs with the open payload). A remembered entry that no longer exists or doesn't fit the
  *   video shows as None and stays remembered, so it comes back if its file does. The viewer and
  *   the crop marks are this session's view only.
  */
