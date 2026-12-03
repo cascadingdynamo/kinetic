@@ -245,6 +245,37 @@ describe("commands", () => {
     expect(await a.ui(`${SLOT}.dataset.statusError`)).toBe("test.wide");
   });
 
+  it("a crashed status item's kept width still fits after an Interface Size change", async () => {
+    // Interface Size is the page's zoom: CSS pixels scale, the root font size stays, so the kept
+    // width (CSS px) keeps matching what the item drew at every size (#24 asked whether it goes
+    // stale; it does not)
+    const a = await openOk();
+    const SLOT = "document.querySelector('[data-status-slot=\"test.wide\"]')";
+    const WIDTH = `${SLOT}.getBoundingClientRect().width`;
+    const zoom = async (f: number) => {
+      const base = (await a.ui("window.devicePixelRatio / (window.__zoom ?? 1)")) as number;
+      await a.ui(`window.kinetic.window.setZoom(${f}).then(() => (window.__zoom = ${f}, 0))`);
+      await until(a, `Math.abs(window.devicePixelRatio - ${base * f}) < 0.01`);
+      await frames(a);
+    };
+    await a.ui(
+      "(window.__kineticTest.api.registerStatusItem({ id: 'test.wide', side: 'right', order: 50, component: () => { if (window.__boom) throw new Error('wide boom'); return 'WWWWWWWW' } }), 0)",
+    );
+    await until(a, `!!${SLOT} && ${WIDTH} > 40`);
+    const live1 = (await a.ui(WIDTH)) as number;
+    await zoom(1.5);
+    const live15 = (await a.ui(WIDTH)) as number;
+    await a.ui(
+      "(window.__boom = true, window.__kineticTest.api.registerStatusItem({ id: 'test.near', side: 'right', order: 60, component: () => null })(), 0)",
+    );
+    await until(a, "!!document.querySelector('[data-status-error=\"test.wide\"]')");
+    expect(Math.abs(((await a.ui(WIDTH)) as number) - live15)).toBeLessThan(0.5);
+    await zoom(1);
+    expect(Math.abs(((await a.ui(WIDTH)) as number) - live1)).toBeLessThan(0.5);
+    await zoom(2);
+    expect(Math.abs(((await a.ui(WIDTH)) as number) - live1)).toBeLessThan(0.5);
+  });
+
   it("text in an Output row can be selected without toggling its details", async () => {
     const a = await openOk();
     await registerFail(a);
