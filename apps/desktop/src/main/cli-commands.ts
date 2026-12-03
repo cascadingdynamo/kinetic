@@ -11,7 +11,8 @@ export const EXIT = {
   problems: 1,
   usage: 2,
   crash: 70,
-  /** Stopped by SIGINT (Ctrl+C) / SIGTERM: 128 + the signal number, as shells report it. */
+  /** Stopped by SIGHUP / SIGINT (Ctrl+C) / SIGTERM: 128 + the signal number, as shells report it. */
+  hangup: 129,
   interrupted: 130,
   terminated: 143,
 } as const;
@@ -107,7 +108,8 @@ export const CLI_COMMANDS: CliCommand[] = [
     summary: "Export the whole project as an MP4 (H.264).",
     notes: [
       'Shows `Rendering <done>/<total>` while it works when stdout is a terminal. With `--json` it prints one JSON object per line: `{"type":"progress","done","total"}` while rendering, then a final `{"type":"done","ok","problems","clipErrors","out","seconds","renderSeconds"}` (`seconds` is the video\'s length, `renderSeconds` how long the export took), or `{"type":"error",...}` if no file was written.',
-      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT) or SIGTERM stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
+      'The file is written as `<out>.partial` and renamed when complete. As with render-frame, problems and clip errors do not stop the export but make it exit 1. Ctrl+C (SIGINT), SIGTERM or SIGHUP (a closed terminal; on Windows, closing the console window) stops the export and removes `<out>.partial`; with `--json` the last line is then `{"type":"error",...}`.',
+      "An export that was killed outright (SIGKILL, Task Manager) leaves `<out>.partial`; the next export to the same file removes it first. Only a `.partial` that an export marked as its own is removed, once that export's process is gone: if `<out>.partial` is some other file, or another export to the same file is running, the export stops before rendering (exit 1).",
     ],
     positionals: [DIR],
     options: [
@@ -121,6 +123,7 @@ export const CLI_COMMANDS: CliCommand[] = [
       [EXIT.crash, "unexpected crash (a crash report was written)"],
       [EXIT.interrupted, "stopped by Ctrl+C (SIGINT); no file was written"],
       [EXIT.terminated, "stopped by SIGTERM; no file was written"],
+      [EXIT.hangup, "stopped by SIGHUP (terminal or console window closed); no file was written"],
     ],
   },
   {

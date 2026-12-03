@@ -49,6 +49,15 @@ function structure(p: LoadedProject): Project | null {
   return p.json === null ? null : validateProject(p.json, BUILTIN_COMPONENTS).project;
 }
 
+/** Signals that stop an export cleanly, and the exit code each gives (128 + its number). */
+const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+type StopSignal = (typeof STOP_SIGNALS)[number];
+const STOP_EXIT: Record<StopSignal, number> = {
+  SIGINT: EXIT.interrupted,
+  SIGTERM: EXIT.terminated,
+  SIGHUP: EXIT.hangup,
+};
+
 function exitFor(problems: Problem[], clipErrors: ClipError[] = []): number {
   return hasErrors(problems) || clipErrors.length > 0 ? EXIT.problems : EXIT.ok;
 }
@@ -246,17 +255,18 @@ class Cli {
     const settings = structure(loaded)?.settings;
     const tty = !o.json && process.stdout.isTTY === true;
     const started = Date.now();
-    // Ctrl+C or a kill stops the export: exportMp4 then removes <out>.partial.
+    // Ctrl+C, a kill or a closed terminal (SIGHUP; on Windows, closing the console window)
+    // stops the export: exportMp4 then removes <out>.partial.
     const ac = new AbortController();
-    let stoppedBy: NodeJS.Signals | undefined;
-    const stop = (sig: NodeJS.Signals) => {
-      stoppedBy ??= sig;
-      ac.abort();
-    };
-    const onInt = () => stop("SIGINT");
-    const onTerm = () => stop("SIGTERM");
-    process.on("SIGINT", onInt);
-    process.on("SIGTERM", onTerm);
+    let stoppedBy: StopSignal | undefined;
+    const handlers = STOP_SIGNALS.map((sig) => {
+      const on = () => {
+        stoppedBy ??= sig;
+        ac.abort();
+      };
+      process.on(sig, on);
+      return [sig, on] as const;
+    });
     let r: { problems: Problem[]; clipErrors: ClipError[] };
     try {
       r = await (await this.renderHost()).exportMp4(
@@ -283,7 +293,7 @@ class Cli {
             }),
           );
         } else await err(message);
-        return stoppedBy === "SIGINT" ? EXIT.interrupted : EXIT.terminated;
+        return STOP_EXIT[stoppedBy];
       }
       if (e instanceof RenderBlockedError) return this.blocked(e.problems, o, { type: "error" });
       if (e instanceof Error && e.message.startsWith("cannot write")) {
@@ -291,8 +301,7 @@ class Cli {
       }
       throw e;
     } finally {
-      process.off("SIGINT", onInt);
-      process.off("SIGTERM", onTerm);
+      for (const [sig, on] of handlers) process.off(sig, on);
     }
     if (tty) await out("");
     const renderSeconds = Math.round((Date.now() - started) / 100) / 10;
