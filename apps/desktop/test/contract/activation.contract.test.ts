@@ -162,3 +162,68 @@ describe("api.activate", () => {
     }
   });
 });
+
+describe("after an extension is undone (I3)", () => {
+  it("what it registers or subscribes later is removed at once, and register calls and settings.set throw", async () => {
+    let kept: KineticApi | undefined;
+    let subscribed = 0;
+    let unsubscribed = 0;
+    const ext: ExtensionModule = {
+      id: "after",
+      title: "After",
+      activate(api) {
+        kept = api;
+      },
+    };
+    const r = activate([ext]);
+    r.deactivate();
+    if (!kept) throw new Error("not activated");
+    const api = kept;
+    expect(() => everything(api, "after")).toThrow(/stopped/);
+    expect(has("after")).toEqual(none);
+    expect(() =>
+      api.registerCheckSource({
+        id: "after.src2",
+        get: () => [],
+        subscribe: () => {
+          subscribed++;
+          return () => unsubscribed++;
+        },
+      }),
+    ).toThrow(/stopped/);
+    expect(listChecks().some((p) => p.sourceId === "after.src2")).toBe(false);
+    await expect(api.settings.set("after.x.y", 1)).rejects.toThrow(/stopped/);
+    // a subscription asked for after the stop is gone at once
+    const off = api.project.subscribe(() => {});
+    expect(typeof off).toBe("function");
+    off();
+    expect(subscribed).toBe(unsubscribed);
+  });
+
+  it("an async activate that fails, then keeps registering, leaves nothing behind", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((res) => {
+      release = res;
+    });
+    const late: ExtensionModule = {
+      id: "later",
+      title: "Later",
+      async activate(api) {
+        const p = Promise.reject(new Error("boom"));
+        p.catch(() => {});
+        setTimeout(() => {
+          try {
+            everything(api, "later");
+          } catch {
+            // refused: it has stopped
+          }
+          release();
+        }, 0);
+        return p;
+      },
+    };
+    activate([late]);
+    await gate;
+    expect(has("later")).toEqual(none);
+  });
+});

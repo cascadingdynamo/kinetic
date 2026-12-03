@@ -680,7 +680,18 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
     throw new Error(`${what} must be text from api.t of "${owner}"`);
   };
   const live = new Set<Unregister>();
+  /** Set by `undo`: the extension has stopped (deactivated, or failed to start, maybe after an
+      await). From then on nothing it asks for stays: a registration throws, and a subscription
+      is removed at once. */
+  let disposed = false;
+  const running = () => {
+    if (disposed) throw new Error(`"${owner}" has stopped; it can't register or save anything`);
+  };
   const track = (off: Unregister): Unregister => {
+    if (disposed) {
+      off();
+      return () => {};
+    }
     const un = () => {
       live.delete(un);
       off();
@@ -697,6 +708,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         (typeof window !== "undefined" && window.kinetic?.app?.sandboxDisabled === true),
     }),
     registerPanel(panel) {
+      running();
       // each field read once: a getter can't pass the owner check and then name another id
       const { id, title: rawTitle, component, defaultPlacement } = panel;
       own("Panel", id);
@@ -720,6 +732,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       );
     },
     registerCommand(command) {
+      running();
       // only the fields the API names, each read once; never altShortcuts or menu
       const { id, title, category, shortcut, when, repeat, run } = command;
       own("Command", id);
@@ -763,6 +776,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
     },
     copyText: (text) => deps.copyText(text),
     registerCheckSource(source) {
+      running();
       // the registry reads the id again and again: give it one that can't change
       const id = source.id;
       own("Check source", id);
@@ -775,11 +789,13 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       );
     },
     registerStatusItem(item) {
+      running();
       const copy = { ...item, api };
       own("Status item", copy.id);
       return track(registerStatusItem(copy));
     },
     registerSettingsSection(section) {
+      running();
       // each field read once: a getter can't pass a check and then hand over something else
       const o = obj(section);
       const id = o?.id;
@@ -799,6 +815,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       return track(registerRuntimeSection({ id, title, tab, order }));
     },
     registerSetting(setting) {
+      running();
       const def = settingOf(owner, setting);
       if (
         listSettings().filter((d) => d.id.startsWith(`${owner}.`)).length >=
@@ -823,6 +840,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         );
       },
       async set(id: string, value: unknown): Promise<void> {
+        running();
         // own ids only: never Kinetic's, never another extension's
         if (typeof id !== "string" || !id.startsWith(`${owner}.`))
           throw new Error(`Setting "${String(id)}" must start with "${owner}."`);
@@ -838,6 +856,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       },
     }),
     registerStrings(locale, entries) {
+      running();
       return track(addStrings(owner, locale, entries));
     },
     t: (key, values) => ownerText(owner, key, values),
@@ -845,6 +864,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
   return {
     api,
     undo() {
+      disposed = true;
       for (const un of [...live].reverse()) un();
     },
   };
