@@ -31,7 +31,7 @@ const USAGE =
   "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]";
 
 /** Reads the command line. Throws a message naming the bad option. */
-export function parseArgs(argv, { cpus }) {
+export function parseArgs(argv, { cpus, platform = process.platform }) {
   const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, gpuDelay: 0, selfTest: false };
   const number = (name, raw, { min, integer }) => {
     const n = Number(raw);
@@ -66,6 +66,11 @@ export function parseArgs(argv, { cpus }) {
     else if (name === "--gpu-delay") opts.gpuDelay = number(name, raw, { min: 0, integer: false });
     else throw new Error(`unknown option ${name}`);
   }
+  // the hold uses Chromium's --gpu-startup-dialog and SIGUSR1 (electron-harness.ts, gpuHoldMs)
+  if (opts.gpuDelay > 0 && platform !== "linux")
+    throw new Error(
+      `--gpu-delay works only on Linux (this is ${platform}); it would do nothing here`,
+    );
   return opts;
 }
 

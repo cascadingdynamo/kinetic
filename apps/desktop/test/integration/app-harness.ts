@@ -3,7 +3,7 @@
  * real pointer/keyboard input, capture pixels. Off-screen because on this machine automated
  * visible windows produce no animation frames, so pointer moves would never arrive.
  */
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -44,15 +44,19 @@ export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEve
 export const INPUT_WAIT_MS = 10_000;
 
 /**
- * The bound on opening a project: `launchApp`'s wait for its launch folder, and a page reload.
- * Longer than INPUT_WAIT_MS because the first open bundles the project with esbuild, which
- * alone can take seconds on a loaded machine. Like INPUT_WAIT_MS, it only decides how long a
- * real failure takes to report.
+ * The bound on what follows an open, a relaunch or a renderer restart: `launchApp`'s wait for
+ * its launch folder, a page reload, and the tests' waits for what such a step writes or shows
+ * (a crash report on disk, `lastProject` saved, the crash dialog after a relaunch, the toast
+ * after a renderer restart). Longer than INPUT_WAIT_MS because the first open bundles the
+ * project with esbuild, and a relaunch starts a whole app, which alone can take seconds on a
+ * loaded machine. Like INPUT_WAIT_MS, it only decides how long a real failure takes to report.
  */
 export const OPEN_WAIT_MS = 20_000;
 
 /**
- * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns.
+ * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns
+ * (the barrier's marker still gets INPUT_WAIT_MS; only the frames wait gets this). A first frame
+ * later than INPUT_WAIT_MS passes but is logged, so a slow start stays visible.
  * Until Chromium's GPU process is up, the page draws nothing (no animation frames, no resize
  * observers, no canvas commits) while its scripts and the DOM carry on. From a cold disk that
  * took 5 to 9 s on GitHub's Ubuntu runners, and over 10 s on a degraded one (issue #77), which
@@ -61,6 +65,13 @@ export const OPEN_WAIT_MS = 20_000;
  * how long a real failure takes to report.
  */
 export const FIRST_FRAME_WAIT_MS = 30_000;
+
+/** Writes a slow-start line to stderr, and to the GitHub step summary when there is one. */
+function reportSlowStart(line: string): void {
+  process.stderr.write(`${line}\n`);
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) appendFileSync(summary, `- ${line}\n`);
+}
 
 /**
  * True once no animation or transition in the page is still running (infinite ones, such as a
@@ -79,6 +90,11 @@ export interface WaitOptions {
 }
 
 export interface AppHarness {
+  /**
+   * How long the page took to draw its first frame, from the app's start (ms), or null for a
+   * launch without test hooks. Over INPUT_WAIT_MS it is also logged (see `launchApp`'s `log`).
+   */
+  readonly firstFrameMs: number | null;
   /** Evaluates JS in the UI window (a promise result is awaited). */
   ui(js: string): Promise<unknown>;
   /** Sends one input event without waiting for it (events stay in order; see `settle`). */
@@ -169,6 +185,10 @@ export async function launchApp(o: {
   openDelayMs?: number;
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
+  /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
+  beforeFirstFrame?: string;
+  /** Where a slow start is reported (default: stderr, and the GitHub step summary in CI). */
+  log?: (line: string) => void;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
@@ -176,6 +196,8 @@ export async function launchApp(o: {
   const dropOwnDir = () => {
     if (ownDir) rmSync(userDataDir, { recursive: true, force: true });
   };
+  const started = Date.now();
+  let firstFrameMs: number | null = null;
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
@@ -215,9 +237,9 @@ export async function launchApp(o: {
     unsettled = true;
     driver.call({ cmd: "input", ev }).catch(() => {});
   };
-  const barrier = (timeoutMs = INPUT_WAIT_MS) => {
+  const barrier = (timeoutMs = INPUT_WAIT_MS, framesMs = timeoutMs) => {
     unsettled = false;
-    return driver.call({ cmd: "barrier", timeoutMs });
+    return driver.call({ cmd: "barrier", timeoutMs, framesMs });
   };
   const input = (ev: AppInput) => {
     if (held) after(() => send(ev));
@@ -268,6 +290,9 @@ export async function launchApp(o: {
   };
 
   const harness: AppHarness = {
+    get firstFrameMs() {
+      return firstFrameMs;
+    },
     userDataDir,
     diagnosticsDir: driver.diagDir,
     input,
@@ -345,12 +370,22 @@ export async function launchApp(o: {
     // The first frame, before anything else: until the GPU process is up the page draws
     // nothing, and every wait after this one assumes a page that draws (see FIRST_FRAME_WAIT_MS).
     // A launch without test hooks has no barrier; its tests only read the DOM.
+    // The marker gets INPUT_WAIT_MS (a page whose scripts do not answer is an app stall), the
+    // frames FIRST_FRAME_WAIT_MS (the GPU process); the driver ends a page that never answers.
     if (o.testHooks !== false) {
-      await barrier(FIRST_FRAME_WAIT_MS).catch((e: unknown) => {
+      if (o.beforeFirstFrame) await evalUi(o.beforeFirstFrame);
+      await barrier(INPUT_WAIT_MS, FIRST_FRAME_WAIT_MS).catch((e: unknown) => {
         throw new Error(
-          `launch: the page drew no frame within ${FIRST_FRAME_WAIT_MS}ms (${(e as Error).message})`,
+          `launch: no first frame (the page gets ${INPUT_WAIT_MS}ms to handle the barrier's marker, then ${FIRST_FRAME_WAIT_MS}ms to draw): ${(e as Error).message}`,
         );
       });
+      firstFrameMs = Date.now() - started;
+      // a slow start passes, but stays visible: it is the #77 stall coming back
+      if (firstFrameMs > INPUT_WAIT_MS) {
+        (o.log ?? reportSlowStart)(
+          `launch: first frame ${firstFrameMs} ms after start (over INPUT_WAIT_MS ${INPUT_WAIT_MS} ms; a cold GPU process, see FIRST_FRAME_WAIT_MS)`,
+        );
+      }
     }
     if (o.folder) {
       // The project opens a moment after the page loads; until then the start screen is up and

@@ -32,7 +32,13 @@ import {
   tabInto,
 } from "./app-harness.js";
 import { machineId } from "./machine-id.js";
-import { compareShot, MATCH_OPTIONS, type ShotResult, writeReport } from "./snapshot-report.js";
+import {
+  compareShot,
+  keepFailedShot,
+  MATCH_OPTIONS,
+  type ShotResult,
+  writeReport,
+} from "./snapshot-report.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..", "kit-snapshots");
@@ -97,7 +103,20 @@ async function settledRect(selector: string): Promise<void> {
   );
 }
 
+/** The texts in the app's own toast stack (not the showcase's inline Toast demo). */
+const APP_TOASTS =
+  "[...document.querySelectorAll('.k-toasts:not(.k-toasts--inline) .k-toast-text')].map((t) => t.textContent)";
+/**
+ * The app's toast stack as the baselines have it: the Compact layout hint (it has actions, so it
+ * stays) and nothing else. A timed toast the app raises near the shot (a watcher's "project
+ * reloaded" on the shared example project, a late notice) would cover part of the page.
+ */
+const ONLY_COMPACT_TOAST = `(() => { const t = ${APP_TOASTS}; return t.length === 1 && t[0] === "The Compact layout fits this window better."; })()`;
+
 async function shot(name: string, ctx: { skip: (why: string) => never }): Promise<Buffer> {
+  await app.waitFor(ONLY_COMPACT_TOAST, {
+    label: "the toast stack holds only the Compact layout hint",
+  });
   await settle();
   const png = await app.capture();
   const result = compareShot(name, png, baselines, { update, soft });
@@ -110,7 +129,11 @@ async function shot(name: string, ctx: { skip: (why: string) => never }): Promis
     ctx.skip(why);
   }
   if (result.status === "changed") {
-    throw new Error(`${name}: ${result.differing} pixels differ; report: ${reportFile}`);
+    // kept under its own name: the next run rewrites <name>.actual.png and the report
+    const kept = keepFailedShot(result, join(root, "out"));
+    throw new Error(
+      `${name}: ${result.differing} pixels differ; report: ${reportFile}; kept: ${kept.join(", ")}`,
+    );
   }
   return png;
 }
@@ -150,6 +173,16 @@ afterAll(async () => {
 
 describe("kit snapshots", () => {
   it("kit-rest matches its baseline", async (ctx) => {
+    await shot("kit-rest", ctx);
+  });
+
+  it("a toast the app raises just before a shot is waited out, not captured", async (ctx) => {
+    await app.ui(
+      `window.__kineticPreview.store.getState().toast("A toast raised before the shot", "info")`,
+    );
+    await app.waitFor(`${APP_TOASTS}.includes("A toast raised before the shot")`, {
+      label: "the stray toast is up",
+    });
     await shot("kit-rest", ctx);
   });
 

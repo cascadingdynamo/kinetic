@@ -79,6 +79,27 @@ describe("findDefaultWaits", () => {
     expect(lines("const w = vi.waitFor;\nawait w(() => ok());")).toEqual([1]);
   });
 
+  it("finds a poll reached another way (destructured, aliased, bracketed), whose bound it cannot check", () => {
+    expect(lines("const { waitFor } = vi;\nawait waitFor(() => ok());")).toEqual([1]);
+    expect(lines("const { waitUntil: w } = vi;")).toEqual([1]);
+    expect(lines("const { poll } = expect;")).toEqual([1]);
+    expect(lines('import { describe, vi as v } from "vitest";')).toEqual([1]);
+    expect(lines("await vi['waitFor'](() => ok(), { timeout: INPUT_WAIT_MS });")).toEqual([1]);
+    expect(lines("await expect['poll'](() => n(), { timeout: INPUT_WAIT_MS }).toBe(1);")).toEqual([
+      1,
+    ]);
+    // other destructuring from them is not a poll
+    expect(lines("const { fn, spyOn } = vi;")).toEqual([]);
+  });
+
+  it("finds options that may change the timeout after naming a bound (a spread, a second timeout)", () => {
+    expect(lines("await vi.waitFor(() => ok(), { timeout: INPUT_WAIT_MS, ...o });")).toEqual([1]);
+    expect(lines("await vi.waitFor(() => ok(), { ...o, timeout: INPUT_WAIT_MS });")).toEqual([1]);
+    expect(
+      lines("await vi.waitFor(() => ok(), { timeout: INPUT_WAIT_MS, timeout: 500 });"),
+    ).toEqual([1]);
+  });
+
   it("ignores comments and strings, and the harness's own waits", () => {
     expect(lines("// vi.waitFor(() => ok())\n/* expect.poll(x) */")).toEqual([]);
     expect(lines('const s = "vi.waitFor(() => ok())";')).toEqual([]);

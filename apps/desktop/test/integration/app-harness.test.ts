@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
+  FIRST_FRAME_WAIT_MS,
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
@@ -227,10 +228,53 @@ describe("app harness", () => {
     await a.ui(`(() => {
       const i = window.__kineticTest.input, real = i.whenMarker.bind(i);
       window.__bounds = [];
-      i.whenMarker = (n, ms) => { window.__bounds.push(ms); return real(n, ms); };
+      i.whenMarker = (n, ms, frames) => { window.__bounds.push([ms, frames]); return real(n, ms, frames); };
       return true; })()`);
     await a.settle();
-    expect(await a.ui("window.__bounds")).toEqual([INPUT_WAIT_MS]);
+    expect(await a.ui("window.__bounds")).toEqual([[INPUT_WAIT_MS, INPUT_WAIT_MS]]);
+  });
+
+  it("the launch's barrier gives the marker INPUT_WAIT_MS and the first frame FIRST_FRAME_WAIT_MS", async () => {
+    // A page whose scripts do not answer is an app stall, not a cold GPU: only the frames wait
+    // (the GPU process) gets the longer bound.
+    app = await launchApp({
+      size: [1280, 800],
+      beforeFirstFrame: `(() => {
+        const i = window.__kineticTest.input, real = i.whenMarker.bind(i);
+        window.__bounds = [];
+        i.whenMarker = (n, ms, frames) => { window.__bounds.push([ms, frames]); return real(n, ms, frames); };
+        return true; })()`,
+    });
+    expect(await app.ui("window.__bounds")).toEqual([[INPUT_WAIT_MS, FIRST_FRAME_WAIT_MS]]);
+  });
+
+  it("a page that never answers the launch's barrier fails the launch by name, before the test runner's timeout", async () => {
+    const lines: string[] = [];
+    const t = Date.now();
+    const error = await launchApp({
+      size: [1280, 800],
+      beforeFirstFrame: STALL_MARKER,
+      log: (l) => lines.push(l),
+    }).then(
+      () => "launched",
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    const ms = Date.now() - t;
+    // the message names the launch, the real bounds, and the step's own failure
+    expect(error).toMatch(
+      new RegExp(
+        `^launch: no first frame \\(the page gets ${INPUT_WAIT_MS}ms to handle the barrier's marker, then ${FIRST_FRAME_WAIT_MS}ms to draw\\): .*settle: no answer from the page in ${INPUT_WAIT_MS + FIRST_FRAME_WAIT_MS + 2000}ms`,
+      ),
+    );
+    expect(ms).toBeLessThan(60_000); // vitest's testTimeout and hookTimeout
+    expect(lines).toEqual([]);
+  }, 90_000);
+
+  it("a launch logs its first-frame time only when it is over INPUT_WAIT_MS", async () => {
+    const lines: string[] = [];
+    app = await launchApp({ size: [1280, 800], log: (l) => lines.push(l) });
+    expect(app.firstFrameMs).toBeGreaterThan(0);
+    expect(lines.length).toBe((app.firstFrameMs ?? 0) > INPUT_WAIT_MS ? 1 : 0);
   });
 
   it("a normal launch has no barrier listener, and settle says why", async () => {
@@ -269,9 +313,24 @@ describe("app harness", () => {
     "launch returns a page that draws, even when the GPU process is held past INPUT_WAIT_MS",
     async () => {
       const hold = INPUT_WAIT_MS + 2000;
+      const lines: string[] = [];
       const t = Date.now();
-      app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT, gpuHoldMs: hold });
+      app = await launchApp({
+        size: [1280, 800],
+        folder: EXAMPLE_PROJECT,
+        gpuHoldMs: hold,
+        log: (l) => lines.push(l),
+      });
       expect(Date.now() - t).toBeGreaterThanOrEqual(hold); // it waited for the first frame
+      // and said so: a slow start stays visible in the run's output
+      expect(app.firstFrameMs).toBeGreaterThanOrEqual(hold);
+      expect(lines).toEqual([
+        expect.stringMatching(
+          new RegExp(
+            `^launch: first frame ${app.firstFrameMs} ms after start \\(over INPUT_WAIT_MS\\b`,
+          ),
+        ),
+      ]);
       const after = Date.now();
       await app.settle();
       expect(Date.now() - after).toBeLessThan(INPUT_WAIT_MS);

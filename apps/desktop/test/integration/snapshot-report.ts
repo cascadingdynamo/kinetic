@@ -86,6 +86,27 @@ export function compareShot(
  * Before/after of two images that need not match in size (the smaller is padded with transparent
  * pixels), for reports between two baselines or two commits. "changed" when any pixel differs.
  */
+/**
+ * Keeps a failing shot: its actual image (and diff, when there is one) under `dir` as
+ * `<name>.failed-<time>.png`, so the next run, which rewrites `<name>.actual.png`, can't
+ * overwrite the evidence. Returns the paths written.
+ */
+export function keepFailedShot(r: ShotResult, dir: string, now = new Date()): string[] {
+  const stamp = now.toISOString().replace(/[:.]/g, "-");
+  const base = join(dir, `${r.name}.failed-${stamp}`);
+  mkdirSync(dir, { recursive: true });
+  const written: string[] = [];
+  if (r.actual) {
+    writeFileSync(`${base}.png`, r.actual);
+    written.push(`${base}.png`);
+  }
+  if (r.diff) {
+    writeFileSync(`${base}.diff.png`, r.diff);
+    written.push(`${base}.diff.png`);
+  }
+  return written;
+}
+
 export function diffBuffers(name: string, expected: Buffer, actual: Buffer): ShotResult {
   const a = PNG.sync.read(actual);
   const e0 = PNG.sync.read(expected);

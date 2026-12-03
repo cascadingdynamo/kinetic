@@ -93,6 +93,34 @@ export function releaseGpu(pid: number): number {
   return n;
 }
 
+/**
+ * Holds the GPU processes for `holdMs`, then lets them go, and keeps letting go every `everyMs`
+ * until stopped (when the app exits): one that starts after the first release (late on a loaded
+ * machine, or Chromium's relaunch after a GPU crash, which `--gpu-startup-dialog` also stops)
+ * would otherwise stay stopped, and its page would never draw. Says once if the first release
+ * found nothing to let go. Returns the stop.
+ */
+export function holdGpu(o: {
+  holdMs: number;
+  release: () => number;
+  log: (line: string) => void;
+  everyMs?: number;
+}): () => void {
+  let again: ReturnType<typeof setInterval> | undefined;
+  const gpu = {
+    letGo: () => {
+      if (o.release() === 0) o.log(`gpu hold: no GPU process to release after ${o.holdMs} ms`);
+      again = setInterval(() => o.release(), o.everyMs ?? 250);
+    },
+  };
+  // the hold: the GPU process waits, held, until this lets it go (work, not a sleep)
+  const first = setTimeout(() => gpu.letGo(), o.holdMs);
+  return () => {
+    clearTimeout(first);
+    clearInterval(again);
+  };
+}
+
 export async function startDriver(
   o: {
     script?: string;
@@ -124,10 +152,12 @@ export async function startDriver(
     { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
   );
   if (hold > 0) {
-    // the hold: the GPU process waits, held, until this lets it go (work, not a sleep)
-    const gpu = { release: () => releaseGpu(child.pid ?? -1) };
-    const holding = setTimeout(() => gpu.release(), hold);
-    child.once("exit", () => clearTimeout(holding));
+    const stop = holdGpu({
+      holdMs: hold,
+      release: () => releaseGpu(child.pid ?? -1),
+      log: (line) => process.stderr.write(`${line}\n`),
+    });
+    child.once("exit", stop);
   }
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {

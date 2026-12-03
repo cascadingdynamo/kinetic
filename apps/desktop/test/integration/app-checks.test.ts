@@ -308,6 +308,11 @@ describe("checks", () => {
         ),
       { timeout: OPEN_WAIT_MS },
     );
+    // Looping, so playback cannot end during the waits below: the fixture is 450 frames (15 s),
+    // and under load the steps up to the measurement can take longer than that. Without it a
+    // project that had simply ended (playback stops at its last frame) read as "playback stopped".
+    await a.ui(`${STORE}.setLoop(true)`);
+    expect(await a.ui(`${STORE}.playback.loop`)).toBe(true);
     a.input({ type: "keyDown", keyCode: "Space" });
     a.input({ type: "keyUp", keyCode: "Space" });
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
@@ -375,15 +380,19 @@ describe("checks", () => {
     expect(moved, said).toBeGreaterThanOrEqual(Math.floor(((ms * fps) / 1000) * 0.5));
     expect(drawn, said).toBeGreaterThanOrEqual(3);
     expect(await a.ui(`${STORE}.playback.playing`)).toBe(true);
-    // The canvas centre is the placeholder's red (#ff2d55).
-    const px = await a.ui(`(() => {
+    // The canvas centre is the placeholder's red (#ff2d55), read on a drawn frame inside the
+    // clip (frames 20 on): with loop on, playback may have wrapped to the empty frames 0 to 19.
+    const px = await a.ui(`new Promise((done) => {
       const src = document.querySelector('[data-preview-canvas]');
-      const c = document.createElement('canvas');
-      c.width = src.width; c.height = src.height;
-      const g = c.getContext('2d');
-      g.drawImage(src, 0, 0);
-      return Array.from(g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data);
-    })()`);
+      const read = () => {
+        if (Number(src.dataset.shown) < 20) return requestAnimationFrame(read);
+        const c = document.createElement('canvas');
+        c.width = src.width; c.height = src.height;
+        const g = c.getContext('2d');
+        g.drawImage(src, 0, 0);
+        done(Array.from(g.getImageData(c.width >> 1, c.height >> 1, 1, 1).data));
+      };
+      read(); })`);
     expect(px).toEqual([255, 45, 85, 255]);
     expect(
       await a.ui("!!document.querySelector('[data-check-group=spin] [data-check=timed-out]')"),

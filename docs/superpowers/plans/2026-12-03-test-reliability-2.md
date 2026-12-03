@@ -30,3 +30,11 @@
 ### Task 5: stress, check, PR
 **Risk:** Low. Runs and reports; it changes no code.
 - Stress mode on every touched file; `npm run check`; push; PR; wait for checks, don't merge.
+
+### Task 6: the PR #92 review
+**Risk:** Medium. Two test races and the launch barrier's bounds; a wrong fix would only move the flake.
+- M1: app-checks' hanging-draw test turns loop on before Space, so the 15 s fixture can't end before the measurement (and reads the placeholder's pixel on a frame inside the clip).
+- M2: safe-zones' "new file listed" reloads the library before opening the chooser; its 150 ms read wait made the old wait one that could never pass under load.
+- M3: the launch barrier gives the marker `INPUT_WAIT_MS` and the frames `FIRST_FRAME_WAIT_MS`, logs a first frame later than `INPUT_WAIT_MS`, states its real bounds, and fails a page that never answers by name before vitest's timeout.
+- L1: the GPU hold keeps releasing every 250 ms until the app exits. L2: `--gpu-delay` is refused off Linux. L3: the poll scanner refuses destructured, aliased and bracketed polls, and options with a spread or a second timeout. L4: the `OPEN_WAIT_MS` comment.
+- kit-rest: the shot waits until the app's toast stack holds only the Compact hint, and a failing shot is kept as `<name>.failed-<time>.png`.

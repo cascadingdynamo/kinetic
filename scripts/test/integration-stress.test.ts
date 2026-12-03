@@ -43,15 +43,26 @@ describe("parseArgs", () => {
     });
     expect(parseArgs(["--self-test"], { cpus: 4 }).selfTest).toBe(true);
     expect(parseArgs(["--load", "0"], { cpus: 4 }).load).toBe(0);
-    expect(parseArgs(["--gpu-delay", "12"], { cpus: 4 }).gpuDelay).toBe(12);
-    expect(parseArgs(["--gpu-delay=1.5"], { cpus: 4 }).gpuDelay).toBe(1.5);
+    expect(parseArgs(["--gpu-delay", "12"], { cpus: 4, platform: "linux" }).gpuDelay).toBe(12);
+    expect(parseArgs(["--gpu-delay=1.5"], { cpus: 4, platform: "linux" }).gpuDelay).toBe(1.5);
   });
 
   it("passes the GPU delay to each run only when asked for", () => {
     const env = { PATH: "/bin" };
     expect(runEnv(env, { gpuDelay: 0 })).toBe(env);
     expect(runEnv(env, { gpuDelay: 12 })).toEqual({ PATH: "/bin", KINETIC_TEST_GPU_DELAY_S: "12" });
-    expect(() => parseArgs(["--gpu-delay", "-1"], { cpus: 4 })).toThrow(/--gpu-delay/);
+    expect(() => parseArgs(["--gpu-delay", "-1"], { cpus: 4, platform: "linux" })).toThrow(
+      /--gpu-delay/,
+    );
+  });
+
+  it("refuses --gpu-delay off Linux, where it would do nothing", () => {
+    for (const platform of ["win32", "darwin"])
+      expect(() => parseArgs(["--gpu-delay", "12"], { cpus: 4, platform })).toThrow(
+        /--gpu-delay works only on Linux/,
+      );
+    // 0 asks for nothing, so it is fine anywhere
+    expect(parseArgs(["--gpu-delay", "0"], { cpus: 4, platform: "win32" }).gpuDelay).toBe(0);
   });
 
   it("rejects bad numbers and unknown options with a message", () => {

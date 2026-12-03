@@ -10,6 +10,10 @@
  * accepted: it says how long, not why. Or use the harness's own waits (`app.waitFor`,
  * `app.expectChange`, `app.settle`), which are bounded by those same constants.
  *
+ * A poll reached another way is refused too, since its bound can't be followed: destructured
+ * (`const { waitFor } = vi`), through an alias (`import { vi as v }`) or a computed name
+ * (`vi['waitFor']`); so are options with a spread or a second `timeout`, which may undo the bound.
+ *
  * The scan reads the source with comments removed and string contents masked, so a call split
  * over lines counts like a one-line one; a finding is reported at the line of the call.
  */
@@ -19,6 +23,9 @@ import { maskStrings, matchClose, splitTop } from "./sleep-scan.js";
 export type DefaultWait = { line: number; problem: string };
 
 const POLL = /\b(vi\s*\.\s*(?:waitFor|waitUntil)|expect\s*\.\s*poll)\b/g;
+const DESTRUCTURE = /\{([^{}]*)\}\s*=\s*(vi|expect)\b/g;
+const ALIAS = /\bvi\s+as\s+([\w$]+)/g;
+const BRACKET = /\b(vi|expect)\s*\[/g;
 
 /** The names `export const NAME_WAIT_MS =` in the harness source: the bounds a poll may use. */
 export function waitBounds(harnessSource: string): Set<string> {
@@ -32,6 +39,24 @@ export function findDefaultWaits(source: string, bounds: Set<string>): DefaultWa
   const s = maskStrings(source);
   const lineOf = (i: number) => s.slice(0, i).split("\n").length;
   const out: DefaultWait[] = [];
+  // other ways to reach a poll, under a name or spelling the scan below does not follow
+  for (const m of s.matchAll(DESTRUCTURE)) {
+    if (/\b(?:waitFor|waitUntil|poll)\b/.test(m[1] ?? ""))
+      out.push({
+        line: lineOf(m.index ?? 0),
+        problem: `a poll destructured from ${m[2]} (its bound can't be checked)`,
+      });
+  }
+  for (const m of s.matchAll(ALIAS))
+    out.push({
+      line: lineOf(m.index ?? 0),
+      problem: `vi imported as ${m[1]} (its polls can't be checked)`,
+    });
+  for (const m of s.matchAll(BRACKET))
+    out.push({
+      line: lineOf(m.index ?? 0),
+      problem: `${m[1]}[...] (a poll reached by a computed name can't be checked)`,
+    });
   for (const m of s.matchAll(POLL)) {
     const at = m.index ?? 0;
     const name = (m[1] ?? "").replace(/\s+/g, "");
@@ -66,6 +91,17 @@ export function findDefaultWaits(source: string, bounds: Set<string>): DefaultWa
       continue;
     }
     const props = splitTop(opts.slice(1, -1), ",").map((p) => p.trim());
+    if (props.some((p) => p.startsWith("..."))) {
+      out.push({
+        line: lineOf(at),
+        problem: `${name}'s options spread another object (it may set the timeout)`,
+      });
+      continue;
+    }
+    if (props.filter((p) => /^timeout\b/.test(p)).length > 1) {
+      out.push({ line: lineOf(at), problem: `${name}'s options name timeout twice` });
+      continue;
+    }
     const timeout = props.find((p) => /^timeout\b/.test(p));
     const value = timeout?.match(/^timeout\s*:\s*([\w$]+)$/)?.[1];
     if (!timeout) {
