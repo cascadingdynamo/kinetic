@@ -21,6 +21,12 @@ const MENU_WINDOW =
   "listed with it.";
 
 export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
+  "apps/desktop/test/integration/app-driver.ts": {
+    reason:
+      "KINETIC_TEST_LIBRARY_DELAY_MS: the time is the point, a library read made slow on " +
+      "purpose (a slow disk), so the chooser's first open is tested against a late read.",
+    lines: ["await new Promise((r) => setTimeout(r, ms));"],
+  },
   "apps/desktop/test/integration/app-checks.test.ts": {
     reason:
       "deliberate timing, in the page, where the time is the measurement: the announce test's " +

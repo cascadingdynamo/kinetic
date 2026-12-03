@@ -12,6 +12,8 @@ import {
   resetZoneLibrary,
   subscribeZoneSets,
   userSetIds,
+  whenZoneLibraryLoaded,
+  zoneLibraryLoaded,
   zoneSet,
   zoneSets,
 } from "../../src/ui/safe-zones/library.js";
@@ -187,6 +189,33 @@ describe("the zone registry", () => {
     await first;
     expect(zoneSet("user.tv")).toBeUndefined();
     expect(listOutput()).toHaveLength(0);
+  });
+
+  it("an older read still lands while the newer one is out (the launch read is not thrown away)", async () => {
+    let release: (f: SafeZoneFile[]) => void = () => {};
+    const slow = () => new Promise<SafeZoneFile[]>((r) => (release = r));
+    const launch = loadZoneLibrary(read([{ file: "tv.json", json: TV }]));
+    const reopen = loadZoneLibrary(slow);
+    await launch;
+    expect(zoneSet("user.tv")?.name).toBe("TV");
+    release([{ file: "tv.json", json: TV }]);
+    await reopen;
+    expect(zoneSet("user.tv")?.name).toBe("TV");
+  });
+
+  it("says when the first read has finished, failed reads too", async () => {
+    expect(zoneLibraryLoaded()).toBe(false);
+    let loaded = false;
+    void whenZoneLibraryLoaded().then(() => {
+      loaded = true;
+    });
+    await loadZoneLibrary(async () => {
+      throw new Error("no folder");
+    });
+    expect(zoneLibraryLoaded()).toBe(true);
+    await Promise.resolve();
+    expect(loaded).toBe(true);
+    await whenZoneLibraryLoaded();
   });
 
   it("tells subscribers when the sets change", async () => {

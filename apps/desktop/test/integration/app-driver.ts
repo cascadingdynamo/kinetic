@@ -62,6 +62,29 @@ const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
 
+// Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
+// the first read waits the first value, each later read the next, the last value repeats (the
+// chooser's first open must still show the user's sets while the launch's read is out).
+const libraryDelays = (process.env.KINETIC_TEST_LIBRARY_DELAY_MS ?? "")
+  .split(",")
+  .filter((v) => v !== "")
+  .map(Number);
+if (libraryDelays.length > 0) {
+  let reads = 0;
+  const handle = ipcMain.handle.bind(ipcMain);
+  ipcMain.handle = (channel, listener) =>
+    handle(
+      channel,
+      channel !== "library:safeZones"
+        ? listener
+        : async (...args) => {
+            const ms = libraryDelays[Math.min(reads++, libraryDelays.length - 1)] ?? 0;
+            await new Promise((r) => setTimeout(r, ms));
+            return await listener(...args);
+          },
+    );
+}
+
 // Main's work in progress, for the harness's whenSettled(): counted from before the app starts.
 const mainWork = workTracker();
 trackMainWork(mainWork, ipcMain, SettingsStore);

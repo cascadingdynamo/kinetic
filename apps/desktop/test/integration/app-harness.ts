@@ -222,6 +222,9 @@ export async function launchApp(o: {
   openTimeoutMs?: number;
   /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
   openDelayMs?: number;
+  /** Reads of the safe zones library answer this much later (a slow disk): the first read waits
+      the first value, each later one the next, the last repeating. */
+  libraryDelayMs?: number[];
   /** Test of the harness only: its GPU process is held this long at its start (Linux). */
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
@@ -251,6 +254,7 @@ export async function launchApp(o: {
       ...(o.testHooks === false ? { KINETIC_TEST_HOOKS: "0" } : {}),
       ...(o.mode === "hidden" ? { KINETIC_WINDOW_MODE: "hidden" } : {}),
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
+      ...(o.libraryDelayMs ? { KINETIC_TEST_LIBRARY_DELAY_MS: o.libraryDelayMs.join(",") } : {}),
     },
   }).catch((e: unknown) => {
     dropOwnDir();

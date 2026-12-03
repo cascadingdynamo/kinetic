@@ -318,6 +318,32 @@ describe("safe zones: library and keyboard", () => {
     expect(await a.ui(labels)).toContain("Later Kit");
   }, 90000);
 
+  it("the first open shows your sets while the launch's library read is still out, and no row moves after", async () => {
+    // The launch's read takes 4 s; the chooser's own read on open 400 ms (over FRESH_WAIT_MS,
+    // inside FIRST_WAIT_MS). It used to open with the built-ins alone and keep them.
+    const files = { "a.json": userSet("Mine A"), "b.json": userSet("Mine B") };
+    const { dir } = profile(files);
+    const a = await launchApp({
+      size: [1280, 800],
+      folder: EXAMPLE_PROJECT,
+      userDataDir: dir,
+      libraryDelayMs: [4000, 400],
+    });
+    apps.push(a);
+    await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "project open" });
+    const LOOK = `JSON.stringify({ labels: [...${MENU}.querySelectorAll('[role^=menuitem]')].map((i) => i.textContent), top: Math.round(${MENU}.getBoundingClientRect().top) })`;
+    await a.ui(`${BUTTON}.click()`);
+    await a.waitFor(`!!${MENU} && getComputedStyle(${MENU}).visibility !== "hidden"`, {
+      label: "Safe Zones menu open",
+    });
+    const first = (await a.ui(LOOK)) as string;
+    expect(first).toContain("Mine A");
+    expect(first).toContain("Mine B");
+    // the launch's read lands later: the open menu stays as it was
+    await a.whenSettled();
+    expect(await a.ui(LOOK)).toBe(first);
+  }, 90000);
+
   it("a long chooser scrolls inside the space above the button, never covering it", async () => {
     const files: Record<string, unknown> = {};
     for (let i = 10; i < 50; i++) files[`set-${i}.json`] = userSet(`Set ${i}`);
