@@ -1578,9 +1578,12 @@ describe.each([
 });
 
 /**
- * The dock torn down mid-drag (the Dock's effect cleanup calls `unmount`): the drag ends as a
- * cancel with no overlay left over and none made anew, the page's drag state is cleared, and
- * nothing is logged. Last in its own window: the dock is gone afterwards.
+ * The dock torn down mid-drag the way React does it: the app's root unmounts, so the Dock's
+ * effect cleanup calls `layout.unmount()` while React is committing. Nothing there may flush a
+ * render (the drag's chip drop is a flushSync) or unmount a React root synchronously (the drag
+ * overlay's, the tab menu host's): React's dev build logs both. The drag ends as a cancel, no
+ * overlay is left over or made anew, and the page's drag state is cleared. Its own window: the
+ * app is gone afterwards.
  */
 describe("unmounting the dock mid-drag", () => {
   let a: AppHarness;
@@ -1595,7 +1598,7 @@ describe("unmounting the dock mid-drag", () => {
     await a?.quit();
   });
 
-  it("with the chip drawn in another strip: overlay, chip room and drag state all go, no errors", async () => {
+  it("with the chip drawn in another strip: React logs nothing; overlay, chip room and drag state all go", async () => {
     const from = await ui<Pt>(tabPoint("checks"));
     const to = await ui<Pt>(tabPoint("preview"));
     void a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
@@ -1603,20 +1606,24 @@ describe("unmounting the dock mid-drag", () => {
       void a.input({ type: "mouseMove", x: p[0], y: p[1], modifiers: ["leftbuttondown"] });
     await a.waitFor(
       `${L}.pendingDrop()?.drop.k === "tab" && !!document.querySelector('.is-making-room')`,
-      {
-        label: "the chip in Preview's strip",
-      },
+      { label: "the chip in Preview's strip" },
     );
-    await a.ui(`${L}.unmount(); true`);
+    // React's dev warnings go to console.error: keep every one the unmount logs
+    await a.ui(`(() => { window.__logged = []; const was = console.error;
+      console.error = (...args) => { window.__logged.push(args.map(String).join(' ')); was.apply(console, args); };
+      window.__kineticTest.unmountApp(); return true; })()`);
+    await a.settle();
+    expect(await ui("window.__logged")).toEqual([]);
     expect(
-      await ui(`({ layers: document.querySelectorAll('.k-drag-layer').length,
+      await ui(`({ dock: !!document.querySelector('[data-dock]'),
+        layers: document.querySelectorAll('.k-drag-layer, .k-layout-layer').length,
         dragging: document.body.classList.contains('k-dragging') || document.body.hasAttribute('data-dragging'),
-        lifted: document.querySelectorAll('.is-lifted').length,
-        room: document.querySelectorAll('.is-making-room').length })`),
-    ).toEqual({ layers: 0, dragging: false, lifted: 0, room: 0 });
+        lifted: document.querySelectorAll('.is-lifted').length })`),
+    ).toEqual({ dock: false, layers: 0, dragging: false, lifted: 0 });
     void a.input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
     await a.settle();
     expect(await ui("document.querySelectorAll('.k-drag-layer').length")).toBe(0);
+    expect(await ui("window.__logged")).toEqual([]);
     expect(await a.errors()).toEqual([]);
   });
 });

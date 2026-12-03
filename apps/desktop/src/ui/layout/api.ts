@@ -702,9 +702,12 @@ export const layout = {
 
   /** Tears the dock down (tests, hot reload). */
   unmount(): void {
-    // the overlay goes before the drag: this runs in the Dock's effect cleanup, where the
-    // drag's end must not flush a render into it (its chip drop is a flushSync)
-    overlay?.dispose();
+    // This runs in the Dock's effect cleanup, inside React's commit: nothing here may flush a
+    // render or unmount a React root synchronously (React warns of both, and the root's unmount
+    // could race the commit). So the overlay is let go before the drag ends (the drag's end then
+    // skips its chip drop, a flushSync, and its snap-back), and its root and the menu host's are
+    // unmounted in a microtask, as the panel hosts are.
+    const o = overlay;
     overlay = null;
     drag?.cancel("blur");
     drag = null;
@@ -712,9 +715,13 @@ export const layout = {
     offPanels = null;
     hoverListeners.delete(previewHovered);
     menuWatch?.();
-    menuHost?.root.unmount();
-    menuHost?.el.remove();
+    const m = menuHost;
     menuHost = null;
+    queueMicrotask(() => {
+      o?.dispose();
+      m?.root.unmount();
+      m?.el.remove();
+    });
     dock?.dispose();
     dock = null;
   },
