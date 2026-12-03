@@ -1,6 +1,6 @@
 # M3 Editing: design
 
-**Status:** draft, 2026-12-03. Waiting on the owner's answers to [Open questions](#open-questions-for-the-owner); everything else here is a builder call that the owner can overrule. The task plan comes after the answers.
+**Status:** approved by the owner, 2026-12-03 ([answers](#owner-answers-2026-12-03)). The task plan comes next.
 
 **Reads with:** the approved scope [2026-12-03-m3-scope.md](2026-12-03-m3-scope.md) (the item list and the owner's decisions; not repeated here), the foundation spec [§7](2026-11-30-video-app-foundation-design.md#7-architecture) (§7.1 format rules, §7.4 operations and history, §7.5 outside edits, §7.6 panels), the settings spec [2026-12-01-settings-design.md](2026-12-01-settings-design.md) and [ADR 0009](../../decisions/0009-settings-registry.md) (the first operation, Ctrl+Z, byte-exact undo), [ADR 0007](../../decisions/0007-extension-api.md) (the extension API) and issue [#71](https://github.com/cascadingdynamo/kinetic/issues/71) (the Inspector).
 
@@ -269,57 +269,17 @@ Ordered; the count is not a promise. Each line: what ships, and why it is groupe
 9. **Live Checks filters and the props hint** (L): view and checks only, no file risk; batched.
 10. **Snapshots browse and restore** (R, #61): restore rewrites project and code files, so alone.
 
-## Open questions for the owner
+## Owner answers (2026-12-03)
 
-Only things the scope didn't decide. Each has a recommendation; any answer works with the design.
+All ten open questions were answered with the recommended option, and every builder call listed in this spec was accepted.
 
-1. **When does an old project get upgraded to the new format?**
-   - **Recommended: the first time you change something.** Opening an old project to look at it leaves the file alone; the backup is made just before the first change.
-   - When you open it (the backup is made then, even if you only look).
-   - Ask each time with a small prompt.
-
-2. **When does the Code panel save what you type?**
-   - **Recommended: after you stop typing for about half a second, and when you click away.** Each save is one Undo step and the preview updates.
-   - On every keystroke (the preview rebuilds constantly; Undo steps are tiny).
-   - Only when you press Ctrl+S (the rest of the app saves on its own, so this would be the one exception).
-
-3. **You are typing in the Code panel and another program (an AI or your text editor) changes the same file. What happens?**
-   - **Recommended: if you changed different lines, both are kept. If you changed the same lines, the other program's version stays and your typing is one Undo away, with a notice saying so.**
-   - Your typing always wins; the other program's change is one Undo away.
-   - Kinetic stops and shows both versions side by side for you to pick.
-
-4. **Where do the video settings (size, fps, length, background) live?** The Inspector could show them when nothing is selected, but the Settings dialog's Project tab already lists them, and the same thing in two places is what you dislike.
-   - **Recommended: Settings dialog only** (rows become editable as planned in #107); with nothing selected the Inspector shows an empty state.
-   - Inspector only, when nothing is selected; the rows leave the Settings dialog.
-   - Both.
-
-5. **Ripple and magnet on the Timeline (#11).**
-   - **Recommended: a magnet button that turns snapping on and off (on by default), and ripple as separate commands** (for example "delete and close the gap"), so there is no ripple mode to forget about.
-   - A ripple mode button: while on, every delete and trim closes gaps.
-   - A main track that always closes gaps (like CapCut), other tracks free.
-
-6. **"Linked audio" and groups (#11).** Kinetic has no camera clips yet, so audio isn't attached to any video by itself.
-   - **Recommended: groups only.** Select clips and group them; they then select and move together. Linking audio to a visual clip is just a group of two.
-   - Groups, plus a separate "link" that also trims together.
-   - Neither until camera footage (#9) is decided.
-
-7. **Which modifiers (stackable effects in the Inspector's Add modifier list) ship in M3?**
-   - **Recommended: two, Shadow and Blur**, enough to prove the list, the on/off boxes and the order; more come as plugins or later.
-   - None: the list and its door for plugins only.
-   - A bigger set: Shadow, Blur, Glow, Colour adjust.
-
-8. **When a value is animated and you change it at a frame with no keyframe, what happens?**
-   - **Recommended: a keyframe is added there** (After Effects and Premiere work this way).
-   - Nothing changes until you press the keyframe button first (Blender's default).
-   - The nearest keyframe changes.
-
-9. **Handles on the Preview for a component that doesn't say how big it is.**
-   - **Recommended: a small move, rotate and scale handle at its anchor point**, and a full box around components that do say their size (all built-ins will).
-   - A box around the whole video frame.
-   - No handles until the component says its size.
-
-10. **Lock, hide and mute on tracks (#55): saved with the project?**
-    - **Recommended: lock, hide and mute are saved in the project (an AI sees them too, and export leaves out hidden and muted tracks); solo is only for previewing, not saved and not exported.**
-    - All four only for previewing; export always includes everything.
-    - All four saved, solo also changes the export.
-
+1. An old project is upgraded the first time you change something; just looking leaves the file alone. The backup is made just before that first change.
+2. The Code panel saves about half a second after you stop typing, and when you click away. Each save is one Undo step.
+3. When another program changes a file you are typing in: different lines, both are kept; same lines, the other program's version stays and your typing is one Undo away, with a notice.
+4. Video settings live in Settings only (#107 makes the rows editable); with nothing selected the Inspector shows an empty state.
+5. A magnet button (snapping, on by default); ripple is separate commands such as "Delete and close the gap", with no ripple mode.
+6. Groups only: grouped clips select and move together; linking audio to a visual clip is a group of two.
+7. M3 ships two modifiers, Shadow and Blur.
+8. Changing an animated value at a frame with no keyframe adds a keyframe there.
+9. A component that doesn't declare its size gets a small move, rotate and scale handle at its anchor; components that do get a full box.
+10. Track lock, hide and mute are saved in the project (export leaves out hidden and muted tracks); solo is preview-only.
