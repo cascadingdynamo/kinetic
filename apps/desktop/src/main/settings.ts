@@ -110,9 +110,10 @@ async function loadFiles(
   // each keeps a backup to fall back on (`readJsonFile`)
   const onBackupError = (file: string, e: unknown) =>
     log("Could not write a settings backup", { file, error: reasonOf(e) });
-  const user = await KeyedFile.load(dir, "settings.json", io, { backup: true, onBackupError });
-  const machine = await KeyedFile.load(dir, "machine.json", io, { backup: true, onBackupError });
-  const state = await StateStore.load(dir, io, onBackupError);
+  const options = { backup: true, onBackupError, log };
+  const user = await KeyedFile.load(dir, "settings.json", io, options);
+  const machine = await KeyedFile.load(dir, "machine.json", io, options);
+  const state = await StateStore.load(dir, io, onBackupError, log);
   const notices: Notice[] = [];
   for (const n of [user.notice, machine.notice, state.notice])
     if (n !== undefined && !notices.some((m) => sameNotice(m, n))) notices.push(n);
@@ -231,24 +232,24 @@ export class SettingsService {
     stores.machine.onReloaded = () => this.announce("machine");
   }
 
-  private noticeSaid = false;
+  /** The late notices already said (each once a session, whichever file raised it). */
+  private readonly noticesSaid = new Set<string>();
   private readonly noticeListeners = new Set<(notice: Notice) => void>();
-  private noticeWaiting: Notice | undefined;
+  private readonly noticesWaiting: Notice[] = [];
 
-  /** One notice after the start, once a session (a file still locked after 30 s). */
+  /** A notice after the start (a file still locked after 30 s, changes set aside), each kind
+      once a session. */
   private lateNotice(n: Notice): void {
-    if (this.noticeSaid) return;
-    this.noticeSaid = true;
-    if (this.noticeListeners.size === 0) this.noticeWaiting = n;
+    if (this.noticesSaid.has(n.key)) return;
+    this.noticesSaid.add(n.key);
+    if (this.noticeListeners.size === 0) this.noticesWaiting.push(n);
     for (const l of this.noticeListeners) l(n);
   }
 
-  /** Calls `cb` with a notice raised after the start (one held back until someone listens). */
+  /** Calls `cb` with each notice raised after the start (those raised before it listens too). */
   onNotice(cb: (notice: Notice) => void): () => void {
     this.noticeListeners.add(cb);
-    const waiting = this.noticeWaiting;
-    this.noticeWaiting = undefined;
-    if (waiting) cb(waiting);
+    for (const n of this.noticesWaiting.splice(0)) cb(n);
     return () => this.noticeListeners.delete(cb);
   }
 

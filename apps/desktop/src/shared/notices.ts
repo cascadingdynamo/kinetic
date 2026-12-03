@@ -16,6 +16,7 @@ export type Notice =
   | { key: "settings.notice.backupUsed" }
   | { key: "settings.notice.backupUnsaved" }
   | { key: "settings.notice.locked" }
+  | { key: "settings.notice.pendingStale" }
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
   | { key: "settings.notice.badValues" }
@@ -43,6 +44,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
       return t("settings.notice.backupUnsaved");
     case "settings.notice.locked":
       return t("settings.notice.locked");
+    case "settings.notice.pendingStale":
+      return t("settings.notice.pendingStale");
     case "settings.notice.unreadable":
       return t("settings.notice.unreadable");
     case "settings.notice.notUpdated":

@@ -88,6 +88,11 @@ export const en = {
     slot: "toast",
     note: "Warning toast, at most once a session: another program (often an antivirus scanner or a sync tool) has held a settings file for 30 seconds. Kinetic keeps the changes made meanwhile in a separate file and puts them in the settings file once it can read it again.",
   },
+  "settings.notice.pendingStale": {
+    text: "Settings changed elsewhere, so recent changes were set aside",
+    slot: "toast",
+    note: "Warning toast, at most once a session: while a settings file was held by another program, Kinetic kept the changes made meanwhile in a separate file; then the settings file was changed by something else (another copy or version of Kinetic, an editor). Kinetic uses that file as it is and keeps the earlier changes in a separate file (.pending.stale) instead of applying them.",
+  },
   "settings.notice.reset": {
     text: "Settings were damaged and reset to defaults; a copy was kept",
     slot: "toast",

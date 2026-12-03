@@ -7,7 +7,6 @@
  * are kept. Loading never stops the app.
  */
 
-import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
@@ -20,19 +19,21 @@ import {
   WriteQueue,
   writeJsonAtomic,
   writeJsonSync,
-  writeNewFile,
 } from "./keyed-file.js";
 import {
-  addToPending,
+  APPLIED_FIELD,
   applyPending,
-  emptyPending,
+  isStale,
   LOCKED_NOTICE,
-  LockWatch,
-  type PendingChanges,
-  readPending,
+  newRecord,
+  PendingLock,
+  type PendingLog,
+  type PendingRecord,
   removePending,
-  writePending,
-  writePendingSync,
+  STALE_NOTICE,
+  setAsideStale,
+  stampOf,
+  startPending,
 } from "./pending-file.js";
 
 const NAME = "state.json";
@@ -65,8 +66,9 @@ export class StateStore {
   /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
   private readonly pending: Partial<AppState>[] = [];
   /** While the file is locked: this session's changes (in `state.json.pending`) and the watch. */
-  private lock: { changes: PendingChanges; watch: LockWatch } | undefined;
-  /** A notice that comes after the start (the file still locked after 30 s). */
+  private lock: PendingLock | undefined;
+  private log: PendingLog | undefined;
+  /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
   onLateNotice: ((notice: Notice) => void) | undefined;
 
   private constructor(
@@ -84,6 +86,7 @@ export class StateStore {
     dir: string,
     ioPart: Partial<SettingsIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
+    log?: PendingLog,
   ): Promise<{ store: StateStore; notice?: Notice }> {
     const io = ioOf(ioPart);
     const read = await readJsonFile(dir, NAME, parseState, {
@@ -92,9 +95,10 @@ export class StateStore {
       ...(onBackupError ? { onBackupError } : {}),
     });
     const r = StateStore.from(dir, io, read);
+    r.store.log = log;
     // changes left from a session that ended while the file was locked
-    await r.store.takePending();
-    return r;
+    const notice = await r.store.startUp(read.kind === "locked");
+    return notice && !r.notice ? { ...r, notice } : r;
   }
 
   private static from(
@@ -104,17 +108,17 @@ export class StateStore {
   ): { store: StateStore; notice?: Notice } {
     const defaults = () => structuredClone(DEFAULT_STATE);
     switch (read.kind) {
-      case "locked": {
-        const store = new StateStore(
-          dir,
-          read.value?.state ?? defaults(),
-          read.value?.kept ?? {},
-          io,
-          false,
-        );
-        store.watchLock();
-        return { store };
-      }
+      case "locked":
+        // `startUp` begins the watch
+        return {
+          store: new StateStore(
+            dir,
+            read.value?.state ?? defaults(),
+            read.value?.kept ?? {},
+            io,
+            false,
+          ),
+        };
       case "ok":
         return { store: new StateStore(dir, read.value.state, read.value.kept, io, false) };
       case "missing":
@@ -154,71 +158,89 @@ export class StateStore {
     this.kept = r.kept;
   }
 
-  /** The file is locked: changes go to the pending file until a background read succeeds. */
-  private watchLock(): void {
-    this.lock = {
-      changes: emptyPending(),
-      watch: new LockWatch(
+  /** `raw` with `record`'s changes on top and its id recorded (applied once only). */
+  private static withPending(raw: Record<string, unknown>, record: PendingRecord) {
+    return { ...applyPending(raw, record.changes), [APPLIED_FIELD]: record.id };
+  }
+
+  /** At the start: as `KeyedFile`'s (a pending file applied, set aside or skipped; a lock's watch). */
+  private async startUp(locked: boolean): Promise<Notice | undefined> {
+    const found = await startPending(
+      this.path,
+      this.raw()[APPLIED_FIELD],
+      locked,
+      this.io,
+      this.log,
+    );
+    if (locked) {
+      const record = found.kind === "apply" ? found.record : newRecord(await stampOf(this.path));
+      if (found.kind === "apply") this.adopt(applyPending(this.raw(), record.changes));
+      this.lock = new PendingLock(
         this.path,
         this.io,
+        record,
+        found.kind === "apply",
         (bytes) => this.writes.run(() => this.lockFreed(bytes)),
         () => this.onLateNotice?.(LOCKED_NOTICE),
-      ),
-    };
+      );
+      return undefined;
+    }
+    if (found.kind === "stale") return STALE_NOTICE;
+    if (found.kind !== "apply") return undefined;
+    const raw = StateStore.withPending(this.raw(), found.record);
+    if (!this.memoryOnly) {
+      try {
+        await writeJsonAtomic(this.dir, NAME, raw, this.io);
+      } catch {
+        // the pending file stays, and the next start tries again
+        this.adopt(raw);
+        return undefined;
+      }
+      await removePending(this.path, this.io, this.log);
+    }
+    this.adopt(raw);
+    return undefined;
   }
 
   /** Ends the background reads of a locked file (the app quits); the pending file stays. */
   stop(): void {
-    this.lock?.watch.stop();
+    this.lock?.stop();
   }
 
-  /** At the start: a pending file's changes on top, saved (unless locked or memory-only). */
-  private async takePending(): Promise<void> {
-    const changes = await readPending(this.path);
-    if (!changes) return;
-    const raw = applyPending(this.raw(), changes);
-    if (this.lock) this.lock.changes = changes;
-    if (this.lock || this.memoryOnly) {
-      this.adopt(raw);
-      return;
-    }
-    try {
-      await writeJsonAtomic(this.dir, NAME, raw, this.io);
-      await removePending(this.path);
-    } catch {
-      // the pending file stays, and the next start tries again
-    }
-    this.adopt(raw);
-  }
-
-  /** The locked file read again (in the write queue): its fields with this session's changes on
-      top are saved and the pending file deleted. False to try later. */
+  /** The locked file read again (in the write queue): as `KeyedFile`'s. False to try later. */
   private async lockFreed(bytes: Buffer): Promise<boolean> {
     const lock = this.lock;
     if (!lock) return true;
-    let base: Record<string, unknown> | undefined;
+    let read: Record<string, unknown> | undefined;
     try {
       const json = parseJsonText(bytes);
-      if (parseState(json)) base = json as Record<string, unknown>;
+      if (parseState(json)) read = json as Record<string, unknown>;
     } catch {
       // not JSON: below
     }
     let raw: Record<string, unknown>;
-    if (base) raw = applyPending(base, lock.changes);
+    let stale = false;
+    if (read && lock.written && (await isStale(lock.record, this.path))) {
+      await setAsideStale(this.path, this.io, this.log);
+      stale = true;
+      raw = read;
+    } else if (read) raw = lock.written ? StateStore.withPending(read, lock.record) : read;
     else {
-      // broken: kept as .corrupt; what this session uses takes its place
-      const target = await fsp.realpath(this.path);
-      await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
-      raw = this.raw();
+      // broken: kept as .corrupt (once); what this session uses replaces it
+      await lock.keepCorrupt(bytes);
+      raw = lock.written ? { ...this.raw(), [APPLIED_FIELD]: lock.record.id } : this.raw();
     }
-    try {
-      await writeJsonAtomic(this.dir, NAME, raw, this.io);
-    } catch {
-      return false;
+    if (raw !== read) {
+      try {
+        await writeJsonAtomic(this.dir, NAME, raw, this.io);
+      } catch {
+        return false;
+      }
     }
-    await removePending(this.path).catch(() => {});
+    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
     this.lock = undefined;
     this.adopt(raw);
+    if (stale) this.onLateNotice?.(STALE_NOTICE);
     return true;
   }
 
@@ -249,9 +271,7 @@ export class StateStore {
       for (const key of Object.keys(patch)) delete kept[key];
       if (this.lock) {
         // locked: only this session's changes, beside it; never the file or its backup
-        const changes = addToPending(this.lock.changes, patch);
-        await writePending(this.path, changes, this.io);
-        this.lock.changes = changes;
+        await this.lock.add(patch);
       } else if (!this.memoryOnly)
         await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
       this.current = next;
@@ -291,10 +311,13 @@ export class StateStore {
     }
     if (this.lock) {
       // locked: the changes go beside it
-      let changes = this.lock.changes;
-      for (const p of updates) changes = addToPending(changes, p);
-      if (writePendingSync(this.dir, NAME, changes)) {
-        this.lock.changes = changes;
+      if (
+        this.lock.addSync(
+          this.dir,
+          NAME,
+          updates.map((patch) => ({ patch })),
+        )
+      ) {
         this.current = next;
         this.kept = kept;
       }

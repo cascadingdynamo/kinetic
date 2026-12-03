@@ -10,7 +10,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -50,11 +52,10 @@ const keyed = (values: Record<string, unknown>) =>
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 const realTick = () => new Promise<void>((r) => setImmediate(r));
 
-/** Lets real file steps finish between fake timer steps. */
+/** Lets real file steps finish between fake timer steps (never waits on a fake timer: a try
+    may be waiting on one, such as a pending file's delete being tried again). */
 async function settle() {
-  for (let i = 0; i < 50; i++) await realTick();
-  await whenLockChecksDone();
-  for (let i = 0; i < 50; i++) await realTick();
+  for (let i = 0; i < 100; i++) await realTick();
 }
 
 /** Moves fake time on by `ms`, in small steps. */
@@ -114,7 +115,11 @@ describe("a settings file locked at the start", () => {
     r.file.onReloaded = () => reloaded++;
 
     await run(r.file.set("n.e.w", 3));
-    expect(json("settings.json.pending")).toEqual({ version: 1, set: { "n.e.w": 3 }, removed: [] });
+    expect(json("settings.json.pending")).toMatchObject({
+      version: 1,
+      set: { "n.e.w": 3 },
+      removed: [],
+    });
     expect(json("settings.json").values).toEqual({ "a.b.c": 1, "x.y.z": 2 });
     expect(json("settings.json.backup").values).toEqual({ "a.b.c": 1 });
 
@@ -149,7 +154,11 @@ describe("a settings file locked at the start", () => {
     locked.add("settings.json");
     const r = await loadUser();
     await run(r.file.remove("d.e.f"));
-    expect(json("settings.json.pending")).toEqual({ version: 1, set: {}, removed: ["d.e.f"] });
+    expect(json("settings.json.pending")).toMatchObject({
+      version: 1,
+      set: {},
+      removed: ["d.e.f"],
+    });
     locked.clear();
     const merged = () => !existsSync(join(dir, "settings.json.pending"));
     expect(await advanceUntil(merged, 20_000)).toBe(true);
@@ -233,5 +242,136 @@ describe("the settings service with a locked file", () => {
     // stopped: machine.json was never read again
     expect(changed).toEqual([["user", undefined]]);
     expect(notices).toHaveLength(1);
+  });
+});
+
+describe("a pending file applied once, and only onto the file it was made for", () => {
+  const pendingOf = () => join(dir, "settings.json.pending");
+  const later = (path: string, s: number) => {
+    const t = new Date(Date.now() + s * 1000);
+    utimesSync(path, t, t);
+  };
+
+  it("a merge whose pending file can't be deleted is never applied again (P1)", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    locked.add("settings.json");
+    let rmFails = true;
+    const logged: string[] = [];
+    const io2 = {
+      ...io,
+      rm: async (path: string) => {
+        if (rmFails && path === pendingOf())
+          throw Object.assign(new Error("in use"), { code: "EPERM" });
+        rmSync(path, { force: true });
+      },
+    };
+    const options = { backup: true, log: (m: string) => logged.push(m) };
+    const r = await run(KeyedFile.load(dir, "settings.json", io2, options));
+    await run(r.file.set("a.b.c", 2));
+    locked.clear();
+    const merged = () => json("settings.json").values["a.b.c"] === 2;
+    expect(await advanceUntil(merged, 20_000)).toBe(true);
+    await advance(5000);
+    expect(existsSync(pendingOf())).toBe(true);
+    expect(json("settings.json").pendingApplied).toBe(json("settings.json.pending").id);
+    expect(logged).toContain("Could not delete a settings pending file");
+    // a newer value after the merge is the one kept
+    await run(r.file.set("a.b.c", 3));
+    r.file.stop();
+    rmFails = false;
+    const next = await run(KeyedFile.load(dir, "settings.json", io2, options));
+    expect(next.file.values()).toEqual({ "a.b.c": 3 });
+    expect(json("settings.json").values).toEqual({ "a.b.c": 3 });
+    expect(existsSync(pendingOf())).toBe(false);
+  });
+
+  it("the file rewritten elsewhere while locked (v0.7): the changes are set aside, not applied", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    locked.add("settings.json");
+    const r = await loadUser();
+    const notices: unknown[] = [];
+    let reloaded = 0;
+    r.file.onLateNotice = (n) => notices.push(n);
+    r.file.onReloaded = () => reloaded++;
+    await run(r.file.set("n.e.w", 3));
+    writeFileSync(join(dir, "settings.json"), keyed({ "x.y.z": 9 }));
+    later(join(dir, "settings.json"), 60);
+    locked.clear();
+    expect(await advanceUntil(() => reloaded > 0, 20_000)).toBe(true);
+    expect(r.file.values()).toEqual({ "x.y.z": 9 });
+    expect(json("settings.json").values).toEqual({ "x.y.z": 9 });
+    expect(existsSync(pendingOf())).toBe(false);
+    expect(json("settings.json.pending.stale").set).toEqual({ "n.e.w": 3 });
+    expect(notices).toEqual([{ key: "settings.notice.pendingStale" }]);
+  });
+
+  it("the same at the next start: the pending file is set aside, with the notice", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    writeFileSync(join(dir, "settings.json.pending.stale"), "an earlier one");
+    locked.add("settings.json");
+    const first = await loadUser();
+    await run(first.file.set("n.e.w", 3));
+    first.file.stop();
+    writeFileSync(join(dir, "settings.json"), keyed({ "x.y.z": 9 }));
+    later(join(dir, "settings.json"), 60);
+    locked.clear();
+    const next = await loadUser();
+    expect(next.notice).toEqual({ key: "settings.notice.pendingStale" });
+    expect(next.file.values()).toEqual({ "x.y.z": 9 });
+    expect(existsSync(pendingOf())).toBe(false);
+    expect(readFileSync(join(dir, "settings.json.pending.stale"), "utf8")).toBe("an earlier one");
+    expect(json("settings.json.pending.stale.2").set).toEqual({ "n.e.w": 3 });
+  });
+
+  it("a broken file found when the lock clears is copied to .corrupt once, however many tries (Min2)", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "a.b.c": 1 }));
+    locked.add("settings.json");
+    let renames = 0;
+    const io2 = {
+      ...io,
+      rename: async (from: string, to: string) => {
+        if (to === join(dir, "settings.json") && renames++ < 3)
+          throw Object.assign(new Error("no"), { code: "EIO" });
+        renameSync(from, to);
+      },
+    };
+    const r = await run(KeyedFile.load(dir, "settings.json", io2, { backup: true }));
+    await run(r.file.set("n.e.w", 3));
+    writeFileSync(join(dir, "settings.json"), "{ broken");
+    locked.clear();
+    const merged = () => !existsSync(pendingOf());
+    expect(await advanceUntil(merged, 60_000)).toBe(true);
+    expect(readdirSync(dir).filter((n) => n.includes(".corrupt"))).toEqual([
+      "settings.json.corrupt",
+    ]);
+    expect(json("settings.json").values).toEqual({ "n.e.w": 3 });
+  });
+});
+
+describe("late notices from the settings service", () => {
+  it("each kind is said once a session, and both kinds are said", async () => {
+    const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+    writeFileSync(join(dir, "settings.json"), keyed({}));
+    writeFileSync(join(dir, "machine.json"), keyed({}));
+    locked.add("settings.json");
+    locked.add("machine.json");
+    const service = new SettingsService(await run(SettingsStores.load(dir, io)));
+    const notices: unknown[] = [];
+    service.onNotice((n) => notices.push(n));
+    await run(service.set("user", "kinetic.appearance.uiScale", 1.25));
+    await advance(31_000);
+    writeFileSync(join(dir, "settings.json"), keyed({ "x.y.z": 1 }));
+    utimesSync(
+      join(dir, "settings.json"),
+      new Date(Date.now() + 60_000),
+      new Date(Date.now() + 60_000),
+    );
+    locked.delete("settings.json");
+    await advance(31_000);
+    service.stop();
+    expect(notices).toEqual([
+      { key: "settings.notice.locked" },
+      { key: "settings.notice.pendingStale" },
+    ]);
   });
 });

@@ -19,6 +19,8 @@ export interface SettingsIo {
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
   /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
   readFile(path: string): Promise<Buffer>;
+  /** Deletes a file (none there is fine): a pending file once its changes are saved. */
+  rm(path: string): Promise<void>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -36,6 +38,7 @@ export const REAL_IO: SettingsIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
   readFile: (path) => fsp.readFile(path),
+  rm: (path) => fsp.rm(path, { force: true }),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -237,4 +240,43 @@ export function writeJsonSync(
     }
     return false;
   }
+}
+
+/**
+ * Moves `from` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over a file there: a
+ * hard link then an unlink (a rename would replace one), or, where links aren't allowed, a rename
+ * to a name that was free. Needs only the folder's permission, not the file's. Returns the name.
+ */
+export async function moveToFree(
+  io: SettingsIo,
+  from: string,
+  nameOf: (n: number) => string,
+  unlink: (path: string) => Promise<void> = (path) => fsp.unlink(path),
+): Promise<string> {
+  for (let n = 1; n < 1000; n++) {
+    const to = nameOf(n);
+    try {
+      await fsp.link(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") continue;
+      // no hard links here (or not for this file): a rename, to a name nothing holds
+      try {
+        await fsp.lstat(to);
+        continue;
+      } catch {
+        await renameWithRetry(io, from, to);
+        return to;
+      }
+    }
+    try {
+      await unlink(from);
+    } catch (e) {
+      // the original stays where it was: no second name for it left behind
+      await fsp.unlink(to).catch(() => {});
+      throw e;
+    }
+    return to;
+  }
+  throw new Error(`no free name for ${from}`);
 }
