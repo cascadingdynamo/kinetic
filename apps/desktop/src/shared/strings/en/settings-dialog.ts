@@ -63,11 +63,6 @@ export const settingsDialog = {
     slot: "tooltip",
     note: "Tooltip of the greyed-out Reset All item: nothing on the shown tab differs from its default.",
   },
-  "settings.dialog.section.changed": {
-    text: "{count, plural, one {# changed setting} other {# changed settings}}",
-    slot: "status",
-    note: "Tooltip and accessible description of the badge (a dot and a number) beside a section name in the Settings dialog. {count} is how many of the section's settings differ from their defaults (1 or more).",
-  },
   "settings.search.label": {
     text: "Search Settings",
     slot: "aria",
@@ -108,15 +103,10 @@ export const settingsDialog = {
     slot: "status",
     note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
   },
-  "settings.row.changed": {
-    text: "Changed; the default is {value}",
-    slot: "tooltip",
-    note: "Tooltip of the dot before a setting's name when its value differs from the default. {value} is the default as shown: 100%, On, English...",
-  },
   "settings.row.reset": {
     text: "Reset to {value}",
     slot: "button",
-    note: "Tooltip and accessible name of the round-arrow button at the end of a changed setting's row. {value} is the default it goes back to: 100%, On, English...",
+    note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to: 100%, On, English...",
   },
   "settings.row.restart": {
     text: "Applies after Kinetic restarts",
@@ -129,9 +119,9 @@ export const settingsDialog = {
     note: "Tooltip of the badge (a computer screen) on a setting kept per computer, such as the editor command; Export Settings… leaves it out.",
   },
   "settings.row.history": {
-    text: "Changed in this project; Ctrl+Z undoes it",
+    text: "Saved in this project; Ctrl+Z undoes a change",
     slot: "status",
-    note: "Tooltip of the badge (a curled arrow) on a changed project setting: the change is in the project's undo history.",
+    note: "Tooltip of the badge (a curled arrow) on every project setting: it is saved in the project, and a change to it is in the project's undo history.",
   },
   "settings.row.extension": {
     text: "Added by the extension “{extension}”",
@@ -146,17 +136,17 @@ export const settingsDialog = {
   "settings.value.on": {
     text: "On",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Changed; the default is On' and 'Reset to On'.",
+    note: "How an on/off setting's default is named in 'Reset to On'.",
   },
   "settings.value.off": {
     text: "Off",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Changed; the default is Off' and 'Reset to Off'.",
+    note: "How an on/off setting's default is named in 'Reset to Off'.",
   },
   "settings.value.empty": {
     text: "Empty",
     slot: "label",
-    note: "How an empty text setting's default is named in 'Changed; the default is Empty' and 'Reset to Empty'.",
+    note: "How an empty text setting's default is named in 'Reset to Empty'.",
   },
   "settings.value.mb": {
     text: "{value, number} MB",

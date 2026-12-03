@@ -3,6 +3,11 @@
  * control each gets, the words it shows for a value, its badges, where it opens, and what a
  * failed save says. The real window is `test/integration/app-settings.test.ts`.
  */
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_SECTIONS, CORE_SETTINGS, coreSetting } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
@@ -24,7 +29,7 @@ import {
   listSettings,
   loadSettings,
 } from "../../src/ui/settings/registry.js";
-import { rowBadges } from "../../src/ui/settings/SettingRow.js";
+import { rowBadges, SettingRow } from "../../src/ui/settings/SettingRow.js";
 import { controlKind, valueText, visibleSections } from "../../src/ui/settings/text.js";
 import { nextSaid, openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 import { useStore } from "../../src/ui/store.js";
@@ -178,18 +183,18 @@ describe("the editor command's error line", () => {
 
 describe("badges", () => {
   it("restart for Language, this computer for the editor command, none for Interface Size", () => {
-    expect(rowBadges(LANGUAGE, false)).toEqual({
+    expect(rowBadges(LANGUAGE)).toEqual({
       restart: "Applies after Kinetic restarts",
       place: null,
       extension: null,
     });
-    expect(rowBadges(EDITOR, false).place).toEqual({
+    expect(rowBadges(EDITOR).place).toEqual({
       kind: "machine",
       words: "Saved on this computer only, not in exported settings",
     });
-    expect(rowBadges(UI_SCALE, true)).toEqual({ restart: null, place: null, extension: null });
+    expect(rowBadges(UI_SCALE)).toEqual({ restart: null, place: null, extension: null });
   });
-  it("history on a changed project setting only; an extension's names its owner", () => {
+  it("history on every project setting, whatever its value; an extension's names its owner", () => {
     const flag = defineSetting({
       id: "acme.prefs.flag",
       section: "video",
@@ -199,9 +204,48 @@ describe("badges", () => {
       title: "settings.section.video",
       since: "0.7.0",
     });
-    expect(rowBadges(flag, false).place).toBeNull();
-    expect(rowBadges(flag, true).place?.kind).toBe("history");
-    expect(rowBadges(flag, true).extension).toBe("Added by the extension “acme”");
+    // what the setting is, never whether its value differs from the default
+    expect(rowBadges(flag).place).toEqual({
+      kind: "history",
+      words: "Saved in this project; Ctrl+Z undoes a change",
+    });
+    expect(rowBadges(flag).extension).toBe("Added by the extension “acme”");
+  });
+});
+
+describe("a row never marks a value as changed from its default", () => {
+  const html = () => renderToStaticMarkup(createElement(SettingRow, { def: INCLUDE }));
+  it("a changed setting has no dot, no changed attribute and no changed words", async () => {
+    files.user[INCLUDE.id] = false;
+    await loadSettings();
+    const out = html();
+    expect(out).not.toMatch(/k-settings-dot|data-changed|Changed; the default/);
+    // the control is described by its description only
+    expect(out).not.toMatch(/-state"/);
+    // reset stays reachable (shown on hover or focus by settings.css)
+    expect(out).toMatch(/data-reset/);
+    expect(out).toMatch(/aria-label="Reset to On"/);
+  });
+  it("a setting at its default has no reset button, its slot kept", () => {
+    const out = html();
+    expect(out).not.toMatch(/data-reset/);
+    expect(out).toMatch(/<span class="k-settings-reset"><\/span>/);
+  });
+  it("the reset button shows only on hover or with the focus in the row, its slot kept", () => {
+    const css = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/settings/settings.css"),
+      "utf8",
+    );
+    // the declarations of the rule whose selector is exactly `sel`
+    const rule = (sel: string) => {
+      const at = css.indexOf(`${sel} {`);
+      return at < 0 ? undefined : css.slice(css.indexOf("{", at) + 1, css.indexOf("}", at));
+    };
+    // hidden at rest by visibility (never display: the slot keeps its width)
+    expect(rule(".k-settings-row:not(:hover, :focus-within) .k-settings-reset")).toMatch(
+      /visibility:\s*hidden/,
+    );
+    expect(css).not.toMatch(/k-settings-reset[^{]*\{[^}]*display:\s*none/);
   });
 });
 
