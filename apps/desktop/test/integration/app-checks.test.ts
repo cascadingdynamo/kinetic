@@ -368,7 +368,9 @@ describe("checks", () => {
       const t = () => {
         seen.add(c.dataset.shown);
         const ms = performance.now() - t0;
-        if (clock === null && ms >= 600) clock = [s().frame - f0, ms];
+        // modulo the length: with loop on, playback may wrap (449 -> 0) inside the window
+        const d = ${STORE}.project.durationFrames;
+        if (clock === null && ms >= 600) clock = [(((s().frame - f0) % d) + d) % d, ms];
         if (clock !== null && (seen.size >= 3 || ms >= ${INPUT_WAIT_MS}))
           done([...clock, seen.size, ms]);
         else requestAnimationFrame(t);
