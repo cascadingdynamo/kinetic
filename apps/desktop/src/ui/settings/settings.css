@@ -129,7 +129,7 @@
   border-radius: var(--k-radius-sm);
 }
 
-/* A switch or a segmented control keeps its own width (its focus ring hugs it). */
+/* A switch keeps its own width (its focus ring hugs it). */
 .k-settings-fit {
   display: flex;
   align-self: flex-start;

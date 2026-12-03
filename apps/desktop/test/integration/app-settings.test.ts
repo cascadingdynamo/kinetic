@@ -52,6 +52,7 @@ const SIZES: [number, number][] = [
 const UI_SCALE = "kinetic.appearance.uiScale";
 const EDITOR = "kinetic.editing.editorCommand";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
+const SYSTEM = "kinetic.output.reportIncludeSystem";
 const row = (id: string) => `[data-settings] [data-setting="${id}"]`;
 const stored = (scope: "user" | "machine", id: string) =>
   `window.kinetic.settings.all().then(s => s.${scope}[${JSON.stringify(id)}] ?? null)`;
@@ -368,6 +369,50 @@ describe("settings dialog", () => {
     await until(app, `!${DIALOG}`);
   });
 
+  it("a label cut by a narrower window gets its whole words as a tooltip; first open measures too", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SYSTEM)} })`);
+    const label = `${row(SYSTEM)} .k-settings-label`;
+    const cut = `(() => { const e = document.querySelector('${label}'); return !!e && e.scrollWidth > e.clientWidth; })()`;
+    await until(app, `!!document.querySelector('${label}')`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    expect(await app.ui(cut)).toBe(false);
+    await app.resize(560, 700);
+    await until(app, cut);
+    // the label now wears its tooltip (the pointer comes after, as a hover would)
+    const tipped = `!!document.querySelector('${label}')?.closest('.k-tip-anchor')`;
+    await until(app, tipped);
+    await hover(app, label);
+    await until(app, `(${tooltip}) === 'Include System Info'`);
+    await app.quit();
+    // opened in a narrow window from the start: measured once it shows
+    app = await launchApp({ size: [560, 700] });
+    await app.ui(`window.__kineticTest.openSettings({ settingId: ${JSON.stringify(SYSTEM)} })`);
+    await until(app, `!!document.querySelector('${label}')`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    expect(await app.ui(cut)).toBe(true);
+    await until(app, `!!document.querySelector('${label}')?.closest('.k-tip-anchor')`);
+    await hover(app, label);
+    await until(app, `(${tooltip}) === 'Include System Info'`);
+  });
+
+  it("Undo in the footer, then Escape at once: the undone reset never comes back as a toast", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await openDialog(app);
+    await click(app, "[data-settings] .k-seclist-item[data-value=output]");
+    await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
+    await click(app, `${row(INCLUDE)} [role=switch]`);
+    await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    await click(app, `${row(INCLUDE)} [data-reset]`);
+    await until(app, "!!document.querySelector('[data-settings-undo]')");
+    await click(app, "[data-settings-undo]");
+    press(app, "Escape");
+    await until(app, `!${DIALOG}`);
+    await until(app, `${stored("user", INCLUDE)}.then(v => v === false)`);
+    await app.settle();
+    expect(await app.ui(toastCount("Include Output reset"))).toBe(0);
+  });
+
   it("a row with no tip to close (no description, label whole): one Escape closes", async () => {
     app = await launchApp({ size: [1280, 800] });
     await openDialog(app);
@@ -440,51 +485,51 @@ describe("settings dialog", () => {
   });
 
   it("a segmented choice measures its cut titles again when the window is resized", async () => {
-    app = await launchApp({ size: [1280, 800] });
-    await app.ui(`(() => { const api = window.__kineticTest.api;
-      api.registerStrings("en", {
-        "test.pace.title": { text: "Pace", slot: "title", note: "A settings section." },
-        "test.pace.pick.title": { text: "Pick", slot: "label", note: "A settings row." },
-        "test.pace.pick.a": { text: "Fastest", slot: "label", note: "An option." },
-        "test.pace.pick.b": { text: "Even", slot: "label", note: "An option." },
-        "test.pace.pick.c": { text: "Slow", slot: "label", note: "An option." },
-      });
-      api.registerSettingsSection({ id: "test.pace", title: "test.pace.title", tab: "app" });
-      api.registerSetting({ id: "test.pace.pick", section: "test.pace", scope: "user",
-        kind: { type: "enum", options: [{ value: "a", title: "test.pace.pick.a" },
-          { value: "b", title: "test.pace.pick.b" }, { value: "c", title: "test.pace.pick.c" }] },
-        default: "a", title: "test.pace.pick.title" });
-      return 0; })()`);
-    await app.ui("window.__kineticTest.openSettings({ settingId: 'test.pace.pick' })");
-    await until(app, `!!document.querySelector('${row("test.pace.pick")} [role=radiogroup]')`);
-    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    const seg = `${row("test.pace.pick")} [role=radio][data-value=a]`;
-    const isCut = `(() => { const e = document.querySelector(${JSON.stringify(seg)}); return e.scrollWidth > e.clientWidth; })()`;
-    expect(await app.ui(isCut)).toBe(false);
-    await hover(app, seg);
-    await app.settle();
-    expect(await app.ui(tooltip)).toBe(null);
-    // a narrow window cuts the title: its tooltip is now the whole title
-    await app.resize(700, 700);
-    await until(app, isCut);
-    // measured again: the segment now has its tooltip (no re-render of its own did it)
-    const tipped = `document.querySelector(${JSON.stringify(seg)}).parentElement.classList.contains('k-tip-anchor')`;
-    await until(app, tipped);
-    await hover(app, "[data-settings-done]");
-    await app.settle();
-    await hover(app, seg);
-    await app.settle();
-    await until(app, `(${tooltip}) === 'Fastest'`);
-    expect(await app.ui(NO_OVERFLOW)).toBe("ok");
-    // wide again: whole, and no tooltip
-    await hover(app, "[data-settings-done]");
-    await until(app, `(${tooltip}) === null`);
-    await app.resize(1280, 800);
-    await until(app, `!${isCut}`);
-    await until(app, `!${tipped}`);
-    await hover(app, seg);
-    await app.settle();
-    expect(await app.ui(tooltip)).toBe(null);
+    // App | Project with long titles (a translation): cut in a narrow window, with tooltips
+    const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
+    const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
+    const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
+    const APP_TAB = "Einstellungen des Programms";
+    writeFileSync(
+      join(locales, "xx.json"),
+      JSON.stringify({
+        ...xx,
+        "settings.dialog.tab.app": APP_TAB,
+        "settings.dialog.tab.project": "Einstellungen des Projekts",
+      }),
+    );
+    const dir = newProfileDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "kinetic.appearance.language": "xx" } }),
+    );
+    try {
+      app = await launchApp({ size: [1280, 800], userDataDir: dir, localesDir: locales });
+      await openDialog(app);
+      const seg = ".k-dialog-head [role=radio][data-value=app]";
+      const isCut = `(() => { const e = document.querySelector(${JSON.stringify(seg)}); return e.scrollWidth > e.clientWidth; })()`;
+      const tipped = `document.querySelector(${JSON.stringify(seg)}).parentElement.classList.contains('k-tip-anchor')`;
+      expect(await app.ui(isCut)).toBe(false);
+      expect(await app.ui(tipped)).toBe(false);
+      // a narrow window cuts the title: measured again, its tooltip is now the whole title
+      await app.resize(560, 700);
+      await until(app, isCut);
+      await until(app, tipped);
+      await hover(app, seg);
+      await until(app, `(${tooltip}) === ${JSON.stringify(APP_TAB)}`);
+      expect(await app.ui(FRAME_FITS)).toBe("ok");
+      // wide again: whole, and no tooltip
+      await hover(app, "[data-settings-done]");
+      await until(app, `(${tooltip}) === null`);
+      await app.resize(1280, 800);
+      await until(app, `!${isCut}`);
+      await until(app, `!${tipped}`);
+    } finally {
+      await app?.quit();
+      app = undefined;
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(locales, { recursive: true, force: true });
+    }
   });
 
   it("an extension's setting gets a row with the extension badge, its owner in the tooltip", async () => {
@@ -582,13 +627,16 @@ describe("settings dialog", () => {
             default: "a", title: "test.mode.pick.title" });
           return 0; })()`);
         await click(app, "[data-settings] .k-seclist-item[data-value='test.mode']");
-        await until(app, `!!document.querySelector('${row("test.mode.pick")} [role=radiogroup]')`);
+        // options too long for the row's column: a select, every title whole in it
+        await until(app, `!!document.querySelector('${row("test.mode.pick")} select')`);
+        expect(
+          await app.ui(
+            `[...document.querySelectorAll('${row("test.mode.pick")} select option')].map(o => o.textContent)`,
+          ),
+        ).toEqual(["Höchstgeschwindigkeitsmodus", "Gleichmäßigkeitsmodus", "Langsamkeitsmodus"]);
         expect(await app.ui(NO_OVERFLOW)).toBe("ok");
         expect(await app.ui(FRAME_FITS)).toBe("ok");
         await shot(app, `long-option-${size[0]}`);
-        // a cut option shows its whole title as its tooltip
-        await hover(app, `${row("test.mode.pick")} [role=radio][data-value=a]`);
-        await until(app, `(${tooltip}) === 'Höchstgeschwindigkeitsmodus'`);
         await app.quit();
         app = undefined;
       }
@@ -689,6 +737,27 @@ describe("settings search (plan Task 17)", () => {
       expect(await a.ui(GROUPS)).toEqual(["appearance", "output"]);
       expect(await a.ui(FOUND_ROWS)).toEqual([UI_SCALE, "kinetic.output.runSizeMb"]);
       expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "1", editing: "", output: "1" });
+      // the field is a search box; each group is named by its title
+      expect(await a.ui(`document.querySelector('${SEARCH_INPUT}').getAttribute('role')`)).toBe(
+        "searchbox",
+      );
+      expect(
+        await a.ui(
+          "[...document.querySelectorAll('[data-group]')].map(g => [g.getAttribute('aria-label'), document.getElementById(g.getAttribute('aria-labelledby'))?.textContent])",
+        ),
+      ).toEqual([
+        [null, "Appearance"],
+        [null, "Output"],
+      ]);
+      // choosing a section with no match moves nothing
+      const rowsAt = `[...document.querySelectorAll('[data-settings] .k-settings-pane > *, [data-settings] .k-settings-pane [data-setting]')].map(e => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(','); })`;
+      const before = await a.ui(rowsAt);
+      await click(a, "[data-settings] .k-seclist-item[data-value=editing]");
+      await a.settle();
+      expect(await a.ui(rowsAt)).toEqual(before);
+      expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
+      await click(a, SEARCH_INPUT);
+      press(a, "End");
       await hover(a, "[data-settings] .k-seclist-item[data-value=output]");
       await until(a, `(${tooltip}) === '1 match'`);
       expect(await a.ui(NO_OVERFLOW)).toBe("ok");
@@ -767,16 +836,16 @@ describe("settings search (plan Task 17)", () => {
     );
   });
 
-  it("at a 560 px wide window a segmented choice and the search line fit", async () => {
+  it("at a 560 px wide window a row's choice that would be cut is a select, and the search line fits", async () => {
     app = await launchApp({ size: [560, 700] });
     await app.ui(`(() => { const api = window.__kineticTest.api;
       api.registerStrings("en", {
         "test.pace.title": { text: "Pace", slot: "title", note: "A settings section." },
         "test.pace.pick.title": { text: "Pick", slot: "label", note: "A settings row." },
-        "test.pace.pick.a": { text: "Fastest", slot: "label", note: "An option." },
+        "test.pace.pick.a": { text: "Fast", slot: "label", note: "An option." },
         "test.pace.pick.b": { text: "Even", slot: "label", note: "An option." },
-        "test.pace.pick.c": { text: "Slowest", slot: "label", note: "An option." },
-        "test.pace.pick.d": { text: "Stopped", slot: "label", note: "An option." },
+        "test.pace.pick.c": { text: "Slow", slot: "label", note: "An option." },
+        "test.pace.pick.d": { text: "Off", slot: "label", note: "An option." },
       });
       api.registerSettingsSection({ id: "test.pace", title: "test.pace.title", tab: "app" });
       api.registerSetting({ id: "test.pace.pick", section: "test.pace", scope: "user",
@@ -786,9 +855,9 @@ describe("settings search (plan Task 17)", () => {
         default: "a", title: "test.pace.pick.title" });
       return 0; })()`);
     await app.ui("window.__kineticTest.openSettings({ settingId: 'test.pace.pick' })");
-    await until(app, `!!document.querySelector('${row("test.pace.pick")} [role=radiogroup]')`);
+    await until(app, `!!document.querySelector('${row("test.pace.pick")} select')`);
     await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
-    // the cut segments wear their tooltips (measured), then nothing sticks out
+    // measured, nothing sticks out
     await app.settle();
     expect(await app.ui(NO_OVERFLOW)).toBe("ok");
     expect(await app.ui(FRAME_FITS)).toBe("ok");
@@ -798,7 +867,23 @@ describe("settings search (plan Task 17)", () => {
         return bar.scrollWidth > bar.clientWidth ? 'bar overflows' : 'ok';
       })()`),
     ).toBe("ok");
+    // a choice whose segments would be cut is a select there, the row no taller
+    const pick = row("test.pace.pick");
+    expect(await app.ui(`!!document.querySelector('${pick} select')`)).toBe(true);
+    expect(await app.ui(`!!document.querySelector('${pick} [role=radiogroup]')`)).toBe(false);
+    const height = `Math.round(document.querySelector('${pick}').getBoundingClientRect().height)`;
+    const narrowHeight = await app.ui(height);
     await shot(app, "narrow-560", "t17");
+    // wider: the segments again, the row as tall; the keyboard moves with the control
+    await app.ui(`document.querySelector('${pick} select').focus()`);
+    await app.resize(1280, 800);
+    await app.settle();
+    await until(app, `!!document.querySelector('${pick} [role=radiogroup]')`);
+    expect(await app.ui(`!!document.querySelector('${pick} select')`)).toBe(false);
+    expect(await app.ui(height)).toBe(narrowHeight);
+    await until(app, `!!document.activeElement?.closest('${pick} [role=radiogroup]')`);
+    await app.resize(560, 700);
+    await until(app, `document.activeElement === document.querySelector('${pick} select')`);
   });
 });
 

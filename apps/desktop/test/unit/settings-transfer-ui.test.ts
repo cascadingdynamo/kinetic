@@ -12,6 +12,7 @@ type Log = typeof import("../../src/ui/output/log.js");
 let transfer: Transfer;
 let store: Store;
 let log: Log;
+const diag = vi.fn();
 const bridge = {
   exportTo: vi.fn(),
   importFrom: vi.fn(),
@@ -20,8 +21,13 @@ const bridge = {
 
 beforeEach(async () => {
   for (const f of Object.values(bridge)) f.mockReset();
+  diag.mockReset();
   vi.stubGlobal("window", {
-    kinetic: { settings: bridge, output: { append: vi.fn(async () => {}) } },
+    kinetic: {
+      settings: bridge,
+      output: { append: vi.fn(async () => {}) },
+      diagnostics: { send: diag },
+    },
   });
   vi.resetModules();
   transfer = await import("../../src/ui/settings/transfer.js");
@@ -66,6 +72,16 @@ describe("a bridge call that throws (a lost IPC channel)", () => {
   it("Export: its own error, said where the dialog says things, never an internal error", async () => {
     bridge.exportTo.mockRejectedValue(new Error("channel closed"));
     await transfer.exportSettingsToFile();
+    // the cause reaches the diagnostics log
+    expect(diag).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "log",
+        payload: expect.objectContaining({
+          level: "warn",
+          data: { error: "Error: channel closed" },
+        }),
+      }),
+    );
     expect(toasts().map((t) => [t.text, t.tone])).toEqual([
       ["Couldn't export settings. Choose a folder you can write to, then try again.", "bad"],
     ]);

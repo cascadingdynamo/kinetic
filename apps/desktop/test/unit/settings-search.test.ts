@@ -13,7 +13,7 @@ import { getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js
 import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { registerSettingCommands, settingCommandId } from "../../src/ui/settings/palette.js";
-import { loadSettings } from "../../src/ui/settings/registry.js";
+import { loadSettings, registerSetting } from "../../src/ui/settings/registry.js";
 import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
 
 const UI_SCALE = "kinetic.appearance.uiScale";
@@ -123,6 +123,15 @@ describe("searchSettings", () => {
     });
   });
 
+  it("a word is plain text, never a pattern: '(' finds nothing and throws nothing; '1.5' is not '105'", () => {
+    expect(() => ids("(")).not.toThrow();
+    expect(ids("(")).toEqual([]);
+    const def = CORE_SETTINGS[0] as AnySettingDef;
+    const only105 = { isChanged: () => false, texts: () => ["105"] };
+    expect(searchSettings("1.5", [{ ...def, keywords: [] }], only105).ids).toEqual([]);
+    expect(searchSettings("105", [{ ...def, keywords: [] }], only105).ids).toEqual([def.id]);
+  });
+
   it("an empty query matches everything", () => {
     expect(ids("   ")).toEqual(CORE_SETTINGS.map((d) => d.id));
   });
@@ -188,6 +197,10 @@ describe("a palette entry per setting", () => {
     });
     const entry = () => getCommands().find((c) => c.id === settingCommandId("acme.grid.snap"));
     expect(entry()?.title).toBe("Snap to Grid");
+    // an extension's setting says where it lives
+    expect(entry()?.detail).toBe("Grid");
+    // a Kinetic setting with a title of its own needs no detail
+    expect(getCommands().find((c) => c.id === settingCommandId(UI_SCALE))?.detail).toBeUndefined();
     const shownEntry = entry();
     expect(shownEntry && isAvailable(shownEntry)).toBe(true);
     // its words gone: no row, so not offered
@@ -197,6 +210,18 @@ describe("a palette entry per setting", () => {
     offSetting();
     offSection();
     expect(entry()).toBeUndefined();
+  });
+
+  it("two settings with the same title: each entry names its section", () => {
+    const off = registerSettingTwin();
+    try {
+      const detail = (id: string) =>
+        getCommands().find((c) => c.id === settingCommandId(id))?.detail;
+      expect(detail("kinetic.output.reportIncludeOutput")).toBe("Output");
+      expect(detail("kinetic.appearance.twin")).toBe("Appearance");
+    } finally {
+      off();
+    }
   });
 
   it("a Project tab setting is offered only while a project is open", () => {
@@ -228,3 +253,18 @@ describe("a palette entry per setting", () => {
     offStrings();
   });
 });
+
+/** A second setting titled "Include Output", in Appearance. */
+function registerSettingTwin(): () => void {
+  return registerSetting(
+    defineSetting({
+      id: "kinetic.appearance.twin",
+      section: "appearance",
+      scope: "user",
+      kind: { type: "boolean" },
+      default: false,
+      title: "settings.output.reportIncludeOutput.title",
+      since: "0.7.0",
+    }),
+  );
+}

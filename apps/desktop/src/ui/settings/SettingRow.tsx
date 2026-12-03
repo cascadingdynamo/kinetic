@@ -32,6 +32,7 @@ import { lastModality } from "../look/kit/focus-modality.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { idList } from "../look/kit/ids.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
+import { useIsCut } from "../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { SettingControl } from "./controls.js";
 import { resetWithUndo } from "./feedback.js";
@@ -102,14 +103,9 @@ function RowLabel({
   onCut?: (cut: boolean) => void;
 }) {
   const el = useRef<HTMLSpanElement>(null);
-  const [cut, setCut] = useState(false);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the text changes
-  useLayoutEffect(() => {
-    const e = el.current;
-    const now = !!e && e.scrollWidth > e.clientWidth;
-    setCut(now);
-    onCut?.(now);
-  }, [text]);
+  // measured on the text, on resize (a narrower window, the dialog showing) and font loads
+  const cut = useIsCut(el, [text]);
+  useLayoutEffect(() => onCut?.(cut), [cut, onCut]);
   const label = (
     <span ref={el} id={id} className="k-settings-label">
       {text}

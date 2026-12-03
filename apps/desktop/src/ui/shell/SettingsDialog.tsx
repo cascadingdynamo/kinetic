@@ -198,7 +198,15 @@ export function SettingsDialog({ open }: { open: boolean }) {
       }
       footer={
         <div className="k-settings-foot">
-          <FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />
+          <FooterSaid
+            said={said}
+            onUndone={() => {
+              // at once, not at the next render: an Escape right after Undo must not bring the
+              // undone message back as a toast
+              saidNow.current = { ...saidNow.current, f: null };
+              setSaid((s) => ({ ...s, f: null }));
+            }}
+          />
           <Button variant="primary" onClick={close} data-autofocus data-settings-done>
             {t("settings.dialog.done")}
           </Button>
@@ -302,9 +310,11 @@ function SettingsBody({
           key={s.id}
           className="k-settings-group"
           data-group={s.id}
-          aria-label={keyText(s.title)}
+          aria-labelledby={`${paneId}-group-${s.id}`}
         >
-          <h3 className="k-settings-group-title">{keyText(s.title)}</h3>
+          <h3 id={`${paneId}-group-${s.id}`} className="k-settings-group-title">
+            {keyText(s.title)}
+          </h3>
           {s.id === VIDEO ? (
             <VideoRows facts={foundFacts} />
           ) : (
@@ -403,6 +413,7 @@ function SearchField({
         value={query}
         onChange={onQuery}
         placeholder={t("settings.search.placeholder")}
+        search
         maxLength={200}
         start={<SearchIcon size="sm" />}
         end={

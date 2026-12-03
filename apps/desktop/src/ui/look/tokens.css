@@ -201,6 +201,7 @@
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */
   --k-dialog-settings-h: 520px;
+  --k-palette-detail-w: 160px; /* a palette entry's detail (a setting's section) before it is cut */
   --k-settings-nav-w: 184px; /* the Settings dialog's section list */
   --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
   /* the least the Settings dialog's section list and label column narrow to in a small window */

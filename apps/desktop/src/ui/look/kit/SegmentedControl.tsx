@@ -10,12 +10,22 @@
  * not bolder, so choosing or disabling a segment never moves anything. The chosen one is filled
  * (`--k-accent-fill`) with a ring that holds 3:1 (`--k-shadow-seg-chosen`), also when disabled. A
  * disabled segment stays in view, dimmed; its `disabledReason` is its tooltip and description.
+ * A title that doesn't fit ends in an ellipsis and has its whole words as its tooltip (measured by
+ * `useIsCut`: after a render, on resize, when the fonts load). `whenCut="select"` instead turns
+ * the whole control into a `Select` of the same height while any title would be cut: it then
+ * fills its column, measures the room against a hidden copy of the titles at their natural width
+ * (so what it shows never feeds back into the measure), and the keyboard moves to the new control
+ * with the same modality when it was in the old one. A settings row's choice uses it; App |
+ * Project keeps the ellipsis.
  * `labelledBy` names the group by an element outside it (a settings row's label) instead of
  * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { Select } from "./Select.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { useIsCut } from "./use-is-cut.js";
 
 export interface SegmentOption<V extends string> {
   value: V;
@@ -35,6 +45,8 @@ export interface SegmentedControlProps<V extends string> {
   labelledBy?: string | undefined;
   /** Ids of elements that describe the group. */
   describedBy?: string | undefined;
+  /** "select": a `Select` in its place while its titles would be cut (see above). */
+  whenCut?: "ellipsis" | "select";
 }
 
 /**
@@ -70,7 +82,85 @@ export function segmentArrow(e: {
   return 0;
 }
 
-export function SegmentedControl<V extends string>({
+export function SegmentedControl<V extends string>(props: SegmentedControlProps<V>) {
+  return props.whenCut === "select" ? <SegmentedOrSelect {...props} /> : <Segments {...props} />;
+}
+
+/**
+ * The control in a cell as wide as its column: the segments while their titles fit at their
+ * natural width, else a select. The copy of the titles is hidden, inert and placed out of the
+ * flow, so swapping the control never changes what is measured.
+ */
+function SegmentedOrSelect<V extends string>(props: SegmentedControlProps<V>) {
+  const { label, options, value, onChange, labelledBy, describedBy } = props;
+  const cell = useRef<HTMLDivElement>(null);
+  const copy = useRef<HTMLDivElement>(null);
+  const [fits, setFits] = useState(true);
+  // where the keyboard was when the control swapped, to put it in the new one
+  const moving = useRef<{ how: Modality | undefined } | null>(null);
+  const measure = useRef(() => {});
+  measure.current = () => {
+    const room = cell.current?.clientWidth ?? 0;
+    const need = copy.current?.scrollWidth ?? 0;
+    const now = room === 0 || need <= room;
+    setFits((was) => {
+      if (was === now) return was;
+      const active = document.activeElement;
+      moving.current = cell.current?.contains(active) ? { how: focusModality(active) } : null;
+      return now;
+    });
+  };
+  const titles = JSON.stringify(options.map((o) => o.title));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the titles change
+  useLayoutEffect(() => measure.current(), [titles]);
+  useLayoutEffect(() => {
+    const el = cell.current;
+    const fonts = typeof document === "undefined" ? undefined : document.fonts;
+    const again = () => measure.current();
+    fonts?.addEventListener("loadingdone", again);
+    const observer = el && typeof ResizeObserver !== "undefined" ? new ResizeObserver(again) : null;
+    if (el) observer?.observe(el);
+    return () => {
+      observer?.disconnect();
+      fonts?.removeEventListener("loadingdone", again);
+    };
+  }, []);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: after each swap
+  useLayoutEffect(() => {
+    const was = moving.current;
+    moving.current = null;
+    if (!was) return;
+    const next = cell.current?.querySelector<HTMLElement>("select, [role=radio][tabindex='0']");
+    if (next) restoreFocus(next, was.how);
+  }, [fits]);
+  return (
+    <div ref={cell} className="k-seg-cell">
+      <div className="k-seg-measure" aria-hidden="true" inert>
+        <div ref={copy} className="k-seg k-seg-copy">
+          {options.map((o) => (
+            <span key={o.value} className="k-seg-item">
+              {o.title}
+            </span>
+          ))}
+        </div>
+      </div>
+      {fits ? (
+        <Segments {...props} />
+      ) : (
+        <Select
+          label={label}
+          labelledBy={labelledBy}
+          describedBy={describedBy}
+          value={value}
+          options={options.map((o) => ({ value: o.value, label: o.title }))}
+          onChange={onChange}
+        />
+      )}
+    </div>
+  );
+}
+
+function Segments<V extends string>({
   label,
   options,
   value,
@@ -80,34 +170,6 @@ export function SegmentedControl<V extends string>({
   describedBy,
 }: SegmentedControlProps<V>) {
   const group = useRef<HTMLDivElement>(null);
-  // Segments whose title is cut (a long translation in a narrow place): their tooltip is the
-  // whole title. Measured after every render and whenever the group's size changes (a resized
-  // window, a narrower pane) or the fonts finish loading; a change only when the set differs.
-  const [cut, setCut] = useState<string>("");
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const now = [...(group.current?.querySelectorAll<HTMLElement>(".k-seg-item") ?? [])]
-      .filter((b) => b.scrollWidth > b.clientWidth)
-      .map((b) => b.dataset.value);
-    const key = JSON.stringify(now);
-    if (key !== cut) setCut(key);
-  };
-  useLayoutEffect(() => measure.current());
-  useLayoutEffect(() => {
-    const el = group.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const seen = new ResizeObserver(() => measure.current());
-    seen.observe(el);
-    // a web font arriving late changes the titles' widths without resizing the group
-    const fonts = typeof document === "undefined" ? undefined : document.fonts;
-    const again = () => measure.current();
-    fonts?.addEventListener("loadingdone", again);
-    return () => {
-      seen.disconnect();
-      fonts?.removeEventListener("loadingdone", again);
-    };
-  }, []);
-  const isCut = (v: string) => (JSON.parse(cut || "[]") as string[]).includes(v);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.
   const stop =
     options.find((o) => o.value === value && !o.disabled)?.value ??
@@ -135,39 +197,52 @@ export function SegmentedControl<V extends string>({
       className={className ? `k-seg ${className}` : "k-seg"}
       onKeyDown={onKeyDown}
     >
-      {options.map((o) => {
-        const segment = (
-          // biome-ignore lint/a11y/useSemanticElements: a segment of a segmented control, drawn as one piece with its neighbours
-          <button
-            key={o.value}
-            type="button"
-            role="radio"
-            aria-checked={o.value === value}
-            tabIndex={o.value === stop ? 0 : -1}
-            aria-disabled={o.disabled ? true : undefined}
-            className="k-seg-item"
-            data-value={o.value}
-            onClick={() => {
-              if (!o.disabled && o.value !== value) onChange(o.value);
-            }}
-          >
-            {o.title}
-          </button>
-        );
-        if (o.disabled && o.disabledReason !== undefined)
-          return (
-            <Tooltip key={o.value} title={o.disabledReason}>
-              {segment}
-            </Tooltip>
-          );
-        return isCut(o.value) ? (
-          <Tooltip key={o.value} title={o.title}>
-            {segment}
-          </Tooltip>
-        ) : (
-          segment
-        );
-      })}
+      {options.map((o) => (
+        <Segment
+          key={o.value}
+          option={o}
+          chosen={o.value === value}
+          stop={o.value === stop}
+          onChoose={() => {
+            if (!o.disabled && o.value !== value) onChange(o.value);
+          }}
+        />
+      ))}
     </div>
   );
+}
+
+/** One segment: its tooltip is its disabled reason, or its whole title while that is cut. */
+function Segment<V extends string>({
+  option: o,
+  chosen,
+  stop,
+  onChoose,
+}: {
+  option: SegmentOption<V>;
+  chosen: boolean;
+  stop: boolean;
+  onChoose: () => void;
+}) {
+  const el = useRef<HTMLButtonElement>(null);
+  const cut = useIsCut(el, [o.title]);
+  const segment = (
+    // biome-ignore lint/a11y/useSemanticElements: a segment of a segmented control, drawn as one piece with its neighbours
+    <button
+      ref={el}
+      type="button"
+      role="radio"
+      aria-checked={chosen}
+      tabIndex={stop ? 0 : -1}
+      aria-disabled={o.disabled ? true : undefined}
+      className="k-seg-item"
+      data-value={o.value}
+      onClick={onChoose}
+    >
+      {o.title}
+    </button>
+  );
+  if (o.disabled && o.disabledReason !== undefined)
+    return <Tooltip title={o.disabledReason}>{segment}</Tooltip>;
+  return cut ? <Tooltip title={o.title}>{segment}</Tooltip> : segment;
 }

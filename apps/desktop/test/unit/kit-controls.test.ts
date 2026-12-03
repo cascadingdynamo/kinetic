@@ -405,12 +405,18 @@ describe("SegmentedControl", () => {
 
   it("measures its cut titles again when the fonts finish loading (a title's width changes)", async () => {
     const { readFileSync } = await import("node:fs");
-    const src = readFileSync(
-      new URL("../../src/ui/look/kit/SegmentedControl.tsx", import.meta.url),
-      "utf8",
-    );
-    expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
-    expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
+    const read = (f: string) =>
+      readFileSync(new URL(`../../src/ui/look/kit/${f}`, import.meta.url), "utf8");
+    // each segment through the kit's one cut measure, and the select fallback's own
+    const seg = read("SegmentedControl.tsx");
+    expect(seg).toMatch(/useIsCut\(/);
+    expect(seg).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
+    for (const src of [read("use-is-cut.ts"), seg]) {
+      expect(src).toMatch(/fonts\??\.addEventListener\(\s*"loadingdone"/);
+      expect(src).toMatch(/fonts\??\.removeEventListener\(\s*"loadingdone"/);
+    }
+    expect(read("use-is-cut.ts")).toMatch(/new ResizeObserver/);
+    expect(read("Notice.tsx")).toMatch(/useIsCut\(/);
   });
 
   it("every segment has the width of the widest (one grid of equal columns)", async () => {

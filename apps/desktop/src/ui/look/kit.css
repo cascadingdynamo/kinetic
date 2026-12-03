@@ -879,6 +879,31 @@ textarea {
   border-radius: var(--k-radius);
   background: var(--k-panel);
 }
+/* SegmentedControl whenCut="select": a cell as wide as its column and one control high; the
+   hidden copy of the titles keeps its natural width out of the flow, to be measured. */
+.k-seg-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  height: var(--k-control-h);
+}
+.k-seg-cell > .k-field {
+  flex: 1 1 auto;
+}
+/* clipped to the cell, so the wider copy never widens a scrolling pane */
+.k-seg-measure {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.k-seg-copy {
+  width: max-content;
+  max-width: none;
+}
 .k-seg > .k-tip-anchor {
   display: grid;
   min-width: 0;

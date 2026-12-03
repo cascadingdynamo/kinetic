@@ -11,20 +11,36 @@ import { isSettingId } from "../../shared/settings/define.js";
 import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
 import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
+import { sendDiag } from "../diagnostics.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
 import { listSettings } from "./registry.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
+/** A bridge call that threw: a warning in the diagnostics log, with its cause. */
+function bridgeFailed(msg: string, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      data: { error: String(error) },
+    },
+  });
+}
+
 /** Asks where to save, writes the file, and says how it went. */
 export async function exportSettingsToFile(): Promise<void> {
   let r: Awaited<ReturnType<typeof window.kinetic.settings.exportTo>>;
   try {
     r = await window.kinetic.settings.exportTo();
-  } catch {
-    // the bridge itself failed (a lost channel): said as a failed export, where the dialog says
-    // things, never as an internal error toast behind the modal dialog
+  } catch (e) {
+    // the bridge itself failed (a lost channel): its cause to the diagnostics log; said as a
+    // failed export, where the dialog says things, never as an internal error behind the dialog
+    bridgeFailed("settings export failed", e);
     sayFailed(settingsFileParts({ key: "settings.export.failed" }));
     return;
   }
@@ -109,8 +125,9 @@ export async function importSettingsFromFile(): Promise<void> {
   let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
   try {
     r = await window.kinetic.settings.importFrom();
-  } catch {
+  } catch (e) {
     // as for an export: nothing was imported, said where the dialog says things
+    bridgeFailed("settings import failed", e);
     sayFailed(settingsFileParts({ key: "settings.import.failed" }));
     return;
   }

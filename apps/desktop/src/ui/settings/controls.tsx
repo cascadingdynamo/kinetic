@@ -86,16 +86,17 @@ function EnumControl({ def, labelId, describedBy }: ControlProps) {
   const choose = (v: string) => void commitValue(def, v);
   if (controlKind(def) === "segmented")
     return (
-      <div className="k-settings-fit">
-        <SegmentedControl
-          label={keyText(def.title)}
-          labelledBy={labelId}
-          describedBy={describedBy}
-          options={options}
-          value={value}
-          onChange={choose}
-        />
-      </div>
+      // a select in its place while the titles would be cut (a narrow window, a long
+      // translation): every word stays readable
+      <SegmentedControl
+        label={keyText(def.title)}
+        labelledBy={labelId}
+        describedBy={describedBy}
+        options={options}
+        value={value}
+        onChange={choose}
+        whenCut="select"
+      />
     );
   return (
     <Select

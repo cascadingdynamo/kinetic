@@ -9,10 +9,14 @@
  * tooltip instead (the Settings dialog's footer). `className` is for placement only. Extra
  * `data-*` attributes (for tests) pass through.
  */
-import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useRef } from "react";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { useIsCut } from "./use-is-cut.js";
+
+/** No element to measure (a notice without `cutTip`). */
+const NO_ELEMENT = { current: null };
 
 export type NoticeTone = "info" | "warn" | "bad";
 
@@ -52,38 +56,23 @@ export function Notice({
   as: Tag = "p",
   ...data
 }: NoticeProps) {
-  const box = useRef<HTMLElement>(null);
-  // the words of a cut line ("" while it fits), measured after each render and on resize
-  const [cut, setCut] = useState("");
-  const measure = useRef(() => {});
-  measure.current = () => {
-    const el = box.current?.querySelector<HTMLElement>(".k-notice-text");
-    const now = el && el.scrollWidth > el.clientWidth ? (el.textContent ?? "") : "";
-    setCut((was) => (was === now ? was : now));
-  };
+  const textEl = useRef<HTMLSpanElement>(null);
   const tipped = truncate && cutTip;
-  useLayoutEffect(() => {
-    if (tipped) measure.current();
-  });
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (!tipped || !el || typeof ResizeObserver === "undefined") return;
-    const seen = new ResizeObserver(() => measure.current());
-    seen.observe(el);
-    return () => seen.disconnect();
-  }, [tipped]);
+  // a cut line's whole words become its tooltip (measured on text, resize and font loads)
+  const cut = useIsCut(tipped ? textEl : NO_ELEMENT, [text]);
+  const words = cut ? (textEl.current?.textContent ?? "") : "";
   const role = live ? (urgent ? "alert" : "status") : undefined;
   const cls = ["k-notice", `k-notice--${tone}`, truncate && "k-notice--truncate", className]
     .filter(Boolean)
     .join(" ");
   const notice = (
-    <Tag ref={box as never} className={cls} role={role} title={title} {...data}>
+    <Tag className={cls} role={role} title={title} {...data}>
       {icon && (
         <span className="k-notice-icon" aria-hidden="true">
           <IconSizeProvider size="sm">{icon}</IconSizeProvider>
         </span>
       )}
-      <span className="k-notice-text">
+      <span ref={textEl} className="k-notice-text">
         {typeof text === "string" ? (
           text
         ) : (
@@ -96,7 +85,7 @@ export function Notice({
     </Tag>
   );
   return tipped ? (
-    <Tooltip title={cut} describe={false} disabled={cut === ""}>
+    <Tooltip title={words} describe={false} disabled={words === ""}>
       {notice}
     </Tooltip>
   ) : (

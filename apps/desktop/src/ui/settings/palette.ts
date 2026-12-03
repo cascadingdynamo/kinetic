@@ -9,7 +9,7 @@ import { openSettings } from "../commands/overlays.js";
 import { type Command, type CommandCategory, registerCommand } from "../commands/registry.js";
 import { extensionText } from "../extension-api/host.js";
 import { listSections, listSettings, subscribeSettings } from "./registry.js";
-import { hasRow, keyText } from "./text.js";
+import { fromExtension, hasRow, keyText } from "./text.js";
 
 /** The palette entry's command id of a setting. */
 export function settingCommandId(settingId: string): string {
@@ -23,6 +23,19 @@ function offered(id: string, projectOpen: () => boolean): boolean {
   const section = listSections().find((s) => s.id === def.section);
   if (!section || extensionText(section.title) === undefined) return false;
   return section.tab !== "project" || projectOpen();
+}
+
+/** The section's title, when the entry needs it to be told apart (see `entry`). */
+function detailOf(id: string, projectOpen: () => boolean): string | undefined {
+  const def = listSettings().find((d) => d.id === id);
+  if (!def) return undefined;
+  const title = keyText(def.title);
+  const twin = listSettings().some(
+    (d) => d.id !== id && keyText(d.title) === title && offered(d.id, projectOpen),
+  );
+  if (!twin && !fromExtension(def)) return undefined;
+  const section = listSections().find((s) => s.id === def.section);
+  return section ? keyText(section.title) : undefined;
 }
 
 interface Options {
@@ -39,6 +52,11 @@ function entry(id: string, { category, projectOpen }: Options): Command {
     get title() {
       const def = listSettings().find((d) => d.id === id);
       return def ? keyText(def.title) : "";
+    },
+    // its section, when the title alone can't tell it apart: an extension added it, or another
+    // offered setting has the same title
+    get detail() {
+      return detailOf(id, projectOpen);
     },
     category,
     menu: false,

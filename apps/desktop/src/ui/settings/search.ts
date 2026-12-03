@@ -44,7 +44,11 @@ export function textsOf(key: string): string[] {
   return [extensionText(key), englishText(key)].filter((x): x is string => x !== undefined);
 }
 
-/** A test for `word` anywhere in a text, case-insensitive (no case is changed: copy rules). */
+/**
+ * A test for `word` anywhere in a text, case-insensitive (no case is changed: copy rules). The
+ * word is plain text, never a pattern. Case-insensitive is the regex `iu` flags' simple case
+ * folding: "ß" does not find "SS", and a dotted or dotless i is its own letter.
+ */
 function finder(word: string): RegExp {
   return new RegExp(word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
 }
@@ -68,10 +72,12 @@ function haystack(def: AnySettingDef, texts: (key: string) => readonly string[])
 
 /** True when every word of `words` is in one of `texts` (case-insensitive). */
 export function matchesWords(words: readonly string[], texts: readonly string[]): boolean {
-  return words.every((w) => {
-    const re = finder(w);
-    return texts.some((x) => re.test(x));
-  });
+  return matchesFinders(words.map(finder), texts);
+}
+
+/** True when every finder finds something in one of `texts`. */
+function matchesFinders(finders: readonly RegExp[], texts: readonly string[]): boolean {
+  return finders.every((re) => texts.some((x) => re.test(x)));
 }
 
 /**
@@ -85,6 +91,8 @@ export function searchSettings(
 ): { ids: string[]; perSection: Record<string, number> } {
   const q = parseQuery(query);
   const texts = state.texts ?? textsOf;
+  // each word's finder, made once per query
+  const finders = q.words.map(finder);
   const ids: string[] = [];
   const perSection: Record<string, number> = {};
   for (const def of defs) {
@@ -94,7 +102,7 @@ export function searchSettings(
       const owner = ownerOf(def.id);
       if (owner === "kinetic" || !q.owners.every((o) => o === "" || sameWord(o, owner))) continue;
     }
-    if (q.words.length > 0 && !matchesWords(q.words, haystack(def, texts))) continue;
+    if (finders.length > 0 && !matchesFinders(finders, haystack(def, texts))) continue;
     ids.push(def.id);
     perSection[def.section] = (perSection[def.section] ?? 0) + 1;
   }

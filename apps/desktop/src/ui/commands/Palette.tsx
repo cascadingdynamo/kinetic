@@ -96,6 +96,7 @@ function PaletteBody({ close }: { close: () => void }) {
               onKeyDown={() => {}}
             >
               <span className="k-palette-title">{c.title}</span>
+              {c.detail && <span className="k-palette-detail">{c.detail}</span>}
               <span className="k-palette-cat">{c.category}</span>
               {c.shortcut && <Kbd className="k-palette-kbd">{formatShortcut(c.shortcut)}</Kbd>}
             </div>

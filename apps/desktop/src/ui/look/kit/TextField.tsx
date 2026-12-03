@@ -39,6 +39,8 @@ export interface TextFieldProps {
   end?: ReactNode;
   /** An icon drawn at the field's start, inside its box (a search field's magnifier). */
   start?: ReactNode;
+  /** A search field: its role is `searchbox` (it stays a text input). */
+  search?: boolean;
 }
 
 export function TextField({
@@ -58,6 +60,7 @@ export function TextField({
   reserveError,
   end,
   start,
+  search = false,
 }: TextFieldProps) {
   const id = useId();
   const own = labelledBy === undefined;
@@ -82,7 +85,9 @@ export function TextField({
             "aria-controls": combobox.controls,
             "aria-activedescendant": combobox.activeDescendant,
           }
-        : {})}
+        : search
+          ? { role: "searchbox" }
+          : {})}
       aria-labelledby={labelledBy}
       aria-invalid={error ? true : undefined}
       aria-describedby={idList((reserveError ? error : note) && `${id}-note`, describedBy)}
