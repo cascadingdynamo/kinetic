@@ -97,7 +97,7 @@ describe("switching tabs keeps every panel's scroll position", () => {
       if ((await a.ui(GROUP_OF("test.other"))) !== group) {
         await a.ui(`${L}.showPanel('test.other'), 0`);
         await a.ui(
-          `${L}.applyChoice('test.other', { k: 'stack', group: ${JSON.stringify(group)} }), 0`,
+          `${L}.applyDrop('test.other', ${L}.targets('test.other').filter((t) => t.drop.k === 'tab' && t.drop.group === ${JSON.stringify(group)}).at(-1).drop), 0`,
         );
         await a.ui(`${L}.showPanel(${JSON.stringify(id)}), 0`);
       }

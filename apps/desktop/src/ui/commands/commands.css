@@ -35,7 +35,8 @@
   white-space: nowrap;
 }
 .k-palette-cat {
-  color: var(--k-faint);
+  /* dim, not faint: faint is under 4.5:1 on the highlighted row (panel-2 under --k-press) */
+  color: var(--k-dim);
   font-size: var(--k-text-xs);
 }
 .k-palette-kbd {

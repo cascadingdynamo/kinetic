@@ -14,6 +14,7 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import { safeZonesDir } from "./library.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
@@ -107,6 +108,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settingsNotice: notice,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
+    safeZonesDir: safeZonesDir(userData),
+    // Tests never open a file manager (it could appear on the owner's desktop): the folder is
+    // still made, so a test can see it.
+    ...(o.testHooks ? { openFolder: async () => "" } : {}),
   });
   const bridge = handlers;
   settings.onSaveFailed = (e) => {

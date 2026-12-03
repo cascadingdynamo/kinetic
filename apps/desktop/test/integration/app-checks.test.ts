@@ -564,3 +564,48 @@ describe("checks", () => {
     ).toEqual([""]);
   });
 });
+
+describe("the check count in the status bar", () => {
+  const L = "window.__kineticLayout";
+  const BUTTON = "document.querySelector('[data-status=checks] button')";
+  const HOST = `document.querySelector('[data-panel-body=checks]')?.closest('.k-panel-host')`;
+  /** Clicks the check count with the mouse, then: Live Checks is open, docked, its tab shown, and
+      the keyboard is in it (a pointer-started move: no focus ring). */
+  async function clickOpens(a: AppHarness) {
+    const [x, y] = (await a.ui(`(() => { const r = ${BUTTON}.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    a.input({ type: "mouseMove", x: x as number, y: y as number });
+    a.input({ type: "mouseDown", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x: x as number, y: y as number, button: "left", clickCount: 1 });
+    await a.waitFor(`!!${HOST} && ${HOST}.contains(document.activeElement)`, {
+      label: "Live Checks is shown with the keyboard in it",
+    });
+    expect(
+      await a.ui(`(() => { const tab = document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab');
+        return [!!${HOST}.closest('[data-dock]'), tab.classList.contains('dv-active-tab'),
+          document.activeElement.matches(':focus-visible')]; })()`),
+    ).toEqual([true, true, false]);
+  }
+
+  it("opens Live Checks from closed, docked, and puts the keyboard in it", async () => {
+    const { a } = await open("ok");
+    await a.waitFor(`!!${BUTTON}`, { label: "the check count is a button" });
+    await a.ui(`${L}.closePanel('checks'), 0`);
+    await a.waitFor(`!${L}.openPanels().includes('checks')`, { label: "Live Checks is closed" });
+    await clickOpens(a);
+  });
+
+  it("shows Live Checks from behind another tab, and puts the keyboard in it", async () => {
+    const { a } = await open("ok");
+    await a.waitFor(`!!${BUTTON}`, { label: "the check count is a button" });
+    // Compact stacks Live Checks and Inspector in one group: bring Inspector to the front
+    expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+    await a.ui(`${L}.showPanel('inspector'), 0`);
+    await a.waitFor(
+      `!document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').classList.contains('dv-active-tab')`,
+      { label: "Live Checks is behind Inspector" },
+    );
+    await a.settle();
+    await clickOpens(a);
+  });
+});

@@ -38,6 +38,12 @@ export interface LastSession {
   lastProject?: string;
 }
 
+/**
+ * One file of the user's safe-zone library, as main read it: its name (never a path) and its
+ * parsed JSON, not yet checked against the format; or why it couldn't be read, in plain words.
+ */
+export type SafeZoneFile = { file: string; json: unknown } | { file: string; error: string };
+
 export interface KineticBridge {
   /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
   app: { version: string; testHooks: boolean; sandboxDisabled: boolean };
@@ -90,6 +96,16 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
+  };
+  library: {
+    /** The user's safe-zone set files (`<userData>/library/safe-zones/*.json`), read-only, in
+        name order. A missing folder gives an empty list. Rejects, with a message fit to show,
+        when the folder can't be listed. */
+    safeZones(): Promise<SafeZoneFile[]>;
+    /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
+        missing. Takes no path. Resolves to null when it opened, else to why not and what to do
+        (both fit to show). */
+    showSafeZonesFolder(): Promise<{ reason: string; fix: string } | null>;
   };
   clipboard: {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects

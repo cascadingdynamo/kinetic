@@ -15,6 +15,9 @@ export interface Command {
   shortcut?: string;
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
+  /** false: a palette command only (Ctrl+K), in no menu-bar menu (e.g. the safe-zone choices,
+      whose one menu is the Preview toolbar's chooser). */
+  menu?: false;
   /** Runs again while the key is held (key auto-repeat), e.g. stepping frames. Off by default. */
   repeat?: boolean;
   run: () => void | Promise<void>;
@@ -73,6 +76,11 @@ export function registerCommand(c: Command): () => void {
 
 export function getCommands(): Command[] {
   return [...commands.values()];
+}
+
+/** One menu-bar menu's commands, in registration order: palette-only ones (`menu: false`) left out. */
+export function menuCommands(category: CommandCategory): Command[] {
+  return getCommands().filter((c) => c.category === category && c.menu !== false);
 }
 
 /** Commands that can run right now (`when` allows them). */

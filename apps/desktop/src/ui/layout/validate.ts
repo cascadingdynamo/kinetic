@@ -1,7 +1,7 @@
 /* Our own check of a saved layout before it reaches Dockview's `fromJSON`, whose check is shallow
    (and which clears the layout when it fails). A layout from settings, a user preset or a file is
    only trusted when this returns true. */
-import type { SerializedLayout } from "./tree.js";
+import type { SerializedLayout } from "./dock-tree.js";
 
 const isObj = (x: unknown): x is Record<string, unknown> =>
   typeof x === "object" && x !== null && !Array.isArray(x);

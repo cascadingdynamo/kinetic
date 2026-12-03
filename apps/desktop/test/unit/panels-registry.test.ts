@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
 import {
+  DEFAULT_PANEL_MIN,
   getPanel,
   getPanels,
   getPanelsVersion,
+  minOf,
   registerPanel,
   subscribePanels,
 } from "../../src/ui/panels/registry.js";
@@ -63,5 +65,41 @@ describe("panel registry: run-time changes", () => {
     expect(getPanel("t.c")).toBeDefined();
     off2();
     expect(getPanel("t.c")).toBeUndefined();
+  });
+});
+
+describe("panel registry: minimum sizes", () => {
+  const def = (id: string, minSize?: { width?: number; height?: number }) => ({
+    id,
+    title: "M",
+    component: () => null,
+    defaultPlacement: "right" as const,
+    ...(minSize ? { minSize } : {}),
+  });
+
+  it("minOf falls back to 60 × 60, for a panel without minSize and for an unknown id", () => {
+    expect(DEFAULT_PANEL_MIN).toEqual({ width: 60, height: 60 });
+    const off = registerPanel(def("t.m0"));
+    expect(minOf("t.m0")).toEqual({ width: 60, height: 60 });
+    off();
+    expect(minOf("t.nobody")).toEqual({ width: 60, height: 60 });
+  });
+
+  it("a registered minSize wins per axis; the other axis keeps the default", () => {
+    const offs = [
+      registerPanel(def("t.mw", { width: 240 })),
+      registerPanel(def("t.mh", { height: 150 })),
+      registerPanel(def("t.mb", { width: 300, height: 90 })),
+    ];
+    expect(minOf("t.mw")).toEqual({ width: 240, height: 60 });
+    expect(minOf("t.mh")).toEqual({ width: 60, height: 150 });
+    expect(minOf("t.mb")).toEqual({ width: 300, height: 90 });
+    for (const off of offs) off();
+    expect(minOf("t.mw")).toEqual({ width: 60, height: 60 }); // read at call time
+  });
+
+  it("minOf is one stable function (the planner's cache keys on it)", async () => {
+    const again = await import("../../src/ui/panels/registry.js");
+    expect(again.minOf).toBe(minOf);
   });
 });

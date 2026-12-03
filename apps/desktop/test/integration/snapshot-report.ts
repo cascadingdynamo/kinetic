@@ -24,8 +24,11 @@ export interface ShotResult {
 /** Share of nothing: one differing pixel is a failure. Exact pixels are valid only on the machine that made the baseline. */
 export const MAX_DIFF_PIXELS = 0;
 
-/** The one pixelmatch setting every comparison uses (baselines, before/after, two captures). */
-export const MATCH_OPTIONS = { threshold: 0.1, includeAA: false } as const;
+/** The one pixelmatch setting every comparison uses (baselines, before/after, two captures).
+    Exact: no colour threshold, and anti-aliased pixels count too. A threshold (0.1 was used)
+    hides small colour changes: the whole-app retheme of the Quiet look moved about two million
+    pixels per shot and was reported as 0, so `--update` did not even write the new baseline. */
+export const MATCH_OPTIONS = { threshold: 0, includeAA: true } as const;
 
 export function compareShot(
   name: string,

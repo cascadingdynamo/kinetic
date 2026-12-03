@@ -31,13 +31,23 @@ function useSpaced(value: string): string {
 /**
  * A polite live region (`role="status"`), or an assertive one (`role="alert"`) when `urgent`.
  * It is on the page from the first render and its text changes at most once a second (counts
- * that churn are not read out each time), the final text always last.
+ * that churn are not read out each time), the final text always last. `nth` counts the events
+ * the text reports: a new `nth` says the text again even when it is the same as last time (a
+ * repeated event), as a fresh node in the region.
  */
-export function Announce({ children, urgent = false }: { children: string; urgent?: boolean }) {
-  const text = useSpaced(children);
+export function Announce({
+  children,
+  urgent = false,
+  nth = 0,
+}: {
+  children: string;
+  urgent?: boolean;
+  nth?: number;
+}) {
+  const [n, text] = JSON.parse(useSpaced(JSON.stringify([nth, children]))) as [number, string];
   return (
     <span className="k-visually-hidden" role={urgent ? "alert" : "status"}>
-      {text}
+      <span key={n}>{text}</span>
     </span>
   );
 }

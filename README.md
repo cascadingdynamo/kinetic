@@ -18,7 +18,7 @@ Download Kinetic for Windows or Linux from the [Releases page](https://github.co
 
 ## Where things are
 - `packages/engine`: pure rendering logic. `packages/project`: project files, schema, edits. `apps/desktop`: the Electron app. Dependencies point down only.
-- How the app window works (panels, commands, layout): [docs/guide/app-shell.md](docs/guide/app-shell.md).
+- How the app window works (panels, commands, dragging panels or moving them from the keyboard, the Preview's safe zones): [docs/guide/app-shell.md](docs/guide/app-shell.md).
 - Rules for contributors and AI sessions: [CLAUDE.md](CLAUDE.md).
 - All other docs are indexed in [docs/README.md](docs/README.md).
 - Versions and releases: [docs/VERSIONING.md](docs/VERSIONING.md).

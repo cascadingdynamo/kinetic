@@ -40,7 +40,7 @@ export function Dialog({
     if (!d || inline) return;
     if (open && !d.open) {
       d.showModal();
-      // Focus starts on the safe, closing action (not the close icon, which would show a tooltip).
+      // Focus starts on the safe, closing action, not the close X.
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
     if (!open && d.open) d.close();
@@ -60,12 +60,15 @@ export function Dialog({
       }}
     >
       {(open || inline) && (
-        <>
+        // The sheet, not the <dialog>, rises in: a transformed dialog would be the containing
+        // block of a tooltip placed in it while it animates, and the tooltip would land off its
+        // control.
+        <div className="k-dialog-sheet">
           <header className="k-dialog-head">
             <h2 id={titleId} className="k-dialog-title">
               {title}
             </h2>
-            <IconButton icon={<CloseIcon />} label="Close" shortcut="Esc" onClick={onClose} />
+            <IconButton icon={<CloseIcon />} label="Close" tooltip={false} onClick={onClose} />
           </header>
           <div className="k-dialog-body">{children}</div>
           {footer && (
@@ -73,7 +76,7 @@ export function Dialog({
               {footer}
             </footer>
           )}
-        </>
+        </div>
       )}
     </dialog>
   );
