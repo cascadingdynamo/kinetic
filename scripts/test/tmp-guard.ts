@@ -29,6 +29,8 @@ const THIRD_PARTY = [
   /^scoped_dir/,
   /^\.org\.chromium\./,
   /^\.com\.google\.Chrome/,
+  // Chromium on Windows (base::CreateTemporaryFileInDir): a file an Electron left mid-write
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i,
   /^tsx-\d+$/,
   ...(tsxUser ? [new RegExp(`^tsx-${tsxUser.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`)] : []),
   /^node-compile-cache$/,

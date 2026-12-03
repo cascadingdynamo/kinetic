@@ -31,6 +31,13 @@ describe("strays (what a test run left in its temp folder)", () => {
     expect(strays(names, () => true)).toEqual([]);
     expect(strays(["kinetic-test-profiles"], () => false)).toEqual(["kinetic-test-profiles"]);
   });
+  it("ignores Chromium's Windows temp files (<GUID>.tmp), and only that shape", () => {
+    expect(strays(["8c9db1d5-d397-49bd-979d-db6aef6f90e0.tmp"], () => false)).toEqual([]);
+    expect(strays(["my-test.tmp", "8c9db1d5.tmp"], () => false)).toEqual([
+      "my-test.tmp",
+      "8c9db1d5.tmp",
+    ]);
+  });
   it("ignores tsx's cache on Windows too, where it is named after the user, not the uid", () => {
     expect(strays([`tsx-${userInfo().username}`], () => true)).toEqual([]);
     expect(strays(["tsx-someone-else"], () => true)).toEqual(["tsx-someone-else"]);
