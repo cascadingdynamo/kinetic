@@ -257,3 +257,64 @@ describe("the commands", () => {
     }
   });
 });
+
+describe("run from the open Settings dialog", () => {
+  type Feedback = import("../../src/ui/settings/feedback.js").Feedback;
+  const previous = [{ id: "kinetic.appearance.uiScale", had: false }];
+
+  /** Routes the messages as the open dialog does; returns what it was told. */
+  async function listen(): Promise<{ got: Feedback[]; off: () => void }> {
+    const feedback = await import("../../src/ui/settings/feedback.js");
+    const got: Feedback[] = [];
+    return { got, off: feedback.routeFeedback((f) => got.push(f)) };
+  }
+
+  it("an import says so in the footer with Undo, whose result lands there too; no toast", async () => {
+    const { got, off } = await listen();
+    bridge.importFrom.mockResolvedValue(
+      result({ applied: ["kinetic.appearance.uiScale"], previous }),
+    );
+    bridge.restore.mockResolvedValue({ left: [] });
+    try {
+      await transfer.importSettingsFromFile();
+      const done = got[0];
+      expect(done).toMatchObject({ kind: "done", tone: "info", text: "Settings imported" });
+      if (done?.kind === "done") await done.undo?.run();
+      expect(bridge.restore).toHaveBeenCalledWith(previous);
+      expect(got[1]).toMatchObject({ kind: "done", text: "Import undone" });
+    } finally {
+      off();
+    }
+    expect(toasts()).toEqual([]);
+  });
+
+  it("an export and a refused file: the footer, in two sentences for the problem", async () => {
+    const { got, off } = await listen();
+    try {
+      bridge.exportTo.mockResolvedValue({ path: "/x/kinetic-settings.json" });
+      await transfer.exportSettingsToFile();
+      bridge.importFrom.mockResolvedValue({ problem: { key: "settings.import.notSettings" } });
+      await transfer.importSettingsFromFile();
+    } finally {
+      off();
+    }
+    expect(got[0]).toEqual({ kind: "done", tone: "info", text: "Settings exported" });
+    expect(got[1]?.kind).toBe("failed");
+    expect(toasts()).toEqual([]);
+  });
+
+  it("a cancelled file chooser says nothing and changes nothing", async () => {
+    const { got, off } = await listen();
+    try {
+      bridge.exportTo.mockResolvedValue({ cancelled: true });
+      bridge.importFrom.mockResolvedValue({ cancelled: true });
+      await transfer.exportSettingsToFile();
+      await transfer.importSettingsFromFile();
+    } finally {
+      off();
+    }
+    expect(got).toEqual([]);
+    expect(toasts()).toEqual([]);
+    expect(bridge.restore).not.toHaveBeenCalled();
+  });
+});

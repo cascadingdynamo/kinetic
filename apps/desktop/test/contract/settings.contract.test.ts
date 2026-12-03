@@ -6,11 +6,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { registerDefaultCommands } from "../../src/ui/commands/defaults.js";
 import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
-import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
+import {
+  activateExtensions,
+  createKineticApi,
+  setSaveFailedReporter,
+} from "../../src/ui/extension-api/host.js";
 import type { ApiSetting, ExtensionModule } from "../../src/ui/extension-api/index.js";
 import { clearHistory } from "../../src/ui/history.js";
-// wires an extension's failed write to Kinetic's error toast, as the app does
-import "../../src/ui/settings/feedback.js";
+import { reportSaveFailed } from "../../src/ui/settings/feedback.js";
 import {
   clearProjectValues,
   getValue,
@@ -316,6 +319,8 @@ describe("api.settings.set", () => {
   });
 
   it("a write main can't save says so once, as Kinetic's error toast; a refused value says nothing", async () => {
+    // wired as the app wires it at start (main.tsx)
+    setSaveFailedReporter(reportSaveFailed);
     const { api, off } = extApi();
     const un = api.registerSetting(size());
     useStore.setState({ toasts: [] });

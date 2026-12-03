@@ -129,6 +129,8 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   const row = useRef<HTMLDivElement>(null);
   // The keyboard (not a click) is in the control: the label's tip shows the description.
   const [keyed, setKeyed] = useState(false);
+  // The control shows its error line: the tip stays off, so it never covers it.
+  const [erring, setErring] = useState(false);
   useSetting(def.id); // re-render when the value changes
   const changed = isChanged(def.id);
   const title = keyText(def.title);
@@ -158,16 +160,24 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
           </Tooltip>
         )}
       </span>
-      <RowLabel id={labelId} text={title} description={description} shown={keyed} />
+      <RowLabel id={labelId} text={title} description={description} shown={keyed && !erring} />
       {/* biome-ignore lint/a11y/noStaticElementInteractions: it hears focus moving inside the control it holds */}
       <div
         className="k-settings-control"
         onFocus={() => setKeyed(lastModality() === "keyboard")}
+        onKeyDown={(e) => {
+          // Escape closes a tip the keyboard opened first; the next one closes the dialog
+          if (e.key === "Escape" && keyed && !erring) {
+            e.preventDefault();
+            e.stopPropagation();
+            setKeyed(false);
+          }
+        }}
         onBlur={(e) => {
           if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeyed(false);
         }}
       >
-        <SettingControl def={def} labelId={labelId} describedBy={describedBy} />
+        <SettingControl def={def} labelId={labelId} describedBy={describedBy} onError={setErring} />
         {description && (
           <VisuallyHidden id={descId} describes>
             {description}

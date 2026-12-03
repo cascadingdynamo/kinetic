@@ -32,6 +32,8 @@ export interface ControlProps {
   labelId: string;
   /** Ids of the hidden words that describe the control. */
   describedBy?: string | undefined;
+  /** Told whether the control shows an error line now (the row keeps its tip off it). */
+  onError?: ((shown: boolean) => void) | undefined;
 }
 
 /** Saves `value`, or resets when it is the default (nothing stored, the same value in use). */
@@ -203,7 +205,7 @@ interface TextControlProps extends ControlProps {
   placeholder?: string;
 }
 
-function TextControl({ def, labelId, describedBy, end, placeholder }: TextControlProps) {
+function TextControl({ def, labelId, describedBy, end, placeholder, onError }: TextControlProps) {
   const value = useSetting<string>(def.id);
   const [text, setText] = useState(value);
   // The error shows once a save was tried (Enter, or leaving the field) and stays until fixed.
@@ -216,6 +218,10 @@ function TextControl({ def, labelId, describedBy, end, placeholder }: TextContro
     setTried(false);
   }, [value]);
   const error = textError(def, text);
+  const showsError = tried && error !== undefined;
+  const told = useRef(onError);
+  told.current = onError;
+  useEffect(() => told.current?.(showsError), [showsError]);
   const save = (next = latest.current) => {
     if (textError(def, next) !== undefined) {
       setTried(true);
@@ -240,7 +246,7 @@ function TextControl({ def, labelId, describedBy, end, placeholder }: TextContro
       value={text}
       {...(def.kind.type === "string" ? { maxLength: def.kind.maxLength } : {})}
       {...(placeholder !== undefined ? { placeholder } : {})}
-      error={tried && error !== undefined ? keyText(error) : undefined}
+      error={showsError && error !== undefined ? keyText(error) : undefined}
       reserveError
       onChange={(v) => {
         latest.current = v;

@@ -7,7 +7,11 @@ import { createRoot } from "react-dom/client";
 import { registerDefaultCommands } from "./commands/defaults.js";
 import { openSettings } from "./commands/overlays.js";
 import { installUiDiagnostics, sendDiag } from "./diagnostics.js";
-import { activateExtensions, createKineticApi } from "./extension-api/host.js";
+import {
+  activateExtensions,
+  createKineticApi,
+  setSaveFailedReporter,
+} from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { ErrorIcon } from "./look/icons.js";
 import { Badge } from "./look/kit/Badge.js";
@@ -19,6 +23,7 @@ import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
+import { reportSaveFailed } from "./settings/feedback.js";
 import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
@@ -98,6 +103,8 @@ exposeForTests("__kineticToasts", {
 
 // Interface Size zooms the page whenever its value changes (a reset, an import, its Undo).
 followInterfaceSize();
+// An extension's write that main couldn't save is said like Kinetic's own, once.
+setSaveFailedReporter(reportSaveFailed);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
 // "Show Optional Areas", remembered with the layout.

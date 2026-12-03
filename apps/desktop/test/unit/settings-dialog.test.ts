@@ -297,7 +297,7 @@ describe("reset with Undo", () => {
       off();
     }
     expect(useStore.getState().toasts).toEqual([]);
-    expect(got.map((f) => (f.kind === "reset" ? f.text : [f.error.what, f.error.fix]))).toEqual([
+    expect(got.map((f) => (f.kind === "failed" ? [f.error.what, f.error.fix] : f.text))).toEqual([
       "Interface Size reset",
       ["Couldn't save Interface Size.", "Check that the disk has space and isn't read-only."],
     ]);

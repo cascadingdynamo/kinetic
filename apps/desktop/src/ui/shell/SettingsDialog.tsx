@@ -11,15 +11,15 @@
  * Every change applies at once (no Save); Done closes. `openSettings({ settingId })` opens on that
  * setting's section with the focus in its control.
  * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
- * reset ("Interface Size reset") with Undo, or a failed save. It takes the place of a toast,
+ * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
  * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
  */
-import { useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
-import { ChangedIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon } from "../look/icons.js";
+import { AlertIcon, ChangedIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { IconButton } from "../look/kit/IconButton.js";
@@ -76,12 +76,17 @@ export function openView(
 
 export function SettingsDialog({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
-  const [said, setSaid] = useState<Feedback | null>(null);
+  const [said, setSaid] = useState<Said>(null);
+  // Counts every message of the dialog's life, never reset, so a repeat is said again.
+  const count = useRef(0);
   // While open, a reset or a failed save is said in the footer; each opening starts empty.
   useEffect(() => {
     if (!open) return;
     setSaid(null);
-    return routeFeedback(setSaid);
+    return routeFeedback((f) => {
+      count.current += 1;
+      setSaid({ f, n: count.current });
+    });
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
   const [view, setView] = useState<{ tab: Tab; section: string | undefined }>({
@@ -145,7 +150,6 @@ export function SettingsDialog({ open }: { open: boolean }) {
         tab={view.tab}
         section={view.section}
         onSection={(section) => setView({ tab: view.tab, section })}
-        onLeave={close}
       />
     </Dialog>
   );
@@ -155,13 +159,10 @@ function SettingsBody({
   tab,
   section,
   onSection,
-  onLeave,
 }: {
   tab: Tab;
   section: string | undefined;
   onSection: (id: string) => void;
-  /** Closes the dialog (before Export or Import, whose result toast it would cover). */
-  onLeave: () => void;
 }) {
   useSettingsVersion();
   const paneId = useId();
@@ -191,7 +192,6 @@ function SettingsBody({
         <MoreMenu
           section={current && { title: keyText(current.section.title), rows: current.rows }}
           rows={allRows}
-          onLeave={onLeave}
         />
       </div>
       <div className="k-settings-main">
@@ -229,11 +229,9 @@ function SettingsBody({
 function MoreMenu({
   section,
   rows,
-  onLeave,
 }: {
   section: { title: string; rows: readonly AnySettingDef[] } | undefined;
   rows: readonly AnySettingDef[];
-  onLeave: () => void;
 }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const anyChanged = rows.some((d) => isChanged(d.id));
@@ -284,18 +282,13 @@ function MoreMenu({
             {
               id: "export",
               label: t("command.app.settings.export"),
-              onSelect: () => {
-                onLeave();
-                void runCommand("app.settings.export");
-              },
+              // its result is said in the footer; a cancelled chooser changes nothing
+              onSelect: () => void runCommand("app.settings.export"),
             },
             {
               id: "import",
               label: t("command.app.settings.import"),
-              onSelect: () => {
-                onLeave();
-                void runCommand("app.settings.import");
-              },
+              onSelect: () => void runCommand("app.settings.import"),
             },
           ]}
         />
@@ -304,44 +297,51 @@ function MoreMenu({
   );
 }
 
+/** What the footer says, and its count: each message is a new one, said again to a screen
+    reader even when its words are the same as the last (`Announce nth`). */
+type Said = { f: Feedback; n: number } | null;
+
 /**
- * The footer's feedback slot, always there (so Done never moves): a reset with Undo, or a
- * failed save, one at a time (the newest replaces the one before). Said once to a screen reader
- * (politely, a failure at once); Undo gives the focus to Done, since the button goes.
+ * The footer's feedback slot, always there (so Done never moves): a reset with Undo, something
+ * done (an export, an import with its Undo), or a failure, one at a time (the newest replaces the
+ * one before). Said once to a screen reader (politely, a failure at once); Undo gives the focus to
+ * Done, since the button goes.
  */
-function FooterSaid({ said, onUndone }: { said: Feedback | null; onUndone: () => void }) {
+function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
+  const f = said?.f;
+  const undoRun = f?.kind === "reset" ? f.undo : f?.kind === "done" ? f.undo?.run : undefined;
+  const undoLabel = f?.kind === "done" && f.undo ? f.undo.label : t("settings.reset.undo");
   const undo = async (e: { currentTarget: HTMLElement }) => {
     const dialog = e.currentTarget.closest("dialog");
-    if (said?.kind !== "reset") return;
+    if (!undoRun) return;
     onUndone();
     dialog?.querySelector<HTMLElement>("[data-settings-done]")?.focus();
-    await said.undo();
+    await undoRun();
   };
+  const words = f?.kind === "reset" || f?.kind === "done" ? f.text : "";
   return (
-    <div className="k-settings-said" data-settings-said={said?.kind}>
-      {said?.kind === "reset" && (
-        <>
-          <Notice
-            tone="info"
-            icon={<CheckIcon />}
-            text={said.text}
-            live={false}
-            truncate
-            as="span"
-          />
-          <Button size="sm" onClick={(e) => void undo(e)} data-settings-undo>
-            {t("settings.reset.undo")}
-          </Button>
-        </>
+    <div className="k-settings-said" data-settings-said={f?.kind}>
+      {(f?.kind === "reset" || f?.kind === "done") && (
+        <Notice
+          tone={f.kind === "done" ? f.tone : "info"}
+          icon={f.kind === "done" && f.tone === "warn" ? <AlertIcon /> : <CheckIcon />}
+          text={f.text}
+          live={false}
+          truncate
+          as="span"
+        />
       )}
-      {said?.kind === "failed" && (
-        <Notice tone="bad" icon={<ErrorIcon />} text={said.error} live={false} truncate as="span" />
+      {undoRun && (
+        <Button size="sm" onClick={(e) => void undo(e)} data-settings-undo>
+          {undoLabel}
+        </Button>
       )}
-      <Announce>{said?.kind === "reset" ? said.text : ""}</Announce>
-      <Announce urgent>
-        {said?.kind === "failed"
-          ? t("app.error.toast", { what: said.error.what, fix: said.error.fix })
-          : ""}
+      {f?.kind === "failed" && (
+        <Notice tone="bad" icon={<ErrorIcon />} text={f.error} live={false} truncate as="span" />
+      )}
+      <Announce nth={said?.n ?? 0}>{words}</Announce>
+      <Announce urgent nth={said?.n ?? 0}>
+        {f?.kind === "failed" ? t("app.error.toast", { what: f.error.what, fix: f.error.fix }) : ""}
       </Announce>
     </div>
   );

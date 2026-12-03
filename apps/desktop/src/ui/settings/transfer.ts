@@ -1,20 +1,19 @@
 /**
  * Export Settings… and Import Settings… (plan Task 11; main/settings-transfer.ts does the work).
- * An import ends with one toast: "Settings imported" with an Undo action that calls
- * `settings.restore` (its own undo: the project history and Ctrl+Z are for project changes only).
+ * An import ends with one message: "Settings imported" with an Undo that calls `settings.restore`
+ * (its own undo: the project history and Ctrl+Z are for project changes only). Each message goes
+ * to the Settings dialog's footer while it is open (run from its ⋯ menu), else it is a toast
+ * (`sayDone`, `sayFailed`). A cancelled file chooser says nothing and changes nothing.
  * Each skipped and kept id is one Output line; Output stays English (owner decision 3).
  */
 
 import { isSettingId } from "../../shared/settings/define.js";
 import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
-import { settingsFileText } from "../../shared/settings-transfer.js";
+import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { appendOutput } from "../output/log.js";
-import { useStore } from "../store.js";
+import { sayDone, sayFailed } from "./feedback.js";
 import { listSettings } from "./registry.js";
-
-const toast = (...args: Parameters<ReturnType<typeof useStore.getState>["toast"]>) =>
-  useStore.getState().toast(...args);
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -22,8 +21,8 @@ const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFaile
 export async function exportSettingsToFile(): Promise<void> {
   const r = await window.kinetic.settings.exportTo();
   if ("cancelled" in r) return;
-  if ("problem" in r) toast(settingsFileText(r.problem), "bad");
-  else toast(t("settings.export.done"), "ok");
+  if ("problem" in r) sayFailed(settingsFileParts(r.problem));
+  else sayDone(t("settings.export.done"), "info");
 }
 
 /** The most Output lines one import (or its undo) writes; the rest are one summary line. */
@@ -82,7 +81,7 @@ async function undoImport(r: ImportResult): Promise<void> {
   try {
     ({ left } = await window.kinetic.settings.restore(r.previous));
   } catch {
-    toast(settingsFileText(RESTORE_FAILED), "bad");
+    sayFailed(settingsFileParts(RESTORE_FAILED));
     return;
   }
   writeLines(
@@ -91,7 +90,10 @@ async function undoImport(r: ImportResult): Promise<void> {
       text: `Settings import undo kept ${shown(id)}: changed since the import`,
     })),
   );
-  toast(left.length > 0 ? t("settings.import.undonePartly") : t("settings.import.undone"), "ok");
+  sayDone(
+    left.length > 0 ? t("settings.import.undonePartly") : t("settings.import.undone"),
+    "info",
+  );
 }
 
 /** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
@@ -99,14 +101,14 @@ export async function importSettingsFromFile(): Promise<void> {
   const r = await window.kinetic.settings.importFrom();
   if ("cancelled" in r) return;
   if ("problem" in r) {
-    toast(settingsFileText(r.problem), "bad");
+    sayFailed(settingsFileParts(r.problem));
     return;
   }
   report(r);
   if (r.previous.length === 0) {
-    toast(t("settings.import.none"), "warn");
+    sayDone(t("settings.import.none"), "warn");
     return;
   }
   const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
-  toast(text, "ok", [{ label: t("settings.import.undo"), run: () => void undoImport(r) }]);
+  sayDone(text, "info", { label: t("settings.import.undo"), run: () => undoImport(r) });
 }

@@ -442,3 +442,18 @@ describe("Menu checked item (Full Screen)", () => {
     expect(cols(menu(true))).toEqual(cols(menu(false)));
   });
 });
+
+describe("Announce", () => {
+  it("clears the region before a repeated text, so a screen reader says it again", async () => {
+    const { announceSteps } = await import("../../src/ui/look/kit/VisuallyHidden.js");
+    expect(announceSteps({ n: 1, text: "Saved" }, { n: 2, text: "Saved" })).toEqual(["", "Saved"]);
+  });
+
+  it("sets a new text at once, and never re-says an unchanged event", async () => {
+    const { announceSteps } = await import("../../src/ui/look/kit/VisuallyHidden.js");
+    expect(announceSteps({ n: 1, text: "Saved" }, { n: 2, text: "Reset" })).toEqual(["Reset"]);
+    expect(announceSteps({ n: 0, text: "" }, { n: 1, text: "Saved" })).toEqual(["Saved"]);
+    expect(announceSteps({ n: 2, text: "Saved" }, { n: 2, text: "Saved" })).toEqual([]);
+    expect(announceSteps({ n: 1, text: "" }, { n: 2, text: "" })).toEqual([]);
+  });
+});

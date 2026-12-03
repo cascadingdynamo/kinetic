@@ -13,7 +13,6 @@ import { ipcMessage } from "../../shared/project-error.js";
 import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-write.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { t, type UiText } from "../../shared/strings/index.js";
-import { setSaveFailedReporter } from "../extension-api/host.js";
 import { useStore } from "../store.js";
 import { getValue, isChanged, resetValue, setValue, storedValue } from "./registry.js";
 import { keyText } from "./text.js";
@@ -33,7 +32,14 @@ export interface FailedParts {
  */
 export type Feedback =
   | { kind: "reset"; text: UiText<"notice">; undo: () => Promise<void> }
-  | { kind: "failed"; error: FailedParts };
+  | { kind: "failed"; error: FailedParts }
+  | {
+      /** Something finished (an export, an import, its undo), with an Undo when it can be. */
+      kind: "done";
+      tone: "info" | "warn";
+      text: UiText<"toast">;
+      undo?: { label: UiText<"button">; run: () => Promise<void> };
+    };
 
 let sink: ((f: Feedback) => void) | null = null;
 
@@ -43,6 +49,28 @@ export function routeFeedback(fn: (f: Feedback) => void): () => void {
   return () => {
     if (sink === fn) sink = null;
   };
+}
+
+/** Says that something finished: in the open dialog's footer, else as a toast (`ok` tone for
+    `info`), with its Undo as the toast's action. */
+export function sayDone(
+  text: UiText<"toast">,
+  tone: "info" | "warn",
+  undo?: { label: UiText<"button">; run: () => Promise<void> },
+): void {
+  if (sink) sink({ kind: "done", tone, text, ...(undo ? { undo } : {}) });
+  else
+    toast(
+      text,
+      tone === "info" ? "ok" : "warn",
+      undo ? [{ label: undo.label, run: () => void undo.run() }] : undefined,
+    );
+}
+
+/** Says that something failed, in two sentences: in the open dialog's footer, else a toast. */
+export function sayFailed(error: FailedParts): void {
+  if (sink) sink({ kind: "failed", error });
+  else toast(t("app.error.toast", { what: error.what, fix: error.fix }), "bad");
 }
 
 /** A failed write of `def`, in two sentences (none for the project scope: the history's own
@@ -68,9 +96,7 @@ export function saveFailedText(def: AnySettingDef, error: unknown): string | und
 /** Says that a write of `def` failed, once: in the open dialog's footer, else as a toast. */
 export function reportSaveFailed(def: AnySettingDef, error: unknown): void {
   const parts = saveFailedParts(def, error);
-  if (parts === undefined) return;
-  if (sink) sink({ kind: "failed", error: parts });
-  else toast(t("app.error.toast", { what: parts.what, fix: parts.fix }), "bad");
+  if (parts !== undefined) sayFailed(parts);
 }
 /** `setValue`, with its failure reported. Resolves true when it was saved. */
 export async function saveSetting(def: AnySettingDef, value: unknown): Promise<boolean> {
@@ -130,6 +156,3 @@ export async function resetWithUndo(
   sink?.({ kind: "reset", text, undo: () => restore(done) });
   return done.length;
 }
-
-// An extension's write that main couldn't save is said the same way, once.
-setSaveFailedReporter(reportSaveFailed);

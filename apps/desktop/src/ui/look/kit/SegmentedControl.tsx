@@ -81,15 +81,25 @@ export function SegmentedControl<V extends string>({
 }: SegmentedControlProps<V>) {
   const group = useRef<HTMLDivElement>(null);
   // Segments whose title is cut (a long translation in a narrow place): their tooltip is the
-  // whole title. Measured after every render; a change only when the set differs.
+  // whole title. Measured after every render and whenever the group's size changes (a resized
+  // window, a narrower pane); a change only when the set differs.
   const [cut, setCut] = useState<string>("");
-  useLayoutEffect(() => {
+  const measure = useRef(() => {});
+  measure.current = () => {
     const now = [...(group.current?.querySelectorAll<HTMLElement>(".k-seg-item") ?? [])]
       .filter((b) => b.scrollWidth > b.clientWidth)
       .map((b) => b.dataset.value);
     const key = JSON.stringify(now);
     if (key !== cut) setCut(key);
-  });
+  };
+  useLayoutEffect(() => measure.current());
+  useLayoutEffect(() => {
+    const el = group.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const seen = new ResizeObserver(() => measure.current());
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, []);
   const isCut = (v: string) => (JSON.parse(cut || "[]") as string[]).includes(v);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.
   const stop =
