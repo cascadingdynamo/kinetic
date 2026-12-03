@@ -19,11 +19,15 @@ export interface PooledLayer extends Layer {
 export interface LayerPool {
   /**
    * A layer for this slot at least `width` × `height`: reused while it is big enough, remade
-   * (growing to the larger of each side) when it is not. Draw only into the part you asked for,
+   * (growing to the larger of each side, rounded up to a multiple of 64) when it is not. Draw only into the part you asked for,
    * but clear all of it: an earlier, larger use may have left pixels beyond.
    */
   layer(slot: number, width: number, height: number): PooledLayer;
 }
+
+/** Grown layers round up to this, so an animated margin does not remake the layer every frame. */
+const STEP = 64;
+const up = (n: number) => Math.ceil(n / STEP) * STEP;
 
 /** A pool that keeps one layer per slot. Keep the pool between frames so layers are reused. */
 export function createLayerPool(create: LayerFactory): LayerPool {
@@ -32,8 +36,8 @@ export function createLayerPool(create: LayerFactory): LayerPool {
     layer(slot, width, height) {
       const s = slots[slot];
       if (s && s.width >= width && s.height >= height) return s;
-      const w = Math.max(width, s?.width ?? 0);
-      const h = Math.max(height, s?.height ?? 0);
+      const w = up(Math.max(width, s?.width ?? 0));
+      const h = up(Math.max(height, s?.height ?? 0));
       const made: PooledLayer = { ...create(w, h), width: w, height: h };
       slots[slot] = made;
       return made;

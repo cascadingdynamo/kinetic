@@ -216,16 +216,21 @@ function onLayer(target: Env, layer: PooledLayer, fn: () => void): void {
   });
 }
 
-/** A modifier's margin, run like its apply; anything but a finite number ≥ 0 counts as 0. */
+/**
+ * A modifier's margin, run like its apply. Infinity counts as `cap`; NaN, negative or anything
+ * but a number counts as 0.
+ */
 function marginOf(
   // biome-ignore lint/suspicious/noExplicitAny: props were resolved against this def's own PropDefs
   def: ModifierDef<any>,
   props: Record<string, unknown>,
+  cap: number,
 ): number {
   const fn = def.margin;
   if (!fn) return 0;
   const m: unknown = withSandbox(() => fn(deepFreeze(structuredClone(props))));
-  return typeof m === "number" && Number.isFinite(m) && m > 0 ? Math.ceil(m) : 0;
+  if (typeof m !== "number" || Number.isNaN(m) || m <= 0) return 0;
+  return Math.min(cap, Math.ceil(m));
 }
 
 /** Runs a modifier like a draw: guarded context, sandbox, no Promise. */
@@ -262,7 +267,14 @@ function drawWithModifiers(item: DrawItem, env: Env): void {
   }
   const { layers, list } = env;
   if (!layers) throw new NoLayersError();
-  const margin = mods.reduce((sum, { def, props }) => sum + marginOf(def, props), 0);
+  // Capped at one frame: content farther than that from the frame cannot usefully reach it
+  // through these effects, and an unbounded margin (a keyframed shadow offset of 100000, a
+  // custom modifier's Infinity) would make layers too large to allocate.
+  const cap = Math.max(list.width, list.height);
+  const margin = Math.min(
+    cap,
+    mods.reduce((sum, { def, props }) => sum + marginOf(def, props, cap), 0),
+  );
   const w = list.width + 2 * margin;
   const h = list.height + 2 * margin;
   // Slot 1 only when the stack has more than one modifier.

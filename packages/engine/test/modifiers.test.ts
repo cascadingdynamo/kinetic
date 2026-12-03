@@ -71,6 +71,9 @@ function draw(items: DrawItem[], mods: ModifierRegistry = BUILTIN_MODIFIERS) {
   return { calls, errors, made };
 }
 
+/** The pool's layer sizes: rounded up to the next multiple of 64. */
+const up64 = (n: number) => Math.ceil(n / 64) * 64;
+
 const ops = (calls: Call[], ...names: string[]) => calls.filter((c) => names.includes(c.op));
 
 describe("defineModifier", () => {
@@ -168,12 +171,12 @@ describe("built-in modifiers", () => {
     ]);
     const m = 24 + 21;
     expect(made.map((l) => l.size)).toEqual([
-      [W + 2 * m, H + 2 * m],
-      [W + 2 * m, H + 2 * m],
+      [up64(W + 2 * m), up64(H + 2 * m)],
+      [up64(W + 2 * m), up64(H + 2 * m)],
     ]);
     // The clip is drawn shifted by the margin, before its own transform; layers clear whole.
     const layer0 = made[0]?.calls ?? [];
-    expect(ops(layer0, "clearRect")[0]?.args).toEqual([0, 0, W + 2 * m, H + 2 * m]);
+    expect(ops(layer0, "clearRect")[0]?.args).toEqual([0, 0, up64(W + 2 * m), up64(H + 2 * m)]);
     expect(ops(layer0, "translate")[0]?.args).toEqual([m, m]);
     // The last layer lands on the frame shifted back.
     const back = ops(calls, "translate", "drawImage").map((c) => [c.op, ...c.args]);
@@ -193,7 +196,7 @@ describe("built-in modifiers", () => {
       [item([{ type: "Plain", props: {} }])],
       new Map([["Plain", plain]]),
     );
-    expect(made.map((l) => l.size)).toEqual([[W, H]]);
+    expect(made.map((l) => l.size)).toEqual([[up64(W), up64(H)]]);
     expect(ops(calls, "translate")).toEqual([]);
   });
 
@@ -203,17 +206,62 @@ describe("built-in modifiers", () => {
     ).toThrow(/margin/);
   });
 
-  it("the pool keeps a layer while it is big enough and remakes it only to grow", () => {
+  it("the pool keeps a layer while it is big enough and remakes it only to grow, in 64 px steps", () => {
     const { pool, made } = fakeLayers();
     const a = pool.layer(0, 100, 100);
     expect(pool.layer(0, 80, 90)).toBe(a);
-    const b = pool.layer(0, 120, 90);
+    expect(pool.layer(0, 128, 128)).toBe(a); // an animated blur growing a little: no new layer
+    const b = pool.layer(0, 130, 90);
     expect(b).not.toBe(a);
     expect(made.map((l) => l.size)).toEqual([
-      [100, 100],
-      [120, 100],
+      [128, 128],
+      [192, 128],
     ]);
-    expect([b.width, b.height]).toEqual([120, 100]);
+    expect([b.width, b.height]).toEqual([192, 128]);
+  });
+
+  it("the stack's margin is capped at one frame: a huge Shadow offset renders, layers stay bounded", () => {
+    const cap = Math.max(W, H);
+    const shadow = { color: "#000000", blur: 10, x: 100000, y: 0, opacity: 1 };
+    const { errors, made, calls } = draw([item([{ type: "Shadow", props: shadow }])]);
+    expect(errors).toEqual([]);
+    expect(made.map((l) => l.size)).toEqual([[up64(W + 2 * cap), up64(H + 2 * cap)]]);
+    expect(ops(calls, "translate")[0]?.args).toEqual([-cap, -cap]);
+  });
+
+  it("a margin of Infinity is the cap; NaN, negative or not a number is 0", () => {
+    const withMargin = (type: string, margin: () => unknown) =>
+      defineModifier({
+        type,
+        props: {},
+        apply: (dst, src) => dst.drawImage(src, 0, 0),
+        margin: margin as () => number,
+      });
+    const sizeFor = (margin: () => unknown) => {
+      const def = withMargin("M", margin);
+      const r = draw([item([{ type: "M", props: {} }])], new Map([["M", def]]));
+      expect(r.errors).toEqual([]);
+      return r.made[0]?.size;
+    };
+    const cap = Math.max(W, H);
+    expect(sizeFor(() => Number.POSITIVE_INFINITY)).toEqual([up64(W + 2 * cap), up64(H + 2 * cap)]);
+    for (const bad of [Number.NaN, -40, "12", undefined]) {
+      expect(sizeFor(() => bad)).toEqual([up64(W), up64(H)]);
+    }
+  });
+
+  it("a margin that throws is a clip error with a placeholder", () => {
+    const bad = defineModifier({
+      type: "Bad",
+      props: {},
+      apply: (dst, src) => dst.drawImage(src, 0, 0),
+      margin: () => {
+        throw new Error("no margin");
+      },
+    });
+    const { errors, calls } = draw([item([{ type: "Bad", props: {} }])], new Map([["Bad", bad]]));
+    expect(errors.map((e) => [e.kind, e.message])).toEqual([["draw-threw", "no margin"]]);
+    expect(ops(calls, "fillRect").at(-1)?.fillStyle).toBe(ERROR_PLACEHOLDER_COLOR);
   });
 
   it("a clip without modifiers uses no layer", () => {
