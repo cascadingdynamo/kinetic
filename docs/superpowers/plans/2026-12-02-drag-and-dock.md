@@ -691,3 +691,10 @@ Steps:
   Each one sits beside the matching prototype state. Include the kit snapshot report.
 - [ ] **Step 3:** Issue sweep. Comment on #8 (what shipped, what's left: the editor and fit vs cover), on #22 (`safeZonesShowOptional` becomes `kinetic.preview.safeZones.showOptional` with a migration when the registry lands; Q4) and on #24 if a guard changed. Open `idea` issues for tab reordering inside a strip and for moving `safe-zones/core.ts` to `packages/project` for the MCP server, each with its dependency chain.
 - [ ] **Step 4:** The full `npm run check`, then commit `docs(dock): guides for the drag-and-dock build`, push, and open the PR (`Part of #8`). The whole-branch review runs next.
+
+**As built (Task 15):**
+- **Merged `main`** (v0.6.4, PR #79; v0.6.5, PR #80) with no textual conflicts: `app-layout.test.ts` kept both the Windows skips (`needsFullSize`, the chmod skip) and this branch's rewrite.
+- **Carried items:** a frozen chooser row whose command is gone does nothing (`runZoneCommand` in `panels/preview/safe-zones.ts`, Task 14 re-review); `MATCH_OPTIONS` is pinned (`includeAA: true`, threshold 0) with the golden frames' black|grey|white edge case beside the existing one, both mutation-checked (#43). The drag marks' contrast (Task 9 L3) was already closed by `layout-overlay.test.ts`.
+- **Plans rule:** CLAUDE.md "Plans" and `scripts/docs/check-plans.ts` (part of `npm run docs:check`): every `### Task` in a plan dated after 2026-12-02 needs `**Risk:** High|Medium|Low. <reason>`.
+- **Owner decision applied:** no built-in tab badges, so the review page shows the status-bar counts instead.
+- **Issues:** #87 (reorder tabs inside their own group) and #88 (the safe-zone core to `packages/project` for the MCP server).

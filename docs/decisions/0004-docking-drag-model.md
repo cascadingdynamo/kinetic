@@ -58,3 +58,9 @@ Status: accepted by the owner in round 4 of the dock prototype ("100% love it").
 **Consequences:**
 - `regions.ts`, the compass icons and today's `tree.ts` span logic are deleted.
 - Swapping the docking library now means rewriting the adapter and the two converters in `dock-tree.ts`.
+
+**As built (2026-12-02, the drag-and-dock branch):** the addendum holds. Details settled during the build:
+- The dock's top edge is no target for the drag or the menus (the tab strips sit on it), and the panel's own strip is home, so neither path can reorder tabs inside their own group (issue #87).
+- The keyboard path lists exactly the drag's reach: one pure enumeration (`layout/targets.ts`) built from the planner's own functions, held equal to the real drag machine by a property test over Edit, Compact and 100 random layouts.
+- The slot keeps a 2 px accent edge on its seam side: the owner ruled it a functional indicator, not a decorative stripe. Every drag mark has its own theme-able token.
+- The Live Checks and Output tab badges were dropped (owner's final call): the status bar is the one always-visible place for both counts, and clicking a count opens its panel. `tabBadge` stays in the extension API for plugins.
