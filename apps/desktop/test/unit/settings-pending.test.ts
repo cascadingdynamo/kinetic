@@ -68,11 +68,7 @@ const keyed = (values: Record<string, unknown>) =>
   `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
 const json = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
 
-/**
- * Runs `p` to its end, moving fake time on (for the start's read retries) only between its file
- * steps (`settle`): moving it while a slow disk (Windows) is still writing would make the
- * background tries' schedule depend on the disk's speed.
- */
+/** Runs `p` to its end, moving fake time on (for the start's read retries) only between file steps. */
 async function run<T>(p: Promise<T>): Promise<T> {
   let done = false;
   void p.then(
@@ -83,11 +79,7 @@ async function run<T>(p: Promise<T>): Promise<T> {
       done = true;
     },
   );
-  for (let t = 0; t < 10_000; t += 50) {
-    await settle();
-    if (done) break;
-    await vi.advanceTimersByTimeAsync(50);
-  }
+  await advanceUntil(() => done, 10_000);
   return p;
 }
 

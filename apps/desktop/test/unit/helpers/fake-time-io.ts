@@ -16,15 +16,22 @@ import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
 
 /** Real time a settle waits at most for file work (a hung step fails the test, not this loop). */
 export const STEP_WAIT_MS = 10_000;
+/** The most fake time one step moves, when no timer is due sooner. */
+export const MAX_STEP_MS = 1000;
 /** Real ticks that let the promise chains a step started (or ended) run on. */
 const TICKS = 20;
 
 const realTick = () => new Promise<void>((r) => setImmediate(r));
-/** File requests of this thread under way, whoever made them (through the io or not). */
+/**
+ * Requests of this thread under way, whoever made them (through the io or not): file requests
+ * (`FSReqPromise`, `FSReqCallback`), handle closes (`CloseReq`, `FileHandleCloseReq`: a folder
+ * flush ends with one) and other thread-pool requests (`…Request`, `…ReqWrap`). Long-lived
+ * handles (timers, immediates, the runner's pipes) are not requests.
+ */
 const fsRequests = () =>
   process
     .getActiveResourcesInfo()
-    .filter((r) => r.startsWith("FSReq") || r === "FileHandleCloseReq");
+    .filter((r) => r.startsWith("FSReq") || /(Req|Request|ReqWrap)$/.test(r));
 const nowMs = () => Number(process.hrtime.bigint() / 1_000_000n);
 
 export interface FakeTimeIo {
@@ -33,9 +40,9 @@ export interface FakeTimeIo {
   busy(): number;
   /** Lets real file steps finish (and what they started run on); never moves fake time. */
   settle(): Promise<void>;
-  /** Moves fake time on by `ms`, in 100 ms steps, settling after each. */
+  /** Moves fake time on by `ms`, from one due timer to the next, settling before each. */
   advance(ms: number): Promise<void>;
-  /** Moves fake time on, in 100 ms steps, until `done()` (at most `ms`); false if it never was. */
+  /** As `advance`, stopping once `done()` (at most `ms`); false if it never was. */
   advanceUntil(done: () => boolean, ms: number): Promise<boolean>;
 }
 
@@ -85,20 +92,39 @@ export function fakeTimeIo(
     for (let i = 0; i < TICKS; i++) await realTick();
   }
 
-  async function advance(ms: number): Promise<void> {
-    for (let t = 0; t < ms; t += 100) {
-      await vi.advanceTimersByTimeAsync(100);
-      await settle();
-    }
-  }
-
+  /**
+   * Runs the due timers one at a time, settling before each, until `ms` of fake time has passed
+   * or `done()`. A timer of its own at `ms` marks the end, so the clock never passes it, and one
+   * `MAX_STEP_MS` ahead caps each step. Steps cost one per timer or second, not one per 100 ms
+   * (155 s of fake time took 1550 steps, past the unit tests' 5 s bound on a loaded machine).
+   */
   async function advanceUntil(done: () => boolean, ms: number): Promise<boolean> {
-    for (let t = 0; t < ms && !done(); t += 100) {
-      await vi.advanceTimersByTimeAsync(100);
+    let end = false;
+    const mark = setTimeout(() => {
+      end = true;
+    }, ms);
+    try {
       await settle();
+      while (!end && !done()) {
+        const step = setTimeout(() => {}, MAX_STEP_MS);
+        await vi.advanceTimersToNextTimerAsync();
+        clearTimeout(step);
+        await settle();
+      }
+      // what else is due at `ms` itself, as advanceTimersByTime would run it
+      if (end && !done()) {
+        await vi.advanceTimersByTimeAsync(0);
+        await settle();
+      }
+    } finally {
+      clearTimeout(mark);
     }
     return done();
   }
+
+  const advance = async (ms: number) => {
+    await advanceUntil(() => false, ms);
+  };
 
   return { io, busy: () => running.size, settle, advance, advanceUntil };
 }

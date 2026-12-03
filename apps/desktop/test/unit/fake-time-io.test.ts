@@ -5,7 +5,7 @@ import * as fsp from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fakeTimeIo } from "./helpers/fake-time-io.js";
+import { fakeTimeIo, MAX_STEP_MS } from "./helpers/fake-time-io.js";
 
 const realSetTimeout = setTimeout;
 const realWait = (ms: number) => new Promise<void>((r) => realSetTimeout(r, ms));
@@ -32,8 +32,8 @@ describe("fakeTimeIo", () => {
     expect(t.busy()).toBe(1);
     const moving = t.advance(1000);
     await realWait(60);
-    // the first 100 ms step ran; the next waits for the write
-    expect(at100).toBe(true);
+    // nothing moves while the write runs
+    expect(at100).toBe(false);
     expect(at200).toBe(false);
     expect(t.busy()).toBe(1);
     await write;
@@ -69,6 +69,25 @@ describe("fakeTimeIo", () => {
       }
     },
   );
+
+  it("moves from timer to timer, at most MAX_STEP_MS a step: a minute is about 60 steps, not 600", async () => {
+    const t = fakeTimeIo();
+    const fired: number[] = [];
+    for (const s of [10, 50, 70]) setTimeout(() => fired.push(s), s * 1000);
+    const next = vi.spyOn(vi, "advanceTimersToNextTimerAsync");
+    const by = vi.spyOn(vi, "advanceTimersByTimeAsync");
+    try {
+      await t.advance(60_000);
+      expect(fired).toEqual([10, 50]);
+      expect(next.mock.calls.length + by.mock.calls.length).toBeLessThanOrEqual(
+        60_000 / MAX_STEP_MS + 3,
+      );
+      expect(await t.advanceUntil(() => fired.length === 3, 60_000)).toBe(true);
+    } finally {
+      next.mockRestore();
+      by.mockRestore();
+    }
+  });
 
   it("advanceUntil gives false when the flag never sets, true when it does", async () => {
     const t = fakeTimeIo();
