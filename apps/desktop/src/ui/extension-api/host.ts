@@ -845,7 +845,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         if (typeof id !== "string" || !id.startsWith(`${owner}.`))
           throw new Error(`Setting "${String(id)}" must start with "${owner}."`);
         try {
-          await setValue(id, value);
+          await setValue(id, value, `extension:${owner}`);
         } catch (e) {
           // a value main couldn't save is said once, as for Kinetic's own settings; a refused
           // one (the extension's own mistake) only rejects

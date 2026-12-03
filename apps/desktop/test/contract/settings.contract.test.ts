@@ -12,7 +12,7 @@ import {
   setSaveFailedReporter,
 } from "../../src/ui/extension-api/host.js";
 import type { ApiSetting, ExtensionModule } from "../../src/ui/extension-api/index.js";
-import { clearHistory } from "../../src/ui/history.js";
+import { clearHistory, undoAuthors } from "../../src/ui/history.js";
 import { reportSaveFailed } from "../../src/ui/settings/feedback.js";
 import {
   clearProjectValues,
@@ -354,6 +354,8 @@ describe("api.settings.set", () => {
     });
     expect(api.settings.get("ext.look.flag")).toBe(true);
     expect(bridge.settings.set).not.toHaveBeenCalled();
+    // the history says who made the change: this extension, not the user (I4)
+    expect(undoAuthors()).toEqual(["extension:ext"]);
     await runCommand("app.undo");
     expect(bridge.project.applyOperation).toHaveBeenLastCalledWith({
       type: "setProjectPref",

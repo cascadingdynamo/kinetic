@@ -269,7 +269,8 @@ export interface KineticApi {
     /**
      * Stores a value of one of the owner's own registered settings; rejects for any other id
      * (Kinetic's included) or a value its kind refuses, storing nothing. A project setting is an
-     * undoable change to project.json (Ctrl+Z takes it back); with no project open it rejects.
+     * undoable change to project.json (Ctrl+Z takes it back), recorded in the history as made by
+     * `extension:<owner>`, not by the user; with no project open it rejects.
      */
     set(id: string, value: unknown): Promise<void>;
   };

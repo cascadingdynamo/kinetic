@@ -25,7 +25,7 @@ import {
 import { defineSetting, resolveValue, schemaOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/settings/types.js";
 import { sendDiag } from "../diagnostics.js";
-import { applyOp, onOperationApplied } from "../history.js";
+import { applyOp, type ChangeBy, onOperationApplied } from "../history.js";
 import { notifyAll } from "../listeners.js";
 
 export type Unregister = () => void;
@@ -198,12 +198,12 @@ function noProject(): never {
  * value is back when this rejects, and the caller says so (`reportSaveFailed`, feedback.ts):
  * main's notice is only for writes nobody asked for.
  */
-export async function setValue(id: string, value: unknown): Promise<void> {
+export async function setValue(id: string, value: unknown, by: ChangeBy = "you"): Promise<void> {
   const def = settingOf(id);
   if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
   if (!r.success) throw new SettingRefused(r.error.issues[0]?.message ?? `${id}: bad value`);
-  await writeTo(def.scope, id, { value });
+  await writeTo(def.scope, id, { value }, by);
 }
 
 /** Removes the stored value, so the default applies (in the project: an undoable operation). */
@@ -212,8 +212,13 @@ export async function resetValue(id: string): Promise<void> {
   await writeTo(def.scope, id, undefined);
 }
 
-async function writeTo(scope: Scope, id: string, next: { value: unknown } | undefined) {
-  if (scope === "project") return writeProject(id, next);
+async function writeTo(
+  scope: Scope,
+  id: string,
+  next: { value: unknown } | undefined,
+  by: ChangeBy = "you",
+) {
+  if (scope === "project") return writeProject(id, next, by);
   if (scope === "project-local" && !projectOpen) noProject();
   await write(scope, id, next);
 }
@@ -222,7 +227,11 @@ async function writeTo(scope: Scope, id: string, next: { value: unknown } | unde
  * A project pref: a `setProjectPref` operation through the history. In use at once; put back if
  * main refuses it (the history's toast says why), and this rejects.
  */
-async function writeProject(id: string, next: { value: unknown } | undefined): Promise<void> {
+async function writeProject(
+  id: string,
+  next: { value: unknown } | undefined,
+  by: ChangeBy,
+): Promise<void> {
   if (!projectOpen) noProject();
   const key = `project ${id}`;
   const had = Object.hasOwn(stored.project, id);
@@ -236,7 +245,7 @@ async function writeProject(id: string, next: { value: unknown } | undefined): P
     announce();
     ok = await applyOp(
       { type: "setProjectPref", payload: next ? { id, value: next.value } : { id } },
-      "you",
+      by,
     );
   } finally {
     if (pending.get(key) === entry) {

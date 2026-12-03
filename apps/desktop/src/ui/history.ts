@@ -22,8 +22,9 @@ import { useStore } from "./store.js";
 
 export type Unregister = () => void;
 
-/** Who made a change: the user, or an agent (M3 shows it in the history). */
-export type ChangeBy = "you" | "ai";
+/** Who made a change: the user, an agent, or an extension through `api.settings.set` (named by
+    its owner id). M3 shows it in the history. */
+export type ChangeBy = "you" | "ai" | `extension:${string}`;
 
 /** The file's bytes before and after a write, as main hashed them: with them main undoes byte for
     byte while the file is still as that write left it (`ProjectWriteExact`). */
@@ -146,6 +147,11 @@ export function redo(): Promise<void> {
     else redoStack.push(top);
     changed();
   });
+}
+
+/** Who made each change Undo can take back, oldest first. */
+export function undoAuthors(): ChangeBy[] {
+  return undoStack.map((e) => e.by);
 }
 
 export function canUndo(): boolean {
