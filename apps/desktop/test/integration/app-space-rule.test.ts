@@ -199,7 +199,7 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     const a = await open();
     await a.ui("location.hash = '#kit'");
     // the View menu's button (the Lists row's MoreButton before it opens nothing on this page)
-    const opener = ".k-kit .k-kit-menu > button[aria-haspopup=menu]";
+    const opener = ".k-kit [data-kit=view-menu]";
     const expanded = `document.querySelector(${JSON.stringify(opener)})?.getAttribute('aria-expanded')`;
     await a.waitFor(`!!document.querySelector(${JSON.stringify(opener)})`, {
       label: "the showcase",

@@ -753,7 +753,7 @@ export const TEXT_PROPS = [
  * Object keys whose value is shown text: the props above except `alt` and `content` (as keys they
  * are a key map and CSS), and these.
  */
-export const TEXT_KEYS = ["description", "message", "category"];
+export const TEXT_KEYS = ["description", "message", "category", "what", "fix", "disabledReason"];
 const OBJECT_TEXT_KEYS = [
   ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),
   ...TEXT_KEYS,
@@ -765,8 +765,8 @@ export const TEXT_ARRAYS = ["parts"];
 /** A `t(` call just before a literal: the literal is a key, read by keyCalls. */
 const KEY_ARG = /(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(\s*$/;
 
-/** An open type argument list just before a literal: `Text<`, `Text<"tooltip" | `. */
-const TYPE_ARG = /(?<![\w$])[A-Z][\w$]*<[^<>()=]*$/;
+/** An open list of string literal type arguments just before a literal: `Text<`, `Text<"tooltip" | `. */
+const TYPE_ARG = /(?<![\w$])[A-Z][\w$]*<\s*(?:"[^"\\]*"\s*\|\s*)*$/;
 
 /** Literals in a value (an attribute's, an object key's or an argument's) except comparisons. */
 function literalsIn(

@@ -65,6 +65,7 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
   ],
   "Toast.tsx": [
     ["label", 'Text<"button">'],
+    ["label", 'Text<"aria">'],
     ["text", 'Text<"toast">'],
   ],
   "Notice.tsx": [
@@ -103,6 +104,9 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
   "Fieldset.tsx": [["legend", 'Text<"title">']],
   "Menu.tsx": [
     ["label", 'Text<"menu">'],
+    ["label", 'Text<"menu" | "aria">'],
+    ["badge", 'label: Text<"tooltip" | "status">'],
+    ["remove", 'label: Text<"button" | "aria">'],
     ["hint", 'Text<"tooltip" | "description">'],
     ["group", 'Text<"title">'],
   ],
@@ -112,6 +116,17 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["title", 'Text<"label">'],
     ["disabledReason", 'Text<"tooltip">'],
   ],
+  "BadgeGroup.tsx": [["label", 'Text<"status">']],
+  "RowButton.tsx": [
+    ["label", 'Text<"aria">'],
+    ["title", 'Text<"tooltip">'],
+  ],
+  "InlineNumber.tsx": [
+    ["valueLabel", 'Text<"aria">'],
+    ["label", 'Text<"aria">'],
+    ["hint", 'Text<"tooltip">'],
+    ["error", 'what: Text<"errorWhat">; fix: Text<"errorFix">'],
+  ],
 };
 
 describe("kit text slots (props)", () => {
@@ -119,7 +134,7 @@ describe("kit text slots (props)", () => {
     it(`${file}: each text prop takes its slot`, () => {
       const src = readFileSync(new URL(`../../src/ui/look/kit/${file}`, import.meta.url), "utf8");
       for (const [prop, type] of props) {
-        const decl = new RegExp(`\\b${prop}\\??: [^;\\n]*${type.replace(/[|()]/g, "\\$&")}`);
+        const decl = new RegExp(`\\b${prop}\\??: [^\\n]*${type.replace(/[|()]/g, "\\$&")}`);
         expect(src, `${file} ${prop}`).toMatch(decl);
       }
     });

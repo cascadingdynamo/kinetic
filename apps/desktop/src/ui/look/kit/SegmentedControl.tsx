@@ -3,11 +3,13 @@
  * Project, a setting with a few values). Five or more options are a `Select`; an on/off choice is
  * a `Toggle`. A `radiogroup` of radios named by `label`.
  * Keyboard: the chosen segment is the one Tab stop; Left/Up and Right/Down move to the previous
- * or next enabled segment and choose it, wrapping; a disabled one is skipped. Space or Enter on a
- * focused segment chooses it.
+ * or next segment, wrapping, and choose it; a disabled one takes the focus without being chosen
+ * (its tooltip shows and its reason is its description). Arrows with a modifier are left alone.
+ * Space or Enter on a focused enabled segment chooses it.
  * Every segment has the width of the widest (one grid of equal columns), and the chosen one is
- * not bolder, so choosing or disabling a segment never moves anything. A disabled segment stays in
- * view, dimmed; its `disabledReason` is its tooltip and description.
+ * not bolder, so choosing or disabling a segment never moves anything. The chosen one is filled
+ * (`--k-accent-fill`) with a ring that holds 3:1 (`--k-shadow-seg-chosen`), also when disabled. A
+ * disabled segment stays in view, dimmed; its `disabledReason` is its tooltip and description.
  * `className` is for placement only.
  */
 import { type KeyboardEvent, useRef } from "react";
@@ -31,21 +33,36 @@ export interface SegmentedControlProps<V extends string> {
 }
 
 /**
- * The value an arrow key moves to from `from`: the next (`dir` 1) or previous (-1) enabled
- * option, wrapping; `from` itself when no other is enabled.
+ * Where an arrow key goes from `from`: the next (`dir` 1) or previous (-1) segment, wrapping.
+ * An enabled one is chosen too; a disabled one only takes the focus, so its reason (tooltip and
+ * description) reaches a keyboard user, as a disabled menu item does. With one segment, nothing
+ * moves.
  */
-export function stepSegment<V extends string>(
+export function segmentKey<V extends string>(
   options: readonly SegmentOption<V>[],
   from: V,
   dir: 1 | -1,
-): V {
+): { focus: V; choose: boolean } {
   const n = options.length;
   const i = options.findIndex((o) => o.value === from);
-  for (let k = 1; k < n; k++) {
-    const o = options[(((i + dir * k) % n) + n) % n];
-    if (o && !o.disabled) return o.value;
-  }
-  return from;
+  const next = n > 1 ? options[(((i + dir) % n) + n) % n] : undefined;
+  if (!next || next.value === from) return { focus: from, choose: false };
+  return { focus: next.value, choose: !next.disabled };
+}
+
+/** The step an arrow key asks for: 1, -1, or 0 for any other key or an arrow with a modifier
+    (which may be a shortcut). */
+export function segmentArrow(e: {
+  key: string;
+  shiftKey?: boolean;
+  ctrlKey?: boolean;
+  altKey?: boolean;
+  metaKey?: boolean;
+}): 1 | -1 | 0 {
+  if (e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return 0;
+  if (e.key === "ArrowRight" || e.key === "ArrowDown") return 1;
+  if (e.key === "ArrowLeft" || e.key === "ArrowUp") return -1;
+  return 0;
 }
 
 export function SegmentedControl<V extends string>({
@@ -62,20 +79,15 @@ export function SegmentedControl<V extends string>({
     options.find((o) => !o.disabled)?.value;
 
   const onKeyDown = (e: KeyboardEvent) => {
-    const dir =
-      e.key === "ArrowRight" || e.key === "ArrowDown"
-        ? 1
-        : e.key === "ArrowLeft" || e.key === "ArrowUp"
-          ? -1
-          : 0;
+    const dir = segmentArrow(e);
     if (dir === 0) return;
     e.preventDefault();
     const from = (e.target as HTMLElement).dataset.value as V | undefined;
     if (from === undefined) return;
-    const next = stepSegment(options, from, dir);
-    if (next === from) return;
-    onChange(next);
-    group.current?.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(next)}"]`)?.focus();
+    const { focus, choose } = segmentKey(options, from, dir);
+    if (focus === from) return;
+    if (choose) onChange(focus);
+    group.current?.querySelector<HTMLButtonElement>(`[data-value="${CSS.escape(focus)}"]`)?.focus();
   };
 
   return (

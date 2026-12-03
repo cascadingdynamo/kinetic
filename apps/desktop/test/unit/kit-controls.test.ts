@@ -7,7 +7,11 @@ import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
-import { SegmentedControl, stepSegment } from "../../src/ui/look/kit/SegmentedControl.js";
+import {
+  SegmentedControl,
+  segmentArrow,
+  segmentKey,
+} from "../../src/ui/look/kit/SegmentedControl.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
@@ -362,13 +366,41 @@ describe("SegmentedControl", () => {
     expect(html).toContain('class="k-visually-hidden" aria-hidden="true">Set a frame rate first.');
   });
 
-  it("arrow keys move to the next enabled segment, wrapping, and skip disabled ones", () => {
-    expect(stepSegment(options, "frames", 1)).toBe("seconds");
-    expect(stepSegment(options, "seconds", 1)).toBe("frames");
-    expect(stepSegment(options, "frames", -1)).toBe("seconds");
-    expect(stepSegment(options, "seconds", -1)).toBe("frames");
-    const allOff = options.map((o) => ({ ...o, disabled: true }));
-    expect(stepSegment(allOff, "frames", 1)).toBe("frames");
+  it("arrow keys move to the next segment, wrapping; an enabled one is chosen, a disabled one only focused", () => {
+    // a disabled segment takes focus (so its reason is heard and shown) but is not chosen
+    expect(segmentKey(options, "frames", 1)).toEqual({ focus: "time", choose: false });
+    expect(segmentKey(options, "time", 1)).toEqual({ focus: "seconds", choose: true });
+    expect(segmentKey(options, "seconds", 1)).toEqual({ focus: "frames", choose: true });
+    expect(segmentKey(options, "frames", -1)).toEqual({ focus: "seconds", choose: true });
+    expect(segmentKey(options, "seconds", -1)).toEqual({ focus: "time", choose: false });
+    expect(segmentKey(options, "time", -1)).toEqual({ focus: "frames", choose: true });
+    const one = [options[0] as (typeof options)[number]];
+    expect(segmentKey(one, "frames", 1)).toEqual({ focus: "frames", choose: false });
+  });
+
+  it("arrows with a modifier are left alone (they may be shortcuts)", () => {
+    expect(segmentArrow({ key: "ArrowRight" })).toBe(1);
+    expect(segmentArrow({ key: "ArrowUp" })).toBe(-1);
+    expect(segmentArrow({ key: "ArrowRight", shiftKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowLeft", ctrlKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowDown", altKey: true })).toBe(0);
+    expect(segmentArrow({ key: "ArrowDown", metaKey: true })).toBe(0);
+    expect(segmentArrow({ key: "Enter" })).toBe(0);
+  });
+
+  it("a chosen segment keeps its chosen look when it is also disabled", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = (sel: string) =>
+      new RegExp(`\n${sel.replace(/[.[\]="]/g, "\\$&")}[^{]*[{]([^}]*)[}]`).exec(css)?.[1] ?? "";
+    const chosen = rule('.k-seg-item[aria-checked="true"]');
+    expect(chosen).toMatch(/background:\s*var\(--k-accent-fill\)/);
+    expect(chosen).toMatch(/box-shadow:\s*var\(--k-shadow-seg-chosen\)/);
+    const both = rule('.k-seg-item[aria-checked="true"][aria-disabled="true"]');
+    expect(both).toMatch(/background:\s*var\(--k-accent-fill\)/);
+    expect(both).toMatch(/box-shadow:\s*var\(--k-shadow-seg-chosen\)/);
+    const tokens = readFileSync(new URL("../../src/ui/look/tokens.css", import.meta.url), "utf8");
+    expect(tokens).toMatch(/--k-shadow-seg-chosen: inset 0 0 0 var\(--k-line-w\) var\(--k-dim\);/);
   });
 
   it("every segment has the width of the widest (one grid of equal columns)", async () => {
@@ -379,7 +411,8 @@ describe("SegmentedControl", () => {
     expect(rule).toMatch(/grid-auto-flow:\s*column/);
     expect(rule).toMatch(/grid-auto-columns:\s*1fr/);
     // the chosen segment is not bolder (a heavier weight would widen its text)
-    const checked = /\n\.k-seg-item\[aria-checked="true"\] \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    const checked = /\n\.k-seg-item\[aria-checked="true"\][^{]*\{([^}]*)\}/.exec(css)?.[1];
+    expect(checked).toBeDefined();
     expect(checked).not.toMatch(/font-weight/);
   });
 });

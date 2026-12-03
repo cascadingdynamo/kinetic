@@ -48,7 +48,7 @@ export function EmptyState({
       )}
       <h2 className="k-empty-title">{title}</h2>
       {hint && <p className="k-empty-body">{hint}</p>}
-      {children && <p className="k-empty-body">{children}</p>}
+      {children && <div className="k-empty-body">{children}</div>}
       {actions && <div className="k-empty-actions">{actions}</div>}
     </div>
   );

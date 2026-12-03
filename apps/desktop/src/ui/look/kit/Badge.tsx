@@ -22,7 +22,8 @@ export function Badge({
   icon: ReactNode;
   /** Left out for a state badge (an icon alone). */
   count?: number;
-  /** `data-badge`, for tests and styles. */
+  /** `data-badge`, for tests and styles: an id, never shown or read (the words are the
+      control's), so plain text, not `Text`. */
   name: string;
 }) {
   return (

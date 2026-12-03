@@ -7,7 +7,7 @@
  *  - text between JSX tags and literals that are JSX children (`jsxTexts`);
  *  - literals given as shown text (`textLiterals`): the TEXT_PROPS attributes (`title`,
  *    `aria-label`, `aria-valuetext`, `placeholder`, `label`, `heading`, `children`, `text`,
- *    `valueText`…), the object keys (the same, plus `description`, `message`, `category`), the
+ *    `valueText`…), the object keys (the same, plus `description`, `message`, `category`, `what`, `fix`, `disabledReason`), the
  *    first argument of TEXT_CALLS (`toast(`, `notice(`, `confirm(`, `alert(`, `fail(`, `notify(`,
  *    `setError(`), `textContent`/`innerText`/`document.title` assignments and `parts.push(…)`.
  *    A key-shaped literal is a key only as an object key's value (a registry entry); anywhere else
@@ -184,11 +184,13 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "panels/Checks.tsx": 8,
   "panels/PanelErrorBoundary.tsx": 3,
   "panels/builtins.tsx": 7,
-  "panels/preview/PreviewPanel.tsx": 7,
+  // +1 in PreviewPanel and safe-zones (Task 15 review): `what`, `fix` and `disabledReason` are
+  // text keys now; PreviewPanel's notice line is read as its `text` and its `what`
+  "panels/preview/PreviewPanel.tsx": 8,
   "panels/preview/Transport.tsx": 11,
   "panels/preview/commands.ts": 34,
   "panels/preview/safe-zones-menu.ts": 1,
-  "panels/preview/safe-zones.ts": 8,
+  "panels/preview/safe-zones.ts": 9,
   "project.ts": 14,
   "shell/App.tsx": 4,
   "shell/CrashDialog.tsx": 10,
@@ -269,6 +271,10 @@ describe("the literal-text guard finds", () => {
     ["JSX after return", "function f() {\n  return <p>Save</p>;\n}"],
     ["a raw key in an attribute", '<Row title="settings.section.video" />'],
     ["text in an attribute's nested element", '<Button title={<b title="Open" />} />'],
+    ["a comparison with a capitalised name", '<B title={N<LIMIT ? "Few" : many} />'],
+    ["an error's what", 'const e = { what: "Not a frame." };'],
+    ["an error's fix", 'const e = { fix: "Type a number." };'],
+    ["a segment's disabled reason", 'const o = { disabledReason: "Open a project first." };'],
   ])("%s", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
   });

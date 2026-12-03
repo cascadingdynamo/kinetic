@@ -5,12 +5,13 @@
  * accessible name when the visible text alone does not say it; `title` is the hover text.
  */
 import type { ReactNode } from "react";
+import type { Text } from "./text.js";
 
 export interface RowButtonProps {
   onClick: () => void;
   children: ReactNode;
-  label?: string;
-  title?: string;
+  label?: Text<"aria">;
+  title?: Text<"tooltip">;
   className?: string;
 }
 

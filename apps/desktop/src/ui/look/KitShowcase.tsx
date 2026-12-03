@@ -266,8 +266,6 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             </RowButton>
           </div>
         </div>
-        {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
-            the chevron alone), and the list it opens, a name and an X on each row */}
         {/* Two to four choices that apply at once: every segment as wide as the widest; a
             disabled one says why in its tooltip */}
         <div className="k-kit-row">
@@ -300,6 +298,8 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             />
           </span>
         </div>
+        {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
+            the chevron alone), and the list it opens, a name and an X on each row */}
         <h3 className="k-kit-head">Lists</h3>
         <div className="k-kit-row">
           <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
@@ -328,6 +328,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <span ref={menuButton} className="k-kit-menu">
             <Button
               size="sm"
+              data-kit="view-menu"
               aria-haspopup="menu"
               aria-expanded={menuAt !== null}
               onClick={() => {

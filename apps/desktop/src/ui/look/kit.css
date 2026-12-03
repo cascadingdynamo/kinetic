@@ -814,7 +814,9 @@ textarea {
 /* ---------- SegmentedControl ---------- */
 
 /* One grid of equal columns as wide as the widest option: choosing or disabling a segment never
-   moves anything. The chosen segment is a raised piece with a ring, never bolder. */
+   moves anything. The chosen segment is filled with the accent tint and ringed in --k-dim (3:1
+   against the panel and the fill, WCAG 1.4.11; not the accent, which would read as focus), never
+   bolder; it keeps that look when it is also disabled. */
 .k-seg {
   display: inline-grid;
   grid-auto-flow: column;
@@ -847,16 +849,17 @@ textarea {
   background: var(--k-hover);
   color: var(--k-text);
 }
-.k-seg-item[aria-checked="true"] {
-  background: var(--k-raised);
-  box-shadow: var(--k-shadow-seg-chosen);
-  color: var(--k-text);
-  cursor: default;
-}
 .k-seg-item[aria-disabled="true"],
 .k-seg-item[aria-disabled="true"]:hover {
   background: transparent;
   color: var(--k-faint);
+  cursor: default;
+}
+.k-seg-item[aria-checked="true"],
+.k-seg-item[aria-checked="true"][aria-disabled="true"] {
+  background: var(--k-accent-fill);
+  box-shadow: var(--k-shadow-seg-chosen);
+  color: var(--k-text);
   cursor: default;
 }
 

@@ -859,6 +859,7 @@ Rules for the sweep:
 
 - [ ] **Step 1:** Remove `ENFORCED` (as built: `NOT_YET_SWEPT`) and delete `LegacyText` → the guard and `npm run typecheck` FAIL, listing what is left.
   - **As built, by hand:** the guard's Known limits (strings.md): constants and return values passed on by name, text in types, word arrays as children, thrown `Error` messages, text built in variables, `index.html`. From this task, main sends keys: add `src/main` (and any worker that sends keys) to the usage check's sources.
+  - **From Task 15 (kit joins the type check can't see):** `Menu.tsx` joins an item's hint and badge words (`words.join(" ")` for `aria-description`, `join("\n")` for the tooltip, opted out as caller words); `Notice.tsx` shows an error's `what` and `fix` with a space between; `IconButton.tsx` builds "label: caption" (`${label}: ${caption}`) for its accessible name and cut tooltip. Each joins reviewed texts, but the order and the separator are English: decide per join (a message with placeholders, or keep with a reason) when `LegacyText` goes.
 - [ ] **Step 2:** Move every remaining string; same rules as Task 19.
 - [ ] **Step 3:** Guard, usage check, lint and typecheck pass. The opt-out list is printed in the PR description with each reason.
 - [ ] **Step 4:** Full `npm run check`; `npm run kit:snapshots` (update only if the kit's words changed, and publish the report). Publish the second copy review page.

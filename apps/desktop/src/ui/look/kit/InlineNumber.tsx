@@ -30,6 +30,7 @@ import { ErrorIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would). */
@@ -47,16 +48,16 @@ export interface InlineNumberProps {
   /** The editor opened (or closed): a player pauses here, a layout can make room. */
   onEditingChange?: (editing: boolean) => void;
   /** The readout's accessible name, holding the number as shown ("Frame 124"). */
-  valueLabel: string;
+  valueLabel: Text<"aria">;
   /** The editor's accessible name ("Go to Frame"). */
-  label: string;
+  label: Text<"aria">;
   /** The tooltip: how to edit ("Double-click to edit"). */
-  hint: string;
+  hint: Text<"tooltip">;
   /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G") and given to
    * assistive tech as aria-keyshortcuts. */
   shortcut?: string | undefined;
   /** Shown when the typed text is not a value: what is wrong, and what to type. */
-  error: { what: string; fix: string };
+  error: { what: Text<"errorWhat">; fix: Text<"errorFix"> };
   /** Figures to hold room for; default: the widest of min and max. */
   digits?: number;
   /** Placement only. */

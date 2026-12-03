@@ -249,7 +249,7 @@ describe("kit behaviour", () => {
     return { x: c[0] as number, y: c[1] as number };
   };
 
-  it("a segmented control: equal segments; arrows move and select, skipping a disabled one", async () => {
+  it("a segmented control: equal segments; arrows choose, and only focus a disabled one", async () => {
     const a = await openKit();
     const quality = await segments(a, "quality");
     expect(quality.map((s) => s.text)).toEqual(["Draft", "Half", "Full Quality"]);
@@ -288,14 +288,40 @@ describe("kit behaviour", () => {
     );
     // the widths never moved
     expect((await segments(a, "quality")).map((s) => s.w)).toEqual(quality.map((s) => s.w));
-    // App | Project: Project is disabled, so the arrows stay on App
+    // App | Project: Project is disabled. An arrow focuses it without choosing it, and its
+    // reason shows as its tooltip (a keyboard user hears and sees why)
     await tabInto(a, "[data-kit-seg=scope]");
     key(a, "Right");
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
+          ["true", false],
+          ["false", true],
+        ]),
+      { timeout: INPUT_WAIT_MS },
+    );
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
+          "Open a project to change its settings.",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Space"); // does nothing on a disabled segment
+    key(a, "Right"); // wraps back to App
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
+          ["true", true],
+          ["false", false],
+        ]),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // an arrow with a modifier is left alone
+    a.input({ type: "keyDown", keyCode: "Right", modifiers: ["shift"] });
+    a.input({ type: "keyUp", keyCode: "Right", modifiers: ["shift"] });
     await a.settle();
-    expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
-      ["true", true],
-      ["false", false],
-    ]);
+    expect((await segments(a, "scope")).map((s) => s.focused)).toEqual([true, false]);
     // hovering the disabled segment shows why
     const at = await pointAt(
       a,
@@ -357,6 +383,8 @@ describe("kit behaviour", () => {
       ["--k-on-accent", [["--k-accent"], ["--k-accent-hover"]], 4.5], // primary button
       ["--k-accent", [...S, ["--k-raised"]], 3], // focus ring
       ["--k-accent", [["--k-panel", "--k-accent-fill"]], 3], // pressed icon button
+      ["--k-text", [["--k-panel", "--k-accent-fill"]], 4.5], // a chosen segment's words
+      ["--k-dim", [["--k-panel"], ["--k-panel", "--k-accent-fill"]], 3], // a chosen segment's ring
     ];
     const rows = (await a.ui(`(() => {
       const c = document.createElement('canvas'); c.width = c.height = 1;

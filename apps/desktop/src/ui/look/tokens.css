@@ -106,7 +106,8 @@
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
   --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
-  --k-shadow-seg-chosen: inset 0 0 0 var(--k-line-w) var(--k-line-strong); /* a chosen segment */
+  /* a chosen segment's ring: --k-dim holds 3:1 on the panel and on the accent fill (WCAG 1.4.11) */
+  --k-shadow-seg-chosen: inset 0 0 0 var(--k-line-w) var(--k-dim);
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
      active tab's underline (accent only in the focused group), and a sash lit in its gutter */
   --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);
