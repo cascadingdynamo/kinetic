@@ -41,6 +41,7 @@ Smaller work; each stream ships as its own release once it passes its final revi
 
 1. **M3 Editing.** You can edit a video in the app by hand, and undo any change, whoever made it.
    - **Approved scope (owner, 2026-12-03):** `docs/superpowers/specs/2026-12-03-m3-scope.md`: every item with its status, a rough release grouping (the number is set by the plan), and the owner's decisions (all optional items in, Code panel with full editing, save on every edit, handles on the Preview).
+   - **Design (draft, waiting on owner answers):** [2026-12-03-m3-editing-design.md](docs/superpowers/specs/2026-12-03-m3-editing-design.md): architecture, every surface, the dependency map, the proposed release grouping and the open questions.
    - Operations and one shared history behind the Timeline and the Inspector; keyframes in the UI; atomic autosave; the `apply` CLI command.
    - Also from the spec and issues: project settings become editable (video size, fps), the Inspector is built on the extension API, choice and image props get discrete keyframes (#2), and [#11](https://github.com/cascadingdynamo/kinetic/issues/11) and [#15](https://github.com/cascadingdynamo/kinetic/issues/15) are designed with the Timeline and Inspector.
    - The Inspector's design ([#71](https://github.com/cascadingdynamo/kinetic/issues/71)) is done with the first Inspector work: one Unity-style panel of stacked, collapsible sections for whatever is selected; plugins add Inspector sections before they add panels.
