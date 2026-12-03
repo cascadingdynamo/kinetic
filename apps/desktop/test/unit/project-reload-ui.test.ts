@@ -1,7 +1,13 @@
 import type { Problem } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
-import { connectProject, reloadLines, reloadToast, titleFor } from "../../src/ui/project.js";
+import {
+  connectProject,
+  openFailureText,
+  reloadLines,
+  reloadToast,
+  titleFor,
+} from "../../src/ui/project.js";
 import { useStore } from "../../src/ui/store.js";
 
 const bad: Problem = { severity: "error", code: "json-syntax", message: "x", path: [] };
@@ -102,5 +108,21 @@ describe("window title", () => {
     expect(titles.at(-1)).toBe("p (Errors) – Kinetic");
     push(payload());
     expect(titles.at(-1)).toBe("p – Kinetic");
+  });
+});
+
+describe("openFailureText", () => {
+  it("names the folder and gives the fix for each cause; an unknown cause says only what failed", () => {
+    const what = "Couldn't open Promo.";
+    expect(openFailureText("/u/Promo", "missing").what).toBe(what);
+    expect(openFailureText("/u/Promo", "unreadable")).toEqual({
+      what,
+      fix: "Check that Kinetic can read the folder.",
+    });
+    expect(openFailureText("/u/Promo", "errors")).toEqual({
+      what,
+      fix: "Fix the errors that Output lists.",
+    });
+    expect(openFailureText("/u/Promo", undefined)).toEqual({ what });
   });
 });

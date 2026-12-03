@@ -9,6 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ANIMATIONS_DONE,
   type AppHarness,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
@@ -167,6 +168,8 @@ describe("dialogs", () => {
     await a.waitFor("!!document.querySelector('dialog[open] .k-dialog-title')", {
       label: "Settings opened",
     });
+    // its open animation moves the title: a click measured mid-way can miss it
+    await a.waitFor(ANIMATIONS_DONE, { label: "the dialog finished opening" });
     // A pointer press inside the dialog: nothing in it was focused by keyboard since.
     await click(a, "dialog[open] .k-dialog-title");
     key(a, "Space");
