@@ -1508,3 +1508,94 @@ describe.each([
     });
   });
 });
+
+/**
+ * Dockview's own stylesheet moves things with fixed times our --k motion tokens don't reach
+ * (the split view's slide, the sash's hover, the drop targets' 300 ms and 70 ms). layout.css puts
+ * each on a token, so reduced motion stops them. Every Dockview rule that moves something gets a
+ * probe built from its selector inside the dock, so a Dockview update that adds one is caught
+ * here; the rules that need a pointer state (the sash's :hover/:active) are checked on a real
+ * sash under the pointer.
+ */
+describe("Dockview's own motion", () => {
+  /** Builds a probe per Dockview motion rule and reads its computed durations. */
+  const PROBE = `(() => {
+    const dock = document.querySelector('.k-dockview');
+    const root = document.createElement('div');
+    root.hidden = true;
+    root.dataset.motionProbe = '';
+    dock.append(root);
+    const rules = [];
+    const walk = (list) => { for (const r of list) {
+      if (r.cssRules && !(r instanceof CSSStyleRule)) walk(r.cssRules);
+      else if (r instanceof CSSStyleRule && /\\.dv-/.test(r.selectorText) && !/\\.k-/.test(r.selectorText)) {
+        const s = r.style;
+        const moves = (s.transitionProperty && s.transitionProperty !== 'none') || s.transition.includes('var(')
+          || s.transitionDuration || (s.animationName && s.animationName !== 'none') || s.animationDuration
+          || (s.transition && s.transition !== 'none') || (s.animation && s.animation !== 'none');
+        if (moves) rules.push(r.selectorText);
+      } } };
+    for (const sh of document.styleSheets) walk(sh.cssRules);
+    const out = { probed: [], pointer: [], unmatched: [] };
+    for (const sel of rules.flatMap((t) => t.split(','))) {
+      const s = sel.trim();
+      if (/:(hover|active)/.test(s)) { out.pointer.push(s); continue; }
+      const parts = s.replace(/:not\\([^)]*\\)/g, '').replace(/::?[a-z-]+/g, '').split(/\\s*>\\s*|\\s+/).filter(Boolean);
+      let at = root;
+      for (const p of parts) {
+        const el = document.createElement('div');
+        el.className = p.split('.').filter(Boolean).join(' ');
+        at.append(el);
+        at = el;
+      }
+      if (!at.matches(s)) { out.unmatched.push(s); continue; }
+      const cs = getComputedStyle(at);
+      out.probed.push({ sel: s, t: cs.transitionDuration, a: cs.animationDuration });
+    }
+    root.remove();
+    return out;
+  })()`;
+  const secs = (v: string) =>
+    v.split(",").map((d) => Number.parseFloat(d) * (d.trim().endsWith("ms") ? 0.001 : 1));
+  type Probed = {
+    probed: { sel: string; t: string; a: string }[];
+    pointer: string[];
+    unmatched: string[];
+  };
+
+  it("every transition and animation of Dockview's own stylesheet is instant under reduced motion", async () => {
+    const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    apps.push(a);
+    await until(a, READY);
+    // without reduced motion they move: the probes reach real rules
+    const moving = (await a.ui(PROBE)) as Probed;
+    expect(moving.unmatched).toEqual([]);
+    expect(moving.probed.length).toBeGreaterThan(8);
+    expect(moving.probed.filter((p) => secs(p.t).some((s) => s > 0)).length).toBeGreaterThan(8);
+
+    await a.reducedMotion(true);
+    const still = (await a.ui(PROBE)) as Probed;
+    expect(still.unmatched).toEqual([]);
+    const running = still.probed.filter(
+      (p) => secs(p.t).some((s) => s > 0) || secs(p.a).some((s) => s > 0),
+    );
+    expect(running, JSON.stringify(running)).toEqual([]);
+
+    // the pointer-state rules are the sash's: hover a real one
+    expect(still.pointer.length).toBeGreaterThan(0);
+    for (const s of still.pointer) expect(s).toMatch(/\.dv-sash/);
+    const SASH = `(() => { const s = [...document.querySelectorAll('.k-dockview .dv-sash:not(.disabled)')]
+      .find((e) => e.getBoundingClientRect().width > 0); s.dataset.probe = ''; const r = s.getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`;
+    const [x, y] = (await a.ui(SASH)) as [number, number];
+    a.input({ type: "mouseMove", x, y });
+    await until(a, "!!document.querySelector('[data-probe]')?.matches(':hover')");
+    const t = (await a.ui(
+      "getComputedStyle(document.querySelector('[data-probe]')).transitionDuration",
+    )) as string;
+    expect(
+      secs(t).every((s) => s === 0),
+      t,
+    ).toBe(true);
+  });
+});

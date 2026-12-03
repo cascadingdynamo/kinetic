@@ -44,6 +44,7 @@
   --dv-dropdown-border-radius: var(--k-radius);
   --dv-tab-close-icon-size: inherit;
   --dv-transition-duration: var(--k-dur);
+  --dv-active-sash-transition-duration: var(--k-dur-fast);
   height: 100%;
   font-size: var(--k-text-md);
 }
@@ -494,4 +495,21 @@ body.k-dragging * {
   transition:
     transform var(--k-dur-snap) var(--k-ease-in),
     opacity var(--k-dur-snap) var(--k-ease-in);
+}
+
+/* Dockview's own stylesheet moves these with fixed times (the drop targets set their own
+   --dv-transition-duration of 300 ms and 70 ms; the split and pane views slide for 0.15 s). On
+   our tokens they are instant under reduced motion like everything else; the dock's motion test
+   in app-layout.test.ts probes every Dockview rule that moves something. */
+.k-dockview .dv-drop-target-container,
+.k-dockview .dv-drop-target {
+  --dv-transition-duration: var(--k-dur-fast);
+}
+.k-dockview .dv-split-view-container.dv-animation .dv-view,
+.k-dockview .dv-pane-container.dv-animated .dv-view {
+  transition-duration: var(--k-dur-fast);
+}
+/* biome-ignore lint/style/noDescendingSpecificity: Dockview's own selector plus .k-dockview, to outrank its rule; the sash rules above set other properties */
+.k-dockview .dv-split-view-container.dv-animation .dv-sash {
+  transition-duration: var(--k-dur-fast);
 }
