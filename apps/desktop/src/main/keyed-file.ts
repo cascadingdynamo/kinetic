@@ -58,7 +58,9 @@ export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
 /** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
 export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
 /** As `BACKUP_NOTICE`, but the file couldn't be replaced: the backup's values stay in memory. */
-export const BACKUP_UNSAVED_NOTICE: Notice = { key: "settings.notice.backupUnsaved" };
+export const BACKUP_UNSAVED_NOTICE: Notice = {
+  key: "settings.notice.backupUnsaved",
+};
 
 /** The notice for a file that can't be read at all (no permission, a folder in its place). */
 export function unreadableNotice(e: unknown): Notice {
@@ -193,7 +195,11 @@ export async function readJsonFile<T>(
   let target: string;
   try {
     target = await fsp.realpath(file);
-    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    await writeNewFile(
+      (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
+      bytes,
+      io,
+    );
   } catch {
     const saved = backup ? await readBackup(file, parse) : undefined;
     if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
@@ -226,7 +232,12 @@ export async function readJsonFile<T>(
       memoryOnly: true,
     };
   }
-  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
+  return {
+    kind: "restored",
+    value: saved.value,
+    notice: BACKUP_NOTICE,
+    memoryOnly: false,
+  };
 }
 
 /** Read errors that pass with time: a file another program holds. On Windows a scanner also
@@ -316,7 +327,12 @@ async function replaceUnreadable<T>(
     await moveBack(io, aside, target);
     return unsaved;
   }
-  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
+  return {
+    kind: "restored",
+    value: saved.value,
+    notice: BACKUP_NOTICE,
+    memoryOnly: false,
+  };
 }
 
 /** `<file>.backup` when it parses, with its bytes; undefined when missing or unusable. */
@@ -419,7 +435,11 @@ export type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
 };
 
 /** A keyed file's content as written. */
-const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
+const keyedJson = (c: KeyedContent) => ({
+  version: c.version,
+  values: c.values,
+  ...c.rest,
+});
 
 export class KeyedFile {
   private readonly writes = new WriteQueue();
@@ -476,9 +496,16 @@ export class KeyedFile {
     name: KeyedFileName,
     ioPart: Partial<FileIo>,
     options: ReadOptions,
-  ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
+  ): Promise<{
+    file: KeyedFile;
+    notice?: Notice;
+    read: JsonRead<KeyedContent>["kind"];
+  }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, name, parseKeyed, { io: ioPart, ...options });
+    const read = await readJsonFile(dir, name, parseKeyed, {
+      io: ioPart,
+      ...options,
+    });
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
       case "locked":
@@ -488,9 +515,15 @@ export class KeyedFile {
           read: read.kind,
         };
       case "ok":
-        return { file: new KeyedFile(dir, name, read.value, io, false), read: read.kind };
+        return {
+          file: new KeyedFile(dir, name, read.value, io, false),
+          read: read.kind,
+        };
       case "missing":
-        return { file: new KeyedFile(dir, name, empty(), io, false), read: read.kind };
+        return {
+          file: new KeyedFile(dir, name, empty(), io, false),
+          read: read.kind,
+        };
       case "unreadable":
         return {
           file: new KeyedFile(dir, name, empty(), io, true),
@@ -511,7 +544,10 @@ export class KeyedFile {
         };
       case "broken":
         // left where it is: never written over until it reads again (the caller says so)
-        return { file: new KeyedFile(dir, name, empty(), io, true), read: read.kind };
+        return {
+          file: new KeyedFile(dir, name, empty(), io, true),
+          read: read.kind,
+        };
     }
   }
 
@@ -615,7 +651,10 @@ export class KeyedFile {
       // broken: kept as .corrupt (once); what this session uses (backup and changes) replaces it
       await lock.keepCorrupt(bytes);
       next = lock.written
-        ? { ...this.content, rest: { ...this.content.rest, [APPLIED_FIELD]: lock.record.id } }
+        ? {
+            ...this.content,
+            rest: { ...this.content.rest, [APPLIED_FIELD]: lock.record.id },
+          }
         : this.content;
     }
     if (next !== read) {
@@ -687,7 +726,10 @@ export class KeyedFile {
     const plans = [...this.pending, ...later];
     if (this.memoryOnly || plans.length === 0) return;
     let values: Record<string, unknown> = { ...this.content.values };
-    const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
+    const changes: {
+      patch: Record<string, unknown>;
+      removed: readonly string[];
+    }[] = [];
     for (const plan of plans) {
       try {
         const { patch = {}, removed = [] } = plan(values);
@@ -705,7 +747,13 @@ export class KeyedFile {
       return;
     }
     const next = { ...this.content, values };
-    if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
+    if (
+      writeJsonSync(this.dir, this.name, {
+        version: next.version,
+        values,
+        ...next.rest,
+      })
+    )
       this.content = next;
   }
 

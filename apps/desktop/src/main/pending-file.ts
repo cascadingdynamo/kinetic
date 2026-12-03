@@ -161,7 +161,9 @@ const pendingJson = (r: PendingRecord) => ({
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
 export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
   const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
-  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
+  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, {
+    follow: false,
+  });
 }
 
 /** As `writePending`, synchronously (the session is ending). Never throws. */
@@ -183,7 +185,10 @@ export async function removePending(file: string, io: FileIo, log?: PendingLog):
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
       if (wait === undefined) {
-        log?.("Could not delete a settings pending file", { file: path, error: String(e) });
+        log?.("Could not delete a settings pending file", {
+          file: path,
+          error: String(e),
+        });
         return;
       }
       await new Promise((r) => setTimeout(r, wait));
@@ -225,7 +230,10 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
     );
   } catch (e) {
     // left where it is: the next start finds it stale again
-    log?.("Could not set aside a stale settings pending file", { file: path, error: String(e) });
+    log?.("Could not set aside a stale settings pending file", {
+      file: path,
+      error: String(e),
+    });
   }
 }
 
@@ -286,7 +294,10 @@ export class PendingLock {
 
   /** Adds a change: the pending file first, then the record. */
   async add(patch: Readonly<Record<string, unknown>>, removed: readonly string[] = []) {
-    const next = { ...this.record, changes: addToPending(this.record.changes, patch, removed) };
+    const next = {
+      ...this.record,
+      changes: addToPending(this.record.changes, patch, removed),
+    };
     await writePending(this.file, next, this.io);
     this.record = next;
     this.written = true;
@@ -296,7 +307,10 @@ export class PendingLock {
   addSync(
     dir: string,
     name: string,
-    changes: readonly { patch: Readonly<Record<string, unknown>>; removed?: readonly string[] }[],
+    changes: readonly {
+      patch: Readonly<Record<string, unknown>>;
+      removed?: readonly string[];
+    }[],
   ): boolean {
     let c = this.record.changes;
     for (const { patch, removed = [] } of changes) c = addToPending(c, patch, removed);
@@ -312,7 +326,11 @@ export class PendingLock {
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (hash === this.copied) return;
     const target = await fsp.realpath(this.file);
-    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    await writeNewFile(
+      (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
+      bytes,
+      this.io,
+    );
     this.copied = hash;
   }
 

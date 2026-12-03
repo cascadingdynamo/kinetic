@@ -13,7 +13,8 @@ import { dirname, join, resolve } from "node:path";
 /**
  * The one seam for the app's file work: the settings stores, the migration and the project
  * writer all go through it, so a test can fail any step (`writeFile`, `rename`, ...) and the
- * slow-disk mode (`slowIo`) delays every one. Other reads go to `node:fs`.
+ * slow-disk mode (`slowIo`) delays every one. Not through it, on purpose: `syncFolder` (best
+ * effort) and `writeJsonSync` (the synchronous end-of-session write, which has its own `SyncIo`).
  */
 export interface FileIo {
   rename(from: string, to: string): Promise<void>;
@@ -29,6 +30,13 @@ export interface FileIo {
   /** Rejects unless the file allows `mode` (`fs.constants.W_OK`, ...). */
   access(path: string, mode: number): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
+  /** Writes a file that must not exist yet, flushed (rejects `EEXIST` when it does). */
+  writeNew(path: string, data: string | Uint8Array): Promise<void>;
+  unlink(path: string): Promise<void>;
+  /** A hard link `to` for `from` (rejects `EEXIST` when `to` is taken). */
+  link(from: string, to: string): Promise<void>;
+  /** Rejects when nothing is at `path` (a symlink is not followed). */
+  lstat(path: string): Promise<unknown>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -42,6 +50,20 @@ async function durableWrite(path: string, data: string | Uint8Array): Promise<vo
   }
 }
 
+/** Like `durableWrite`, but fails with `EEXIST` rather than replace a file. */
+async function durableWriteNew(path: string, data: string | Uint8Array): Promise<void> {
+  const fh = await fsp.open(path, "wx");
+  try {
+    await fh.writeFile(data);
+    await fh.sync();
+  } catch (e) {
+    await fh.close().catch(() => {});
+    await fsp.rm(path, { force: true });
+    throw e;
+  }
+  await fh.close();
+}
+
 export const REAL_IO: FileIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
@@ -51,6 +73,10 @@ export const REAL_IO: FileIo = {
   stat: (path) => fsp.stat(path),
   access: (path, mode) => fsp.access(path, mode),
   chmod: (path, mode) => fsp.chmod(path, mode),
+  writeNew: durableWriteNew,
+  unlink: (path) => fsp.unlink(path),
+  link: (from, to) => fsp.link(from, to),
+  lstat: (path) => fsp.lstat(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -64,21 +90,27 @@ export function ioOf(io: Partial<FileIo> = {}): FileIo {
  */
 export function slowIo(io: FileIo, ms: number): FileIo {
   const wait = () => new Promise<void>((r) => setTimeout(r, ms));
+  // by name, so a class-based `io` keeps its `this`
   const slow =
-    <A extends unknown[], R>(f: (...a: A) => Promise<R>) =>
-    async (...a: A): Promise<R> => {
+    <K extends keyof FileIo>(name: K) =>
+    async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
       await wait();
-      return f(...a);
+      const step = io[name] as (...a: unknown[]) => Promise<Awaited<ReturnType<FileIo[K]>>>;
+      return step.apply(io, args);
     };
   return {
-    rename: slow(io.rename),
-    writeFile: slow(io.writeFile),
-    readFile: slow(io.readFile),
-    rm: slow(io.rm),
-    realpath: slow(io.realpath),
-    stat: slow(io.stat),
-    access: slow(io.access),
-    chmod: slow(io.chmod),
+    rename: slow("rename"),
+    writeFile: slow("writeFile"),
+    writeNew: slow("writeNew"),
+    readFile: slow("readFile"),
+    rm: slow("rm"),
+    realpath: slow("realpath"),
+    stat: slow("stat"),
+    access: slow("access"),
+    chmod: slow("chmod"),
+    unlink: slow("unlink"),
+    link: slow("link"),
+    lstat: slow("lstat"),
   };
 }
 
@@ -97,25 +129,16 @@ export function parseJsonText(text: string | Uint8Array): unknown {
 export async function writeNewFile(
   nameOf: (n: number) => string,
   data: string | Uint8Array,
+  io: FileIo = REAL_IO,
 ): Promise<string> {
   for (let n = 1; ; n++) {
     const path = nameOf(n);
-    let fh: Awaited<ReturnType<typeof fsp.open>>;
     try {
-      fh = await fsp.open(path, "wx");
+      await io.writeNew(path, data);
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST" || n >= 1000) throw e;
       continue;
     }
-    try {
-      await fh.writeFile(data);
-      await fh.sync();
-    } catch (e) {
-      await fh.close().catch(() => {});
-      await fsp.rm(path, { force: true });
-      throw e;
-    }
-    await fh.close();
     await syncFolder(dirname(path));
     return path;
   }
@@ -195,7 +218,7 @@ export async function writeTextAtomic(
   let file = path;
   if (follow) {
     try {
-      file = await fsp.realpath(file);
+      file = await io.realpath(file);
     } catch {
       // no file yet: write the path itself; a link whose target was set aside: write its target
       file = linkTarget(path) ?? path;
@@ -203,7 +226,7 @@ export async function writeTextAtomic(
   }
   let mode: number | undefined;
   try {
-    mode = (await fsp.stat(file)).mode & 0o777;
+    mode = (await io.stat(file)).mode & 0o777;
   } catch {
     // a new file: the default mode
   }
@@ -211,10 +234,10 @@ export async function writeTextAtomic(
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
     await io.writeFile(tmp, text);
-    if (mode !== undefined) await fsp.chmod(tmp, mode).catch(() => {});
+    if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
     await renameWithRetry(io, tmp, file);
   } catch (e) {
-    await fsp.rm(tmp, { force: true });
+    await io.rm(tmp);
     throw e;
   }
   await syncFolder(dirname(file));
@@ -287,18 +310,18 @@ export async function moveToFree(
   io: FileIo,
   from: string,
   nameOf: (n: number) => string,
-  unlink: (path: string) => Promise<void> = (path) => fsp.unlink(path),
+  unlink: (path: string) => Promise<void> = (path) => io.unlink(path),
 ): Promise<string> {
   for (let n = 1; n < 1000; n++) {
     const to = nameOf(n);
     try {
-      await fsp.link(from, to);
+      await io.link(from, to);
     } catch (e) {
       const code = (e as NodeJS.ErrnoException).code;
       if (code === "EEXIST") continue;
       // no hard links here (or not for this file): a rename, to a name nothing holds
       try {
-        await fsp.lstat(to);
+        await io.lstat(to);
         continue;
       } catch {
         await renameWithRetry(io, from, to);
@@ -309,7 +332,7 @@ export async function moveToFree(
       await unlink(from);
     } catch (e) {
       // the original stays where it was: no second name for it left behind
-      await fsp.unlink(to).catch(() => {});
+      await io.unlink(to).catch(() => {});
       throw e;
     }
     return to;

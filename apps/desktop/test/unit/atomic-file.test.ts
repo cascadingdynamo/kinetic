@@ -25,6 +25,10 @@ describe("slowIo", () => {
       stat: vi.fn(async () => ({ mode: 0o644 })),
       access: vi.fn(async () => {}),
       chmod: vi.fn(async () => {}),
+      writeNew: vi.fn(async () => {}),
+      unlink: vi.fn(async () => {}),
+      link: vi.fn(async () => {}),
+      lstat: vi.fn(async () => ({})),
     };
     const io = slowIo(inner, 10);
     expect(await io.realpath("/p")).toBe("/real");
@@ -41,5 +45,58 @@ describe("slowIo", () => {
   it("passes a failure through after the wait", async () => {
     const io = slowIo(ioOf({ rm: async () => Promise.reject(new Error("no")) }), 5);
     await expect(io.rm("a")).rejects.toThrow("no");
+  });
+
+  it("keeps `this` for a class-based io", async () => {
+    class Counting implements FileIo {
+      calls = 0;
+      private bump() {
+        this.calls++;
+      }
+      rename = async () => this.bump();
+      async writeFile() {
+        this.bump();
+      }
+      async writeNew() {
+        this.bump();
+      }
+      async readFile() {
+        this.bump();
+        return Buffer.from("");
+      }
+      async rm() {
+        this.bump();
+      }
+      async realpath(p: string) {
+        this.bump();
+        return p;
+      }
+      async stat() {
+        this.bump();
+        return { mode: 0 };
+      }
+      async access() {
+        this.bump();
+      }
+      async chmod() {
+        this.bump();
+      }
+      async unlink() {
+        this.bump();
+      }
+      async link() {
+        this.bump();
+      }
+      async lstat() {
+        this.bump();
+        return {};
+      }
+    }
+    const inner = new Counting();
+    const io = slowIo(inner, 1);
+    await io.writeFile("a", "b");
+    await io.realpath("a");
+    await io.rm("a");
+    expect(inner.calls).toBe(3);
   });
 });

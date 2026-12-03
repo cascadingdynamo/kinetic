@@ -482,7 +482,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // The project-local prefs travel in the open payload, so the page's first frame of the
     // project already has them (the remembered safe-zone set, never None and then the set).
     // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
-    const loaded = await ProjectLocalPrefs.load(next.dir);
+    const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
