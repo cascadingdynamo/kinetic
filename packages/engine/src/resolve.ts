@@ -53,6 +53,9 @@ function resolveProp(def: PropDef, value: unknown, frame: number): unknown {
     case "int":
     case "color":
       return resolveAnimatable(value as Animatable<unknown>, frame, def.kind);
+    case "select":
+    case "asset":
+      return resolveAnimatable(value as Animatable<unknown>, frame, "discrete");
     default:
       return value;
   }

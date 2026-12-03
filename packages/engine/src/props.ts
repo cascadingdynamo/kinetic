@@ -94,21 +94,23 @@ export const p = {
       schema: z.boolean(),
     };
   },
-  select(o: { options: string[]; default?: string }): PropDef {
+  /** Animatable by default; keyframes hold their value until the next one (discrete). */
+  select(o: { options: string[]; default?: string; animatable?: boolean }): PropDef {
     const [first] = o.options;
     if (first === undefined) throw new Error("p.select: options must be non-empty");
     return {
       kind: "select",
-      animatable: false,
+      animatable: o.animatable ?? true,
       default: o.default ?? first,
       meta: { options: [...o.options] },
       schema: z.enum(o.options as [string, ...string[]]),
     };
   },
-  asset(o: { kind: "image" | "font" | "audio" }): PropDef {
+  /** Animatable by default; keyframes hold their value until the next one (discrete). */
+  asset(o: { kind: "image" | "font" | "audio"; animatable?: boolean }): PropDef {
     return {
       kind: "asset",
-      animatable: false,
+      animatable: o.animatable ?? true,
       default: "",
       meta: { assetKind: o.kind },
       schema: z.string(),
@@ -192,6 +194,8 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
   const value = o.unknownKeys === "strip" ? stripping(def) : def.schema;
   if (!def.animatable) return value;
   const keyframe = z.strictObject({
+    // Optional here (v1-shaped data still resolves); the project package requires it in v2 files.
+    id: z.string().min(1).optional(),
     frame: z.number().int().min(0),
     value,
     easing: easingSchema.optional(),
@@ -201,7 +205,7 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
 
 /** The keys a keyframes wrapper and a single keyframe may have. */
 export const KEYFRAMES_KEYS = ["keyframes"] as const;
-export const KEYFRAME_KEYS = ["frame", "value", "easing"] as const;
+export const KEYFRAME_KEYS = ["id", "frame", "value", "easing"] as const;
 
 const PROP_KINDS: readonly string[] = [
   "text",

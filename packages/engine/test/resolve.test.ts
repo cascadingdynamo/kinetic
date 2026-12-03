@@ -202,3 +202,44 @@ describe("resolveFrame keyframes", () => {
     expect(resolveFrame(pr, registry, 75).items[0]?.props.size).toBe(50);
   });
 });
+
+describe("resolveFrame discrete keyframes", () => {
+  const Pick = defineComponent<unknown>({
+    name: "Pick",
+    props: {
+      shape: p.select({ options: ["square", "circle"] }),
+      img: p.asset({ kind: "image" }),
+    },
+    draw: () => {},
+  });
+  const reg: ComponentRegistry = new Map([["Pick", Pick]]);
+
+  it("holds a keyframed select or asset value until the next keyframe", () => {
+    const pr = proj([
+      vt([
+        c("a", 0, 100, {
+          component: "Pick",
+          props: {
+            shape: {
+              keyframes: [
+                { id: "k1", frame: 10, value: "square", easing: "easeInCubic" },
+                { id: "k2", frame: 20, value: "circle" },
+              ],
+            },
+            img: {
+              keyframes: [
+                { frame: 0, value: "a" },
+                { frame: 5, value: "b" },
+              ],
+            },
+          },
+        }),
+      ]),
+    ]);
+    const at = (f: number) => resolveFrame(pr, reg, f).items[0]?.props;
+    expect(at(0)).toEqual({ shape: "square", img: "a" });
+    expect(at(19)).toEqual({ shape: "square", img: "b" });
+    expect(at(20)).toEqual({ shape: "circle", img: "b" });
+    expect(resolveFrame(pr, reg, 4).items[0]?.propIssues).toEqual([]);
+  });
+});

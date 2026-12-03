@@ -6,7 +6,7 @@ export {
   type VideoFormat,
 } from "./formats.js";
 export { type EditResult, setTopLevelMember } from "./json-edit.js";
-export { CURRENT_SCHEMA_VERSION, migrate } from "./migrate.js";
+export { CURRENT_SCHEMA_VERSION, migrate, newKeyframeId } from "./migrate.js";
 export {
   applyOperation,
   applyOperationToText,
@@ -26,15 +26,19 @@ export {
 export { parseProjectText } from "./parse.js";
 export { isPlainJson } from "./plain-json.js";
 export { hasErrors, type Problem, type ProblemCode } from "./problems.js";
-export type {
-  Asset,
-  AudioClip,
-  AudioTrack,
-  Project,
-  Settings,
-  Track,
-  VisualClip,
-  VisualTrack,
+export {
+  type Asset,
+  type AudioClip,
+  type AudioTrack,
+  CLIP_LABELS,
+  type ClipLabel,
+  type Modifier,
+  type MutedCheck,
+  type Project,
+  type Settings,
+  type Track,
+  type VisualClip,
+  type VisualTrack,
 } from "./schema.js";
 export { serializeProject } from "./serialize.js";
 export { validateProject } from "./validate.js";

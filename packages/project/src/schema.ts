@@ -1,7 +1,21 @@
 import { type Animatable, p, type TransformKey } from "@kinetic/engine";
 import { z } from "zod";
 
-export const CURRENT_SCHEMA_VERSION = 1;
+export const CURRENT_SCHEMA_VERSION = 2;
+
+/** A clip's colour label: a name from this fixed list, each a theme token in the app. */
+export const CLIP_LABELS = [
+  "red",
+  "orange",
+  "yellow",
+  "green",
+  "teal",
+  "blue",
+  "purple",
+  "pink",
+  "grey",
+] as const;
+export type ClipLabel = (typeof CLIP_LABELS)[number];
 
 const id = z.string().min(1);
 const frameInt = z.number().int().min(0);
@@ -20,27 +34,53 @@ const assetSchema = z.looseObject({
   path: z.string().min(1),
 });
 
+// Members every clip kind has (format v2). `enabled` absent means enabled.
+const clipMeta = {
+  name: z.string().optional(),
+  label: z.enum(CLIP_LABELS).optional(),
+  enabled: z.boolean().optional(),
+  group: id.optional(),
+};
+
+const modifierSchema = z.looseObject({
+  id,
+  type: z.string().min(1),
+  enabled: z.boolean().optional(),
+  // Values are checked per modifier type in the rules pass (keyframe ids and order here too).
+  props: z.record(z.string(), z.unknown()),
+});
+
 const visualClipSchema = z.looseObject({
   id,
+  ...clipMeta,
   component: z.string().min(1),
   from: frameInt,
   duration: z.number().int().min(1),
   props: z.record(z.string(), z.unknown()),
   // Values are checked per key in the rules pass (keyframe rules, unknown keys as warnings).
   transform: z.record(z.string(), z.unknown()).optional(),
+  modifiers: z.array(modifierSchema).optional(),
 });
 
 const audioClipSchema = z.looseObject({
   id,
+  ...clipMeta,
   asset: z.string().min(1),
   from: frameInt,
   duration: z.number().int().min(1),
   volume: z.number().min(0).max(2).optional(),
 });
 
+const trackFlags = {
+  locked: z.boolean().optional(),
+  hidden: z.boolean().optional(),
+  muted: z.boolean().optional(),
+};
+
 const visualTrackSchema = z.looseObject({
   id,
   name: z.string(),
+  ...trackFlags,
   kind: z.literal("visual"),
   clips: z.array(visualClipSchema),
 });
@@ -48,6 +88,7 @@ const visualTrackSchema = z.looseObject({
 const audioTrackSchema = z.looseObject({
   id,
   name: z.string(),
+  ...trackFlags,
   kind: z.literal("audio"),
   clips: z.array(audioClipSchema),
 });
@@ -57,6 +98,13 @@ export const projectSchema = z.looseObject({
   settings: settingsSchema,
   assets: z.array(assetSchema),
   tracks: z.array(z.discriminatedUnion("kind", [visualTrackSchema, audioTrackSchema])),
+  checks: z
+    .looseObject({
+      muted: z
+        .array(z.looseObject({ check: z.string().min(1), clip: id, reason: z.string() }))
+        .optional(),
+    })
+    .optional(),
   // `prefs` (ADR 0009) is not in the schema: it is checked loosely in the rules pass, where a
   // non-object is a warning and is ignored, never an error that stops the project opening.
 });
@@ -75,16 +123,36 @@ export interface Asset {
   path: string;
 }
 
-export interface VisualClip {
+/** Members every clip kind has (format v2). */
+interface ClipMeta {
+  /** Shown on the timeline instead of the component or asset name. */
+  name?: string;
+  label?: ClipLabel;
+  /** Absent means true; a disabled clip is neither drawn nor heard. */
+  enabled?: boolean;
+  /** Clips with the same group id select and move together. */
+  group?: string;
+}
+
+export interface Modifier {
+  id: string;
+  type: string;
+  /** Absent means true. */
+  enabled?: boolean;
+  props: Record<string, unknown>;
+}
+
+export interface VisualClip extends ClipMeta {
   id: string;
   component: string;
   from: number;
   duration: number;
   props: Record<string, unknown>;
   transform?: Partial<Record<TransformKey, Animatable<number>>>;
+  modifiers?: Modifier[];
 }
 
-export interface AudioClip {
+export interface AudioClip extends ClipMeta {
   id: string;
   asset: string;
   from: number;
@@ -93,14 +161,21 @@ export interface AudioClip {
   volume?: number;
 }
 
-export interface VisualTrack {
+/** Track toggles (format v2); absent means false. */
+interface TrackFlags {
+  locked?: boolean;
+  hidden?: boolean;
+  muted?: boolean;
+}
+
+export interface VisualTrack extends TrackFlags {
   id: string;
   name: string;
   kind: "visual";
   clips: VisualClip[];
 }
 
-export interface AudioTrack {
+export interface AudioTrack extends TrackFlags {
   id: string;
   name: string;
   kind: "audio";
@@ -109,11 +184,19 @@ export interface AudioTrack {
 
 export type Track = VisualTrack | AudioTrack;
 
+/** A Live Checks result the user muted for one clip, with their reason. */
+export interface MutedCheck {
+  check: string;
+  clip: string;
+  reason: string;
+}
+
 export interface Project {
-  schemaVersion: 1;
+  schemaVersion: 2;
   settings: Settings;
   assets: Asset[];
   tracks: Track[];
   /** Project prefs by setting id (`setProjectPref`); absent when there are none. */
   prefs?: Record<string, unknown>;
+  checks?: { muted?: MutedCheck[] };
 }

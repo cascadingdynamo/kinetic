@@ -1,0 +1,298 @@
+import { describe, expect, it } from "vitest";
+import {
+  CLIP_LABELS,
+  CURRENT_SCHEMA_VERSION,
+  hasErrors,
+  type Problem,
+  validateProject,
+} from "../src/index.js";
+import { migrate as v080Migrate } from "./fixtures/v080-migrate.js";
+import { clip, kf, minimal, registry } from "./fixtures.js";
+
+type Json = Record<string, unknown>;
+
+const view = (ps: Problem[]) => ps.map((x) => [x.code, x.severity, x.path.join(".")]);
+
+/** A v2 project that uses every member v2 adds, modifiers aside (see the modifier tests). */
+function full(): Json {
+  return {
+    schemaVersion: 2,
+    settings: { width: 1920, height: 1080, fps: 30, durationFrames: 450, background: "#000000" },
+    assets: [{ id: "snd", type: "audio", path: "a.mp3" }],
+    tracks: [
+      {
+        id: "t1",
+        name: "Main",
+        kind: "visual",
+        locked: true,
+        hidden: false,
+        muted: false,
+        clips: [
+          clip("c1", 0, 30, {
+            name: "Title card",
+            label: "teal",
+            enabled: false,
+            group: "g1",
+            props: {
+              size: { keyframes: [kf("k1", 0, 10), kf("k2", 10, 20, { easing: "easeInCubic" })] },
+              shape: { keyframes: [kf("k3", 0, "square"), kf("k4", 15, "circle")] },
+            },
+            transform: { x: { keyframes: [kf("k5", 0, 0)] } },
+          }),
+        ],
+      },
+      {
+        id: "t2",
+        name: "Sound",
+        kind: "audio",
+        locked: false,
+        hidden: true,
+        muted: true,
+        clips: [
+          {
+            id: "a1",
+            asset: "snd",
+            from: 0,
+            duration: 30,
+            name: "Music",
+            label: "grey",
+            enabled: true,
+            group: "g1",
+          },
+        ],
+      },
+    ],
+    checks: { muted: [{ check: "acme.contrast", clip: "c1", reason: "dark on purpose" }] },
+  };
+}
+
+const clipAt = (j: Json, t: number): Json =>
+  (((j.tracks as Json[])[t] as Json).clips as Json[])[0] as Json;
+const visualClip = (j: Json): Json => clipAt(j, 0);
+const audioClip = (j: Json): Json => clipAt(j, 1);
+
+describe("format v2", () => {
+  it("is the current version", () => {
+    expect(CURRENT_SCHEMA_VERSION).toBe(2);
+    expect(CLIP_LABELS).toEqual([
+      "red",
+      "orange",
+      "yellow",
+      "green",
+      "teal",
+      "blue",
+      "purple",
+      "pink",
+      "grey",
+    ]);
+  });
+
+  it("validates a project with every new member, and keeps them", () => {
+    const r = validateProject(full(), registry);
+    expect(view(r.problems)).toEqual([]);
+    expect(r.project?.schemaVersion).toBe(2);
+    const c = r.project?.tracks[0]?.clips[0];
+    expect(c).toMatchObject({ name: "Title card", label: "teal", enabled: false, group: "g1" });
+    expect(r.project?.tracks[1]).toMatchObject({ locked: false, hidden: true, muted: true });
+    expect(r.project?.checks?.muted?.[0]?.reason).toBe("dark on purpose");
+  });
+
+  it("keeps unknown keys on the new members", () => {
+    const j = full();
+    ((j.checks as Json).muted as Json[])[0] = {
+      check: "acme.contrast",
+      clip: "c1",
+      reason: "x",
+      extra: 1,
+    };
+    (j.checks as Json).later = true;
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([]);
+    expect(r.project?.checks).toMatchObject({ later: true, muted: [{ extra: 1 }] });
+  });
+
+  it("validates a keyframed select value", () => {
+    const r = validateProject(full(), registry);
+    expect(r.problems).toEqual([]);
+    const j = full();
+    (visualClip(j).props as Json).shape = { keyframes: [kf("k3", 0, "triangle")] };
+    expect(view(validateProject(j, registry).problems)).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.props.shape.keyframes.0.value"],
+    ]);
+  });
+
+  it("checks every keyframe of a keyframed asset against the assets", () => {
+    const j = full();
+    (j.assets as Json[]).push({ id: "pic", type: "image", path: "a.png" });
+    (visualClip(j).props as Json).img = {
+      keyframes: [kf("k6", 0, "pic"), kf("k7", 5, "gone"), kf("k8", 9, "snd"), kf("k9", 12, "")],
+    };
+    expect(view(validateProject(j, registry).problems)).toEqual([
+      ["unknown-asset", "error", "tracks.0.clips.0.props.img.keyframes.1.value"],
+      ["asset-kind-mismatch", "error", "tracks.0.clips.0.props.img.keyframes.2.value"],
+    ]);
+  });
+
+  const wrongTypes: [string, (j: Json) => void, string][] = [
+    ["clip name", (j) => (visualClip(j).name = 5), "tracks.0.clips.0.name"],
+    ["clip label", (j) => (visualClip(j).label = "magenta"), "tracks.0.clips.0.label"],
+    ["clip enabled", (j) => (visualClip(j).enabled = "no"), "tracks.0.clips.0.enabled"],
+    ["clip group", (j) => (visualClip(j).group = 3), "tracks.0.clips.0.group"],
+    ["clip modifiers", (j) => (visualClip(j).modifiers = {}), "tracks.0.clips.0.modifiers"],
+    [
+      "modifier props",
+      (j) => (visualClip(j).modifiers = [{ id: "m1", type: "blur", props: 1 }]),
+      "tracks.0.clips.0.modifiers.0.props",
+    ],
+    [
+      "modifier enabled",
+      (j) => (visualClip(j).modifiers = [{ id: "m1", type: "blur", enabled: 1, props: {} }]),
+      "tracks.0.clips.0.modifiers.0.enabled",
+    ],
+    ["audio clip name", (j) => (audioClip(j).name = false), "tracks.1.clips.0.name"],
+    ["audio clip label", (j) => (audioClip(j).label = "Red"), "tracks.1.clips.0.label"],
+    ["audio clip enabled", (j) => (audioClip(j).enabled = 0), "tracks.1.clips.0.enabled"],
+    ["audio clip group", (j) => (audioClip(j).group = ""), "tracks.1.clips.0.group"],
+    ["track locked", (j) => (((j.tracks as Json[])[0] as Json).locked = 1), "tracks.0.locked"],
+    ["track hidden", (j) => (((j.tracks as Json[])[1] as Json).hidden = "yes"), "tracks.1.hidden"],
+    ["track muted", (j) => (((j.tracks as Json[])[1] as Json).muted = null), "tracks.1.muted"],
+    ["checks", (j) => (j.checks = []), "checks"],
+    ["checks.muted", (j) => (j.checks = { muted: {} }), "checks.muted"],
+    [
+      "checks.muted[].reason",
+      (j) => (j.checks = { muted: [{ check: "a.b", clip: "c1", reason: 2 }] }),
+      "checks.muted.0.reason",
+    ],
+    [
+      "checks.muted[].clip",
+      (j) => (j.checks = { muted: [{ check: "a.b", reason: "r" }] }),
+      "checks.muted.0.clip",
+    ],
+    [
+      "keyframe id",
+      (j) => ((visualClip(j).props as Json).size = { keyframes: [kf("", 0, 1)] }),
+      "tracks.0.clips.0.props.size.keyframes.0.id",
+    ],
+  ];
+  for (const [name, change, path] of wrongTypes) {
+    it(`reports a wrong ${name} as one error at its path`, () => {
+      const j = full();
+      change(j);
+      const errors = validateProject(j, registry).problems.filter((x) => x.severity === "error");
+      expect(errors.map((x) => x.path.join("."))).toEqual([path]);
+    });
+  }
+
+  it("needs an id on every keyframe of a v2 file", () => {
+    const j = minimal();
+    (j.tracks as Json[])[0] = {
+      id: "t1",
+      name: "Main",
+      kind: "visual",
+      clips: [
+        clip("c1", 0, 30, {
+          props: { size: { keyframes: [{ frame: 0, value: 1 }] } },
+          transform: { x: { keyframes: [kf("k1", 0, 0), { frame: 5, value: 1 }] } },
+        }),
+      ],
+    };
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.transform.x.keyframes.1.id"],
+      ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.0.id"],
+    ]);
+    expect(r.problems[0]?.clipId).toBe("c1");
+  });
+
+  it("flags a keyframe id used twice in the project, at the second use", () => {
+    const j = minimal();
+    (j.tracks as Json[])[0] = {
+      id: "t1",
+      name: "Main",
+      kind: "visual",
+      clips: [
+        clip("c1", 0, 30, { props: { size: { keyframes: [kf("k1", 0, 1)] } } }),
+        clip("c2", 30, 30, {
+          transform: { x: { keyframes: [kf("k2", 0, 0), kf("k1", 5, 1)] } },
+        }),
+      ],
+    };
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([
+      ["duplicate-id", "error", "tracks.0.clips.1.transform.x.keyframes.1.id"],
+    ]);
+    expect(r.problems[0]?.message).toContain("k1");
+  });
+
+  it("refuses every modifier until modifier types exist", () => {
+    const j = full();
+    visualClip(j).modifiers = [{ id: "m1", type: "blur", enabled: false, props: { r: 2 } }];
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([
+      ["unknown-modifier", "error", "tracks.0.clips.0.modifiers.0.type"],
+    ]);
+    expect(r.project).not.toBeNull();
+    expect(r.problems[0]?.message).toContain("blur");
+  });
+
+  it("flags a modifier id used twice in one clip, but not in two clips", () => {
+    const j = full();
+    const m = (id: string) => ({ id, type: "blur", props: {} });
+    visualClip(j).modifiers = [m("m1"), m("m2"), m("m1")];
+    const dup = validateProject(j, registry).problems.filter((x) => x.code === "duplicate-id");
+    expect(view(dup)).toEqual([["duplicate-id", "error", "tracks.0.clips.0.modifiers.2.id"]]);
+
+    const k = full();
+    ((k.tracks as Json[])[0] as Json).clips = [
+      clip("c1", 0, 30, { modifiers: [m("m1")] }),
+      clip("c2", 30, 30, { modifiers: [m("m1")] }),
+    ];
+    expect(validateProject(k, registry).problems.map((x) => x.code)).not.toContain("duplicate-id");
+  });
+
+  it("counts keyframes inside modifier props in the project's keyframe ids", () => {
+    const j = full();
+    visualClip(j).modifiers = [
+      {
+        id: "m1",
+        type: "blur",
+        props: { r: { keyframes: [{ frame: 0, value: 1 }, kf("k1", 5, 2)] } },
+      },
+    ];
+    const r = validateProject(j, registry);
+    expect(view(r.problems.filter((x) => x.code !== "unknown-modifier"))).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.modifiers.0.props.r.keyframes.0.id"],
+      ["duplicate-id", "error", "tracks.0.clips.0.modifiers.0.props.r.keyframes.1.id"],
+    ]);
+  });
+
+  it("warns about a group with only one clip", () => {
+    const j = full();
+    delete audioClip(j).group;
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([["group-single-clip", "warning", "tracks.0.clips.0.group"]]);
+    expect(r.problems[0]?.clipId).toBe("c1");
+    expect(r.problems[0]?.message).toContain("g1");
+    expect(hasErrors(r.problems)).toBe(false);
+  });
+
+  it("warns about a muted check whose clip does not exist", () => {
+    const j = full();
+    j.checks = {
+      muted: [
+        { check: "acme.contrast", clip: "c1", reason: "ok" },
+        { check: "acme.contrast", clip: "gone", reason: "old" },
+      ],
+    };
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([["unknown-clip", "warning", "checks.muted.1.clip"]]);
+    expect(r.problems[0]?.message).toContain("gone");
+  });
+
+  it("v2 schemaVersion is refused by the v1 reader fixture", () => {
+    const r = v080Migrate(full());
+    expect("problem" in r && r.problem.code).toBe("unsupported-version");
+    // the frozen reader still takes a v1 file, so the fixture is the real old behaviour
+    expect(v080Migrate({ ...minimal(), schemaVersion: 1 })).toMatchObject({ fromVersion: 1 });
+  });
+});
