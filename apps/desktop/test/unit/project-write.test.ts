@@ -196,14 +196,17 @@ describe("applyProjectOperation", () => {
     expect(statSync(file()).mode & 0o777).toBe(0o444);
   });
 
-  it.skipIf(noChmod)("a folder Kinetic can't write in: refused, the file unchanged", async () => {
-    writeFileSync(file(), SAMPLE);
-    chmodSync(dir, 0o555);
-    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
-    chmodSync(dir, 0o755);
-    expect(read()).toBe(SAMPLE);
-  });
+  it.skipIf(noChmod)(
+    "a folder Kinetic can't write in: refused as read-only, the file unchanged",
+    async () => {
+      writeFileSync(file(), SAMPLE);
+      chmodSync(dir, 0o555);
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+      chmodSync(dir, 0o755);
+      expect(read()).toBe(SAMPLE);
+    },
+  );
 
   it.skipIf(noChmod)("keeps the file's mode", async () => {
     writeFileSync(file(), SAMPLE);

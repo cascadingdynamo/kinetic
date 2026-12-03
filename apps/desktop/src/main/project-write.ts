@@ -223,6 +223,15 @@ async function replaceIfUnchanged(
       return refuse({ key: "project.write.readOnly" }, "project.json is read-only");
     return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
   }
+  try {
+    // the temp file goes beside it: a folder Kinetic can't write in is read-only too
+    await fsp.access(dirname(file), constants.W_OK);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+      return refuse({ key: "project.write.readOnly" }, "the project folder is read-only");
+    return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
+  }
   // unique per write, so two writes never share a temp file
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {

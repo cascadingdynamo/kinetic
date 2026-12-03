@@ -446,7 +446,7 @@ export const en = {
   "project.write.readOnly.fix": {
     text: "It's read-only. Make it writable, then try again.",
     slot: "errorFix",
-    note: "Follows 'Couldn't save the change to project.json.': the file is marked read-only.",
+    note: "Follows 'Couldn't save the change to project.json.': the file, or the project folder it is in, is read-only.",
   },
   "project.write.failed.fix": {
     text: "Check that its folder can be written to and the disk has space.",
