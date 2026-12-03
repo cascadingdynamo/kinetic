@@ -18,6 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ioOf,
   KeyedFile,
+  moveToFree,
   RENAME_RETRY_MS,
   reasonOf,
   renameWithRetry,
@@ -862,6 +863,52 @@ describe("a settings file that can't be read", () => {
   afterEach(() => {
     for (const f of readdirSync(dir)) chmodSync(join(dir, f), 0o644);
     chmodSync(dir, 0o755);
+  });
+
+  it("a file locked the whole time (EBUSY) is never moved: the backup's values in memory only (I-B)", async () => {
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(file(), original);
+    const r = await load({
+      readFile: async (path: string) => {
+        if (path === file()) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        return readFileSync(path);
+      },
+    });
+    expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+    expect(r.file.isMemoryOnly).toBe(true);
+    expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(readFileSync(file(), "utf8")).toBe(original);
+    expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+  }, 10_000);
+
+  it("only a busy file is read again; permission denied is retried only on Windows (Min1)", async () => {
+    writeFileSync(file(), original);
+    let reads = 0;
+    await load({
+      readFile: async (path: string) => {
+        if (path === file()) {
+          reads++;
+          throw Object.assign(new Error("denied"), { code: "EACCES" });
+        }
+        return readFileSync(path);
+      },
+    });
+    expect(reads).toBe(process.platform === "win32" ? RENAME_RETRY_MS.length + 1 : 1);
+  }, 10_000);
+
+  it("a move aside whose unlink fails leaves no stray copy (Min3)", async () => {
+    writeFileSync(file(), original);
+    await expect(
+      moveToFree(
+        ioOf(),
+        file(),
+        (n) => `${file()}.unreadable${n === 1 ? "" : `.${n}`}`,
+        async () => {
+          throw Object.assign(new Error("no"), { code: "EPERM" });
+        },
+      ),
+    ).rejects.toThrow("no");
+    expect(readdirSync(dir).sort()).toEqual(["settings.json"]);
   });
 
   it("a read refused for a moment (a scanner, EBUSY) is tried again, and then loads", async () => {

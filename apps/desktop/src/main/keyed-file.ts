@@ -148,6 +148,15 @@ export async function readJsonFile<T>(
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
     const saved = backup && setAside ? await readBackup(file, parse) : undefined;
     if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
+    // held by another program (still locked after the retries): never moved; its backup's
+    // values for this session only
+    if (!REFUSED.has((e as NodeJS.ErrnoException).code ?? ""))
+      return {
+        kind: "restored",
+        value: saved.value,
+        notice: BACKUP_UNSAVED_NOTICE,
+        memoryOnly: true,
+      };
     return replaceUnreadable(file, saved, io);
   }
   let value: T | undefined;
@@ -208,32 +217,40 @@ export async function readJsonFile<T>(
   return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
 }
 
-/** Read errors that never pass with time: not retried. */
-const LASTING = new Set(["ENOENT", "EISDIR", "ENOTDIR"]);
+/** Read errors that pass with time: a file another program holds. On Windows a scanner also
+    shows as permission denied; elsewhere that is lasting, so it fails at once. */
+const PASSING: ReadonlySet<string> = new Set(
+  process.platform === "win32" ? ["EBUSY", "EPERM", "EACCES"] : ["EBUSY"],
+);
 
-/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while the read is refused: a
-    Windows scanner or another program can hold a file for a moment. */
+/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
+    (a Windows scanner can, for a moment). */
 async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await io.readFile(file);
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
-      if (wait === undefined || LASTING.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (wait === undefined || !PASSING.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
       await new Promise((r) => setTimeout(r, wait));
     }
   }
 }
+
+/** Errors that say the file itself can't be read (not held by another program for now): such a
+    file may be moved aside for its backup. */
+const REFUSED = new Set(["EACCES", "EPERM", "EISDIR"]);
 
 /**
  * Moves `from` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over a file there: a
  * hard link then an unlink (a rename would replace one), or, where links aren't allowed, a rename
  * to a name that was free. Needs only the folder's permission, not the file's. Returns the name.
  */
-async function moveToFree(
+export async function moveToFree(
   io: SettingsIo,
   from: string,
   nameOf: (n: number) => string,
+  unlink: (path: string) => Promise<void> = (path) => fsp.unlink(path),
 ): Promise<string> {
   for (let n = 1; n < 1000; n++) {
     const to = nameOf(n);
@@ -251,7 +268,13 @@ async function moveToFree(
         return to;
       }
     }
-    await fsp.unlink(from);
+    try {
+      await unlink(from);
+    } catch (e) {
+      // the original stays where it was: no second name for it left behind
+      await fsp.unlink(to).catch(() => {});
+      throw e;
+    }
     return to;
   }
   throw new Error(`no free name for ${from}`);
