@@ -40,7 +40,12 @@ describe("claimPartial", () => {
   });
 
   it("removes what a killed export left: its placeholder, a half-written MP4, or an empty file", async () => {
-    for (const left of [placeholder(999_999), mp4Head, ""]) {
+    for (const left of [
+      placeholder(999_999),
+      mp4Head,
+      Buffer.concat([mp4Head, Buffer.alloc(1 << 20)]),
+      "",
+    ]) {
       writeFileSync(partial, left);
       expect(await partialState(partial, dead)).toBe("stale");
       await claimPartial(out, dead);

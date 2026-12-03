@@ -4,7 +4,7 @@
  * behind; but only one Kinetic wrote: a file the user named `<out>.partial` is never touched.
  * Electron-free, so it is unit-testable.
  */
-import { lstat, open, readFile, rm } from "node:fs/promises";
+import { lstat, open, rm } from "node:fs/promises";
 
 /** First line of the placeholder an export creates; the pid says which export owns it. */
 export const PARTIAL_TAG = "kinetic export in progress, pid ";
@@ -40,7 +40,15 @@ export async function partialState(
   }
   if (!st.isFile() || st.nlink !== 1) return "foreign";
   if (st.size === 0) return "stale";
-  const head = (await readFile(partial)).subarray(0, 64);
+  // only the start: a half-written MP4 can be gigabytes
+  const fh = await open(partial, "r");
+  let head: Buffer;
+  try {
+    const { bytesRead, buffer } = await fh.read(Buffer.alloc(64), 0, 64, 0);
+    head = buffer.subarray(0, bytesRead);
+  } finally {
+    await fh.close();
+  }
   if (head.subarray(4, 8).toString("latin1") === "ftyp") return "stale";
   const text = head.toString("latin1");
   const m = new RegExp(`^${PARTIAL_TAG}(\\d+)\\n$`).exec(text);

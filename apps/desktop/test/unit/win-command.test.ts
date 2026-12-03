@@ -141,6 +141,8 @@ const NASTY = [
   "C:\\100% sure\\%x%\\%PATH_%\\x.ts",
   "C:\\%x^%\\%%\\%\\x.ts",
   "C:\\!x! and !PATH!\\x.ts",
+  // a name that names the variables the line reads: expanded once, never chained
+  "C:\\%KINETIC_EDITOR_ARG_1%\\%KINETIC_EDITOR_ARG_2%\\%KINETIC_EDITOR_ARG_25%.ts",
   "C:\\(x86) [1] {2}\\a, b; c=d\\x.ts",
   "C:\\it's `quoted` ~1 @a #b $c +d\\x.ts",
   "C:\\café\\日本語\\Ωmega\\😀.ts",
