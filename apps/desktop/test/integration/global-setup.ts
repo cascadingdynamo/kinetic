@@ -28,6 +28,9 @@ export default function setup(): () => void {
   } catch (e) {
     releaseDist(desktopDir);
     throw e;
+  } finally {
+    // Only that build is let in: the tests' own children (the CLI, a stale check) must not be.
+    delete process.env.KINETIC_DIST_TOKEN;
   }
   // Test files run in their own processes; this tells their buildOnce() the bundles are fresh.
   process.env.KINETIC_TEST_BUILT = "1";

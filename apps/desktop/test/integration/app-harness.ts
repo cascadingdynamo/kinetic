@@ -294,26 +294,40 @@ export async function launchApp(o: {
     await barrier();
   };
   const whenSettled = async (timeoutMs = INPUT_WAIT_MS) => {
+    const t0 = Date.now();
     await settle();
     const deadline = Date.now() + timeoutMs;
     const left = () => Math.max(1, deadline - Date.now());
+    const fail = (why: string) =>
+      new Error(`whenSettled: ${why} (bound ${timeoutMs}ms, ${Date.now() - t0}ms in all)`);
     let seen = -1;
+    let started: string[] = [];
     for (;;) {
+      if (seen >= 0 && Date.now() > deadline) {
+        throw fail(`main kept starting work: ${started.join(", ")}`);
+      }
       const page = (await evalUi(
         `window.__kineticSettled?.whenSettled(${left()}) ?? { ok: false, busy: ["(no test hooks)"] }`,
       )) as { ok: boolean; busy?: string[] };
       if (!page.ok) {
-        throw new Error(
-          `whenSettled: the page is still busy after ${timeoutMs}ms: ${page.busy?.join(", ")}`,
+        const busy = `the page is still busy: ${page.busy?.join(", ")}`;
+        // The look at the page got only what was left of the bound: main's churn is the news.
+        throw fail(
+          started.length > 0 ? `main kept starting work: ${started.join(", ")}; ${busy}` : busy,
         );
       }
-      const started = await driver
-        .call<number>({ cmd: "idle", timeoutMs: left() })
+      const main = await driver
+        .call<{ started: number; labels: string[] }>({
+          cmd: "idle",
+          timeoutMs: left(),
+          since: Math.max(0, seen),
+        })
         .catch((e: unknown) => {
-          throw new Error(`whenSettled: ${(e as Error).message}`);
+          throw fail((e as Error).message);
         });
-      if (started === seen) return;
-      seen = started;
+      if (main.started === seen) return;
+      seen = main.started;
+      started = main.labels;
     }
   };
   const waitFor = async (js: string, opts: WaitOptions = {}) => {

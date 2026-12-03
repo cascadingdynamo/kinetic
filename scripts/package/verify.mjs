@@ -8,8 +8,8 @@
 //
 // For each of the Windows installer, the AppImage and the .deb: it exists and is over 50 MB, it
 // unpacks, its app.asar holds dist/main.cjs, it carries only its own platform's esbuild binary,
-// no test-*.cjs or .tsbuildinfo ships, and its dist/ui.js is not React's development build
-// (REACT_DEV_MARKERS; issue #40). The AppImage's AppRun must turn the sandbox off only
+// no test-*.cjs, .tsbuildinfo or test-run dist claim ships, and its dist/ui.js is not React's
+// development build (REACT_DEV_MARKERS; issue #40). The AppImage's AppRun must turn the sandbox off only
 // when `unshare -Ur true` fails (Decision B). The embedded kinetic.desktop of the AppImage and the
 // .deb must say Name=Kinetic, Icon=kinetic and StartupWMClass=kinetic (the app's Wayland app_id /
 // X11 WM_CLASS, WM_CLASS in apps/desktop/src/main/app-identity.ts), or the taskbar shows a
@@ -212,8 +212,12 @@ function missingLicences(files, base, label) {
   );
 }
 
-/** Files that must never ship: test-only entries and TypeScript's build cache. */
-const isTestFile = (p) => /(^|\/)test-[^/]*\.cjs$/.test(p) || /(^|\/)\.tsbuildinfo$/.test(p);
+/** Files that must never ship: test-only entries, TypeScript's build cache and a test run's
+    claim on dist (apps/desktop/bin/dist-use.mjs). */
+const isTestFile = (p) =>
+  /(^|\/)test-[^/]*\.cjs$/.test(p) ||
+  /(^|\/)\.tsbuildinfo$/.test(p) ||
+  /(^|\/)\.in-use-\d+\.json$/.test(p);
 
 /** Checks one installed app folder (the one holding resources/app.asar). */
 async function checkApp(root, target, label) {

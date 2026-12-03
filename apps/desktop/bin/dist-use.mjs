@@ -47,22 +47,54 @@ export function releaseDist(desktopDir, pid = process.pid) {
   rmSync(claimPath(desktopDir, pid), { force: true });
 }
 
-/** The live claims on dist; a dead run's claim is removed. */
-export function distUsers(desktopDir, alive = pidAlive) {
+/** A claim this old is stale whatever holds its pid: no integration run takes 6 hours. */
+const MAX_CLAIM_MS = 6 * 3600_000;
+
+/**
+ * When process `pid` started (ms since the epoch), from /proc (Linux); null where that can't be
+ * read. /proc/stat's btime has whole seconds, so it can be up to a second late.
+ */
+export function procStartMs(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const ticks = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[19]);
+    const btime = Number(/^btime (\d+)$/m.exec(readFileSync("/proc/stat", "utf8"))?.[1]);
+    if (!Number.isFinite(ticks) || !Number.isFinite(btime)) return null;
+    // USER_HZ is 100 on every Linux Kinetic runs on
+    return btime * 1000 + ticks * 10;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The live claims on dist. A claim is stale, and removed, when its process is gone, when its pid
+ * now belongs to a process started after the claim was written (the pid was reused), or when it
+ * is older than 6 hours.
+ */
+export function distUsers(desktopDir, alive = pidAlive, startedAt = procStartMs, now = Date.now()) {
   const dir = join(desktopDir, "dist");
   if (!existsSync(dir)) return [];
   const users = [];
   for (const name of readdirSync(dir)) {
     const m = CLAIM.exec(name);
     if (!m) continue;
+    const file = join(dir, name);
     let claim;
     try {
-      claim = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      claim = JSON.parse(readFileSync(file, "utf8"));
     } catch {
       continue;
     }
-    if (alive(Number(m[1]))) users.push(claim);
-    else rmSync(join(dir, name), { force: true });
+    const pid = Number(m[1]);
+    const since = Date.parse(claim.since);
+    const started = alive(pid) ? startedAt(pid) : undefined;
+    const live =
+      started !== undefined &&
+      !(started !== null && Number.isFinite(since) && started > since + 2000) &&
+      !(Number.isFinite(since) && now - since > MAX_CLAIM_MS);
+    if (live) users.push({ ...claim, file });
+    else rmSync(file, { force: true });
   }
   return users;
 }
@@ -74,10 +106,11 @@ export function distUsers(desktopDir, alive = pidAlive) {
 export function buildRefusal(desktopDir, env = process.env, alive = pidAlive) {
   const others = distUsers(desktopDir, alive).filter((u) => u.token !== env.KINETIC_DIST_TOKEN);
   if (others.length === 0) return null;
-  const who = others.map((u) => `pid ${u.pid}, since ${u.since}`).join("; ");
+  const who = others.map((u) => `pid ${u.pid}, since ${u.since}, claim ${u.file}`).join("; ");
   return (
     `not rebuilding ${join(desktopDir, "dist")}: an integration run is using it (${who}). ` +
-    "A rebuild now would break that run's app launches. Wait for the run to end, then build again."
+    "A rebuild now would break that run's app launches. Wait for the run to end, then build " +
+    "again. If no test run is going, the claim is left over: delete that file."
   );
 }
 

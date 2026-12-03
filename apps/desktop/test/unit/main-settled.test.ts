@@ -33,6 +33,17 @@ describe("workTracker", () => {
     expect(t.running()).toEqual([]);
   });
 
+  it("names the work started since a given count, each label once", () => {
+    const t = workTracker();
+    t.track("settings write", Promise.resolve());
+    const n = t.started();
+    t.track("project:open", Promise.resolve());
+    t.track("settings write", Promise.resolve());
+    t.track("settings write", Promise.resolve());
+    expect(t.labelsSince(n)).toEqual(["project:open", "settings write"]);
+    expect(t.labelsSince(t.started())).toEqual([]);
+  });
+
   it("passes plain values through without counting them", () => {
     const t = workTracker();
     expect(t.track("settings:get", 5)).toBe(5);

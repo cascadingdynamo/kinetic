@@ -23,7 +23,7 @@ type Cmd =
   | { id: number; cmd: "eval"; js: string }
   | { id: number; cmd: "input"; ev: AppInput }
   | { id: number; cmd: "barrier"; timeoutMs: number; framesMs?: number }
-  | { id: number; cmd: "idle"; timeoutMs: number }
+  | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
   | { id: number; cmd: "errors" }
@@ -267,9 +267,10 @@ startWindowApp({
         return await run;
       }
       case "idle":
-        // How much work had started once main was idle: the harness looks again if it grew.
+        // How much work had started once main was idle (the harness looks again if it grew), and
+        // what started since its last look (`since`), to name it if main never stops.
         await mainWork.idle(c.timeoutMs);
-        return mainWork.started();
+        return { started: mainWork.started(), labels: mainWork.labelsSince(c.since) };
       case "capture":
         return (await wc.capturePage(c.rect)).toPNG().toString("base64");
       case "resize":

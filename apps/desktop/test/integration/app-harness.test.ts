@@ -312,7 +312,18 @@ describe("app harness", () => {
     await a.ui(
       "document.body.animate([{ opacity: 1 }, { opacity: 0.99 }], { duration: 60000, id: 'long' }); 0",
     );
-    await expect(a.whenSettled(500)).rejects.toThrow(/still busy after 500ms: animation long/);
+    await expect(a.whenSettled(500)).rejects.toThrow(
+      /the page is still busy: animation long \(bound 500ms, \d+ms in all\)/,
+    );
+  });
+
+  it("whenSettled fails naming the work when main keeps starting more", async () => {
+    const a = await start();
+    await a.ui("window.__churn = setInterval(() => window.kinetic.library.safeZones(), 20); 0");
+    await expect(a.whenSettled(1000)).rejects.toThrow(
+      /main kept starting work: library:safeZones.* \(bound 1000ms, \d+ms in all\)/,
+    );
+    await a.ui("clearInterval(window.__churn); 0");
   });
 
   it("a normal launch has no barrier listener, and settle says why", async () => {

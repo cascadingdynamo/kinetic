@@ -14,6 +14,8 @@ export interface WorkTracker {
   running(): string[];
   /** Work started so far: a change between two looks means something new began. */
   started(): number;
+  /** The labels of the work started since `started()` was `n`, each once. */
+  labelsSince(n: number): string[];
   /** Resolves once nothing is running (at once if nothing is); rejects, naming the work still
       running, when `timeoutMs` passes. */
   idle(timeoutMs: number): Promise<void>;
@@ -21,6 +23,7 @@ export interface WorkTracker {
 
 export function workTracker(): WorkTracker {
   const live = new Map<number, string>();
+  const log: string[] = [];
   let count = 0;
   let waiters: (() => void)[] = [];
   const wake = () => {
@@ -34,6 +37,7 @@ export function workTracker(): WorkTracker {
       if (!(p instanceof Promise)) return p;
       const id = count++;
       live.set(id, label);
+      log.push(label);
       const end = () => {
         live.delete(id);
         wake();
@@ -43,6 +47,7 @@ export function workTracker(): WorkTracker {
     },
     running: () => [...live.values()],
     started: () => count,
+    labelsSince: (n) => [...new Set(log.slice(Math.max(0, n)))],
     idle(timeoutMs) {
       if (live.size === 0) return Promise.resolve();
       return new Promise((resolve, reject) => {

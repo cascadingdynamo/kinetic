@@ -10,7 +10,12 @@ const { claimDist, releaseDist, distUsers, buildRefusal, distFingerprint, distCh
   distMod as {
     claimDist: (desktopDir: string, token: string, pid?: number) => void;
     releaseDist: (desktopDir: string, pid?: number) => void;
-    distUsers: (desktopDir: string, alive?: (pid: number) => boolean) => Claim[];
+    distUsers: (
+      desktopDir: string,
+      alive?: (pid: number) => boolean,
+      startedAt?: (pid: number) => number | null,
+      now?: number,
+    ) => Claim[];
     buildRefusal: (
       desktopDir: string,
       env: Record<string, string | undefined>,
@@ -51,6 +56,29 @@ describe("dist claims", () => {
     expect(readdirSync(dist()).filter((f) => f.startsWith("."))).toEqual([]);
   });
 
+  it("a claim whose pid now belongs to a process started after the claim is stale", () => {
+    claimDist(desktop, "tok-1", 4242);
+    const since = Date.parse(distUsers(desktop, ALIVE)[0]?.since ?? "");
+    expect(distUsers(desktop, ALIVE, () => since - 5000)).toHaveLength(1);
+    expect(distUsers(desktop, ALIVE, () => since + 60_000)).toEqual([]);
+  });
+
+  it.runIf(process.platform === "linux")(
+    "this process's own claim is live with the real start time",
+    () => {
+      claimDist(desktop, "tok-1", process.pid);
+      expect(distUsers(desktop)).toEqual([expect.objectContaining({ pid: process.pid })]);
+    },
+  );
+
+  it("a claim older than 6 hours is stale, whatever holds its pid", () => {
+    claimDist(desktop, "tok-1", 4242);
+    const since = Date.parse(distUsers(desktop, ALIVE)[0]?.since ?? "");
+    const hour = 3600_000;
+    expect(distUsers(desktop, ALIVE, () => null, since + 5 * hour)).toHaveLength(1);
+    expect(distUsers(desktop, ALIVE, () => null, since + 7 * hour)).toEqual([]);
+  });
+
   it("no dist folder: nobody uses it", () => {
     rmSync(dist(), { recursive: true });
     expect(distUsers(desktop, ALIVE)).toEqual([]);
@@ -64,6 +92,9 @@ describe("buildRefusal", () => {
     const why = buildRefusal(desktop, {}, ALIVE);
     expect(why).toContain("pid 4242");
     expect(why).toContain("integration run");
+    // names the claim file, which may be deleted when no run is going
+    expect(why).toContain(join(dist(), ".in-use-4242.json"));
+    expect(why).toContain("delete");
   });
 
   it("lets the run that holds the claim build (its token in KINETIC_DIST_TOKEN)", () => {
