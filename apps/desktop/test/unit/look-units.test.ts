@@ -91,6 +91,27 @@ const NUMERIC_LENGTH = new RegExp(
   `(?<![\\w$.-])["']?(?:${LENGTH_PROPS})["']?\\s*:\\s*(?![\\s"'\`]|0(?![\\w.])|(?:number|string|boolean)\\s*[;,}\\n])`,
   "g",
 );
+/**
+ * The [start, end) spans of every `interface` body and `type` alias in `text`: what is written
+ * there is a type (`width: Length`), never a value, whatever the type is called.
+ */
+function typeSpans(text: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const m of text.matchAll(/\binterface\s+[\w$]+[^{;]*\{/g)) {
+    const open = m.index + m[0].length - 1;
+    out.push([m.index, closeOf(text, open)]);
+  }
+  for (const m of text.matchAll(/\btype\s+[\w$]+\s*(?:<[^=;]*>)?\s*=(?![=>])/g)) {
+    // up to the `;` (or a line end) outside brackets, as localValue reads a const
+    let i = m.index + m[0].length;
+    while (/\s/.test(text[i] ?? "")) i++;
+    while (i < text.length && text[i] !== ";" && text[i] !== "\n")
+      i = "{([\"'`".includes(text[i] as string) ? closeOf(text, i) : i + 1;
+    out.push([m.index, i]);
+  }
+  return out;
+}
+
 /** A string literal that starts with a unit (`n + "px"`, `.concat("rem")`). */
 const UNIT_TAIL = /(?:\+|\.concat\((?:[^()]*,)?)\s*(["'`])(?:px|rem|em)(?![\w-])/gi;
 
@@ -128,8 +149,10 @@ function tsLengthFindings(file: string, source: string): string[] {
     .filter((f) => !literal.includes(f));
   // style expressions: `style={...}` and `style: ...`, a local name resolved to what it holds
   const numeric: string[] = [];
+  const types = typeSpans(text);
   for (const m of text.matchAll(/(?<![\w$-])style\s*(?:=\s*\{|:(?!:))/g)) {
     if (spread(m.index, m[0])) continue; // a style key in a spread object: found on its own line
+    if (types.some(([a, b]) => m.index > a && m.index < b)) continue; // a type, not a value
     let from = m.index + m[0].length - (m[0].endsWith("{") ? 1 : 0);
     while (/\s/.test(text[from] ?? "")) from++;
     // a value's extent: a braced value whole; otherwise up to the next , } ; or line end outside brackets
@@ -331,6 +354,8 @@ describe("look units", () => {
       "const { style } = el;\nstyle.top = y;",
       'createElement("a", { style: {\n  top: y,\n} });',
       "const p = { style: on ? { left: x } : undefined };",
+      "type P = { a: 1 };\n<a style={{ width: n }} />",
+      "interface P { a: number }\nconst s = { width: w };\n<a style={s} />",
     ])
       expect(f(bad).length, bad).toBeGreaterThan(0);
     for (const ok of [
@@ -347,6 +372,10 @@ describe("look units", () => {
       "interface P { style: { width: number } }",
       "type P = {\n  style: { width: number; height: number };\n};",
       "type Q = { style?: { minWidth: string, gap: boolean } };",
+      // a type, whatever its name, is not a value (#24)
+      "interface P { style: { width: Length } }",
+      'type P = {\n  style: { width: Length; minHeight: CSSProperties["minHeight"] };\n};',
+      "export interface Q extends R {\n  style: { inlineSize: Size<number> };\n}",
       "el.style.width = null;",
       'const p = { style: "a", width: n };',
       "const q = { style: s, width: n };",

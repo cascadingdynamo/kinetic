@@ -432,10 +432,16 @@ const DOM_PRESS_EVENT = new RegExp(
   "i",
 );
 
-/** `<tag ...>` openers of lowercase (HTML) tags: [index, text]. Braces and quotes are balanced. */
-function openingTags(text: string): [number, string][] {
+/**
+ * `<tag ...>` openers of lowercase (HTML) tags, or of every tag (components too) with `all`:
+ * [index, text]. Braces and quotes are balanced.
+ */
+function openingTags(text: string, all = false): [number, string][] {
   const out: [number, string][] = [];
-  for (const m of text.matchAll(/<([a-z][\w-]*(?:\.[\w-]+)*)(?=[\s/>])/g)) {
+  const re = all
+    ? /<([A-Za-z][\w$-]*(?:\.[\w$-]+)*)(?=[\s/>])/g
+    : /<([a-z][\w-]*(?:\.[\w-]+)*)(?=[\s/>])/g;
+  for (const m of text.matchAll(re)) {
     let depth = 0;
     let quote = "";
     let i = m.index + m[0].length;
@@ -488,6 +494,58 @@ function isObjectLiteral(text: string, open: number): boolean {
   )
     return false;
   return true;
+}
+
+/** A component's name (`RowButton`, `Kit.RowButton`), not a tag string or a lowercase variable. */
+const isComponentName = (name: string): boolean => /^[A-Z]/.test(name.split(".").pop() ?? "");
+
+/**
+ * The local `const|let|var` whose value holds `index` (`const p = { ... }`, a prop getter
+ * `const rowProps = (i) => ({ ... })`, `const p = useMemo(() => ({ ... }), [])`): its name, or null.
+ */
+function holderOf(text: string, index: number): string | null {
+  let found: string | null = null;
+  for (const m of text.matchAll(
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=(?![=>])/g,
+  )) {
+    if (m.index >= index) break;
+    let i = m.index + m[0].length;
+    while (i < text.length && text[i] !== ";" && text[i] !== "\n")
+      i = "{([\"'`".includes(text[i] as string) ? closeOf(text, i) : i + 1;
+    if (index < i) found = m[1] as string;
+  }
+  return found;
+}
+
+/**
+ * Is the object literal at `open` (a tabIndex and a handler) made for a kit component? Yes when
+ * it is the props of `createElement(Component, { ... })`, or when it is held by a local (an object,
+ * a prop getter, a memo) that is spread or passed only to components (`<RowButton {...p} />`,
+ * `<RowButton {...rowProps(i)} />`, `createElement(RowButton, p)`). A local that reaches a plain
+ * element, or whose uses cannot be seen (exported, returned, passed on), is not: the safe side.
+ */
+function forKitComponent(text: string, open: number, creators: string): boolean {
+  const call = new RegExp(`(?<![\\w$])(?:${creators})\\(\\s*([^,()]*?)\\s*,\\s*$`).exec(
+    text.slice(Math.max(0, open - 200), open),
+  );
+  if (call) return /^[\w$.]+$/.test(call[1] as string) && isComponentName(call[1] as string);
+  const name = holderOf(text, open);
+  if (!name) return false;
+  const n = name.replace(/\$/g, "\\$");
+  const destinations: string[] = [];
+  const spreadOf = new RegExp(`\\.\\.\\.\\s*${n}(?![\\w$])`);
+  for (const [, tag] of openingTags(text, true))
+    if (spreadOf.test(tag)) destinations.push(/^<([\w$.-]+)/.exec(tag)?.[1] ?? "");
+  for (const m of text.matchAll(
+    new RegExp(
+      `(?<![\\w$])(?:${creators})\\(\\s*([^,()]*?)\\s*,\\s*(?:\\{\\s*\\.\\.\\.\\s*)?${n}(?![\\w$])`,
+      "g",
+    ),
+  ))
+    destinations.push(m[1] as string);
+  return (
+    destinations.length > 0 && destinations.every((d) => /^[\w$.]+$/.test(d) && isComponentName(d))
+  );
 }
 
 /** The lines of script source that make an interactive element by hand. One finding per line. */
@@ -563,7 +621,8 @@ export function interactiveFindings(file: string, src: string): string[] {
   )) {
     const open = enclosingBrace(text, m.index);
     if (open === -1 || !isObjectLiteral(text, open)) continue;
-    if (handlerKey.test(text.slice(open, closeOf(text, open)))) add(m.index);
+    if (!handlerKey.test(text.slice(open, closeOf(text, open)))) continue;
+    if (!forKitComponent(text, open, creators)) add(m.index);
   }
   // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
   if (DOM_PRESS_EVENT.test(text))
@@ -909,6 +968,13 @@ describe("interactive elements", () => {
       "const p = { onClick: go };\n<div {...p} />",
       "const p = {\n  tabIndex: 0,\n  onKeyDown: go,\n};\n<li {...p}>x</li>",
       'const r = { role: "button" };\n<div {...r} />',
+      // a prop getter or a memo whose object reaches a plain element (#24)
+      "const rowProps = (i: number) => ({ tabIndex: 0, onClick: () => go(i) });\n<div {...rowProps(1)} />",
+      "const p = useMemo(() => ({ tabIndex: 0, onKeyDown }), []);\n<li {...p}>x</li>",
+      "const p = useMemo(() => ({ tabIndex: 0, onKeyDown }), []);\n<RowButton {...p} />\n<li {...p}>x</li>",
+      // an object whose destination cannot be seen stays a finding (the safe side)
+      "export const rowProps = () => ({ tabIndex: 0, onClick: go });",
+      "createElement(as, { tabIndex: 0, onClick: go });",
       // G8: raw tags the kit has a primitive for, or that make a control
       "<fieldset><legend>x</legend></fieldset>",
       "<label>x</label>",
@@ -985,6 +1051,13 @@ describe("interactive elements", () => {
       "const Row = ({ tabIndex, onKeyDown }) => null;",
       "const Row = forwardRef<HTMLDivElement, P>(({ tabIndex, onClick }, ref) => null);",
       "interface P {\n  tabIndex: number;\n  onClick: () => void;\n}",
+      // an object made for a kit component, however it gets there (#24)
+      "createElement(RowButton, { tabIndex: 0, onClick: go });",
+      "React.createElement(Kit.RowButton, { tabIndex, onKeyDown });",
+      "const rowProps = (i: number) => ({\n  tabIndex: i === at ? 0 : -1,\n  onClick: () => go(i),\n});\n<RowButton {...rowProps(i)} />",
+      "const p = useMemo(() => ({ tabIndex: 0, onKeyDown }), [onKeyDown]);\n<RowButton {...p}>x</RowButton>",
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />",
+      "const p = { tabIndex: 0, onClick: go };\ncreateElement(RowButton, p);",
     ])
       expect(f(ok), ok).toEqual([]);
   });
