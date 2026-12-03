@@ -87,10 +87,12 @@ describe("safe-zone commands", () => {
     local = { ...local, [id]: value };
     return local;
   });
+  const diag = vi.fn((_msg: unknown) => {});
   const kinetic = () => ({
     state: { update },
     settings: { set, all: async () => ({ user: {}, machine: {} }) },
     project: { setLocalPref },
+    diagnostics: { send: diag },
   });
   beforeEach(() => {
     resetZoneLibrary();
@@ -98,6 +100,7 @@ describe("safe-zone commands", () => {
     update.mockClear();
     set.mockClear();
     setLocalPref.mockClear();
+    diag.mockClear();
     local = {};
     clearProjectValues();
     useStore.getState().setSafeZones({ set: null, viewer: null, crop: true });
@@ -212,6 +215,29 @@ describe("safe-zone commands", () => {
     await runCommand("view.safeZones.set.shorts");
     await runCommand("view.safeZones.crop");
     expect(setLocalPref).toHaveBeenCalledTimes(3);
+  });
+
+  it("a set whose remembering fails stays chosen: no toast (nothing was asked to save), a diagnostics line", async () => {
+    for (const t of useStore.getState().toasts) useStore.getState().dismissToast(t.id);
+    open(1080, 1920);
+    markProjectOpen();
+    setLocalPref.mockRejectedValueOnce(new Error("project.local.failed"));
+    await runCommand("view.safeZones.set.reels");
+    await vi.waitFor(() => expect(diag).toHaveBeenCalled());
+    expect(getValue(LAST_SET)).toBe(null);
+    expect(view().set).toBe("reels");
+    expect(useStore.getState().toasts).toEqual([]);
+    expect(JSON.stringify(diag.mock.calls[0]?.[0])).toContain("safe zones");
+  });
+
+  it("choosing a set with no project prefs to write (refused) leaves a diagnostics line only", async () => {
+    for (const t of useStore.getState().toasts) useStore.getState().dismissToast(t.id);
+    // a project in the store, but the settings runtime has none open
+    open(1080, 1920);
+    await runCommand("view.safeZones.set.reels");
+    await vi.waitFor(() => expect(diag).toHaveBeenCalled());
+    expect(view().set).toBe("reels");
+    expect(useStore.getState().toasts).toEqual([]);
   });
 
   it("opening a project restores its remembered set once its prefs are read", () => {

@@ -334,7 +334,9 @@ export async function planMigration(dir: string, v1Json: unknown): Promise<Migra
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
   const oldUser = (await setAsideV2(dir))?.content;
-  // a field an older build left in state.json goes under the v1 file's values (newer still)
+  // A field an older build left in state.json only fills a setting the base doesn't hold, and goes
+  // under the v1 file's values (newer still). state.json is written before settings.json here, so
+  // a crash between them loses such a field; only unreleased builds ever wrote it to state.
   const moved = takeStateSettings(nextState);
   return {
     machine: {
@@ -345,20 +347,35 @@ export async function planMigration(dir: string, v1Json: unknown): Promise<Migra
     state: { ...nextState, version: oldState.version ?? 1 },
     user: {
       version: oldUser?.version ?? 2,
-      values: overlay(overlay(oldUser?.values ?? {}, moved), user),
+      values: overlay(fillMissing(oldUser?.values ?? {}, moved), user),
       rest: oldUser?.rest ?? {},
     },
   };
 }
 
-/** Takes the fields that became user settings out of `state`; returns them by setting id. */
+/**
+ * Takes the fields that became user settings out of `state`; returns them by setting id. Only a
+ * boolean moves (each such field is a switch): anything else is dropped quietly, so the setting
+ * keeps its default rather than becoming a bad value with a notice.
+ */
 function takeStateSettings(state: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [key, id] of STATE_TO_USER)
     if (Object.hasOwn(state, key)) {
-      put(out, id, state[key]);
+      if (typeof state[key] === "boolean") put(out, id, state[key]);
       delete state[key];
     }
+  return out;
+}
+
+/** `base` with each of `extra` that `base` doesn't hold yet; what `base` holds always wins. */
+function fillMissing(
+  base: Record<string, unknown>,
+  extra: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(base)) put(out, k, v);
+  for (const [k, v] of Object.entries(extra)) if (!Object.hasOwn(base, k)) put(out, k, v);
   return out;
 }
 
@@ -380,8 +397,8 @@ async function currentUser(dir: string): Promise<KeyedContent | undefined> {
 
 /**
  * Moves state.json's fields that became user settings (`safeZonesShowOptional`, Task 18) into
- * settings.json, then takes them out of state.json; a value that is only the old default never
- * overwrites one the setting already has. settings.json is written first, so a crash between
+ * settings.json, then takes them out of state.json; a value only fills a setting settings.json
+ * doesn't hold yet, never overwrites one. settings.json is written first, so a crash between
  * the two writes repeats the move with the same result. A settings.json that can't be used is
  * left to the loader (which sets it aside), and state keeps the field until a later start. Best
  * effort: a failed write is logged, and the next start tries again.
@@ -394,7 +411,9 @@ async function moveStateToSettings(dir: string, io: SettingsIo, log: MigrationLo
     if (current === undefined) return;
     const rest = { ...state };
     const moved = takeStateSettings(rest);
-    const values = overlay(current.values, moved);
+    // once settings.json holds the setting (an earlier move whose state write failed, then the
+    // user's own change), the state value is stale: it only fills a missing key
+    const values = fillMissing(current.values, moved);
     if (!sameJson(values, current.values))
       await writeJsonAtomic(dir, "settings.json", keyedJson({ ...current, values }), io);
     await writeJsonAtomic(dir, "state.json", rest, io);

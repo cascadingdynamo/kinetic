@@ -33,10 +33,11 @@ import {
   SAFE_ZONES_SHOW_OPTIONAL_ID,
 } from "../../../shared/settings/core.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
+import { sendDiag } from "../../diagnostics.js";
 import { appendOutput } from "../../output/log.js";
 import { appFits, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
-import { reportSaveFailed, saveSetting } from "../../settings/feedback.js";
+import { saveSetting } from "../../settings/feedback.js";
 import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
@@ -88,14 +89,28 @@ export function syncSafeZonesChoice(): void {
   checkSafeZonesChoice();
 }
 
-/** Chooses an entry (null: None) and remembers it for the open project. */
+/**
+ * Chooses an entry (null: None) and remembers it for the open project. Remembering is a side
+ * effect the user never asked for: if it fails (or is refused) the choice stays on screen, and
+ * only the diagnostics log says so, never a toast.
+ */
 export function chooseSafeZones(id: string | null): void {
   s().setSafeZones({ set: id, viewer: null });
   if (!hasProject()) return;
   setValue(SAFE_ZONES_LAST_SET_ID, id).catch((e: unknown) => {
-    // refused: no project open after all; anything else main couldn't store says so once
-    if (!(e instanceof SettingRefused))
-      reportSaveFailed(coreSetting(SAFE_ZONES_LAST_SET_ID, "json"), e);
+    sendDiag({
+      type: "log",
+      payload: {
+        t: new Date().toISOString(),
+        level: "warn",
+        proc: "ui",
+        msg:
+          e instanceof SettingRefused
+            ? "Couldn't remember the chosen safe zones: no project prefs to write"
+            : "Couldn't remember the chosen safe zones",
+        data: { error: String(e) },
+      },
+    });
   });
 }
 
@@ -214,13 +229,14 @@ export function registerSafeZoneCommands(): () => void {
   const offStore = useStore.subscribe((now, before) => {
     if (now.project?.load !== before.project?.load) syncSafeZonesChoice();
   });
-  // The project's prefs read (or a choice put back after a failed save): its remembered entry.
+  // The project's prefs read: its remembered entry fills an empty choice. It never clears one: a
+  // failed remember puts the old value back, and the chosen set stays (a project switch starts at
+  // None anyway, `applyPayload` in store.ts).
   let remembered = rememberedSet();
   const offSettings = subscribeSettings(() => {
     const now = rememberedSet();
     if (now === remembered) return;
     remembered = now;
-    if (s().view.safeZones.set !== now) s().setSafeZones({ set: null, viewer: null });
     syncSafeZonesChoice();
   });
   return () => {

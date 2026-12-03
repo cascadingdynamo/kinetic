@@ -616,6 +616,39 @@ describe("the safe-zone toggle moves from state.json to its setting (Task 18)", 
     expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
 
+  it("once settings.json holds the setting, a state value left by a failed move never overwrites it", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
+    user({});
+    // the settings write lands, the state write fails: state keeps its old false
+    const stateFails = {
+      rename: async (from: string, to: string) => {
+        if (/[\\/]state\.json$/.test(to)) throw new Error("busy");
+        await realRename(from, to);
+      },
+    };
+    const r = await SettingsStores.load(dir, stateFails);
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+    // the user turns it on; the next start finishes the move without undoing that
+    await r.user.set(SHOW_OPTIONAL, true);
+    const again = await SettingsStores.load(dir);
+    expect(again.user.values()[SHOW_OPTIONAL]).toBe(true);
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
+  it("moves only a boolean: anything else leaves state quietly and the setting keeps its default", async () => {
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({ ...STATE, safeZonesShowOptional: "no" }),
+    );
+    user({});
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    expect(r.badIds).toEqual([]);
+    expect(r.user.values()).toEqual({});
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
   it("a broken settings.json is left to the loader: the state value waits for the next start", async () => {
     writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
     writeFileSync(join(dir, "settings.json"), "{ not json");
