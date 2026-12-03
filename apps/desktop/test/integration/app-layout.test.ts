@@ -1199,6 +1199,11 @@ describe.each([
       ) as Promise<{ text: string; hint: string; w: number; x: number; nh: number; ny: number }>;
     type(a, "Min");
     await until(a, `document.querySelector('[data-save-preset] input').value === "Min"`);
+    // measured once the dialog has stopped moving: its opening motion shifts every box a little
+    await until(
+      a,
+      "document.querySelector('dialog[open]').getAnimations({ subtree: true }).length === 0",
+    );
     const fresh = await look();
     expect(fresh.text).toBe("Save");
     expect(fresh.hint).toBe("");

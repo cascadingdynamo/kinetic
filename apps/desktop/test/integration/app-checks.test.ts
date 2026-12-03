@@ -479,14 +479,14 @@ describe("checks", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(Number(await a.ui(COUNT))).toBeGreaterThanOrEqual(1);
-    await vi.waitFor(async () => expect(await a.title()).toContain("— errors"), {
+    await vi.waitFor(async () => expect(await a.title()).toContain("(Errors) – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
 
     proj.tracks[0].clips[0].props.size = 300;
     writeFileSync(file, JSON.stringify(proj, null, 2));
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: OPEN_WAIT_MS });
-    await vi.waitFor(async () => expect(await a.title()).not.toContain("— errors"), {
+    await vi.waitFor(async () => expect(await a.title()).not.toContain("(Errors) – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.querySelectorAll('.k-check').length")).toBe(0);

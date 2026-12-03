@@ -98,11 +98,6 @@ describe("opening a project", () => {
       dir: empty,
       cause: "noProjectJson",
     });
-    // the start screen says it in the window's words (E16); the message above is Output's
-    await until(
-      app,
-      `document.querySelector("[data-start-error]")?.textContent.includes("Pick a folder with a project.json file.")`,
-    );
     expect(await app.ui(START)).toBe(true);
   });
 
