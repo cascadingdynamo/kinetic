@@ -24,9 +24,9 @@ export const errorsAndWrites = {
     note: "Shown above the frame field when Enter is pressed on text that is neither a frame number nor a time.",
   },
   "preview.frame.invalid.fix": {
-    text: "Type {first}–{last}, or a time like 0:02.10.",
+    text: "Type {first}–{last}, or a time like {example}.",
     slot: "errorFix",
-    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
+    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; {example} is an example time in the user's time format (2.33s or 00:00:02:10).",
   },
   // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
   "layout.tab.close": {

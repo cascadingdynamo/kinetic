@@ -30,6 +30,7 @@ import {
 } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { formatTime } from "../../shared/time-format.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import {
@@ -52,7 +53,6 @@ import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/Sec
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
-import { formatTime } from "../panels/preview/clock.js";
 import {
   type Feedback,
   raisePendingUndo,
@@ -69,6 +69,7 @@ import {
   textsOf,
 } from "../settings/search.js";
 import { keyText, rowsOf, visibleSections } from "../settings/text.js";
+import { timeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 
 /** The Project tab's section of read-only video facts (not settings until M3). */
@@ -619,10 +620,14 @@ function videoFacts(project: ReturnType<typeof useStore.getState>["project"]): V
       id: "duration",
       titleKey: "settings.video.duration.title",
       label: t("settings.video.duration.title"),
-      value: t("settings.video.duration.value", {
-        frames: project.durationFrames,
-        time: formatTime(project.durationFrames, project.fps),
-      }),
+      // in frames as the time format, the time would only repeat the count
+      value:
+        timeFormat() === "frames"
+          ? t("settings.video.duration.alone", { frames: project.durationFrames })
+          : t("settings.video.duration.value", {
+              frames: project.durationFrames,
+              time: formatTime(project.durationFrames, project.fps, timeFormat()),
+            }),
     },
     {
       id: "background",

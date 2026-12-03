@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatTime, isDropping, nextFrame } from "../../src/ui/panels/preview/clock.js";
+import { isDropping, nextFrame } from "../../src/ui/panels/preview/clock.js";
 
 const base = { startFrame: 0, startMs: 1000, fps: 30, speed: 1, duration: 450, loop: false };
 
@@ -53,12 +53,5 @@ describe("playback clock", () => {
     expect(isDropping(10, 9)).toBe(false);
     expect(isDropping(10, 10)).toBe(false);
     expect(isDropping(8, 10)).toBe(true);
-  });
-
-  it("formats time as m:ss.ff", () => {
-    expect(formatTime(0, 30)).toBe("0:00.00");
-    expect(formatTime(135, 30)).toBe("0:04.15");
-    expect(formatTime(449, 30)).toBe("0:14.29");
-    expect(formatTime(30 * 75 + 2, 30)).toBe("1:15.02");
   });
 });

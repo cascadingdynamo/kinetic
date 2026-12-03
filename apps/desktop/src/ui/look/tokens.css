@@ -92,8 +92,8 @@
   --k-drag-ghost-bg: var(--k-panel-2); /* the ghost: the tab, lifted */
   --k-drag-ghost-line: var(--k-accent); /* its underline */
   --k-drag-ghost-text: var(--k-text);
-  /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
-  --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
+  /* the kit Scrubber (a time ruler): what lies outside the in and out points, dimmed */
+  --k-scrubber-shade: color-mix(in oklab, var(--k-bg) 62%, transparent);
   /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on
      dark video and nothing looks like a warning */
   --k-safe-veil: color-mix(in oklab, var(--k-text) 15%, transparent); /* always covered */
@@ -124,7 +124,6 @@
   --k-shadow-drag-chip: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-chip-line);
   --k-shadow-drag-ghost:
     inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-ghost-line), var(--k-shadow);
-  --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
   --k-shadow-inline-edit: 0 0 0 var(--k-focus-offset) var(--k-panel-2); /* an in-place editor's fill, out to its focus ring */
 
   /* Line widths */
@@ -216,10 +215,14 @@
   --k-toggle-inset: 2px;
   --k-empty-icon: 40px;
   --k-drag-bump: 2px; /* how far the drag's bar nudges when a slide runs past what can be made */
-  --k-scrub-hit: 20px; /* preview scrub bar: grab height */
-  --k-scrub-track: 4px; /* preview scrub bar: the line itself */
-  --k-playhead: 12px; /* preview scrub bar: the playhead knob */
-  --k-playhead-line: 2px;
+  /* the kit Scrubber, a time ruler (the Preview's scrub bar, the Timeline's ruler) */
+  --k-scrubber-h: 24px; /* the ruler: its labels on top, its ticks along the bottom */
+  --k-scrubber-tick: 4px; /* a minor tick */
+  --k-scrubber-tick-major: 8px; /* a whole second's tick */
+  --k-scrubber-head-w: 12px; /* the playhead's triangle */
+  --k-scrubber-head-h: 8px;
+  --k-scrubber-handle-w: 8px; /* an in or out bracket */
+  --k-scrubber-handle-hit: 6px; /* a bracket's grab area past each side of it */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */

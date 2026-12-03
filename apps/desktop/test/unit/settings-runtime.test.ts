@@ -145,6 +145,14 @@ describe("the settings runtime", () => {
     expect(rt.isChanged("kinetic.output.runsKept")).toBe(false);
   });
 
+  it("the time format: a stored choice is used, and reset gives seconds back", async () => {
+    await start({ user: { "kinetic.editing.timeFormat": "frames" } });
+    expect(rt.getValue("kinetic.editing.timeFormat")).toBe("frames");
+    await rt.resetValue("kinetic.editing.timeFormat");
+    expect(bridge.settings.reset).toHaveBeenCalledWith("user", "kinetic.editing.timeFormat");
+    expect(rt.getValue("kinetic.editing.timeFormat")).toBe("seconds");
+  });
+
   it("a stored bad value gives the default and isBad", async () => {
     await start({ user: { "kinetic.appearance.uiScale": "big" } });
     expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);

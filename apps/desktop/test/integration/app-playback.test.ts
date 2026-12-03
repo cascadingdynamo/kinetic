@@ -15,6 +15,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  tabInto,
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
@@ -266,6 +267,159 @@ describe("playback", () => {
     });
     expect(await frame(a)).toBeGreaterThan(60);
     expect(await a.errors()).toEqual([]);
+  });
+});
+
+/**
+ * The scrub bar (the kit Scrubber, #53) and the time format setting in the real window: the
+ * pointer, the keys, Esc, nothing moving while dragging or relabelling, and Go to frame reading
+ * every format.
+ */
+describe("the scrub bar and the time format", () => {
+  const RULER = "[data-scrub] .k-scrubber-ruler";
+  type Rect = [number, number, number, number];
+  const rect = async (a: AppHarness, sel: string) =>
+    (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height]; })()`)) as Rect;
+  /** The rects nothing may move: the ruler, the time, the frame number and the play button. */
+  const layout = async (a: AppHarness) => ({
+    ruler: await rect(a, RULER),
+    time: await rect(a, "[data-timecode]"),
+    number: await rect(a, "[data-frame-readout]"),
+    play: await rect(a, "[data-transport=toggle]"),
+  });
+  /** The frame under x on the ruler, as the page maps it (frameAt, 450 frames). */
+  const frameAtX = (r: Rect, x: number) =>
+    Math.round(Math.min(1, Math.max(0, (x - r[0]) / r[2])) * 449);
+  const setFormat = (a: AppHarness, format: string) =>
+    a.ui(
+      `window.__kineticTest.settings.setValue("kinetic.editing.timeFormat", ${JSON.stringify(format)}).then(() => 0)`,
+    );
+  const labels = (a: AppHarness) =>
+    a.ui(
+      `[...document.querySelectorAll("${RULER} .k-scrubber-label:not(.k-scrubber-probe)")].map((l) => l.textContent)`,
+    ) as Promise<string[]>;
+  const ticks = (a: AppHarness) =>
+    a.ui(
+      `[...document.querySelectorAll("${RULER} .k-scrubber-tick")].map((t) => t.getBoundingClientRect().x)`,
+    ) as Promise<number[]>;
+
+  it("a press goes to the frame under it, a drag follows and holds playback; nothing moves", async () => {
+    const a = await open();
+    await a.ui("window.__focusBefore = document.activeElement; true");
+    press(a, "Space");
+    await a.waitFor(`${STORE}.playback.playing`, { label: "playing" });
+    const rest = await layout(a);
+    const r = rest.ruler;
+    const y = Math.round(r[1] + r[3] / 2);
+    const x1 = Math.round(r[0] + r[2] * 0.25);
+    a.input({ type: "mouseMove", x: x1, y });
+    a.input({ type: "mouseDown", x: x1, y, button: "left", clickCount: 1 });
+    await a.waitFor(`!${STORE}.playback.playing`, { label: "the drag holds playback" });
+    expect(await frame(a)).toBe(frameAtX(r, x1));
+    const x2 = Math.round(r[0] + r[2] * 0.6);
+    a.input({ type: "mouseMove", x: x2, y, modifiers: ["leftbuttondown"] });
+    await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x2)}`, { label: "it follows" });
+    expect(await layout(a)).toEqual(rest);
+    // past the end: the last frame, never beyond; then back, and let go there
+    a.input({
+      type: "mouseMove",
+      x: Math.round(r[0] + r[2] + 40),
+      y,
+      modifiers: ["leftbuttondown"],
+    });
+    await a.waitFor(`${STORE}.playback.frame === 449`, { label: "clamped to the last frame" });
+    a.input({ type: "mouseMove", x: x2, y, modifiers: ["leftbuttondown"] });
+    await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x2)}`, { label: "back" });
+    a.input({ type: "mouseUp", x: x2, y, button: "left", clickCount: 1 });
+    await a.waitFor(`${STORE}.playback.playing`, { label: "playback carries on after the drag" });
+    expect(await layout(a)).toEqual(rest);
+    // the press took no focus: Space still plays and pauses
+    expect(await a.ui("document.activeElement === window.__focusBefore")).toBe(true);
+    press(a, "Space");
+    await a.waitFor(`!${STORE}.playback.playing`, { label: "Space pauses" });
+  });
+
+  it("Esc during a drag puts the frame back", async () => {
+    const a = await open();
+    await a.ui(`${STORE}.setFrame(40)`);
+    const r = await rect(a, RULER);
+    const y = Math.round(r[1] + r[3] / 2);
+    const x = Math.round(r[0] + r[2] * 0.75);
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    await a.waitFor(`${STORE}.playback.frame === ${frameAtX(r, x)}`, { label: "the press seeks" });
+    press(a, "Escape");
+    await a.waitFor(`${STORE}.playback.frame === 40`, { label: "Esc puts frame 40 back" });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.settle();
+    expect(await frame(a)).toBe(40);
+  });
+
+  it("keys on the focused ruler: arrows a frame, Shift ten, Home and End", async () => {
+    const a = await open();
+    await tabInto(a, "[data-scrub]");
+    await a.ui(`${STORE}.setFrame(100)`);
+    for (const [key, mods, want] of [
+      ["Right", [], 101],
+      ["Right", ["shift"], 111],
+      ["Left", ["shift"], 101],
+      ["Left", [], 100],
+      ["End", [], 449],
+      ["Home", [], 0],
+    ] as [string, Mod[], number][]) {
+      press(a, key, mods);
+      await a.waitFor(`${STORE}.playback.frame === ${want}`, { label: `${key} gives ${want}` });
+    }
+    expect(await a.ui("document.activeElement.getAttribute('aria-valuenow')")).toBe("0");
+  });
+
+  it("the time format relabels the ruler and the time without moving anything", async () => {
+    const a = await open();
+    await a.ui(`${STORE}.setFrame(45)`);
+    await a.waitFor(`document.querySelector("[data-timecode]").textContent === "1.50s"`, {
+      label: "seconds by default",
+    });
+    const rest = await layout(a);
+    const before = await ticks(a);
+    expect(await labels(a)).toContain("1s");
+    await setFormat(a, "timecode");
+    await a.waitFor(`document.querySelector("[data-timecode]").textContent === "00:00:01:15"`, {
+      label: "timecode",
+    });
+    expect((await labels(a))[0]).toBe("00:00:00:00");
+    expect(await ticks(a)).toEqual(before);
+    expect((await layout(a)).ruler).toEqual(rest.ruler);
+    expect((await layout(a)).play).toEqual(rest.play);
+    expect(
+      await a.ui(`document.querySelector("${RULER}").getAttribute("aria-valuetext")`),
+    ).toContain("00:00:01:15");
+    await setFormat(a, "frames");
+    await a.waitFor(`document.querySelector("[data-timecode]").offsetParent === null`, {
+      label: "frames: the time beside the frame number is not shown twice",
+    });
+    expect(await labels(a)).toContain("30");
+    expect(await ticks(a)).toEqual(before);
+    expect((await layout(a)).ruler).toEqual(rest.ruler);
+    expect(await a.ui("document.querySelector('[data-status=frame]').textContent")).toBe(
+      "Frame 45",
+    );
+  });
+
+  it("Go to frame reads seconds, timecode and frames, whatever the setting", async () => {
+    const a = await open();
+    for (const text of ["1.5s", "00:00:01:15", "45"]) {
+      await a.ui(`${STORE}.setFrame(0)`);
+      press(a, "G");
+      await a.waitFor(
+        "document.activeElement?.matches('[data-frame-readout] .k-inline-num-input')",
+        {
+          label: "the frame editor is open",
+        },
+      );
+      for (const ch of text) press(a, ch);
+      press(a, "Enter");
+      await a.waitFor(`${STORE}.playback.frame === 45`, { label: `${text} goes to frame 45` });
+    }
   });
 });
 

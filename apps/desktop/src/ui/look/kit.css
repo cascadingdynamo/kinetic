@@ -980,6 +980,154 @@ textarea {
   cursor: default;
 }
 
+/* ---------- Scrubber (look/kit/Scrubber.tsx) ---------- */
+
+/* A time ruler (look page option D): labels on top, ticks along the bottom, an accent playhead
+   with a triangle, and brackets for the in and out points with what lies outside dimmed. Every
+   part sits in the ruler's fixed box: no value, range or format moves anything. */
+.k-scrubber {
+  position: relative;
+  height: var(--k-scrubber-h);
+}
+.k-scrubber-ruler {
+  position: absolute;
+  inset: 0;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  cursor: pointer;
+  touch-action: none;
+  user-select: none;
+}
+.k-scrubber-ruler:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+/* ticks and labels are clipped to the ruler's corners; the playhead and brackets are not */
+.k-scrubber-marks {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: var(--k-radius-sm);
+}
+.k-scrubber-tick {
+  position: absolute;
+  bottom: 0;
+  left: calc(var(--k-at) * 100%);
+  width: var(--k-line-w);
+  height: var(--k-scrubber-tick);
+  background: var(--k-line-strong);
+}
+.k-scrubber-tick--major {
+  height: var(--k-scrubber-tick-major);
+  background: var(--k-faint);
+}
+.k-scrubber-label {
+  position: absolute;
+  top: var(--k-space-1);
+  left: calc(var(--k-at) * 100%);
+  padding-left: var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+}
+/* the widest label, measured for the labels' room; never seen */
+.k-scrubber-probe {
+  left: 0;
+  visibility: hidden;
+}
+.k-scrubber-shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--k-scrubber-shade);
+  pointer-events: none;
+}
+.k-scrubber-shade--before {
+  left: 0;
+  width: calc(var(--k-scrubber-in) * 100%);
+  border-top-left-radius: var(--k-radius-sm);
+  border-bottom-left-radius: var(--k-radius-sm);
+}
+.k-scrubber-shade--after {
+  left: calc(var(--k-scrubber-out) * 100%);
+  right: 0;
+  border-top-right-radius: var(--k-radius-sm);
+  border-bottom-right-radius: var(--k-radius-sm);
+}
+/* the playhead: an accent line the ruler's height under a triangle on its top edge */
+.k-scrubber-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--k-scrubber-value) * 100%);
+  width: var(--k-line-w-strong);
+  translate: -50% 0;
+  background: var(--k-accent);
+  pointer-events: none;
+}
+.k-scrubber-head::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: var(--k-scrubber-head-w);
+  height: var(--k-scrubber-head-h);
+  translate: -50% 0;
+  background: var(--k-accent);
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+}
+/* an in or out bracket: "[" before the in point, "]" after the out point. The bracket is one
+   half of a ringed box twice its width (::after, clipped), so its corners stay round; ::before
+   widens the grab area past each side. */
+.k-scrubber-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: var(--k-scrubber-handle-w);
+  cursor: ew-resize;
+  touch-action: none;
+}
+.k-scrubber-handle::before {
+  content: "";
+  position: absolute;
+  inset: 0 calc(var(--k-scrubber-handle-hit) * -1);
+}
+.k-scrubber-handle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 200%;
+  border: var(--k-line-w-strong) solid var(--k-text);
+  border-radius: var(--k-radius-dock);
+  pointer-events: none;
+}
+.k-scrubber-handle:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+}
+.k-scrubber-handle--in {
+  left: calc(var(--k-scrubber-in) * 100%);
+  translate: -100% 0;
+}
+.k-scrubber-handle--in::after {
+  left: 0;
+  clip-path: inset(0 50% 0 0);
+}
+.k-scrubber-handle--out {
+  left: calc(var(--k-scrubber-out) * 100%);
+}
+.k-scrubber-handle--out::after {
+  right: 0;
+  clip-path: inset(0 0 0 50%);
+}
+.k-scrubber--dragging,
+.k-scrubber--dragging .k-scrubber-ruler {
+  cursor: ew-resize;
+}
+
 /* ---------- SegmentedControl ---------- */
 
 /* One grid of equal columns as wide as the widest option: choosing or disabling a segment never
@@ -1472,6 +1620,13 @@ button.k-status-item:hover {
   height: var(--k-control-h-sm);
   margin: 0 var(--k-space-2);
   background: var(--k-line);
+}
+.k-kit-scrubbers {
+  display: grid;
+  flex: 1 1 0;
+  gap: var(--k-space-2);
+  min-width: var(--k-kit-tile-min);
+  padding: 0 var(--k-space-2);
 }
 .k-kit-grid {
   display: grid;

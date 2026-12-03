@@ -82,7 +82,7 @@ export const preview = {
   "preview.playhead.value": {
     text: "Frame {frame, number}, {time}",
     slot: "aria",
-    note: "What a screen reader says for the scrub bar's value (E10): {frame} is the frame number, {time} the same as a time (0:04.10, minutes:seconds.frames).",
+    note: "What a screen reader says for the scrub bar's value (E10): {frame} is the frame number, {time} the same as a time in the user's time format (4.33s, 00:00:04:10 or 130).",
   },
   "preview.play": {
     text: "Play",

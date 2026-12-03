@@ -3,5 +3,5 @@
   "settings.section.appearance": "Xx Àppéàràncé",
   "settings.appearance.language.title": "Xx Làngüàgé",
   "preview.frame.value": "Xx fràmé {frame}",
-  "preview.frame.invalid.fix": "Xx {first}–{last}, ör à tîmé lîké 0:02.10."
+  "preview.frame.invalid.fix": "Xx {first}–{last}, ör à tîmé lîké {example}."
 }

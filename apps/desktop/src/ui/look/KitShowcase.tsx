@@ -50,6 +50,7 @@ import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
+import { Scrubber } from "./kit/Scrubber.js";
 import { SectionList } from "./kit/SectionList.js";
 import { SegmentedControl, SegmentSelect } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
@@ -104,6 +105,8 @@ export function KitShowcase({
   const [name, setName] = useState("hello-short");
   const [fps, setFps] = useState(30);
   const [frame, setFrame] = useState(124);
+  const [playhead, setPlayhead] = useState(124);
+  const [range, setRange] = useState<[number, number]>([60, 330]);
   const [x, setX] = useState(640);
   const [rotation, setRotation] = useState(12.5);
   const [spacing, setSpacing] = useState<number | null>(null);
@@ -388,7 +391,7 @@ export function KitShowcase({
         </div>
         {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
             the chevron alone), and the list it opens, a name and an X on each row */}
-        <h3 className="k-kit-head">Lists</h3>
+        <h3 className="k-kit-head">Lists and scrubbers</h3>
         <div className="k-kit-row">
           <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
           <span {...{ [MORE_COMPACT]: "" }}>
@@ -426,6 +429,38 @@ export function KitShowcase({
                 remove: { label: u(`Close ${name}`), onSelect: () => {} },
                 onSelect: () => {},
               }))}
+            />
+          </div>
+          <div className="k-kit-scrubbers" data-kit-scrubbers>
+            <Scrubber
+              frames={450}
+              value={playhead}
+              onChange={setPlayhead}
+              fps={30}
+              format="seconds"
+              ticks="auto"
+              label={u("Playhead")}
+            />
+            <Scrubber
+              frames={450}
+              value={playhead}
+              onChange={setPlayhead}
+              inPoint={range[0]}
+              outPoint={range[1]}
+              onRangeChange={(i, o) => setRange([i, o])}
+              fps={30}
+              format="timecode"
+              ticks="auto"
+              label={u("Playhead")}
+            />
+            <Scrubber
+              frames={1440}
+              value={playhead}
+              onChange={setPlayhead}
+              fps={24}
+              format="frames"
+              ticks="auto"
+              label={u("Playhead")}
             />
           </div>
         </div>

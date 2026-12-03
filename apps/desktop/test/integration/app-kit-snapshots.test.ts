@@ -449,6 +449,101 @@ describe("InlineNumber field in the real window", () => {
   });
 });
 
+/**
+ * The Scrubber's range in the real window, on the showcase's second scrubber (450 frames, in 60,
+ * out 330), after the shots: the brackets keep in before out, by pointer and by keys, and Esc
+ * puts a dragged bracket back. Each test sets the range it starts from by keys.
+ */
+describe("Scrubber range in the real window", () => {
+  const SCRUB = "[data-kit-scrubbers] > .k-scrubber:nth-child(2)";
+  const IN = `${SCRUB} .k-scrubber-handle--in`;
+  const OUT = `${SCRUB} .k-scrubber-handle--out`;
+  const now = async (sel: string) =>
+    Number(
+      await app.ui(`document.querySelector(${JSON.stringify(sel)}).getAttribute("aria-valuenow")`),
+    );
+  const box = async (sel: string) =>
+    (await app.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
+      return [r.x, r.y, r.width, r.height]; })()`)) as [number, number, number, number];
+  const key = (keyCode: string, modifiers: "shift"[] = []) => {
+    app.input({ type: "keyDown", keyCode, modifiers });
+    app.input({ type: "keyUp", keyCode, modifiers });
+  };
+  /** Focuses a bracket by script (as Tab would) and waits for its value. */
+  const focus = (sel: string) =>
+    app.ui(`(document.querySelector(${JSON.stringify(sel)}).focus(), true)`);
+  const until = (sel: string, n: number, label: string) =>
+    app.waitFor(
+      `document.querySelector(${JSON.stringify(sel)}).getAttribute("aria-valuenow") === "${n}"`,
+      { label },
+    );
+  /** Puts the range back to 60..330 with the keys. */
+  const reset = async () => {
+    await focus(OUT);
+    key("End");
+    await until(OUT, 449, "out at the end");
+    await focus(IN);
+    key("Home");
+    await until(IN, 0, "in at the start");
+    for (let i = 0; i < 6; i++) key("Right", ["shift"]);
+    await until(IN, 60, "in at 60");
+    await focus(OUT);
+    for (let i = 0; i < 11; i++) key("Left", ["shift"]);
+    await until(OUT, 339, "out at 339");
+    for (let i = 0; i < 9; i++) key("Left");
+    await until(OUT, 330, "out at 330");
+    await app.ui("(document.activeElement.blur(), true)");
+  };
+
+  it("keys: a bracket moves a frame (Shift ten) and stops a frame short of the other", async () => {
+    await reset();
+    await focus(IN);
+    key("End");
+    await until(IN, 329, "the in point stops before the out point");
+    await focus(OUT);
+    key("Home");
+    await until(OUT, 330, "the out point stops after the in point");
+    expect(await now(IN)).toBe(329);
+  });
+
+  it("dragging the in bracket past the out point stops it a frame before; nothing else moves", async () => {
+    await reset();
+    const ruler = await box(`${SCRUB} .k-scrubber-ruler`);
+    const outBox = await box(OUT);
+    const [x, y, w, h] = await box(IN);
+    const from: [number, number] = [Math.round(x + w / 2), Math.round(y + h / 2)];
+    app.input({ type: "mouseMove", x: from[0], y: from[1] });
+    app.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    const far = Math.round(ruler[0] + ruler[2] * 0.95);
+    for (let px = from[0] + 20; px <= far; px += 20)
+      app.input({ type: "mouseMove", x: px, y: from[1], modifiers: ["leftbuttondown"] });
+    await until(IN, 329, "the in point stops a frame before the out point");
+    expect(await box(OUT)).toEqual(outBox);
+    expect(await box(`${SCRUB} .k-scrubber-ruler`)).toEqual(ruler);
+    app.input({ type: "mouseUp", x: far, y: from[1], button: "left", clickCount: 1 });
+    await app.settle();
+    expect(await now(IN)).toBe(329);
+  });
+
+  it("Esc during a bracket drag puts it back", async () => {
+    await reset();
+    const [x, y, w, h] = await box(OUT);
+    const from: [number, number] = [Math.round(x + w / 2), Math.round(y + h / 2)];
+    app.input({ type: "mouseMove", x: from[0], y: from[1] });
+    app.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    app.input({ type: "mouseMove", x: from[0] + 60, y: from[1], modifiers: ["leftbuttondown"] });
+    await app.waitFor(
+      `document.querySelector(${JSON.stringify(OUT)}).getAttribute("aria-valuenow") !== "330"`,
+      { label: "the out point moved" },
+    );
+    key("Escape");
+    await until(OUT, 330, "Esc puts the out point back");
+    app.input({ type: "mouseUp", x: from[0] + 60, y: from[1], button: "left", clickCount: 1 });
+    await app.settle();
+    expect(await now(OUT)).toBe(330);
+  });
+});
+
 function compareShotInMemory(a: Buffer, b: Buffer): { differing: number } {
   const x = PNG.sync.read(a);
   const y = PNG.sync.read(b);

@@ -258,6 +258,16 @@ export const outputChecks = {
     slot: "aria",
     note: "What a screen reader says for the value of a number field with a unit: {value} is the number as shown (12.5), {unit} the unit after it (px, %, °). Change the order or the space if your language needs to.",
   },
+  "kit.scrubber.in": {
+    text: "In Point",
+    slot: "aria",
+    note: "Accessible name of the in point's handle on a time ruler (the bracket where the range starts). Arrows move it a frame.",
+  },
+  "kit.scrubber.out": {
+    text: "Out Point",
+    slot: "aria",
+    note: "Accessible name of the out point's handle on a time ruler (the bracket where the range ends). Arrows move it a frame.",
+  },
   "kit.inlineNumber.mixed": {
     text: "Mixed",
     slot: "aria",

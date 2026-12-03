@@ -108,46 +108,10 @@
   border-top: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
-.k-scrub {
-  position: relative;
-  height: var(--k-scrub-hit);
-  margin: 0 var(--k-space-3);
-  cursor: pointer;
-  touch-action: none;
-}
-.k-scrub:focus-visible {
-  outline: var(--k-focus);
-  outline-offset: calc(var(--k-focus-offset) * -1);
-  border-radius: var(--k-radius-sm);
-}
-.k-scrub-track {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: calc(50% - var(--k-scrub-track) / 2);
-  height: var(--k-scrub-track);
-  border-radius: var(--k-radius-full);
-  background: var(--k-line);
-  overflow: hidden;
-}
-.k-scrub-fill {
-  height: 100%;
-  background: var(--k-scrub-played);
-}
-.k-scrub-head {
-  position: absolute;
-  top: calc(50% - var(--k-playhead) / 2);
-  width: var(--k-playhead);
-  height: var(--k-playhead);
-  margin-left: calc(var(--k-playhead) / -2);
-  border-radius: var(--k-radius-full);
-  background: var(--k-accent);
-  box-shadow: var(--k-shadow-playhead);
-  transition: transform var(--k-dur-fast) var(--k-ease);
-}
-.k-scrub:hover .k-scrub-head,
-.k-scrub:active .k-scrub-head {
-  transform: scale(1.2);
+/* the scrub bar (a kit Scrubber): in from the edges by half its playhead, so the triangle at
+   either end is never clipped */
+.k-transport-scrub {
+  margin: var(--k-space-2) var(--k-space-3) var(--k-space-1);
 }
 
 .k-transport-row {
@@ -169,6 +133,11 @@
   white-space: nowrap;
 }
 .k-timecode {
+  /* exactly as wide as the last frame's time (--k-timecode-ch, set by Transport.tsx): a fixed
+     width, so no time's text (a glyph a hair wider than 1ch) can move what follows */
+  flex: none;
+  width: calc(var(--k-timecode-ch) * 1ch);
+  white-space: nowrap;
   color: var(--k-text);
   font-family: var(--k-font-mono);
   font-size: var(--k-text-lg);
@@ -182,6 +151,10 @@
 }
 .k-timecode-total {
   color: var(--k-faint);
+}
+/* Frames as the time format: the frame number beside it is the time, so it is said once */
+.k-transport-time--frames .k-timecode {
+  display: none;
 }
 .k-transport-speed {
   color: var(--k-accent);
@@ -206,6 +179,10 @@
 @container (max-width: 460px) {
   .k-timecode-frame {
     display: none;
+  }
+  /* narrow, the frame number is hidden: the time shows, in frames too */
+  .k-transport-time--frames .k-timecode {
+    display: inline;
   }
   .k-transport-time--editing .k-timecode {
     visibility: hidden;

@@ -169,7 +169,12 @@ export const menus = {
   "status.frame": {
     text: "Frame {frame} ({time})",
     slot: "status",
-    note: "Status bar: the playhead's frame, then the same point as a time; {frame} is the frame number, {time} like 0:05 or 1:02:10.",
+    note: "Status bar: the playhead's frame, then the same point as a time in the user's time format; {frame} is the frame number, {time} like 4.33s or 00:00:04:10.",
+  },
+  "status.frame.alone": {
+    text: "Frame {frame}",
+    slot: "status",
+    note: "Status bar: the playhead's frame, when the user's time format is frames (the time would only repeat it); {frame} is the frame number.",
   },
   "status.dropping": {
     text: "Dropping frames",

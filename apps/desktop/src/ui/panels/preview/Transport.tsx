@@ -5,15 +5,10 @@
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
 
-import {
-  type ReactNode,
-  type PointerEvent as ReactPointerEvent,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
+import { formatTime, parseTime, type TimeFormat, timeChars } from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -32,6 +27,7 @@ import {
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
+import { Scrubber } from "../../look/kit/Scrubber.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
@@ -40,12 +36,11 @@ import {
   whenZoneLibraryLoaded,
   zoneLibraryLoaded,
 } from "../../safe-zones/library.js";
+import { useTimeFormat } from "../../settings/time-format.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
-import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
 import { onFrameEditRequest } from "./frame-edit.js";
-import { parseFrameInput } from "./frame-input.js";
 import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
 import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
@@ -115,64 +110,47 @@ function CommandButton({
   );
 }
 
+/** An example time for the frame editor's error, in the user's format (seconds for frames,
+    whose example is the range itself): two seconds and a third, or the last frame if shorter. */
+function timeExample(fps: number, last: number, format: TimeFormat): string {
+  const perSecond = Math.max(1, Math.round(fps));
+  const f = Math.min(last, perSecond * 2 + Math.floor(perSecond / 3));
+  return formatTime(f, fps, format === "frames" ? "seconds" : format);
+}
+
+/**
+ * The Preview's scrub bar: the kit Scrubber over the project's frames. A drag holds playback and
+ * carries on from the new spot on release (or from where it was, after Esc).
+ */
 export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
-  const ref = useRef<HTMLDivElement>(null);
+  const format = useTimeFormat();
   const resume = useRef(false);
-  const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
   const fps = project?.fps ?? 30;
-
-  const seek = (clientX: number) => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r || r.width <= 0) return;
-    const t = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    useStore.getState().setFrame(Math.round(t * last));
-  };
-  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const s = useStore.getState();
-    // Scrubbing holds playback; it carries on from the new spot on release.
-    resume.current = s.playback.playing;
-    if (s.playback.playing) s.pause();
-    seek(e.clientX);
-  };
-  const up = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    if (resume.current) useStore.getState().play();
-    resume.current = false;
-  };
-  const pct = last > 0 ? (frame / last) * 100 : 0;
-
   return (
-    <div
-      ref={ref}
-      className="k-scrub"
-      role="slider"
-      tabIndex={0}
-      aria-label={t("preview.playhead")}
-      aria-valuemin={0}
-      aria-valuemax={last}
-      aria-valuenow={frame}
-      aria-valuetext={t("preview.playhead.value", {
-        frame,
-        time: userText(formatTime(frame, fps)),
-      })}
-      data-scrub
-      onPointerDown={down}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(e.clientX);
-      }}
-      onPointerUp={up}
-      onPointerCancel={up}
-    >
-      <div className="k-scrub-track">
-        <div className="k-scrub-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="k-scrub-head" style={{ left: `${pct}%` }} />
+    <div className="k-transport-scrub" data-scrub>
+      <Scrubber
+        frames={project?.durationFrames ?? 1}
+        value={frame}
+        fps={fps}
+        format={format}
+        ticks="auto"
+        label={t("preview.playhead")}
+        valueText={(f) =>
+          t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
+        }
+        onChange={(f) => useStore.getState().setFrame(f)}
+        onGestureStart={() => {
+          const s = useStore.getState();
+          resume.current = s.playback.playing;
+          if (s.playback.playing) s.pause();
+        }}
+        onGestureEnd={() => {
+          if (resume.current) useStore.getState().play();
+          resume.current = false;
+        }}
+      />
     </div>
   );
 }
@@ -186,11 +164,13 @@ function FrameReadout({
   frame,
   fps,
   last,
+  format,
   onEditingChange,
 }: {
   frame: number;
   fps: number;
   last: number;
+  format: TimeFormat;
   onEditingChange: (editing: boolean) => void;
 }) {
   const editor = useRef<InlineNumberHandle>(null);
@@ -209,7 +189,7 @@ function FrameReadout({
       value={frame}
       min={0}
       max={last}
-      parse={(text) => parseFrameInput(text, { fps, last })}
+      parse={(text) => parseTime(text, fps, last)}
       onCommit={(n) => useStore.getState().setFrame(n)}
       onEditingChange={(on) => {
         const s = useStore.getState();
@@ -222,7 +202,11 @@ function FrameReadout({
       shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
       error={{
         what: t("preview.frame.invalid.what"),
-        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
+        fix: t("preview.frame.invalid.fix", {
+          first: "0",
+          last: String(last),
+          example: userText(timeExample(fps, last, format)),
+        }),
       }}
     />
   );
@@ -346,6 +330,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const { full } = usePreviewUi();
   const [editingFrame, setEditingFrame] = useState(false);
   const { width, height } = useVideoSize();
+  const format = useTimeFormat();
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
 
@@ -375,14 +360,28 @@ export function Transport({ fitScale }: { fitScale: number }) {
         <Announce>{dropping ? t("status.dropping") : ""}</Announce>
         <div
           className={
-            editingFrame ? "k-transport-time k-transport-time--editing" : "k-transport-time"
+            "k-transport-time" +
+            (editingFrame ? " k-transport-time--editing" : "") +
+            // the frame number beside it already says it: the time shows only where it is hidden
+            (format === "frames" ? " k-transport-time--frames" : "")
           }
         >
-          <span className="k-timecode" data-timecode>
-            {formatTime(frame, fps)}
+          {/* held as wide as the last frame's time, so a longer time never moves the number */}
+          <span
+            className="k-timecode"
+            data-timecode
+            style={{ "--k-timecode-ch": timeChars(last, fps, format) } as CSSProperties}
+          >
+            {formatTime(frame, fps, format)}
           </span>
           <span className="k-timecode-frame" data-frame-readout>
-            <FrameReadout frame={frame} fps={fps} last={last} onEditingChange={setEditingFrame} />
+            <FrameReadout
+              frame={frame}
+              fps={fps}
+              last={last}
+              format={format}
+              onEditingChange={setEditingFrame}
+            />
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
