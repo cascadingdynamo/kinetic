@@ -1569,13 +1569,13 @@ describe("Dockview's own motion", () => {
     await until(a, READY);
     // without reduced motion they move: the probes reach real rules
     const moving = (await a.ui(PROBE)) as Probed;
-    expect(moving.unmatched).toEqual([]);
+    expect(moving.unmatched, "probe can't build this selector; extend PROBE").toEqual([]);
     expect(moving.probed.length).toBeGreaterThan(8);
     expect(moving.probed.filter((p) => secs(p.t).some((s) => s > 0)).length).toBeGreaterThan(8);
 
     await a.reducedMotion(true);
     const still = (await a.ui(PROBE)) as Probed;
-    expect(still.unmatched).toEqual([]);
+    expect(still.unmatched, "probe can't build this selector; extend PROBE").toEqual([]);
     const running = still.probed.filter(
       (p) => secs(p.t).some((s) => s > 0) || secs(p.a).some((s) => s > 0),
     );

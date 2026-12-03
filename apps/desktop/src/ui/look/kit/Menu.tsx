@@ -28,6 +28,8 @@
  * - `align="end"` puts the menu's right edge at `at.x` (a menu under a button at a row's end).
  * - `fixedSide` keeps the menu on its side of `at.y`: when there is not room enough, it scrolls
  *   there instead of moving over what it opened from (a strip, a button).
+ * - `start` is the item the keyboard starts on when the menu opens from the keyboard (default
+ *   the first): a list whose first row is the thing already chosen starts on the next.
  */
 import {
   createContext,
@@ -91,6 +93,8 @@ export interface MenuProps {
   align?: "start" | "end";
   /** The menu never crosses `at.y`: short of room, it scrolls on its side instead. */
   fixedSide?: boolean;
+  /** The item the keyboard starts on when the menu opens from the keyboard (default 0). */
+  start?: number;
 }
 
 const EDGE = 4;
@@ -124,12 +128,15 @@ export function Menu({
   width,
   align = "start",
   fixedSide = false,
+  start = 0,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
   const [keys, setKeys] = useState(lastKeyboard);
   const openedByKeys = useRef(keys);
+  // where the keyboard starts: fixed when the menu opens (a later change moves nothing)
+  const startAt = useRef(start);
 
   // Every item and group, counted: the menu is placed again when its list changes size.
   const size = countEntries(items);
@@ -197,8 +204,10 @@ export function Menu({
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
-    if (openedByKeys.current) menuItems(el)[0]?.focus();
-    else el.focus();
+    if (openedByKeys.current) {
+      const list = menuItems(el);
+      (list[startAt.current] ?? list[0])?.focus();
+    } else el.focus();
     return () => {
       if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
         opener.focus();

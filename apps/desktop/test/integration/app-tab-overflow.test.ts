@@ -379,9 +379,19 @@ describe("narrow tab strip (#93)", () => {
     await a.waitFor(`!${MENU}`);
     expect(await a.ui(ACTIVE)).toBe("checks");
     await openList();
+    /** each row's label: its left edge, and whether the row has its check column */
+    const LABELS = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) =>
+      [b.textContent, Math.round(b.querySelector('.k-menu-label').getBoundingClientRect().left), !!b.querySelector('.k-menu-check')])`;
+    const before = (await a.ui(LABELS)) as [string, number, boolean][];
     const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Live Checks')`;
     click(a, ...centre((await a.ui(rectOf(x))) as Rect));
     await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "X closes Live Checks" });
+    // the list stays open with its check column, whatever the new shown tab's room: no label
+    // moves (the column is kept for every row until the list closes)
+    expect(await a.ui(`!!${MENU}`)).toBe(true);
+    const after = (await a.ui(LABELS)) as [string, number, boolean][];
+    expect(after.every((r) => r[2])).toBe(true);
+    expect(after.map((r) => r[1])).toEqual(before.slice(0, after.length).map((r) => r[1]));
     expect(await a.errors()).toEqual([]);
   });
 
@@ -434,8 +444,9 @@ describe("narrow tab strip (#93)", () => {
     press(a, "Tab");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
     press(a, "Down");
-    // its X made way, so the shown tab is listed first (checked), then the hidden ones
-    await a.waitFor(`(${FOCUSED_ROW}) === "Live Checks"`, { label: "the list opens" });
+    // its X made way, so the shown tab is listed first (checked), then the hidden ones; the
+    // keyboard starts on the first hidden one (the shown tab is shown already)
+    await a.waitFor(`(${FOCUSED_ROW}) === "Inspector"`, { label: "the list opens" });
     expect(await a.ui(ROWS)).toEqual(["Live Checks", "Inspector", "Output", "Timeline"]);
     press(a, "Escape");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Escape returns focus" });

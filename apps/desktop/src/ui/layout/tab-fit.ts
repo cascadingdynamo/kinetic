@@ -7,10 +7,11 @@
    clear of the overflow button at the strip's end; a shown tab wider than that room alone is
    capped to it (its title ends in an ellipsis). The button is the only way to the hidden tabs
    by keyboard and screen reader, so in a narrower strip it wins: first the shown tab gives up
-   its close button (closing stays on Delete, the tab menu, the Window menu and the overflow list, which then lists it first: tab-overflow.ts), then the button
-   its count (the chevron stays; its name still says how many). A bare tab is held at its bare
-   width, so its title, already cut to nothing, does not come back in the room that frees. Only when not even the chevron
-   fits does the button step aside, and the tab takes the strip. */
+   its close button (closing stays on Delete, the tab menu, the Window menu and the overflow
+   list, which then lists it first: tab-overflow.ts), then the button its count (the chevron
+   stays; its name still says how many). A bare tab is held at its bare width, so its title,
+   already cut to nothing, does not come back in the room that frees. Only when not even the
+   chevron fits does the button step aside, and the tab takes the strip. */
 
 /** Rounding slack, in px: measured widths are fractional, and a strip exactly as wide as its
     tabs must not flip between showing and hiding one. */

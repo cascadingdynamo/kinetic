@@ -37,9 +37,34 @@ export interface MoreSource {
 /** "2 more tabs" */
 export const moreWords = (n: number): string => `${n} more ${n === 1 ? "tab" : "tabs"}`;
 
+/** The list's rows. With `column` (fixed when the list opens: the shown tab was listed then)
+    every row is a choice, the shown tab the checked one, so the kit's check column is there for
+    every row until the list closes and no label moves (even when the shown tab leaves it). */
+export function moreItems(
+  listed: readonly HiddenTab[],
+  column: boolean,
+  src: Pick<MoreSource, "show" | "close">,
+): MenuEntry[] {
+  return listed.map((t) => ({
+    id: t.id,
+    label: t.title,
+    ...(column ? { checked: !!t.current } : {}),
+    onSelect: () => src.show(t.id, lastInputWasKeyboard()),
+    remove: { label: `Close ${t.title}`, onSelect: () => src.close(t.id) },
+  }));
+}
+
+/** The row the keyboard starts on: the first tab not shown already. */
+export const firstToShow = (listed: readonly HiddenTab[]): number =>
+  Math.max(
+    0,
+    listed.findIndex((t) => !t.current),
+  );
+
 export function TabMore({ src }: { src: MoreSource }) {
   const listed = useSyncExternalStore(src.subscribe, src.get);
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  /** where the list hangs, and whether it has the check column (fixed when it opens) */
+  const [at, setAt] = useState<{ x: number; y: number; column: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const open = useRef(false);
   open.current = at !== null;
@@ -94,18 +119,9 @@ export function TabMore({ src }: { src: MoreSource }) {
     }
     const r = button.current?.getBoundingClientRect();
     if (!r || count === 0) return;
-    setAt({ x: r.right, y: src.bottom() });
+    setAt({ x: r.right, y: src.bottom(), column: listed.some((t) => t.current) });
   };
-  // the shown tab, when listed, is the checked choice (the kit's check column, kept for every
-  // row, so no label moves)
-  const choice = listed.some((t) => t.current);
-  const items: MenuEntry[] = listed.map((t) => ({
-    id: t.id,
-    label: t.title,
-    ...(choice ? { checked: !!t.current } : {}),
-    onSelect: () => src.show(t.id, lastInputWasKeyboard()),
-    remove: { label: `Close ${t.title}`, onSelect: () => src.close(t.id) },
-  }));
+  const items = moreItems(listed, at?.column ?? false, src);
   const words = moreWords(count);
   return (
     <>
@@ -125,6 +141,7 @@ export function TabMore({ src }: { src: MoreSource }) {
             fixedSide
             label="More tabs"
             items={items}
+            start={firstToShow(listed)}
             onClose={() => setAt(null)}
           />,
           document.body,

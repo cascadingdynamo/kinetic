@@ -505,11 +505,21 @@ body.k-dragging * {
 .k-dockview .dv-drop-target {
   --dv-transition-duration: var(--k-dur-fast);
 }
+.k-dockview .dv-drop-target-container .dv-drop-target-anchor,
+.k-dockview .dv-drop-target > .dv-drop-target-dropzone > .dv-drop-target-selection {
+  transition-timing-function: var(--k-ease);
+}
 .k-dockview .dv-split-view-container.dv-animation .dv-view,
 .k-dockview .dv-pane-container.dv-animated .dv-view {
   transition-duration: var(--k-dur-fast);
+  transition-timing-function: var(--k-ease);
 }
 /* biome-ignore lint/style/noDescendingSpecificity: Dockview's own selector plus .k-dockview, to outrank its rule; the sash rules above set other properties */
 .k-dockview .dv-split-view-container.dv-animation .dv-sash {
   transition-duration: var(--k-dur-fast);
+  transition-timing-function: var(--k-ease);
+}
+.k-dockview .dv-split-view-container .dv-sash-container .dv-sash:not(.disabled):active,
+.k-dockview .dv-split-view-container .dv-sash-container .dv-sash:not(.disabled):hover {
+  transition-timing-function: var(--k-ease);
 }

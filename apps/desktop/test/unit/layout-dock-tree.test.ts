@@ -323,6 +323,15 @@ describe("dock tree: keepShown (#91, a plan made before a shown tab changed)", (
     expect(groupOf(keepShown(plan, liveOf("t", "v"), "t"), "x")?.active).toBe("x");
   });
 
+  it("a tab alone in its group: the group goes, and the new group that reuses its id still shows the moved tab", () => {
+    // live: t alone in group "a"; the split's plan puts it in a new leaf that keeps the id "a"
+    const live = split("row", [leaf("a", ["t"]), leaf("b", ["v", "w"], "w")]);
+    const plan = split("col", [leaf("b", ["v", "w"], "v"), leaf("a", ["t"])]);
+    const got = keepShown(plan, live, "t");
+    expect(groupOf(got, "t")).toEqual(leaf("a", ["t"], "t"));
+    expect(groupOf(got, "w")?.active).toBe("w");
+  });
+
   it("the moved tab's new group still shows it, and the plan's arrangement is kept", () => {
     const plan = planned();
     const before = JSON.stringify(plan);
