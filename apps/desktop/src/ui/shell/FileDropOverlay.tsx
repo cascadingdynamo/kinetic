@@ -1,6 +1,6 @@
 /**
  * Dropping a project folder on the window opens it. Only a native drag carrying exactly one
- * folder shows the full-window "Open project" overlay; a file, several items or a drag inside
+ * folder shows the full-window "Open Project" overlay; a file, several items or a drag inside
  * the app (panels use pointer events, never native drag and drop) show nothing.
  *
  * While a drag is in flight the page can't read the dropped item, only its kind and type: a
@@ -8,9 +8,15 @@
  * directory) before anything opens.
  */
 import { useEffect, useState } from "react";
+import { t, type UiText } from "../../shared/strings/index.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import { openProjectFolder } from "../project.js";
 import { useStore } from "../store.js";
+
+/** A dropped item that can't open: one toast, what failed and what to do. */
+function refuse(what: UiText<"errorWhat">, fix: UiText<"errorFix">, tone: "warn" | "bad"): void {
+  useStore.getState().toast(t("app.error.toast", { what, fix }), tone);
+}
 
 function carriesFiles(dt: DataTransfer | null): dt is DataTransfer {
   return dt !== null && Array.from(dt.types).includes("Files");
@@ -27,7 +33,6 @@ export function FileDropOverlay() {
   useEffect(() => {
     // dragenter/dragleave fire for every element crossed; count them to know when the drag leaves.
     let depth = 0;
-    const toast = useStore.getState().toast;
     const hide = () => {
       depth = 0;
       setOver(false);
@@ -58,17 +63,17 @@ export function FileDropOverlay() {
       const items = e.dataTransfer.items;
       const item = items.length === 1 ? items[0] : undefined;
       if (!item) {
-        toast("Drop one project folder to open it.", "warn");
+        refuse(t("drop.several.what"), t("drop.several.fix"), "warn");
         return;
       }
       const file = item.getAsFile();
       if (!file || !item.webkitGetAsEntry()?.isDirectory) {
-        toast("That's a file. Drop the project folder instead.", "warn");
+        refuse(t("drop.file.what"), t("drop.file.fix"), "warn");
         return;
       }
       const dir = window.kinetic.project.pathForFile(file);
       if (dir === "") {
-        toast("Couldn't read that folder's location.", "bad");
+        refuse(t("drop.path.what"), t("drop.path.fix"), "bad");
         return;
       }
       void openProjectFolder(dir);
@@ -90,12 +95,12 @@ export function FileDropOverlay() {
   // The live region is always on the page, so its text is noticed when the overlay appears.
   return (
     <>
-      <Announce>{over ? "Open project. Release to open this folder." : ""}</Announce>
+      <Announce>{over ? t("drop.announce") : ""}</Announce>
       {over && (
         <div className="k-drop" data-drop-overlay>
           <div className="k-drop-card">
-            <h2 className="k-drop-title">Open project</h2>
-            <p className="k-drop-body">Release to open this folder.</p>
+            <h2 className="k-drop-title">{t("drop.title")}</h2>
+            <p className="k-drop-body">{t("drop.body")}</p>
           </div>
         </div>
       )}

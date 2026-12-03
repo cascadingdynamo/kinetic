@@ -5,9 +5,17 @@
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
 
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
+import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
-import { getCommands, runCommand } from "../../commands/registry.js";
+import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
@@ -22,8 +30,9 @@ import {
   ToStartIcon,
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
+import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
-import { Notice } from "../../look/kit/Notice.js";
+import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
 import {
@@ -31,13 +40,16 @@ import {
   whenZoneLibraryLoaded,
   zoneLibraryLoaded,
 } from "../../safe-zones/library.js";
+import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
+import { onFrameEditRequest } from "./frame-edit.js";
+import { parseFrameInput } from "./frame-input.js";
 import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
 import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
-import { SAFE_ZONES, safeZonesMenu } from "./safe-zones-menu.js";
+import { safeZonesMenu } from "./safe-zones-menu.js";
 
 /**
  * How long a chooser waits for its fresh list before it opens anyway. The open menu's list is
@@ -70,6 +82,10 @@ const zonesBeforeOpen = (): { read: Promise<void>; waitMs: number } =>
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
+/** A zoom as the language writes a percentage ("100%", "100 %"): a number, shown as is. */
+const percent = (fraction: number) =>
+  userText(new Intl.NumberFormat(currentLocale(), { style: "percent" }).format(fraction));
+
 /** A button that runs a command: its label and tooltip shortcut come from the registry. */
 function CommandButton({
   id,
@@ -80,7 +96,7 @@ function CommandButton({
 }: {
   id: string;
   icon: ReactNode;
-  label?: string;
+  label?: Text<"button" | "menu">;
   pressed?: boolean;
   size?: "sm" | "md" | "lg";
 }) {
@@ -88,7 +104,7 @@ function CommandButton({
   return (
     <IconButton
       icon={icon}
-      label={label ?? c?.title ?? id}
+      label={label ?? (c ? commandName(c) : userText(id))}
       {...(c?.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {})}
       {...(pressed === undefined ? {} : { pressed })}
       {...(size === undefined ? {} : { size })}
@@ -137,11 +153,14 @@ export function ScrubBar() {
       className="k-scrub"
       role="slider"
       tabIndex={0}
-      aria-label="Playhead"
+      aria-label={t("preview.playhead")}
       aria-valuemin={0}
       aria-valuemax={last}
       aria-valuenow={frame}
-      aria-valuetext={`Frame ${frame}, ${formatTime(frame, fps)}`}
+      aria-valuetext={t("preview.playhead.value", {
+        frame,
+        time: userText(formatTime(frame, fps)),
+      })}
       data-scrub
       onPointerDown={down}
       onPointerMove={(e) => {
@@ -155,6 +174,57 @@ export function ScrubBar() {
       </div>
       <div className="k-scrub-head" style={{ left: `${pct}%` }} />
     </div>
+  );
+}
+
+/**
+ * The frame number: plain text at rest, an editor in place on double-click, G (the
+ * `playback.goTo` command) or Enter/Space with keyboard focus (#29). Opening pauses playback;
+ * Enter seeks. In a narrow Preview the number is hidden, and the editor opens over the timecode.
+ */
+function FrameReadout({
+  frame,
+  fps,
+  last,
+  onEditingChange,
+}: {
+  frame: number;
+  fps: number;
+  last: number;
+  onEditingChange: (editing: boolean) => void;
+}) {
+  const editor = useRef<InlineNumberHandle>(null);
+  useEffect(() => onFrameEditRequest(() => editor.current?.edit()), []);
+  // The accessible name holds still while playing (a name that changes 30 times a second gets
+  // read out on the focused button); it catches up on pause or a seek.
+  const playing = useStore((s) => s.playback.playing);
+  // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
+  const named = useRef(frame);
+  if (!playing) named.current = frame;
+  const goTo = getCommands().find((c) => c.id === "playback.goTo");
+  return (
+    <InlineNumber
+      ref={editor}
+      className="k-timecode-num"
+      value={frame}
+      min={0}
+      max={last}
+      parse={(text) => parseFrameInput(text, { fps, last })}
+      onCommit={(n) => useStore.getState().setFrame(n)}
+      onEditingChange={(on) => {
+        const s = useStore.getState();
+        if (on && s.playback.playing) s.pause();
+        onEditingChange(on);
+      }}
+      valueLabel={t("preview.frame.value", { frame: String(named.current) })}
+      label={t("preview.frame.edit")}
+      hint={t("preview.frame.hint")}
+      shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
+      error={{
+        what: t("preview.frame.invalid.what"),
+        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
+      }}
+    />
   );
 }
 
@@ -175,7 +245,7 @@ function MenuButton({
   beforeOpen,
   onOpenChange,
 }: {
-  label: string;
+  label: UiText<"aria">;
   items: MenuEntry[];
   pressed?: boolean;
   width?: "chooser";
@@ -183,8 +253,8 @@ function MenuButton({
   /** Called just before the menu shows (true) and when it closes (false). */
   onOpenChange?: (open: boolean) => void;
 } & (
-  | { children: ReactNode; text?: never; caption?: string }
-  | { text: string; children?: never; caption?: never }
+  | { children: ReactNode; text?: never; caption?: Text<"label"> }
+  | { text: Text<"label">; children?: never; caption?: never }
 )) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -267,13 +337,14 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const project = useStore((s) => s.project);
   const zoom = useStore((s) => s.view.zoom);
   const safeZones = useStore((s) => s.view.safeZones);
-  const showOptional = useStore((s) => s.safeZonesShowOptional);
+  const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
   // its wait, FRESH_WAIT_MS or FIRST_WAIT_MS) shows on the next open, so no row moves under the
   // pointer.
   const [openApps, setOpenApps] = useState<ZoneApp[] | null>(null);
   const { full } = usePreviewUi();
+  const [editingFrame, setEditingFrame] = useState(false);
   const { width, height } = useVideoSize();
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
@@ -282,7 +353,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoomPct = Math.round((zoom === "fit" ? fitScale * dpr : zoom) * 100);
   const set = (fn: () => void) => () => fn();
   const zoomItems: MenuEntry[] = (["fit", 0.25, 0.5, 1, 2] as const).map((z) => ({
-    label: z === "fit" ? "Fit" : `${z * 100}%`,
+    label: z === "fit" ? t("preview.zoom.fit") : percent(z),
     checked: zoom === z,
     onSelect: set(() => useStore.getState().setZoom(z)),
   }));
@@ -300,21 +371,21 @@ export function Transport({ fitScale }: { fitScale: number }) {
     <div className="k-transport" data-transport-bar>
       <ScrubBar />
       <div className="k-transport-row">
-        <Announce>{dropping ? "Dropping frames" : ""}</Announce>
-        <div className="k-transport-time">
+        {/* seen as the status bar's badge (E26); said here, where playback is */}
+        <Announce>{dropping ? t("status.dropping") : ""}</Announce>
+        <div
+          className={
+            editingFrame ? "k-transport-time k-transport-time--editing" : "k-transport-time"
+          }
+        >
           <span className="k-timecode" data-timecode>
             {formatTime(frame, fps)}
           </span>
-          <span className="k-timecode-frame">
-            {frame}
+          <span className="k-timecode-frame" data-frame-readout>
+            <FrameReadout frame={frame} fps={fps} last={last} onEditingChange={setEditingFrame} />
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
-          {dropping && (
-            <Notice tone="warn" as="span" live={false}>
-              Dropping frames
-            </Notice>
-          )}
         </div>
         <div className="k-transport-controls">
           <CommandButton id="playback.start" icon={<ToStartIcon />} />
@@ -322,7 +393,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
           <CommandButton
             id="playback.toggle"
             icon={playing ? <PauseIcon size="lg" /> : <PlayIcon size="lg" />}
-            label={playing ? "Pause" : "Play"}
+            label={playing ? t("preview.pause") : t("preview.play")}
             size="lg"
           />
           <CommandButton id="playback.stepForward" icon={<StepForwardIcon />} />
@@ -331,8 +402,8 @@ export function Transport({ fitScale }: { fitScale: number }) {
         <div className="k-transport-tools">
           <CommandButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
           <MenuButton
-            label={SAFE_ZONES}
-            caption={chosenApp?.name ?? "None"}
+            label={t("preview.safeZones")}
+            caption={chosenApp ? userText(chosenApp.name) : t("preview.safeZones.noneValue")}
             items={safeItems}
             pressed={chosenApp !== null}
             width="chooser"
@@ -342,14 +413,16 @@ export function Transport({ fitScale }: { fitScale: number }) {
             <SafeZonesIcon />
           </MenuButton>
           <MenuButton
-            label="Zoom"
+            label={t("preview.zoom")}
             items={zoomItems}
-            text={zoom === "fit" ? "Fit" : `${zoomPct}%`}
+            text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
           />
           <CommandButton
             id="view.previewFullscreen"
             icon={full ? <CollapseIcon /> : <ExpandIcon />}
-            label={full ? "Leave preview full screen" : "Preview full screen"}
+            label={
+              full ? t("command.view.exitPreviewFullscreen") : t("command.view.previewFullscreen")
+            }
           />
         </div>
       </div>

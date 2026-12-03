@@ -1,7 +1,7 @@
 /**
  * Main's half of the harness's `whenSettled()` (issue #26), for the test driver only: what the
  * main process still has in progress. The driver installs it before the app starts, so every
- * IPC handler call the page makes (`settings:update`, `project:open`…) and every settings write
+ * IPC handler call the page makes (`state:update`, `project:open`…) and every state.json write
  * (main's own too: the recent list and last project after an open, the window's bounds) counts
  * until it has finished. The app itself carries none of this.
  */
@@ -71,7 +71,7 @@ export function workTracker(): WorkTracker {
 const UNTRACKED = new Set(["project:openDialog"]);
 
 /**
- * Wraps `ipcMain.handle` (before the app registers its handlers) and the settings store's
+ * Wraps `ipcMain.handle` (before the app registers its handlers) and the state store's
  * `update`, so both count as work in `tracker`.
  */
 export function trackMainWork(
@@ -87,6 +87,6 @@ export function trackMainWork(
     });
   const update = settingsStore.prototype.update;
   settingsStore.prototype.update = function (this: unknown, patch: unknown) {
-    return tracker.track("settings write", update.call(this, patch));
+    return tracker.track("state write", update.call(this, patch));
   };
 }

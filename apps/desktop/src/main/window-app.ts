@@ -2,10 +2,14 @@
  * The window app: what `kinetic` with no arguments (or a project folder) starts. One instance
  * only: a second launch hands its folder to the first and exits. Closing the window quits.
  */
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
-import type { Settings } from "../shared/settings-schema.js";
+import type { Notice } from "../shared/notices.js";
+import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
+import type { AppState } from "../shared/state-schema.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -13,12 +17,20 @@ import {
   markFatalCrash,
   markRunning,
 } from "./crash-marker.js";
-import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
+import {
+  type BridgeHandlers,
+  registerBridgeHandlers,
+  type SettingsFileDialogs,
+  systemSettingsFileDialogs,
+} from "./ipc.js";
+import { reportedAppVersion } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
-import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { listLocales, localesDirFor } from "./locales.js";
+import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
-import { clampBounds, SettingsStore } from "./settings.js";
+import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
+import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
@@ -36,6 +48,10 @@ export interface WindowAppOptions {
   testHooks?: boolean;
   /** Called with the folder of a later launch (the first instance keeps running). */
   onFolder?: (folder: string) => void;
+  /** Tests: language files from this folder instead of the bundle's; needs `testHooks`. */
+  localesDir?: string;
+  /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
+  settingsFile?: string;
 }
 
 export interface WindowApp {
@@ -73,8 +89,19 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The app draws its own menu bar; Electron's default native one (File Edit View Window Help)
   // would show a second bar above it. Copy and paste keys still work without it on Linux.
   Menu.setApplicationMenu(null);
-  const { store: settings, notice } = await SettingsStore.load(app.getPath("userData"));
-  if (notice) diagnostics.log("warn", notice);
+  // The languages this build has decide which language settings are valid (main and page alike).
+  const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
+  const stores = await SettingsStores.load(
+    app.getPath("userData"),
+    {},
+    (message, data) => diagnostics.log("warn", message, data),
+    coreSettings(await listLocales(localesDir)),
+  );
+  const { notices } = stores;
+  for (const n of notices) diagnostics.log("warn", "Settings notice", { ...n });
+  if (stores.badIds.length > 0)
+    diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
+  const settings = new SettingsService(stores);
   // How the last session ended, read before this one marks itself as running. Only the window app
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
@@ -83,20 +110,26 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const prior: LastSession = previous.crashed
     ? {
         ...previous,
-        ...(settings.get().lastProject ? { lastProject: settings.get().lastProject } : {}),
+        ...(settings.state.get().lastProject
+          ? { lastProject: settings.state.get().lastProject }
+          : {}),
       }
     : previous;
   // This run's Output file. Without it Output still works on screen; only the saving is lost.
   let outputRun: OutputRun | undefined;
   try {
-    outputRun = startOutputRun(diagnosticsDir());
+    outputRun = startOutputRun(diagnosticsDir(), new Date(), process.pid, outputLimits(settings));
     const run = outputRun;
     diagnostics.setOutputTail(() => run.tail(REPORT_OUTPUT_LINES));
   } catch (e) {
     diagnostics.log("warn", "Could not start the Output run file", { error: String(e) });
   }
   markRunning(userData);
-  app.on("will-quit", () => markCleanExit(userData));
+  app.on("will-quit", () => {
+    // a locked settings file is no longer tried; its pending file waits for the next start
+    settings.stop();
+    markCleanExit(userData);
+  });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
@@ -105,9 +138,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics,
     outputRun,
     lastSession: prior,
-    settingsNotice: notice,
+    settingsNotices: notices,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
+    localesDir,
+    settingsFiles: settingsFileDialogs(o),
+    // the version the window shows (pinned under the test hooks)
+    appVersion: reportedAppVersion(
+      typeof __APP_VERSION__ === "string" ? __APP_VERSION__ : "0.0.0-dev",
+      process.env,
+      o.testHooks === true,
+      app.isPackaged,
+    ),
     safeZonesDir: safeZonesDir(userData),
     // Tests never open a file manager (it could appear on the owner's desktop): the folder is
     // still made, so a test can see it.
@@ -118,7 +160,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     diagnostics.log("warn", "Could not save settings", { error: String(e) });
     bridge.notify(SAVE_FAILED);
   };
-  const saved = settings.get().window;
+  const saved = settings.state.get().window;
   const hasSaved = saved.x !== undefined || saved.maximized;
   const bounds = hasSaved
     ? clampBounds(
@@ -132,7 +174,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     ...(o.hidden ? { hidden: true } : {}),
     ...(o.testHooks ? { testHooks: true } : {}),
     ...(bounds ? { bounds } : o.size ? { size: o.size } : {}),
-    zoom: settings.get().uiScale,
+    zoom: settings.value(UI_SCALE),
     diagnostics,
   });
   if (bounds?.maximized) window.maximize();
@@ -140,6 +182,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     env: process.env,
     userData,
     sandbox: !sandboxDisabled(),
+    // the languages this package has, the one set and what the menu bar says in it: the smoke
+    // check starts a package set to a shipped language and looks for one of its texts here
+    facts: async () => ({
+      languages: await listLocales(localesDir),
+      language: settings.all().user[LANGUAGE_ID] ?? "en",
+      menu: (await window.webContents.executeJavaScript(
+        `[...document.querySelectorAll(".k-menubar-btn")].map((b) => b.textContent)`,
+      )) as unknown,
+    }),
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {
@@ -165,6 +216,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         return window ? { window } : {};
       });
     },
+    flushProjectPrefs: () => handlers.flushProjectPrefs(),
     flushDiagnostics: () => diagnostics.flushSync(),
   });
   currentWindow = window;
@@ -175,7 +227,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // No folder asked for: continue with the last project, if it is still there.
     // After a crash it waits for the dialog's "Reopen project" instead: if that project is what
     // brought the app down, opening it again at once would only repeat it.
-    const last = prior.crashed ? undefined : settings.get().lastProject;
+    const last = prior.crashed ? undefined : settings.state.get().lastProject;
     if (last) handlers.openFolder(last, { restore: true });
   }
   app.on("window-all-closed", () => app.quit());
@@ -194,8 +246,26 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
 }
 
-const SAVE_FAILED = "Kinetic couldn't save your settings, so recent changes weren't kept.";
-const RESTARTED = "Kinetic's window stopped responding and was restarted.";
+declare const __APP_VERSION__: string | undefined;
+
+/** The file pickers of settings export and import: the system dialogs, starting in Documents; with
+    the test hooks, `settingsFile` instead of a dialog (tests never show one). */
+function settingsFileDialogs(o: WindowAppOptions): SettingsFileDialogs {
+  const file = o.testHooks === true ? o.settingsFile : undefined;
+  if (file) return { chooseExport: async () => file, chooseImport: async () => file };
+  let start = DEFAULT_EXPORT_NAME;
+  try {
+    start = join(app.getPath("documents"), DEFAULT_EXPORT_NAME);
+  } catch {
+    // no Documents folder known: the dialog's own starting folder
+  }
+  return systemSettingsFileDialogs(start);
+}
+
+const SAVE_FAILED: Notice = { key: "settings.notice.saveFailed" };
+const RESTARTED: Notice = { key: "app.notice.restarted" };
+
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
 /** Reloads per session: a page that dies every time it loads is not reloaded forever. */
 const MAX_RELOADS = 3;
 
@@ -228,12 +298,12 @@ const SAVE_DEBOUNCE_MS = 300;
 /** Saves the window's position, size and maximized state 300 ms after the last change. */
 function trackWindowState(
   win: BrowserWindow,
-  settings: SettingsStore,
+  settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { flush(): Promise<void>; now(): Settings["window"] | undefined } {
+): { flush(): Promise<void>; now(): AppState["window"] | undefined } {
   let timer: NodeJS.Timeout | undefined;
   let pending: Promise<void> = Promise.resolve();
-  const now = (): Settings["window"] | undefined => {
+  const now = (): AppState["window"] | undefined => {
     if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
     return {
@@ -249,7 +319,7 @@ function trackWindowState(
     timer = undefined;
     const window = now();
     if (!window) return;
-    pending = settings.update({ window }).catch((e: unknown) => {
+    pending = settings.state.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
   };

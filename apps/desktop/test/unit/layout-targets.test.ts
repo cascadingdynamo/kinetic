@@ -385,11 +385,11 @@ describe("targets: words and order", () => {
     );
     // (c) Edit: Problems to the right edge, a full-height column
     expect(labels(moveSteps(edit(), "problems", DEPS), "Next to Inspector…")).toContain(
-      "Full-Height Column on the Right",
+      "Down the Right Side",
     );
     // (d) bStart: Timeline out of Inspector's group, full width at the bottom
     expect(labels(moveSteps(bStart(), "timeline", DEPS), "Next to Preview…")).toContain(
-      "Full Width at the Bottom",
+      "Across the Bottom",
     );
   });
 
@@ -441,11 +441,11 @@ describe("targets: words and order", () => {
       "Next to Notes…",
     ]);
     expect(new Set(steps.map((s) => s.id)).size).toBe(4);
-    expect(steps.map((s) => s.place)).toEqual([
-      "to a Tab with Notes",
-      "to a Tab with Notes",
-      "Next to Notes",
-      "Next to Notes",
+    expect(steps.map((s) => s.chooser)).toEqual([
+      "Move Preview to a Tab with Notes",
+      "Move Preview to a Tab with Notes",
+      "Move Preview Next to Notes",
+      "Move Preview Next to Notes",
     ]);
   });
 
@@ -463,7 +463,7 @@ describe("targets: words and order", () => {
       id: "tab:g2",
       kind: "tab",
       target: "g2",
-      place: "in This Group",
+      chooser: "Move Inspector in This Group",
     });
     // a panel alone in its group has no place to go in it
     expect(moveSteps(compact(), "timeline", DEPS).some((s) => s.label === "In This Group…")).toBe(

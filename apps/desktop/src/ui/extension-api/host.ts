@@ -5,17 +5,68 @@
  */
 
 import type { FC } from "react";
-import { checkCounts, registerCheckSource, subscribeChecks } from "../checks/registry.js";
-import { type CommandCategory, registerCommand, runCommand } from "../commands/registry.js";
+import { CORE_SECTIONS } from "../../shared/settings/core.js";
+import { agentAccessOf, isSettingId, ownerOf } from "../../shared/settings/define.js";
+import type {
+  AgentAccess,
+  AnySettingDef,
+  JsonKind,
+  Scope,
+  SettingKind,
+  Tab,
+} from "../../shared/settings/types.js";
+import { strict } from "../../shared/strings/format.js";
+import {
+  currentLocale,
+  en,
+  formatMessage,
+  MessageError,
+  type StringKey,
+  t,
+  type UiText,
+} from "../../shared/strings/index.js";
+import { isLocaleCode } from "../../shared/strings/languages.js";
+import { type LintFinding, lintEntry, lintLocale, namesOf } from "../../shared/strings/lint.js";
+import type { Slot, StringEntry } from "../../shared/strings/types.js";
+import {
+  checkCounts,
+  checkSourceIds,
+  registerCheckSource,
+  subscribeChecks,
+} from "../checks/registry.js";
+import {
+  type CommandCategory,
+  getCommands,
+  registerExtensionCommand,
+  runCommand,
+} from "../commands/registry.js";
+import { BUILT_IN_EXTENSIONS } from "../extensions/index.js";
+import { guarded, reportListener } from "../listeners.js";
 import type { ToastTone } from "../look/kit/Toast.js";
-import { type Placement, registerPanel } from "../panels/registry.js";
-import { registerStatusItem } from "../shell/status-items.js";
+import { appendOutput } from "../output/log.js";
+import { getPanels, type Placement, registerPanel } from "../panels/registry.js";
+import {
+  getValue,
+  listSections,
+  listSettings,
+  registerSettingsSection as registerRuntimeSection,
+  registerSetting as registerRuntimeSetting,
+  SettingRefused,
+  setValue,
+  subscribeSettings,
+} from "../settings/registry.js";
+import { registerStatusItem, statusItems } from "../shell/status-items.js";
 import { type StoreState, useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
 import {
   type ApiAsset,
   type ApiCategory,
   type ApiPlacement,
+  type ApiSetting,
+  type ApiSettingKind,
+  type ApiSettingsSection,
+  type ApiSlot,
+  type ApiText,
   type ApiTone,
   type ApiTrack,
   type ExtensionModule,
@@ -28,12 +79,47 @@ import {
 // Contract checks at compile time: the public copies must stay equal to the internal types.
 // If the app adds or drops one, typecheck fails here, not inside a feature built on the API.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
-const sameCategory: Same<ApiCategory, CommandCategory> = true;
+type Within<A, B> = [A] extends [B] ? true : never;
+// Every API category is a command category. "Edit" is the app's own: it holds Undo and Redo of
+// the user's work, so extensions may not add to it (decided with kineticApi 0.4.0; checked at run
+// time too, `API_CATEGORIES`). "Settings" is the app's own too: Settings and one entry per
+// setting, an extension's included, which the app adds itself.
+const API_CATEGORIES: readonly ApiCategory[] = [
+  "File",
+  "View",
+  "Window",
+  "Playback",
+  "Help",
+  "Layout",
+];
+const sameApiCategories: Same<(typeof API_CATEGORIES)[number], ApiCategory> = true;
+void sameApiCategories;
+const sameCategory: Within<ApiCategory, CommandCategory> = true;
+const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit" | "Settings"> = true;
+void onlyEditIsAppOwn;
 const samePlacement: Same<ApiPlacement, Placement> = true;
 const sameTone: Same<ApiTone, ToastTone> = true;
+// Settings and strings (0.4.0): the API's copies of the registry's and the strings file's types.
+const sameSlot: Same<ApiSlot, Slot> = true;
+const sameScope: Same<ApiSetting["scope"], Scope> = true;
+const sameTab: Same<ApiSettingsSection["tab"], Tab> = true;
+const sameAgent: Same<NonNullable<ApiSetting["agent"]>, AgentAccess> = true;
+// Every API kind is a registry kind (json aside); an API enum option has no untranslated `name`.
+const kindWithin: Within<ApiSettingKind, Exclude<SettingKind, JsonKind>> = true;
+const sameKindTypes: Same<ApiSettingKind["type"], Exclude<SettingKind, JsonKind>["type"]> = true;
+// The API's text has its own mark: Kinetic's text of one slot can't pass as API text, and so
+// can't pass a kit prop of another slot (look/kit/text.ts).
+const apiTextIsNotUiText: Same<Extract<ApiText, UiText>, never> = true;
 void sameCategory;
 void samePlacement;
 void sameTone;
+void sameSlot;
+void sameScope;
+void sameTab;
+void sameAgent;
+void kindWithin;
+void sameKindTypes;
+void apiTextIsNotUiText;
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -113,10 +199,466 @@ function checkedMinSize(id: string, v: unknown): { width?: number; height?: numb
   return out;
 }
 
+/** An owner id: lower case, letters, digits and dashes (it starts every id the owner registers). */
+const OWNER = /^[a-z][a-z0-9-]*$/;
+/** Kinetic's own owner: its settings are `kinetic.…`; no extension may be it. */
+const KINETIC = "kinetic";
+/** A strings key (docs/guide/strings.md). */
+const STRING_KEY = /^[a-z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)+$/;
+/** A settings section id of an extension's: `<owner>.<name>`. */
+const SECTION_ID = /^[a-z][a-z0-9-]*(\.[a-zA-Z0-9-]+)+$/;
+const SLOTS: ReadonlySet<string> = new Set<Slot>(
+  Object.keys({
+    button: 0,
+    menu: 0,
+    label: 0,
+    title: 0,
+    aria: 0,
+    tooltip: 0,
+    placeholder: 0,
+    description: 0,
+    toast: 0,
+    emptyTitle: 0,
+    emptyHint: 0,
+    errorWhat: 0,
+    errorFix: 0,
+    confirm: 0,
+    notice: 0,
+    status: 0,
+    console: 0,
+  } satisfies Record<Slot, 0>) as Slot[],
+);
+const SCOPES: readonly Scope[] = ["user", "machine", "project", "project-local"];
+const TABS: readonly Tab[] = ["app", "project"];
+const AGENT: readonly AgentAccess[] = ["allowed", "ask", "blocked"];
+const CORE_SECTION_IDS: ReadonlySet<string> = new Set(CORE_SECTIONS.map((s) => s.id));
+/** An extension section's order when it gives none: after Kinetic's own. */
+const DEFAULT_SECTION_ORDER = 1000;
+/** The most options an enum, and the most search words a setting, may have. */
+const MAX_OPTIONS = 200;
+const MAX_KEYWORDS = 20;
+/** The longest text a string setting may hold, in characters; its value is also refused over
+    64 KiB as JSON in UTF-8 bytes (`MAX_STRING_VALUE_BYTES`), as main caps it. */
+const MAX_STRING_LENGTH = 16 * 1024;
+
+/** What one extension (owner) may register at most, and how long its texts may be. */
+export const EXTENSION_LIMITS = Object.freeze({
+  /** Settings, and settings sections. */
+  settings: 200,
+  sections: 50,
+  /** Strings keys per language. */
+  strings: 2000,
+  /** Characters of a string's text and of its translator note (checked before the copy lint). */
+  textLength: 1000,
+  noteLength: 1000,
+  /** Characters of one enum option's value. */
+  enumValueLength: 200,
+});
+
+/**
+ * Owner ids Kinetic uses itself, fixed: its own name, the menu categories, and the owners its own
+ * features register through the API ("output", "checks", the test hooks' "test").
+ */
+const FIXED_RESERVED = [
+  "kinetic",
+  "app",
+  "file",
+  "edit",
+  "view",
+  "window",
+  "layout",
+  "help",
+  "playback",
+  "output",
+  "checks",
+  "settings",
+  "test",
+];
+
+/**
+ * Every owner id an extension may not take: the fixed ones, plus the prefixes Kinetic's own things
+ * use right now (strings keys, settings sections and ids, commands, panels, status items, check
+ * sources). The built-in extensions keep their own (their keys are in the core strings file).
+ */
+export function reservedOwners(): Set<string> {
+  const builtIn = new Set(BUILT_IN_EXTENSIONS.map((e) => e.id));
+  const out = new Set<string>(FIXED_RESERVED);
+  const add = (id: string) => {
+    const owner = ownerOf(id);
+    if (!builtIn.has(owner)) out.add(owner);
+  };
+  for (const key of Object.keys(en)) add(key);
+  for (const s of CORE_SECTIONS) add(s.id);
+  for (const d of listSettings()) if (ownerOf(d.id) === KINETIC) add(d.id);
+  for (const c of getCommands()) add(c.id);
+  for (const p of getPanels()) add(p.id);
+  for (const side of ["left", "right"] as const) for (const i of statusItems(side)) add(i.id);
+  for (const id of checkSourceIds()) add(id);
+  return out;
+}
+
+/** The most texts remembered per owner as returned by its `t` (the oldest are forgotten first). */
+const MAX_ISSUED = 5000;
+/** Texts each owner's `t` returned: only these may be a title or a toast (`checkedText`). */
+const issued = new Map<string, Set<string>>();
+
+function remember(owner: string, text: string): void {
+  let set = issued.get(owner);
+  if (!set) {
+    set = new Set();
+    issued.set(owner, set);
+  }
+  set.delete(text);
+  set.add(text);
+  if (set.size > MAX_ISSUED) set.delete(set.values().next().value as string);
+}
+
+/**
+ * Strings extensions registered, by locale then key. A key's owner is its prefix; each entry keeps
+ * the token of the call that added it, so an old unregister never removes a newer one.
+ */
+const extensionStrings = new Map<string, Map<string, { entry: StringEntry; token: object }>>();
+
+function ownStrings(owner: string, locale: string): Record<string, StringEntry> {
+  const out: Record<string, StringEntry> = {};
+  for (const [key, { entry }] of extensionStrings.get(locale) ?? [])
+    if (key.startsWith(`${owner}.`)) out[key] = entry;
+  return out;
+}
+
+/** Whether `key` has English text: in Kinetic's strings file or registered by an extension. */
+function hasText(key: string): boolean {
+  return Object.hasOwn(en, key) || (extensionStrings.get("en")?.has(key) ?? false);
+}
+
+const findingLines = (findings: readonly LintFinding[]) =>
+  findings.map((f) => `${f.key}: ${f.rule}: ${f.message}`).join("\n");
+
+/** The entries of a `registerStrings` call, checked and copied (only the fields the API names). */
+function checkedEntries(owner: string, locale: string, entries: unknown): Map<string, StringEntry> {
+  const o = obj(entries);
+  if (!o) throw new Error(`Strings for "${locale}" must be an object of entries`);
+  const out = new Map<string, StringEntry>();
+  const table = extensionStrings.get(locale);
+  const keys = Object.keys(o);
+  if (Object.keys(ownStrings(owner, locale)).length + keys.length > EXTENSION_LIMITS.strings)
+    throw new Error(
+      `An extension has at most ${EXTENSION_LIMITS.strings} strings per language ("${owner}", "${locale}")`,
+    );
+  for (const key of keys) {
+    if (!key.startsWith(`${owner}.`))
+      throw new Error(`String key "${key}" must start with "${owner}."`);
+    if (!STRING_KEY.test(key)) throw new Error(`String key "${key}" is not a dotted strings key`);
+    if (Object.hasOwn(en, key)) throw new Error(`String key "${key}" is Kinetic's own`);
+    if (table?.has(key))
+      throw new Error(`String key "${key}" is already registered in "${locale}"`);
+    // each field read once: a getter can't pass the checks and then hand over something else
+    const { text, slot, note } = obj(o[key]) ?? {};
+    if (typeof text !== "string" || typeof note !== "string" || typeof slot !== "string")
+      throw new Error(`String "${key}" must be { text, slot, note }, each a string`);
+    if (!SLOTS.has(slot)) throw new Error(`String "${key}": "${slot}" is not a slot`);
+    if (text.length > EXTENSION_LIMITS.textLength || note.length > EXTENSION_LIMITS.noteLength)
+      throw new Error(
+        `String "${key}" is too long (text and note: at most ${EXTENSION_LIMITS.textLength} characters)`,
+      );
+    out.set(key, { text, slot: slot as Slot, note });
+  }
+  return out;
+}
+
+/** Adds an owner's strings in one locale, or throws (registering nothing) with every finding. */
+function addStrings(owner: string, locale: unknown, entries: unknown): Unregister {
+  if (locale !== "en" && !isLocaleCode(locale))
+    throw new Error(`"${String(locale)}" is not a language code (en, de, pt-BR)`);
+  const added = checkedEntries(owner, locale, entries);
+  const english = ownStrings(owner, "en");
+  if (locale === "en") {
+    const mine = { ...english, ...Object.fromEntries(added) };
+    const names = [...namesOf(en), ...namesOf(mine)];
+    const findings = [...added].flatMap(([key, entry]) =>
+      lintEntry(key, entry, { optOuts: {}, names }),
+    );
+    if (findings.length > 0)
+      throw new Error(`Strings refused by the copy lint:\n${findingLines(findings)}`);
+  } else {
+    if (Object.keys(english).length === 0)
+      throw new Error(`Register "${owner}" strings in English ("en") before "${locale}"`);
+    const table = Object.fromEntries([...added].map(([key, e]) => [key, e.text]));
+    const findings = lintLocale(locale, table, english);
+    if (findings.length > 0)
+      throw new Error(`Strings for "${locale}" refused:\n${findingLines(findings)}`);
+  }
+  let table = extensionStrings.get(locale);
+  if (!table) {
+    table = new Map();
+    extensionStrings.set(locale, table);
+  }
+  const token = {};
+  for (const [key, entry] of added) table.set(key, { entry, token });
+  return () => {
+    const now = extensionStrings.get(locale);
+    for (const key of added.keys()) if (now?.get(key)?.token === token) now.delete(key);
+  };
+}
+
+/** One of the owner's texts in the current language; remembered as text the owner may show. */
+function ownerText(owner: string, key: unknown, values: unknown): ApiText {
+  if (typeof key !== "string" || !key.startsWith(`${owner}.`))
+    throw new Error(`String key "${String(key)}" must start with "${owner}."`);
+  const text = formatText(key, values);
+  remember(owner, text);
+  return text;
+}
+
+/**
+ * The text of a key (an extension's, or Kinetic's own) in the current language; English when that
+ * lacks it, as `t` does.
+ */
+function formatText(key: string, values: unknown): ApiText {
+  const vals = (obj(values) ?? {}) as Record<string, string | number>;
+  const locale = currentLocale();
+  const local = locale === "en" ? undefined : extensionStrings.get(locale)?.get(key);
+  if (local) {
+    try {
+      return formatMessage(local.entry.text, vals, locale) as ApiText;
+    } catch (e) {
+      if (strict() && !(e instanceof MessageError)) throw e;
+    }
+  }
+  const english = extensionStrings.get("en")?.get(key);
+  if (!english) return t(key as StringKey, vals) as string as ApiText;
+  if (strict()) return formatMessage(english.entry.text, vals, "en") as ApiText;
+  try {
+    return formatMessage(english.entry.text, vals, "en") as ApiText;
+  } catch {
+    return english.entry.text as ApiText;
+  }
+}
+
+/**
+ * The text of a strings key for Kinetic's own UI (the Settings dialog shows an extension's section,
+ * setting and option titles with it): an extension's registered key or one of Kinetic's, in the
+ * current language; undefined when no text has that key (an extension's strings were removed).
+ */
+export function extensionText(
+  key: string,
+  values?: Record<string, string | number>,
+): string | undefined {
+  const registered = extensionStrings.get("en")?.has(key) ?? false;
+  if (!registered && !Object.hasOwn(en, key)) return undefined;
+  try {
+    return formatText(key, values);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The English text of a strings key (an extension's registered one or Kinetic's), as shown:
+ * Settings search matches English words whatever the language. Undefined when English has no
+ * text for it.
+ */
+export function englishText(key: string): string | undefined {
+  const text =
+    extensionStrings.get("en")?.get(key)?.entry.text ??
+    (Object.hasOwn(en, key) ? en[key as StringKey].text : undefined);
+  if (text === undefined) return undefined;
+  try {
+    return formatMessage(text, {}, "en");
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Whether every text a setting shows still exists (title, description, option titles). The
+ * Settings dialog hides a setting whose extension took its strings away.
+ */
+export function settingHasText(def: AnySettingDef): boolean {
+  const keys = [def.title, ...(def.description ? [def.description] : [])];
+  if (def.kind.type === "enum")
+    for (const o of def.kind.options) if (o.title !== undefined) keys.push(o.title);
+  return keys.every((k) => extensionText(k) !== undefined);
+}
+
+/** Deep-frozen copies of setting values handed to extensions, by the runtime's value. */
+const frozenValues = new WeakMap<object, unknown>();
+
+function deepFreeze<T>(v: T): T {
+  if (typeof v === "object" && v !== null) {
+    for (const k of Object.keys(v)) deepFreeze((v as Record<string, unknown>)[k]);
+    Object.freeze(v);
+  }
+  return v;
+}
+
+/**
+ * The value as an extension may see it: a primitive as is; an object as a frozen copy, the same
+ * copy until the value changes, so the runtime's own value can never be changed in place.
+ */
+function readOnly(v: unknown): unknown {
+  if (typeof v !== "object" || v === null) return v;
+  let copy = frozenValues.get(v);
+  if (copy === undefined) {
+    copy = deepFreeze(structuredClone(v));
+    frozenValues.set(v, copy);
+  }
+  return copy;
+}
+
+function oneOf<T extends string>(what: string, v: unknown, list: readonly T[]): T {
+  if (typeof v !== "string" || !(list as readonly string[]).includes(v))
+    throw new Error(`${what} must be one of ${list.join(", ")}`);
+  return v as T;
+}
+
+/** A setting's kind as the API allows it (no json), copied: only the fields the API names. */
+function checkedKind(owner: string, id: string, v: unknown): Exclude<SettingKind, JsonKind> {
+  const k = obj(v);
+  const type = k?.type;
+  if (!k || (type !== "boolean" && type !== "number" && type !== "enum" && type !== "string"))
+    throw new Error(`Setting "${id}": kind must be boolean, number, enum or string`);
+  if (type === "boolean") return { type };
+  if (type === "number") {
+    const { min, max, step, unit } = k;
+    if (typeof min !== "number" || typeof max !== "number" || typeof step !== "number")
+      throw new Error(`Setting "${id}": a number kind needs min, max and step`);
+    if (unit !== undefined && unit !== "%" && unit !== "MB")
+      throw new Error(`Setting "${id}": unit must be "%" or "MB"`);
+    return { type, min, max, step, ...(unit ? { unit } : {}) };
+  }
+  if (type === "string") {
+    const { maxLength } = k;
+    if (
+      typeof maxLength !== "number" ||
+      !Number.isInteger(maxLength) ||
+      maxLength < 1 ||
+      maxLength > MAX_STRING_LENGTH
+    )
+      throw new Error(
+        `Setting "${id}": maxLength must be a whole number from 1 to ${MAX_STRING_LENGTH}`,
+      );
+    return { type, maxLength };
+  }
+  const options = k.options;
+  if (!Array.isArray(options) || options.length === 0 || options.length > MAX_OPTIONS)
+    throw new Error(`Setting "${id}": an enum needs 1 to ${MAX_OPTIONS} options`);
+  return {
+    type,
+    options: options.map((raw) => {
+      const o = obj(raw);
+      const value = o?.value;
+      if (!o || typeof value !== "string" || o.name !== undefined)
+        throw new Error(`Setting "${id}": each option is { value, title }`);
+      if (value.length > EXTENSION_LIMITS.enumValueLength)
+        throw new Error(
+          `Setting "${id}": an option's value has at most ${EXTENSION_LIMITS.enumValueLength} characters`,
+        );
+      const title = ownKey(owner, `Setting "${id}": option title`, o.title);
+      return { value, title };
+    }),
+  };
+}
+
+/** A strings key of the owner's that has English text, or a throw naming `what`. */
+function ownKey(owner: string, what: string, key: unknown): string {
+  if (typeof key !== "string" || !key.startsWith(`${owner}.`))
+    throw new Error(`${what} "${String(key)}" must be a strings key starting "${owner}."`);
+  if (!hasText(key))
+    throw new Error(`${what} "${key}" has no English text (registerStrings first)`);
+  return key;
+}
+
+/** A setting declaration from the API's fields only, checked (the runtime then runs `defineSetting`). */
+function settingOf(owner: string, raw: unknown): AnySettingDef {
+  // each field is read once: a getter can't pass a check and then hand over something else
+  const s = obj(raw);
+  const id = s?.id;
+  if (!s || typeof id !== "string") throw new Error("A setting needs an id");
+  if (!id.startsWith(`${owner}.`)) throw new Error(`Setting "${id}" must start with "${owner}."`);
+  if (!isSettingId(id)) throw new Error(`Setting "${id}" is not <owner>.<section>.<name>`);
+  const section = s.section;
+  if (
+    typeof section !== "string" ||
+    !(CORE_SECTION_IDS.has(section) || section.startsWith(`${owner}.`))
+  )
+    throw new Error(`Setting "${id}": section must be the owner's own or one of Kinetic's`);
+  const keywords = s.keywords;
+  if (
+    keywords !== undefined &&
+    !(
+      Array.isArray(keywords) &&
+      keywords.length <= MAX_KEYWORDS &&
+      keywords.every((w) => typeof w === "string" && w.length <= 64)
+    )
+  )
+    throw new Error(`Setting "${id}": keywords are up to ${MAX_KEYWORDS} short words`);
+  const { applies, agent, description: rawDescription } = s;
+  const title = ownKey(owner, `Setting "${id}": title`, s.title);
+  const description =
+    rawDescription === undefined
+      ? undefined
+      : ownKey(owner, `Setting "${id}": description`, rawDescription);
+  const def = {
+    id,
+    section,
+    scope: oneOf(`Setting "${id}": scope`, s.scope, SCOPES),
+    kind: checkedKind(owner, id, s.kind),
+    default: s.default,
+    title,
+    ...(description !== undefined ? { description } : {}),
+    ...(keywords !== undefined ? { keywords: Object.freeze([...(keywords as string[])]) } : {}),
+    ...(applies !== undefined
+      ? { applies: oneOf(`Setting "${id}": applies`, applies, ["live", "restart"] as const) }
+      : {}),
+    ...(agent !== undefined ? { agent: oneOf(`Setting "${id}": agent`, agent, AGENT) } : {}),
+    // an extension has no Kinetic version that added it
+    since: "extension",
+  };
+  return def as AnySettingDef;
+}
+
+/**
+ * An extension's `when`, wrapped: true or false only, never a throw (reported once instead), so a
+ * broken one only hides its own command. The registry guards every `when` too (`isAvailable`).
+ */
+function safeWhen(id: string, when: () => boolean): () => boolean {
+  return () => {
+    try {
+      const v: unknown = when();
+      if (typeof v === "boolean") return v;
+      reportListener(when, `when of command "${id}" (not true or false)`, v);
+    } catch (e) {
+      reportListener(when, `when of command "${id}"`, e);
+    }
+    return false;
+  };
+}
+
+/** Ids an owner may read: its own and Kinetic's (`kinetic.…`), never another extension's. */
+function readable(owner: string, id: unknown): string {
+  if (typeof id !== "string" || !(id.startsWith(`${owner}.`) || id.startsWith(`${KINETIC}.`)))
+    throw new Error(`Setting "${String(id)}" must start with "${owner}." or "${KINETIC}."`);
+  if (id.startsWith(`${KINETIC}.`)) {
+    // Kinetic's settings agents may not touch (the editor command) stay hidden from extensions
+    // too, unless the declaration says extensions may read it
+    const def = listSettings().find((d) => d.id === id);
+    if (def && agentAccessOf(def) === "blocked" && def.extensions !== "read")
+      throw new Error(`Setting "${id}" can't be read by an extension`);
+  }
+  return id;
+}
+
 export interface HostDeps {
   copyText(text: string): Promise<void>;
   /** Left out: read from the bridge (false without one). */
   sandboxDisabled?: boolean;
+  /**
+   * Titles and toasts may be any string, not only text from this owner's `api.t`. Only for the
+   * test hooks' API object (`window.__kineticTest.api`, test builds), whose page scripts register
+   * test panels and commands; never for an extension.
+   */
+  anyText?: boolean;
 }
 const defaultDeps: HostDeps = {
   copyText: (text) => window.kinetic.clipboard.writeText(text),
@@ -124,13 +666,33 @@ const defaultDeps: HostDeps = {
 
 /** An API object plus a way to undo everything registered (and subscribed) through it. */
 function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): void } {
+  if (typeof owner !== "string" || !OWNER.test(owner) || owner === KINETIC)
+    throw new Error(
+      `"${String(owner)}" can't own an extension: use lower-case letters, digits and dashes, not "${KINETIC}"`,
+    );
   const own = (kind: string, id: string) => {
     if (!id.startsWith(`${owner}.`)) {
       throw new Error(`${kind} "${id}" must start with "${owner}."`);
     }
   };
+  /** `text` if this owner's `api.t` returned it (any string with `anyText`), else a throw. */
+  const checkedText = (what: string, text: unknown): string => {
+    if (typeof text === "string" && (deps.anyText || issued.get(owner)?.has(text))) return text;
+    throw new Error(`${what} must be text from api.t of "${owner}"`);
+  };
   const live = new Set<Unregister>();
+  /** Set by `undo`: the extension has stopped (deactivated, or failed to start, maybe after an
+      await). From then on nothing it asks for stays: a registration throws, and a subscription
+      is removed at once. */
+  let disposed = false;
+  const running = () => {
+    if (disposed) throw new Error(`"${owner}" has stopped; it can't register or save anything`);
+  };
   const track = (off: Unregister): Unregister => {
+    if (disposed) {
+      off();
+      return () => {};
+    }
     const un = () => {
       live.delete(un);
       off();
@@ -147,8 +709,11 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         (typeof window !== "undefined" && window.kinetic?.app?.sandboxDisabled === true),
     }),
     registerPanel(panel) {
-      own("Panel", panel.id);
-      const { id, title, component, defaultPlacement } = panel;
+      running();
+      // each field read once: a getter can't pass the owner check and then name another id
+      const { id, title: rawTitle, component, defaultPlacement } = panel;
+      own("Panel", id);
+      const title = checkedText(`Panel "${id}": title`, rawTitle) as ApiText;
       // Only the fields the API names: a script can pass anything at run time.
       const minSize = checkedMinSize(id, (panel as { minSize?: unknown }).minSize);
       const tabBadge: unknown = (panel as { tabBadge?: unknown }).tabBadge;
@@ -168,35 +733,163 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       );
     },
     registerCommand(command) {
-      own("Command", command.id);
-      return track(registerCommand({ ...command }));
+      running();
+      // only the fields the API names, each read once; never altShortcuts or menu
+      const { id, title, category, shortcut, when, repeat, run } = command;
+      own("Command", id);
+      const checkedTitle = checkedText(`Command "${id}": title`, title);
+      if ((category as string) === "Edit")
+        throw new Error(`Command "${id}": the Edit menu is Kinetic's own (Undo and Redo)`);
+      oneOf(`Command "${id}": category`, category, API_CATEGORIES);
+      if (typeof run !== "function") throw new Error(`Command "${id}": run must be a function`);
+      if (shortcut !== undefined && typeof shortcut !== "string")
+        throw new Error(`Command "${id}": shortcut must be text such as "Ctrl+K"`);
+      if (when !== undefined && typeof when !== "function")
+        throw new Error(`Command "${id}": when must be a function`);
+      if (repeat !== undefined && typeof repeat !== "boolean")
+        throw new Error(`Command "${id}": repeat must be true or false`);
+      return track(
+        registerExtensionCommand({
+          id,
+          title: checkedTitle,
+          category,
+          run,
+          ...(shortcut !== undefined ? { shortcut } : {}),
+          ...(when !== undefined ? { when: safeWhen(id, when) } : {}),
+          ...(repeat !== undefined ? { repeat } : {}),
+        }),
+      );
     },
-    runCommand: (id) => runCommand(id),
+    runCommand: (id) => {
+      running();
+      return runCommand(id);
+    },
     project: {
       get: currentSnapshot,
-      subscribe: (onChange) => track(subscribeProject(onChange)),
+      subscribe: (onChange) =>
+        track(subscribeProject(guarded(onChange, `project.subscribe of "${owner}"`))),
     },
     checks: {
       counts: checkCounts,
-      subscribe: (onChange) => track(subscribeChecks(onChange)),
+      subscribe: (onChange) =>
+        track(subscribeChecks(guarded(onChange, `checks.subscribe of "${owner}"`))),
     },
-    toast: (text, tone) => useStore.getState().toast(text, tone),
+    toast(text, tone) {
+      running();
+      const shown = checkedText("A toast's text", text);
+      useStore.getState().toast(shown as ApiText, tone);
+    },
     copyText: (text) => deps.copyText(text),
     registerCheckSource(source) {
-      own("Check source", source.id);
-      return track(registerCheckSource(source));
+      running();
+      // the registry reads the id again and again: give it one that can't change
+      const id = source.id;
+      own("Check source", id);
+      return track(
+        registerCheckSource({
+          id,
+          get: () => source.get(),
+          subscribe: (onChange) => source.subscribe(onChange),
+        }),
+      );
     },
     registerStatusItem(item) {
-      own("Status item", item.id);
-      return track(registerStatusItem({ ...item, api }));
+      running();
+      const copy = { ...item, api };
+      own("Status item", copy.id);
+      return track(registerStatusItem(copy));
     },
+    registerSettingsSection(section) {
+      running();
+      // each field read once: a getter can't pass a check and then hand over something else
+      const o = obj(section);
+      const id = o?.id;
+      if (!o || typeof id !== "string") throw new Error("A settings section needs an id");
+      own("Settings section", id);
+      if (!SECTION_ID.test(id)) throw new Error(`Settings section "${id}" is not <owner>.<name>`);
+      const asked = o.order ?? DEFAULT_SECTION_ORDER;
+      if (typeof asked !== "number" || !Number.isFinite(asked))
+        throw new Error(`Settings section "${id}": order must be a number`);
+      // always after Kinetic's own sections: an extension orders only among extensions
+      const order = Math.max(asked, Math.max(...CORE_SECTIONS.map((c) => c.order)) + 1);
+      const title = ownKey(owner, `Settings section "${id}": title`, o.title);
+      const tab = oneOf(`Settings section "${id}": tab`, o.tab, TABS);
+      if (
+        listSections().filter((x) => x.id.startsWith(`${owner}.`)).length >=
+        EXTENSION_LIMITS.sections
+      )
+        throw new Error(`An extension has at most ${EXTENSION_LIMITS.sections} settings sections`);
+      return track(registerRuntimeSection({ id, title, tab, order }));
+    },
+    registerSetting(setting) {
+      running();
+      const def = settingOf(owner, setting);
+      if (
+        listSettings().filter((d) => d.id.startsWith(`${owner}.`)).length >=
+        EXTENSION_LIMITS.settings
+      )
+        throw new Error(`An extension has at most ${EXTENSION_LIMITS.settings} settings`);
+      return track(registerRuntimeSetting(def));
+    },
+    settings: Object.freeze({
+      get: (id: string) => readOnly(getValue(readable(owner, id))),
+      subscribe(id: string, onChange: () => void): Unregister {
+        const key = readable(owner, id);
+        const call = guarded(onChange, `settings.subscribe of "${owner}"`);
+        let last = getValue(key);
+        let on = true;
+        const unsub = subscribeSettings(() => {
+          const next = getValue(key);
+          if (Object.is(next, last)) return;
+          last = next;
+          // in a microtask, never inside the change: a callback that sets a value again
+          // can't recurse, and Kinetic's own listeners have all run first
+          queueMicrotask(() => {
+            if (on) call();
+          });
+        });
+        // also when the extension stops: a change already queued is then never delivered
+        return track(() => {
+          on = false;
+          unsub();
+        });
+      },
+      async set(id: string, value: unknown): Promise<void> {
+        running();
+        // own ids only: never Kinetic's, never another extension's
+        if (typeof id !== "string" || !id.startsWith(`${owner}.`))
+          throw new Error(`Setting "${String(id)}" must start with "${owner}."`);
+        try {
+          await setValue(id, value, `extension:${owner}`);
+        } catch (e) {
+          // a value main couldn't save is said once, as for Kinetic's own settings; a refused
+          // one (the extension's own mistake) only rejects
+          const def = listSettings().find((d) => d.id === id);
+          if (def && !(e instanceof SettingRefused)) saveFailed(def, e);
+          throw e;
+        }
+      },
+    }),
+    registerStrings(locale, entries) {
+      running();
+      return track(addStrings(owner, locale, entries));
+    },
+    t: (key, values) => ownerText(owner, key, values),
   };
   return {
     api,
     undo() {
+      disposed = true;
       for (const un of [...live].reverse()) un();
     },
   };
+}
+
+/** Says that an extension's write couldn't be saved; set by `ui/settings/feedback.ts` (which
+    needs this module's texts, so it can't be imported here). */
+let saveFailed: (def: AnySettingDef, error: unknown) => void = () => {};
+export function setSaveFailedReporter(fn: (def: AnySettingDef, error: unknown) => void): void {
+  saveFailed = fn;
 }
 
 /** The API object for `owner`. Every id it registers must start with "<owner>.". */
@@ -211,10 +904,43 @@ export interface ActivationResult {
   deactivate(): void;
 }
 
+/** Owners active now (from any `activateExtensions` call): one id never runs twice at once. */
+const activeOwners = new Set<string>();
+
+/** Reads `read()`, or gives `fallback` if it throws or isn't non-empty text (a hostile module). */
+function safely(read: () => unknown, fallback: string): string {
+  try {
+    const v = read();
+    if (typeof v === "string" && v.trim() !== "") return v;
+  } catch {
+    // the fallback
+  }
+  return fallback;
+}
+
+/** Why it failed, in words that never throw: an Error's message, else the value as text. */
+function reasonOf(e: unknown): string {
+  try {
+    return e instanceof Error ? String(e.message) : String(e);
+  } catch {
+    return "it threw a value that can't be shown";
+  }
+}
+
+/** A name to show for a module: its title (cut to 60 characters, no control characters), else its id. */
+function nameOf(ext: ExtensionModule, id: string): string {
+  // control and format characters (line breaks, bidi overrides and isolates, zero-width marks)
+  // become spaces, so a name can't reorder or hide the toast's own words
+  return safely(() => ext.title, id)
+    .slice(0, 60)
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ");
+}
+
 /**
- * Activates each module in order, as owner `<module id>`. One that throws while activating (or
- * whose `activate` returns a promise that rejects, later) has what it registered undone, leaves
- * `active` for `failed` and gets a warning toast; the others still start.
+ * Activates each module in order, as owner `<module id>`. One that can't start (its id is taken,
+ * reserved or already active, or `activate` throws, or returns a promise that rejects later) has
+ * what it registered undone, leaves `active` for `failed`, and gets a warning toast in fixed words;
+ * the reason goes to Output. The others still start, and this never throws.
  */
 export function activateExtensions(
   list: readonly ExtensionModule[],
@@ -223,31 +949,63 @@ export function activateExtensions(
   const active: string[] = [];
   const failed: { id: string; reason: string }[] = [];
   const running: { id: string; undo(): void }[] = [];
-  const fail = (ext: ExtensionModule, undo: () => void, e: unknown) => {
-    undo();
-    const reason = e instanceof Error ? e.message : String(e);
-    failed.push({ id: ext.id, reason });
-    useStore.getState().toast(`“${ext.title}” didn't start: ${reason}`, "warn");
+  const reserved = reservedOwners();
+  const fail = (ext: ExtensionModule, id: string, undo: () => void, e: unknown) => {
+    const reason = reasonOf(e).slice(0, 1000);
+    failed.push({ id, reason });
+    try {
+      undo();
+    } catch {
+      // what it registered is gone as far as it could be; the failure below is still reported
+    }
+    try {
+      const name = nameOf(ext, id);
+      useStore.getState().toast(t("extensions.failed", { extension: name }), "warn");
+      appendOutput({
+        level: "warn",
+        source: "Extensions",
+        text: `${name} didn't start: ${reason}`,
+      });
+    } catch {
+      // reporting must never stop the next extension
+    }
   };
   for (const ext of list) {
-    const { api, undo } = buildApi(ext.id, deps);
+    const id = safely(() => ext.id, "?");
+    // a built-in's id is its own only: never another module's, running or not
+    const takesBuiltIn =
+      BUILT_IN_EXTENSIONS.some((e) => e.id === id) && !BUILT_IN_EXTENSIONS.includes(ext);
+    if (reserved.has(id) || activeOwners.has(id) || takesBuiltIn) {
+      fail(ext, id, () => {}, new Error(`the id "${id}" is Kinetic's own or already in use`));
+      continue;
+    }
+    let built: ReturnType<typeof buildApi>;
+    try {
+      built = buildApi(id, deps);
+    } catch (e) {
+      fail(ext, id, () => {}, e);
+      continue;
+    }
+    const { api, undo } = built;
     let returned: unknown;
     try {
       returned = ext.activate(api);
     } catch (e) {
-      fail(ext, undo, e);
+      fail(ext, id, undo, e);
       continue;
     }
-    const entry = { id: ext.id, undo };
-    active.push(ext.id);
+    const entry = { id, undo };
+    activeOwners.add(id);
+    active.push(id);
     running.push(entry);
     if (returned instanceof Promise) {
       returned.catch((e: unknown) => {
         const i = running.indexOf(entry);
         if (i < 0) return; // already deactivated
         running.splice(i, 1);
-        active.splice(active.indexOf(ext.id), 1);
-        fail(ext, undo, e);
+        active.splice(active.indexOf(id), 1);
+        activeOwners.delete(id);
+        fail(ext, id, undo, e);
       });
     }
   }
@@ -255,7 +1013,10 @@ export function activateExtensions(
     active,
     failed,
     deactivate() {
-      for (const r of running.splice(0).reverse()) r.undo();
+      for (const r of running.splice(0).reverse()) {
+        activeOwners.delete(r.id);
+        r.undo();
+      }
     },
   };
 }

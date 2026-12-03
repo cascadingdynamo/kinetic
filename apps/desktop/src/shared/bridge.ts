@@ -3,13 +3,23 @@
  * namespace per feature; main implements each, the UI only calls. Shared by main, preload and UI,
  * so it holds types only (no Node, no electron).
  */
-import type { Problem } from "@kinetic/project";
+import type { OperationCall, Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
-import type { Settings } from "./settings-schema.js";
+import type { OpenCause } from "./project-error.js";
+import type { ProjectWriteProblem } from "./project-write.js";
+import type { ImportResult, PreviousValue, SettingsFileProblem } from "./settings-transfer.js";
+import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
+/** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
+export interface ProjectWriteExact {
+  before: string;
+  after: string;
+}
+
 export interface ProjectPayload {
   dir: string;
   name: string;
@@ -18,6 +28,33 @@ export interface ProjectPayload {
   problems: Problem[];
   changed: string[];
   reason: "open" | "reload" | "gone";
+  /** The project prefs (`prefs` in project.json, unknown ids kept), when project.json could be
+      read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
+      keeps the prefs it has, as it keeps the last good project. */
+  prefs?: Record<string, unknown>;
+  /** How many of the app's own writes to project.json (`project.applyOperation`) had finished
+      before this payload's files were read, counted per open. A payload read before the newest
+      write the page has had answered is older than what the page shows: its `prefs` are not
+      used. Main asks for a reload after every write and tries a failed one once more; if that
+      fails too, the next change to the files reloads. Absent on a payload that read nothing. */
+  writes?: number;
+  /** The project-local prefs (`.kinetic/prefs.json`, unknown ids kept), on an open payload only:
+      main reads them before it sends the open, so the page's first frame of the project has them
+      ({} when there are none or the file can't be used). */
+  localPrefs?: Record<string, unknown>;
+}
+
+/**
+ * Why "Show Safe Zones Folder" couldn't show the folder: `reason` and `fix` in plain English for
+ * Output (English by design), and `step`, what to do, which the page says in its own language
+ * (owner decision 3: main sends keys, never text, for what the window shows).
+ */
+export interface FolderFailure {
+  reason: string;
+  fix: string;
+  step:
+    | { key: "allowWriting" | "makeIt" | "openIt"; folder: string }
+    | { key: "removeLink" | "moveFile" | "restart" };
 }
 
 /**
@@ -26,8 +63,18 @@ export interface ProjectPayload {
  * goes to Output. Without it the failure is an application issue.
  */
 export type OpenResult = { ok: true } | OpenFailure;
-/** A failed open: `project` marks the user's own problem (see shared/project-error.ts). */
-export type OpenFailure = { ok: false; message: string; project?: true };
+/**
+ * A failed open: `message` in English for Output; `project` marks the user's own problem (see
+ * shared/project-error.ts); `dir` the folder; `cause`, for the user's own problem, why, which the
+ * start screen says in the window's language (main sends no words for it, owner decision 3).
+ */
+export type OpenFailure = {
+  ok: false;
+  message: string;
+  project?: true;
+  dir?: string;
+  cause?: OpenCause;
+};
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
 export interface LastSession {
@@ -51,15 +98,54 @@ export interface KineticBridge {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
   };
+  /**
+   * Settings of user and machine scope (settings.json, machine.json), keyed by setting id
+   * (docs/guide/settings.md). Values come as stored: read each through `resolveValue`.
+   */
   settings: {
-    get(): Promise<Settings>;
-    update(patch: Partial<Settings>): Promise<void>;
-    /** A one-line notice for the user, given once (later calls return null): a settings file
-        that was reset or couldn't be read, or the window having been restarted after a crash. */
-    notice(): Promise<string | null>;
+    /** Every stored value of both files, unknown and bad ones included. */
+    all(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
+    /** Stores `value` as given. Rejects, storing nothing, for a core id in the wrong scope, a value
+        its schema refuses (the message is the check's strings key, if it has one), an unknown
+        `kinetic.` id, a malformed id, or a value that isn't plain JSON of at most 64 KiB. */
+    set(scope: "user" | "machine", id: string, value: unknown): Promise<void>;
+    /** Removes the stored value, so the default applies. */
+    reset(scope: "user" | "machine", id: string): Promise<void>;
+    /** Calls `cb` after each accepted `set` or `reset`, and once (no `id`) after an import or its
+        undo; returns the unsubscribe function. */
+    onChanged(cb: (scope: "user" | "machine", id?: string) => void): () => void;
+    /** The next notice for the user, each given once (null when none is left): a settings file
+        that was reset or couldn't be read, or the window having been restarted after a crash.
+        Call until null; each is its own toast (`noticeText`). */
+    notice(): Promise<Notice | null>;
     /** Calls `cb` with each notice main has for the user while the page runs (e.g. settings
         couldn't be saved); returns the unsubscribe function. */
-    onNotice(cb: (text: string) => void): () => void;
+    onNotice(cb: (notice: Notice) => void): () => void;
+    /** Asks where to save (the dialog asks before replacing a file), then writes the user's
+        non-default user-scope settings there (docs/guide/settings.md). Machine settings, state
+        and project prefs are never written. */
+    exportTo(): Promise<{ path: string } | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Asks for a file (at most 1 MiB) and imports the settings in it, each id checked on its
+        own: only ids in the file change, all in one write. Skipped ids come with their reason. */
+    importFrom(): Promise<ImportResult | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Undoes one import: `previous` must be that import's answer (once). Settings changed
+        since the import keep their value and are listed in `left`. Rejects for any other list, or
+        if the write fails. */
+    restore(previous: PreviousValue[]): Promise<{ left: string[] }>;
+  };
+  /** The interface languages (docs/guide/strings.md): this build's language files. */
+  strings: {
+    /** The language codes this build has a file for, sorted; English always. */
+    locales(): Promise<string[]>;
+    /** One language's texts by key; null for English, an unknown code or a file that can't be
+        used (missing, over 1 MiB, invalid JSON, a value that isn't text). */
+    load(code: string): Promise<Record<string, string> | null>;
+  };
+  /** What the app remembers on its own (state.json): window, recent projects, layout, hints. */
+  state: {
+    get(): Promise<AppState>;
+    /** Merges `patch` (known fields only) and saves it. Rejects, changing nothing, on a bad value. */
+    update(patch: Partial<AppState>): Promise<void>;
   };
   diagnostics: {
     /** Whether the last window session ended badly; answers once per launch, then crashed:false. */
@@ -105,7 +191,7 @@ export interface KineticBridge {
     /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
         missing. Takes no path. Resolves to null when it opened, else to why not and what to do
         (both fit to show). */
-    showSafeZonesFolder(): Promise<{ reason: string; fix: string } | null>;
+    showSafeZonesFolder(): Promise<FolderFailure | null>;
   };
   clipboard: {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects
@@ -139,6 +225,29 @@ export interface KineticBridge {
     }): Promise<{ file: string; line: number } | null>;
     /** The path of a file or folder the user dropped on the window ("" if it has none). */
     pathForFile(file: File): string;
+    /**
+     * Runs an operation on the open project's project.json (an undoable change, hard rule 3) and
+     * gives the call that undoes it. Refused with a problem to show (`projectWriteText`) when no
+     * project is open, project.json has errors or can't be written, or the operation refuses;
+     * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
+     * Rejects (nothing written) for a malformed call. `write` numbers the write within the open
+     * project (see `ProjectPayload.writes`). `exact` (from an earlier answer, given back with its
+     * inverse) makes an undo byte for byte while project.json is as that write left it. Docs:
+     * docs/guide/settings.md.
+     */
+    applyOperation(
+      call: OperationCall,
+      exact?: ProjectWriteExact,
+    ): Promise<
+      | { inverse: OperationCall; write: number; exact?: ProjectWriteExact }
+      | { problem: ProjectWriteProblem; reason?: string }
+    >;
+    /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
+    localPrefs(): Promise<Record<string, unknown>>;
+    /** Stores one project-local pref (undefined removes it) and gives every value now stored.
+        Rejects, storing nothing, when no project is open, the id or value is refused (as for
+        `settings.set`), or the file can't be written (the message is a strings key). */
+    setLocalPref(id: string, value: unknown): Promise<Record<string, unknown>>;
   };
 }
 

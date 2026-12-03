@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { KineticApi, Unregister } from "../../src/ui/extension-api/index.js";
 import { getPanel, minOf, tabBadgeOf } from "../../src/ui/panels/registry.js";
+import { text } from "./text.js";
 
 const offs: Unregister[] = [];
 afterEach(() => {
@@ -20,7 +21,7 @@ describe("api.registerPanel", () => {
     const api = createKineticApi("ext");
     const off = api.registerPanel({
       id: "ext.panel",
-      title: "Ext",
+      title: text(api, "Ext"),
       component: Panel,
       defaultPlacement: "right",
     });
@@ -38,7 +39,7 @@ describe("api.registerPanel", () => {
     const api = createKineticApi("ext");
     const panel = {
       id: "other.x",
-      title: "X",
+      title: text(api, "X"),
       component: Panel,
       defaultPlacement: "left" as const,
     };
@@ -52,7 +53,7 @@ describe("api.registerPanel", () => {
     offs.push(
       api.registerPanel({
         id: "ext.badged",
-        title: "Badged",
+        title: text(api, "Badged"),
         component: Panel,
         defaultPlacement: "left",
         tabBadge: OwnerFace,
@@ -67,7 +68,7 @@ describe("api.registerPanel", () => {
     offs.push(
       api.registerPanel({
         id: "ext.plain",
-        title: "Plain",
+        title: text(api, "Plain"),
         component: Panel,
         defaultPlacement: "left",
       }),
@@ -79,7 +80,7 @@ describe("api.registerPanel", () => {
     const api = createKineticApi("ext");
     const panel = {
       id: "ext.extra",
-      title: "Extra",
+      title: text(api, "Extra"),
       component: Panel,
       defaultPlacement: "right" as const,
       scrollCheckOptOut: "sneaked in",
@@ -95,7 +96,7 @@ describe("api.registerPanel", () => {
     const api = createKineticApi("ext");
     const base = {
       id: "ext.bad",
-      title: "Bad",
+      title: text(api, "Bad"),
       component: Panel,
       defaultPlacement: "left" as const,
     };

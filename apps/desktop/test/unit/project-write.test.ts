@@ -1,0 +1,409 @@
+/**
+ * Writing project.json (plan Task 10): `applyProjectOperation` reads the file fresh, refuses a
+ * file with errors, writes only what the operation changed, never overwrites an edit made on disk
+ * meanwhile, and replaces the file atomically (temp file, flush, rename) through a symlink with its
+ * mode kept. Every test works in its own temp folder.
+ */
+import {
+  chmodSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { rename as realRename, writeFile as realWriteFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  applyProjectOperation,
+  forgetProjectBytes,
+  KEEP_TOTAL_BYTES,
+  projectBytesKept,
+  rememberBytes,
+} from "../../src/main/project-write.js";
+import { checkScopedWrite } from "../../src/main/settings.js";
+import { defineSetting } from "../../src/shared/settings/define.js";
+
+const example = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../../examples/hello-short/project.json",
+);
+const SAMPLE = readFileSync(example, "utf8");
+
+let dir: string;
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "kinetic-project-write-"));
+});
+afterEach(() => {
+  chmodSync(dir, 0o755);
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const file = () => join(dir, "project.json");
+const read = () => readFileSync(file(), "utf8");
+const set = (id: string, value?: unknown) => ({
+  type: "setProjectPref",
+  payload: value === undefined ? { id } : { id, value },
+});
+/** chmod does not stop root, and Windows has no POSIX modes. */
+const noChmod = process.platform === "win32" || process.getuid?.() === 0;
+
+/** The text with the prefs member (and the comma before it) cut out. */
+function withoutPrefs(text: string): string {
+  return text.replace(/,\s*"prefs": \{[^}]*\}/, "");
+}
+
+describe("applyProjectOperation", () => {
+  it("adds the pref and leaves every other byte of a hand-written file alone", async () => {
+    const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
+    writeFileSync(file(), tabs);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toEqual({ inverse: set("test.prefs.flag"), exact: expect.any(Object) });
+    const out = read();
+    expect(JSON.parse(out).prefs).toEqual({ "test.prefs.flag": true });
+    expect(withoutPrefs(out)).toBe(tabs);
+  });
+
+  it("applies the inverse to give back the file byte for byte", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    if (!("inverse" in r)) throw new Error("refused");
+    const back = await applyProjectOperation(dir, r.inverse);
+    expect("inverse" in back).toBe(true);
+    expect(read()).toBe(SAMPLE);
+  });
+
+  it("refuses a project.json that isn't valid JSON, and leaves it as it was", async () => {
+    const broken = `${SAMPLE.slice(0, 40)}`;
+    writeFileSync(file(), broken);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
+    expect(read()).toBe(broken);
+  });
+
+  it("refuses a project.json with schema errors, and leaves it as it was", async () => {
+    const bad = SAMPLE.replace('"fps": 30', '"fps": "fast"');
+    writeFileSync(file(), bad);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.hasErrors" } });
+    expect(read()).toBe(bad);
+  });
+
+  it("writes a project whose clips use its own components (main doesn't build them)", async () => {
+    const own = SAMPLE.replace('"component": "Gradient"', '"component": "MyOwnTitle"');
+    writeFileSync(file(), own);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect("inverse" in r).toBe(true);
+  });
+
+  it("refuses bytes that aren't UTF-8, so other members can't be damaged", async () => {
+    // an invalid byte inside a string, so the file is otherwise valid JSON
+    const text = Buffer.from(SAMPLE.replace('"Background"', '"Bxckground"'));
+    text[text.indexOf("Bxckground") + 1] = 0xff;
+    writeFileSync(file(), text);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+    expect(readFileSync(file()).equals(text)).toBe(true);
+  });
+
+  it("refuses a missing project.json", async () => {
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.unreadable" } });
+  });
+
+  it("keeps an edit made on disk after the app loaded the project, and adds the pref", async () => {
+    writeFileSync(file(), SAMPLE);
+    // the user's editor saved a change before this call: the file is read fresh
+    const edited = SAMPLE.replace('"durationFrames": 450', '"durationFrames": 300');
+    writeFileSync(file(), edited);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect("inverse" in r).toBe(true);
+    const out = JSON.parse(read());
+    expect(out.settings.durationFrames).toBe(300);
+    expect(out.prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it("an editor saving between the read and the rename: runs again on the new text", async () => {
+    writeFileSync(file(), SAMPLE);
+    const edited = SAMPLE.replace('"durationFrames": 450', '"durationFrames": 300');
+    let saves = 0;
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
+      writeFile: async (path, data) => {
+        // the editor saves once, while Kinetic writes its temp file
+        if (saves++ === 0) await realWriteFile(file(), edited);
+        await realWriteFile(path, data);
+      },
+    });
+    expect("inverse" in r).toBe(true);
+    const out = read();
+    expect(JSON.parse(out).settings.durationFrames).toBe(300);
+    expect(JSON.parse(out).prefs).toEqual({ "test.prefs.flag": true });
+    expect(withoutPrefs(out)).toBe(edited);
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a file that keeps changing is refused, and the last outside edit stays", async () => {
+    writeFileSync(file(), SAMPLE);
+    let n = 0;
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
+      writeFile: async (path, data) => {
+        n++;
+        await realWriteFile(
+          file(),
+          SAMPLE.replace('"durationFrames": 450', `"durationFrames": ${n}`),
+        );
+        await realWriteFile(path, data);
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.changedOutside" } });
+    expect(JSON.parse(read()).settings.durationFrames).toBe(n);
+    expect(JSON.parse(read()).prefs).toBeUndefined();
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a failed rename leaves the old file whole and no temp file behind", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
+      rename: async () => {
+        throw Object.assign(new Error("no space"), { code: "ENOSPC" });
+      },
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.failed" } });
+    expect(read()).toBe(SAMPLE);
+    expect(readdirSync(dir)).toEqual(["project.json"]);
+  });
+
+  it("retries a rename Windows reports busy, then writes", async () => {
+    writeFileSync(file(), SAMPLE);
+    let tries = 0;
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true), {
+      rename: async (from, to) => {
+        if (tries++ < 2) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        await realRename(from, to);
+      },
+    });
+    expect("inverse" in r).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.flag": true });
+  });
+
+  it.skipIf(noChmod)("refuses a read-only project.json and leaves it alone", async () => {
+    writeFileSync(file(), SAMPLE);
+    chmodSync(file(), 0o444);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+    expect(read()).toBe(SAMPLE);
+    expect(statSync(file()).mode & 0o777).toBe(0o444);
+  });
+
+  it.skipIf(noChmod)(
+    "a folder Kinetic can't write in: refused as read-only, the file unchanged",
+    async () => {
+      writeFileSync(file(), SAMPLE);
+      chmodSync(dir, 0o555);
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect(r).toMatchObject({ problem: { key: "project.write.readOnly" } });
+      chmodSync(dir, 0o755);
+      expect(read()).toBe(SAMPLE);
+    },
+  );
+
+  it.skipIf(noChmod)("keeps the file's mode", async () => {
+    writeFileSync(file(), SAMPLE);
+    chmodSync(file(), 0o640);
+    await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(statSync(file()).mode & 0o777).toBe(0o640);
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "writes through a symlinked project.json: the link stays, its target changes",
+    async () => {
+      const real = join(dir, "real");
+      mkdirSync(real);
+      writeFileSync(join(real, "project.json"), SAMPLE);
+      const proj = join(dir, "proj");
+      mkdirSync(proj);
+      symlinkSync(join(real, "project.json"), join(proj, "project.json"));
+      const r = await applyProjectOperation(proj, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      expect(lstatSync(join(proj, "project.json")).isSymbolicLink()).toBe(true);
+      expect(JSON.parse(readFileSync(join(real, "project.json"), "utf8")).prefs).toEqual({
+        "test.prefs.flag": true,
+      });
+    },
+  );
+
+  it("a change whose undo would be refused names the pref (no confirmation)", async () => {
+    writeFileSync(
+      file(),
+      SAMPLE.replace(/\n}\s*$/, ',\n  "prefs": {\n    "test.prefs.big": 1e400\n  }\n}\n'),
+    );
+    const before = read();
+    const r = await applyProjectOperation(dir, set("test.prefs.big"));
+    expect(r).toMatchObject({
+      problem: { key: "project.write.undoImpossible", id: "test.prefs.big" },
+    });
+    expect(read()).toBe(before);
+  });
+
+  it("a prefs member that isn't an object refuses writes with its own problem", async () => {
+    const odd = SAMPLE.replace(/\n}\s*$/, ',\n  "prefs": []\n}\n');
+    writeFileSync(file(), odd);
+    const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.prefsNotObject" } });
+    expect(read()).toBe(odd);
+  });
+
+  it("any other refusal is a generic problem with the reason for the log", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("Not An Id", true));
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect((r as { reason: string }).reason).toMatch(/id/i);
+    expect(read()).toBe(SAMPLE);
+  });
+
+  it("two calls at once in one process: both changes land", async () => {
+    writeFileSync(file(), SAMPLE);
+    const [a, b] = await Promise.all([
+      applyProjectOperation(dir, set("test.prefs.a", 1)),
+      applyProjectOperation(dir, set("test.prefs.b", 2)),
+    ]);
+    expect("inverse" in a && "inverse" in b).toBe(true);
+    expect(JSON.parse(read()).prefs).toEqual({ "test.prefs.a": 1, "test.prefs.b": 2 });
+    expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);
+  });
+
+  it("a change whose undo main would refuse (a hand-written value failing its schema) is refused first", async () => {
+    // a core project setting whose stored value is a number from 0 to 10
+    const core = [
+      defineSetting({
+        id: "kinetic.video.level",
+        section: "video",
+        scope: "project",
+        kind: { type: "number", min: 0, max: 10, step: 1 },
+        default: 2,
+        title: "settings.section.video",
+        since: "0.7.0",
+      }),
+    ];
+    const hand = SAMPLE.replace(
+      /\n}\s*$/,
+      ',\n  "prefs": {\n    "kinetic.video.level": "huge"\n  }\n}\n',
+    );
+    writeFileSync(file(), hand);
+    const r = await applyProjectOperation(dir, set("kinetic.video.level", 3), {}, (inverse) => {
+      const p = inverse.payload as { id: string; value?: unknown };
+      try {
+        checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined, core);
+        return null;
+      } catch (e) {
+        return e instanceof Error ? e.message : String(e);
+      }
+    });
+    expect(r).toMatchObject({
+      problem: { key: "project.write.undoImpossible", id: "kinetic.video.level" },
+    });
+    expect(read()).toBe(hand);
+  });
+
+  it("a throwing inverse check is a problem, not a throw, and the next call still runs", async () => {
+    writeFileSync(file(), SAMPLE);
+    const r = await applyProjectOperation(dir, set("test.prefs.a", 1), {}, () => {
+      throw new Error("checker broke");
+    });
+    expect(r).toMatchObject({ problem: { key: "project.write.refused" } });
+    expect((r as { reason: string }).reason).toMatch(/checker broke/);
+    expect(read()).toBe(SAMPLE);
+    const next = await applyProjectOperation(dir, set("test.prefs.b", 2));
+    expect("inverse" in next).toBe(true);
+  });
+});
+
+describe("undo is byte for byte while the file is as the change left it (I2)", () => {
+  /** Applies `call`, then its inverse with the answer's `exact`; returns the file after each. */
+  async function doThenUndo(start: string, call: ReturnType<typeof set>) {
+    writeFileSync(file(), start);
+    const r = await applyProjectOperation(dir, call);
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const changed = read();
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    return { changed, undone: read(), redo: u };
+  }
+  const project = (prefs: string) => SAMPLE.replace(/\n}\s*$/, `,\n  "prefs": ${prefs}\n}\n`);
+
+  const cases: [string, string, ReturnType<typeof set>][] = [
+    [
+      "a reset in the middle keeps the key order",
+      '{ "acme.a.a": 1, "acme.a.b": 2, "acme.a.c": 3 }',
+      set("acme.a.b"),
+    ],
+    [
+      "a reset of the only pref brings prefs back as written",
+      '{\n    "acme.a.b" : true\n  }',
+      set("acme.a.b"),
+    ],
+    ["a pre-existing empty prefs stays", "{}", set("acme.a.b", 1)],
+    ["1e5 stays 1e5", '{ "acme.a.b": 1e5 }', set("acme.a.b", 2)],
+    ["escapes stay as written", '{ "acme.a.b": "caf\\u00e9 \\/ x" }', set("acme.a.b", "plain")],
+    [
+      "an inline object stays inline",
+      '{ "acme.a.b": {"x":1,"y":[1,2]} }',
+      set("acme.a.b", { x: 2, y: [] }),
+    ],
+  ];
+  for (const [name, prefs, call] of cases)
+    it(name, async () => {
+      const start = project(prefs);
+      const { changed, undone } = await doThenUndo(start, call);
+      expect(changed).not.toBe(start);
+      expect(undone).toBe(start);
+    });
+
+  it("redo after an exact undo is exact too", async () => {
+    const start = project('{ "acme.a.b": 1e5 }');
+    const { changed, redo } = await doThenUndo(start, set("acme.a.b", 2));
+    if (!("inverse" in redo)) throw new Error("refused");
+    await applyProjectOperation(dir, redo.inverse, {}, undefined, redo.exact);
+    expect(read()).toBe(changed);
+  });
+
+  it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {
+    writeFileSync(file(), project('{ "acme.a.b": 1e5 }'));
+    const r = await applyProjectOperation(dir, set("acme.a.b", 2));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    writeFileSync(file(), read().replace('"prefs"', '"x-note": "hullo",\n  "prefs"'));
+    await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
+    expect(read()).toContain('"x-note": "hullo"');
+  });
+});
+
+describe("the bytes an exact undo keeps (M6)", () => {
+  it("are at most 32 MiB in all, the oldest dropped first, and forgotten when the project closes", () => {
+    forgetProjectBytes();
+    expect(KEEP_TOTAL_BYTES).toBe(32 * 1024 * 1024);
+    const big = (fill: number) => Buffer.alloc(12 * 1024 * 1024, fill);
+    for (const fill of [1, 2, 3]) rememberBytes(big(fill));
+    expect(projectBytesKept().bytes).toBeLessThanOrEqual(KEEP_TOTAL_BYTES);
+    expect(projectBytesKept().count).toBe(2);
+    forgetProjectBytes();
+    expect(projectBytesKept()).toEqual({ count: 0, bytes: 0 });
+  });
+
+  it("an undo after the project closed (its bytes forgotten) runs the operation instead", async () => {
+    writeFileSync(file(), SAMPLE.replace(/\n}\s*$/, ',\n  "prefs": { "acme.a.b": 1e5 }\n}\n'));
+    const r = await applyProjectOperation(dir, set("acme.a.b", 2));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    forgetProjectBytes();
+    await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
+    expect(read()).toContain('"acme.a.b": 100000');
+  });
+});

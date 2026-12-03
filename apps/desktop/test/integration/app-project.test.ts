@@ -3,13 +3,14 @@
  * a second launch. Set KINETIC_LOOK_SHOTS=<folder> to save screenshots.
  */
 import { spawn } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const example = join(desktopDir, "..", "..", "examples", "hello-short");
@@ -19,7 +20,7 @@ const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 const temp = (): string => {
   const d = mkdtempSync(join(tmpdir(), "kinetic-open-"));
@@ -45,7 +46,7 @@ describe("opening a project", () => {
   it("no last project → start screen with Open and Recent, and no example button", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
-    expect(await app.ui(buttons)).toEqual(["Open project…"]);
+    expect(await app.ui(buttons)).toEqual(["Open Project…"]);
     expect(
       await app.ui(
         "[...document.querySelectorAll('[data-start-screen] button, [data-start-screen] a')].filter(b => /example/i.test(b.textContent + ' ' + (b.getAttribute('aria-label') ?? '') + ' ' + (b.title ?? ''))).length",
@@ -58,16 +59,16 @@ describe("opening a project", () => {
     await shot(app, "task-9-start-screen.png");
   });
 
-  it("opening hello-short → title 'hello-short · Kinetic', recent has it, relaunch reopens it", async () => {
+  it("opening hello-short → title 'hello-short – Kinetic', recent has it, relaunch reopens it", async () => {
     const userDataDir = temp();
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
     await app.ui(`window.kinetic.project.open(${JSON.stringify(example)}).then(() => 0)`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
-    const settings = (await app.ui("window.kinetic.settings.get()")) as {
+    const settings = (await app.ui("window.kinetic.state.get()")) as {
       recent: string[];
       lastProject: string;
     };
@@ -81,7 +82,7 @@ describe("opening a project", () => {
 
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
   });
@@ -95,6 +96,8 @@ describe("opening a project", () => {
       ok: false,
       message: "No project.json in this folder",
       project: true,
+      dir: empty,
+      cause: "noProjectJson",
     });
     expect(await app.ui(START)).toBe(true);
   });
@@ -104,10 +107,12 @@ describe("opening a project", () => {
     app = await launchApp({ size: [1280, 800], userDataDir, folder: example });
     await until(app, `!${START}`);
     // Through the File menu, as a user would.
-    await app.ui("[...document.querySelectorAll('.k-menubar-btn')][0].click()");
+    await app.ui(
+      "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'File').click()",
+    );
     await until(app, "!!document.querySelector('[role=menu]')");
     await app.ui(
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close project')).click()",
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.startsWith('Close Project')).click()",
     );
     await until(app, START);
     expect(await app.title()).toBe("Kinetic");
@@ -131,7 +136,7 @@ describe("a project that won't open, with the start screen up", () => {
   it("from the command line: the error shows on the start screen, in Output, and in no toast", async () => {
     app = await launchApp({ size: [1280, 800], folder: join(temp(), "gone") });
     await until(app, START);
-    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    await until(app, `${ERROR}?.textContent.includes("Check that the folder still exists")`);
     expect(await app.ui(`${ERROR}.getAttribute('role')`)).toBe("alert");
     expect(await app.ui(TOASTS)).toBe("");
     // Not seen yet: Output is behind the start screen.
@@ -153,7 +158,7 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
     await until(app, `!!${ERROR}`);
     expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
     expect(await app.ui(PLACES)).toBe(before);
     expect(await app.ui("document.activeElement?.classList.contains('k-start-recent-item')")).toBe(
       true,
@@ -176,15 +181,18 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
     await until(app, `!!${ERROR}`);
     const ALERTS = "[...document.querySelectorAll('[data-start-screen] [role=alert]')]";
-    await until(app, `${ALERTS}.some(a => a.textContent.includes("This folder doesn't exist"))`);
+    await until(
+      app,
+      `${ALERTS}.some(a => a.textContent.includes("Check that the folder still exists"))`,
+    );
     expect(await app.ui("document.querySelector('.k-start-recent-item [role=alert]')")).toBeNull();
     expect(
       await app.ui(
-        `${ALERTS}.filter(a => a.textContent.includes("This folder doesn't exist")).length`,
+        `${ALERTS}.filter(a => a.textContent.includes("Check that the folder still exists")).length`,
       ),
     ).toBe(1);
     expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
     expect(await app.ui(RECTS)).toBe(before);
   });
 
@@ -195,16 +203,16 @@ describe("a project that won't open, with the start screen up", () => {
     app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
     await until(app, `!${START}`);
     await app.quit();
-    rmSync(dir, { recursive: true, force: true });
+    removeTestDir(dir);
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
-    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    await until(app, `${ERROR}?.textContent.includes("Check that the folder still exists")`);
     expect(await app.ui(TOASTS)).toBe("");
   });
 });
 
 describe("dropping a folder", () => {
-  it("dropping exactly one folder shows 'Open project' overlay and opens it; a file shows nothing", async () => {
+  it("dropping exactly one folder shows 'Open Project' overlay and opens it; a file shows nothing", async () => {
     app = await launchApp({ size: [1280, 800] });
     await until(app, START);
 
@@ -238,13 +246,13 @@ describe("dropping a folder", () => {
     // after the page had drawn what the drag made.
     expect(await dragOver([example])).toBe(true);
     expect(await app.ui("document.querySelector('.k-drop-title')?.textContent")).toBe(
-      "Open project",
+      "Open Project",
     );
     await shot(app, "task-9-drop-overlay.png");
     await app.dragFiles("drop", [example]);
     await until(app, `!${DROP}`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
   });
@@ -264,7 +272,7 @@ describe("second launch", () => {
     });
     expect(code).toBe(0);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await app.folders()).toEqual([example]);

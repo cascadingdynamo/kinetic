@@ -10,6 +10,7 @@ import {
   searchCommands,
   setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
+import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
 
 const undo: (() => void)[] = [];
 function reg(c: Parameters<typeof registerCommand>[0]) {
@@ -56,11 +57,32 @@ describe("command registry", () => {
   });
 
   it("reserved shortcut throws", () => {
-    expect(RESERVED_SHORTCUTS).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "S", "Delete"]);
+    // Undo and Redo keep their keys for app.undo and app.redo only (plan Task 10)
+    expect(RESERVED_SHORTCUTS).toEqual(["Ctrl+Z", "Ctrl+Shift+Z", "Ctrl+Y", "S", "Delete"]);
     for (const s of RESERVED_SHORTCUTS) {
       expect(() => registerCommand(cmd(`r.${s}`, { shortcut: s }))).toThrow(/reserved/);
+      expect(() => registerCommand(cmd(`r.alt.${s}`, { altShortcuts: [s] }))).toThrow(/reserved/);
     }
     expect(() => registerCommand(cmd("r.shift", { shortcut: "Shift+Ctrl+Z" }))).toThrow(/reserved/);
+  });
+
+  it("app.undo and app.redo may take their keys; Ctrl+Y is a second Redo", () => {
+    reg(cmd("app.undo", { shortcut: "Ctrl+Z" }));
+    reg(cmd("app.redo", { shortcut: "Ctrl+Shift+Z", altShortcuts: ["Ctrl+Y"] }));
+    expect(matchShortcut(key("z", { ctrlKey: true }))?.id).toBe("app.undo");
+    expect(matchShortcut(key("Z", { ctrlKey: true, shiftKey: true }))?.id).toBe("app.redo");
+    expect(matchShortcut(key("y", { ctrlKey: true }))?.id).toBe("app.redo");
+    expect(() => registerCommand(cmd("app.undo2", { shortcut: "Ctrl+Y" }))).toThrow(/reserved/);
+    expect(() => registerCommand(cmd("app.redo", { shortcut: "Ctrl+Z" }))).toThrow();
+  });
+
+  it("an alternative shortcut is freed with its command, and can't take a bound key", () => {
+    reg(cmd("a.one", { shortcut: "G" }));
+    expect(() => registerCommand(cmd("a.two", { altShortcuts: ["g"] }))).toThrow(/already bound/);
+    const off = registerCommand(cmd("a.three", { altShortcuts: ["H"] }));
+    expect(matchShortcut(key("h"))?.id).toBe("a.three");
+    off();
+    expect(matchShortcut(key("h"))).toBeUndefined();
   });
 
   it("unregister frees the id and the shortcut", () => {
@@ -131,11 +153,8 @@ describe("command registry", () => {
     off();
   });
 
-  it("Space and Enter on a focused button press the button, not the shortcut", () => {
-    const play = vi.fn();
-    const stop = vi.fn();
-    reg(cmd("play", { shortcut: "Space", run: play }));
-    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+  /** Installs the handler on a fake window; returns the handler. */
+  function handlerFor(): [(e: KeyboardEvent) => void, () => void] {
     let handler: (e: KeyboardEvent) => void = () => {};
     const off = installKeyHandler({
       addEventListener: (_: string, h: (e: KeyboardEvent) => void) => {
@@ -143,18 +162,179 @@ describe("command registry", () => {
       },
       removeEventListener: () => {},
     } as unknown as Window);
-    const button = { tagName: "BUTTON" };
-    const e = key(" ", {}, button);
-    handler(e);
-    handler(key("Enter", {}, button));
-    handler(key(" ", {}, { tagName: "DIV", getAttribute: () => "menuitem" }));
+    return [(e) => handler(e), off];
+  }
+  const el = (tagName: string, attrs: Record<string, string> = {}, extra: object = {}) => ({
+    tagName,
+    type: attrs.type ?? "",
+    getAttribute: (n: string) => attrs[n] ?? null,
+    ...extra,
+  });
+
+  it("Space and Enter go to a keyboard-focused control that uses them, not the shortcut", () => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+    const [handle, off] = handlerFor();
+    const controls = [
+      el("BUTTON"),
+      el("A"),
+      el("SELECT"),
+      el("SUMMARY"),
+      el("INPUT", { type: "checkbox" }),
+      el("INPUT", { type: "radio" }),
+      ...[
+        "button",
+        "menuitem",
+        "menuitemcheckbox",
+        "option",
+        "switch",
+        "checkbox",
+        "tab",
+        "combobox",
+      ].map((role) => el("DIV", { role })),
+    ];
+    for (const c of controls) {
+      noteFocus(c, "keyboard");
+      const e = key(" ", {}, c);
+      handle(e);
+      handle(key("Enter", {}, c));
+      expect(e.preventDefault, JSON.stringify(c)).not.toHaveBeenCalled();
+    }
     expect(play).not.toHaveBeenCalled();
     expect(stop).not.toHaveBeenCalled();
-    expect(e.preventDefault).not.toHaveBeenCalled();
-    handler(key(" ", {}, { tagName: "DIV" }));
-    handler(key("Enter", {}, { tagName: "BODY" }));
+    off();
+  });
+
+  it("after a mouse click, Space and Enter on the clicked control run the shortcut (Space plays)", () => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("stop", { shortcut: "Enter", run: stop }));
+    const [handle, off] = handlerFor();
+    const clicked = [
+      el("BUTTON"),
+      el("SELECT"),
+      el("INPUT", { type: "checkbox" }),
+      el("DIV", { role: "switch" }),
+    ];
+    for (const c of clicked) {
+      noteFocus(c, "pointer");
+      const e = key(" ", {}, c);
+      handle(e);
+      handle(key("Enter", {}, c));
+      // The shortcut takes the key, so the control does not also act on it.
+      expect(e.preventDefault).toHaveBeenCalled();
+    }
+    // Focus the tracker never saw (none recorded) counts as not by keyboard.
+    handle(key(" ", {}, el("BUTTON")));
+    expect(play).toHaveBeenCalledTimes(5);
+    expect(stop).toHaveBeenCalledTimes(4);
+    off();
+  });
+
+  it("Space plays on a keyboard-focused slider or scroll region (Space means nothing there)", () => {
+    const play = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    for (const c of [
+      el("DIV", { role: "slider" }),
+      el("INPUT", { type: "range" }),
+      el("SECTION", { tabindex: "0" }),
+    ]) {
+      noteFocus(c, "keyboard");
+      handle(key(" ", {}, c));
+    }
+    expect(play).toHaveBeenCalledTimes(3);
+    off();
+  });
+
+  it("a text field takes Space and Enter however it got focus; other inputs do not block shortcuts", () => {
+    const play = vi.fn();
+    const loop = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    reg(cmd("loop", { shortcut: "L", run: loop }));
+    const [handle, off] = handlerFor();
+    for (const c of [
+      el("INPUT"),
+      el("INPUT", { type: "text" }),
+      el("INPUT", { type: "search" }),
+      el("INPUT", { type: "number" }),
+      el("TEXTAREA"),
+      el("DIV", {}, { isContentEditable: true }),
+    ]) {
+      noteFocus(c, "pointer");
+      handle(key(" ", {}, c));
+      handle(key("l", {}, c));
+    }
+    expect(play).not.toHaveBeenCalled();
+    expect(loop).not.toHaveBeenCalled();
+    const box = el("INPUT", { type: "checkbox" });
+    noteFocus(box, "pointer");
+    handle(key("l", {}, box));
+    expect(loop).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("arrows and paging keys stay with a focused native range or select", () => {
+    const step = vi.fn();
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    const [handle, off] = handlerFor();
+    for (const c of [el("INPUT", { type: "range" }), el("SELECT")]) {
+      noteFocus(c, "keyboard");
+      handle(key("ArrowRight", {}, c));
+    }
+    expect(step).not.toHaveBeenCalled();
+    // The scrub bar (a role="slider" div) has no keys of its own: the step command moves it.
+    handle(key("ArrowRight", {}, el("DIV", { role: "slider" })));
+    expect(step).toHaveBeenCalledTimes(1);
+    off();
+  });
+
+  it("a focused select keeps its type-ahead letters; date and time fields keep their keys", () => {
+    const loop = vi.fn();
+    const step = vi.fn();
+    const play = vi.fn();
+    reg(cmd("loop", { shortcut: "L", run: loop }));
+    reg(cmd("step", { shortcut: "ArrowRight", run: step }));
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    // A select, however it got focus: a letter picks an option, it does not run L.
+    for (const how of ["keyboard", "pointer"] as const) {
+      const select = el("SELECT");
+      noteFocus(select, how);
+      const e = key("l", {}, select);
+      handle(e);
+      expect(e.preventDefault).not.toHaveBeenCalled();
+    }
+    expect(loop).not.toHaveBeenCalled();
+    // A mouse-focused select still lets Space play (the Space rule).
+    const clicked = el("SELECT");
+    noteFocus(clicked, "pointer");
+    handle(key(" ", {}, clicked));
     expect(play).toHaveBeenCalledTimes(1);
-    expect(stop).toHaveBeenCalledTimes(1);
+    // Date and time fields are typed into: their arrows, digits and letters stay with them.
+    for (const type of ["date", "time", "month", "week", "datetime-local"]) {
+      const f = el("INPUT", { type });
+      noteFocus(f, "keyboard");
+      handle(key("ArrowRight", {}, f));
+      handle(key("l", {}, f));
+    }
+    expect(step).not.toHaveBeenCalled();
+    expect(loop).not.toHaveBeenCalled();
+    off();
+  });
+
+  it("inside an open dialog, plain shortcuts stay off whatever has focus", () => {
+    const play = vi.fn();
+    reg(cmd("play", { shortcut: "Space", run: play }));
+    const [handle, off] = handlerFor();
+    const inDialog = el("BUTTON", {}, { closest: (q: string) => (q === "dialog" ? {} : null) });
+    noteFocus(inDialog, "pointer");
+    handle(key(" ", {}, inDialog));
+    handle(key(" ", {}, el("DIV", {}, { closest: () => ({}) })));
+    expect(play).not.toHaveBeenCalled();
     off();
   });
 
@@ -253,7 +433,7 @@ describe("command failures", () => {
   });
 });
 
-describe("palette-only commands (menu: false)", () => {
+describe("palette-only commands (owner, Task 11 re-review)", () => {
   it("a command with menu: false is in the palette but in no menu-bar menu", () => {
     reg(cmd("s.open"));
     reg(cmd("s.paletteOnly", { menu: false }));
@@ -261,8 +441,77 @@ describe("palette-only commands (menu: false)", () => {
     expect(searchCommands("paletteOnly").map((c) => c.id)).toContain("s.paletteOnly");
   });
 
-  it("a menu holding only palette-only commands has nothing to list", () => {
+  it("a menu holding only palette-only commands doesn't show in the menu bar", () => {
     reg({ ...cmd("s.helpOnly", { menu: false }), category: "Help" as const });
     expect(menuCommands("Help").map((c) => c.id)).toEqual([]);
+  });
+
+  it("Export and Import Settings are palette commands only, in no menu", async () => {
+    vi.stubGlobal("window", { kinetic: {} });
+    try {
+      const { registerDefaultCommands } = await import("../../src/ui/commands/defaults.js");
+      undo.push(registerDefaultCommands());
+      const inMenus = (["File", "Edit", "View", "Window", "Help", "Settings"] as const).flatMap(
+        (c) => menuCommands(c).map((x) => x.id),
+      );
+      expect(inMenus).not.toContain("app.settings.export");
+      expect(inMenus).not.toContain("app.settings.import");
+      // Settings itself is in the Kinetic menu (the "Settings" category), not in File
+      expect(menuCommands("Settings").map((x) => x.id)).toEqual(["app.settings"]);
+      expect(menuCommands("File").map((x) => x.id)).not.toContain("app.settings");
+      const found = searchCommands("Settings").map((c) => c.id);
+      expect(found).toEqual(expect.arrayContaining(["app.settings.export", "app.settings.import"]));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("Full Screen's check", () => {
+  it("asks main once when a burst of resizes ends, not on every resize", async () => {
+    vi.useFakeTimers();
+    let onResize: (() => void) | undefined;
+    const asked = vi.fn(async () => true);
+    vi.stubGlobal("window", {
+      kinetic: { window: { isFullScreen: asked } },
+      addEventListener: (type: string, f: () => void) => {
+        if (type === "resize") onResize = f;
+      },
+      removeEventListener: () => {},
+    });
+    try {
+      const { registerDefaultCommands, isFullScreen } = await import(
+        "../../src/ui/commands/defaults.js"
+      );
+      undo.push(registerDefaultCommands());
+      expect(asked).toHaveBeenCalledTimes(1); // at start
+      for (let i = 0; i < 30; i++) {
+        onResize?.();
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(asked).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(asked).toHaveBeenCalledTimes(2);
+      expect(isFullScreen()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the shortcut list (?)", () => {
+  it("names each group's section by its heading (aria-labelledby, the words said once)", async () => {
+    reg(cmd("s.open", { shortcut: "Ctrl+O" }));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
+    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const section = /<section ([^>]*)>\s*<h3 ([^>]*)>/.exec(html);
+    expect(section, html).not.toBeNull();
+    const labelledBy = /aria-labelledby="([^"]+)"/.exec(section?.[1] ?? "")?.[1];
+    expect(section?.[1]).not.toContain("aria-label=");
+    expect(labelledBy).toBeDefined();
+    expect(section?.[2]).toContain(`id="${labelledBy}"`);
   });
 });

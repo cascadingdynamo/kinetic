@@ -272,15 +272,63 @@ export function joinStrings(text: string): string {
         const parts = [...items.matchAll(new RegExp(lit, "g"))].map((m) => m[0].slice(1, -1));
         return JSON.stringify(parts.join(sep ?? ","));
       })
-      // "a".concat("b", t): the literals side by side join
-      .replace(/(["'`])\s*\.concat\(\s*(["'`])/g, "")
-      .replace(/(["'`])\s*\+\s*\1/g, "")
-      .replace(/(["'`])\s*\+\s*(["'`])/g, "")
       .replace(/\$\{\s*(["'])([^"'`$]*)\1\s*\}/g, "$2")
       .replace(/(["'`]),\s*(["'`])\s*\]\s*\.join\(\s*(["'`])\s*\3\s*\)/g, "$1$2]");
-    if (next === out) return out;
-    out = next;
+    const merged = mergeLiterals(next);
+    if (merged === out) return out;
+    out = merged;
   }
+}
+
+/** A string or template literal, or a run of anything else (one quote alone when unmatched). */
+const PIECE = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|[^"'`]+|["'`]/g;
+const isLiteral = (piece: string): boolean =>
+  piece.length >= 2 && /^["'`]$/.test(piece[0] as string) && piece.endsWith(piece[0] as string);
+
+/** A literal's contents, re-escaped for a literal quoted with `quote`. */
+function requote(literal: string, quote: string): string {
+  const from = literal[0];
+  const body = literal.slice(1, -1);
+  if (from === quote) return body;
+  let out = "";
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i] as string;
+    if (c === "\\") {
+      out += c + (body[i + 1] ?? "");
+      i++;
+    } else if (c === quote || (quote === "`" && c === "$" && body[i + 1] === "{")) out += `\\${c}`;
+    else out += c;
+  }
+  return out;
+}
+
+/** Two literals as one: a template if either is one, else a double-quoted string. */
+function mergeTwo(a: string, b: string): string {
+  const q = a[0] === "`" || b[0] === "`" ? "`" : a[0] === b[0] ? (a[0] as string) : '"';
+  return q + requote(a, q) + requote(b, q) + q;
+}
+
+/**
+ * One pass, literal by literal: `"a" + "b"` and `"a".concat("b", t)` (the literals side by side)
+ * join, whatever their quote kinds. A match never starts inside a literal, so `.join("+")` stays.
+ */
+function mergeLiterals(text: string): string {
+  const pieces = text.match(PIECE) ?? [];
+  let out = "";
+  for (let i = 0; i < pieces.length; i++) {
+    let piece = pieces[i] as string;
+    if (isLiteral(piece))
+      while (
+        i + 2 < pieces.length &&
+        /^\s*(?:\+|\.concat\()\s*$/.test(pieces[i + 1] as string) &&
+        isLiteral(pieces[i + 2] as string)
+      ) {
+        piece = mergeTwo(piece, pieces[i + 2] as string);
+        i += 2;
+      }
+    out += piece;
+  }
+  return out;
 }
 
 /** JS escapes read as the characters they stand for: `\x62`, `\u0062`, `\u{62}`. */
@@ -437,4 +485,448 @@ export function kitClasses(): Set<string> {
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Text: the literal-text guard (strings-literals.test.ts) and the key-usage check
+// (strings-usage.test.ts). docs/guide/strings.md, "The literal-text guard".
+// ---------------------------------------------------------------------------------------------
+
+/** A piece of text the scanners found: the source line it starts on, and the text itself. */
+export interface TextHit {
+  line: string;
+  text: string;
+  /**
+   * Where `textLiterals` found it: a JSX attribute, an object key's value (a registry entry may
+   * hold a key there), or a call's argument, an assignment or a pushed part.
+   */
+  where?: "attr" | "key" | "call";
+}
+
+/** The strings-key shape (plan Global Constraints): dotted, lower-case first letter. */
+export const KEY_SHAPE = /^[a-z][a-zA-Z0-9-]*(\.[a-zA-Z0-9-]+)+$/;
+
+/** A literal's own words: every `${…}` part and escape (`\n`) removed. */
+export function literalWords(text: string): string {
+  return text.replace(/\$\{[^}]*\}/g, " ").replace(/\\./g, " ");
+}
+
+/** True when a literal shows words: it holds a letter and is not a strings key. */
+export function hasText(text: string): boolean {
+  return /\p{L}/u.test(literalWords(text)) && !KEY_SHAPE.test(text);
+}
+
+/** Script source as every text scanner reads it: comments blanked, escapes read, pieces joined. */
+function prepare(src: string): string {
+  return joinStrings(decodeJs(stripComments(src, "ts")));
+}
+
+/** The whole line that holds `index`. */
+function lineAt(text: string, index: number): string {
+  const start = text.lastIndexOf("\n", index - 1) + 1;
+  const end = text.indexOf("\n", index);
+  return text.slice(start, end === -1 ? text.length : end);
+}
+
+const STRING_LITERAL = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
+
+/** Index just past the quoted literal that starts at `i` (`"`, `'` or a template). */
+function skipLiteral(text: string, i: number): number {
+  const q = text[i];
+  let j = i + 1;
+  while (j < text.length) {
+    const c = text[j];
+    if (c === "\\") j += 2;
+    else if (c === q) return j + 1;
+    else if (q === "`" && c === "$" && text[j + 1] === "{") j = skipBalanced(text, j + 2, "}");
+    else if (q !== "`" && c === "\n") return j;
+    else j++;
+  }
+  return text.length;
+}
+
+const CLOSE: Record<string, string> = { "(": ")", "[": "]", "{": "}" };
+
+/** Index just past the `close` that ends the JS expression starting at `i` (strings skipped). */
+function skipBalanced(text: string, i: number, close: string): number {
+  let j = i;
+  while (j < text.length) {
+    const c = text[j] as string;
+    if (c === '"' || c === "'" || c === "`") j = skipLiteral(text, j);
+    else if (c in CLOSE) j = skipBalanced(text, j + 1, CLOSE[c] as string);
+    else if (c === close) return j + 1;
+    else j++;
+  }
+  return text.length;
+}
+
+/** The previous non-space character before `i`, or "" at the start. */
+function prevChar(text: string, i: number): string {
+  let j = i - 1;
+  while (j >= 0 && /\s/.test(text[j] as string)) j--;
+  return j < 0 ? "" : (text[j] as string);
+}
+
+/**
+ * Whether the `<` at `i` starts a JSX element: a letter or `>` follows, and what comes before is
+ * not a value (so `useState<string>(…)` and `a < b` are not elements).
+ */
+function startsJsx(text: string, i: number): boolean {
+  if (!/[A-Za-z>]/.test(text[i + 1] ?? "")) return false;
+  // a generic arrow function: <T,>(a: T) => a, <T extends X>(…)
+  if (/^<[A-Za-z_$][\w$]*\s*(?:,|extends\b)/.test(text.slice(i, i + 80))) return false;
+  const before = prevChar(text, i);
+  if (before === "" || "(,=?:[{};&|>!".includes(before)) return true;
+  return /\b(?:return|yield|default)\s*$/.test(text.slice(Math.max(0, i - 12), i));
+}
+
+interface JsxScan {
+  /** Text between tags, and literals that are children (`{"Save"}`, `{a ? "On" : "Off"}`). */
+  texts: { index: number; text: string }[];
+  /** Attributes with a value: the name and where the value is (quotes or braces excluded). */
+  attrs: { name: string; start: number; end: number }[];
+  /** `text` from `a` to `b` with every JSX element inside that range blanked (newlines kept). */
+  own: (a: number, b: number) => string;
+}
+
+/** Literals of an expression that are its value: whole, or a branch of `?:`, `??`, `||`, `&&`. */
+function valueLiterals(expr: string, offset: number): { index: number; text: string }[] {
+  const out: { index: number; text: string }[] = [];
+  for (const m of expr.matchAll(STRING_LITERAL)) {
+    const at = m.index ?? 0;
+    const before = expr.slice(0, at).trimEnd();
+    const after = expr.slice(at + m[0].length).trimStart();
+    // a value starts the expression, follows ?, :, ??, || or &&, or opens a group (not a call)
+    const opensValue =
+      before === "" ||
+      /(?:\?|:|\?\?|\|\||&&|\+)$/.test(before) ||
+      /(?:^|[^\w$)\]\s])\s*\($/.test(before);
+    const closesValue = after === "" || /^(?::|\)|\?\?|\|\||\+)/.test(after);
+    if (opensValue && closesValue) out.push({ index: offset + at, text: m[0].slice(1, -1) });
+  }
+  return out;
+}
+
+/** Walks TSX: JS, JSX elements, attributes and children, recording texts and attributes. */
+function scanJsx(text: string): JsxScan {
+  const n = text.length;
+  /** Elements met in JS code (an expression): their literals are their own, not the expression's. */
+  const nested: [number, number][] = [];
+  /** Child expressions (`{…}` between tags), read once the walk is done. */
+  const pending: [number, number][] = [];
+  const own = (a: number, b: number): string => {
+    let out = text.slice(a, b);
+    for (const [x, y] of nested)
+      if (x >= a && y <= b)
+        out =
+          out.slice(0, x - a) + out.slice(x - a, y - a).replace(/[^\n]/g, " ") + out.slice(y - a);
+    return out;
+  };
+  const scan: JsxScan = { texts: [], attrs: [], own };
+
+  const js = (from: number, close: string): number => {
+    let i = from;
+    while (i < n) {
+      const c = text[i] as string;
+      if (c === '"' || c === "'" || c === "`") i = skipLiteral(text, i);
+      else if (c in CLOSE) i = js(i + 1, CLOSE[c] as string);
+      else if (close !== "" && c === close) return i + 1;
+      else if (c === "<" && startsJsx(text, i)) {
+        const end = element(i);
+        nested.push([i, end]);
+        i = end;
+      } else i++;
+    }
+    return n;
+  };
+
+  const children = (from: number): number => {
+    let i = from;
+    while (i < n) {
+      const start = i;
+      while (i < n && text[i] !== "<" && text[i] !== "{") i++;
+      const run = text.slice(start, i);
+      if (run.trim() !== "") {
+        const lead = run.length - run.trimStart().length;
+        scan.texts.push({ index: start + lead, text: run.trim().replace(/\s+/g, " ") });
+      }
+      if (i >= n) return n;
+      if (text[i] === "{") {
+        const end = js(i + 1, "}");
+        pending.push([i + 1, end - 1]);
+        i = end;
+      } else if (text[i + 1] === "/") {
+        const end = text.indexOf(">", i);
+        return end === -1 ? n : end + 1;
+      } else if (startsJsxChild(i)) i = element(i);
+      else i++;
+    }
+    return n;
+  };
+
+  const startsJsxChild = (i: number): boolean => /[A-Za-z>]/.test(text[i + 1] ?? "");
+
+  const element = (from: number): number => {
+    let i = from + 1;
+    if (text[i] === ">") return children(i + 1);
+    const name = /^[A-Za-z_$][\w$.:-]*/.exec(text.slice(i))?.[0] ?? "";
+    i += name.length;
+    while (i < n) {
+      while (i < n && /\s/.test(text[i] as string)) i++;
+      if (text.startsWith("/>", i)) return i + 2;
+      if (text[i] === ">") return children(i + 1);
+      if (text[i] === "{") {
+        i = js(i + 1, "}");
+        continue;
+      }
+      const attr = /^[\w$:-]+/.exec(text.slice(i))?.[0];
+      if (!attr) {
+        i++;
+        continue;
+      }
+      i += attr.length;
+      while (i < n && /\s/.test(text[i] as string)) i++;
+      if (text[i] !== "=") continue;
+      i++;
+      while (i < n && /\s/.test(text[i] as string)) i++;
+      const c = text[i];
+      if (c === '"' || c === "'") {
+        const end = skipLiteral(text, i);
+        scan.attrs.push({ name: attr, start: i, end });
+        i = end;
+      } else if (c === "{") {
+        const end = js(i + 1, "}");
+        scan.attrs.push({ name: attr, start: i + 1, end: end - 1 });
+        i = end;
+      } else if (c === "<") i = element(i);
+    }
+    return n;
+  };
+
+  js(0, "");
+  // a child expression is read with its nested elements blanked: those report their own text
+  for (const [a, b] of pending) scan.texts.push(...valueLiterals(own(a, b), a));
+  return scan;
+}
+
+/** HTML entities (`&times;`, `&#8230;`) are symbols, not words. */
+const ENTITY = /&(?:[a-zA-Z]+|#\d+|#x[0-9a-fA-F]+);/g;
+
+/**
+ * Text a TSX file shows between JSX tags (a run split over lines is one text), and string or
+ * template literals that are JSX children (`{"Save"}`, `` {`Saved ${n}`} ``, and the branches of
+ * `{on ? "On" : "Off"}`). Only runs that hold a letter (entities aside) are returned.
+ */
+export function jsxTexts(src: string): TextHit[] {
+  const text = prepare(src);
+  return scanJsx(text)
+    .texts.filter((t) => /\p{L}/u.test(literalWords(t.text).replace(ENTITY, "")))
+    .map((t) => ({ line: lineAt(text, t.index), text: t.text }));
+}
+
+/** JSX attributes whose value is shown text. */
+export const TEXT_PROPS = [
+  "title",
+  "aria-label",
+  "ariaLabel",
+  "aria-valuetext",
+  "ariaValueText",
+  "aria-description",
+  "ariaDescription",
+  "aria-roledescription",
+  "ariaRoleDescription",
+  "aria-placeholder",
+  "ariaPlaceholder",
+  "placeholder",
+  "label",
+  "hint",
+  "tooltip",
+  "alt",
+  "legend",
+  "heading",
+  "children",
+  "text",
+  "content",
+  "valueText",
+];
+/**
+ * Object keys whose value is shown text: the props above except `alt` and `content` (as keys they
+ * are a key map and CSS), and these.
+ */
+export const TEXT_KEYS = ["description", "message", "what", "fix", "disabledReason"];
+const OBJECT_TEXT_KEYS = [
+  ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),
+  ...TEXT_KEYS,
+];
+/** Calls whose arguments are shown text (`window.confirm(`, `deps.notify(` too). */
+export const TEXT_CALLS = ["toast", "notice", "confirm", "alert", "fail", "notify", "setError"];
+/** Arrays whose pushed parts are shown text (`parts.push("project.json reloaded")`). */
+export const TEXT_ARRAYS = ["parts"];
+/** A `t(` call just before a literal: the literal is a key, read by keyCalls. */
+const KEY_ARG = /(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(\s*$/;
+
+/** An open list of string literal type arguments just before a literal: `Text<`, `Text<"tooltip" | `. */
+const TYPE_ARG = /(?<![\w$])[A-Z][\w$]*<\s*(?:"[^"\\]*"\s*\|\s*)*$/;
+
+/** Literals in a value (an attribute's, an object key's or an argument's) except comparisons. */
+function literalsIn(
+  text: string,
+  where: NonNullable<TextHit["where"]>,
+  start: number,
+  end: number,
+  value: string = text.slice(start, end),
+): TextHit[] {
+  const out: TextHit[] = [];
+  for (const m of value.matchAll(STRING_LITERAL)) {
+    const at = m.index ?? 0;
+    const before = value.slice(0, at).trimEnd();
+    const after = value.slice(at + m[0].length).trimStart();
+    if (/[!=]==?$/.test(before) || /^[!=]==?/.test(after)) continue;
+    if (KEY_ARG.test(value.slice(0, at))) continue;
+    // a type argument (`label: Text<"label">`, a kit prop's slot) names a slot: no text
+    if (TYPE_ARG.test(value.slice(0, at))) continue;
+    out.push({ line: lineAt(text, start + at), text: m[0].slice(1, -1), where });
+  }
+  return out;
+}
+
+/**
+ * `text` with every `console.*(…)` and `appendOutput(…)` call blanked: debug output and Output log
+ * lines, English by design (owner decision 3), never app text.
+ */
+function withoutConsole(text: string): string {
+  let out = text;
+  for (const m of text.matchAll(/(?<![\w$.])(?:console\s*\.\s*\w+|appendOutput)\s*\(/g)) {
+    const start = m.index ?? 0;
+    const end = skipBalanced(text, start + m[0].length, ")");
+    out = out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, " ") + out.slice(end);
+  }
+  return out;
+}
+
+/** End of a value that starts at `i`: the first `,` `;` or closing bracket at depth 0. */
+function valueEnd(text: string, i: number): number {
+  let j = i;
+  while (j < text.length) {
+    const c = text[j] as string;
+    if (c === '"' || c === "'" || c === "`") j = skipLiteral(text, j);
+    else if (c in CLOSE) j = skipBalanced(text, j + 1, CLOSE[c] as string);
+    else if (",;)]}".includes(c)) return j;
+    else j++;
+  }
+  return text.length;
+}
+
+/**
+ * Every string or template literal given as shown text, with where it was found:
+ * - "attr": the value of a TEXT_PROPS attribute (`title="Open"`, `aria-label={"Close"}`,
+ *   `title={"Open " + name}`, `valueText={(v) => \`${v} percent\`}`);
+ * - "key": the value of an OBJECT_TEXT_KEYS key (`label: "Interface size"`, `"label": …`);
+ * - "call": the first argument of a TEXT_CALLS call (`toast(`, `.toast(`, `confirm(`…), a value
+ *   assigned to `textContent`, `innerText` or `document.title`, and a part pushed to `parts`.
+ * Key-shaped literals are returned too (the usage check reads those as keys). Not returned: a
+ * literal compared with `===`, a `t("…")` argument (keyCalls reads it), and anything inside a
+ * `console.*(…)` or `appendOutput(…)` call.
+ */
+export function textLiterals(src: string): TextHit[] {
+  const text = withoutConsole(prepare(src));
+  const out: TextHit[] = [];
+  const jsx = scanJsx(text);
+  for (const a of jsx.attrs)
+    if (TEXT_PROPS.includes(a.name))
+      out.push(...literalsIn(text, "attr", a.start, a.end, jsx.own(a.start, a.end)));
+  const keys = OBJECT_TEXT_KEYS.map((k) => k.replace(/-/g, "\\-")).join("|");
+  for (const m of text.matchAll(new RegExp(`(?<![\\w$.-])(["']?)(?:${keys})\\1\\s*:(?!:)`, "g"))) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "key", start, valueEnd(text, start)));
+  }
+  for (const m of text.matchAll(new RegExp(`(?<![\\w$])(?:${TEXT_CALLS.join("|")})\\s*\\(`, "g"))) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "call", start, valueEnd(text, start)));
+  }
+  const pushed = new RegExp(`(?<![\\w$])(?:${TEXT_ARRAYS.join("|")})\\s*\\.\\s*push\\s*\\(`, "g");
+  for (const m of text.matchAll(pushed)) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "call", start, skipBalanced(text, start, ")") - 1));
+  }
+  const assigned = /(?:\.\s*(?:textContent|innerText)|(?<![\w$.])document\s*\.\s*title)\s*=(?!=)/g;
+  for (const m of text.matchAll(assigned)) {
+    const start = (m.index ?? 0) + m[0].length;
+    out.push(...literalsIn(text, "call", start, valueEnd(text, start)));
+  }
+  return out;
+}
+
+/** Literal text in CSS: a `content` declaration whose quoted value holds a letter. */
+export function cssTexts(css: string): TextHit[] {
+  return cssDeclarations(css)
+    .filter((d) => d.prop === "content" && /["'][^"']*\p{L}/u.test(d.value))
+    .map((d) => ({ line: d.line, text: d.value }));
+}
+
+/**
+ * Every `t(` call (`api.t(` too): its key when the first argument is one plain string literal,
+ * else null (a computed key: `t(key)`, `` t(`a.${b}`) ``). A declaration whose first parameter
+ * has a type (`t(key: string): ApiText;`) is not a call.
+ */
+export function keyCalls(src: string): { line: string; key: string | null }[] {
+  const text = prepare(src);
+  const out: { line: string; key: string | null }[] = [];
+  for (const m of text.matchAll(/(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(/g)) {
+    const start = (m.index ?? 0) + m[0].length;
+    // `t("a.b" as StringKey)` names its key: the cast changes nothing
+    const arg = text
+      .slice(start, valueEnd(text, start))
+      .trim()
+      .replace(/\s+as\s+[\w$.]+$/, "");
+    // a declaration (`t(key: string, …): ApiText;` in the API file) is no call
+    if (/^[\w$]+\??\s*:/.test(arg)) continue;
+    const lit = /^(["'`])((?:(?!\1)[^\\])*)\1$/.exec(arg);
+    const key =
+      lit && !(lit[1] === "`" && (lit[2] as string).includes("${")) ? (lit[2] as string) : null;
+    out.push({ line: lineAt(text, m.index ?? 0), key });
+  }
+  return out;
+}
+
+/**
+ * Code that builds or re-cases text instead of using one message. Scripts: `.join(` with a
+ * non-empty literal separator, calls to `plural(`, `pluralize(` or `count(`, a choice on 1
+ * (`n === 1 ? "" : "s"`, `n === 1 ? "clip" : "clips"`, `n > 1 ? …`), words glued with " · " in a
+ * literal (`` `${name} · Kinetic` ``), `.toUpperCase(`, `.toLowerCase(` and their locale forms,
+ * and a `textTransform` style. CSS: a `text-transform` other than `none`. The scan cannot tell
+ * text from, say, a cache key: those are opt-outs with their reason.
+ */
+export function textBuilders(
+  src: string,
+  kind: "ts" | "css" = "ts",
+): { line: string; what: string }[] {
+  if (kind === "css")
+    return cssDeclarations(src)
+      .filter((d) => d.prop === "text-transform" && d.value.toLowerCase() !== "none")
+      .map((d) => ({ line: d.line, what: `text-transform: ${d.value}` }));
+  const text = prepare(src);
+  const out: { index: number; what: string }[] = [];
+  const add = (re: RegExp, what: (m: RegExpMatchArray) => string): void => {
+    for (const m of text.matchAll(re)) out.push({ index: m.index ?? 0, what: what(m) });
+  };
+  add(
+    /\.\s*join\(\s*(["'`])((?:(?!\1)[^\\\n]|\\.)+)\1\s*\)/g,
+    (m) => `join(${m[1]}${m[2]}${m[1]})`,
+  );
+  add(/(?<![\w$.])(plural|pluralize|count)\s*\(/g, (m) => `${m[1]}(`);
+  const lit = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/.source;
+  add(
+    new RegExp(`(?:[!=]==?|[<>]=?)\\s*1\\s*\\?\\s*(?:${lit})\\s*:\\s*(?:${lit})`, "g"),
+    () => "a choice on 1",
+  );
+  add(new RegExp(lit, "g"), (m) =>
+    /\p{L}/u.test(literalWords(m[0])) && / · /.test(m[0]) ? "glue" : "",
+  );
+  add(/\.\s*(to(?:Locale)?(?:Upper|Lower)Case)\s*\(/g, (m) => `${m[1]}(`);
+  add(/\btextTransform\s*(?::|=(?!=))\s*(?!["'`]none["'`])\S/g, () => "textTransform");
+  return out
+    .filter((o) => o.what !== "")
+    .sort((a, b) => a.index - b.index)
+    .map((o) => ({ line: lineAt(text, o.index), what: o.what }));
 }

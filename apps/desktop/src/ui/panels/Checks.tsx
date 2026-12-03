@@ -6,6 +6,7 @@
  */
 import "./checks.css";
 import { useSyncExternalStore } from "react";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { type CheckEntry, checkCounts, listChecks, subscribeChecks } from "../checks/registry.js";
 import { AlertIcon, ErrorIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
@@ -15,7 +16,8 @@ import { RowButton } from "../look/kit/RowButton.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 
-const SEVERITY = { error: "Error", warning: "Warning" } as const;
+const severityWord = (severity: "error" | "warning"): UiText<"status"> =>
+  severity === "error" ? t("checks.severity.error") : t("checks.severity.warning");
 
 interface RowProps {
   severity: "error" | "warning";
@@ -27,7 +29,7 @@ interface RowProps {
 }
 
 function Row({ severity, message, where, onOpen, attrs }: RowProps) {
-  const label = SEVERITY[severity];
+  const label = severityWord(severity);
   const body = (
     <>
       <span className="k-check-sev">
@@ -49,13 +51,23 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   return (
     <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
-        <RowButton
-          className="k-check-row k-check-row--press"
-          onClick={onOpen}
-          label={`${label}: ${message}${where ? `. ${where}` : ""}. Open in editor`}
-        >
-          {body}
-        </RowButton>
+        <Tooltip title={t("checks.row.open")}>
+          <RowButton
+            className="k-check-row k-check-row--press"
+            onClick={onOpen}
+            label={
+              where
+                ? t("checks.row.nameWhere", {
+                    severity: label,
+                    message: userText(message),
+                    where: userText(where),
+                  })
+                : t("checks.row.name", { severity: label, message: userText(message) })
+            }
+          >
+            {body}
+          </RowButton>
+        </Tooltip>
       ) : (
         <div className="k-check-row">{body}</div>
       )}
@@ -63,11 +75,11 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   );
 }
 
-function summary(errors: number, warnings: number): string {
-  const e = errors === 1 ? "1 error" : `${errors} errors`;
-  const w = warnings === 1 ? "1 warning" : `${warnings} warnings`;
-  if (errors > 0 && warnings > 0) return `${e}, ${w}`;
-  return errors > 0 ? e : w;
+function summary(errors: number, warnings: number): UiText<"status"> {
+  if (errors > 0 && warnings > 0) return t("checks.summary.both", { errors, warnings });
+  return errors > 0
+    ? t("checks.summary.errors", { errors })
+    : t("checks.summary.warnings", { warnings });
 }
 
 /** Ungrouped rows first (errors before warnings, otherwise in source order), then groups in order of first appearance. */
@@ -104,11 +116,7 @@ export function ChecksPanel() {
   if (list.length === 0) {
     return (
       <div className="k-panel" data-panel-body="checks">
-        <EmptyState
-          tone="ok"
-          title="All checks pass"
-          body="Errors in project.json and in your components show up here."
-        />
+        <EmptyState tone="ok" title={t("checks.empty.title")} hint={t("checks.empty.hint")} />
       </div>
     );
   }
@@ -138,14 +146,17 @@ export function ChecksPanel() {
       </div>
       <div className="k-checks-scroll">
         {ungrouped.length > 0 && (
-          <ul className="k-checks-list" aria-label="Project checks">
+          <ul className="k-checks-list" aria-label={t("checks.list")}>
             {ungrouped.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
           </ul>
         )}
         {groups.map(([id, g]) => (
           <section key={id} className="k-checks-clip" data-check-group={id}>
             <h3 className="k-checks-clip-title">{g.title}</h3>
-            <ul className="k-checks-list" aria-label={`Checks in ${g.title}`}>
+            <ul
+              className="k-checks-list"
+              aria-label={t("checks.group", { group: userText(g.title) })}
+            >
               {g.rows.map((p, i) => rowFor(p, `${p.sourceId}:${i}`))}
             </ul>
           </section>

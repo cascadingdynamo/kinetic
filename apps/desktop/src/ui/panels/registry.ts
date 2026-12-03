@@ -4,11 +4,14 @@
  * ("Show Live Checks"), the presets and layout validation. A panel reads and writes only the store.
  */
 import { createElement, type FC, type ReactElement } from "react";
+import type { UiText } from "../../shared/strings/index.js";
 
 export type Placement = "left" | "centre" | "right" | "bottom";
 
 export interface PanelDef<P extends object = object> {
   id: string;
+  /** Its name: `t()` of a `panel.*` key for Kinetic's own (the literal-text guard finds anything
+      else), an extension's `api.t` text (the host refuses any other). */
   title: string;
   component: FC<P>;
   /** Passed to `component` by the dock. */
@@ -33,6 +36,9 @@ export interface PanelDef<P extends object = object> {
    */
   tabBadge?: FC<P>;
 }
+
+/** A panel's title as the kit takes it (a tab, a menu row): a reviewed name (see `title`). */
+export const panelName = (title: string): UiText<"title"> => title as UiText<"title">;
 
 /** The minimum of a panel that sets none: a tab strip plus a little body. */
 export const DEFAULT_PANEL_MIN: Readonly<{ width: number; height: number }> = Object.freeze({

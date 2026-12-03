@@ -17,7 +17,7 @@ import {
 
 const SHOTS = process.env.KINETIC_SHOTS_DIR;
 const SIZE: [number, number] = [1280, 800];
-const LABEL = "Sandbox off. Install the .deb for full protection.";
+const LABEL = "Sandbox off; install the .deb for full protection";
 const BADGE = '[data-status="sandbox"]';
 
 let app: AppHarness | undefined;
@@ -40,7 +40,7 @@ async function start(args?: string[]): Promise<AppHarness> {
 /** Where every status bar item is (the sandbox badge's own slot left out). */
 const layout = (a: AppHarness) =>
   a.ui(`[...document.querySelectorAll('.k-statusbar-left > *, .k-statusbar-right > *')]
-    .filter((el) => el.dataset.statusSlot !== 'sandboxStatus.status')
+    .filter((el) => el.dataset.statusSlot !== 'sandbox-status.status')
     .map((el) => { const r = el.getBoundingClientRect(); return [r.left, r.width, r.top]; })`);
 
 describe("sandbox badge", () => {
@@ -65,7 +65,7 @@ describe("sandbox badge", () => {
 
     // Clear any toast (the layout suggestion) so the screenshot shows only the status bar.
     await a.ui(
-      `document.querySelectorAll('.k-toast [aria-label="Dismiss"]').forEach((b) => b.click()); true`,
+      `document.querySelectorAll('.k-toast [aria-label="Close"]').forEach((b) => b.click()); true`,
     );
     await tabInto(a, BADGE);
     expect(await a.ui("document.activeElement.matches(':focus-visible')")).toBe(true);

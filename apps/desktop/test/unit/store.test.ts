@@ -1,6 +1,7 @@
 import type { Problem } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { userText } from "../../src/shared/strings/index.js";
 import { allProblems, useStore } from "../../src/ui/store.js";
 
 function payload(over: Partial<ProjectPayload> = {}, duration = 100): ProjectPayload {
@@ -108,7 +109,7 @@ describe("store", () => {
     s().applyPayload(payload());
     s().applyPayload(payload({ load: null, reason: "gone" }));
     expect(s().project).not.toBeNull();
-    expect(s().problems.map((p) => p.message)).toContain("project folder is gone");
+    expect(s().problems.map((p) => p.message)).toContain("Project folder is gone.");
     expect(s().problems.map((p) => p.code)).toContain("project-folder-gone");
   });
 
@@ -161,10 +162,14 @@ describe("store", () => {
     s().applyPayload(payload({ load: broken, reason: "reload" }));
     expect(s().project?.durationFrames).toBe(100);
     expect(s().problems.map((p) => p.code)).toEqual(["schema"]);
+    // E17: what failed, then what to do
+    expect(s().problems[0]?.message).toBe(
+      "Project settings are invalid. Set fps and durationFrames in project.json.",
+    );
   });
 
   it("toasts add and dismiss", () => {
-    s().toast("hi");
+    s().toast(userText("hi"));
     const [t] = s().toasts;
     expect(t?.text).toBe("hi");
     s().dismissToast(t?.id ?? -1);

@@ -33,12 +33,20 @@ const TIMERS: Record<string, string> = {
   HOVER_DELAY_MS: "how long the pointer rests on a control before its tooltip opens",
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",
+  RESIZE_SETTLE_MS:
+    "how long the window must stop resizing before Full Screen's check is asked of main again",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",
   NOTE_MS: "how long a short note (Copied) stays beside the Output actions",
   DEFAULT_FRAME_TIMEOUT_MS: "how long one frame may draw before the preview worker restarts",
   DEFAULT_STALL_TIMEOUT_MS: "how long the preview worker may make no progress before it fails",
   SNAP_GRACE_MS: "wait after the ghost's snap-back transition before it is removed",
   ANNOUNCE_GAP_MS: "least time between two screen-reader announcements of a changing text",
+  CLEAR_MS:
+    "how long a live region stays empty before a repeated text goes back in, so it is said again",
+  LOAD_WAIT_MS:
+    "how long the first render waits for the stored settings before it uses the defaults",
+  LANGUAGE_WAIT_MS:
+    "how long the first render waits for the language file before it renders in English",
   SLIDE_GRACE_MS: "fallback if transitionend never fires after a panel slide",
   FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
   FIRST_WAIT_MS:

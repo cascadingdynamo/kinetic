@@ -3,7 +3,7 @@
  * `kinetic render-frame` writes (both run the same render-worker module).
  */
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
 import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const tmpRoot = mkdtempSync(join(tmpdir(), "kinetic-preview-"));
@@ -20,7 +20,7 @@ const FRAME = 120;
 let app: AppHarness | undefined;
 afterAll(async () => {
   await app?.quit();
-  rmSync(tmpRoot, { recursive: true, force: true });
+  removeTestDir(tmpRoot);
 });
 
 /** Runs `kinetic render-frame` and returns the decoded PNG. */

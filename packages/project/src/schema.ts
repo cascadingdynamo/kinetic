@@ -57,6 +57,8 @@ export const projectSchema = z.looseObject({
   settings: settingsSchema,
   assets: z.array(assetSchema),
   tracks: z.array(z.discriminatedUnion("kind", [visualTrackSchema, audioTrackSchema])),
+  // `prefs` (ADR 0009) is not in the schema: it is checked loosely in the rules pass, where a
+  // non-object is a warning and is ignored, never an error that stops the project opening.
 });
 
 export interface Settings {
@@ -112,4 +114,6 @@ export interface Project {
   settings: Settings;
   assets: Asset[];
   tracks: Track[];
+  /** Project prefs by setting id (`setProjectPref`); absent when there are none. */
+  prefs?: Record<string, unknown>;
 }

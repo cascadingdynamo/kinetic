@@ -7,6 +7,7 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { userText } from "../../src/shared/strings/index.js";
 import { AlertIcon, IconSizeProvider } from "../../src/ui/look/icons.js";
 import { Badge } from "../../src/ui/look/kit/Badge.js";
 import { EmptyState } from "../../src/ui/look/kit/EmptyState.js";
@@ -30,7 +31,7 @@ describe("icon size context", () => {
   });
   it("IconButton lg gives its icon lg; sm and md leave it md", () => {
     const html = (size: "sm" | "md" | "lg") =>
-      renderToStaticMarkup(h(IconButton, { icon: icon(), label: "x", size }));
+      renderToStaticMarkup(h(IconButton, { icon: icon(), label: userText("x"), size }));
     expect(cls(html("lg"))).toBe("k-icon k-icon--lg");
     expect(cls(html("sm"))).toBe("k-icon");
     expect(cls(html("md"))).toBe("k-icon");
@@ -45,7 +46,7 @@ describe("icon size context", () => {
     expect(cls(renderToStaticMarkup(h(StatusItem, { icon: icon(), children: "1" })))).toBe(
       "k-icon k-icon--sm",
     );
-    expect(cls(renderToStaticMarkup(h(EmptyState, { icon: icon(), title: "t" })))).toBe(
+    expect(cls(renderToStaticMarkup(h(EmptyState, { icon: icon(), title: userText("t") })))).toBe(
       "k-icon k-icon--lg",
     );
   });

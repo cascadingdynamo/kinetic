@@ -44,7 +44,7 @@ Dependencies point **down only**. Never sideways, never up.
 1. Time is measured in **integer frames**, never fractional seconds.
 2. All edits go through **operations** (from milestone 3 on). No ad-hoc changes.
 3. Never change project data silently. Every change is an operation that can be undone.
-4. The pre-commit hook runs `npm run check:fast`; run the full `npm run check` (adds integration tests) before finishing any piece of work.
+4. The pre-commit hook runs `npm run check:fast`; run the full `npm run check` (adds integration tests) at least once every 3 tasks of a plan and after its final task; in between, `check:fast` plus the integration files the change touches.
 5. Write the failing test first, then the code.
 
 ## Extension points (where each kind of change plugs in)
@@ -62,6 +62,8 @@ Adding to one of these must not need edits elsewhere.
 | Feature that should work like an outside extension (status item, check source, panel + command) | **Extension API** (kineticApi 0.x, `apps/desktop/src/ui/extension-api/index.ts`); in-tree extensions live in `apps/desktop/src/ui/extensions/<name>/` and may import only their own folder, that file, the kit (`apps/desktop/src/ui/look/kit/`), the icons (`apps/desktop/src/ui/look/icons.tsx`) and React; never the store, layout, registries, bridge or another extension (`npm run arch` enforces it) |
 | Different docking library | **`layout` module** |
 | Project format changes | **`schemaVersion` + migrations** |
+| New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
+| New UI text | **Strings file** (`apps/desktop/src/shared/strings/en.ts`) |
 
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
@@ -69,12 +71,14 @@ Adding to one of these must not need edits elsewhere.
 - **Check source** (feeds Live Checks): in an extension, call `api.registerCheckSource({ id, get, subscribe })` with an id starting `<owner>.`. Add a contract test. Guide: `docs/guide/app-shell.md`.
 - **Status item:** in an extension, call `api.registerStatusItem({ id, side, order, component })`. The model is `apps/desktop/src/ui/extensions/check-count/`. Guide: `docs/guide/app-shell.md`.
 - **Component or effect:** add a file defining its props schema and render function. Register it in the component registry. Add a golden-frame test. Do not touch the renderer.
-- **Edit operation:** define `{ schema, validate, apply, invert }` in one file and register it in the operation registry. Test apply, reject, and undo (undo gives back the original).
+- **Edit operation:** define `{ schema, validate, apply, invert }` in one file in `packages/project/src/operations/` and add it to the operation registry (`packages/project/src/operations/registry.ts`). Test apply, reject, and undo (undo gives back the original).
 - **Encoder:** implement the Encoder interface in its own file (feed frames and audio in, get a file out). Register it by format name. Test with a short fixture and check duration, size, fps.
 - **Clip source:** implement the clip source interface in the engine (how to say what a frame looks like at frame N). Register it by `type`. Add resolve tests and a golden frame.
 - **AI backend:** implement `AgentBackend` in its own file. Select it in settings. Never call a specific AI from the UI directly.
 - **Docking library:** keep all library calls inside the `layout` module. Swap its internals, keep its public functions.
-- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file.
+- **Format change:** bump `schemaVersion`, add a migration from the previous version, and add a migration test with an old sample file. An optional, additive member that older readers keep untouched (such as `prefs`) needs no bump; see `docs/decisions/0009-settings-registry.md`.
+- **New setting:** `defineSetting` in `apps/desktop/src/shared/settings/core.ts`. From an extension: `api.registerSetting({ id: "<owner>.<section>.<name>", section, scope, kind, default, title })` (its own section through `api.registerSettingsSection`; title keys are its own), read with `api.settings.get`, written with `api.settings.set` (own ids only); add a contract test. Never a field in a schema or a hand-built dialog section. Test the default, that an invalid value is rejected, reset, and that it is listed in the generated doc. Guide: `docs/guide/settings.md`.
+- **New UI text:** a key in `apps/desktop/src/shared/strings/en.ts` with its slot and translator note; never a literal. From an extension: an in-tree one adds its keys there under its owner id and reads them with `api.t`; any other calls `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })` (each entry must pass the copy lint) and then `api.t`. Panel and command titles and toasts take only `api.t` text. Guide: `docs/guide/strings.md`.
 
 ## When a request doesn't fit an extension point
 Stop and propose where it should plug in (or a new extension point) before writing code. Record the decision in `docs/decisions/` (copy `docs/decisions/0001-three-layers-and-data-first-timing.md` as a template).
@@ -84,7 +88,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - **Doc map:** `docs/doc-map.json` lists each code area (engine, project-format, desktop, packaging, tooling) with its code globs and the docs that describe it. Every glob must match a file.
 - **Hub rule:** README.md, this file and `docs/README.md` are hubs: short, they link to topic files. When a doc grows, split it into `docs/guide/<topic>.md`, link it from a hub and add it to the doc map. An unlinked or unmapped doc fails the check. Prefer merging or deleting over adding.
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
-- **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
+- **Generated docs:** facts that exist in code (CLI commands, built-in component props, settings) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator; a new setting needs only `npm run docs:gen`.
 - **Doc-touch rule:** on a PR, if code in an area changed, one of that area's docs must change too. If none is affected, add the commit trailer `Docs: unaffected — <reason>` (a reason is required). Docs-only and test-only changes need nothing.
 - **Roadmap rule:** on a PR that closes an issue (`Closes #N`, `Fixes #N`, in a commit or the PR body) or adds or moves a plan (`docs/superpowers/plans/`, `docs/archive/`), `ROADMAP.md` must change too, or a commit carries the trailer `Roadmap: unaffected — <reason>`. The Roadmap workflow checks it, again on every PR body edit; issues linked only in GitHub's Development sidebar are not seen.
 - **Archive rule:** when a plan's release is tagged, move its plan (only the plan) to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` The spec stays where it is: it is the living vision, updated as the app changes. See `docs/archive/README.md`.

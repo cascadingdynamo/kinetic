@@ -3,19 +3,17 @@ import { ShieldAlertIcon } from "../../look/icons.js";
 import { Badge } from "../../look/kit/Badge.js";
 import { BadgeGroup } from "../../look/kit/BadgeGroup.js";
 
-/** The words: tooltip and accessible label only (the badge itself is an icon). */
-export const SANDBOX_OFF_LABEL = "Sandbox off. Install the .deb for full protection.";
-
 /**
  * A warning badge while the sandbox is off; nothing (no room taken) while it is on. The state is
- * fixed for the session, so the badge never comes or goes while the app runs.
+ * fixed for the session, so the badge never comes or goes while the app runs. Its words (the
+ * tooltip and accessible label only) are the owner's key `sandbox-status.label`.
  */
 export function SandboxStatus({ api }: { api: KineticApi }) {
   if (!api.app.sandboxDisabled) return null;
   return (
     <span data-status="sandbox">
       <BadgeGroup
-        label={SANDBOX_OFF_LABEL}
+        label={api.t("sandbox-status.label")}
         announce={false}
         onClick={() => void api.runCommand("help.sandboxGuide")}
         badges={[<Badge key="sandbox" name="sandbox" tone="warn" icon={<ShieldAlertIcon />} />]}

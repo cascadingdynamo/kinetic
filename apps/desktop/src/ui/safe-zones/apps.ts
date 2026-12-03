@@ -12,6 +12,7 @@
 import { BUILTIN_APPS, BUILTIN_SETS } from "../../shared/safe-zones/builtins.js";
 import type { Viewer } from "../../shared/safe-zones/core.js";
 import type { ZoneSet } from "../../shared/safe-zones/schema.js";
+import { t, type UiText } from "../../shared/strings/index.js";
 import { safeAreasApply } from "../video-size.js";
 import { phonesOf } from "./library.js";
 
@@ -38,7 +39,7 @@ export interface ZoneApp {
 
 const viewerOf = (set: ZoneSet): AppViewer => ({
   id: set.id,
-  name: set.viewer ?? "Main Feed",
+  name: set.viewer ?? t("safeZones.mainFeed"),
   set,
 });
 
@@ -98,10 +99,10 @@ export function appFits(app: ZoneApp, video: { width: number; height: number }):
 }
 
 /** Why an entry that doesn't fit is greyed out (its tooltip and accessible description). */
-export function unfitReason(app: ZoneApp): string {
+export function unfitReason(app: ZoneApp): UiText<"description"> {
   // The built-ins fit 9:16 only; a user's tall set fits any video taller than wide (4:5 too).
-  if (app.shape === "wide") return "Use with landscape video.";
-  return app.shape === "tall" ? "Use with vertical video." : "Use with 9:16 video.";
+  if (app.shape === "wide") return t("safeZones.unfit.wide");
+  return app.shape === "tall" ? t("safeZones.unfit.tall") : t("safeZones.unfit.square");
 }
 
 /** The viewers drawn: every one of a built-in app; one of a user entry (the chosen one, else the

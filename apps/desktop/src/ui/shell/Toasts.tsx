@@ -10,11 +10,12 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
+import type { Text } from "../look/kit/text.js";
 import { createToastTimers } from "./toast-timers.js";
 
 export interface ToastEntry {
   id: number;
-  text: string;
+  text: Text<"toast">;
   tone?: ToastTone;
   /** A toast with actions waits for an answer: it does not time out. */
   actions?: ToastAction[];

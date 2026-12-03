@@ -6,17 +6,26 @@
  * how a ProjectError survives: its message starts with `PROJECT_MARK`, and `ipcMessage` removes
  * both the wrapper and the marker, so people never see it. No Node, no electron.
  */
+import { codeOf, withoutCode } from "./coded-error.js";
+
 export const PROJECT_MARK = "[project] ";
 
 const WRAPPER = /^Error invoking remote method '[^']*': (Error: )?/;
 
 /** An expected, user-actionable failure. Its `message` carries `PROJECT_MARK`; show `ipcMessage`. */
 export class ProjectError extends Error {
-  constructor(message: string) {
+  /** Why a project didn't open, for the start screen's words (in main only: lost over IPC). */
+  readonly openCause: OpenCause | undefined;
+  constructor(message: string, openCause?: OpenCause) {
     super(PROJECT_MARK + message);
     this.name = "ProjectError";
+    this.openCause = openCause;
   }
 }
+
+/** Why a project didn't open: the folder is gone, has no project.json, can't be read, or its
+    files have errors. The start screen says it in the window's language (E16). */
+export type OpenCause = "missing" | "noProjectJson" | "unreadable" | "errors";
 
 const rawMessage = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -25,8 +34,14 @@ export function isProjectError(e: unknown): boolean {
   return e instanceof ProjectError || rawMessage(e).replace(WRAPPER, "").startsWith(PROJECT_MARK);
 }
 
-/** What the page shows for a failed call: main's own words, without Electron's wrapper or the marker. */
+/** A failed call's words from main, without Electron's wrapper, the marker or a `CodedError`'s
+    code: English, for Output and logs (the window says a coded failure by its code, `ipcCode`). */
 export function ipcMessage(e: unknown): string {
-  const message = rawMessage(e).replace(WRAPPER, "");
+  const message = withoutCode(rawMessage(e).replace(WRAPPER, ""));
   return message.startsWith(PROJECT_MARK) ? message.slice(PROJECT_MARK.length) : message;
+}
+
+/** The code and values of a `CodedError` from main, after IPC; null for any other failure. */
+export function ipcCode(e: unknown): ReturnType<typeof codeOf> {
+  return codeOf(rawMessage(e).replace(WRAPPER, ""));
 }

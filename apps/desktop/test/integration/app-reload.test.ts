@@ -2,7 +2,7 @@
  * Hot reload in the real window: edit the project on disk and the app keeps its frame, keeps the
  * last good preview when a change is broken, and survives its folder being renamed.
  */
-import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -13,13 +13,14 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 
 function copyExample(): string {
@@ -73,11 +74,11 @@ describe("hot reload", () => {
     writeFileSync(file, text.replaceAll('"#f5f2eb"', '"#22dd55"'));
     await vi.waitFor(
       async () =>
-        expect(await app?.ui(`${STORE}.toasts.map(t => t.text)`)).toContain(
-          "project.json reloaded",
-        ),
+        expect(await app?.ui("window.__kineticTest.output()")).toContain("project.json reloaded"),
       { timeout: INPUT_WAIT_MS },
     );
+    // E22: a reload that worked is seen, not toasted; Output has its line
+    expect(await app?.ui("window.__kineticTest.toasts()")).not.toContain("project.json reloaded");
     expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
     const after = await app?.ui(HASH);
     expect(after).not.toBe(before);
@@ -95,7 +96,7 @@ describe("hot reload", () => {
       { timeout: INPUT_WAIT_MS },
     );
     await vi.waitFor(
-      async () => expect(await app?.title()).toBe("hello-short · Kinetic — errors"),
+      async () => expect(await app?.title()).toBe("hello-short (Errors) – Kinetic"),
       { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
@@ -103,12 +104,12 @@ describe("hot reload", () => {
     expect(await app?.ui(HASH)).toBe(before);
     // Fixing the file clears the problem and the title.
     writeFileSync(join(dir, "project.json"), original);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
   });
 
-  it("renaming the project folder → problem 'project folder is gone', preview stays, File → Open works", async () => {
+  it("renaming the project folder → problem 'Project folder is gone.', preview stays, File → Open works", async () => {
     const dir = await openCopy();
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
@@ -121,7 +122,7 @@ describe("hot reload", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.problems.map(p => p.message)`)).toContain(
-      "project folder is gone",
+      "Project folder is gone.",
     );
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
     expect(await app?.ui(HASH)).toBe(before);

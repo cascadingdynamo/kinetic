@@ -15,6 +15,8 @@ import {
 import { join } from "node:path";
 import { fileStamp, redactPaths } from "../diagnostics/index.js";
 import type { OutputEntry } from "../shared/output-entry.js";
+import { coreSetting } from "../shared/settings/core.js";
+import type { SettingsService } from "./settings.js";
 
 /** How many of the run's last Output entries a crash report keeps. */
 export const REPORT_OUTPUT_LINES = 50;
@@ -26,9 +28,29 @@ export interface OutputRun {
   tail(n: number): OutputEntry[];
 }
 
-const KEEP_RUNS = 10;
-/** A run file stops growing here, so reading its tail at crash time stays quick. */
-const MAX_RUN_BYTES = 2 * 1024 * 1024;
+/** How many run files are kept, and where one stops growing (so reading its tail stays quick). */
+export interface OutputLimits {
+  keepRuns: number;
+  maxBytes: number;
+}
+
+const RUNS_KEPT = coreSetting("kinetic.output.runsKept", "number");
+const RUN_SIZE_MB = coreSetting("kinetic.output.runSizeMb", "number");
+const MB = 1024 * 1024;
+
+/** The limits the user set (Settings, Output), read when a run starts. */
+export function outputLimits(settings: Pick<SettingsService, "value">): OutputLimits {
+  return {
+    keepRuns: settings.value(RUNS_KEPT),
+    maxBytes: settings.value(RUN_SIZE_MB) * MB,
+  };
+}
+
+/** The settings' defaults: 10 runs of 2 MB. */
+const DEFAULT_LIMITS: OutputLimits = {
+  keepRuns: RUNS_KEPT.default,
+  maxBytes: RUN_SIZE_MB.default * MB,
+};
 
 function scrub(e: OutputEntry): OutputEntry {
   return {
@@ -39,13 +61,17 @@ function scrub(e: OutputEntry): OutputEntry {
   };
 }
 
-/** `dir` is the diagnostics folder; files go in its `output/` folder. */
+/**
+ * `dir` is the diagnostics folder; files go in its `output/` folder. `limits` (from
+ * `outputLimits`) are read once, here: a change in Settings applies from the next run.
+ */
 export function startOutputRun(
   dir: string,
   now = new Date(),
   pid = process.pid,
-  maxBytes = MAX_RUN_BYTES,
+  limits: Partial<OutputLimits> = {},
 ): OutputRun {
+  const { keepRuns, maxBytes } = { ...DEFAULT_LIMITS, ...limits };
   const out = join(dir, "output");
   mkdirSync(out, { recursive: true });
   const path = join(out, `run-${fileStamp(now)}-${pid}.jsonl`);
@@ -53,10 +79,12 @@ export function startOutputRun(
   writeFileSync(path, "");
   writeFileSync(latest, "");
   // Names start with a sortable time, so the oldest sort first.
+  // The current run is never a candidate: a file dated later (a clock that was ahead, as
+  // Windows' local-time hardware clock gives a dual-boot Linux) would otherwise outrank it.
   const runs = readdirSync(out)
-    .filter((f) => f.startsWith("run-") && f.endsWith(".jsonl"))
+    .filter((f) => f.startsWith("run-") && f.endsWith(".jsonl") && join(out, f) !== path)
     .sort();
-  for (const old of runs.slice(0, Math.max(0, runs.length - KEEP_RUNS))) {
+  for (const old of runs.slice(0, Math.max(0, runs.length - (keepRuns - 1)))) {
     try {
       rmSync(join(out, old));
     } catch {

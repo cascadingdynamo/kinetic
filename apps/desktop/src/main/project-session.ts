@@ -35,7 +35,10 @@ export function projectFsError(e: unknown, abs: string): ProjectError | null {
   if (!words) return null;
   const rel = typeof path === "string" ? relative(abs, resolve(path)) : "";
   if (rel.startsWith("..") || isAbsolute(rel)) return null;
-  return new ProjectError(words(rel === "" ? "this folder" : rel.split(sep).join("/")));
+  return new ProjectError(
+    words(rel === "" ? "this folder" : rel.split(sep).join("/")),
+    code === "ENOENT" ? "missing" : "unreadable",
+  );
 }
 
 /** Like `exists`, but a folder Kinetic may not look into is the project's error, not "missing". */
@@ -62,6 +65,15 @@ export const RELOAD_DEBOUNCE_MS = 150;
 /** Pauses before each retry of a failed folder watch; after the last one watching stays off. */
 const WATCH_RETRY_MS = [200, 800, 2000];
 
+/** The prefs the page gets (see `ProjectPayload.prefs`): undefined when project.json couldn't be read. */
+export function prefsOf(json: unknown): Record<string, unknown> | undefined {
+  if (typeof json !== "object" || json === null || Array.isArray(json)) return undefined;
+  const prefs = (json as { prefs?: unknown }).prefs;
+  return typeof prefs === "object" && prefs !== null && !Array.isArray(prefs)
+    ? { ...(prefs as Record<string, unknown>) }
+    : {};
+}
+
 /** Relative asset paths (posix style) the project lists, for deciding which file events matter. */
 function assetPaths(json: unknown): string[] {
   const assets = (json as { assets?: unknown } | null)?.assets;
@@ -74,6 +86,11 @@ function assetPaths(json: unknown): string[] {
   return out;
 }
 
+const withPrefs = (json: unknown): { prefs?: Record<string, unknown> } => {
+  const prefs = prefsOf(json);
+  return prefs ? { prefs } : {};
+};
+
 export class ProjectSession {
   private closed = false;
   private watcher: FSWatcher | undefined;
@@ -83,6 +100,12 @@ export class ProjectSession {
   private assets = new Set<string>();
   private problems: Problem[] = [];
   private send: (p: ProjectPayload) => void = () => {};
+  /** The app's own writes to project.json that have finished (`noteWrite`); see `ProjectPayload.writes`. */
+  private writes = 0;
+  /** `writes` as of the last payload that read the files: the writes the page has a read after. */
+  private readWrites = 0;
+  /** The write count a failed reload was last tried again for (once per count). */
+  private retriedFor = -1;
 
   private constructor(readonly dir: string) {}
 
@@ -247,11 +270,15 @@ export class ProjectSession {
       const changed = changedNow;
       this.changed.clear();
       if (!(await exists(this.dir, "dir"))) return this.goneNow();
+      // counted before the read: a write that ends during it makes this payload count as older,
+      // never newer, and noteWrite has already asked for the reload that reads it
+      const writes = this.writes;
       const loaded = await loadProjectFolder(this.dir);
       const load = await buildLoadPayload(loaded);
       if (this.closed || this.gone) return;
       this.remember(loaded);
       this.watchFails = 0;
+      this.readWrites = writes;
       this.send({
         dir: this.dir,
         name: basename(this.dir),
@@ -259,13 +286,21 @@ export class ProjectSession {
         problems: loaded.problems,
         changed,
         reason: "reload",
+        ...withPrefs(loaded.json),
+        writes,
       });
     } catch (e) {
-      // A reload that throws is reported and NOT retried: the next file change tries again.
+      // A reload that throws is reported. It is tried once more only when the page is owed a read
+      // after one of the app's writes (it may be holding back prefs read before it); otherwise
+      // the next file change tries again.
       if (this.closed) return;
       if (!(await exists(this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
       this.report(`Couldn't reload the project: ${why}`, changedNow);
+      if (this.writes > this.readWrites && this.retriedFor !== this.writes) {
+        this.retriedFor = this.writes;
+        this.changed.add("project.json");
+      }
     } finally {
       this.running = false;
       if (!this.closed && !this.gone && this.changed.size > 0) this.schedule();
@@ -275,9 +310,10 @@ export class ProjectSession {
   /** Opens `dir`. Rejects with a message fit to show the user when it cannot be opened. */
   static async open(dir: string, send: (p: ProjectPayload) => void): Promise<ProjectSession> {
     const abs = resolve(dir);
-    if (!(await present(abs, "dir", abs))) throw new ProjectError("This folder doesn't exist");
+    if (!(await present(abs, "dir", abs)))
+      throw new ProjectError("This folder doesn't exist", "missing");
     if (!(await present(join(abs, "project.json"), "file", abs))) {
-      throw new ProjectError("No project.json in this folder");
+      throw new ProjectError("No project.json in this folder", "noProjectJson");
     }
     let loaded: LoadedProject;
     let load: Awaited<ReturnType<typeof buildLoadPayload>>;
@@ -296,8 +332,25 @@ export class ProjectSession {
       problems: loaded.problems,
       changed: [],
       reason: "open",
+      ...withPrefs(loaded.json),
+      writes: 0,
     });
     return session;
+  }
+
+  /**
+   * The app has just written project.json (an operation, its undo or redo): numbers the write
+   * and asks for a reload, which reads the file after it. So a payload read before the write
+   * (its `writes` is lower) is followed by one read after it even if the watcher misses the
+   * event; a reload that fails then is tried once more (see `flush`).
+   */
+  noteWrite(): number {
+    this.writes++;
+    if (!this.closed && !this.gone) {
+      this.changed.add("project.json");
+      this.schedule();
+    }
+    return this.writes;
   }
 
   close(): void {

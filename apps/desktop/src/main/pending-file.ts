@@ -1,0 +1,397 @@
+/**
+ * Changes made while a settings file is locked (another program holds it, `readJsonFile` says
+ * "locked"): kept in `<name>.pending` beside it, holding only the keys changed (a reset is a
+ * removal), never in the locked file or its backup. A `LockWatch` keeps trying to read the real
+ * file in the background; once it reads, the store loads it, puts the pending changes on top and
+ * saves as usual, then deletes the pending file. A pending file found at start is applied the same
+ * way. Each pending file has an `id`, and the save that applies it records it in the file
+ * (`pendingApplied`), so a pending file whose delete failed is never applied twice. One made for
+ * a file that was rewritten elsewhere meanwhile (its size or time differ from `base`, and it is
+ * newer than the pending file's last write) is never applied: it is moved to `.pending.stale`.
+ * v0.7 and older never read these names.
+ */
+import { createHash, randomUUID } from "node:crypto";
+import { promises as fsp } from "node:fs";
+import type { Notice } from "../shared/notices.js";
+import {
+  moveToFree,
+  parseJsonText,
+  RENAME_RETRY_MS,
+  type SettingsIo,
+  writeJsonSync,
+  writeNewFile,
+  writeTextAtomic,
+} from "./atomic-file.js";
+
+/** The keys changed while the file was locked: set (with their values) or removed. */
+export interface PendingChanges {
+  set: Record<string, unknown>;
+  removed: string[];
+}
+
+/** A settings file's size and time of last change. */
+export interface FileStamp {
+  mtimeMs: number;
+  size: number;
+}
+
+/** A pending file: its id, the locked file's stamp when the lock began, and the changes. */
+export interface PendingRecord {
+  id: string;
+  base?: FileStamp;
+  changes: PendingChanges;
+}
+
+/** For the log (the diagnostics log in the app). */
+export type PendingLog = (message: string, data: Record<string, unknown>) => void;
+
+export const PENDING_SUFFIX = ".pending";
+/** The field of a settings file naming the last pending file applied to it. */
+export const APPLIED_FIELD = "pendingApplied";
+/** Said once if a file is still locked this long after the start (ms). */
+export const LOCKED_NOTICE_AFTER_MS = 30_000;
+export const LOCKED_NOTICE: Notice = { key: "settings.notice.locked" };
+export const STALE_NOTICE: Notice = { key: "settings.notice.pendingStale" };
+/** Waits between tries to read a locked file, the last repeated. */
+export const LOCK_RETRY_MS = [1000, 2000, 4000, 8000, 16000, 30000];
+
+export const emptyPending = (): PendingChanges => ({ set: {}, removed: [] });
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+const isStamp = (v: unknown): v is FileStamp =>
+  isRecord(v) && typeof v.mtimeMs === "number" && typeof v.size === "number";
+
+function parsePending(json: unknown): PendingRecord | undefined {
+  if (!isRecord(json) || typeof json.id !== "string") return undefined;
+  if (!isRecord(json.set) || !Array.isArray(json.removed)) return undefined;
+  if (!json.removed.every((k) => typeof k === "string")) return undefined;
+  if (json.base !== undefined && !isStamp(json.base)) return undefined;
+  return {
+    id: json.id,
+    ...(json.base ? { base: { mtimeMs: json.base.mtimeMs, size: json.base.size } } : {}),
+    changes: { set: { ...json.set }, removed: [...(json.removed as string[])] },
+  };
+}
+
+/** `path`'s stamp, or undefined when it can't be read. */
+export async function stampOf(path: string): Promise<FileStamp | undefined> {
+  try {
+    const st = await fsp.stat(path);
+    return { mtimeMs: st.mtimeMs, size: st.size };
+  } catch {
+    return undefined;
+  }
+}
+
+/** A new pending record for a lock that began when `file` had `base`. */
+export const newRecord = (base: FileStamp | undefined): PendingRecord => ({
+  id: randomUUID(),
+  ...(base ? { base } : {}),
+  changes: emptyPending(),
+});
+
+/**
+ * The pending changes left beside `file`, or undefined when there are none. One that can't be
+ * read as pending changes is moved to `<file>.pending.corrupt` (never applied).
+ */
+export async function readPending(file: string): Promise<PendingRecord | undefined> {
+  const path = `${file}${PENDING_SUFFIX}`;
+  let bytes: Buffer;
+  try {
+    bytes = await fsp.readFile(path);
+  } catch {
+    return undefined;
+  }
+  let pending: PendingRecord | undefined;
+  try {
+    pending = parsePending(parseJsonText(bytes));
+  } catch {
+    // not JSON: below
+  }
+  if (pending) return pending;
+  try {
+    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes);
+    await fsp.rm(path, { force: true });
+  } catch {
+    // left where it is; still never applied
+  }
+  return undefined;
+}
+
+/** `record` with the pending changes on top (pending wins per key). */
+export function applyPending(
+  record: Readonly<Record<string, unknown>>,
+  p: PendingChanges,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...record };
+  for (const [k, v] of Object.entries(p.set)) next[k] = v;
+  for (const k of p.removed) delete next[k];
+  return next;
+}
+
+/** `p` with `patch` set and `removed` removed after it. */
+export function addToPending(
+  p: PendingChanges,
+  patch: Readonly<Record<string, unknown>>,
+  removed: readonly string[] = [],
+): PendingChanges {
+  const set = { ...p.set };
+  const gone = new Set(p.removed);
+  for (const [k, v] of Object.entries(patch)) {
+    set[k] = v;
+    gone.delete(k);
+  }
+  for (const k of removed) {
+    delete set[k];
+    gone.add(k);
+  }
+  return { set, removed: [...gone] };
+}
+
+const pendingJson = (r: PendingRecord) => ({
+  version: 1,
+  id: r.id,
+  ...(r.base ? { base: r.base } : {}),
+  set: r.changes.set,
+  removed: r.changes.removed,
+});
+
+/** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
+export async function writePending(file: string, r: PendingRecord, io: SettingsIo): Promise<void> {
+  const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
+  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
+}
+
+/** As `writePending`, synchronously (the session is ending). Never throws. */
+export function writePendingSync(dir: string, name: string, r: PendingRecord): boolean {
+  return writeJsonSync(dir, `${name}${PENDING_SUFFIX}`, pendingJson(r));
+}
+
+/**
+ * Deletes the pending file beside `file`, trying again for about 2 s (Windows may hold it for a
+ * moment). If it still can't, it is logged: the id saved in the file keeps it from being applied
+ * again. Never throws.
+ */
+export async function removePending(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+  const path = `${file}${PENDING_SUFFIX}`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await io.rm(path);
+      return;
+    } catch (e) {
+      const wait = RENAME_RETRY_MS[attempt];
+      if (wait === undefined) {
+        log?.("Could not delete a settings pending file", { file: path, error: String(e) });
+        return;
+      }
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
+/**
+ * True when `file` was changed elsewhere after the pending file was made for it: its stamp is not
+ * the one the lock began with, and it is newer than the pending file's last write.
+ */
+export async function isStale(
+  r: PendingRecord,
+  file: string,
+  /** The file's stamp as found (before the start read it); now when not given. */
+  found?: FileStamp,
+): Promise<boolean> {
+  if (!r.base) return false;
+  const now = found ?? (await stampOf(file));
+  const pending = await stampOf(`${file}${PENDING_SUFFIX}`);
+  if (!now || !pending) return false;
+  const changed = now.mtimeMs !== r.base.mtimeMs || now.size !== r.base.size;
+  return changed && now.mtimeMs > pending.mtimeMs;
+}
+
+/** Moves the pending file to `.pending.stale` (then `.stale.2`, …: never over one), logged. */
+export async function setAsideStale(file: string, io: SettingsIo, log?: PendingLog): Promise<void> {
+  const path = `${file}${PENDING_SUFFIX}`;
+  try {
+    const aside = await moveToFree(io, path, (n) =>
+      n === 1 ? `${path}.stale` : `${path}.stale.${n}`,
+    );
+    log?.(
+      "A settings file changed elsewhere while it was locked; its pending changes were set aside",
+      {
+        file,
+        aside,
+      },
+    );
+  } catch (e) {
+    // left where it is: the next start finds it stale again
+    log?.("Could not set aside a stale settings pending file", { file: path, error: String(e) });
+  }
+}
+
+/** What a pending file found at start means. */
+export type StartPending =
+  | { kind: "none" }
+  | { kind: "stale" }
+  | { kind: "apply"; record: PendingRecord };
+
+/**
+ * The pending file beside `file` at start. Already applied (its id is `appliedId`): deleted,
+ * nothing to do. Made for a file changed elsewhere since: set aside ("stale"), unless the file
+ * is still locked (then that is decided when the lock clears) or Kinetic repaired it at this
+ * start. Otherwise its changes apply.
+ */
+export async function startPending(
+  file: string,
+  appliedId: unknown,
+  /** How the start found the file: still `locked` (decided when it clears), `repaired` by
+      Kinetic itself (its backup or defaults put in its place: never "changed elsewhere"), and
+      its stamp before the start read it (Kinetic's own repair doesn't count). */
+  at: { locked: boolean; repaired: boolean; found: FileStamp | undefined },
+  io: SettingsIo,
+  log?: PendingLog,
+): Promise<StartPending> {
+  const record = await readPending(file);
+  if (!record) return { kind: "none" };
+  if (record.id === appliedId) {
+    await removePending(file, io, log);
+    return { kind: "none" };
+  }
+  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, at.found))) {
+    await setAsideStale(file, io, log);
+    return { kind: "stale" };
+  }
+  return { kind: "apply", record };
+}
+
+/**
+ * A store's lock episode: the pending record (and whether its file was written), the watch, and
+ * the one `.corrupt` copy a broken file found when it clears gets.
+ */
+export class PendingLock {
+  private copied: string | undefined;
+  readonly watch: LockWatch;
+
+  constructor(
+    private readonly file: string,
+    private readonly io: SettingsIo,
+    public record: PendingRecord,
+    /** True once the pending file holds this episode's changes. */
+    public written: boolean,
+    onFree: (bytes: Buffer) => Promise<boolean>,
+    onLong: () => void,
+  ) {
+    this.watch = new LockWatch(file, io, onFree, onLong);
+  }
+
+  /** Adds a change: the pending file first, then the record. */
+  async add(patch: Readonly<Record<string, unknown>>, removed: readonly string[] = []) {
+    const next = { ...this.record, changes: addToPending(this.record.changes, patch, removed) };
+    await writePending(this.file, next, this.io);
+    this.record = next;
+    this.written = true;
+  }
+
+  /** As `add`, synchronously, for several changes (the session is ending). False if not written. */
+  addSync(
+    dir: string,
+    name: string,
+    changes: readonly { patch: Readonly<Record<string, unknown>>; removed?: readonly string[] }[],
+  ): boolean {
+    let c = this.record.changes;
+    for (const { patch, removed = [] } of changes) c = addToPending(c, patch, removed);
+    const next = { ...this.record, changes: c };
+    if (!writePendingSync(dir, name, next)) return false;
+    this.record = next;
+    this.written = true;
+    return true;
+  }
+
+  /** The broken bytes found when the lock cleared, copied to `.corrupt` once per episode. */
+  async keepCorrupt(bytes: Buffer): Promise<void> {
+    const hash = createHash("sha256").update(bytes).digest("hex");
+    if (hash === this.copied) return;
+    const target = await fsp.realpath(this.file);
+    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+    this.copied = hash;
+  }
+
+  stop(): void {
+    this.watch.stop();
+  }
+}
+
+/** Tries in flight, for `whenLockChecksDone` (tests). */
+const checks = new Set<Promise<unknown>>();
+
+/** Resolves once every try to read a locked file started so far has ended (tests). */
+export async function whenLockChecksDone(): Promise<void> {
+  while (checks.size > 0) await Promise.all([...checks]);
+}
+
+/**
+ * Tries to read a locked file now and then (`LOCK_RETRY_MS`) until it reads; then `onFree` gets
+ * its bytes. `onLong` is called once if it is still locked `LOCKED_NOTICE_AFTER_MS` after the
+ * watch began. Timers never keep the process alive; `stop` ends the watch (the app quits).
+ */
+export class LockWatch {
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  private longTimer: ReturnType<typeof setTimeout> | undefined;
+  private attempt = 0;
+  private stopped = false;
+
+  constructor(
+    private readonly file: string,
+    private readonly io: SettingsIo,
+    private readonly onFree: (bytes: Buffer) => Promise<boolean>,
+    private readonly onLong: () => void,
+  ) {
+    this.longTimer = setTimeout(() => {
+      this.longTimer = undefined;
+      if (!this.stopped) this.onLong();
+    }, LOCKED_NOTICE_AFTER_MS);
+    this.longTimer.unref?.();
+    this.schedule();
+  }
+
+  stop(): void {
+    this.stopped = true;
+    if (this.timer) clearTimeout(this.timer);
+    if (this.longTimer) clearTimeout(this.longTimer);
+    this.timer = undefined;
+    this.longTimer = undefined;
+  }
+
+  private schedule(): void {
+    if (this.stopped) return;
+    const wait = LOCK_RETRY_MS[Math.min(this.attempt, LOCK_RETRY_MS.length - 1)] ?? 30000;
+    this.attempt++;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      const run = this.tryOnce();
+      checks.add(run);
+      void run.finally(() => checks.delete(run));
+    }, wait);
+    this.timer.unref?.();
+  }
+
+  private async tryOnce(): Promise<void> {
+    if (this.stopped) return;
+    let bytes: Buffer;
+    try {
+      bytes = await this.io.readFile(this.file);
+    } catch {
+      this.schedule();
+      return;
+    }
+    if (this.stopped) return;
+    let done = false;
+    try {
+      done = await this.onFree(bytes);
+    } catch {
+      done = false;
+    }
+    if (done) this.stop();
+    else this.schedule();
+  }
+}

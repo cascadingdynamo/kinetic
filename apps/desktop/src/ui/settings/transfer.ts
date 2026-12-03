@@ -1,0 +1,152 @@
+/**
+ * Export Settings… and Import Settings… (plan Task 11; main/settings-transfer.ts does the work).
+ * An import ends with one message: "Settings imported" with an Undo that calls `settings.restore`
+ * (its own undo: the project history and Ctrl+Z are for project changes only). Each message goes
+ * to the Settings dialog's footer while it is open (run from its ⋯ menu), else it is a toast
+ * (`sayDone`, `sayFailed`). A cancelled file chooser says nothing and changes nothing.
+ * Each skipped and kept id is one Output line; Output stays English (owner decision 3).
+ */
+
+import { isSettingId } from "../../shared/settings/define.js";
+import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
+import { settingsFileParts } from "../../shared/settings-transfer.js";
+import { t } from "../../shared/strings/index.js";
+import { sendDiag } from "../diagnostics.js";
+import { appendOutput } from "../output/log.js";
+import { sayDone, sayFailed } from "./feedback.js";
+import { listSettings } from "./registry.js";
+
+const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
+
+/** A bridge call that threw: a warning in the diagnostics log, with its cause. */
+function bridgeFailed(msg: string, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      data: { error: String(error) },
+    },
+  });
+}
+
+/** Asks where to save, writes the file, and says how it went. */
+export async function exportSettingsToFile(): Promise<void> {
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.exportTo>>;
+  try {
+    r = await window.kinetic.settings.exportTo();
+  } catch (e) {
+    // the bridge itself failed (a lost channel): its cause to the diagnostics log; said as a
+    // failed export, where the dialog says things, never as an internal error behind the dialog
+    bridgeFailed("settings export failed", e);
+    sayFailed(settingsFileParts({ key: "settings.export.failed" }));
+    return;
+  }
+  if ("cancelled" in r) return;
+  if ("problem" in r) sayFailed(settingsFileParts(r.problem));
+  else sayDone(t("settings.export.done"), "info");
+}
+
+/** The most Output lines one import (or its undo) writes; the rest are one summary line. */
+export const MAX_IMPORT_LINES = 20;
+/** Ids longer than this are cut in Output lines. */
+const MAX_ID_SHOWN = 80;
+
+/** An id as an Output line shows it: cut at 80 characters, control characters escaped, so a
+    crafted id can't fill Output or forge a line of its own. */
+function shown(id: string): string {
+  const chars = [...id];
+  const cut = chars.length > MAX_ID_SHOWN ? `${chars.slice(0, MAX_ID_SHOWN).join("")}…` : id;
+  let out = "";
+  for (const c of cut) {
+    const n = c.codePointAt(0) ?? 0;
+    const control = n < 0x20 || (n >= 0x7f && n <= 0x9f) || n === 0x2028 || n === 0x2029;
+    out += !control ? c : c === "\n" ? "\\n" : `\\u${n.toString(16).padStart(4, "0")}`;
+  }
+  return out;
+}
+
+type Line = { level: "info" | "warn"; text: string };
+
+/** Writes `lines` to Output, at most `MAX_IMPORT_LINES` of them, then one line for the rest. */
+function writeLines(lines: readonly Line[]): void {
+  const source = "Settings";
+  for (const l of lines.slice(0, MAX_IMPORT_LINES)) appendOutput({ ...l, source });
+  const more = lines.length - MAX_IMPORT_LINES;
+  if (more > 0) appendOutput({ level: "warn", source, text: `Settings import: …and ${more} more` });
+}
+
+/** The Output lines of an import: each kept id that no installed extension declares, and each
+    skipped id with its reason. */
+function report(r: ImportResult): void {
+  const registered = new Set(listSettings().map((d) => d.id));
+  const lines: Line[] = [];
+  for (const id of r.kept) {
+    if (registered.has(id)) continue; // an installed extension's setting: simply imported
+    lines.push({
+      level: "info",
+      text: isSettingId(id)
+        ? `Settings import kept ${shown(id)} for an extension that isn't installed`
+        : `Settings import kept ${shown(id)} from an older Kinetic`,
+    });
+  }
+  for (const s of r.skipped)
+    lines.push({ level: "warn", text: `Settings import skipped ${shown(s.id)}: ${s.reason}` });
+  if (r.previous.length === 0 && r.skipped.length === 0)
+    lines.push({ level: "warn", text: "Settings import: the file holds no settings" });
+  writeLines(lines);
+}
+
+/** Undo of one import: puts back what it changed, except settings changed since (kept, listed). */
+async function undoImport(r: ImportResult): Promise<void> {
+  let left: readonly string[];
+  try {
+    ({ left } = await window.kinetic.settings.restore(r.previous));
+  } catch {
+    sayFailed(settingsFileParts(RESTORE_FAILED));
+    return;
+  }
+  writeLines(
+    left.map((id) => ({
+      level: "info",
+      text: `Settings import undo kept ${shown(id)}: changed since the import`,
+    })),
+  );
+  sayDone(
+    left.length > 0 ? t("settings.import.undonePartly") : t("settings.import.undone"),
+    "info",
+  );
+}
+
+/** Asks for a file, imports it, and says how it went (with Undo when anything changed). */
+export async function importSettingsFromFile(): Promise<void> {
+  let r: Awaited<ReturnType<typeof window.kinetic.settings.importFrom>>;
+  try {
+    r = await window.kinetic.settings.importFrom();
+  } catch (e) {
+    // as for an export: nothing was imported, said where the dialog says things
+    bridgeFailed("settings import failed", e);
+    sayFailed(settingsFileParts({ key: "settings.import.failed" }));
+    return;
+  }
+  if ("cancelled" in r) return;
+  if ("problem" in r) {
+    sayFailed(settingsFileParts(r.problem));
+    return;
+  }
+  report(r);
+  if (r.previous.length === 0) {
+    sayDone(t("settings.import.none"), "warn");
+    return;
+  }
+  const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
+  // in use now, but main's settings are in memory only (the file couldn't be read)
+  if (r.notSaved) {
+    sayDone(t("settings.import.notSaved"), "warn", undo);
+    return;
+  }
+  const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
+  sayDone(text, "info", undo);
+}

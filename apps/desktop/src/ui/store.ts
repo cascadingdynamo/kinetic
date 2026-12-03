@@ -6,15 +6,20 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { create } from "zustand";
 import type { ProjectPayload } from "../shared/bridge.js";
+import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
+import type { Text } from "./look/kit/text.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
  * The Preview's safe-zone choice (project view state, design §8.1): the chosen entry ("reels", a
  * user set's id, or null for None), the viewer of a user entry that has several (null: its first),
  * and the crop marks. No phone: every entry draws the worst case over its phones. A choice that no
- * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`).
+ * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`). The entry
+ * is remembered per project (the setting `kinetic.preview.safeZones.lastSet`): a newly opened
+ * project starts at None, and its remembered entry is chosen in the same update (its prefs come
+ * with the open payload, so no frame shows None first).
  */
 export interface SafeZonesView {
   set: string | null;
@@ -42,7 +47,7 @@ export interface PlaybackState {
 
 export interface ToastItem {
   id: number;
-  text: string;
+  text: Text<"toast">;
   tone?: ToastTone;
   actions?: ToastAction[];
 }
@@ -58,9 +63,6 @@ export interface StoreState {
   clipErrors: ClipError[];
   playback: PlaybackState;
   view: { zoom: "fit" | number; safeZones: SafeZonesView };
-  /** "Show Optional Areas": remembered per user with the layout (`safeZonesShowOptional` in
-      settings.json), mirrored here; the chooser's command writes both. */
-  safeZonesShowOptional: boolean;
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
@@ -75,20 +77,20 @@ export interface StoreState {
   setLoop(b: boolean): void;
   setZoom(z: "fit" | number): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
-  setSafeZonesShowOptional(on: boolean): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
-  toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
+  toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[]): void;
   dismissToast(id: number): void;
   stopAndReturn(): void;
 }
 
-const GONE: Problem = {
+/** Read when raised: the language loads after this module. */
+const gone = (): Problem => ({
   severity: "error",
   code: "project-folder-gone",
-  message: "project folder is gone",
+  message: t("project.problem.gone"),
   path: [],
-};
+});
 
 const FASTER: Record<number, Speed> = { 1: 2, 2: 4, 4: 4 };
 const FASTER_BACK: Record<number, Speed> = { [-1]: -2, [-2]: -4, [-4]: -4 };
@@ -154,7 +156,6 @@ export const useStore = create<StoreState>()((set, get) => ({
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", safeZones: { set: null, viewer: null, crop: true } },
-  safeZonesShowOptional: true,
   toasts: [],
 
   applyPayload(p) {
@@ -171,6 +172,10 @@ export const useStore = create<StoreState>()((set, get) => ({
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
             : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+        // a newly opened project shows its own remembered set (safe-zones.ts fills it at once)
+        ...(p.reason === "open"
+          ? { view: { ...s.view, safeZones: { ...s.view.safeZones, set: null, viewer: null } } }
+          : {}),
       }));
       return;
     }
@@ -180,11 +185,15 @@ export const useStore = create<StoreState>()((set, get) => ({
       extra.push({
         severity: "error",
         code: "schema",
-        message: "project settings (fps, durationFrames) are missing or invalid",
+        // E17: what failed, then what to do, as one line of Live Checks
+        message: t("app.error.toast", {
+          what: t("project.problem.settings.what"),
+          fix: t("project.problem.settings.fix"),
+        }),
         path: ["settings"],
       });
     }
-    if (p.reason === "gone") extra.push(GONE);
+    if (p.reason === "gone") extra.push(gone());
     set({ problems: [...p.problems, ...extra], workerProblems: [] });
   },
 
@@ -250,9 +259,6 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
-  },
-  setSafeZonesShowOptional(safeZonesShowOptional) {
-    set({ safeZonesShowOptional });
   },
   setClipErrors(clipErrors) {
     set({ clipErrors });

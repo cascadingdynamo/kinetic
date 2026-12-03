@@ -2,6 +2,7 @@
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { KineticBridge, OpenFailure, ProjectPayload } from "../shared/bridge.js";
 import { DIAGNOSTICS_CHANNEL, DIAGNOSTICS_WORKER_CHANNEL } from "../shared/diagnostics-channel.js";
+import type { Notice } from "../shared/notices.js";
 import { sandboxOffFromArgv } from "../shared/sandbox.js";
 import { testHooksFromArgv } from "../shared/test-hooks-arg.js";
 
@@ -21,14 +22,31 @@ const bridge: KineticBridge = {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
   },
   settings: {
-    get: () => ipcRenderer.invoke("settings:get"),
-    update: (patch) => ipcRenderer.invoke("settings:update", patch),
+    all: () => ipcRenderer.invoke("settings:all"),
+    set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
+    reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
+    onChanged(cb) {
+      const on = (_e: unknown, scope: "user" | "machine", id?: string) => cb(scope, id);
+      ipcRenderer.on("settings:changed", on);
+      return () => ipcRenderer.off("settings:changed", on);
+    },
     notice: () => ipcRenderer.invoke("settings:notice"),
+    exportTo: () => ipcRenderer.invoke("settings:exportTo"),
+    importFrom: () => ipcRenderer.invoke("settings:importFrom"),
+    restore: (previous) => ipcRenderer.invoke("settings:restore", previous),
     onNotice(cb) {
-      const on = (_e: unknown, text: string) => cb(text);
+      const on = (_e: unknown, notice: Notice) => cb(notice);
       ipcRenderer.on("app:notice", on);
       return () => ipcRenderer.off("app:notice", on);
     },
+  },
+  strings: {
+    locales: () => ipcRenderer.invoke("strings:locales"),
+    load: (code) => ipcRenderer.invoke("strings:load", code),
+  },
+  state: {
+    get: () => ipcRenderer.invoke("state:get"),
+    update: (patch) => ipcRenderer.invoke("state:update", patch),
   },
   diagnostics: {
     lastSession: () => ipcRenderer.invoke("diagnostics:lastSession"),
@@ -81,6 +99,9 @@ const bridge: KineticBridge = {
     locateClip: (clip) => ipcRenderer.invoke("project:locateClip", clip),
     // Only the path of a file the user dropped; the page never gets other file access.
     pathForFile: (file) => webUtils.getPathForFile(file),
+    applyOperation: (call, exact) => ipcRenderer.invoke("project:applyOperation", call, exact),
+    localPrefs: () => ipcRenderer.invoke("project:localPrefs"),
+    setLocalPref: (id, value) => ipcRenderer.invoke("project:setLocalPref", id, value),
   },
 };
 contextBridge.exposeInMainWorld("kinetic", bridge);

@@ -22,9 +22,9 @@ describe("workTracker", () => {
     const t = workTracker();
     const a = later();
     const b = later();
-    t.track("settings write", a.p);
+    t.track("state write", a.p);
     t.track("project:open", b.p).catch(() => {});
-    expect(t.running()).toEqual(["settings write", "project:open"]);
+    expect(t.running()).toEqual(["state write", "project:open"]);
     expect(t.started()).toBe(2);
     const idle = t.idle(1000);
     a.resolve();
@@ -35,12 +35,12 @@ describe("workTracker", () => {
 
   it("names the work started since a given count, each label once", () => {
     const t = workTracker();
-    t.track("settings write", Promise.resolve());
+    t.track("state write", Promise.resolve());
     const n = t.started();
     t.track("project:open", Promise.resolve());
-    t.track("settings write", Promise.resolve());
-    t.track("settings write", Promise.resolve());
-    expect(t.labelsSince(n)).toEqual(["project:open", "settings write"]);
+    t.track("state write", Promise.resolve());
+    t.track("state write", Promise.resolve());
+    expect(t.labelsSince(n)).toEqual(["project:open", "state write"]);
     expect(t.labelsSince(t.started())).toEqual([]);
   });
 
@@ -58,7 +58,7 @@ describe("workTracker", () => {
 });
 
 describe("trackMainWork", () => {
-  it("counts handler calls (not the dialog) and settings writes", async () => {
+  it("counts handler calls (not the dialog) and state writes", async () => {
     const t = workTracker();
     const handlers = new Map<string, (...a: unknown[]) => unknown>();
     const ipcMain = {
@@ -76,7 +76,7 @@ describe("trackMainWork", () => {
     void handlers.get("project:open")?.();
     void handlers.get("project:openDialog")?.();
     void new Store().update({ recent: [] });
-    expect(t.running()).toEqual(["project:open", "settings write"]);
+    expect(t.running()).toEqual(["project:open", "state write"]);
     w.resolve();
     await t.idle(1000);
   });

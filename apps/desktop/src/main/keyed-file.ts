@@ -1,0 +1,773 @@
+/**
+ * A settings file keyed by setting id: `settings.json` (user scope) or `machine.json` (machine
+ * scope) in the user data folder, `{ "version": 2, "values": { "<id>": value } }`. Values are
+ * stored as they are: each is checked by the registry when read (`resolveValue`), so a bad value
+ * costs only itself and stays in the file until that setting changes. Unknown ids, unknown top-level
+ * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
+ * and run one at a time. Loading never throws (ADR 0009).
+ */
+import * as fsp from "node:fs/promises";
+import { join } from "node:path";
+import type { Notice } from "../shared/notices.js";
+import {
+  ioOf,
+  moveToFree,
+  parseJsonText,
+  REAL_IO,
+  RENAME_RETRY_MS,
+  renameWithRetry,
+  type SettingsIo,
+  writeJsonAtomic,
+  writeJsonSync,
+  writeNewFile,
+  writeTextAtomic,
+} from "./atomic-file.js";
+import {
+  APPLIED_FIELD,
+  applyPending,
+  type FileStamp,
+  isStale,
+  LOCKED_NOTICE,
+  newRecord,
+  PendingLock,
+  type PendingLog,
+  type PendingRecord,
+  removePending,
+  STALE_NOTICE,
+  setAsideStale,
+  stampOf,
+  startPending,
+} from "./pending-file.js";
+
+export {
+  ioOf,
+  moveToFree,
+  parseJsonText,
+  RENAME_RETRY_MS,
+  renameWithRetry,
+  type SettingsIo,
+  type SyncIo,
+  syncFolder,
+  writeJsonAtomic,
+  writeJsonSync,
+  writeNewFile,
+  writeTextAtomic,
+} from "./atomic-file.js";
+
+export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
+/** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
+export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
+/** As `BACKUP_NOTICE`, but the file couldn't be replaced: the backup's values stay in memory. */
+export const BACKUP_UNSAVED_NOTICE: Notice = { key: "settings.notice.backupUnsaved" };
+
+/** The notice for a file that can't be read at all (no permission, a folder in its place). */
+export function unreadableNotice(e: unknown): Notice {
+  return { key: "settings.notice.unreadable", reason: reasonOf(e) };
+}
+
+/** A short, plain reason for a failed read or write ("permission denied"), for the diagnostics log. */
+export function reasonOf(e: unknown): string {
+  const code = (e as NodeJS.ErrnoException | undefined)?.code;
+  if (code === "EACCES" || code === "EPERM") return "permission denied";
+  if (code === "ENOSPC") return "the disk is full";
+  if (code === "EROFS") return "the disk is read-only";
+  if (code === "EISDIR") return "it is a folder";
+  if (code === "ENOTDIR") return "its folder can't be used";
+  return code ? `error ${code}` : "unknown error";
+}
+
+/** What reading one JSON file gave: its parsed content, or why there is none. "restored" also
+    covers a file that couldn't be read at all but whose backup could (see `readJsonFile`). */
+export type JsonRead<T> =
+  /** Parsed. */
+  | { kind: "ok"; value: T }
+  /** No file yet. */
+  | { kind: "missing" }
+  /** Couldn't be read: use defaults in memory, never write the file. */
+  | { kind: "unreadable"; notice: Notice }
+  /** Broken and set aside as `<name>.corrupt` (or, if that failed, left alone and never written). */
+  | { kind: "reset"; notice: Notice; memoryOnly: boolean }
+  /** Broken and set aside as for "reset", and its backup read instead (written back in its place
+      unless `memoryOnly`). */
+  | { kind: "restored"; value: T; notice: Notice; memoryOnly: boolean }
+  /** Held by another program after the retries (`backup` files only), in a folder that can be
+      written: the backup's value (undefined: none), changes go to `<name>.pending` meanwhile. */
+  | { kind: "locked"; value: T | undefined }
+  /** Broken, and left where it is (`setAside: false`): never written until it reads again. */
+  | { kind: "broken" };
+
+/** How `readJsonFile` treats the folder and a broken file. */
+export interface ReadOptions {
+  /** False: a missing folder is a missing file, never created by a read (project-local prefs). */
+  createDir?: boolean;
+  /** False: a broken file stays where it is ("broken") instead of moving to `<name>.corrupt`. */
+  setAside?: boolean;
+  /**
+   * Keep `<name>.backup`, the last copy that loaded cleanly (the app's own settings files only):
+   * a clean read that differs from it rewrites it (atomically, flushed; once per load, never on a
+   * later write), and a broken file is replaced by it when it reads cleanly ("restored"). A
+   * broken file never touches it. v0.7 and older never read this name.
+   */
+  backup?: boolean;
+  /** The writes the backup (and a restore) make; a test can fail them. */
+  io?: Partial<SettingsIo>;
+  /** Told when a backup couldn't be written (for the log); a backup never fails a load. */
+  onBackupError?: (path: string, error: unknown) => void;
+  /** For the log: what happened to a pending file (`pending-file.ts`). */
+  log?: PendingLog;
+}
+
+/** Backup writes still in flight: a load never waits for them (the bytes are in memory). */
+const backupWrites = new Set<Promise<void>>();
+
+/** Resolves once every backup write started so far has ended (tests; a quit needn't wait). */
+export async function whenBackupsWritten(): Promise<void> {
+  while (backupWrites.size > 0) await Promise.all([...backupWrites]);
+}
+
+/**
+ * Reads `<dir>/<name>` and parses it with `parse` (undefined = broken). A leading UTF-8 BOM (some
+ * Windows editors save one) is ignored. A broken file is copied to `<name>.corrupt` (flushed to
+ * the disk) and then removed; if that fails, it is left alone and the caller must not write it. A
+ * symlinked file has its target set aside, beside the target, and the link stays (the next write
+ * goes through it). With `setAside: false` a broken file is never moved: "broken". Not `.bad`:
+ * v0.7 sets its own unreadable files aside under that name, and a downgrade would mix them.
+ */
+export async function readJsonFile<T>(
+  dir: string,
+  name: string,
+  parse: (json: unknown) => T | undefined,
+  {
+    createDir = true,
+    setAside = true,
+    backup = false,
+    io: ioPart = {},
+    onBackupError = () => {},
+  }: ReadOptions = {},
+): Promise<JsonRead<T>> {
+  const file = join(dir, name);
+  const io = ioOf(ioPart);
+  let bytes: Buffer;
+  try {
+    if (createDir) await fsp.mkdir(dir, { recursive: true });
+    bytes = await readWithRetry(io, file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT") return { kind: "missing" };
+    const saved = backup && setAside ? await readBackup(file, parse) : undefined;
+    // held by another program (still locked after the retries): never moved. Its backup (or
+    // the defaults) until it reads, and this session's changes beside it (`pending-file.ts`),
+    // where the folder can be written
+    if (backup && setAside && passes(code) && (await canWrite(dir)))
+      return { kind: "locked", value: saved?.value };
+    if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
+    // anything else (or a lock in a folder nothing can be written in): the backup, this session
+    if (!refused(code))
+      return {
+        kind: "restored",
+        value: saved.value,
+        notice: BACKUP_UNSAVED_NOTICE,
+        memoryOnly: true,
+      };
+    return replaceUnreadable(file, saved, io);
+  }
+  let value: T | undefined;
+  try {
+    value = parse(parseJsonText(bytes));
+  } catch {
+    // corrupt JSON: handled below
+  }
+  if (value !== undefined) {
+    if (backup) {
+      // not awaited: the values are already read; a failure is only logged
+      const write = refreshBackup(file, bytes, io).catch((e: unknown) =>
+        onBackupError(`${file}.backup`, e),
+      );
+      backupWrites.add(write);
+      void write.finally(() => backupWrites.delete(write));
+    }
+    return { kind: "ok", value };
+  }
+  if (!setAside) return { kind: "broken" };
+  // the broken bytes are kept first; until that copy is on the disk the file stays where it is
+  let target: string;
+  try {
+    target = await fsp.realpath(file);
+    await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
+  } catch {
+    const saved = backup ? await readBackup(file, parse) : undefined;
+    if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+    return {
+      kind: "restored",
+      value: saved.value,
+      notice: BACKUP_UNSAVED_NOTICE,
+      memoryOnly: true,
+    };
+  }
+  const saved = backup ? await readBackup(file, parse) : undefined;
+  if (saved === undefined) {
+    try {
+      await fsp.rm(target, { force: true });
+    } catch {
+      return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+    }
+    return { kind: "reset", notice: RESET_NOTICE, memoryOnly: false };
+  }
+  try {
+    // over the broken file (through a symlink, to its target): the rename replaces it, so the
+    // file is never missing, and the next start reads the backup's bytes
+    await writeTextAtomic(file, saved.bytes, io);
+  } catch {
+    // the broken file is still in place: run from the backup's values, writing nothing
+    return {
+      kind: "restored",
+      value: saved.value,
+      notice: BACKUP_UNSAVED_NOTICE,
+      memoryOnly: true,
+    };
+  }
+  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
+}
+
+/** Read errors that pass with time: a file another program holds. On Windows a scanner also
+    shows as permission denied; elsewhere that is lasting, so it fails at once. */
+function passes(code: string | undefined): boolean {
+  if (code === "EBUSY") return true;
+  return process.platform === "win32" && (code === "EPERM" || code === "EACCES");
+}
+
+/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while another program holds it
+    (a Windows scanner can, for a moment). */
+async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await io.readFile(file);
+    } catch (e) {
+      const wait = RENAME_RETRY_MS[attempt];
+      if (wait === undefined || !passes((e as NodeJS.ErrnoException).code)) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
+/** True when files can be created in `dir` (a pending file could be written there). */
+async function canWrite(dir: string): Promise<boolean> {
+  try {
+    await fsp.access(dir, fsp.constants.W_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Errors that say the file itself can't be read (not held by another program for now): such a
+    file may be moved aside for its backup. Permission denied only off Windows (there it is a
+    lock: `passes`). */
+function refused(code: string): boolean {
+  if (code === "EISDIR") return true;
+  return process.platform !== "win32" && (code === "EACCES" || code === "EPERM");
+}
+
+/** Puts a moved file back at `to`, unless something is there now. Best effort. */
+async function moveBack(io: SettingsIo, from: string, to: string): Promise<void> {
+  try {
+    await fsp.link(from, to);
+    await fsp.unlink(from);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
+    await fsp
+      .lstat(to)
+      .catch(() => renameWithRetry(io, from, to))
+      .catch(() => {});
+  }
+}
+
+/**
+ * A file that stays unreadable, with a backup that reads: the file (a symlink's target) is moved
+ * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup written
+ * in its place. If either step fails, the backup's values are used in memory only (and a moved
+ * file is put back).
+ */
+async function replaceUnreadable<T>(
+  file: string,
+  saved: { value: T; bytes: Buffer },
+  io: SettingsIo,
+): Promise<JsonRead<T>> {
+  const unsaved = {
+    kind: "restored" as const,
+    value: saved.value,
+    notice: BACKUP_UNSAVED_NOTICE,
+    memoryOnly: true,
+  };
+  let target: string;
+  let aside: string;
+  try {
+    target = await fsp.realpath(file);
+    aside = await moveToFree(io, target, (n) =>
+      n === 1 ? `${target}.unreadable` : `${target}.unreadable.${n}`,
+    );
+  } catch {
+    return unsaved;
+  }
+  try {
+    await writeTextAtomic(file, saved.bytes, io);
+  } catch {
+    // put the original back where it was: the next start tries again
+    await moveBack(io, aside, target);
+    return unsaved;
+  }
+  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
+}
+
+/** `<file>.backup` when it parses, with its bytes; undefined when missing or unusable. */
+async function readBackup<T>(
+  file: string,
+  parse: (json: unknown) => T | undefined,
+): Promise<{ value: T; bytes: Buffer } | undefined> {
+  try {
+    const bytes = await fsp.readFile(`${file}.backup`);
+    const value = parse(parseJsonText(bytes));
+    return value === undefined ? undefined : { value, bytes };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Throws if it
+ * can't. The
+ * backup is the app's own file: written onto that name itself, never through a symlink there.
+ */
+async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+  const path = `${file}.backup`;
+  try {
+    const own = !(await fsp.lstat(path)).isSymbolicLink();
+    if (own && (await fsp.readFile(path)).equals(bytes)) return;
+  } catch {
+    // none yet (or unreadable): write it
+  }
+  // a failure throws to the caller's log; a missing backup only matters if the file breaks
+  // later, and the next start tries again
+  await writeTextAtomic(path, bytes, io, { follow: false });
+}
+
+/**
+ * How a write's failure is told. `reported`: the caller tells the user itself (the page asked
+ * for it and shows its own error, an import shows its own toast), so the queue's once-a-session
+ * `onSaveFailed` is not used for it; only writes nobody asked for (state, a migration) use it.
+ * One failure is then said once, never twice.
+ */
+export interface WriteOptions {
+  reported?: boolean;
+}
+
+/** One write at a time, each after the last, and the first failure nobody reports reported once. */
+export class WriteQueue {
+  private queue: Promise<unknown> = Promise.resolve();
+  private failed = false;
+  /** Called the first time a save fails that its caller doesn't report (once per session), so
+      the user can be told once. */
+  onSaveFailed: ((e: unknown) => void) | undefined;
+
+  run<T>(job: () => Promise<T>, options: WriteOptions = {}): Promise<T> {
+    const run = this.queue.then(async () => {
+      try {
+        return await job();
+      } catch (e) {
+        if (!options.reported && !this.failed) {
+          this.failed = true;
+          try {
+            this.onSaveFailed?.(e);
+          } catch {
+            // telling the user must not change the result
+          }
+        }
+        throw e;
+      }
+    });
+    this.queue = run.catch(() => {});
+    return run;
+  }
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A keyed file's content: its version (2 or newer), its values, and any other top-level field. */
+export interface KeyedContent {
+  version: number;
+  values: Record<string, unknown>;
+  rest: Record<string, unknown>;
+}
+
+/** A keyed file read as JSON: version 2 or newer, and a `values` object. Anything else is broken. */
+export function parseKeyed(json: unknown): KeyedContent | undefined {
+  if (!isRecord(json)) return undefined;
+  const { version, values, ...rest } = json;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 2) return undefined;
+  if (!isRecord(values)) return undefined;
+  return { version, values: { ...values }, rest };
+}
+
+/** The user and machine files, and a project's `.kinetic/prefs.json` (project-local scope). */
+export type KeyedFileName = "settings.json" | "machine.json" | "prefs.json";
+
+/** A write waiting in the queue: what it will set and remove, worked out from the values then. */
+export type PlannedWrite = (values: Readonly<Record<string, unknown>>) => {
+  patch?: Record<string, unknown>;
+  removed?: readonly string[];
+};
+
+/** A keyed file's content as written. */
+const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, ...c.rest });
+
+export class KeyedFile {
+  private readonly writes = new WriteQueue();
+  /** Writes given to `setMany` or `update` that haven't finished, oldest first (for `flushSync`). */
+  private readonly pending: PlannedWrite[] = [];
+  /** While the file is locked: this session's changes (kept in `<name>.pending`) and the watch
+      that reads the file again (`pending-file.ts`). */
+  private lock: PendingLock | undefined;
+  private log: PendingLog | undefined;
+  /** A notice that comes after the start (still locked after 30 s, or changes set aside). */
+  onLateNotice: ((notice: Notice) => void) | undefined;
+  /** Called once the locked file read and the values became its, with the changes on top. */
+  onReloaded: (() => void) | undefined;
+
+  private constructor(
+    private readonly dir: string,
+    private readonly name: KeyedFileName,
+    private content: KeyedContent,
+    private readonly io: SettingsIo,
+    /** True when the file couldn't be read or set aside: changes stay in memory, never written. */
+    private readonly memoryOnly: boolean,
+  ) {}
+
+  /** Never throws. A broken file is kept as `<name>.corrupt`, with a notice; see `readJsonFile`. */
+  static async load(
+    dir: string,
+    name: KeyedFileName,
+    ioPart: Partial<SettingsIo> = {},
+    /** How the folder and a broken file are treated (see `readJsonFile`). */
+    options: ReadOptions = {},
+  ): Promise<{
+    file: KeyedFile;
+    /** The read's notice (see `readJsonFile`). */
+    notice?: Notice;
+    /** Every notice of this start: the read's, then a pending file's (set aside). */
+    notices: Notice[];
+    read: JsonRead<KeyedContent>["kind"];
+  }> {
+    // the file as found: Kinetic's own repair below (a backup put in its place) is not a change
+    // made elsewhere (`startPending`)
+    const found = options.backup ? await stampOf(join(dir, name)) : undefined;
+    const r = await KeyedFile.open(dir, name, ioPart, options);
+    r.file.log = options.log;
+    const notices = r.notice ? [r.notice] : [];
+    // the app's own files: changes left from a session that ended while the file was locked
+    if (!options.backup) return { ...r, notices };
+    const notice = await r.file.startUp(r.read, found);
+    if (notice) notices.push(notice);
+    return { ...r, notices };
+  }
+
+  private static async open(
+    dir: string,
+    name: KeyedFileName,
+    ioPart: Partial<SettingsIo>,
+    options: ReadOptions,
+  ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
+    const io = ioOf(ioPart);
+    const read = await readJsonFile(dir, name, parseKeyed, { io: ioPart, ...options });
+    const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
+    switch (read.kind) {
+      case "locked":
+        // `startUp` begins the watch
+        return {
+          file: new KeyedFile(dir, name, read.value ?? empty(), io, false),
+          read: read.kind,
+        };
+      case "ok":
+        return { file: new KeyedFile(dir, name, read.value, io, false), read: read.kind };
+      case "missing":
+        return { file: new KeyedFile(dir, name, empty(), io, false), read: read.kind };
+      case "unreadable":
+        return {
+          file: new KeyedFile(dir, name, empty(), io, true),
+          notice: read.notice,
+          read: read.kind,
+        };
+      case "reset":
+        return {
+          file: new KeyedFile(dir, name, empty(), io, read.memoryOnly),
+          notice: read.notice,
+          read: read.kind,
+        };
+      case "restored":
+        return {
+          file: new KeyedFile(dir, name, read.value, io, read.memoryOnly),
+          notice: read.notice,
+          read: read.kind,
+        };
+      case "broken":
+        // left where it is: never written over until it reads again (the caller says so)
+        return { file: new KeyedFile(dir, name, empty(), io, true), read: read.kind };
+    }
+  }
+
+  /** True when changes stay in memory and are never written (see `load`). */
+  get isMemoryOnly(): boolean {
+    return this.memoryOnly;
+  }
+
+  private get path(): string {
+    return join(this.dir, this.name);
+  }
+
+  /** The content with `record`'s changes on top and its id recorded (applied once only). */
+  private withPending(c: KeyedContent, record: PendingRecord): KeyedContent {
+    return {
+      ...c,
+      values: applyPending(c.values, record.changes),
+      rest: { ...c.rest, [APPLIED_FIELD]: record.id },
+    };
+  }
+
+  /**
+   * At the start: a pending file left beside the file is applied (saved, then deleted), set
+   * aside when the file changed elsewhere since (the returned notice), or skipped when it was
+   * applied before. A locked file: its changes are kept on top, and the watch begins.
+   */
+  private async startUp(
+    read: JsonRead<unknown>["kind"],
+    found: FileStamp | undefined,
+  ): Promise<Notice | undefined> {
+    const locked = read === "locked";
+    const pending = await startPending(
+      this.path,
+      this.content.rest[APPLIED_FIELD],
+      { locked, repaired: read === "restored" || read === "reset", found },
+      this.io,
+      this.log,
+    );
+    if (locked) {
+      const record = pending.kind === "apply" ? pending.record : newRecord(found);
+      if (pending.kind === "apply")
+        this.content = {
+          ...this.content,
+          values: applyPending(this.content.values, record.changes),
+        };
+      this.lock = new PendingLock(
+        this.path,
+        this.io,
+        record,
+        pending.kind === "apply",
+        (bytes) => this.writes.run(() => this.lockFreed(bytes)),
+        () => this.onLateNotice?.(LOCKED_NOTICE),
+      );
+      return undefined;
+    }
+    if (pending.kind === "stale") return STALE_NOTICE;
+    if (pending.kind !== "apply") return undefined;
+    const next = this.withPending(this.content, pending.record);
+    if (!this.memoryOnly) {
+      try {
+        await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
+      } catch {
+        // the pending file stays, and the next start tries again
+        this.content = next;
+        return undefined;
+      }
+      await removePending(this.path, this.io, this.log);
+    }
+    this.content = next;
+    return undefined;
+  }
+
+  /** Ends the background reads of a locked file (the app quits); the pending file stays. */
+  stop(): void {
+    this.lock?.stop();
+  }
+
+  /**
+   * The locked file read again (in the write queue). Its values with this session's changes on
+   * top are saved, the pending file deleted, and saving goes back to normal; if it was changed
+   * elsewhere meanwhile, the changes are set aside instead and its values taken as they are.
+   * False to try later.
+   */
+  private async lockFreed(bytes: Buffer): Promise<boolean> {
+    const lock = this.lock;
+    if (!lock) return true;
+    let read: KeyedContent | undefined;
+    try {
+      read = parseKeyed(parseJsonText(bytes));
+    } catch {
+      // not JSON: below
+    }
+    let next: KeyedContent;
+    let stale = false;
+    if (read && lock.written && (await isStale(lock.record, this.path))) {
+      await setAsideStale(this.path, this.io, this.log);
+      stale = true;
+      next = read;
+    } else if (read) next = lock.written ? this.withPending(read, lock.record) : read;
+    else {
+      // broken: kept as .corrupt (once); what this session uses (backup and changes) replaces it
+      await lock.keepCorrupt(bytes);
+      next = lock.written
+        ? { ...this.content, rest: { ...this.content.rest, [APPLIED_FIELD]: lock.record.id } }
+        : this.content;
+    }
+    if (next !== read) {
+      try {
+        await writeJsonAtomic(this.dir, this.name, keyedJson(next), this.io);
+      } catch {
+        return false;
+      }
+    }
+    if (lock.written && !stale) await removePending(this.path, this.io, this.log);
+    this.lock = undefined;
+    this.content = next;
+    if (stale) this.onLateNotice?.(STALE_NOTICE);
+    try {
+      this.onReloaded?.();
+    } catch {
+      // listeners must not undo the save
+    }
+    return true;
+  }
+
+  /** In memory only, never written: for a session whose files couldn't be updated. */
+  static inMemory(dir: string, name: KeyedFileName, values: Record<string, unknown>): KeyedFile {
+    return new KeyedFile(dir, name, { version: 2, values: { ...values }, rest: {} }, REAL_IO, true);
+  }
+
+  set onSaveFailed(cb: ((e: unknown) => void) | undefined) {
+    this.writes.onSaveFailed = cb;
+  }
+
+  get onSaveFailed(): ((e: unknown) => void) | undefined {
+    return this.writes.onSaveFailed;
+  }
+
+  /** The stored values, as they are in the file (unchecked: read them through `resolveValue`). */
+  values(): Readonly<Record<string, unknown>> {
+    return this.content.values;
+  }
+
+  set(id: string, value: unknown, options?: WriteOptions): Promise<void> {
+    return this.setMany({ [id]: value }, [], options);
+  }
+
+  remove(id: string, options?: WriteOptions): Promise<void> {
+    return this.setMany({}, [id], options);
+  }
+
+  /** Sets `patch` and removes `removed` in one write. Rejects, changing nothing, if the write fails. */
+  setMany(
+    patch: Record<string, unknown>,
+    removed: readonly string[] = [],
+    options?: WriteOptions,
+  ): Promise<void> {
+    return this.queued(
+      () => ({ patch, removed }),
+      () => this.write(patch, removed),
+      options,
+    );
+  }
+
+  /**
+   * Writes the file now, synchronously: the values as they are plus every write still waiting
+   * (see `writeJsonSync`). Nothing is written when no write is waiting or the file is memory-only.
+   * A waiting `update` whose function throws is left out. `later`: writes the caller has queued
+   * but not yet given to this file (project-local prefs), applied after the file's own. Never
+   * throws.
+   */
+  flushSync(later: readonly PlannedWrite[] = []): void {
+    const plans = [...this.pending, ...later];
+    if (this.memoryOnly || plans.length === 0) return;
+    let values: Record<string, unknown> = { ...this.content.values };
+    const changes: { patch: Record<string, unknown>; removed: readonly string[] }[] = [];
+    for (const plan of plans) {
+      try {
+        const { patch = {}, removed = [] } = plan(values);
+        values = { ...values, ...patch };
+        for (const id of removed) delete values[id];
+        changes.push({ patch, removed });
+      } catch {
+        // the rest is still worth writing
+      }
+    }
+    if (this.lock) {
+      // locked: the changes go beside it, as every write does meanwhile
+      if (this.lock.addSync(this.dir, this.name, changes))
+        this.content = { ...this.content, values };
+      return;
+    }
+    const next = { ...this.content, values };
+    if (writeJsonSync(this.dir, this.name, { version: next.version, values, ...next.rest }))
+      this.content = next;
+  }
+
+  /** Runs `job` in the write queue, keeping `plan` in `pending` until it has finished. */
+  private queued<T>(plan: PlannedWrite, job: () => Promise<T>, options?: WriteOptions): Promise<T> {
+    this.pending.push(plan);
+    const done = () => {
+      const i = this.pending.indexOf(plan);
+      if (i >= 0) this.pending.splice(i, 1);
+    };
+    const run = this.writes.run(job, options);
+    run.then(done, done);
+    return run;
+  }
+
+  /**
+   * Runs `fn` on the values as they are once every earlier write has landed (in the write queue,
+   * so no write in flight can make what it sees stale), then writes the `patch` and `removed` it
+   * gives in one write, if there are any. Resolves with its `result`; rejects, changing nothing,
+   * if the write fails.
+   */
+  update<T>(
+    fn: (values: Readonly<Record<string, unknown>>) => {
+      patch?: Record<string, unknown>;
+      removed?: readonly string[];
+      result: T;
+    },
+    options?: WriteOptions,
+  ): Promise<T> {
+    const run = async () => {
+      // only the write counts as a failed save: a throwing `fn` is its caller's error
+      let planned: ReturnType<typeof fn>;
+      try {
+        planned = fn(this.content.values);
+      } catch (e) {
+        return { threw: e };
+      }
+      const { patch = {}, removed = [], result } = planned;
+      if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
+      return { result };
+    };
+    return this.queued(fn, run, options).then((r) => {
+      if ("threw" in r) throw r.threw;
+      return r.result;
+    });
+  }
+
+  private async write(patch: Record<string, unknown>, removed: readonly string[]): Promise<void> {
+    const values = { ...this.content.values, ...patch };
+    for (const id of removed) delete values[id];
+    const next = { ...this.content, values };
+    if (this.lock) {
+      // locked: only this session's changes, beside it; never the file or its backup
+      await this.lock.add(patch, removed);
+    } else if (!this.memoryOnly) {
+      await writeJsonAtomic(
+        this.dir,
+        this.name,
+        { version: next.version, values: next.values, ...next.rest },
+        this.io,
+      );
+    }
+    this.content = next;
+  }
+}

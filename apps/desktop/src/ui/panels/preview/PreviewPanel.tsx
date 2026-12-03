@@ -17,6 +17,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { t, userText } from "../../../shared/strings/index.js";
 import { runCommand } from "../../commands/registry.js";
 import { ErrorIcon, FolderIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
@@ -205,20 +206,27 @@ function PreviewBody({ full }: { full: boolean }) {
               data-preview-canvas
               width={width}
               height={height}
-              aria-label="Video preview"
+              aria-label={t("preview.canvas")}
             />
             <SafeZonesOverlay width={width} height={height} />
           </div>
         </div>
         {error && (
           <div className="k-preview-error">
-            <Notice tone="bad" icon={<ErrorIcon />} live={false}>
-              Couldn't draw this frame: {error}
-            </Notice>
+            <Notice
+              tone="bad"
+              icon={<ErrorIcon />}
+              live={false}
+              text={{ what: t("preview.drawFailed"), fix: userText(error) }}
+            />
           </div>
         )}
         {/* The one voice for the error: always on the page, so a new text is noticed. */}
-        <Announce>{error ? `Couldn't draw this frame: ${error}` : ""}</Announce>
+        <Announce>
+          {error
+            ? t("app.error.toast", { what: t("preview.drawFailed"), fix: userText(error) })
+            : ""}
+        </Announce>
       </div>
       <Transport fitScale={fitScale} />
     </div>
@@ -230,16 +238,16 @@ function NoProject() {
     <div className="k-panel" data-panel-body="preview">
       <EmptyState
         icon={<FolderIcon />}
-        title="No project open"
-        body="Open a project folder to preview it here. Kinetic reloads it whenever you save a file."
+        title={t("preview.empty.title")}
+        hint={t("preview.empty.hint")}
         actions={
           <Button
             variant="primary"
-            tooltip="Open project"
+            tooltip={t("command.file.open")}
             shortcut="Ctrl+O"
             onClick={() => void runCommand("file.open")}
           >
-            Open project…
+            {t("start.open")}
           </Button>
         }
       />

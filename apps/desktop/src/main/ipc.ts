@@ -22,24 +22,44 @@ import {
   formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
-import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import type { FolderFailure, LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
-import { ipcMessage, isProjectError } from "../shared/project-error.js";
+import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
-import { type Settings, SettingsSchema } from "../shared/settings-schema.js";
+import { coreSetting } from "../shared/settings/core.js";
+import { schemaOf } from "../shared/settings/define.js";
+import { type AppState, StateSchema } from "../shared/state-schema.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
 import { showSafeZonesFolder } from "./library-folder.js";
+import { listLocales, loadLocale } from "./locales.js";
 import type { OutputRun } from "./output-log.js";
+import { LocalPrefsError, ProjectLocalPrefs } from "./project-local.js";
 import { ProjectSession } from "./project-session.js";
-import { addRecent, type SettingsStore } from "./settings.js";
+import { applyProjectOperation, forgetProjectBytes } from "./project-write.js";
+import {
+  addRecent,
+  checkPlainJson,
+  checkScopedWrite,
+  MAX_CORE_VALUE_BYTES,
+  MAX_ID_LENGTH,
+  MAX_STATE_PATCH_BYTES,
+  type SettingsService,
+} from "./settings.js";
+import {
+  DEFAULT_EXPORT_NAME,
+  readImportFile,
+  SettingsTransfer,
+  writeExportFile,
+} from "./settings-transfer.js";
 
 export interface BridgeServices {
-  settings: SettingsStore;
-  /** The notice from loading settings; handed to the UI once (it shows it as a toast). Later
-      notices (`queueNotice`) use the same one-shot slot. */
-  settingsNotice?: string | undefined;
+  settings: SettingsService;
+  /** The notices from loading settings, handed to the UI one at a time (each a toast). Later
+      notices (`queueNotice`) join the same queue. */
+  settingsNotices?: readonly Notice[] | undefined;
   /** The UI window, for projects opened by the app itself (launch folder, second launch). */
   getWindow?: () => BrowserWindow | undefined;
   /** Reports, and where events from the UI page are written. */
@@ -50,11 +70,54 @@ export interface BridgeServices {
   lastSession?: LastSession | undefined;
   /** The user dismissed the "closed unexpectedly" dialog (a recorded crash is now seen). */
   onCrashSeen?: (() => void) | undefined;
+  /** Where the language files are (`localesDirFor`); none means English only. */
+  localesDir?: string | undefined;
+  /** Where settings export and import ask for their file; the system dialogs when left out. */
+  settingsFiles?: SettingsFileDialogs | undefined;
+  /** This build's version, written into an exported settings file. */
+  appVersion?: string | undefined;
   /** The safe-zone library folder (`<userData>/library/safe-zones`); read-only. Without it the
       library is empty. */
   safeZonesDir?: string | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
+}
+
+/** The two file pickers of settings export and import: a path, or null when cancelled. */
+export interface SettingsFileDialogs {
+  /** Where to save; the dialog itself asks before replacing a file. */
+  chooseExport(win: BrowserWindow | undefined): Promise<string | null>;
+  chooseImport(win: BrowserWindow | undefined): Promise<string | null>;
+}
+
+/** The system's save and open dialogs, starting at `defaultPath` (a folder and the file name). */
+export function systemSettingsFileDialogs(defaultPath: string): SettingsFileDialogs {
+  const filters = [{ name: "JSON", extensions: ["json"] }];
+  return {
+    async chooseExport(win) {
+      const options = {
+        defaultPath,
+        filters,
+        // Linux asks before replacing a file only when told to (Windows and macOS always do)
+        properties: ["showOverwriteConfirmation" as const, "createDirectory" as const],
+      };
+      const r = win
+        ? await dialog.showSaveDialog(win, options)
+        : await dialog.showSaveDialog(options);
+      return r.canceled || !r.filePath ? null : r.filePath;
+    },
+    async chooseImport(win) {
+      const options = {
+        defaultPath,
+        filters,
+        properties: ["openFile" as const],
+      };
+      const r = win
+        ? await dialog.showOpenDialog(win, options)
+        : await dialog.showOpenDialog(options);
+      return r.canceled ? null : (r.filePaths[0] ?? null);
+    },
+  };
 }
 
 export interface BridgeHandlers {
@@ -64,17 +127,31 @@ export interface BridgeHandlers {
    * routes it like any failed open; a `restore` (the last project) is also dropped from recent.
    */
   openFolder(dir: string, opts?: { restore?: boolean }): void;
-  /** A one-line notice the page shows as a toast when it next starts (e.g. after a reload). */
-  queueNotice(text: string): void;
-  /** A one-line notice shown as a toast now (or when the page next starts, if it has none). */
-  notify(text: string): void;
+  /** A notice the page shows as a toast when it next starts (e.g. after a reload). */
+  queueNotice(notice: Notice): void;
+  /** A notice shown as a toast now (or when the page next starts, if it has none). */
+  notify(notice: Notice): void;
+  /**
+   * Writes the open project's `.kinetic/prefs.json` now, synchronously, with every write still
+   * waiting (`ProjectLocalPrefs.flushSync`), for Windows logoff (`session-end.ts`). Nothing when
+   * no project is open or its prefs haven't loaded yet. Never throws.
+   */
+  flushProjectPrefs(): void;
   dispose(): void;
 }
 
 const CHANNELS = [
-  "settings:get",
-  "settings:update",
+  "settings:all",
+  "settings:set",
+  "settings:reset",
   "settings:notice",
+  "settings:exportTo",
+  "settings:importFrom",
+  "settings:restore",
+  "state:get",
+  "state:update",
+  "strings:locales",
+  "strings:load",
   "window:setZoom",
   "window:setFullScreen",
   "window:isFullScreen",
@@ -88,6 +165,9 @@ const CHANNELS = [
   "project:revealFolder",
   "project:openInEditor",
   "project:locateClip",
+  "project:applyOperation",
+  "project:localPrefs",
+  "project:setLocalPref",
   "diagnostics:lastSession",
   "diagnostics:dismissLastSession",
   "diagnostics:listReports",
@@ -99,6 +179,22 @@ const CHANNELS = [
 ] as const;
 
 const MISSING = "This folder doesn't exist";
+
+const UI_SCALE = coreSetting("kinetic.appearance.uiScale", "number");
+const EDITOR = coreSetting("kinetic.editing.editorCommand", "string");
+
+/** A state patch from the page: an object of known fields only (each is checked on write), plain
+    JSON of at most 1 MiB. */
+export function checkStatePatch(patch: unknown): Partial<AppState> {
+  if (typeof patch !== "object" || patch === null || Array.isArray(patch))
+    throw new Error("state:update expects an object");
+  for (const key of Object.keys(patch)) {
+    if (key === "version" || !Object.hasOwn(StateSchema.shape, key))
+      throw new Error(`state:update: unknown field ${key}`);
+  }
+  checkPlainJson(patch, MAX_STATE_PATCH_BYTES, "state:update");
+  return patch as Partial<AppState>;
+}
 const CLIPBOARD_MAX = 1024 * 1024;
 
 /** Registers the handlers. */
@@ -113,24 +209,79 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     if (!fromUi(e)) throw new Error(`${call} is only available to the Kinetic window`);
   };
 
-  ipcMain.handle("settings:get", () => services.settings.get());
-  ipcMain.handle("settings:update", (e, patch: unknown) => {
-    // The patch may set `editorCommand`, which main later starts: only our own window may.
-    requireUi(e, "settings:update");
-    if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
-      throw new Error("settings:update expects an object");
+  ipcMain.handle("settings:all", () => services.settings.all());
+  // A write may set the editor command, which main later starts: only our own window may write.
+  ipcMain.handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
+    requireUi(e, "settings:set");
+    return services.settings.set(scope, id, value);
+  });
+  ipcMain.handle("settings:reset", (e, scope: unknown, id: unknown) => {
+    requireUi(e, "settings:reset");
+    return services.settings.reset(scope, id);
+  });
+  // ---- settings import and export (settings-transfer.ts) ----
+  // Both write (a file the user picks, and settings.json), so only our own window may call them.
+  const transfer = new SettingsTransfer(services.settings, services.appVersion ?? "0.0.0-dev");
+  const pickers = services.settingsFiles ?? systemSettingsFileDialogs(DEFAULT_EXPORT_NAME);
+  const winOf = (e: IpcMainInvokeEvent) => BrowserWindow.fromWebContents(e.sender) ?? undefined;
+  ipcMain.handle("settings:exportTo", async (e) => {
+    requireUi(e, "settings:exportTo");
+    const path = await pickers.chooseExport(winOf(e));
+    if (!path) return { cancelled: true };
+    const out = transfer.exportText();
+    if ("problem" in out) return out;
+    try {
+      await writeExportFile(path, out.text);
+      return { path };
+    } catch (err) {
+      services.diagnostics?.log("warn", "Settings weren't exported", {
+        error: String(err),
+      });
+      return { problem: { key: "settings.export.failed" } };
     }
-    return services.settings.update(patch as Partial<Settings>);
   });
-  let notice = services.settingsNotice ?? null;
-  ipcMain.handle("settings:notice", () => {
-    const n = notice;
-    notice = null;
-    return n;
+  ipcMain.handle("settings:importFrom", async (e) => {
+    requireUi(e, "settings:importFrom");
+    const path = await pickers.chooseImport(winOf(e));
+    if (!path) return { cancelled: true };
+    const read = await readImportFile(path);
+    if ("problem" in read) return read;
+    const r = await transfer.importText(read.text);
+    if ("problem" in r)
+      services.diagnostics?.log("warn", "Settings weren't imported", {
+        problem: r.problem.key,
+      });
+    return r;
   });
-  // Interface size: zooms the calling page; same range as settings.uiScale.
+  ipcMain.handle("settings:restore", async (e, previous: unknown) => {
+    requireUi(e, "settings:restore");
+    return await transfer.restore(previous);
+  });
+  const offChanged = services.settings.onChanged((scope, id) => {
+    const wc = uiContents();
+    if (wc) wc.send("settings:changed", scope, id);
+  });
+  ipcMain.handle("state:get", () => services.settings.state.get());
+  // The language files: read-only, from the one folder, by a checked code (locales.ts).
+  const localesDir = services.localesDir;
+  ipcMain.handle("strings:locales", () =>
+    localesDir === undefined ? ["en"] : listLocales(localesDir),
+  );
+  ipcMain.handle("strings:load", (_e, code: unknown) =>
+    localesDir === undefined || typeof code !== "string" ? null : loadLocale(localesDir, code),
+  );
+  ipcMain.handle("state:update", (e, patch: unknown) => {
+    requireUi(e, "state:update");
+    return services.settings.state.update(checkStatePatch(patch));
+  });
+  const notices: Notice[] = [...(services.settingsNotices ?? [])];
+  const queue = (notice: Notice) => {
+    if (!notices.some((n) => sameNotice(n, notice))) notices.push(notice);
+  };
+  ipcMain.handle("settings:notice", () => notices.shift() ?? null);
+  // Interface size: zooms the calling page; same range as the interface size setting.
   ipcMain.handle("window:setZoom", (e, factor: unknown) => {
-    const ok = SettingsSchema.shape.uiScale.safeParse(factor);
+    const ok = schemaOf(UI_SCALE).safeParse(factor);
     if (!ok.success || typeof factor !== "number") {
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
@@ -164,11 +315,15 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
   // The library code's one write: the folder itself, made empty if missing, at the fixed path.
-  ipcMain.handle("library:showSafeZonesFolder", async (e) => {
+  ipcMain.handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
     if (!services.safeZonesDir)
-      return { reason: "Kinetic has no user data folder in this run.", fix: "Restart Kinetic." };
+      return {
+        reason: "Kinetic has no user data folder in this run.",
+        fix: "Restart Kinetic.",
+        step: { key: "restart" },
+      };
     return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 
@@ -176,7 +331,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // Events from the UI page (its own errors, the preview worker's crashes and watchdog stops) are
   // written by main only; the page is untrusted, so they get the host relay's checks and limits.
   const relay = new HostDiagnosticsRelay(
-    services.diagnostics ?? { log() {}, ingest() {}, reportCrash: async () => "" },
+    services.diagnostics ?? {
+      log() {},
+      ingest() {},
+      reportCrash: async () => "",
+    },
     undefined,
     undefined,
     ["ui", "worker"],
@@ -234,7 +393,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     try {
       services.outputRun?.append(clean);
     } catch (err) {
-      services.diagnostics?.log("warn", "Could not save an Output entry", { error: String(err) });
+      services.diagnostics?.log("warn", "Could not save an Output entry", {
+        error: String(err),
+      });
     }
   });
   // The folder only, never a file inside it: a file would be opened by whatever the system picks.
@@ -253,6 +414,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
 
   // ---- project ----
   let session: ProjectSession | undefined;
+  /** The open project's `.kinetic/prefs.json`, loaded when it opens. */
+  let local: Promise<ProjectLocalPrefs> | undefined;
+  /** `local` once it has loaded, for the synchronous session-end flush. */
+  let localNow: ProjectLocalPrefs | undefined;
+  /** Project writes run one at a time, each reading the file the last one left. */
+  let projectWrites: Promise<unknown> = Promise.resolve();
   let lastPayload: ProjectPayload | undefined;
   let listening = false;
   let pending: { dir: string; restore: boolean } | undefined;
@@ -260,11 +427,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   let latest = 0;
 
   const forgetRecent = (dir: string) => {
-    const s = services.settings.get();
+    const s = services.settings.state.get();
     const recent = s.recent.filter((d) => d !== dir);
-    const patch: Partial<Settings> = { recent };
+    const patch: Partial<AppState> = { recent };
     if (s.lastProject === dir) patch.lastProject = undefined;
-    return services.settings.update(patch).catch((err: unknown) => {
+    return services.settings.state.update(patch).catch((err: unknown) => {
       services.diagnostics?.log("warn", "Could not save the recent projects list", {
         error: String(err),
       });
@@ -292,9 +459,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     } catch (e) {
       const message = ipcMessage(e);
       if (message === MISSING) await forgetRecent(dir);
-      return isProjectError(e) ? { ok: false, message, project: true } : { ok: false, message };
+      if (!isProjectError(e)) return { ok: false, message, dir };
+      const cause = e instanceof ProjectError ? e.openCause : undefined;
+      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
     }
-    if (!payload) return { ok: false, message: "Couldn't open this project" };
+    if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
       next.close();
       const first = payload.problems.find((p) => p.severity === "error");
@@ -303,19 +472,32 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         ok: false,
         message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
         project: true,
+        dir,
+        cause: "errors",
       };
     }
+    // The project-local prefs travel in the open payload, so the page's first frame of the
+    // project already has them (the remembered safe-zone set, never None and then the set).
+    // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
+    const loaded = await ProjectLocalPrefs.load(next.dir);
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
     }
     session?.close();
+    forgetProjectBytes(); // the page's history starts empty for this project
     session = next;
+    if (loaded.notice) notifyUi(loaded.notice); // one toast
+    localNow = loaded.prefs;
+    local = Promise.resolve(loaded.prefs);
     lastPayload = payload;
-    wc.send("project:payload", payload);
-    await services.settings
+    wc.send("project:payload", {
+      ...payload,
+      localPrefs: { ...loaded.prefs.values() },
+    });
+    await services.settings.state
       .update({
-        recent: addRecent(services.settings.get().recent, next.dir),
+        recent: addRecent(services.settings.state.get().recent, next.dir),
         lastProject: next.dir,
       })
       .catch((err: unknown) => {
@@ -330,6 +512,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const win = services.getWindow?.();
     return win && !win.isDestroyed() ? win.webContents : undefined;
   };
+  /** A toast now, or when the page next starts if it isn't listening yet. */
+  const notifyUi = (notice: Notice) => {
+    const wc = uiContents();
+    if (wc && listening) wc.send("app:notice", notice);
+    else queue(notice);
+  };
+  // a settings file still locked 30 s after the start: one toast (keyed-file.ts, pending-file.ts)
+  const offNotice = services.settings.onNotice((n) => notifyUi(n));
 
   async function runRequest(dir: string, restore: boolean): Promise<void> {
     const wc = uiContents();
@@ -348,13 +538,17 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       pending = undefined;
       void runRequest(dir, restore);
     } else if (session && lastPayload && !e.sender.isDestroyed()) {
-      // The page was reloaded: it starts empty, so it gets the open project again.
-      e.sender.send("project:payload", lastPayload);
+      // The page was reloaded: it starts empty, so it gets the open project again, with its
+      // project-local prefs as they are now.
+      e.sender.send(
+        "project:payload",
+        localNow ? { ...lastPayload, localPrefs: { ...localNow.values() } } : lastPayload,
+      );
     }
   });
   ipcMain.handle("project:openDialog", async (e) => {
     const win = BrowserWindow.fromWebContents(e.sender);
-    const last = services.settings.get().lastProject;
+    const last = services.settings.state.get().lastProject;
     const options = {
       title: "Open project",
       properties: ["openDirectory" as const],
@@ -372,9 +566,12 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   ipcMain.handle("project:close", async () => {
     latest++;
     session?.close();
+    forgetProjectBytes(); // no Undo can reach them now
     session = undefined;
+    local = undefined;
+    localNow = undefined;
     lastPayload = undefined;
-    await services.settings.update({ lastProject: undefined }).catch(() => {});
+    await services.settings.state.update({ lastProject: undefined }).catch(() => {});
   });
   ipcMain.handle("project:revealFolder", async () => {
     if (session) await shell.openPath(session.dir);
@@ -391,7 +588,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     await openInEditor(
       {
         dir: session.dir,
-        editorCommand: services.settings.get().editorCommand,
+        editorCommand: services.settings.value(EDITOR) || undefined,
       },
       file,
       line ?? undefined,
@@ -400,7 +597,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // Where a failing clip's code is, so its row can open the file.
   ipcMain.handle("project:locateClip", async (e, clip: unknown) => {
     requireUi(e, "project:locateClip");
-    const c = clip as { clipId?: unknown; component?: unknown; kind?: unknown } | null;
+    const c = clip as {
+      clipId?: unknown;
+      component?: unknown;
+      kind?: unknown;
+    } | null;
     if (
       !session ||
       typeof c?.clipId !== "string" ||
@@ -409,17 +610,99 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     ) {
       return null;
     }
-    return findClipSource(session.dir, { clipId: c.clipId, component: c.component, kind: c.kind });
+    return findClipSource(session.dir, {
+      clipId: c.clipId,
+      component: c.component,
+      kind: c.kind,
+    });
+  });
+
+  // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.
+  ipcMain.handle("project:applyOperation", (e, call: unknown, exactArg?: unknown) => {
+    requireUi(e, "project:applyOperation");
+    const exact = exactOf(exactArg);
+    const c = call as { type?: unknown; payload?: unknown } | null;
+    if (typeof c?.type !== "string" || c.type.length > MAX_ID_LENGTH)
+      throw new Error("project:applyOperation expects { type, payload }");
+    checkPlainJson(c.payload ?? null, MAX_CORE_VALUE_BYTES, "project:applyOperation");
+    const op = { type: c.type, payload: c.payload };
+    // a core project setting's value must pass its own schema, as settings:set checks
+    const pref = op.payload as { id?: unknown; value?: unknown } | null;
+    if (op.type === "setProjectPref" && typeof pref?.id === "string")
+      checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
+    // the open the call was asked in, not just its folder: after a close and an open of the same
+    // folder the page has a new, empty history, so a change still queued from before would be
+    // written where no Undo can take it back (hard rule 3)
+    const opened = session;
+    const run = projectWrites.then(async () => {
+      const s = session;
+      if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
+      const dir = s.dir;
+      // hard rule 3: the undo of this change must pass the same check as this change
+      const r = await applyProjectOperation(
+        dir,
+        op,
+        {},
+        (inverse) => {
+          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
+          if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
+          try {
+            checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
+            return null;
+          } catch (err) {
+            return err instanceof Error ? err.message : String(err);
+          }
+        },
+        exact,
+      );
+      // numbered by the session it was written for (see ProjectPayload.writes)
+      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite(), exact: r.exact };
+      services.diagnostics?.log("warn", "A project change wasn't saved", {
+        type: op.type,
+        reason: r.reason,
+      });
+      return { problem: r.problem, reason: r.reason };
+    });
+    projectWrites = run.catch(() => {});
+    return run;
+  });
+  ipcMain.handle("project:localPrefs", async () => {
+    if (!local) return {};
+    return { ...(await local).values() };
+  });
+  ipcMain.handle("project:setLocalPref", async (e, id: unknown, value: unknown) => {
+    requireUi(e, "project:setLocalPref");
+    if (!local) throw new Error("Open a project first");
+    checkScopedWrite("project-local", id, value === undefined ? undefined : { value });
+    const prefs = await local;
+    try {
+      await prefs.set(id as string, value);
+      // what is stored now: a file read again on this write brings back its other values
+      return { ...prefs.values() };
+    } catch (err) {
+      const cause = err instanceof LocalPrefsError ? err.cause : err;
+      services.diagnostics?.log("warn", "A project-local setting wasn't saved", {
+        id,
+        error: String(cause ?? err),
+      });
+      // the page gets the strings key (`projectWriteProblemOf`), never raw English
+      throw new Error(err instanceof LocalPrefsError ? err.key : "project.local.failed");
+    }
   });
 
   return {
-    queueNotice(text) {
-      notice = text;
+    queueNotice(notice) {
+      queue(notice);
     },
-    notify(text) {
-      const wc = uiContents();
-      if (wc && listening) wc.send("app:notice", text);
-      else notice = text;
+    notify(notice) {
+      notifyUi(notice);
+    },
+    flushProjectPrefs() {
+      try {
+        localNow?.flushSync();
+      } catch {
+        // nothing more to do while the session ends
+      }
     },
     openFolder(dir, opts = {}) {
       const restore = opts.restore ?? false;
@@ -427,6 +710,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       else void runRequest(dir, restore);
     },
     dispose() {
+      offChanged();
+      offNotice();
       for (const c of CHANNELS) ipcMain.removeHandler(c);
       ipcMain.removeAllListeners("project:listening");
       ipcMain.removeAllListeners(DIAGNOSTICS_CHANNEL);
@@ -434,4 +719,20 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       relay.endAll();
     },
   };
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+/** An undo's byte hashes from the page (`ProjectWriteExact`), or undefined when absent; anything
+    else is refused. */
+function exactOf(v: unknown): { before: string; after: string } | undefined {
+  if (v === undefined || v === null) return undefined;
+  const x = v as { before?: unknown; after?: unknown };
+  if (
+    typeof x.before !== "string" ||
+    typeof x.after !== "string" ||
+    !HASH.test(x.before) ||
+    !HASH.test(x.after)
+  )
+    throw new Error("project:applyOperation: exact must be two SHA-256 hashes");
+  return { before: x.before, after: x.after };
 }

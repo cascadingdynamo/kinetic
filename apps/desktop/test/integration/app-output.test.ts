@@ -7,7 +7,6 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,12 +19,13 @@ import {
   launchApp,
   newProfileDir,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const apps: AppHarness[] = [];
 const temps: string[] = [];
 afterEach(async () => {
   for (const a of apps.splice(0)) await a.quit().catch(() => {});
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 const temp = () => {
   const d = mkdtempSync(join(tmpdir(), "kinetic-output-it-"));

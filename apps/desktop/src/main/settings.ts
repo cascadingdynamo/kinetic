@@ -1,178 +1,353 @@
 /**
- * The settings store: `<userData>/settings.json`, read once at start and written atomically
- * (temp file, then rename) so a crash never leaves a half-written file. A corrupt or
- * future-version file is kept as `settings.json.bad` and replaced by defaults. A file that
- * can't be read at all gives defaults for the session only. Loading never stops the app.
+ * The settings stores (ADR 0009): `settings.json` (user scope) and `machine.json` (machine scope),
+ * keyed by setting id, and `state.json`, what the app remembers on its own. A v1 `settings.json`
+ * is migrated first, once (`settings-migrate.ts`). Loading never stops the app.
  */
-import { renameSync, rmSync, writeFileSync } from "node:fs";
-import * as fsp from "node:fs/promises";
-import { join } from "node:path";
+
+import { isPlainJson } from "@kinetic/project";
+import { type Notice, sameNotice } from "../shared/notices.js";
+import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
 import {
-  DEFAULT_SETTINGS,
-  type Rect,
-  type Settings,
-  SettingsSchema,
-} from "../shared/settings-schema.js";
+  isSettingId,
+  MAX_STRING_VALUE_BYTES,
+  ownerOf,
+  resolveValue,
+  schemaOf,
+} from "../shared/settings/define.js";
+import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
+import type { AppState, Rect } from "../shared/state-schema.js";
+import { isLocaleCode } from "../shared/strings/languages.js";
+import { KeyedFile, reasonOf, type SettingsIo } from "./keyed-file.js";
+import {
+  type MigrationLog,
+  planMigration,
+  readV1,
+  runMigrationIfNeeded,
+} from "./settings-migrate.js";
+import { StateStore } from "./state.js";
 
-export { DEFAULT_SETTINGS };
+export type { SettingsIo };
 
-const RESET_NOTICE = "Settings were unreadable and were reset";
 const MAX_RECENT = 10;
+const BAD_VALUES_NOTICE: Notice = { key: "settings.notice.badValues" };
 
-/** A short, plain reason for a failed read ("permission denied"), for the notice. */
-function reasonOf(e: unknown): string {
-  const code = (e as NodeJS.ErrnoException | undefined)?.code;
-  if (code === "EACCES" || code === "EPERM") return "permission denied";
-  if (code === "EISDIR") return "it is a folder";
-  if (code === "ENOTDIR") return "its folder can't be used";
-  return code ? `error ${code}` : "unknown error";
+export interface LoadedStores {
+  user: KeyedFile;
+  machine: KeyedFile;
+  state: StateStore;
+  /** One notice per kind of problem, each shown as its own toast; the bad ids go to the
+      diagnostics log. */
+  notices: Notice[];
+  /** Core settings whose stored value is bad (they use their default). */
+  badIds: string[];
+  /** Kinetic's settings as this build declares them (`coreSettings`: its languages included). */
+  core: readonly AnySettingDef[];
 }
 
-/** File operations the store uses; tests replace `rename` to simulate a crash mid-write. */
-export interface SettingsIo {
-  rename(from: string, to: string): Promise<void>;
+/** The keyed file a core setting of user or machine scope lives in. */
+function fileOf(stores: { user: KeyedFile; machine: KeyedFile }, def: AnySettingDef) {
+  if (def.scope === "user") return stores.user;
+  if (def.scope === "machine") return stores.machine;
+  return undefined;
 }
 
-export class SettingsStore {
-  private current: Settings;
-  private queue: Promise<unknown> = Promise.resolve();
-  private saveFailed = false;
-  /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
-  private readonly pending: Partial<Settings>[] = [];
-  /** Called the first time a save fails (once per session), so the user can be told once. */
-  onSaveFailed: ((e: unknown) => void) | undefined;
-
-  private constructor(
-    private readonly dir: string,
-    initial: Settings,
-    private readonly io: SettingsIo,
-    /** True when the file couldn't be read: changes are kept in memory, never written. */
-    private readonly memoryOnly = false,
-  ) {
-    this.current = initial;
-  }
-
+export const SettingsStores = {
   /**
-   * Never throws: whatever goes wrong, the app starts. A file that can't be read, or a broken
-   * file that can't be set aside, gives in-memory defaults for this session and a notice; the
-   * file on disk is then never written, so nothing the user had is overwritten.
+   * Migrates a v1 file if there is one, then loads the three files. Never throws. If the
+   * migration can't write, this session runs on the migrated values in memory and the files stay
+   * as they were, so the next start tries again. `core` is Kinetic's settings as this build
+   * declares them (`coreSettings(listLocales(...))`, so a language with a file is a valid value).
+   * A stored language code without a file is not a bad value here: the page says so in its own
+   * notice (it uses English and keeps the setting).
    */
-  static async load(
+  async load(
     dir: string,
-    io: SettingsIo = fsp,
-  ): Promise<{ store: SettingsStore; notice?: string }> {
-    const file = join(dir, "settings.json");
-    const defaults = () => structuredClone(DEFAULT_SETTINGS);
-    const memoryOnly = (e: unknown) => ({
-      store: new SettingsStore(dir, defaults(), io, true),
-      notice: `Settings couldn't be read (${reasonOf(e)}). Using defaults for this session.`,
-    });
-    let text: string;
-    try {
-      await fsp.mkdir(dir, { recursive: true });
-      text = await fsp.readFile(file, "utf8");
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code === "ENOENT") {
-        return { store: new SettingsStore(dir, defaults(), io) };
-      }
-      return memoryOnly(e);
-    }
-    let parsed: Settings | undefined;
-    try {
-      const r = SettingsSchema.safeParse(JSON.parse(text));
-      if (r.success) parsed = r.data;
-    } catch {
-      // corrupt JSON: handled below
-    }
-    if (parsed) return { store: new SettingsStore(dir, parsed, io) };
-    try {
-      await fsp.writeFile(`${file}.bad`, text);
-      await fsp.rm(file, { force: true });
-    } catch {
-      // Couldn't set the broken file aside: keep it as it is and save nothing this session.
-      return { store: new SettingsStore(dir, defaults(), io, true), notice: RESET_NOTICE };
-    }
-    return { store: new SettingsStore(dir, defaults(), io), notice: RESET_NOTICE };
-  }
+    io: Partial<SettingsIo> = {},
+    log: MigrationLog = () => {},
+    core: readonly AnySettingDef[] = CORE_SETTINGS,
+  ): Promise<LoadedStores> {
+    const { stores, notices } = await loadFiles(dir, io, log);
+    const badIds = core
+      .filter((def) => {
+        const values = fileOf(stores, def)?.values();
+        if (values === undefined || !Object.hasOwn(values, def.id)) return false;
+        const raw = values[def.id];
+        if (def.id === LANGUAGE_ID && isLocaleCode(raw)) return false;
+        return resolveValue(def, raw, true).bad;
+      })
+      .map((def) => def.id)
+      .sort();
+    if (badIds.length > 0) notices.push(BAD_VALUES_NOTICE);
+    return { ...stores, notices, badIds, core };
+  },
+};
 
-  get(): Settings {
-    return this.current;
-  }
-
-  /** Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or a failed write. */
-  update(patch: Partial<Settings>): Promise<void> {
-    this.pending.push(patch);
-    const run = this.queue.then(async () => {
-      const next = SettingsSchema.parse({ ...this.current, ...patch });
-      if (!this.memoryOnly) {
-        try {
-          await this.write(next);
-        } catch (e) {
-          if (!this.saveFailed) {
-            this.saveFailed = true;
-            try {
-              this.onSaveFailed?.(e);
-            } catch {
-              // telling the user must not change the result
-            }
-          }
-          throw e;
-        }
-      }
-      this.current = next;
-    });
-    const done = () => {
-      const i = this.pending.indexOf(patch);
-      if (i >= 0) this.pending.splice(i, 1);
+/** The three files, after the migration; their notices, each once. */
+async function loadFiles(
+  dir: string,
+  io: Partial<SettingsIo>,
+  log: MigrationLog,
+): Promise<{ stores: Pick<LoadedStores, "user" | "machine" | "state">; notices: Notice[] }> {
+  try {
+    await runMigrationIfNeeded(dir, io, log);
+  } catch (e) {
+    // the same merge as on disk, in memory: the files stay as they were for the next start
+    // a look only: nothing is set aside or written, and an unreadable file counts as missing
+    // never throws: failing even that, the session starts from the defaults
+    const plan = await readV1(dir)
+      .then((v1) => planMigration(dir, v1?.v1, { write: false }))
+      .catch(() => planMigration(dir, undefined, { write: false }))
+      .catch(() => ({ user: { values: {} }, machine: { values: {} }, state: {} }));
+    return {
+      stores: {
+        user: KeyedFile.inMemory(dir, "settings.json", plan.user.values),
+        machine: KeyedFile.inMemory(dir, "machine.json", plan.machine.values),
+        state: StateStore.inMemory(dir, plan.state),
+      },
+      notices: [{ key: "settings.notice.notUpdated", reason: reasonOf(e) }],
     };
-    this.queue = run.then(done, done);
-    return run;
+  }
+  // each keeps a backup to fall back on (`readJsonFile`)
+  const onBackupError = (file: string, e: unknown) =>
+    log("Could not write a settings backup", { file, error: reasonOf(e) });
+  const options = { backup: true, onBackupError, log };
+  const user = await KeyedFile.load(dir, "settings.json", io, options);
+  const machine = await KeyedFile.load(dir, "machine.json", io, options);
+  const state = await StateStore.load(dir, io, onBackupError, log);
+  const notices: Notice[] = [];
+  for (const n of [...user.notices, ...machine.notices, ...state.notices])
+    if (!notices.some((m) => sameNotice(m, n))) notices.push(n);
+  return { stores: { user: user.file, machine: machine.file, state: state.store }, notices };
+}
+
+/** The scopes main keeps files for (project scopes come with the project, Task 9). */
+export type FileScope = "user" | "machine";
+
+/** Largest value an extension setting may store, as JSON (plan Task 6). */
+export const MAX_VALUE_BYTES = MAX_STRING_VALUE_BYTES;
+/** Largest value a core setting may store, as JSON: room for 50 layout presets. */
+export const MAX_CORE_VALUE_BYTES = 1024 * 1024;
+/** Longest setting id. */
+export const MAX_ID_LENGTH = 200;
+/** Largest state patch, as JSON: room for a dock layout many times over. */
+export const MAX_STATE_PATCH_BYTES = 1024 * 1024;
+
+const SCOPES: readonly FileScope[] = ["user", "machine"];
+
+/**
+ * Throws unless `value` is plain JSON (it comes back from JSON deep-equal: no undefined, NaN,
+ * Infinity, Date, BigInt, Map...) of at most `cap` bytes. So what is stored is what a restart
+ * reads, and a value that can't be written never reaches the file (nor uses up the once-a-session
+ * save-failed notice).
+ */
+export function checkPlainJson(value: unknown, cap: number, what: string): void {
+  if (!isPlainJson(value)) throw new Error(`${what}: the value must be plain JSON`);
+  const json = JSON.stringify(value);
+  if (Buffer.byteLength(json, "utf8") > cap)
+    throw new Error(`${what}: the value is over ${cap / 1024} KiB`);
+}
+
+/**
+ * Checks a write from the UI before anything is stored; throws with the reason. The id is at most
+ * 200 characters. A value is plain JSON within its cap (1 MiB for a core setting, 64 KiB for any
+ * other), checked first. A core id must then be in its own scope and pass its schema (a check's
+ * message is its strings key). An id starting `kinetic.` that isn't core is refused. Any other id
+ * must be `<owner>.<section>.<name>`. Ids already in a file under another shape (a bare v1 key
+ * such as `futureThing`) are never touched: they stay, unread and unwritten.
+ */
+export function checkSettingWrite(
+  scope: unknown,
+  id: unknown,
+  write: { value: unknown } | undefined,
+  core: readonly AnySettingDef[] = CORE_SETTINGS,
+): asserts scope is FileScope {
+  if (typeof scope !== "string" || !SCOPES.includes(scope as FileScope))
+    throw new Error("the scope must be user or machine");
+  checkScopedWrite(scope as FileScope, id, write, core);
+}
+
+/**
+ * `checkSettingWrite`'s checks for a write to a known scope (the project scopes come here from
+ * the project calls): id, plain JSON within its cap, a core id in its own scope and passing its
+ * schema, no unknown `kinetic.` id, and the `<owner>.<section>.<name>` shape.
+ */
+export function checkScopedWrite(
+  scope: Scope,
+  id: unknown,
+  write: { value: unknown } | undefined,
+  core: readonly AnySettingDef[] = CORE_SETTINGS,
+): asserts id is string {
+  if (typeof id !== "string") throw new Error("a setting id must be a string");
+  if (id.length > MAX_ID_LENGTH) throw new Error("the setting id is too long");
+  const def = core.find((d) => d.id === id);
+  if (write) checkPlainJson(write.value, def ? MAX_CORE_VALUE_BYTES : MAX_VALUE_BYTES, id);
+  if (def) {
+    if (def.scope !== scope) throw new Error(`${id} is a ${def.scope} setting`);
+    if (!write) return;
+    const r = schemaOf(def).safeParse(write.value);
+    if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
+    return;
+  }
+  if (ownerOf(id) === "kinetic") throw new Error(`no Kinetic setting ${id}`);
+  if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
+}
+
+/** A write the page asked for: the page shows its own error when it fails (the Settings dialog's
+    "Couldn't save …" toast), so main's notice doesn't say it again. */
+const REPORTED = { reported: true } as const;
+
+/**
+ * Settings (user and machine files) and state, as main and the bridge use them. A write stores
+ * exactly the value given, never a resolved one. Each accepted write is announced once
+ * (`onChanged`). A failed save the page asked for (`set`, `reset`, an import) rejects, and the
+ * page says so; any other failed save (state, a migration) is reported once across the three
+ * files through `onSaveFailed`.
+ */
+export class SettingsService {
+  private saveFailed = false;
+  private failedCb: ((e: unknown) => void) | undefined;
+  /** `id` is absent for a batch (an import or its undo). */
+  private readonly listeners = new Set<(scope: FileScope, id?: string) => void>();
+
+  /** Kinetic's settings as this build declares them (its languages included). */
+  private readonly core: readonly AnySettingDef[];
+
+  constructor(
+    private readonly stores: Pick<LoadedStores, "user" | "machine" | "state"> &
+      Partial<Pick<LoadedStores, "core">>,
+  ) {
+    this.core = stores.core ?? CORE_SETTINGS;
+    const once = (e: unknown) => {
+      if (this.saveFailed) return;
+      this.saveFailed = true;
+      this.failedCb?.(e);
+    };
+    stores.user.onSaveFailed = once;
+    stores.machine.onSaveFailed = once;
+    stores.state.onSaveFailed = once;
+    // a file locked at the start: said once if it lasts, announced once it reads again
+    for (const store of [stores.user, stores.machine, stores.state])
+      store.onLateNotice = (n) => this.lateNotice(n);
+    stores.user.onReloaded = () => this.announce("user");
+    stores.machine.onReloaded = () => this.announce("machine");
+  }
+
+  /** The late notices already said (each once a session, whichever file raised it). */
+  private readonly noticesSaid = new Set<string>();
+  private readonly noticeListeners = new Set<(notice: Notice) => void>();
+  private readonly noticesWaiting: Notice[] = [];
+
+  /** A notice after the start (a file still locked after 30 s, changes set aside), each kind
+      once a session. */
+  private lateNotice(n: Notice): void {
+    if (this.noticesSaid.has(n.key)) return;
+    this.noticesSaid.add(n.key);
+    if (this.noticeListeners.size === 0) this.noticesWaiting.push(n);
+    for (const l of this.noticeListeners) l(n);
+  }
+
+  /** Calls `cb` with each notice raised after the start (those raised before it listens too). */
+  onNotice(cb: (notice: Notice) => void): () => void {
+    this.noticeListeners.add(cb);
+    for (const n of this.noticesWaiting.splice(0)) cb(n);
+    return () => this.noticeListeners.delete(cb);
+  }
+
+  /** Ends the background reads of locked files (the app quits); their pending files stay. */
+  stop(): void {
+    this.stores.user.stop();
+    this.stores.machine.stop();
+    this.stores.state.stop();
+  }
+
+  /** Called the first time any of the three files fails a save nobody else reports (once per
+      session): state writes and the like; never a `set`, `reset` or import. */
+  set onSaveFailed(cb: ((e: unknown) => void) | undefined) {
+    this.failedCb = cb;
+  }
+
+  get onSaveFailed(): ((e: unknown) => void) | undefined {
+    return this.failedCb;
+  }
+
+  get state(): StateStore {
+    return this.stores.state;
+  }
+
+  /** Every stored value of both files, as stored (unknown and bad ones included). */
+  all(): { user: Record<string, unknown>; machine: Record<string, unknown> } {
+    return {
+      user: structuredClone({ ...this.stores.user.values() }),
+      machine: structuredClone({ ...this.stores.machine.values() }),
+    };
+  }
+
+  /** The value to use for a core setting of user or machine scope (`resolveValue`). */
+  value<D extends AnySettingDef>(def: D): ValueOf<D> {
+    const file = fileOf(this.stores, def);
+    if (!file) throw new Error(`${def.id} is not kept by main`);
+    const values = file.values();
+    return resolveValue(def, values[def.id], Object.hasOwn(values, def.id)).value;
+  }
+
+  /** Checks (`checkSettingWrite`), then stores `value` as given. Rejects with the reason. */
+  async set(scope: unknown, id: unknown, value: unknown): Promise<void> {
+    checkSettingWrite(scope, id, { value }, this.core);
+    await this.file(scope).set(id as string, value, REPORTED);
+    this.emit(scope, id as string);
   }
 
   /**
-   * Writes the settings now, synchronously: what they are, every update still waiting, then
-   * `patch`. For the moment the process is about to be ended (Windows logoff), when the queued
-   * writes would never run. An update that doesn't validate is left out, and so is `patch` if
-   * working it out throws. Never throws.
+   * Writes the user and machine files and the state now, synchronously, each with every write
+   * still waiting, the state with `statePatch` last (the window's bounds). For the moment the
+   * process is about to be ended (Windows logoff, `session-end.ts`), when queued writes would
+   * never run. Each file on its own, so one failing doesn't skip the others. Never throws.
    */
-  flushSync(patch: Partial<Settings> | (() => Partial<Settings>) = {}): void {
-    if (this.memoryOnly) return;
-    let last: Partial<Settings> = {};
-    try {
-      last = typeof patch === "function" ? patch() : patch;
-    } catch {
-      // the rest is still worth writing
-    }
-    let next = this.current;
-    for (const p of [...this.pending, last]) {
-      const r = SettingsSchema.safeParse({ ...next, ...p });
-      if (r.success) next = r.data;
-    }
-    const file = join(this.dir, "settings.json");
-    const tmp = `${file}.${process.pid}.sync.tmp`;
-    try {
-      writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
-      renameSync(tmp, file);
-      this.current = next;
-    } catch {
+  flushSync(statePatch: Partial<AppState> | (() => Partial<AppState>) = {}): void {
+    for (const flush of [
+      () => this.stores.state.flushSync(statePatch),
+      () => this.stores.user.flushSync(),
+      () => this.stores.machine.flushSync(),
+    ]) {
       try {
-        rmSync(tmp, { force: true });
+        flush();
       } catch {
-        // nothing more to do
+        // nothing more to do while the session ends
       }
     }
   }
 
-  private async write(s: Settings): Promise<void> {
-    const file = join(this.dir, "settings.json");
-    const tmp = `${file}.${process.pid}.tmp`;
-    try {
-      await fsp.writeFile(tmp, `${JSON.stringify(s, null, 2)}\n`);
-      await this.io.rename(tmp, file);
-    } catch (e) {
-      await fsp.rm(tmp, { force: true });
-      throw e;
-    }
+  /** Removes the stored value, so the default applies. */
+  async reset(scope: unknown, id: unknown): Promise<void> {
+    checkSettingWrite(scope, id, undefined, this.core);
+    await this.file(scope).remove(id as string, REPORTED);
+    this.emit(scope, id as string);
+  }
+
+  /** The user file and Kinetic's settings, for settings import and export (settings-transfer.ts),
+      which check every id themselves and then call `announce`. */
+  get userStore(): { user: KeyedFile; core: readonly AnySettingDef[] } {
+    return { user: this.stores.user, core: this.core };
+  }
+
+  /** Tells the listeners, once, that values of `scope` were written outside `set` and `reset`
+      (an import, its undo): one event with no id, however many ids changed. */
+  announce(scope: FileScope): void {
+    for (const l of this.listeners) l(scope);
+  }
+
+  /** Calls `cb` after each accepted write; returns the unsubscribe function. */
+  onChanged(cb: (scope: FileScope, id?: string) => void): () => void {
+    this.listeners.add(cb);
+    return () => this.listeners.delete(cb);
+  }
+
+  private file(scope: FileScope): KeyedFile {
+    return scope === "user" ? this.stores.user : this.stores.machine;
+  }
+
+  private emit(scope: FileScope, id: string): void {
+    for (const l of this.listeners) l(scope, id);
   }
 }
 
@@ -194,10 +369,10 @@ function overlap(a: Rect, b: Rect): number {
  * Bounds with no saved position keep no position (the OS places them); only the size is capped.
  */
 export function clampBounds(
-  b: Settings["window"],
+  b: AppState["window"],
   displays: { id: number; workArea: Rect }[],
   primaryId: number,
-): Settings["window"] {
+): AppState["window"] {
   const primary = displays.find((d) => d.id === primaryId) ?? displays[0];
   if (!primary) return b;
   if (b.x === undefined || b.y === undefined) {

@@ -154,8 +154,8 @@ async function buildApp(env) {
 
 /**
  * The environment of a staged app's build: KINETIC_PACKAGE_BUILD=1 makes it a package build
- * (apps/desktop/build-defines.mjs: React's production build). Set here, so
- * `node scripts/package/stage.mjs` on its own stages the same app `npm run package` does.
+ * (apps/desktop/build-defines.mjs: React's production build, and lenient UI strings). Set here,
+ * so `node scripts/package/stage.mjs` on its own stages the same app `npm run package` does.
  */
 export function stageBuildEnv(env = process.env) {
   return { ...env, KINETIC_PACKAGE_BUILD: "1" };

@@ -47,6 +47,7 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
     lines: [
       "const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));",
       "await sleep(350);",
+      "await sleep(350);",
     ],
   },
 };

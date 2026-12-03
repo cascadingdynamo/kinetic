@@ -4,11 +4,19 @@
  * Main does the opening (see main/ipc.ts); nothing here touches files.
  */
 import { useSyncExternalStore } from "react";
-import type { ProjectPayload } from "../shared/bridge.js";
-import { ProjectError } from "../shared/project-error.js";
+import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
+import { type OpenCause, ProjectError } from "../shared/project-error.js";
+import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
+import { clearHistory, readBeforeLatestWrite } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
+import {
+  clearProjectValues,
+  markProjectOpen,
+  setLocalValues,
+  setProjectValues,
+} from "./settings/registry.js";
 import { allProblems, useStore } from "./store.js";
 
 // ---- recent projects (a copy of settings.recent, refreshed after every open or close) ----
@@ -34,7 +42,7 @@ export function useRecent(): string[] {
 }
 export async function refreshRecent(): Promise<void> {
   try {
-    setRecent((await window.kinetic.settings.get()).recent);
+    setRecent((await window.kinetic.state.get()).recent);
   } catch {
     // keep the list we have
   }
@@ -52,15 +60,14 @@ export function parentPath(dir: string): string {
 
 // ---- opening ----
 
-const fail = (message: string) => useStore.getState().toast(message, "bad");
-
 /** Where on the start screen the user acted: a recent row, or the actions (also used for opens
     that did not start there: the command line, a second launch, the last project, a drop). */
 export type StartSlot = "actions" | "recent";
 
 /** A project that failed to open while the start screen was up, shown where the user acted. */
 export interface StartFailure {
-  message: string;
+  /** What failed and what to do, in the window's language (E16); Output has main's English. */
+  text: { what: UiText<"errorWhat">; fix?: UiText<"errorFix"> };
   slot: StartSlot;
   /** The recent row's folder (slot "recent"). */
   dir?: string;
@@ -95,19 +102,40 @@ export function useStartFailure(): StartFailure | null {
 function failOpen(
   id: string,
   title: string,
-  r: { message: string; project?: true },
+  r: Omit<OpenFailure, "ok">,
   slot: StartSlot = "actions",
   dir?: string,
 ): void {
   if (r.project && useStore.getState().project === null) {
-    setStartFailure({ message: r.message, slot, ...(slot === "recent" && dir ? { dir } : {}) });
+    const text = openFailureText(r.dir ?? dir, r.cause);
+    setStartFailure({ text, slot, ...(slot === "recent" && dir ? { dir } : {}) });
   }
   reportFailure({ id, title }, r.project ? new ProjectError(r.message) : new Error(r.message));
 }
 
+/** The start screen's words for a project that didn't open (E16): the folder, and what to do. */
+export function openFailureText(
+  dir: string | undefined,
+  cause: OpenCause | undefined,
+): StartFailure["text"] {
+  const what = t("start.failed.what", { folder: userText(dir ? folderName(dir) : "") });
+  switch (cause) {
+    case "missing":
+      return { what, fix: t("start.failed.missing") };
+    case "noProjectJson":
+      return { what, fix: t("start.failed.noProjectJson") };
+    case "unreadable":
+      return { what, fix: t("start.failed.unreadable") };
+    case "errors":
+      return { what, fix: t("start.failed.errors") };
+    default:
+      return { what };
+  }
+}
+
 /** A failed open that main started (command line, second launch, last project). */
-export function failOpenRequest(r: { message: string; project?: true }): void {
-  failOpen("file.open", "Open project", r);
+export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
+  failOpen("file.open", t("command.file.open"), r);
 }
 
 /** Opens a project folder. Resolves true when it opened. `slot`: where on the start screen. */
@@ -118,10 +146,10 @@ export async function openProjectFolder(
   clearStartFailure();
   try {
     const r = await window.kinetic.project.open(dir);
-    if (!r.ok) failOpen("file.open", "Open project", r, slot, dir);
+    if (!r.ok) failOpen("file.open", t("command.file.open"), r, slot, dir);
     return r.ok;
   } catch (e) {
-    reportFailure({ id: "file.open", title: "Open project" }, e);
+    reportFailure({ id: "file.open", title: t("command.file.open") }, e);
     return false;
   } finally {
     void refreshRecent();
@@ -134,7 +162,7 @@ export async function chooseAndOpenProject(): Promise<void> {
   try {
     dir = await window.kinetic.project.openDialog();
   } catch {
-    fail("Couldn't show the folder picker");
+    useStore.getState().toast(t("project.pickerFailed"), "bad");
     return;
   }
   if (dir) await openProjectFolder(dir);
@@ -142,34 +170,53 @@ export async function chooseAndOpenProject(): Promise<void> {
 
 export async function closeProject(): Promise<void> {
   await window.kinetic.project.close();
+  clearHistory();
+  clearProjectValues();
   useStore.getState().closeProject();
   void refreshRecent();
 }
 
+/** The window's title: the project's name and Kinetic's, marked while the project has errors. */
 export const titleFor = (name: string | null, hasErrors = false): string =>
-  name ? `${name} · Kinetic${hasErrors ? " — errors" : ""}` : "Kinetic";
-
-const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+  name === null
+    ? t("app.name")
+    : hasErrors
+      ? t("app.window.titleErrors", { project: userText(name) })
+      : t("app.window.title", { project: userText(name) });
 
 /**
- * The one toast for a reload or a vanished folder: says what changed, or that the broken change
- * is not being shown. Returns null when there is nothing to say.
+ * The one toast after a payload: only a failure (the folder is gone, or a broken change is not
+ * shown). A reload that worked shows itself, so it gets no toast (copy.md, What goes unsaid): its
+ * words go to Output (`reloadLines`). Null when there is nothing to say.
  */
-export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone } | null {
-  if (p.reason === "open") return null;
-  if (p.reason === "gone") {
-    return { text: "Project folder is gone · showing the last good version", tone: "bad" };
-  }
-  if (p.load === null) {
-    return { text: "Project has errors · showing the last good version", tone: "bad" };
-  }
-  const parts: string[] = [];
-  if (p.changed.includes("project.json")) parts.push("project.json reloaded");
+export function reloadToast(p: ProjectPayload): { text: UiText<"toast">; tone?: ToastTone } | null {
+  if (p.reason === "gone") return { text: t("project.reload.gone"), tone: "bad" };
+  if (p.reason !== "open" && p.load === null)
+    return { text: t("project.reload.errors"), tone: "bad" };
+  return null;
+}
+
+/** Output's lines for a reload that worked (E22): what changed, one line per kind of file. */
+export function reloadLines(p: ProjectPayload): string[] {
+  if (p.reason !== "reload" || p.load === null) return [];
+  const lines: string[] = [];
+  if (p.changed.includes("project.json")) lines.push(t("project.reload.json"));
   const comps = p.changed.filter((c) => c.startsWith("components/")).length;
-  if (comps > 0) parts.push(`${plural(comps, "component", "components")} rebuilt`);
+  if (comps > 0) lines.push(t("project.reload.components", { count: comps }));
   const assets = p.changed.filter((c) => c !== "project.json" && !c.startsWith("components/"));
-  if (assets.length > 0) parts.push(`${plural(assets.length, "asset", "assets")} reloaded`);
-  return parts.length > 0 ? { text: parts.join(" · ") } : { text: "Project reloaded" };
+  if (assets.length > 0) lines.push(t("project.reload.assets", { count: assets.length }));
+  return lines.length > 0 ? lines : [t("project.reload.same")];
+}
+
+/** Reads the open project's `.kinetic/prefs.json` (none: no values). */
+async function loadLocalPrefs(dir: string): Promise<void> {
+  try {
+    const values = await window.kinetic.project.localPrefs();
+    // a project opened meanwhile has its own
+    if (useStore.getState().project?.dir === dir) setLocalValues(values);
+  } catch {
+    // the defaults stay in use; a write will say what is wrong
+  }
 }
 
 /** Connects the page to main: payloads into the store, failed opens on their route, the title in step. */
@@ -177,13 +224,27 @@ export function connectProject(): () => void {
   const { project: bridge, window: win } = window.kinetic;
   const offError = bridge.onError(failOpenRequest);
   const offPayload = bridge.onPayload((p) => {
+    // a newly opened project starts with an empty history and its own project-local prefs
+    if (p.reason === "open") {
+      clearHistory();
+      clearProjectValues();
+      markProjectOpen();
+      // main sends them with the open, so the first frame has them (the remembered safe-zone
+      // set, never None first); asked for only if a payload came without them
+      if (p.localPrefs) setLocalValues(p.localPrefs);
+      else void loadLocalPrefs(p.dir);
+    }
+    // a payload read before the newest write (an Undo the page already shows) has older prefs;
+    // the reload main sends after that write brings them
+    if (p.prefs && !readBeforeLatestWrite(p.writes)) setProjectValues(p.prefs);
     useStore.getState().applyPayload(p);
     if (p.reason === "open") clearStartFailure();
     // Marks where a project began within this run (clearing the panel doesn't touch the run file).
     if (p.reason === "open")
       appendOutput({ level: "info", source: "Project", text: `Opened ${p.name}` });
-    const t = reloadToast(p);
-    if (t) useStore.getState().toast(t.text, t.tone);
+    for (const text of reloadLines(p)) appendOutput({ level: "info", source: "Project", text });
+    const said = reloadToast(p);
+    if (said) useStore.getState().toast(said.text, said.tone);
     void refreshRecent();
   });
   const titleOf = (s: ReturnType<typeof useStore.getState>): string =>

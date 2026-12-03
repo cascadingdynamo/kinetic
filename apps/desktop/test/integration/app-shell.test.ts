@@ -1,12 +1,11 @@
 /** The window app: one secure UI window opened from the custom scheme, and the CLI still works. */
 import { spawn } from "node:child_process";
-import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type AppHarness, INPUT_WAIT_MS, launchApp, newProfileDir } from "./app-harness.js";
-import { buildOnce } from "./electron-harness.js";
+import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const repoRoot = join(desktopDir, "..", "..");
@@ -106,14 +105,18 @@ describe("window state", () => {
     } finally {
       await app?.quit();
       app = undefined;
-      rmSync(userDataDir, { recursive: true, force: true });
+      removeTestDir(userDataDir);
     }
   });
 
   it("settings round-trip through the bridge", async () => {
     app = await launchApp({ size: [1280, 800] });
-    await app.ui("window.kinetic.settings.update({ uiScale: 1.5 })");
-    expect(await app.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1.5);
+    await app.ui('window.kinetic.settings.set("user", "kinetic.appearance.uiScale", 1.5)');
+    expect(
+      await app.ui(`window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"])`),
+    ).toBe(1.5);
+    await app.ui('window.kinetic.state.update({ recent: ["/x"] })');
+    expect(await app.ui("window.kinetic.state.get().then(s => s.recent)")).toEqual(["/x"]);
   });
 });
 

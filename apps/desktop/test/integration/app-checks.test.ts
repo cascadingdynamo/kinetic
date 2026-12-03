@@ -24,6 +24,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
+import { removeTestDir } from "./electron-harness.js";
 
 const fixtures = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 const STORE = "window.__kineticPreview.store.getState()";
@@ -33,7 +34,7 @@ const temps: string[] = [];
 afterEach(async () => {
   await app?.quit();
   app = undefined;
-  for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  for (const d of temps.splice(0)) removeTestDir(d);
 });
 function temp(): string {
   const d = mkdtempSync(join(tmpdir(), "kinetic-checks-"));
@@ -69,7 +70,9 @@ describe("checks", () => {
       `require("node:fs").writeFileSync(${JSON.stringify(log)}, process.argv.slice(2).map((a) => a + "\\n").join(""));\n`,
     );
     const editor = `"${process.execPath}" "${script}" --at {line} {file}`;
-    await a.ui(`window.kinetic.settings.update({ editorCommand: ${JSON.stringify(editor)} })`);
+    await a.ui(
+      `window.kinetic.settings.set("machine", "kinetic.editing.editorCommand", ${JSON.stringify(editor)})`,
+    );
 
     const row = "[data-check-group=c1] [data-check=draw-threw] button";
     await vi.waitFor(
@@ -95,6 +98,33 @@ describe("checks", () => {
     expect(flag).toBe("--at");
     expect(line).toBe("6"); // the draw() line of Boom.ts
     expect(file?.endsWith(join("components", "Boom.ts"))).toBe(true);
+  });
+
+  it("a row's 'Open in editor' is a kit tooltip: on keyboard focus, read as its description, row full width", async () => {
+    const { a } = await open("problems");
+    const row = "[data-check-group=c1] [data-check=draw-threw] button";
+    await vi.waitFor(
+      async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
+      { timeout: OPEN_WAIT_MS },
+    );
+    expect(await a.ui(`document.querySelector('${row}').hasAttribute('title')`)).toBe(false);
+    const widths = (await a.ui(`(() => { const b = document.querySelector('${row}');
+      return [b.getBoundingClientRect().width, b.closest('li').getBoundingClientRect().width]; })()`)) as [
+      number,
+      number,
+    ];
+    expect(widths[0]).toBe(widths[1]);
+    await a.ui(`document.querySelector('${row}').focus({ focusVisible: true })`);
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent ?? null")).toBe(
+          "Open in editor",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    const described = await a.ui(`(document.activeElement.getAttribute('aria-describedby') ?? '')
+      .split(/\\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')`);
+    expect(described).toBe("Open in editor");
   });
 
   it("refuses to open a file outside the project, and calls from anything but the UI window", async () => {
@@ -477,14 +507,14 @@ describe("checks", () => {
       { timeout: INPUT_WAIT_MS },
     );
     expect(Number(await a.ui(COUNT))).toBeGreaterThanOrEqual(1);
-    await vi.waitFor(async () => expect(await a.title()).toContain("— errors"), {
+    await vi.waitFor(async () => expect(await a.title()).toContain("(Errors) – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
 
     proj.tracks[0].clips[0].props.size = 300;
     writeFileSync(file, JSON.stringify(proj, null, 2));
     await vi.waitFor(async () => expect(await a.ui(COUNT)).toBe("0"), { timeout: OPEN_WAIT_MS });
-    await vi.waitFor(async () => expect(await a.title()).not.toContain("— errors"), {
+    await vi.waitFor(async () => expect(await a.title()).not.toContain("(Errors) – Kinetic"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.querySelectorAll('.k-check').length")).toBe(0);

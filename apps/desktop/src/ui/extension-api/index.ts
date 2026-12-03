@@ -16,10 +16,45 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.3.0";
+export const KINETIC_API_VERSION = "0.4.0";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
+
+/**
+ * Text for the UI: what `api.t` returns. Panel and command titles and toasts take only this, so
+ * an extension's words go through its strings (registered, linted, translatable), never a literal.
+ * The kit's text props take it in any slot (an extension's entry already names its slot). Its
+ * mark is its own: Kinetic's text of one slot is not `ApiText`, so it can't pass as another slot.
+ */
+export type ApiText = string & { readonly __uiText: "api" };
+
+/** The text slots of the copy guide (docs/guide/copy.md): each sets case, length and punctuation. */
+export type ApiSlot =
+  | "button"
+  | "menu"
+  | "label"
+  | "title"
+  | "aria"
+  | "tooltip"
+  | "placeholder"
+  | "description"
+  | "toast"
+  | "emptyTitle"
+  | "emptyHint"
+  | "errorWhat"
+  | "errorFix"
+  | "confirm"
+  | "notice"
+  | "status"
+  | "console";
+
+/** One message: ICU text, its slot, and a note for translators (where it shows, each placeholder). */
+export interface ApiStringEntry {
+  text: string;
+  slot: ApiSlot;
+  note: string;
+}
 
 export type ApiPlacement = "left" | "centre" | "right" | "bottom";
 export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
@@ -29,7 +64,8 @@ export type ApiSeverity = "error" | "warning";
 export interface ApiPanel {
   /** Must start with "<owner>." */
   id: string;
-  title: string;
+  /** From `api.t` (a `title` slot key). */
+  title: ApiText;
   /** Gets the API object it was registered through. */
   component: FC<{ api: KineticApi }>;
   /**
@@ -53,7 +89,8 @@ export interface ApiPanel {
 export interface ApiCommand {
   /** Must start with "<owner>." */
   id: string;
-  title: string;
+  /** From `api.t` (a `menu` slot key). */
+  title: ApiText;
   category: ApiCategory;
   /** Like "Ctrl+K", "Shift+ArrowLeft" or "Space". */
   shortcut?: string;
@@ -113,6 +150,62 @@ export interface ApiAsset {
   readonly path: string;
 }
 
+/** A section of the Settings dialog. */
+export interface ApiSettingsSection {
+  /** Must start with "<owner>." */
+  id: string;
+  /** A strings key of the owner's (a `title` slot), never text. */
+  title: string;
+  tab: "app" | "project";
+  /** Sort order within its tab, lowest first; default 1000. Always after Kinetic's own sections: a lower order is moved there. */
+  order?: number;
+}
+
+/**
+ * One option of an enum setting. `title` is a strings key of the owner's (a `label` slot). Unlike
+ * Kinetic's own, an extension's option has no untranslated `name`.
+ */
+export interface ApiEnumOption {
+  value: string;
+  title: string;
+}
+
+/**
+ * What a setting holds; the control and the validation come from it. A number runs from `min` to
+ * `max` on `step` (counted from `min`); `unit: "%"` shows a fraction times 100.
+ */
+export type ApiSettingKind =
+  | { type: "boolean" }
+  | { type: "number"; min: number; max: number; step: number; unit?: "%" | "MB" }
+  | { type: "enum"; options: readonly ApiEnumOption[] }
+  | { type: "string"; maxLength: number };
+
+/**
+ * A setting (docs/guide/settings.md). Where it lives: `user` (follows the user, exported),
+ * `machine` (this computer only), `project` (project.json, an undoable change) or `project-local`
+ * (this computer's view of one project).
+ */
+export interface ApiSetting {
+  /** `<owner>.<section>.<name>`. */
+  id: string;
+  /** Its section: one of the owner's (`registerSettingsSection`) or Kinetic's (`appearance`...). */
+  section: string;
+  scope: "user" | "machine" | "project" | "project-local";
+  kind: ApiSettingKind;
+  /** Must be a value the kind accepts. */
+  default: unknown;
+  /** A strings key of the owner's (a `label` slot), never text. */
+  title: string;
+  /** A strings key of the owner's (a `description` slot), only when the control can't say it. */
+  description?: string;
+  /** More words that find it in Settings search. */
+  keywords?: readonly string[];
+  /** When a change takes effect; default "live". */
+  applies?: "live" | "restart";
+  /** How far an agent may change it; default "ask". Declared only for now. */
+  agent?: "allowed" | "ask" | "blocked";
+}
+
 /** A read-only view of the open project. Its shape is the contract, not the store's. */
 export interface ProjectSnapshot {
   readonly name: string;
@@ -150,11 +243,53 @@ export interface KineticApi {
     counts(): ApiCheckCounts;
     subscribe(onChange: () => void): Unregister;
   };
-  toast(text: string, tone?: ApiTone): void;
+  /** Shows a toast: `text` from `api.t` (a `toast` slot key). */
+  toast(text: ApiText, tone?: ApiTone): void;
   /** Puts plain text on the clipboard; rejects if the app refuses it (e.g. over 1 MB). */
   copyText(text: string): Promise<void>;
   registerCheckSource(source: ApiCheckSource): Unregister;
   registerStatusItem(item: ApiStatusItem): Unregister;
+  /** Adds a section to the Settings dialog. Throws on a bad id, title or tab. */
+  registerSettingsSection(section: ApiSettingsSection): Unregister;
+  /**
+   * Adds a setting. Throws on an id not `<owner>.<section>.<name>`, a section neither the owner's
+   * nor Kinetic's, a title or description key not the owner's, or a default its kind refuses.
+   * Unregistering hides it and keeps its stored value: registered again, it has it back.
+   */
+  registerSetting(setting: ApiSetting): Unregister;
+  settings: {
+    /**
+     * The value in use (the stored one if valid, else the default) of one of the owner's settings
+     * or one of Kinetic's (`kinetic.…`); undefined while it isn't registered. Never changes in
+     * place (an object is frozen). Throws for another extension's setting.
+     */
+    get(id: string): unknown;
+    /** Calls `onChange` when `get(id)` would return something new, in a microtask after the
+        change (never inside it, so a callback that sets a value again doesn't recurse). Same
+        ids as `get`. */
+    subscribe(id: string, onChange: () => void): Unregister;
+    /**
+     * Stores a value of one of the owner's own registered settings; rejects for any other id
+     * (Kinetic's included) or a value its kind refuses, storing nothing. A project setting is an
+     * undoable change to project.json (Ctrl+Z takes it back), recorded in the history as made by
+     * `extension:<owner>`, not by the user; with no project open it rejects.
+     */
+    set(id: string, value: unknown): Promise<void>;
+  };
+  /**
+   * Adds the owner's text in one language. Keys start with "<owner>." and never replace a key
+   * Kinetic or the owner already has. English ("en") comes first: each English entry must pass
+   * the copy lint (docs/guide/copy.md), or the call throws listing every finding and registers
+   * nothing. Another language (a code like "de" or "pt-BR") may hold only keys the owner has in
+   * English, with English's placeholders.
+   */
+  registerStrings(locale: string, entries: Record<string, ApiStringEntry>): Unregister;
+  /**
+   * The text of one of the owner's keys in the current language (English when the language lacks
+   * it), placeholders filled. Kinetic's own keys under "<owner>." count as the owner's. Throws for
+   * any other key.
+   */
+  t(key: string, values?: Record<string, string | number>): ApiText;
 }
 
 /** One feature built on the API. `activate` registers everything it adds; its id is the owner. */

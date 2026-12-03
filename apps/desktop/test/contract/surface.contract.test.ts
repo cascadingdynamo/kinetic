@@ -22,6 +22,8 @@ function members(o: object, prefix = ""): string[] {
 describe("api.surface", () => {
   it("the host reports KINETIC_API_VERSION", () => {
     expect(createKineticApi("x").apiVersion).toBe(KINETIC_API_VERSION);
+    // settings and strings through the API (plan Task 14), one minor above main's 0.3.0
+    expect(KINETIC_API_VERSION).toBe("0.4.0");
   });
 
   it("the committed surface snapshot matches index.ts", () => {

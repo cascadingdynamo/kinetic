@@ -7,8 +7,10 @@
  * The shapes come from `safe-zones-draw.ts`.
  */
 import { useId, useMemo, useSyncExternalStore } from "react";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { appFits, appViewers, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
+import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
 import { zoneDrawing } from "./safe-zones-draw.js";
 
@@ -22,7 +24,7 @@ export function useZoneApps(): ZoneApp[] {
 export function SafeZonesOverlay({ width, height }: { width: number; height: number }) {
   const apps = useZoneApps();
   const choice = useStore((s) => s.view.safeZones);
-  const showOptional = useStore((s) => s.safeZonesShowOptional);
+  const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const hatchId = useId();
   const app = apps.find((a) => a.id === choice.set);
   const d = useMemo(

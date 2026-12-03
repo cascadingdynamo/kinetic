@@ -151,6 +151,12 @@ describe("api.registerCheckSource", () => {
       [{ severity: "error" }],
       [{ severity: "warning", message: 3 }],
       [{ severity: "error", message: "fine" }, "junk"],
+      // a group must be { id: string, title: string }
+      [{ severity: "error", message: "x", group: { id: 1, title: "G" } }],
+      [{ severity: "error", message: "x", group: { id: "g", title: 2 } }],
+      [{ severity: "error", message: "x", group: { id: "g" } }],
+      [{ severity: "error", message: "x", group: null }],
+      [{ severity: "error", message: "x", group: "g" }],
     ];
     junk.forEach((value, i) => {
       offs.push(

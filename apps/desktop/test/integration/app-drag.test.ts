@@ -922,7 +922,7 @@ describe.each([
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
     await until(
-      `window.kinetic.settings.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
       "layout saved",
     );
     const before = await ui<string>(SIG);

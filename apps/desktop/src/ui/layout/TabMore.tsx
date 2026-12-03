@@ -9,8 +9,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { lastInputWasKeyboard, Menu, type MenuEntry } from "../look/kit/Menu.js";
+import { t } from "../../shared/strings/index.js";
+import { lastModality } from "../look/kit/focus-modality.js";
+import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { MoreButton } from "../look/kit/MoreButton.js";
+import { panelName } from "../panels/registry.js";
 
 export interface HiddenTab {
   id: string;
@@ -35,7 +38,7 @@ export interface MoreSource {
 }
 
 /** "2 more tabs" */
-export const moreWords = (n: number): string => `${n} more ${n === 1 ? "tab" : "tabs"}`;
+export const moreWords = (n: number) => t("layout.more.count", { count: n });
 
 /** The list's rows. With `column` (fixed when the list opens: the shown tab was listed then)
     every row is a choice, the shown tab the checked one, so the kit's check column is there for
@@ -45,12 +48,15 @@ export function moreItems(
   column: boolean,
   src: Pick<MoreSource, "show" | "close">,
 ): MenuEntry[] {
-  return listed.map((t) => ({
-    id: t.id,
-    label: t.title,
-    ...(column ? { checked: !!t.current } : {}),
-    onSelect: () => src.show(t.id, lastInputWasKeyboard()),
-    remove: { label: `Close ${t.title}`, onSelect: () => src.close(t.id) },
+  return listed.map((tab) => ({
+    id: tab.id,
+    label: panelName(tab.title),
+    ...(column ? { checked: !!tab.current } : {}),
+    onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
+    remove: {
+      label: t("layout.tab.close", { panel: tab.title }),
+      onSelect: () => src.close(tab.id),
+    },
   }));
 }
 
@@ -105,7 +111,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   useLayoutEffect(() => {
     if (count > 0 || !open.current) return;
     setAt(null);
-    if (!lastInputWasKeyboard()) return;
+    if (lastModality() !== "keyboard") return;
     requestAnimationFrame(() => {
       const a = document.activeElement;
       if (!a || a === document.body) src.focusShown();
@@ -113,7 +119,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   }, [count, src]);
 
   const openList = () => {
-    if (pressedOpen.current && !lastInputWasKeyboard()) {
+    if (pressedOpen.current && lastModality() !== "keyboard") {
       pressedOpen.current = false;
       return;
     }
@@ -139,7 +145,7 @@ export function TabMore({ src }: { src: MoreSource }) {
             at={at}
             align="end"
             fixedSide
-            label="More tabs"
+            label={t("layout.more.list")}
             items={items}
             start={firstToShow(listed)}
             onClose={() => setAt(null)}

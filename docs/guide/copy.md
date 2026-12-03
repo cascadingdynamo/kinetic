@@ -1,0 +1,76 @@
+# Copy: how Kinetic words its UI
+
+The words that remain after the picture has done its job (CLAUDE.md: "if you need text to explain it, it's usually bad UI"). The reference is professional creative apps (Photoshop, Premiere, DaVinci Resolve, Blender, Final Cut): adopt their conventions, never copy their text. Every string is written to be translated: English ships first, other languages are added later as files.
+
+## Voice
+Tight, plain, professional. Name the thing, state the fact, give the next step. No warmth added on top, no AI tone.
+- Short words, present tense, active voice. "Couldn't open Intro", not "The project could not be opened at this time".
+- Labels don't address the user. Sentences may say "you" when the sentence needs it, and rarely does. "No recent projects", not "Projects you open show up here".
+- One term per thing, everywhere: a project is a folder, a panel is a panel, "Show" opens a folder in the file manager.
+- Contractions are fine ("Couldn't", "Don't Ask Again"). Never "please", never an apology.
+
+## Case
+Title Case names things; sentence case says things. This follows the desktop pro apps (Photoshop, Resolve, Blender and Final Cut all title-case their menus, panels, dialog titles and buttons).
+
+| Title Case | Sentence case |
+|---|---|
+| menus, menu items, command names | tooltip descriptions, hints |
+| panel names, dialog titles | empty states (title and hint) |
+| buttons, field and checkbox labels | errors, toasts, confirmations |
+| accessible names of controls | status and console text |
+
+Title Case: capitalise every word except articles, short prepositions and "and/or/to" in the middle: "Save Layout Preset…", "Go to Frame…". Strings are stored already cased: code never changes case (no `text-transform`, no `toUpperCase`), so each language can follow its own rules.
+
+## Slots
+Each slot has one job and a size it cannot outgrow.
+
+| Slot | Shape | Example |
+|---|---|---|
+| Menu item / command | Verb + object, or a state name with a check mark. 1 to 4 words. | "Close Project"; "Full Screen" (checked when on) |
+| Button | Verb + object, or the verb alone when the object is obvious. Never "OK", "Yes" or "Submit". | "Reopen Intro"; "Save" in the Save Layout Preset dialog |
+| Tooltip | The command name, then the shortcut. A description only when the name can't carry it, one sentence. A full sentence ends in a period; a fragment (a name, a state, a short phrase) has none. | "Play Reverse (J)"; "Open a project to change its settings."; "Set in project.json" |
+| Accessible label | The visible name or the tooltip's name, word for word. States go in `aria-pressed` or `aria-checked`, not the label. | "Close Preview" |
+| Empty state | Title: the state, 2 to 4 words. Hint: one line, the action. Often no hint at all. | "No project open" / "Open a project folder, or drop one here." |
+| Error | {what, fix}: what failed, then what to do. Two short sentences. | "Couldn't open Intro." / "Pick a folder with a project.json file." |
+| Toast | One line, a past-tense fragment, no final period. | "Layout “Review” saved" |
+| Confirmation | Only when the action can't be undone. Title asks with verb + object; buttons repeat the verb. | "Replace layout “Review”?" with "Replace" / "Cancel" |
+| Status / console | Fragments, past tense for events, file names verbatim, no final period. Counts and states are badges; the words go in the tooltip. | "Opened Intro"; "project.json reloaded" |
+
+## Ellipsis
+A command that needs more input before it acts ends in one ellipsis character (…), never three dots: "Open Project…", "Go to Frame…", "Move Panel…". A command that just shows a window has none: "Settings", "Keyboard Shortcuts". The dialog's title is the command without the ellipsis: "Save Layout Preset…" opens "Save Layout Preset".
+
+## Numbers and units
+- Time is frames (hard rule 1). Say "Frame 120", "240 frames"; a timecode or a duration in seconds comes second, never instead. "Frames 0–239 (10:00 at 24 fps)".
+- Numerals always, never words. "fps" lower case after a space: "24 fps". Sizes: "1920 × 1080". Percent without a space in English: "100%"; the number formatter decides per language.
+- Ranges use an en dash (–) with no spaces: "0–239".
+
+## Placeholders and plurals
+Strings are ICU messages: one key per whole message, values as placeholders, never built with `+`, templates or `join`.
+- Plurals: `{count, plural, one {# error} other {# errors}}`. Never `count === 1 ? "" : "s"`.
+- Placeholders are named for what they hold: `Couldn't open {project}.`, not `{0}`.
+- A brace meant as text is quoted: `'{file}'`.
+- A list of facts is one message per combination, or a list formatter, never words glued with " · ".
+- Every key has a translator note saying where it appears and what each placeholder holds.
+
+## Banned
+The copy lint rejects these (#21), with the reason:
+- `!` exclamation marks: the app doesn't shout or cheer.
+- Em dashes (—): asides belong in a second sentence or nowhere.
+- Emoji: icons come from the icon set, with words in the label.
+- "Oops", "Something went wrong": say what failed.
+- "Successfully": a past-tense verb already says it worked.
+- "seamless", "powerful", "Unlock", "Let's": marketing, not UI.
+
+Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here", "Error:" as a prefix (the icon says it), and "will show here" promises.
+
+## What goes unsaid
+Pro apps stay quiet when the screen already shows the result. So does Kinetic.
+- No toast for a change you can see: a layout applied, a panel shown, a project reloaded. A failure is still said.
+- No confirmation for anything undoable. Undo is the safety net.
+- No tooltip that repeats a visible label, no hint that repeats the field name.
+- No product name in messages ("Internal error", not "Kinetic hit an internal error"), except where it is the subject ("Kinetic quit unexpectedly").
+- No welcome text, no feature tours, no "coming soon" inside a working panel.
+- No explanation of a standard convention (J/K/L shuttle, Esc to close, drag to dock).
+
+## Sources
+Conventions, not text, from: [Apple HIG, Menus](https://developer.apple.com/design/human-interface-guidelines/menus) (title case, ellipsis when more input is needed); [Windows UX guidelines, Menus](https://learn.microsoft.com/en-us/windows/win32/uxguide/cmd-menus) (ellipsis rule and its exceptions); [Blender HIG, Writing Style](https://wiki.blender.org/wiki/Human_Interface_Guidelines/writing_style/) (title-cased labels, no "you", tooltip = name + imperative description); the DaVinci Resolve and Photoshop manuals (title-cased commands and buttons such as "Add to Render Queue", "Don't Save").

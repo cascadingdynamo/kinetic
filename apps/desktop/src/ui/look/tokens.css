@@ -106,6 +106,8 @@
     0 12px 32px color-mix(in oklab, var(--k-bg) 75%, transparent),
     0 0 0 1px color-mix(in oklab, var(--k-bg) 50%, transparent);
   --k-shadow-field-focus: 0 0 0 var(--k-line-w) var(--k-accent); /* a selected field's ring */
+  /* a chosen segment's ring: --k-dim holds 3:1 on the panel and on the accent fill (WCAG 1.4.11) */
+  --k-shadow-seg-chosen: inset 0 0 0 var(--k-line-w) var(--k-dim);
   /* the dock (the Quiet look): a ring inside each group, a line under each tab strip, the
      active tab's underline (accent only in the focused group), and a sash lit in its gutter */
   --k-dock-ring: color-mix(in oklab, var(--k-line) 80%, transparent);
@@ -123,6 +125,7 @@
   --k-shadow-drag-ghost:
     inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-ghost-line), var(--k-shadow);
   --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
+  --k-shadow-inline-edit: 0 0 0 var(--k-focus-offset) var(--k-panel-2); /* an in-place editor's fill, out to its focus ring */
 
   /* Line widths */
   --k-line-w: 1px; /* borders, dividers, rings */
@@ -196,6 +199,16 @@
   --k-menu-max-w: 360px; /* a longer label ends in an ellipsis */
   --k-dialog-w: 480px;
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
+  --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */
+  --k-dialog-settings-h: 520px;
+  --k-palette-detail-w: 160px; /* a palette entry's detail (a setting's section) before it is cut */
+  --k-settings-nav-w: 184px; /* the Settings dialog's section list */
+  --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
+  /* the least the Settings dialog's section list and label column narrow to in a small window */
+  --k-settings-nav-w-narrow: 128px;
+  --k-settings-label-w-narrow: 96px;
+  --k-field-error-h: 16px; /* a field's reserved error line (TextField reserveError) */
+  --k-badge-icon-slot-w: 20px; /* one icon-only badge slot (BadgeGroup slots="icon") */
   --k-toast-min-w: 240px;
   --k-toast-max-w: 420px;
   --k-toggle-w: 28px;
@@ -210,7 +223,7 @@
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */
-  --k-settings-size-w: 7em; /* the settings dialog's size field */
+  --k-settings-number-w: 7em; /* a settings row's number field, next to its slider */
   --k-kit-tile-min: 200px; /* a showcase tile */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
   --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */

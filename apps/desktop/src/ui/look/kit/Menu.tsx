@@ -42,11 +42,15 @@ import {
   useState,
 } from "react";
 import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
+import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 import { Tooltip } from "./Tooltip.js";
+import { shownTip, type Text } from "./text.js";
 
 export interface MenuItemEntry {
-  label: string;
+  /** A command's name, the name of a thing it lists (a panel's title, a hidden tab's), or the
+      user's own name for a thing (a safe zone set). */
+  label: Text<"menu" | "title">;
   /** a stable key when labels can repeat (default: the label) */
   id?: string;
   shortcut?: string;
@@ -56,18 +60,21 @@ export interface MenuItemEntry {
   /** With `checked`: an on/off item (`menuitemcheckbox`), not one of several (`menuitemradio`). */
   toggle?: boolean;
   /** One sentence: the tooltip and the accessible description (a disabled item: why). */
-  hint?: string;
+  hint?: Text<"tooltip" | "description">;
   /** An icon after the label, with its words (they join the tooltip and the description). */
-  badge?: { icon: ReactNode; label: string };
+  badge?: { icon: ReactNode; label: Text<"tooltip" | "status"> };
   /** An X at the end that removes the item's thing (pointer and touch); Delete does the same.
       `label` is the X's accessible label ("Close Output"). */
-  remove?: { label: string; onSelect: () => void };
+  remove?: { label: Text<"button" | "aria">; onSelect: () => void };
   onSelect: () => void;
   /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
   onHover?: () => void;
 }
 
-export type MenuEntry = MenuItemEntry | { separator: true } | { group: string; items: MenuEntry[] };
+export type MenuEntry =
+  | MenuItemEntry
+  | { separator: true }
+  | { group: Text<"title">; items: MenuEntry[] };
 
 const isItem = (e: MenuEntry): e is MenuItemEntry => "label" in e;
 const flat = (es: readonly MenuEntry[]): MenuItemEntry[] =>
@@ -84,7 +91,7 @@ export interface MenuProps {
   items: MenuEntry[];
   onClose: () => void;
   /** Accessible name, e.g. the menu bar title ("File"). */
-  label?: string;
+  label?: Text<"menu" | "aria">;
   /** Draws the menu in place, without floating or taking focus (kit showcase, previews). */
   inline?: boolean;
   /** "chooser": one fixed width (`--k-menu-chooser-w`), so the menu never changes width. */
@@ -99,24 +106,9 @@ export interface MenuProps {
 
 const EDGE = 4;
 
-/**
- * How the user last gave input: a menu opened by the keyboard shows which item has focus; one
- * opened with the mouse shows nothing until the pointer hovers (as native menus do). Focus moves
- * in either way, for assistive tech.
- */
-let lastKeyboard = false;
-let tracking = false;
-function trackInput() {
-  if (tracking || typeof window === "undefined") return;
-  tracking = true;
-  window.addEventListener("keydown", () => (lastKeyboard = true), true);
-  window.addEventListener("pointerdown", () => (lastKeyboard = false), true);
-}
-trackInput();
-
-/** Was the last input a key (not a pointer press)? Says how a menu item was chosen: Enter on it,
-    or a click. */
-export const lastInputWasKeyboard = (): boolean => lastKeyboard;
+// How the user last gave input (the shared tracker): a menu opened by the keyboard shows which
+// item has focus; one opened with the mouse shows nothing until the pointer hovers (as native
+// menus do). Focus moves in either way, for assistive tech.
 
 export function Menu({
   at,
@@ -133,7 +125,7 @@ export function Menu({
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
-  const [keys, setKeys] = useState(lastKeyboard);
+  const [keys, setKeys] = useState(lastModality() === "keyboard");
   const openedByKeys = useRef(keys);
   // where the keyboard starts: fixed when the menu opens (a later change moves nothing)
   const startAt = useRef(start);
@@ -200,7 +192,8 @@ export function Menu({
   useLayoutEffect(() => {
     const el = ref.current;
     if (!placed || inline || !el) return;
-    const opener = document.activeElement as HTMLElement | null;
+    const opener = document.activeElement;
+    const how = focusModality(opener);
     // Opened from the keyboard: the first item is selected. Opened with the mouse: nothing is
     // selected (as in native menus), so focus sits on the menu itself, still inside it for screen
     // readers; the first Down or Up selects an item, Enter and Space do nothing yet.
@@ -209,9 +202,8 @@ export function Menu({
       (list[startAt.current] ?? list[0])?.focus();
     } else el.focus();
     return () => {
-      if (opener?.isConnected && (!document.activeElement || el.contains(document.activeElement))) {
-        opener.focus();
-      }
+      // Reached as it was before: a button clicked to open the menu still lets Space play.
+      if (!document.activeElement || el.contains(document.activeElement)) restoreFocus(opener, how);
     };
   }, [placed, inline]);
 
@@ -336,7 +328,7 @@ function Group({
   items,
   onClose,
 }: {
-  label: string;
+  label: Text<"title">;
   items: readonly MenuEntry[];
   onClose: () => void;
 }) {
@@ -362,7 +354,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
     const t = text.current;
     setCut(!!t && t.scrollWidth > t.clientWidth);
   };
-  const words = [item.hint, item.badge?.label].filter((w): w is string => !!w);
+  const words = [item.hint, item.badge?.label].filter((w): w is Text<"tooltip"> => !!w);
   const role =
     item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio";
   const button = (
@@ -417,7 +409,11 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
     words.length === 0 ? (
       button
     ) : (
-      <Tooltip placement="side" title={(cut ? [item.label, ...words] : words).join("\n")}>
+      <Tooltip
+        placement="side"
+        describe={false}
+        title={shownTip((cut ? [item.label, ...words] : words).join("\n"))}
+      >
         {button}
       </Tooltip>
     );
