@@ -89,6 +89,15 @@ describe("fakeTimeIo", () => {
     }
   });
 
+  it("advanceUntil waits a little real time for work it cannot see when no timer of the app's is due", async () => {
+    const t = fakeTimeIo();
+    let flag = false;
+    void realWait(30).then(() => {
+      flag = true;
+    });
+    expect(await t.advanceUntil(() => flag, 500)).toBe(true);
+  });
+
   it("advanceUntil gives false when the flag never sets, true when it does", async () => {
     const t = fakeTimeIo();
     expect(await t.advanceUntil(() => false, 500)).toBe(false);

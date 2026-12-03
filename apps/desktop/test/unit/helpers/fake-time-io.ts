@@ -18,6 +18,12 @@ import { type FileIo, ioOf } from "../../../src/main/atomic-file.js";
 export const STEP_WAIT_MS = 10_000;
 /** The most fake time one step moves, when no timer is due sooner. */
 export const MAX_STEP_MS = 1000;
+/**
+ * Real time a wait for `done()` gives work it cannot see (a module the runner loads, a reply
+ * from another thread) when the app has no timer left to fire: moving the clock then could not
+ * help, and jumping to the end would only fail the wait early.
+ */
+export const IDLE_WAIT_MS = 250;
 /** Real ticks that let the promise chains a step started (or ended) run on. */
 const TICKS = 20;
 
@@ -97,8 +103,10 @@ export function fakeTimeIo(
    * or `done()`. A timer of its own at `ms` marks the end, so the clock never passes it, and one
    * `MAX_STEP_MS` ahead caps each step. Steps cost one per timer or second, not one per 100 ms
    * (155 s of fake time took 1550 steps, past the unit tests' 5 s bound on a loaded machine).
+   * When `waits` (a `done()` to wait for) and the app has no timer left, it first gives
+   * `done()` up to `IDLE_WAIT_MS` of real time.
    */
-  async function advanceUntil(done: () => boolean, ms: number): Promise<boolean> {
+  async function until(done: () => boolean, ms: number, waits: boolean): Promise<boolean> {
     let end = false;
     const mark = setTimeout(() => {
       end = true;
@@ -106,6 +114,14 @@ export function fakeTimeIo(
     try {
       await settle();
       while (!end && !done()) {
+        // only the end mark is left: nothing of the app's is due, so time is not what it waits on
+        if (waits && vi.getTimerCount() === 1) {
+          const idle = nowMs();
+          while (vi.getTimerCount() === 1 && !done() && nowMs() - idle < IDLE_WAIT_MS)
+            await realTick();
+          await settle();
+          if (done()) break;
+        }
         const step = setTimeout(() => {}, MAX_STEP_MS);
         await vi.advanceTimersToNextTimerAsync();
         clearTimeout(step);
@@ -122,8 +138,9 @@ export function fakeTimeIo(
     return done();
   }
 
+  const advanceUntil = (done: () => boolean, ms: number) => until(done, ms, true);
   const advance = async (ms: number) => {
-    await advanceUntil(() => false, ms);
+    await until(() => false, ms, false);
   };
 
   return { io, busy: () => running.size, settle, advance, advanceUntil };
