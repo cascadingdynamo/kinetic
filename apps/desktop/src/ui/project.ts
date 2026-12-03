@@ -7,7 +7,7 @@ import { useSyncExternalStore } from "react";
 import type { ProjectPayload } from "../shared/bridge.js";
 import { ProjectError } from "../shared/project-error.js";
 import { reportFailure } from "./command-errors.js";
-import { clearHistory } from "./history.js";
+import { clearHistory, readBeforeLatestWrite } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
 import { appendOutput } from "./output/log.js";
 import {
@@ -204,7 +204,9 @@ export function connectProject(): () => void {
       markProjectOpen();
       void loadLocalPrefs(p.dir);
     }
-    if (p.prefs) setProjectValues(p.prefs);
+    // a payload read before the newest write (an Undo the page already shows) has older prefs;
+    // the reload main sends after that write brings them
+    if (p.prefs && !readBeforeLatestWrite(p.writes)) setProjectValues(p.prefs);
     useStore.getState().applyPayload(p);
     if (p.reason === "open") clearStartFailure();
     // Marks where a project began within this run (clearing the panel doesn't touch the run file).

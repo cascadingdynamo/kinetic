@@ -97,6 +97,8 @@ export class ProjectSession {
   private assets = new Set<string>();
   private problems: Problem[] = [];
   private send: (p: ProjectPayload) => void = () => {};
+  /** The app's own writes to project.json that have finished (`noteWrite`); see `ProjectPayload.writes`. */
+  private writes = 0;
 
   private constructor(readonly dir: string) {}
 
@@ -261,6 +263,9 @@ export class ProjectSession {
       const changed = changedNow;
       this.changed.clear();
       if (!(await exists(this.dir, "dir"))) return this.goneNow();
+      // counted before the read: a write that ends during it makes this payload count as older,
+      // never newer, and noteWrite has already asked for the reload that reads it
+      const writes = this.writes;
       const loaded = await loadProjectFolder(this.dir);
       const load = await buildLoadPayload(loaded);
       if (this.closed || this.gone) return;
@@ -274,6 +279,7 @@ export class ProjectSession {
         changed,
         reason: "reload",
         ...withPrefs(loaded.json),
+        writes,
       });
     } catch (e) {
       // A reload that throws is reported and NOT retried: the next file change tries again.
@@ -312,8 +318,24 @@ export class ProjectSession {
       changed: [],
       reason: "open",
       ...withPrefs(loaded.json),
+      writes: 0,
     });
     return session;
+  }
+
+  /**
+   * The app has just written project.json (an operation, its undo or redo): numbers the write
+   * and asks for a reload, which reads the file after it. So a payload read before the write
+   * (its `writes` is lower) is always followed by one read after it, even if the watcher misses
+   * the event.
+   */
+  noteWrite(): number {
+    this.writes++;
+    if (!this.closed && !this.gone) {
+      this.changed.add("project.json");
+      this.schedule();
+    }
+    return this.writes;
   }
 
   close(): void {

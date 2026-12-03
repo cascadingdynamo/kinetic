@@ -579,7 +579,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
     const dir = session?.dir;
     const run = projectWrites.then(async () => {
-      if (!dir || session?.dir !== dir)
+      const s = session;
+      if (!dir || !s || s.dir !== dir)
         return { problem: { key: "project.write.noProject" as const } };
       // hard rule 3: the undo of this change must pass the same check as this change
       const r = await applyProjectOperation(dir, op, {}, (inverse) => {
@@ -592,7 +593,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
           return err instanceof Error ? err.message : String(err);
         }
       });
-      if ("inverse" in r) return { inverse: r.inverse };
+      // numbered by the session it was written for (see ProjectPayload.writes)
+      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite() };
       services.diagnostics?.log("warn", "A project change wasn't saved", {
         type: op.type,
         reason: r.reason,

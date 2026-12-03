@@ -362,6 +362,20 @@ describe("ProjectSession watching", () => {
     }
   });
 
+  it("the open payload counts no writes; each write the app makes is numbered and reloads", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { got, s } = await openCopy();
+    expect(got[0]?.writes).toBe(0);
+    expect(s.noteWrite()).toBe(1);
+    expect(s.noteWrite()).toBe(2);
+    // a reload follows a write even when the watcher hears nothing (no file changed here), so a
+    // payload read before the write is always followed by one read after it
+    await until("a reload after the writes", () => reloads(got).length >= 1);
+    expect(reloads(got)).toHaveLength(1);
+    expect(reloads(got)[0]?.writes).toBe(2);
+    expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
+  });
+
   it("close stops the watching: no payload after close", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     const { dir, got, s } = await openCopy();

@@ -13,6 +13,7 @@ const START = '{\n  "schemaVersion": 1,\n  "settings": {}\n}\n';
 let file: string;
 let calls: OperationCall[];
 let refuseNext: { key: string } | undefined;
+let writes: number;
 let h: History;
 let store: Store;
 
@@ -26,6 +27,7 @@ beforeEach(async () => {
   file = START;
   calls = [];
   refuseNext = undefined;
+  writes = 0;
   vi.stubGlobal("window", {
     kinetic: {
       project: {
@@ -40,7 +42,7 @@ beforeEach(async () => {
           if ("problem" in r)
             return { problem: { key: "project.write.refused" }, reason: r.problem };
           file = r.text;
-          return { inverse: r.inverse };
+          return { inverse: r.inverse, write: ++writes };
         }),
       },
       output: { append: vi.fn(async () => {}) },

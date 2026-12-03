@@ -25,6 +25,11 @@ export interface ProjectPayload {
       read; {} when it has none or they aren't an object. Absent when it couldn't be read: the page
       keeps the prefs it has, as it keeps the last good project. */
   prefs?: Record<string, unknown>;
+  /** How many of the app's own writes to project.json (`project.applyOperation`) had finished
+      when this payload's files were read, counted per open. A payload read before the newest
+      write the page has had answered is older than what the page shows: its `prefs` are not
+      used (a reload read after that write always follows). Absent on a payload that read nothing. */
+  writes?: number;
 }
 
 /**
@@ -190,11 +195,14 @@ export interface KineticBridge {
      * gives the call that undoes it. Refused with a problem to show (`projectWriteText`) when no
      * project is open, project.json has errors or can't be written, or the operation refuses;
      * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
-     * Rejects (nothing written) for a malformed call. Docs: docs/guide/settings.md.
+     * Rejects (nothing written) for a malformed call. `write` numbers the write within the open
+     * project (see `ProjectPayload.writes`). Docs: docs/guide/settings.md.
      */
     applyOperation(
       call: OperationCall,
-    ): Promise<{ inverse: OperationCall } | { problem: ProjectWriteProblem; reason?: string }>;
+    ): Promise<
+      { inverse: OperationCall; write: number } | { problem: ProjectWriteProblem; reason?: string }
+    >;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;
     /** Stores one project-local pref (undefined removes it) and gives every value now stored.

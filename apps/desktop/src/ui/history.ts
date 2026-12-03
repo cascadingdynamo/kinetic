@@ -32,6 +32,8 @@ let undoStack: Entry[] = [];
 let redoStack: Entry[] = [];
 /** Bumped by `clearHistory`: a change still in flight from before doesn't land in the new history. */
 let era = 0;
+/** The newest write main has answered in this era (`ProjectPayload.writes`); 0: none yet. */
+let latestWrite = 0;
 let queue: Promise<unknown> = Promise.resolve();
 const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
@@ -47,8 +49,12 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Applies `call` through main. The inverse, or null when refused (toast and Output said why). */
-async function apply(call: OperationCall): Promise<OperationCall | null> {
+/**
+ * Applies `call` through main. The inverse, or null when refused (toast and Output said why).
+ * `mine`: the era it was asked in; an answer that comes after a project opened or closed says
+ * nothing about the project now open, so it is neither counted nor announced.
+ */
+async function apply(call: OperationCall, mine: number): Promise<OperationCall | null> {
   let r: Awaited<ReturnType<typeof window.kinetic.project.applyOperation>>;
   try {
     r = await window.kinetic.project.applyOperation(call);
@@ -62,7 +68,10 @@ async function apply(call: OperationCall): Promise<OperationCall | null> {
       appendOutput({ level: "warn", source: "Project", text: `Change not saved: ${r.reason}` });
     return null;
   }
-  for (const l of [...appliedListeners]) l(call);
+  if (mine === era) {
+    latestWrite = Math.max(latestWrite, r.write);
+    for (const l of [...appliedListeners]) l(call);
+  }
   return r.inverse;
 }
 
@@ -70,7 +79,7 @@ async function apply(call: OperationCall): Promise<OperationCall | null> {
 export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
   return enqueue(async () => {
     const mine = era;
-    const inverse = await apply(call);
+    const inverse = await apply(call, mine);
     if (!inverse) return false;
     if (mine === era) {
       undoStack.push({ call: inverse, by });
@@ -88,7 +97,7 @@ export function undo(): Promise<void> {
     const entry = undoStack.pop();
     if (!entry) return;
     changed();
-    const inverse = await apply(entry.call).catch((e: unknown) => {
+    const inverse = await apply(entry.call, mine).catch((e: unknown) => {
       if (mine === era) undoStack.push(entry);
       changed();
       throw e;
@@ -107,7 +116,7 @@ export function redo(): Promise<void> {
     const entry = redoStack.pop();
     if (!entry) return;
     changed();
-    const inverse = await apply(entry.call).catch((e: unknown) => {
+    const inverse = await apply(entry.call, mine).catch((e: unknown) => {
       if (mine === era) redoStack.push(entry);
       changed();
       throw e;
@@ -130,6 +139,7 @@ export function canRedo(): boolean {
 /** Forgets every change (a project opened or closed). */
 export function clearHistory(): void {
   era++;
+  latestWrite = 0;
   undoStack = [];
   redoStack = [];
   changed();
@@ -148,4 +158,14 @@ export function subscribeHistory(fn: () => void): Unregister {
 export function onOperationApplied(fn: (call: OperationCall) => void): Unregister {
   appliedListeners.add(fn);
   return () => appliedListeners.delete(fn);
+}
+
+/**
+ * True when a project payload was read before the newest write main has answered (its `writes`,
+ * see `ProjectPayload.writes`, is lower): what it read is older than what the page already shows,
+ * such as the value an Undo just wrote. Its project values must not be used; main always sends a
+ * reload read after that write. False for a payload that doesn't say (it read nothing).
+ */
+export function readBeforeLatestWrite(writes: number | undefined): boolean {
+  return writes !== undefined && writes < latestWrite;
 }
