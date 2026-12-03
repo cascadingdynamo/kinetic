@@ -760,7 +760,10 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         }),
       );
     },
-    runCommand: (id) => runCommand(id),
+    runCommand: (id) => {
+      running();
+      return runCommand(id);
+    },
     project: {
       get: currentSnapshot,
       subscribe: (onChange) =>
@@ -772,6 +775,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         track(subscribeChecks(guarded(onChange, `checks.subscribe of "${owner}"`))),
     },
     toast(text, tone) {
+      running();
       const shown = checkedText("A toast's text", text);
       useStore.getState().toast(shown as ApiText, tone);
     },
@@ -834,22 +838,21 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         const call = guarded(onChange, `settings.subscribe of "${owner}"`);
         let last = getValue(key);
         let on = true;
-        const off = track(
-          subscribeSettings(() => {
-            const next = getValue(key);
-            if (Object.is(next, last)) return;
-            last = next;
-            // in a microtask, never inside the change: a callback that sets a value again
-            // can't recurse, and Kinetic's own listeners have all run first
-            queueMicrotask(() => {
-              if (on) call();
-            });
-          }),
-        );
-        return () => {
+        const unsub = subscribeSettings(() => {
+          const next = getValue(key);
+          if (Object.is(next, last)) return;
+          last = next;
+          // in a microtask, never inside the change: a callback that sets a value again
+          // can't recurse, and Kinetic's own listeners have all run first
+          queueMicrotask(() => {
+            if (on) call();
+          });
+        });
+        // also when the extension stops: a change already queued is then never delivered
+        return track(() => {
           on = false;
-          off();
-        };
+          unsub();
+        });
       },
       async set(id: string, value: unknown): Promise<void> {
         running();

@@ -236,3 +236,31 @@ describe("built-in extension ids (review minor)", () => {
     expect(r.failed.map((f) => f.id)).toEqual(["check-count"]);
   });
 });
+
+describe("after an extension is undone: the rest of its API (M7)", () => {
+  it("a settings change still in flight isn't delivered, and toast and runCommand throw", async () => {
+    let kept: KineticApi | undefined;
+    const r = activate([
+      {
+        id: "gone",
+        title: "Gone",
+        activate: (api) => {
+          kept = api;
+        },
+      },
+    ]);
+    if (!kept) throw new Error("not activated");
+    const api = kept;
+    const seen: unknown[] = [];
+    api.settings.subscribe("kinetic.appearance.uiScale", () => seen.push(1));
+    const hello = text(api, "Hello");
+    const { setValue } = await import("../../src/ui/settings/registry.js");
+    const p = setValue("kinetic.appearance.uiScale", 1.25).catch(() => {});
+    r.deactivate();
+    await p;
+    await Promise.resolve();
+    expect(seen).toEqual([]);
+    expect(() => api.toast(hello, "info")).toThrow(/stopped/);
+    expect(() => api.runCommand("app.undo")).toThrow(/stopped/);
+  });
+});
