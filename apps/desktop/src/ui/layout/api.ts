@@ -35,6 +35,7 @@ import {
 } from "./drag.js";
 import { describe } from "./drop-words.js";
 import { createOverlay, EMPTY_VIEW, type Overlay } from "./Overlay.js";
+import { screenChanged, setOnScreenQuery } from "./on-screen.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Drop, planTab } from "./seams.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
@@ -90,6 +91,7 @@ const screenListeners = new Set<() => void>();
 let covering: string | null = null;
 const fireScreen = () => {
   for (const cb of screenListeners) cb();
+  screenChanged();
 };
 const presetListeners = new Set<() => void>();
 
@@ -1033,6 +1035,9 @@ export const layout = {
     return dropTargets(liveTree(), panelId, targetDeps());
   },
 };
+
+// The registries' on-screen answer (value homes, panel-bound commands) is the layout's.
+setOnScreenQuery((id) => layout.isPanelOnScreen(id));
 
 /** For the integration tests only (on `window.__kineticLayout` with the rest). */
 export const layoutTestHooks = {

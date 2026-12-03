@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../../src/ui/diagnostics.js", () => ({ sendDiag: vi.fn() }));
+
+import type { UiText } from "../../src/shared/strings/index.js";
+import { getValueBox, setOverlay } from "../../src/ui/commands/overlays.js";
+import { sendDiag } from "../../src/ui/diagnostics.js";
+import { setOnScreenQuery } from "../../src/ui/layout/on-screen.js";
+import {
+  defineBuiltInValueKind,
+  defineValueKind,
+  registerValueHost,
+  requestValue,
+  type ValueKind,
+} from "../../src/ui/values/index.js";
+
+const undo: (() => void)[] = [];
+const keep = (off: () => void) => {
+  undo.push(off);
+  return off;
+};
+let onScreen = new Set<string>();
+beforeEach(() => {
+  onScreen = new Set();
+  keep(setOnScreenQuery((id) => onScreen.has(id)));
+});
+afterEach(() => {
+  for (const off of undo.splice(0).reverse()) off();
+  setOverlay(null);
+  vi.mocked(sendDiag).mockClear();
+  delete (globalThis as { document?: unknown }).document;
+});
+
+const title = "Go to Frame…" as UiText<"menu">;
+const bad = { what: "Not a frame" as UiText<"errorWhat">, fix: "Type one" as UiText<"errorFix"> };
+
+function kind(over: Partial<ValueKind<number>> = {}): ValueKind<number> {
+  return {
+    id: "frame",
+    owner: "kinetic",
+    home: "preview",
+    field: () => ({ min: 0, max: 100, step: 1, decimals: 0 }),
+    format: (v) => String(v),
+    parse: (text) => {
+      const n = Number(text);
+      return Number.isInteger(n) ? { ok: true, value: n } : { ok: false, error: bad };
+    },
+    current: () => 5,
+    ...over,
+  };
+}
+
+describe("requestValue", () => {
+  it("opens the home in place when its panel is on screen", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("frame", { panelId: "preview", open }));
+    onScreen.add("preview");
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("home");
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(getValueBox()).toBeNull();
+  });
+
+  it("opens the quick box when the home is registered but not on screen", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("frame", { panelId: "preview", open }));
+    const apply = vi.fn();
+    expect(requestValue("frame", { title, apply })).toBe("box");
+    expect(open).not.toHaveBeenCalled();
+    const box = getValueBox();
+    expect(box?.kindId).toBe("frame");
+    expect(box?.title).toBe(title);
+    box?.apply(7);
+    expect(apply).toHaveBeenCalledWith(7);
+  });
+
+  it("opens the quick box when no host is registered, even with the home panel on screen", () => {
+    keep(defineBuiltInValueKind(kind()));
+    onScreen.add("preview");
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+  });
+
+  it("answers none and opens nothing when there is no current value (no project)", () => {
+    keep(defineBuiltInValueKind(kind({ current: () => null })));
+    const open = vi.fn();
+    keep(registerValueHost("frame", { panelId: "preview", open }));
+    onScreen.add("preview");
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("none");
+    expect(open).not.toHaveBeenCalled();
+    expect(getValueBox()).toBeNull();
+  });
+
+  it("never looks at focus: the same layout gives the same answer", () => {
+    keep(defineBuiltInValueKind(kind()));
+    keep(registerValueHost("frame", { panelId: "preview", open: () => {} }));
+    const doc = { activeElement: { tagName: "INPUT" } as unknown };
+    (globalThis as { document?: unknown }).document = doc;
+    const first = requestValue("frame", { title, apply: () => {} });
+    setOverlay(null);
+    doc.activeElement = { tagName: "BUTTON" };
+    expect(requestValue("frame", { title, apply: () => {} })).toBe(first);
+    onScreen.add("preview");
+    doc.activeElement = { tagName: "INPUT" };
+    const third = requestValue("frame", { title, apply: () => {} });
+    doc.activeElement = { tagName: "BUTTON" };
+    expect(requestValue("frame", { title, apply: () => {} })).toBe(third);
+    expect(third).toBe("home");
+  });
+
+  it("reads the on-screen state once per request", () => {
+    keep(defineBuiltInValueKind(kind()));
+    keep(registerValueHost("frame", { panelId: "preview", open: () => {} }));
+    const query = vi.fn(() => true);
+    keep(setOnScreenQuery(query));
+    requestValue("frame", { title, apply: () => {} });
+    expect(query).toHaveBeenCalledTimes(1);
+  });
+
+  it("never calls a host whose dispose ran", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    const off = registerValueHost("frame", { panelId: "preview", open });
+    off();
+    onScreen.add("preview");
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("uses the latest host; an older one is used again once the newer is disposed", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const a = vi.fn();
+    const b = vi.fn();
+    keep(registerValueHost("frame", { panelId: "preview", open: a }));
+    const offB = registerValueHost("frame", { panelId: "preview", open: b });
+    onScreen.add("preview");
+    requestValue("frame", { title, apply: () => {} });
+    expect(b).toHaveBeenCalledTimes(1);
+    expect(a).not.toHaveBeenCalled();
+    offB();
+    offB(); // twice is harmless
+    requestValue("frame", { title, apply: () => {} });
+    expect(a).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the box when the host's open throws, and logs it once", () => {
+    keep(defineBuiltInValueKind(kind()));
+    keep(
+      registerValueHost("frame", {
+        panelId: "preview",
+        open: () => {
+          throw new Error("broken");
+        },
+      }),
+    );
+    onScreen.add("preview");
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+    setOverlay(null);
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+    expect(vi.mocked(sendDiag)).toHaveBeenCalledTimes(1);
+  });
+
+  it("falls back to the box when the on-screen query throws", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("frame", { panelId: "preview", open }));
+    keep(
+      setOnScreenQuery(() => {
+        throw new Error("no dock");
+      }),
+    );
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("a second request while the box is open replaces the first, never stacks", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const first = vi.fn();
+    const second = vi.fn();
+    const other = "Set In Point…" as UiText<"menu">;
+    requestValue("frame", { title, apply: first });
+    expect(requestValue("frame", { title: other, apply: second })).toBe("box");
+    const box = getValueBox();
+    expect(box?.title).toBe(other);
+    box?.apply(3);
+    expect(second).toHaveBeenCalledWith(3);
+    expect(first).not.toHaveBeenCalled();
+  });
+
+  it("the request goes when the box closes or another overlay takes its place", () => {
+    keep(defineBuiltInValueKind(kind()));
+    requestValue("frame", { title, apply: () => {} });
+    setOverlay("palette");
+    expect(getValueBox()).toBeNull();
+    requestValue("frame", { title, apply: () => {} });
+    setOverlay(null);
+    expect(getValueBox()).toBeNull();
+  });
+
+  it("an unknown kind throws", () => {
+    expect(() => requestValue("nope", { title, apply: () => {} })).toThrow(/nope/);
+  });
+});
+
+describe("value kinds", () => {
+  it("rejects a duplicate kind id", () => {
+    keep(defineBuiltInValueKind(kind()));
+    expect(() => defineBuiltInValueKind(kind())).toThrow(/already/);
+    keep(defineValueKind(kind({ id: "acme.speed", owner: "acme", home: "acme.panel" })));
+    expect(() =>
+      defineValueKind(kind({ id: "acme.speed", owner: "acme", home: "acme.panel" })),
+    ).toThrow(/already/);
+  });
+
+  it("an extension kind's id and home must both be its owner's", () => {
+    expect(() =>
+      defineValueKind(kind({ id: "acme.speed", owner: "acme", home: "other.panel" })),
+    ).toThrow(/home/);
+    expect(() =>
+      defineValueKind(kind({ id: "acme.speed", owner: "acme", home: "preview" })),
+    ).toThrow(/home/);
+    expect(() =>
+      defineValueKind(kind({ id: "other.speed", owner: "acme", home: "acme.panel" })),
+    ).toThrow(/acme\./);
+  });
+
+  it("a dot-less (built-in) id only through defineBuiltInValueKind", () => {
+    expect(() => defineValueKind(kind({ id: "frame", owner: "acme", home: "acme.panel" }))).toThrow(
+      /built-in/,
+    );
+    expect(() => defineBuiltInValueKind(kind({ id: "acme.speed" }))).toThrow(/built-in/);
+    expect(() => defineBuiltInValueKind(kind({ home: "acme.panel" }))).toThrow(/home/);
+  });
+
+  it("dispose frees the id; an old dispose never removes a newer kind", () => {
+    const off = defineBuiltInValueKind(kind());
+    off();
+    keep(defineBuiltInValueKind(kind()));
+    off();
+    expect(requestValue("frame", { title, apply: () => {} })).toBe("box");
+  });
+
+  it("a host must be for a known kind and sit in that kind's home", () => {
+    expect(() => registerValueHost("frame", { panelId: "preview", open: () => {} })).toThrow(
+      /frame/,
+    );
+    keep(defineBuiltInValueKind(kind()));
+    expect(() => registerValueHost("frame", { panelId: "timeline", open: () => {} })).toThrow(
+      /home/,
+    );
+  });
+});

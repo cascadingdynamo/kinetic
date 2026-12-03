@@ -6,6 +6,7 @@
 
 import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
+import { isOnScreen, subscribeOnScreen } from "../layout/on-screen.js";
 import { reportListener } from "../listeners.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
@@ -40,6 +41,14 @@ export interface Command {
   altShortcuts?: readonly string[];
   /** When it returns false the command is hidden from the palette and its shortcut does nothing. */
   when?: () => boolean;
+  /**
+   * A panel-bound command (Go to line, Timeline zoom): the id of the panel it only means something
+   * in. While that panel is not on screen (closed, a background tab, behind a maximized group) the
+   * command is unavailable, as a `when` returning false. Nothing ever opens the panel for it. A
+   * command that edits a value shown in a panel is a value request instead (`requestValue`,
+   * `apps/desktop/src/ui/values/`).
+   */
+  needsPanel?: string;
   /** false: a palette command only (Ctrl+K), in no menu-bar menu. E.g. user-level items such as
       Export Settings stay out of File (owner), and the safe-zone choices, whose one menu is the
       Preview toolbar's chooser. */
@@ -183,6 +192,22 @@ export function registerExtensionCommand(c: Command): () => void {
   return register(c, true);
 }
 
+/** Panel-bound commands registered now; while there are any, an on-screen change is a change. */
+let panelBound = 0;
+let offScreen: (() => void) | null = null;
+function bindPanel(c: Command): () => void {
+  if (c.needsPanel === undefined) return () => {};
+  panelBound++;
+  offScreen ??= subscribeOnScreen(changed);
+  return () => {
+    panelBound--;
+    if (panelBound === 0) {
+      offScreen?.();
+      offScreen = null;
+    }
+  };
+}
+
 function register(c: Command, yields: boolean): () => void {
   const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
@@ -209,9 +234,11 @@ function register(c: Command, yields: boolean): () => void {
   commands.set(c.id, c);
   if (opts.yields) yielding.add(c);
   for (const key of keys) byShortcut.set(key, c);
+  const unbind = bindPanel(c);
   changed();
   return () => {
     if (tokens.get(c.id) !== token) return;
+    unbind();
     const current = commands.get(c.id);
     tokens.delete(c.id);
     commands.delete(c.id);
@@ -231,12 +258,14 @@ export function menuCommands(category: CommandCategory): Command[] {
 }
 
 /**
- * Whether a command can run right now: no `when`, or a `when` that returns true. A `when` that
+ * Whether a command can run right now: its `needsPanel` panel (if any) on screen, and no `when`,
+ * or a `when` that returns true. A `when` that
  * throws or returns anything but a boolean counts as false (reported once to the diagnostics
  * log), so one broken command never breaks the menus, the palette or the keys. Every reader of
  * `when` goes through here.
  */
 export function isAvailable(c: Command): boolean {
+  if (c.needsPanel !== undefined && !isOnScreen(c.needsPanel)) return false;
   const when = c.when;
   if (when === undefined) return true;
   try {
