@@ -30,6 +30,22 @@ export const MAX_DIFF_PIXELS = 0;
     pixels per shot and was reported as 0, so `--update` did not even write the new baseline. */
 export const MATCH_OPTIONS = { threshold: 0, includeAA: true } as const;
 
+/**
+ * May an `--update` run stamp machine.txt? Only when no test failed and every shot in `shots`
+ * has a result, each written or already equal ("updated", "new", "match"): a run that stopped
+ * part way must not vouch for baselines it did not make.
+ */
+export function stampAfterUpdate(
+  results: readonly ShotResult[],
+  shots: readonly string[],
+  failed: boolean,
+): boolean {
+  if (failed) return false;
+  const ok = new Set<ShotStatus>(["updated", "new", "match"]);
+  if (!results.every((r) => ok.has(r.status))) return false;
+  return shots.every((s) => results.some((r) => r.name === s));
+}
+
 export function compareShot(
   name: string,
   actual: Buffer,
