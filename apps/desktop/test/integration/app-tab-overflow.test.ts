@@ -5,7 +5,7 @@
  * closes it. Nothing in the strip moves as it narrows or when the list opens.
  * Set KINETIC_LOOK_SHOTS=<folder> to save a screenshot of the open list.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -13,6 +13,7 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   launchApp,
+  newProfileDir,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -45,8 +46,8 @@ const ORDER = `${CELLS}.map((c) => c.querySelector('.k-tab').dataset.panel)`;
 const ACTIVE = `${STRIP}.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel`;
 const MENU = "document.querySelector('[role=menu]')";
 const ROWS =
-  "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map((b) => b.textContent)";
-const FOCUSED_ROW = "document.activeElement?.closest('[role=menuitem]')?.textContent ?? null";
+  "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) => b.textContent)";
+const FOCUSED_ROW = "document.activeElement?.closest('[role^=menuitem]')?.textContent ?? null";
 const FOCUSED_TAB =
   "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
 const shots = process.env.KINETIC_LOOK_SHOTS;
@@ -310,6 +311,91 @@ describe("narrow tab strip (#93)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
+  it("with no room for the shown tab's X, the list holds the shown tab first, checked, with its X; the count stays the hidden ones", async () => {
+    const { a, sash } = await narrowStrip(2);
+    const TITLES: Record<string, string> = {
+      checks: "Live Checks",
+      inspector: "Inspector",
+      output: "Output",
+      timeline: "Timeline",
+    };
+    const LISTED = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) => [b.textContent, b.getAttribute('aria-checked')])`;
+    const BARE = `${STRIP}.querySelector('.dv-tab.dv-active-tab').classList.contains('k-tab-bare')`;
+    const COMPACT = `${STRIP}.querySelector('.k-tab-more').hasAttribute('data-more-compact')`;
+    const openList = async () => {
+      click(a, ...centre((await a.ui(rectOf(MORE))) as Rect));
+      await a.waitFor(`!!${MENU}`);
+    };
+    const closeList = async () => {
+      press(a, "Escape");
+      await a.waitFor(`!${MENU}`);
+    };
+    /** the list now: the shown tab first and checked, then the hidden tabs, none checked */
+    const expectShownListed = async () => {
+      const hidden = ((await a.ui(HIDDEN)) as string[]).map((id) => TITLES[id]);
+      expect(await a.ui(LISTED)).toEqual([
+        ["Live Checks", "true"],
+        ...hidden.map((t) => [t, "false"]),
+      ]);
+      // the button counts and names the hidden tabs only
+      expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe(`${hidden.length} more tabs`);
+    };
+
+    // the X still fits: the list holds only the hidden tabs, no check
+    expect(await a.ui(BARE)).toBe(false);
+    await openList();
+    expect(await a.ui(LISTED)).toEqual([
+      ["Output", null],
+      ["Timeline", null],
+    ]);
+    await closeList();
+
+    // bare: the shown tab's X is gone, so it is in the list
+    let at = await slide(a, sash, -1, async () => (await a.ui(BARE)) as boolean, 400);
+    expect(await a.ui(COMPACT)).toBe(false);
+    await openList();
+    await expectShownListed();
+    await closeList();
+
+    // the chevron alone: still there
+    at = await slide(a, at, -1, async () => (await a.ui(COMPACT)) as boolean, 400);
+    expect(await a.ui(BARE)).toBe(true);
+    await openList();
+    await expectShownListed();
+    await closeList();
+
+    // wide enough for the X again: the shown tab leaves the list
+    at = await slide(a, at, 1, async () => !(await a.ui(BARE)), 400);
+    await openList();
+    expect(((await a.ui(LISTED)) as [string, string | null][]).map((r) => r[0])).not.toContain(
+      "Live Checks",
+    );
+    await closeList();
+
+    // bare again: picking the shown tab's row keeps it shown; its X closes it
+    at = await slide(a, at, -1, async () => (await a.ui(BARE)) as boolean, 400);
+    await openList();
+    const row = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((b) => b.textContent === 'Live Checks')`;
+    click(a, ...centre((await a.ui(rectOf(row))) as Rect));
+    await a.waitFor(`!${MENU}`);
+    expect(await a.ui(ACTIVE)).toBe("checks");
+    await openList();
+    /** each row's label: its left edge, and whether the row has its check column */
+    const LABELS = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) =>
+      [b.textContent, Math.round(b.querySelector('.k-menu-label').getBoundingClientRect().left), !!b.querySelector('.k-menu-check')])`;
+    const before = (await a.ui(LABELS)) as [string, number, boolean][];
+    const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Live Checks')`;
+    click(a, ...centre((await a.ui(rectOf(x))) as Rect));
+    await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "X closes Live Checks" });
+    // the list stays open with its check column, whatever the new shown tab's room: no label
+    // moves (the column is kept for every row until the list closes)
+    expect(await a.ui(`!!${MENU}`)).toBe(true);
+    const after = (await a.ui(LABELS)) as [string, number, boolean][];
+    expect(after.every((r) => r[2])).toBe(true);
+    expect(after.map((r) => r[1])).toEqual(before.slice(0, after.length).map((r) => r[1]));
+    expect(await a.errors()).toEqual([]);
+  });
+
   it("at the group's narrowest the button is there: named, Tab reaches it, the list opens; nothing scrolls", async () => {
     const { a, sash } = await narrowStrip(2);
     let last = -1;
@@ -351,13 +437,18 @@ describe("narrow tab strip (#93)", () => {
       "none",
     );
     await stripShot(a, "tab-overflow-narrowest.png");
-    // keyboard: from the shown tab, Tab reaches the button; Down opens the list of the rest
+    // keyboard: from the shown tab, Tab reaches the button; Down opens the list of the rest. The
+    // pointer leaves the divider first: the list may reach down to where it is, and a row under
+    // the pointer takes the keyboard focus
+    a.input({ type: "mouseMove", x: 2, y: 2 });
     await a.ui(`${cell}.focus()`);
     press(a, "Tab");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
     press(a, "Down");
+    // its X made way, so the shown tab is listed first (checked), then the hidden ones; the
+    // keyboard starts on the first hidden one (the shown tab is shown already)
     await a.waitFor(`(${FOCUSED_ROW}) === "Inspector"`, { label: "the list opens" });
-    expect(await a.ui(ROWS)).toEqual(["Inspector", "Output", "Timeline"]);
+    expect(await a.ui(ROWS)).toEqual(["Live Checks", "Inspector", "Output", "Timeline"]);
     press(a, "Escape");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Escape returns focus" });
     // closing the shown tab stays on the keyboard
@@ -833,5 +924,85 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
     a.input({ type: "keyUp", keyCode: "Escape" });
     await a.settle();
     expect(await a.errors()).toEqual([]);
+  });
+});
+
+describe("a group's only tab in a narrow column (v0.7.2 regression)", () => {
+  const STRIP_OF = `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-tabs-and-actions-container')`;
+  const GROUP = `document.querySelector('[data-dock] .k-tab[data-panel="inspector"]').closest('.dv-groupview')`;
+  /** the Inspector's strip: its title and X shown, nothing kept for a button that never shows */
+  const STATE = `(() => {
+    const s = ${STRIP_OF}, c = s.querySelector('.dv-tab'), m = s.querySelector('.k-tab-more');
+    return { group: Math.round(${GROUP}.getBoundingClientRect().width),
+      title: c.querySelector('.k-tab-title').getBoundingClientRect().width,
+      x: getComputedStyle(c.querySelector('.k-tab-close')).display,
+      bare: c.classList.contains('k-tab-bare'), aside: m.classList.contains('k-tab-more--aside'),
+      right: c.getBoundingClientRect().right, end: s.getBoundingClientRect().right };
+  })()`;
+  type S = {
+    group: number;
+    title: number;
+    x: string;
+    bare: boolean;
+    aside: boolean;
+    right: number;
+    end: number;
+  };
+  const expectWhole = (s: S) => {
+    const at = `at ${s.group}px`;
+    expect(s.title, `title ${at}`).toBeGreaterThan(0);
+    expect(s.x, `X ${at}`).not.toBe("none");
+    expect(s.bare, at).toBe(false);
+    expect(s.aside, `no room kept for the button ${at}`).toBe(true);
+    expect(s.right, `inside the strip ${at}`).toBeLessThanOrEqual(s.end + 0.5);
+  };
+  /** Drags the Inspector's left divider until its group is `w` px wide (2 px). */
+  const resize = async (a: AppHarness, w: number) => {
+    const g = (await a.ui(rectOf(GROUP))) as Rect;
+    let x = Math.round(g.x - 2);
+    const y = Math.round(g.y + 200);
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    for (let i = 0; i < 400; i++) {
+      const now = ((await a.ui(rectOf(GROUP))) as Rect).w;
+      if (Math.abs(now - w) <= 2) break;
+      x += now > w ? 2 : -2;
+      a.input({ type: "mouseMove", x, y });
+      await a.settle();
+    }
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await a.settle();
+  };
+
+  it("keeps its title and X at 150px, at 60px and back at 150px; and after a relaunch at 60px", async () => {
+    const dir = newProfileDir();
+    try {
+      const a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir: dir });
+      apps.push(a);
+      await a.waitFor(READY);
+      await a.settle();
+      for (const w of [150, 60, 150, 60]) {
+        await resize(a, w);
+        expectWhole((await a.ui(STATE)) as S);
+      }
+      // saved narrow (the dock saves a moment after a layout change), then launched again
+      const saved = (await a.ui(`${STATE}.group`)) as number;
+      await a.waitFor(
+        `window.kinetic.settings.get().then((s) => JSON.stringify(s.layout ?? null) === JSON.stringify(${L}.serialize()))`,
+      );
+      apps.splice(apps.indexOf(a), 1);
+      await a.quit();
+      const b = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800], userDataDir: dir });
+      apps.push(b);
+      await b.waitFor(READY);
+      await b.settle();
+      const s = (await b.ui(STATE)) as S;
+      expect(Math.abs(s.group - saved)).toBeLessThanOrEqual(2);
+      expectWhole(s);
+      expect(await b.errors()).toEqual([]);
+    } finally {
+      // the app goes before its profile folder does
+      for (const x of apps.splice(0)) await x.quit();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

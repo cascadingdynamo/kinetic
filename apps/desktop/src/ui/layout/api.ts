@@ -14,6 +14,7 @@ import {
   floorOf,
   floorsFor,
   fromSerialized,
+  keepShown,
   layoutRects,
   leavesOf,
   loadable,
@@ -268,9 +269,13 @@ function treeKey(t: DockTree): string {
   );
 }
 
-/** The tree a drop makes from `tree`: a tab drop is planned here, a split carries its tree. */
+/** The tree a drop makes from `tree`: a tab drop is planned here; a split carries its tree, made
+    on the tree its menu or drag measured, which is checked by arrangement only: it takes the
+    shown tabs from `tree` (#91). */
 function droppedTree(tree: DockTree, panelId: string, drop: Drop): DockTree | null {
-  return drop.k === "tab" ? planTab(tree, panelId, drop.group, drop.index) : drop.plan;
+  return drop.k === "tab"
+    ? planTab(tree, panelId, drop.group, drop.index)
+    : keepShown(drop.plan, tree, panelId);
 }
 
 /** Where every group of the tree `drop` makes from `tree` will be (window coordinates), laid out

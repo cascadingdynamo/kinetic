@@ -27,6 +27,7 @@ Milestones in bold; the other releases are smaller work.
 | v0.7.0 | Drag and dock: the track grammar for dragging panels, the keyboard Move chooser, the Quiet look, per-panel minimum sizes, and safe zones from the built-in and user library in the Preview (the kit-snapshot half of #43; part of #8). |
 | v0.7.1 | An export's `.partial` file is safe from races: a second export, a crash or a copy tool never deletes or publishes another export's half-written file (#90). |
 | v0.7.2 | Docking polish: reorder tabs in their own group by drag, by "In This Group…" in the Move chooser and with Ctrl+Shift+Page Up / Page Down (#87); a narrow strip shows whole tabs and a button over its end whose list, fixed under the strip, holds only the hidden tabs, each with an X (#93); a taller hit lane for the dock's outer span line, one token (#94). |
+| v0.7.3 | Layout fixes: a split chosen in the Move chooser (or a drag) after a shown tab changed keeps the tab shown now (#91); Dockview's own transitions (drop targets, split and pane slides, the sash's hover fade) are on our motion tokens, so reduced motion stops them; in a strip too narrow for the shown tab's X, the More list holds that tab too, first and checked, with its X (part of #93); a group's only tab keeps its title and X in a narrow column (v0.7.2 made it give them up for a More button that never shows). |
 
 ## Now: the release before M3
 
