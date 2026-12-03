@@ -389,9 +389,10 @@ describe("readSafeZoneFile refuses names that leave the folder", () => {
 
   it("a plain name inside is read", async () => {
     put("x.json");
-    // readSafeZoneFile takes the folder's real path, as listSafeZoneSets passes it (on Windows
-    // the temp folder's own path may hold a short 8.3 name that realpath spells out in full)
-    expect(await readSafeZoneFile(realpathSync(lib), "x.json")).toEqual({
+    // readSafeZoneFile takes the folder's real path as listSafeZoneSets gets it (the native
+    // realpath: on Windows the temp folder's path holds a short 8.3 name, which the native call
+    // spells out in full and the JS one leaves as it is)
+    expect(await readSafeZoneFile(realpathSync.native(lib), "x.json")).toEqual({
       file: "x.json",
       json: SET,
     });
