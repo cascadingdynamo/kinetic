@@ -1,6 +1,7 @@
 /**
  * The menu bar, generated from the command registry: one menu per category that has a command
- * available. Click opens a menu; while one is open, hovering another title or pressing Left/Right
+ * available. The first, the app's own menu (Kinetic), is always there and its title is the Kinetic
+ * mark with the name: the brand at the bar's start is that menu, not a label beside it. Click opens a menu; while one is open, hovering another title or pressing Left/Right
  * switches to it. Items show the command's shortcut and run it through the registry.
  */
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -17,6 +18,7 @@ import {
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
+import { KineticMark } from "../look/icons.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { useStore } from "../store.js";
 
@@ -51,6 +53,29 @@ export function isChecked(checked: () => boolean): boolean {
   }
 }
 
+/**
+ * The menus shown, in menu-bar order: the app's own menu always (its title is the brand), Edit
+ * while a project is open, and every other category with an available command (`live`).
+ */
+export function menuBarCategories(
+  live: ReadonlySet<CommandCategory>,
+  hasProject: boolean,
+): CommandCategory[] {
+  return MENU_ORDER.filter((c) => c === "Settings" || (c === "Edit" && hasProject) || live.has(c));
+}
+
+/** A menu's title: its name, and for the app's own menu the Kinetic mark before it (hidden from
+    screen readers, so the name is still "Kinetic"). */
+export function MenuTitle({ category }: { category: CommandCategory }) {
+  if (category !== "Settings") return menuName(category);
+  return (
+    <>
+      <KineticMark />
+      {menuName(category)}
+    </>
+  );
+}
+
 export function MenuBar() {
   const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
   // Opening or closing a project changes which commands are available (e.g. Playback).
@@ -69,8 +94,7 @@ export function MenuBar() {
     );
     // Edit stays while a project is open, its items greyed when there is nothing to undo or
     // redo: a menu title that came and went with each change would shift the menus after it.
-    if (hasProject) live.add("Edit");
-    return MENU_ORDER.filter((c) => live.has(c));
+    return menuBarCategories(live, hasProject);
   }, [version, hasProject]);
 
   const openMenu = (category: CommandCategory) => {
@@ -105,7 +129,7 @@ export function MenuBar() {
         <button
           key={category}
           type="button"
-          className="k-menubar-btn"
+          className={category === "Settings" ? "k-menubar-btn k-menubar-btn--app" : "k-menubar-btn"}
           aria-haspopup="menu"
           aria-expanded={open?.category === category}
           ref={(el) => {
@@ -126,7 +150,7 @@ export function MenuBar() {
             if (open && open.category !== category) openMenu(category);
           }}
         >
-          {menuName(category)}
+          <MenuTitle category={category} />
         </button>
       ))}
       {open && (

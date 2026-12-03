@@ -20,15 +20,6 @@
   border-bottom: var(--k-line-w) solid var(--k-line);
   background: var(--k-panel);
 }
-.k-mark {
-  display: flex;
-  align-items: center;
-  gap: var(--k-space-2);
-  padding: 0 var(--k-space-2) 0 var(--k-space-1);
-  color: var(--k-text);
-  font-weight: var(--k-weight-strong);
-  letter-spacing: var(--k-tracking-tight);
-}
 .k-menubar-slot {
   display: flex;
   align-items: center;
@@ -90,6 +81,15 @@
   background: transparent;
   color: var(--k-text);
   cursor: pointer;
+}
+/* The app's own menu (Kinetic): the mark and the name, as the brand was. Strong in every state,
+   so opening it changes only the background, as for the other titles. */
+.k-menubar-btn--app {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  font-weight: var(--k-weight-strong);
+  letter-spacing: var(--k-tracking-tight);
 }
 .k-menubar-btn:hover,
 .k-menubar-btn[aria-expanded="true"] {

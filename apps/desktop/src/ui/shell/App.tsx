@@ -8,7 +8,6 @@ import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
-import { KineticMark } from "../look/icons.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
@@ -42,10 +41,6 @@ export function App({ menuBar, children }: AppProps) {
   return (
     <div className="k-app">
       <header className="k-menubar">
-        <span className="k-mark">
-          <KineticMark />
-          {t("app.name")}
-        </span>
         <nav className="k-menubar-slot" aria-label={t("app.menuBar")}>
           {menuBar}
         </nav>
