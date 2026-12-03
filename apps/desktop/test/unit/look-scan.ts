@@ -283,6 +283,90 @@ export function decodeJs(src: string): string {
   );
 }
 
+/**
+ * The index just past the bracket that closes the one at `open` (`{`, `(` or `[`), strings and
+ * template literals skipped; `text.length` when it never closes.
+ */
+export function closeOf(text: string, open: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i++) {
+    const c = text[i] as string;
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if ("{([".includes(c)) depth++;
+    else if ("})]".includes(c) && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+/**
+ * The expression a local `const|let|var name = ...` holds (up to the `;`, or the line end outside
+ * brackets), or null. The first declaration wins (a text scan has no scopes).
+ */
+export function localValue(text: string, name: string): string | null {
+  const re = new RegExp(
+    `\\b(?:const|let|var)\\s+${name.replace(/\$/g, "\\$")}\\s*(?::[^=;\\n]+)?=(?!=)\\s*`,
+  );
+  const m = re.exec(text);
+  if (!m) return null;
+  let i = m.index + m[0].length;
+  const start = i;
+  while (i < text.length && text[i] !== ";" && text[i] !== "\n") {
+    if ("{([\"'`".includes(text[i] as string)) {
+      if ("\"'`".includes(text[i] as string)) {
+        const q = text[i] as string;
+        i++;
+        while (i < text.length && text[i] !== q) i += text[i] === "\\" ? 2 : 1;
+        i++;
+      } else i = closeOf(text, i);
+    } else i++;
+  }
+  return text.slice(start, i).trim();
+}
+
+/**
+ * `name` and every local alias of it: `import { name as x }`, `import x from ".../name"` (a default
+ * import of a module file called `name`), `const x = name` and `const { name: x } = ...`.
+ */
+export function localNames(text: string, name: string): string[] {
+  const out = new Set([name]);
+  for (const m of text.matchAll(
+    /\bimport\s*(?:type\s+)?(?:([\w$]+)\s*,?\s*)?(?:\{([^}]*)\})?\s*from\s*["']([^"']+)["']/g,
+  )) {
+    if (m[1] && new RegExp(`(?:^|/)${name}(?:\\.[\\w]+)?$`).test(m[3] as string)) out.add(m[1]);
+    for (const s of (m[2] ?? "").split(",")) {
+      const a = /^\s*(?:type\s+)?([\w$]+)\s+as\s+([\w$]+)\s*$/.exec(s);
+      if (a && a[1] === name) out.add(a[2] as string);
+    }
+  }
+  for (const m of text.matchAll(
+    /\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:[\w$]+\s*\.\s*)?([\w$]+)\s*[;\n]/g,
+  ))
+    if (m[2] === name) out.add(m[1] as string);
+  for (const m of text.matchAll(/\b(?:const|let|var)\s*\{([^}]*)\}\s*=/g))
+    for (const s of (m[1] as string).split(",")) {
+      const a = /^\s*([\w$]+)\s*:\s*([\w$]+)\s*$/.exec(s);
+      if (a && a[1] === name) out.add(a[2] as string);
+    }
+  return [...out];
+}
+
+/**
+ * Every `...name` spread (JSX `{...name}` or an object's `...name`) whose `name` is a local
+ * object literal (`const name = { ... }`) with the literal written in its place, on one line (so
+ * line numbers stay): `<div {...p}>` with `const p = { onClick: go }` reads
+ * `<div {...{ onClick: go }}>`. A spread of anything else (a parameter, a call) stays as it is.
+ */
+export function inlineSpreads(text: string): string {
+  return text.replace(/\.\.\.\s*([A-Za-z_$][\w$]*)(?![\w$.([])/g, (m, name: string) => {
+    const v = localValue(text, name);
+    return v?.startsWith("{") ? `...${v.replace(/\s*\n\s*/g, " ")}` : m;
+  });
+}
+
 /** Every rule prelude (selector list), comments stripped; at-rules excluded. */
 export function selectors(css: string): string[] {
   const out: string[] = [];
