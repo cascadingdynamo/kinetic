@@ -466,3 +466,52 @@ describe("palette-only commands (owner, Task 11 re-review)", () => {
     }
   });
 });
+
+describe("Full Screen's check", () => {
+  it("asks main once when a burst of resizes ends, not on every resize", async () => {
+    vi.useFakeTimers();
+    let onResize: (() => void) | undefined;
+    const asked = vi.fn(async () => true);
+    vi.stubGlobal("window", {
+      kinetic: { window: { isFullScreen: asked } },
+      addEventListener: (type: string, f: () => void) => {
+        if (type === "resize") onResize = f;
+      },
+      removeEventListener: () => {},
+    });
+    try {
+      const { registerDefaultCommands, isFullScreen } = await import(
+        "../../src/ui/commands/defaults.js"
+      );
+      undo.push(registerDefaultCommands());
+      expect(asked).toHaveBeenCalledTimes(1); // at start
+      for (let i = 0; i < 30; i++) {
+        onResize?.();
+        await vi.advanceTimersByTimeAsync(10);
+      }
+      expect(asked).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(asked).toHaveBeenCalledTimes(2);
+      expect(isFullScreen()).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("the shortcut list (?)", () => {
+  it("names each group's section by its heading (aria-labelledby, the words said once)", async () => {
+    reg(cmd("s.open", { shortcut: "Ctrl+O" }));
+    const { createElement } = await import("react");
+    const { renderToStaticMarkup } = await import("react-dom/server");
+    const { ShortcutList } = await import("../../src/ui/commands/ShortcutList.js");
+    const html = renderToStaticMarkup(createElement(ShortcutList, { open: true }));
+    const section = /<section ([^>]*)>\s*<h3 ([^>]*)>/.exec(html);
+    expect(section, html).not.toBeNull();
+    const labelledBy = /aria-labelledby="([^"]+)"/.exec(section?.[1] ?? "")?.[1];
+    expect(section?.[1]).not.toContain("aria-label=");
+    expect(labelledBy).toBeDefined();
+    expect(section?.[2]).toContain(`id="${labelledBy}"`);
+  });
+});

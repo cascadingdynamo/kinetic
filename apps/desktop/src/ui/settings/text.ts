@@ -85,6 +85,13 @@ export function fromExtension(def: AnySettingDef): boolean {
 const number = (n: number, style?: "percent") =>
   new Intl.NumberFormat(currentLocale(), style ? { style } : {}).format(n);
 
+/** The unit after a percent field: the language's own percent sign ("%", "٪"), from the number
+    formatter, never a fixed "%". */
+export function percentUnit(): UiText<"data"> {
+  const parts = new Intl.NumberFormat(currentLocale(), { style: "percent" }).formatToParts(1);
+  return userText(parts.find((p) => p.type === "percentSign")?.value ?? "%");
+}
+
 /** A number of a number setting as shown: 125% (a `%` value is a fraction), 2 MB, 10. */
 export function numberText(def: AnySettingDef, n: number): UiText<"data"> | UiText<"label"> {
   if (def.kind.type !== "number") return userText(number(n));

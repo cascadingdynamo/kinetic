@@ -178,6 +178,29 @@ describe("go to frame: the readout", () => {
   });
 });
 
+describe("dropping frames under the Preview", () => {
+  it("shows nothing in the transport (the status bar badge carries it), says it to screen readers, and moves nothing", async () => {
+    const a = await open();
+    const bar = async () => ({
+      ...(await layout(a)),
+      controls: await rect(a, ".k-transport-controls"),
+      tools: await rect(a, ".k-transport-tools"),
+      row: await rect(a, ".k-transport-row"),
+    });
+    const rest = await bar();
+    await a.ui(
+      `window.__kineticPreview.store.setState((s) => ({ playback: { ...s.playback, dropping: true } }))`,
+    );
+    await a.waitFor(
+      `document.querySelector('.k-transport-row > [role=status]')?.textContent === "Dropping frames"`,
+      { label: "the transport says it to screen readers" },
+    );
+    expect(await a.ui("document.querySelectorAll('.k-transport .k-notice').length")).toBe(0);
+    expect(await a.ui("!!document.querySelector('[data-status=dropping] .k-badge')")).toBe(true);
+    expect(await bar()).toEqual(rest);
+  });
+});
+
 describe("go to frame: the editor", () => {
   it("double-click opens it in place with the number selected, pauses playback, Enter seeks", async () => {
     const a = await open();

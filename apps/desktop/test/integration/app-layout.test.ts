@@ -316,7 +316,7 @@ describe.each([
       chmodSync(file, 0o000);
       try {
         const a = await start(dir);
-        await until(a, `${RAISED}.some((t) => t.includes("Settings couldn't be read"))`);
+        await until(a, `${RAISED}.some((t) => t.includes("Couldn't read your settings"))`);
         expect(
           await a.ui(
             `window.kinetic.settings.all().then(s => s.user["kinetic.appearance.uiScale"])`,

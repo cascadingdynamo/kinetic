@@ -7,7 +7,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CodedError } from "../../src/shared/coded-error.js";
-import { setLocale, t } from "../../src/shared/strings/index.js";
+import { setLocale, t, userText } from "../../src/shared/strings/index.js";
 import { editorFailureText } from "../../src/ui/checks/builtin-sources.js";
 import { formatShortcut } from "../../src/ui/commands/keys.js";
 import { getCommands } from "../../src/ui/commands/registry.js";
@@ -18,6 +18,7 @@ import { ariaKey } from "../../src/ui/look/kit/key-names.js";
 import { ariaKeyShortcuts } from "../../src/ui/look/kit/Tooltip.js";
 import { Placeholder } from "../../src/ui/panels/Placeholder.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
+import { percentUnit } from "../../src/ui/settings/text.js";
 import { useStore } from "../../src/ui/store.js";
 
 const offs: (() => void)[] = [];
@@ -130,5 +131,24 @@ describe("lists of panels", () => {
     expect(listText(["Preview"])).toBe("Preview");
     expect(listText(["Preview", "Output"])).toBe("Preview and Output");
     expect(listText(["Preview", "Output", "Timeline"])).toBe("Preview, Output and Timeline");
+  });
+});
+
+describe("one placeholder name per thing", () => {
+  it("a panel is {panel} in the tab's close name, as in the other layout words", () => {
+    expect(t("layout.tab.close", { panel: userText("Preview") })).toBe("Close Preview");
+  });
+});
+
+describe("settings words (review fixes)", () => {
+  it("unreadable settings: cause and effect, with no 'until restart'", () => {
+    expect(t("settings.notice.unreadable")).toBe(
+      "Couldn't read your settings, so the defaults are in use",
+    );
+  });
+  it("the % after a number field is the language's own percent sign, from the number formatter", () => {
+    expect(percentUnit()).toBe("%");
+    setLocale("fa", {});
+    expect(percentUnit()).toBe("٪");
   });
 });

@@ -127,7 +127,7 @@ export function DockTabContent({ panelId, title, onClose, slot, onWords }: DockT
         <IconButton
           size="sm"
           icon={<CloseIcon size="sm" />}
-          label={t("layout.tab.close", { title })}
+          label={t("layout.tab.close", { panel: title })}
           tooltip={false}
           tabIndex={-1}
           // the press must not reach Dockview's tab (it would show the panel) or start a drag

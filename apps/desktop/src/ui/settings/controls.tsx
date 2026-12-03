@@ -24,7 +24,7 @@ import { Toggle } from "../look/kit/Toggle.js";
 import type { Text } from "../look/kit/text.js";
 import { resetSetting, saveSetting } from "./feedback.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
-import { controlKind, keyText, numberText } from "./text.js";
+import { controlKind, keyText, numberText, percentUnit } from "./text.js";
 import { useSetting } from "./use-setting.js";
 
 export interface ControlProps {
@@ -151,7 +151,7 @@ function NumberControl({ def: anyDef, labelId, describedBy }: ControlProps) {
 
   const unit =
     def.kind.unit === "%"
-      ? userText("%")
+      ? percentUnit()
       : def.kind.unit === "MB"
         ? t("settings.unit.mb")
         : undefined;

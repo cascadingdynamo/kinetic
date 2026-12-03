@@ -126,7 +126,7 @@ export function toggleSafeZonesShowOptional(): Promise<boolean> {
 const FOLDER_FAILED = "Couldn't show the safe zones folder";
 
 /** What to do, in the window's language: from main's `step` (never its English words). */
-function folderFix(step: FolderFailure["step"] | null): UiText<"errorFix"> {
+export function folderFix(step: FolderFailure["step"] | null): UiText<"errorFix"> {
   switch (step?.key) {
     case "allowWriting":
       return t("safeZones.folder.fix.allowWriting", { folder: userText(step.folder) });
@@ -138,6 +138,8 @@ function folderFix(step: FolderFailure["step"] | null): UiText<"errorFix"> {
       return t("safeZones.folder.fix.removeLink");
     case "moveFile":
       return t("safeZones.folder.fix.moveFile");
+    case "restart":
+      return t("safeZones.folder.fix.restart");
     default:
       return t("safeZones.folder.fix.retry");
   }

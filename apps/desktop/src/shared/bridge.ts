@@ -48,7 +48,7 @@ export interface FolderFailure {
   fix: string;
   step:
     | { key: "allowWriting" | "makeIt" | "openIt"; folder: string }
-    | { key: "removeLink" | "moveFile" };
+    | { key: "removeLink" | "moveFile" | "restart" };
 }
 
 /**

@@ -7,7 +7,7 @@ import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
 import { ipcCode, ipcMessage } from "../../shared/project-error.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
-import { internalErrorText } from "../command-errors.js";
+import { reportFailure } from "../command-errors.js";
 import { openSettings } from "../commands/overlays.js";
 import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
 import { appendOutput } from "../output/log.js";
@@ -56,10 +56,14 @@ export async function openSource(file: string, line?: number): Promise<void> {
   try {
     await window.kinetic.project.openInEditor(file, line);
   } catch (e) {
-    const coded = editorFailureText(e);
+    const text = editorFailureText(e);
+    if (!text) {
+      // no code: not the user's setup but an application issue (diagnostics, one toast)
+      reportFailure({ id: "project.openInEditor", title: t("checks.row.open") }, e);
+      return;
+    }
     // the user's own setup (an editor, a file): its English details belong in Output
-    if (coded) appendOutput({ level: "error", source: "Editor", text: ipcMessage(e) });
-    const text = coded ?? internalErrorText();
+    appendOutput({ level: "error", source: "Editor", text: ipcMessage(e) });
     // No editor yet, or one that doesn't start: the way forward is one click away, in Settings.
     const settings = ipcCode(e)?.code;
     if (settings === "noEditor" || settings === "notStarted" || settings === "badCommand") {

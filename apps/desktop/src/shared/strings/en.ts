@@ -79,7 +79,7 @@ export const en = {
     note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use.",
   },
   "settings.notice.unreadable": {
-    text: "Settings couldn't be read; using defaults until restart",
+    text: "Couldn't read your settings, so the defaults are in use",
     slot: "toast",
     note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session. The cause goes to the diagnostics log.",
   },
@@ -412,9 +412,9 @@ export const en = {
   },
   // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
   "layout.tab.close": {
-    text: "Close {title}",
+    text: "Close {panel}",
     slot: "aria",
-    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {title} is the panel's title (Preview, Timeline...).",
+    note: "Accessible name of a dock tab's X button, and of the X on a row of the hidden-tab list. {panel} is the panel's title (Preview, Timeline...).",
   },
   "layout.more.count": {
     text: "{count, plural, one {# more tab} other {# more tabs}}",
@@ -854,7 +854,7 @@ export const en = {
   "status.dropping": {
     text: "Dropping frames",
     slot: "status",
-    note: "Status bar warning badge (an icon), tooltip and accessible name: playback can't keep up, so frames are skipped.",
+    note: "Status bar warning badge (an icon), tooltip and accessible name: playback can't keep up, so frames are skipped. Also said to screen readers from under the Preview when it starts.",
   },
   "status.size": {
     text: "Frame size and aspect ratio",
@@ -1474,11 +1474,6 @@ export const en = {
     slot: "errorWhat",
     note: "Over the Preview's picture when the project's code failed to draw the current frame; the error's own message (from the user's code, untranslated) follows.",
   },
-  "preview.dropping": {
-    text: "Dropping frames",
-    slot: "notice",
-    note: "Next to the time under the Preview while playback can't keep up and skips frames (also said to screen readers).",
-  },
   "preview.playhead": {
     text: "Playhead",
     slot: "aria",
@@ -1736,6 +1731,11 @@ export const en = {
     slot: "errorFix",
     note: "After 'Couldn't show the safe zones folder.': the file manager didn't start. {folder} is its full path.",
   },
+  "safeZones.folder.fix.restart": {
+    text: "Restart Kinetic.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': this run of Kinetic has no folder for its own data.",
+  },
   // Layout: commands, presets, the tab menu and the move chooser (layout/)
   "command.layout.preset": {
     text: "{preset} Layout",
@@ -1943,24 +1943,24 @@ export const en = {
     note: "Said to screen readers after a move into another group; {panels} names that group's other panels.",
   },
   "layout.drop.top": {
-    text: "{panel} now spans the full width at the top",
+    text: "{panel} is now across the top",
     slot: "status",
-    note: "Said to screen readers after a move to the top edge of the dock.",
+    note: "Said to screen readers after a move to the top edge of the dock. Same place words as the move menu's 'Across the Top' (layout.place.top).",
   },
   "layout.drop.bottom": {
-    text: "{panel} now spans the full width at the bottom",
+    text: "{panel} is now across the bottom",
     slot: "status",
-    note: "Said to screen readers after a move to the bottom edge of the dock.",
+    note: "Said to screen readers after a move to the bottom edge of the dock. Same place words as the move menu's 'Across the Bottom' (layout.place.bottom).",
   },
   "layout.drop.left": {
-    text: "{panel} is now a full-height column on the left",
+    text: "{panel} is now down the left side",
     slot: "status",
-    note: "Said to screen readers after a move to the left edge of the dock.",
+    note: "Said to screen readers after a move to the left edge of the dock. Same place words as the move menu's 'Down the Left Side' (layout.place.left).",
   },
   "layout.drop.right": {
-    text: "{panel} is now a full-height column on the right",
+    text: "{panel} is now down the right side",
     slot: "status",
-    note: "Said to screen readers after a move to the right edge of the dock.",
+    note: "Said to screen readers after a move to the right edge of the dock. Same place words as the move menu's 'Down the Right Side' (layout.place.right).",
   },
   "layout.drop.above": {
     text: "{panel} now sits above {panels}",

@@ -464,8 +464,8 @@ function splitWords(tree: DockTree, pid: string, cand: Cand): PlaceWords {
 }
 
 /** The result of a drop, announced after it (index.html:1373–1387): "Timeline is now a tab with
-    Preview", "Timeline now sits under Preview and Inspector", "Problems is now a full-height
-    column on the right", "Timeline now spans the full width at the bottom"; a reorder in its own
+    Preview", "Timeline now sits under Preview and Inspector", "Problems is now down the right
+    side", "Timeline is now across the bottom"; a reorder in its own
     group: "Timeline is now the first tab", "Timeline is now after Preview". */
 export function resultWords(tree: DockTree, pid: string, drop: Drop): DropWords {
   if (drop.k === "tab") {

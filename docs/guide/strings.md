@@ -98,7 +98,8 @@ How it loads:
 Owner decision 3: only what the app window shows is translated. Main sends no words for the window: a failure it reports carries a code, and the page says it from its own keys.
 - **Codes:** a `CodedError` (`apps/desktop/src/shared/coded-error.ts`) has a code from a fixed list, a few values (a file name, a program) and its English words. It survives IPC: `ipcCode(e)` (`apps/desktop/src/shared/project-error.ts`) reads the code back, `ipcMessage(e)` gives the English for Output and the diagnostics log. The editor's failures use it (E18: `editorFailureText` in `apps/desktop/src/ui/checks/builtin-sources.ts`).
 - **Causes in a reply:** a project that didn't open carries `cause` and `dir` in its `OpenFailure` (E16, the start screen's "Couldn't open {folder}." and what to do); "Show Safe Zones Folder" carries `step` in its `FolderFailure`.
-- **English by design:** the command line's output, Output's lines and the copied crash report. Problems from `@kinetic/project` (the messages Live Checks lists) are the project checker's own words and stay English for now.
+- **English by design:** the command line's output, Output's lines and the copied crash report.
+- **Output is mixed-language:** a few of its words come from the window's strings, so they follow the language: a reload's lines (E22, `reloadLines` in `apps/desktop/src/ui/project.ts`), a problem line's place ("Boom, frame 0") and a failed command's name as a line's source. They sit beside English lines and English messages (main's words, the project checker's, an editor's failure), so one log can hold both languages. Problems from `@kinetic/project` (the messages Live Checks lists) are the project checker's own words and stay English for now.
 - Main uses no keys, so the key-usage check reads only `apps/desktop/src/ui` and `apps/desktop/src/shared`.
 
 ## The key-usage check

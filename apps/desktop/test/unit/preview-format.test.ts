@@ -8,6 +8,7 @@ import {
 } from "../../src/ui/commands/registry.js";
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
+import { folderFix } from "../../src/ui/panels/preview/safe-zones.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import {
   clearProjectValues,
@@ -306,5 +307,26 @@ describe("safe-zone commands", () => {
     await loadZoneLibrary(files());
     expect(view().set).toBe(null);
     expect(cmd("view.safeZones.set.user.kit-a")).toBeUndefined();
+  });
+});
+
+describe("folderFix", () => {
+  it("words main's step in the window's language, naming the folder where the step has one", () => {
+    const folder = "/u/safe-zones";
+    expect(folderFix({ key: "allowWriting", folder })).toBe(
+      "Allow writing to /u/safe-zones, then try again.",
+    );
+    expect(folderFix({ key: "makeIt", folder })).toBe(
+      "Make the folder /u/safe-zones yourself, then try again.",
+    );
+    expect(folderFix({ key: "openIt", folder })).toBe("Open the folder /u/safe-zones yourself.");
+    expect(folderFix({ key: "removeLink" })).toBe(
+      "Remove the link or make the folder it points to, then try again.",
+    );
+    expect(folderFix({ key: "moveFile" })).toBe(
+      "Move the file that is in the way, then try again.",
+    );
+    expect(folderFix({ key: "restart" })).toBe("Restart Kinetic.");
+    expect(folderFix(null)).toBe("Try again.");
   });
 });

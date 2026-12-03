@@ -22,7 +22,7 @@ import {
   formatReportForCopy,
   redactReport,
 } from "../diagnostics/index.js";
-import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
+import type { FolderFailure, LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
 import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
@@ -315,13 +315,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     return services.safeZonesDir ? listSafeZoneSets(services.safeZonesDir) : [];
   });
   // The library code's one write: the folder itself, made empty if missing, at the fixed path.
-  ipcMain.handle("library:showSafeZonesFolder", async (e) => {
+  ipcMain.handle("library:showSafeZonesFolder", async (e): Promise<FolderFailure | null> => {
     requireUi(e, "library:showSafeZonesFolder");
     // Always set by the app's window (window-app.ts); a bare test bridge may have none.
     if (!services.safeZonesDir)
       return {
         reason: "Kinetic has no user data folder in this run.",
         fix: "Restart Kinetic.",
+        step: { key: "restart" },
       };
     return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });

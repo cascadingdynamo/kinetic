@@ -32,7 +32,6 @@ import {
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
-import { Notice } from "../../look/kit/Notice.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
@@ -321,7 +320,8 @@ export function Transport({ fitScale }: { fitScale: number }) {
     <div className="k-transport" data-transport-bar>
       <ScrubBar />
       <div className="k-transport-row">
-        <Announce>{dropping ? t("preview.dropping") : ""}</Announce>
+        {/* seen as the status bar's badge (E26); said here, where playback is */}
+        <Announce>{dropping ? t("status.dropping") : ""}</Announce>
         <div
           className={
             editingFrame ? "k-transport-time k-transport-time--editing" : "k-transport-time"
@@ -335,7 +335,6 @@ export function Transport({ fitScale }: { fitScale: number }) {
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
-          {dropping && <Notice tone="warn" as="span" live={false} text={t("preview.dropping")} />}
         </div>
         <div className="k-transport-controls">
           <CommandButton id="playback.start" icon={<ToStartIcon />} />

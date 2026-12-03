@@ -5,6 +5,7 @@
    result words, and a speed budget. */
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { t, userText } from "../../src/shared/strings/index.js";
 import {
   type DockLeaf,
   type DockSplit,
@@ -994,19 +995,26 @@ describe("describe and menuLabel: the result words", () => {
     );
     expect(menuLabel(edit(), "timeline", d, titleOf)).toBe("Under Preview and Inspector");
   });
-  it("Problems is now a full-height column on the right", () => {
+  it("Problems is now down the right side (the move menu's words)", () => {
     const d = splitDrop(edit(), "problems", "v", 1000, ["g1", "g2", "g3", "g4"], "right");
     expect(describeDrop(edit(), "problems", d, titleOf)).toBe(
-      "Problems is now a full-height column on the right",
+      "Problems is now down the right side",
     );
     expect(menuLabel(edit(), "problems", d, titleOf)).toBe("Down the Right Side");
   });
-  it("Timeline now spans the full width at the bottom", () => {
+  it("Timeline is now across the bottom (the move menu's words)", () => {
     const d = splitDrop(bStart(), "timeline", "h", 600, ["g1", "g2", "g3"], "bottom");
     expect(describeDrop(bStart(), "timeline", d, titleOf)).toBe(
-      "Timeline now spans the full width at the bottom",
+      "Timeline is now across the bottom",
     );
     expect(menuLabel(bStart(), "timeline", d, titleOf)).toBe("Across the Bottom");
+  });
+  it("across the top, down the left side: each spoken place is the menu's place", () => {
+    for (const side of ["top", "bottom", "left", "right"] as const) {
+      const said = t(`layout.drop.${side}`, { panel: userText("Timeline") });
+      const menu = t(`layout.place.${side}`);
+      expect(said).toBe(`Timeline is now ${menu.toLowerCase()}`);
+    }
   });
   it("Left of Preview, Above Preview, Right of Preview, Under Preview", () => {
     const left = splitDrop(edit(), "timeline", "v", 200, ["g1"], "left");

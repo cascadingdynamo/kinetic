@@ -3,7 +3,7 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { userText as u } from "../../src/shared/strings/index.js";
+import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
@@ -92,6 +92,19 @@ describe("Slider name", () => {
   it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
     expect(slider("Interface size")).toContain('aria-label="Interface size"');
     expect(slider()).not.toContain("aria-label");
+  });
+});
+
+describe("IconButton with a value, in a language that words the name its own way", () => {
+  it("never describes the control by its tooltip (the value already makes the tip a repeat)", () => {
+    setLocale("xx", { "kit.iconButton.named": "{value} ({label})" });
+    try {
+      const html = renderToStaticMarkup(h(IconButton, { text: u("100%"), label: u("Zoom") }));
+      expect(html).toContain('aria-label="100% (Zoom)"');
+      expect(html).not.toContain("k-visually-hidden");
+    } finally {
+      setLocale("en", null);
+    }
   });
 });
 

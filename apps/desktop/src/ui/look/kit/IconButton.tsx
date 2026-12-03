@@ -98,7 +98,7 @@ export function IconButton({
   );
   if (!tooltip) return button;
   return (
-    <Tooltip title={cut ? named : label} shortcut={shortcut}>
+    <Tooltip title={cut ? named : label} shortcut={shortcut} describe={value === undefined}>
       {button}
     </Tooltip>
   );

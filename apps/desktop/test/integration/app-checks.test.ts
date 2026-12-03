@@ -99,6 +99,33 @@ describe("checks", () => {
     expect(file?.endsWith(join("components", "Boom.ts"))).toBe(true);
   });
 
+  it("a row's 'Open in editor' is a kit tooltip: on keyboard focus, read as its description, row full width", async () => {
+    const { a } = await open("problems");
+    const row = "[data-check-group=c1] [data-check=draw-threw] button";
+    await vi.waitFor(
+      async () => expect(await a.ui(`!!document.querySelector('${row}')`)).toBe(true),
+      { timeout: OPEN_WAIT_MS },
+    );
+    expect(await a.ui(`document.querySelector('${row}').hasAttribute('title')`)).toBe(false);
+    const widths = (await a.ui(`(() => { const b = document.querySelector('${row}');
+      return [b.getBoundingClientRect().width, b.closest('li').getBoundingClientRect().width]; })()`)) as [
+      number,
+      number,
+    ];
+    expect(widths[0]).toBe(widths[1]);
+    await a.ui(`document.querySelector('${row}').focus({ focusVisible: true })`);
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent ?? null")).toBe(
+          "Open in editor",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    const described = await a.ui(`(document.activeElement.getAttribute('aria-describedby') ?? '')
+      .split(/\\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? '').join(' ')`);
+    expect(described).toBe("Open in editor");
+  });
+
   it("refuses to open a file outside the project, and calls from anything but the UI window", async () => {
     const { a } = await open("problems");
     const call = (f: string) =>

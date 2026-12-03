@@ -51,22 +51,23 @@ function Row({ severity, message, where, onOpen, attrs }: RowProps) {
   return (
     <li className="k-check" data-severity={severity} {...attrs}>
       {onOpen ? (
-        <RowButton
-          className="k-check-row k-check-row--press"
-          onClick={onOpen}
-          label={
-            where
-              ? t("checks.row.nameWhere", {
-                  severity: label,
-                  message: userText(message),
-                  where: userText(where),
-                })
-              : t("checks.row.name", { severity: label, message: userText(message) })
-          }
-          title={t("checks.row.open")}
-        >
-          {body}
-        </RowButton>
+        <Tooltip title={t("checks.row.open")}>
+          <RowButton
+            className="k-check-row k-check-row--press"
+            onClick={onOpen}
+            label={
+              where
+                ? t("checks.row.nameWhere", {
+                    severity: label,
+                    message: userText(message),
+                    where: userText(where),
+                  })
+                : t("checks.row.name", { severity: label, message: userText(message) })
+            }
+          >
+            {body}
+          </RowButton>
+        </Tooltip>
       ) : (
         <div className="k-check-row">{body}</div>
       )}

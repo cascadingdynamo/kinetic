@@ -10,10 +10,13 @@ import { type Command, registerCommand } from "./registry.js";
 
 /**
  * Whether the window fills the screen, as last asked of main: the Full Screen item's check. Asked
- * again at start, after the command and on every resize (full screen in and out resizes the page,
- * whoever started it: F11, the Preview's full screen, the window manager).
+ * again at start, after the command and once a burst of resizes ends (full screen in and out
+ * resizes the page, whoever started it: F11, the Preview's full screen, the window manager; a
+ * window dragged to a new size sends many, and each answer would be a round trip to main).
  */
 let fullScreen = false;
+/** How long the window must stop resizing before main is asked again. */
+const RESIZE_SETTLE_MS = 150;
 export const isFullScreen = (): boolean => fullScreen;
 async function refreshFullScreen(): Promise<void> {
   try {
@@ -25,7 +28,11 @@ async function refreshFullScreen(): Promise<void> {
 
 export function registerDefaultCommands(): () => void {
   void refreshFullScreen();
-  const onResize = () => void refreshFullScreen();
+  let settle: ReturnType<typeof setTimeout> | undefined;
+  const onResize = () => {
+    clearTimeout(settle);
+    settle = setTimeout(() => void refreshFullScreen(), RESIZE_SETTLE_MS);
+  };
   const win = typeof window === "undefined" ? undefined : window;
   win?.addEventListener?.("resize", onResize);
   const defs: Command[] = [
@@ -138,6 +145,7 @@ export function registerDefaultCommands(): () => void {
   );
   return () => {
     win?.removeEventListener?.("resize", onResize);
+    clearTimeout(settle);
     for (const off of offs) off();
   };
 }

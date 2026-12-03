@@ -588,6 +588,11 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
+/* A row with a tooltip: its anchor is the full-width box, so the row stays full width. */
+.k-tip-anchor:has(> .k-rowbtn) {
+  display: flex;
+  width: 100%;
+}
 .k-rowbtn:hover {
   background: var(--k-hover);
 }

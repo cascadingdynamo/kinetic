@@ -99,7 +99,7 @@ export function TabMore({ src }: { src: MoreSource }) {
     label: panelName(tab.title),
     onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
     remove: {
-      label: t("layout.tab.close", { title: tab.title }),
+      label: t("layout.tab.close", { panel: tab.title }),
       onSelect: () => src.close(tab.id),
     },
   }));
