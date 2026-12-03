@@ -1576,3 +1576,47 @@ describe.each([
     expect(await a.errors()).toEqual([]);
   });
 });
+
+/**
+ * The dock torn down mid-drag (the Dock's effect cleanup calls `unmount`): the drag ends as a
+ * cancel with no overlay left over and none made anew, the page's drag state is cleared, and
+ * nothing is logged. Last in its own window: the dock is gone afterwards.
+ */
+describe("unmounting the dock mid-drag", () => {
+  let a: AppHarness;
+  const ui = <T>(js: string) => a.ui(js) as Promise<T>;
+  beforeAll(async () => {
+    a = await launchApp({ folder: EXAMPLE_PROJECT, size: [1280, 800] });
+    await a.waitFor(READY, { label: "dock ready" });
+    await a.ui(`${L}.reset(); true`);
+    await a.settle();
+  });
+  afterAll(async () => {
+    await a?.quit();
+  });
+
+  it("with the chip drawn in another strip: overlay, chip room and drag state all go, no errors", async () => {
+    const from = await ui<Pt>(tabPoint("checks"));
+    const to = await ui<Pt>(tabPoint("preview"));
+    void a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    for (const p of [[from[0] + 6, from[1]], [from[0] + 14, from[1]], to] as Pt[])
+      void a.input({ type: "mouseMove", x: p[0], y: p[1], modifiers: ["leftbuttondown"] });
+    await a.waitFor(
+      `${L}.pendingDrop()?.drop.k === "tab" && !!document.querySelector('.is-making-room')`,
+      {
+        label: "the chip in Preview's strip",
+      },
+    );
+    await a.ui(`${L}.unmount(); true`);
+    expect(
+      await ui(`({ layers: document.querySelectorAll('.k-drag-layer').length,
+        dragging: document.body.classList.contains('k-dragging') || document.body.hasAttribute('data-dragging'),
+        lifted: document.querySelectorAll('.is-lifted').length,
+        room: document.querySelectorAll('.is-making-room').length })`),
+    ).toEqual({ layers: 0, dragging: false, lifted: 0, room: 0 });
+    void a.input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+    await a.settle();
+    expect(await ui("document.querySelectorAll('.k-drag-layer').length")).toBe(0);
+    expect(await a.errors()).toEqual([]);
+  });
+});

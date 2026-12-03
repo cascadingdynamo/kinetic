@@ -401,9 +401,12 @@ function dragDeps(): DragDeps {
     isMaximized: () => need().api.hasMaximizedGroup(),
     render: (v) => ov().render(v),
     end(e) {
+      // the overlay as it is: none when the dock is being torn down (`unmount` disposes it
+      // first, and nothing here may make a new one or render into React mid-teardown)
+      const o = overlay;
       // the chip's room goes first: the tabs it moved over must be back at their places before
       // the drop moves them or the ghost's way home (a cancel's too) is measured
-      ov().dropChip();
+      o?.dropChip();
       document.body.classList.remove("k-dragging");
       document.body.toggleAttribute("data-dragging", false);
       lifted?.classList.remove("is-lifted");
@@ -418,9 +421,10 @@ function dragDeps(): DragDeps {
         else ov().render(null);
         return;
       }
+      if (!o) return;
       const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
       const r = tab?.getBoundingClientRect();
-      ov().snapBack(r ? { x: r.left, y: r.top } : null);
+      o.snapBack(r ? { x: r.left, y: r.top } : null);
     },
     listen(h) {
       const key = (e: KeyboardEvent) => {
@@ -698,13 +702,15 @@ export const layout = {
 
   /** Tears the dock down (tests, hot reload). */
   unmount(): void {
+    // the overlay goes before the drag: this runs in the Dock's effect cleanup, where the
+    // drag's end must not flush a render into it (its chip drop is a flushSync)
+    overlay?.dispose();
+    overlay = null;
     drag?.cancel("blur");
     drag = null;
     offPanels?.();
     offPanels = null;
     hoverListeners.delete(previewHovered);
-    overlay?.dispose();
-    overlay = null;
     menuWatch?.();
     menuHost?.root.unmount();
     menuHost?.el.remove();
