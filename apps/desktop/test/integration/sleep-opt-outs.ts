@@ -31,13 +31,6 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
       "await new Promise((r) => setTimeout(r, 100));",
     ],
   },
-  "apps/desktop/test/integration/app-crash.test.ts": {
-    reason:
-      "not yet converted (#26): 'no crash dialog' absence checks wait 1500 ms after launch. " +
-      "CrashDialog asks main once per launch (diagnostics:lastSession consumes its answer), so " +
-      "the test cannot ask too; it needs a test hook saying the page has its answer.",
-    lines: Array(6).fill("await new Promise((r) => setTimeout(r, 1500));"),
-  },
   "apps/desktop/test/integration/app-kit-snapshots.test.ts": {
     reason: "the point of the test: two captures 500 ms apart must be identical (time passing).",
     lines: ["await new Promise((r) => setTimeout(r, 500));"],
@@ -59,13 +52,6 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
       "await openView();",
       "await openView();",
     ],
-  },
-  "apps/desktop/test/integration/driver.ts": {
-    reason:
-      "not yet converted (#26): crash-during-render kills the render host delayMs after starting " +
-      "a frozen render; it needs the host to say the job has reached draw() instead. The wait " +
-      "sits in handle(), the driver's command switch, so its one call is listed too.",
-    lines: ["await new Promise((r) => setTimeout(r, c.delayMs));", "handle(m).then("],
   },
 };
 

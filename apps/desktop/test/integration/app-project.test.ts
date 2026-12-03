@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, INPUT_WAIT_MS, launchApp } from "./app-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const example = join(desktopDir, "..", "..", "examples", "hello-short");
@@ -37,7 +37,7 @@ async function shot(a: AppHarness, name: string) {
   writeFileSync(join(shots, name), await a.capture());
 }
 const until = (a: AppHarness, js: string) =>
-  vi.waitFor(async () => expect(await a.ui(js)).toBeTruthy(), { timeout: 10000 });
+  vi.waitFor(async () => expect(await a.ui(js)).toBeTruthy(), { timeout: INPUT_WAIT_MS });
 const buttons =
   "[...document.querySelectorAll('[data-start-screen] button')].map(b => b.textContent)";
 
@@ -64,7 +64,9 @@ describe("opening a project", () => {
     await until(app, START);
     await app.ui(`window.kinetic.project.open(${JSON.stringify(example)}).then(() => 0)`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
     const settings = (await app.ui("window.kinetic.settings.get()")) as {
       recent: string[];
       lastProject: string;
@@ -79,7 +81,9 @@ describe("opening a project", () => {
 
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
   });
 
   it("a folder without project.json shows the message and stays on the start screen", async () => {
@@ -115,9 +119,12 @@ describe("opening a project", () => {
 
 describe("a project that won't open, with the start screen up", () => {
   const ERROR = "document.querySelector('[data-start-error]')";
-  /** Toasts about the failed open (the Compact layout suggestion may be there; it is not one). */
+  /**
+   * Toasts about the failed open ever raised on this page (the Compact layout suggestion may be
+   * there; it is not one): from the page's record, so one that already timed out still counts.
+   */
   const TOASTS =
-    "[...document.querySelectorAll('.k-toasts .k-toast')].map(t => t.textContent).filter(t => /exist|internal error|project/i.test(t)).join('|')";
+    "window.__kineticTest.toasts().filter(t => /exist|internal error|project/i.test(t)).join('|')";
   /** Where everything on the start screen is: equal before and after means nothing moved. */
   const PLACES = `JSON.stringify([...document.querySelectorAll('[data-start-screen] h1, [data-start-screen] p, [data-start-screen] button, [data-start-screen] h2, .k-start-recent-name')].map(e => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round); }))`;
 
@@ -237,7 +244,9 @@ describe("dropping a folder", () => {
     await app.dragFiles("drop", [example]);
     await until(app, `!${DROP}`);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
   });
 });
 
@@ -255,7 +264,9 @@ describe("second launch", () => {
     });
     expect(code).toBe(0);
     await until(app, `!${START}`);
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"));
+    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await app.folders()).toEqual([example]);
   });
 });

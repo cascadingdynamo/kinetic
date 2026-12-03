@@ -6,7 +6,13 @@ import { cpSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  OPEN_WAIT_MS,
+} from "./app-harness.js";
 
 let app: AppHarness | undefined;
 const temps: string[] = [];
@@ -50,7 +56,7 @@ async function openCopy(): Promise<string> {
   await vi.waitFor(
     async () => expect(await app?.ui(`${STORE}.project?.name`)).toBe("hello-short"),
     {
-      timeout: 15000,
+      timeout: OPEN_WAIT_MS,
     },
   );
   return dir;
@@ -70,7 +76,7 @@ describe("hot reload", () => {
         expect(await app?.ui(`${STORE}.toasts.map(t => t.text)`)).toContain(
           "project.json reloaded",
         ),
-      { timeout: 10000 },
+      { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
     const after = await app?.ui(HASH);
@@ -86,16 +92,19 @@ describe("hot reload", () => {
     await vi.waitFor(
       async () =>
         expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain("json-syntax"),
-      { timeout: 10000 },
+      { timeout: INPUT_WAIT_MS },
     );
-    await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic — errors"));
+    await vi.waitFor(
+      async () => expect(await app?.title()).toBe("hello-short · Kinetic — errors"),
+      { timeout: INPUT_WAIT_MS },
+    );
     expect(await app?.ui(`${STORE}.project !== null`)).toBe(true);
     expect(await app?.ui(`${STORE}.playback.frame`)).toBe(FRAME);
     expect(await app?.ui(HASH)).toBe(before);
     // Fixing the file clears the problem and the title.
     writeFileSync(join(dir, "project.json"), original);
     await vi.waitFor(async () => expect(await app?.title()).toBe("hello-short · Kinetic"), {
-      timeout: 10000,
+      timeout: INPUT_WAIT_MS,
     });
   });
 
@@ -109,7 +118,7 @@ describe("hot reload", () => {
         expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).toContain(
           "project-folder-gone",
         ),
-      { timeout: 10000 },
+      { timeout: INPUT_WAIT_MS },
     );
     expect(await app?.ui(`${STORE}.problems.map(p => p.message)`)).toContain(
       "project folder is gone",
@@ -120,10 +129,12 @@ describe("hot reload", () => {
     // Opening a project still works.
     const r = await app?.ui(`window.kinetic.project.open(${JSON.stringify(EXAMPLE_PROJECT)})`);
     expect(r).toEqual({ ok: true });
-    await vi.waitFor(async () =>
-      expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).not.toContain(
-        "project-folder-gone",
-      ),
+    await vi.waitFor(
+      async () =>
+        expect(await app?.ui(`${STORE}.problems.map(p => p.code)`)).not.toContain(
+          "project-folder-gone",
+        ),
+      { timeout: INPUT_WAIT_MS },
     );
   });
 });

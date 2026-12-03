@@ -26,6 +26,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type AppHarness,
   EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
   launchApp,
   newProfileDir,
   tabInto,
@@ -73,7 +74,7 @@ async function settle(): Promise<void> {
     `(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()`,
   );
   await vi.waitFor(async () => expect(await app.ui("document.getAnimations().length")).toBe(0), {
-    timeout: 5000,
+    timeout: INPUT_WAIT_MS,
     interval: 20,
   });
 }
@@ -92,7 +93,7 @@ async function settledRect(selector: string): Promise<void> {
           return a === r();
         })()`),
       ).toBe(true),
-    { timeout: 5000, interval: 20 },
+    { timeout: INPUT_WAIT_MS, interval: 20 },
   );
 }
 
@@ -119,8 +120,9 @@ beforeAll(async () => {
   app = await launchApp({ folder: EXAMPLE_PROJECT, size: SIZE, userDataDir });
   await app.reducedMotion(true);
   await app.ui("location.hash = '#kit'");
-  await vi.waitFor(async () =>
-    expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),
+  await vi.waitFor(
+    async () => expect(await app.ui("!!document.querySelector('.k-kit')")).toBe(true),
+    { timeout: INPUT_WAIT_MS },
   );
   await app.ui(`(() => {
     const s = document.createElement('style');

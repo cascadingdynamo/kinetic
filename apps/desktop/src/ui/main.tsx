@@ -10,6 +10,7 @@ import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { App } from "./shell/App.js";
+import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
@@ -25,6 +26,15 @@ exposeForTests("__kineticPreview", {
   store: useStore,
   goTo: () => setOverlay("goto"),
 });
+// Every toast raised on this page, in order (test hooks only): a notice shown at launch times out
+// after TOAST_MS, which can pass before a test that waited for the first frame reads the screen.
+const toastsRaised = new Map<number, string>();
+if (testInput) {
+  useStore.subscribe((s) => {
+    for (const t of s.toasts) if (!toastsRaised.has(t.id)) toastsRaised.set(t.id, t.text);
+  });
+}
+
 exposeForTests("__kineticTest", {
   registerPanel,
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
@@ -33,6 +43,10 @@ exposeForTests("__kineticTest", {
   api: createKineticApi("test"),
   /** The input barrier's state (see installTestInput). */
   input: testInput,
+  /** The text of every toast raised on this page so far, in order. */
+  toasts: () => [...toastsRaised.values()],
+  /** Main's answer about the last session, once the page has it (see CrashDialog). */
+  lastSession: lastSessionAnswer,
   /** Where the page last saw the pointer. */
   get lastPointer() {
     return testInput?.lastPointer ?? null;
