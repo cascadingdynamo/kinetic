@@ -20,6 +20,9 @@ on:
       # how an export claims and removes its .partial: Windows rename, file ids and in-use errors differ
       - "apps/desktop/src/main/export-partial.ts"
       - "apps/desktop/test/unit/export-partial.test.ts"
+      # the integration harness: how the app is started, quit and cleaned up differs on Windows
+      - "apps/desktop/test/integration/electron-harness.ts"
+      - "apps/desktop/test/integration/app-driver.ts"
       - ".github/workflows/windows-tooling.yml"
 permissions:
   contents: read
