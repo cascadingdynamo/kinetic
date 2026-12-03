@@ -141,9 +141,9 @@ describe("one placeholder name per thing", () => {
 });
 
 describe("settings words (review fixes)", () => {
-  it("unreadable settings: cause and effect, with no 'until restart'", () => {
+  it("unreadable settings: cause and effect (changes aren't kept), with no 'until restart'", () => {
     expect(t("settings.notice.unreadable")).toBe(
-      "Couldn't read your settings, so the defaults are in use",
+      "Couldn't read your settings, so changes won't be saved",
     );
   });
   it("the % after a number field is the language's own percent sign, from the number formatter", () => {

@@ -79,9 +79,9 @@ export const en = {
     note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; a copy was kept and defaults are in use.",
   },
   "settings.notice.unreadable": {
-    text: "Couldn't read your settings, so the defaults are in use",
+    text: "Couldn't read your settings, so changes won't be saved",
     slot: "toast",
-    note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session. The cause goes to the diagnostics log.",
+    note: "Warning toast at start: a settings file couldn't be opened at all (no permission, say), so defaults are used and nothing is written this session: a change made now is lost when Kinetic quits. The cause goes to the diagnostics log.",
   },
   "settings.notice.notUpdated": {
     text: "Settings couldn't be updated; changes revert on restart",
