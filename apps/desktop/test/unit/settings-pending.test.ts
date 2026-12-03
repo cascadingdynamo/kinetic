@@ -52,9 +52,9 @@ const realTick = () => new Promise<void>((r) => setImmediate(r));
 
 /** Lets real file steps finish between fake timer steps. */
 async function settle() {
-  for (let i = 0; i < 20; i++) await realTick();
+  for (let i = 0; i < 50; i++) await realTick();
   await whenLockChecksDone();
-  for (let i = 0; i < 20; i++) await realTick();
+  for (let i = 0; i < 50; i++) await realTick();
 }
 
 /** Moves fake time on by `ms`, in small steps. */
@@ -65,15 +65,34 @@ async function advance(ms: number) {
   }
 }
 
-/** Runs `p` to its end, moving fake time on as it waits (the start's read retries). */
-async function run<T>(p: Promise<T>): Promise<T> {
-  let done = false;
-  void p.finally(() => {
-    done = true;
-  });
-  for (let t = 0; !done && t < 10_000; t += 100) {
+/** Moves fake time on, in small steps, until `done()` (at most `ms`); false if it never was. */
+async function advanceUntil(done: () => boolean, ms: number): Promise<boolean> {
+  for (let t = 0; t < ms && !done(); t += 100) {
     await vi.advanceTimersByTimeAsync(100);
     await settle();
+  }
+  return done();
+}
+
+/**
+ * Runs `p` to its end. Fake time moves on only while the real file steps are done and `p` still
+ * waits (the start's read retries): moving it while a slow disk (Windows) is still writing would
+ * make the background tries' schedule depend on the disk's speed.
+ */
+async function run<T>(p: Promise<T>): Promise<T> {
+  let done = false;
+  void p.then(
+    () => {
+      done = true;
+    },
+    () => {
+      done = true;
+    },
+  );
+  for (let t = 0; t < 10_000; t += 50) {
+    for (let i = 0; i < 200 && !done; i++) await realTick();
+    if (done) break;
+    await vi.advanceTimersByTimeAsync(50);
   }
   return p;
 }
@@ -100,7 +119,8 @@ describe("a settings file locked at the start", () => {
     expect(json("settings.json.backup").values).toEqual({ "a.b.c": 1 });
 
     locked.clear();
-    await advance(5000);
+    // the next try (1 s, 3 s, 7 s, … after the start) reads it, well before 30 s
+    expect(await advanceUntil(() => reloaded > 0, 20_000)).toBe(true);
     expect(r.file.values()).toEqual({ "a.b.c": 1, "x.y.z": 2, "n.e.w": 3 });
     expect(json("settings.json").values).toEqual({ "a.b.c": 1, "x.y.z": 2, "n.e.w": 3 });
     expect(existsSync(join(dir, "settings.json.pending"))).toBe(false);
@@ -131,7 +151,8 @@ describe("a settings file locked at the start", () => {
     await run(r.file.remove("d.e.f"));
     expect(json("settings.json.pending")).toEqual({ version: 1, set: {}, removed: ["d.e.f"] });
     locked.clear();
-    await advance(3000);
+    const merged = () => !existsSync(join(dir, "settings.json.pending"));
+    expect(await advanceUntil(merged, 20_000)).toBe(true);
     expect(json("settings.json").values).toEqual({ "a.b.c": 1 });
   });
 
@@ -180,7 +201,7 @@ describe("a settings file locked at the start", () => {
     await run(r.store.update({ lastProject: "/p" }));
     expect(json("state.json.pending").set).toEqual({ lastProject: "/p" });
     locked.clear();
-    await advance(3000);
+    expect(await advanceUntil(() => r.store.get().recent.length > 0, 20_000)).toBe(true);
     expect(r.store.get().recent).toEqual(["/a"]);
     expect(r.store.get().lastProject).toBe("/p");
     expect(json("state.json")).toMatchObject({ recent: ["/a"], lastProject: "/p" });
