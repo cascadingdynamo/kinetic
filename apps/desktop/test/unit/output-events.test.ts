@@ -67,13 +67,23 @@ describe("Output events from checks", () => {
 });
 
 describe("the Output badge counts only what Live Checks doesn't show (I6)", () => {
-  it("an error copied from Live Checks is logged but not counted as unseen", () => {
+  it("a project error copied from Live Checks is logged but not counted as unseen", () => {
+    const s = source("checks.project");
+    const off = watchChecksForOutput();
+    s.set([{ severity: "error", message: "project.json is not valid JSON", code: "json" }]);
+    expect(listOutput()).toHaveLength(1);
+    expect(unseenErrors()).toBe(0);
+    appendOutput({ level: "error", source: "Project", text: "Change not saved" });
+    expect(unseenErrors()).toBe(1);
+    off();
+    s.off();
+  });
+
+  it("a clip error (gone once the frame moves on) still counts as unseen", () => {
     const s = source("checks.clips");
     const off = watchChecksForOutput();
     s.set([clip("boom")]);
     expect(listOutput()).toHaveLength(1);
-    expect(unseenErrors()).toBe(0);
-    appendOutput({ level: "error", source: "Project", text: "Change not saved" });
     expect(unseenErrors()).toBe(1);
     off();
     s.off();

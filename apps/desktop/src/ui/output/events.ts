@@ -2,8 +2,9 @@
  * Output keeps the history of the user's own code and project errors. Live Checks shows what is
  * wrong right now; this writes one Output line when an error first appears and none while it
  * stays, so a clip that fails on every frame is one line, not hundreds. Fixed and back again
- * counts as new. These copies don't count toward Output's unseen-errors badge: the Live Checks
- * badge already shows them.
+ * counts as new. A project error's copy doesn't count toward Output's unseen-errors badge: the
+ * Live Checks badge shows it while it lasts. A clip error's does: it is gone from Live Checks once
+ * the frame moves on, so Output is where it stays.
  */
 import { listChecks, subscribeChecks } from "../checks/registry.js";
 import { appendOutput } from "./log.js";
@@ -26,7 +27,7 @@ export function watchChecksForOutput(): () => void {
           text: p.message,
           ...(p.where ? { detail: p.where } : {}),
         },
-        { unseen: false },
+        { unseen: p.sourceId !== "checks.project" },
       );
     }
     seen = now;
