@@ -122,8 +122,9 @@ async function existingState(dir: string): Promise<Record<string, unknown>> {
 }
 
 /**
- * The newest v2 (or later) settings file v0.6 set aside as `settings.json.bad*` when it found it:
- * the base a re-upgrade after a downgrade starts from, so v2-only values come back.
+ * The newest v2 (or later) settings file an old build (v0.6, v0.7) set aside as
+ * `settings.json.bad*` when it found it: the base a re-upgrade after a downgrade starts from, so
+ * v2-only values come back.
  */
 async function setAsideV2(
   dir: string,
@@ -151,13 +152,18 @@ async function setAsideV2(
   return best;
 }
 
-/** v0.6's defaults, by their new names: a v1 value equal to one of these is no change of the user's. */
-const V06_DEFAULTS = new Map<string, unknown>([
+/**
+ * The defaults v0.6 and v0.7 write into every v1 file they save, by their new names: a v1 value
+ * equal to one of these is no change of the user's. Every defaulted field of their schema is here
+ * (the optional ones, `lastProject`, `editorCommand` and `layout`, are written only when set).
+ */
+const V1_DEFAULTS = new Map<string, unknown>([
   ["kinetic.appearance.uiScale", 1],
   ["kinetic.layout.presets", []],
   ["window", { width: 1280, height: 800, maximized: false }],
   ["recent", []],
   ["dismissedCompactHint", false],
+  ["safeZonesShowOptional", true], // v0.7 only
 ]);
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -178,8 +184,8 @@ function sameJson(a: unknown, b: unknown): boolean {
 
 /**
  * `top` (the v1 file's values) over `base` (what a newer build left). A v1 value wins, being the
- * most recent, unless it is only v0.6's default for a key the base already holds: plain defaults
- * never clobber newer values. Unknown keys of both are kept.
+ * most recent, unless it is only a v0.6 or v0.7 default for a key the base already holds: plain
+ * defaults never clobber newer values. Unknown keys of both are kept.
  */
 function overlay(
   base: Record<string, unknown>,
@@ -188,7 +194,7 @@ function overlay(
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(base)) put(out, k, v);
   for (const [k, v] of Object.entries(top)) {
-    if (Object.hasOwn(base, k) && sameJson(v, V06_DEFAULTS.get(k))) continue;
+    if (Object.hasOwn(base, k) && sameJson(v, V1_DEFAULTS.get(k))) continue;
     put(out, k, v);
   }
   return out;
@@ -236,9 +242,10 @@ async function writeBytesAtomic(path: string, bytes: Buffer, io: SettingsIo): Pr
 }
 
 /**
- * When settings.json is missing but v0.6 set a v2 file aside (it opened, then quit without
- * writing), puts that file back, byte for byte. Only v0.6 sets aside a file that parses as v2:
- * this build sets aside only what `parseKeyed` refuses, and retires every set-aside it has used.
+ * When settings.json is missing but an old build (v0.6, v0.7) set a v2 file aside (it opened,
+ * then quit without writing), puts that file back, byte for byte. Only an old build sets aside a
+ * file that parses as v2: this build sets aside only what `parseKeyed` refuses, and retires every
+ * set-aside it has used.
  */
 async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "restored"> {
   try {
@@ -258,7 +265,7 @@ async function restoreSetAside(dir: string, io: SettingsIo): Promise<"none" | "r
  * (`settings.v2.json`, then `settings.v2.2.json`, …), byte for byte, never over another; one with
  * the same bytes as a backup already there is simply removed. Run once settings.json is a v2 file:
  * a used set-aside is then never restored again, so a later reset (deleting settings.json, or a
- * corrupt file reset with a notice) stays a reset, and v0.6 can't overwrite it.
+ * corrupt file reset with a notice) stays a reset, and an old build can't overwrite it.
  */
 async function retireSetAsides(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
   let names: string[];
@@ -312,10 +319,10 @@ export interface MigrationPlan {
 
 /**
  * What migrating `v1Json` gives, merged onto the files a newer build left (a crash retry, or a
- * downgrade to v0.6 and back, owner decision 2026-12-02): the v2 file v0.6 set aside as
- * `settings.json.bad*` is the base for user values, and the files v0.6 never read (machine.json,
- * state.json) the base for theirs. On each base the v1 values go on top where they differ from
- * v0.6's defaults; recent projects are merged. With no v1 file, the bases alone.
+ * downgrade to v0.6 or v0.7 and back, owner decision 2026-12-02): the v2 file the old build set
+ * aside as `settings.json.bad*` is the base for user values, and the files it never read
+ * (machine.json, state.json) the base for theirs. On each base the v1 values go on top where they
+ * differ from v0.6's and v0.7's defaults; recent projects are merged. With no v1 file, the bases alone.
  */
 export async function planMigration(dir: string, v1Json: unknown): Promise<MigrationPlan> {
   const { user, machine, state } = migrateV1(v1Json);
@@ -347,8 +354,8 @@ const keyedJson = (c: KeyedContent) => ({ version: c.version, values: c.values, 
 
 /**
  * Migrates `<dir>/settings.json` if it is a v1 file (see `planMigration`), or puts back a v2 file
- * v0.6 set aside if settings.json is missing (`restoreSetAside`). Throws if a write fails; the v1
- * file is then still in place, and the next start tries again.
+ * an old build set aside if settings.json is missing (`restoreSetAside`). Throws if a write fails;
+ * the v1 file is then still in place, and the next start tries again.
  */
 export async function runMigrationIfNeeded(
   dir: string,
