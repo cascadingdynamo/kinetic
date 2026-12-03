@@ -13,6 +13,7 @@ import { t, type UiText } from "./strings/index.js";
  */
 export type Notice =
   | { key: "settings.notice.reset" }
+  | { key: "settings.notice.backupUsed" }
   | { key: "settings.notice.unreadable"; reason?: string }
   | { key: "settings.notice.notUpdated"; reason?: string }
   | { key: "settings.notice.badValues" }
@@ -34,6 +35,8 @@ export function noticeText(n: Notice): UiText<"toast"> {
   switch (n.key) {
     case "settings.notice.reset":
       return t("settings.notice.reset");
+    case "settings.notice.backupUsed":
+      return t("settings.notice.backupUsed");
     case "settings.notice.unreadable":
       return t("settings.notice.unreadable");
     case "settings.notice.notUpdated":

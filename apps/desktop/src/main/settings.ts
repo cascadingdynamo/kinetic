@@ -107,8 +107,9 @@ async function loadFiles(
       notices: [{ key: "settings.notice.notUpdated", reason: reasonOf(e) }],
     };
   }
-  const user = await KeyedFile.load(dir, "settings.json", io);
-  const machine = await KeyedFile.load(dir, "machine.json", io);
+  // each keeps a backup to fall back on (`readJsonFile`)
+  const user = await KeyedFile.load(dir, "settings.json", io, { backup: true });
+  const machine = await KeyedFile.load(dir, "machine.json", io, { backup: true });
   const state = await StateStore.load(dir, io);
   const notices: Notice[] = [];
   for (const n of [user.notice, machine.notice, state.notice])

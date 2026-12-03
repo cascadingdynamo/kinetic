@@ -43,6 +43,8 @@ export function ioOf(io: Partial<SettingsIo> = {}): SettingsIo {
 }
 
 export const RESET_NOTICE: Notice = { key: "settings.notice.reset" };
+/** A broken file was set aside and its backup (`<name>.backup`) is in use instead. */
+export const BACKUP_NOTICE: Notice = { key: "settings.notice.backupUsed" };
 
 /** The notice for a file that can't be read at all (no permission, a folder in its place). */
 export function unreadableNotice(e: unknown): Notice {
@@ -70,6 +72,9 @@ export type JsonRead<T> =
   | { kind: "unreadable"; notice: Notice }
   /** Broken and set aside as `<name>.corrupt` (or, if that failed, left alone and never written). */
   | { kind: "reset"; notice: Notice; memoryOnly: boolean }
+  /** Broken and set aside as for "reset", and its backup read instead (written back in its place
+      unless `memoryOnly`). */
+  | { kind: "restored"; value: T; notice: Notice; memoryOnly: boolean }
   /** Broken, and left where it is (`setAside: false`): never written until it reads again. */
   | { kind: "broken" };
 
@@ -79,6 +84,15 @@ export interface ReadOptions {
   createDir?: boolean;
   /** False: a broken file stays where it is ("broken") instead of moving to `<name>.corrupt`. */
   setAside?: boolean;
+  /**
+   * Keep `<name>.backup`, the last copy that loaded cleanly (the app's own settings files only):
+   * a clean read that differs from it rewrites it (atomically, flushed; once per load, never on a
+   * later write), and a broken file is replaced by it when it reads cleanly ("restored"). A
+   * broken file never touches it. v0.7 and older never read this name.
+   */
+  backup?: boolean;
+  /** The writes the backup (and a restore) make; a test can fail them. */
+  io?: Partial<SettingsIo>;
 }
 
 /** JSON text (or its UTF-8 bytes) to a value, a leading UTF-8 BOM (some Windows editors save one)
@@ -100,7 +114,7 @@ export async function readJsonFile<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  { createDir = true, setAside = true }: ReadOptions = {},
+  { createDir = true, setAside = true, backup = false, io: ioPart = {} }: ReadOptions = {},
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
   let bytes: Buffer;
@@ -117,16 +131,60 @@ export async function readJsonFile<T>(
   } catch {
     // corrupt JSON: handled below
   }
-  if (value !== undefined) return { kind: "ok", value };
+  const io = ioOf(ioPart);
+  if (value !== undefined) {
+    if (backup) await refreshBackup(file, bytes, io);
+    return { kind: "ok", value };
+  }
   if (!setAside) return { kind: "broken" };
+  let memoryOnly = false;
   try {
     const target = await fsp.realpath(file);
     await writeNewFile((n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`), bytes);
     await fsp.rm(target, { force: true });
   } catch {
-    return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
+    memoryOnly = true;
   }
-  return { kind: "reset", notice: RESET_NOTICE, memoryOnly: false };
+  const saved = backup ? await readBackup(file, parse) : undefined;
+  if (saved === undefined) return { kind: "reset", notice: RESET_NOTICE, memoryOnly };
+  if (!memoryOnly) {
+    try {
+      // in the broken file's place (through a symlink to its target), so the next start reads it
+      await writeTextAtomic(file, saved.bytes, io);
+    } catch {
+      // the store writes the file again on its first change
+    }
+  }
+  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly };
+}
+
+/** `<file>.backup` when it parses, with its bytes; undefined when missing or unusable. */
+async function readBackup<T>(
+  file: string,
+  parse: (json: unknown) => T | undefined,
+): Promise<{ value: T; bytes: Buffer } | undefined> {
+  try {
+    const bytes = await fsp.readFile(`${file}.backup`);
+    const value = parse(parseJsonText(bytes));
+    return value === undefined ? undefined : { value, bytes };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Makes `<file>.backup` hold `bytes` (a clean read), unless it already does. Best effort. */
+async function refreshBackup(file: string, bytes: Buffer, io: SettingsIo): Promise<void> {
+  const path = `${file}.backup`;
+  try {
+    if ((await fsp.readFile(path)).equals(bytes)) return;
+  } catch {
+    // none yet (or unreadable): write it
+  }
+  try {
+    await writeTextAtomic(path, bytes, io);
+  } catch {
+    // a missing backup only matters if the file breaks later; the next start tries again
+  }
 }
 
 /**
@@ -225,7 +283,11 @@ export async function writeJsonAtomic(
  * synced). A symlinked file is written through to its target and an existing file keeps its mode.
  * On failure the temp file is removed and the old file stays whole.
  */
-export async function writeTextAtomic(path: string, text: string, io: SettingsIo): Promise<void> {
+export async function writeTextAtomic(
+  path: string,
+  text: string | Uint8Array,
+  io: SettingsIo,
+): Promise<void> {
   let file = path;
   try {
     file = await fsp.realpath(file);
@@ -391,7 +453,7 @@ export class KeyedFile {
     private readonly memoryOnly: boolean,
   ) {}
 
-  /** Never throws. A broken file is kept as `<name>.bad`, with a notice; see `readJsonFile`. */
+  /** Never throws. A broken file is kept as `<name>.corrupt`, with a notice; see `readJsonFile`. */
   static async load(
     dir: string,
     name: KeyedFileName,
@@ -400,7 +462,7 @@ export class KeyedFile {
     options: ReadOptions = {},
   ): Promise<{ file: KeyedFile; notice?: Notice; read: JsonRead<KeyedContent>["kind"] }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, name, parseKeyed, options);
+    const read = await readJsonFile(dir, name, parseKeyed, { io: ioPart, ...options });
     const empty = (): KeyedContent => ({ version: 2, values: {}, rest: {} });
     switch (read.kind) {
       case "ok":
@@ -416,6 +478,12 @@ export class KeyedFile {
       case "reset":
         return {
           file: new KeyedFile(dir, name, empty(), io, read.memoryOnly),
+          notice: read.notice,
+          read: read.kind,
+        };
+      case "restored":
+        return {
+          file: new KeyedFile(dir, name, read.value, io, read.memoryOnly),
           notice: read.notice,
           read: read.kind,
         };

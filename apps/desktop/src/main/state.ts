@@ -63,7 +63,7 @@ export class StateStore {
     ioPart: Partial<SettingsIo> = {},
   ): Promise<{ store: StateStore; notice?: Notice }> {
     const io = ioOf(ioPart);
-    const read = await readJsonFile(dir, NAME, parseState);
+    const read = await readJsonFile(dir, NAME, parseState, { backup: true, io: ioPart });
     const defaults = () => structuredClone(DEFAULT_STATE);
     switch (read.kind) {
       case "ok":
@@ -75,6 +75,11 @@ export class StateStore {
       case "reset":
         return {
           store: new StateStore(dir, defaults(), {}, io, read.memoryOnly),
+          notice: read.notice,
+        };
+      case "restored":
+        return {
+          store: new StateStore(dir, read.value.state, read.value.kept, io, read.memoryOnly),
           notice: read.notice,
         };
       case "broken":

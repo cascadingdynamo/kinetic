@@ -458,6 +458,8 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
     runV06NoWrite();
     const r = await SettingsStores.load(dir);
     await r.user.set("kinetic.output.runsKept", 7);
+    // no backup to fall back on (that case: settings.test.ts), so this is a reset
+    rmSync(join(dir, "settings.json.backup"));
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const reset = await SettingsStores.load(dir);
     expect(reset.notices).toEqual([{ key: "settings.notice.reset" }]);

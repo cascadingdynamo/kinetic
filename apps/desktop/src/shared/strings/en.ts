@@ -73,6 +73,11 @@ export const en = {
     note: "Warning toast when the saved layout presets couldn't be written (a full disk, say). Layout Presets is the setting's name.",
   },
   // Notices main sends at start or while the app runs (shared/notices.ts): one toast each
+  "settings.notice.backupUsed": {
+    text: "Couldn't read your settings, so the backup is in use",
+    slot: "toast",
+    note: "Warning toast at start: a settings or app state file (window, recent projects) wasn't valid; it was set aside and the copy Kinetic kept from the last start that read it cleanly is in use instead of defaults.",
+  },
   "settings.notice.reset": {
     text: "Settings were damaged and reset to defaults; a copy was kept",
     slot: "toast",

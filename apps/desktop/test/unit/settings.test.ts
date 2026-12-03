@@ -702,3 +702,84 @@ describe("KeyedFile.update (Task 11 re-review nit)", () => {
     expect(failed).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("the backup of each settings file", () => {
+  const keyed = (values: Record<string, unknown>) =>
+    `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
+  const bytes = (name: string) => readFileSync(join(dir, name));
+
+  it("a clean load copies each file to <name>.backup, byte for byte; a missing file has none", async () => {
+    writeFileSync(join(dir, "settings.json"), `﻿${keyed({ "kinetic.appearance.uiScale": 1.5 })}`);
+    writeFileSync(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/a"] }));
+    await SettingsStores.load(dir);
+    expect(bytes("settings.json.backup").equals(bytes("settings.json"))).toBe(true);
+    expect(bytes("state.json.backup").equals(bytes("state.json"))).toBe(true);
+    expect(existsSync(join(dir, "machine.json.backup"))).toBe(false);
+  });
+
+  it("is refreshed only by a clean load: never by a write during the session", async () => {
+    writeFileSync(join(dir, "settings.json"), keyed({ "kinetic.appearance.uiScale": 1.5 }));
+    const first = await SettingsStores.load(dir);
+    const before = bytes("settings.json.backup");
+    await first.user.set("kinetic.appearance.uiScale", 2);
+    expect(bytes("settings.json.backup").equals(before)).toBe(true);
+    await SettingsStores.load(dir);
+    expect(JSON.parse(bytes("settings.json.backup").toString()).values).toEqual({
+      "kinetic.appearance.uiScale": 2,
+    });
+  });
+
+  it("a corrupt file with a good backup: the backup's values, written back, and one notice", async () => {
+    const good = keyed({ "kinetic.appearance.uiScale": 1.5 });
+    writeFileSync(join(dir, "settings.json.backup"), good);
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
+    expect(r.user.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+    expect(readFileSync(join(dir, "settings.json.corrupt"), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(good);
+    expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe(good);
+  });
+
+  it("state.json and machine.json fall back on their backups too", async () => {
+    writeFileSync(join(dir, "state.json.backup"), JSON.stringify({ version: 1, recent: ["/b"] }));
+    writeFileSync(join(dir, "state.json"), "{ nope");
+    writeFileSync(
+      join(dir, "machine.json.backup"),
+      keyed({ "kinetic.editing.editorCommand": "code --goto {file}" }),
+    );
+    writeFileSync(join(dir, "machine.json"), "[1,");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([{ key: "settings.notice.backupUsed" }]);
+    expect(r.state.get().recent).toEqual(["/b"]);
+    expect(r.machine.values()).toEqual({ "kinetic.editing.editorCommand": "code --goto {file}" });
+  });
+
+  it("no backup: defaults and the reset notice, as before", async () => {
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.user.values()).toEqual({});
+  });
+
+  it("a corrupt file never overwrites the backup, and a corrupt backup isn't used", async () => {
+    writeFileSync(join(dir, "settings.json.backup"), "{ also broken");
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(r.user.values()).toEqual({});
+    expect(readFileSync(join(dir, "settings.json.backup"), "utf8")).toBe("{ also broken");
+  });
+
+  it("a project's .kinetic/prefs.json gets no backup", async () => {
+    mkdirSync(join(dir, ".kinetic"));
+    writeFileSync(join(dir, ".kinetic", "prefs.json"), keyed({}));
+    await KeyedFile.load(
+      join(dir, ".kinetic"),
+      "prefs.json",
+      {},
+      { createDir: false, setAside: false },
+    );
+    expect(readdirSync(join(dir, ".kinetic"))).toEqual(["prefs.json"]);
+  });
+});
