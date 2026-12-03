@@ -3,7 +3,9 @@
  * while no file step is in flight: a step on a slow disk (Windows: a flush, a scanner on a new
  * file) would otherwise run out a test's budget of fake time before the disk is done. It never
  * waits on a fake timer (a delete or rename tried again waits on one, which only moving the clock
- * ends). A step still running after `stepWaitMs` of real time fails the test, naming the step.
+ * ends). Every `FileIo` step counts as in flight, not only the writes and renames: reads, checks
+ * and deletes too. A step still running after `stepWaitMs` of real time fails the test, naming
+ * the step.
  *
  * Needs `vi.useFakeTimers` with `setImmediate` and `Date` left real.
  */

@@ -237,7 +237,7 @@ export async function writeTextAtomic(
     if (mode !== undefined) await io.chmod(tmp, mode).catch(() => {});
     await renameWithRetry(io, tmp, file);
   } catch (e) {
-    await io.rm(tmp);
+    await io.rm(tmp).catch(() => {}); // the write's own error is the one to report
     throw e;
   }
   await syncFolder(dirname(file));

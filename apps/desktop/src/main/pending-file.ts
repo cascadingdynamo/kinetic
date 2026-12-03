@@ -96,7 +96,7 @@ export const newRecord = (base: FileStamp | undefined): PendingRecord => ({
  * The pending changes left beside `file`, or undefined when there are none. One that can't be
  * read as pending changes is moved to `<file>.pending.corrupt` (never applied).
  */
-export async function readPending(file: string): Promise<PendingRecord | undefined> {
+export async function readPending(file: string, io: FileIo): Promise<PendingRecord | undefined> {
   const path = `${file}${PENDING_SUFFIX}`;
   let bytes: Buffer;
   try {
@@ -112,8 +112,8 @@ export async function readPending(file: string): Promise<PendingRecord | undefin
   }
   if (pending) return pending;
   try {
-    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes);
-    await fsp.rm(path, { force: true });
+    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes, io);
+    await io.rm(path);
   } catch {
     // left where it is; still never applied
   }
@@ -161,9 +161,7 @@ const pendingJson = (r: PendingRecord) => ({
 /** Writes the pending file beside `file` (atomic and flushed; onto that name itself). */
 export async function writePending(file: string, r: PendingRecord, io: FileIo): Promise<void> {
   const text = `${JSON.stringify(pendingJson(r), null, 2)}\n`;
-  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, {
-    follow: false,
-  });
+  await writeTextAtomic(`${file}${PENDING_SUFFIX}`, text, io, { follow: false });
 }
 
 /** As `writePending`, synchronously (the session is ending). Never throws. */
@@ -185,10 +183,7 @@ export async function removePending(file: string, io: FileIo, log?: PendingLog):
     } catch (e) {
       const wait = RENAME_RETRY_MS[attempt];
       if (wait === undefined) {
-        log?.("Could not delete a settings pending file", {
-          file: path,
-          error: String(e),
-        });
+        log?.("Could not delete a settings pending file", { file: path, error: String(e) });
         return;
       }
       await new Promise((r) => setTimeout(r, wait));
@@ -230,10 +225,7 @@ export async function setAsideStale(file: string, io: FileIo, log?: PendingLog):
     );
   } catch (e) {
     // left where it is: the next start finds it stale again
-    log?.("Could not set aside a stale settings pending file", {
-      file: path,
-      error: String(e),
-    });
+    log?.("Could not set aside a stale settings pending file", { file: path, error: String(e) });
   }
 }
 
@@ -259,7 +251,7 @@ export async function startPending(
   io: FileIo,
   log?: PendingLog,
 ): Promise<StartPending> {
-  const record = await readPending(file);
+  const record = await readPending(file, io);
   if (!record) return { kind: "none" };
   if (record.id === appliedId) {
     await removePending(file, io, log);
@@ -294,10 +286,7 @@ export class PendingLock {
 
   /** Adds a change: the pending file first, then the record. */
   async add(patch: Readonly<Record<string, unknown>>, removed: readonly string[] = []) {
-    const next = {
-      ...this.record,
-      changes: addToPending(this.record.changes, patch, removed),
-    };
+    const next = { ...this.record, changes: addToPending(this.record.changes, patch, removed) };
     await writePending(this.file, next, this.io);
     this.record = next;
     this.written = true;
@@ -307,10 +296,7 @@ export class PendingLock {
   addSync(
     dir: string,
     name: string,
-    changes: readonly {
-      patch: Readonly<Record<string, unknown>>;
-      removed?: readonly string[];
-    }[],
+    changes: readonly { patch: Readonly<Record<string, unknown>>; removed?: readonly string[] }[],
   ): boolean {
     let c = this.record.changes;
     for (const { patch, removed = [] } of changes) c = addToPending(c, patch, removed);

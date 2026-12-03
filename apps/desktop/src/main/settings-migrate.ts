@@ -114,6 +114,8 @@ export async function readV1(dir: string): Promise<{ bytes: Buffer; v1: unknown 
  */
 interface ReadMode {
   write: boolean;
+  /** The file steps a write goes through (the real disk when left out). */
+  io?: FileIo;
 }
 
 /** `<dir>/<name>` parsed by `parse` (undefined: unusable), or undefined when it isn't there. */
@@ -121,7 +123,7 @@ async function readExisting<T>(
   dir: string,
   name: string,
   parse: (json: unknown) => T | undefined,
-  { write }: ReadMode,
+  { write, io }: ReadMode,
 ): Promise<T | undefined> {
   const file = join(dir, name);
   let bytes: Buffer;
@@ -139,7 +141,7 @@ async function readExisting<T>(
   }
   if (value !== undefined) return value;
   if (write)
-    await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes);
+    await writeNewFile((n) => (n === 1 ? `${file}.corrupt` : `${file}.corrupt.${n}`), bytes, io);
   // unusable: its backup (the last copy that loaded cleanly) is the base instead, if it reads
   try {
     return parse(parseJsonText(await fsp.readFile(`${file}.backup`)));
@@ -490,7 +492,7 @@ export async function runMigrationIfNeeded(
     await moveStateToSettings(dir, io, log);
     return restored;
   }
-  const plan = await planMigration(dir, found.v1);
+  const plan = await planMigration(dir, found.v1, { write: true, io });
   await backUpV1(dir, found.bytes, io);
   await writeJsonAtomic(dir, "machine.json", keyedJson(plan.machine), io);
   await writeJsonAtomic(dir, "state.json", plan.state, io);
