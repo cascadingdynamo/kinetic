@@ -10,9 +10,12 @@ import { describe, expect, it } from "vitest";
 import {
   type CssDeclaration,
   checkOptOuts,
+  closeOf,
   cssDeclarations,
   finding,
   hasRawLength,
+  inlineSpreads,
+  localValue,
   type OptOut,
   rel,
   selectedClasses,
@@ -34,6 +37,12 @@ const OPT_OUTS: Record<string, OptOut> = {
     "measured geometry: a narrow strip's room beside its overflow button, in px",
   'panels/preview/PreviewPanel.tsx: <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>':
     "the picture's size is computed from the panel and the video size",
+  'look/kit/Menu.tsx: style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}':
+    "a menu opens at the pointer or its opener: measured pixel placement",
+  'look/kit/Tooltip.tsx: pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }':
+    "a tooltip is placed beside its anchor's measured box",
+  "shell/StatusBar.tsx: style={this.lastWidth === undefined ? undefined : { inlineSize: this.lastWidth }}":
+    "a crashed status item keeps the measured width it had, so the bar does not shift",
 };
 
 const TOKENS = join(UI_DIR, "look", "tokens.css");
@@ -48,7 +57,8 @@ function pxFindings(file: string, decls: CssDeclaration[]): string[] {
 function tokenFindings(file: string, decls: CssDeclaration[]): string[] {
   const bad = ({ prop, value }: CssDeclaration): boolean => {
     const v = value.trim();
-    if (/(^|-)z-index$/.test(prop)) return !/^var\(--k-z-[\w-]+\)$/.test(v);
+    // z-index and a custom property that holds one (`--dv-menu-z-index`, `--dock-z`)
+    if (/(^|-)z-index$|^--(?:[\w-]*-)?z$/.test(prop)) return !/^var\(--k-z-[\w-]+\)$/.test(v);
     if (prop === "box-shadow") return !(v === "none" || /^var\(--k-shadow[\w-]*\)$/.test(v));
     if (/radius$/.test(prop))
       return !(v === "0" || v === "0px" || /^var\(--k-radius[\w-]*\)$/.test(v));
@@ -59,27 +69,104 @@ function tokenFindings(file: string, decls: CssDeclaration[]): string[] {
   return decls.filter(bad).map((d) => finding(file, d.line));
 }
 
+/**
+ * Style properties that take a length (camelCase as in a style object; `fontSize` and `zIndex`
+ * too). `lineHeight`, `flex`, `opacity` and the like are unitless in React and are not listed.
+ */
 const LENGTH_PROPS =
-  "left|top|right|bottom|inset|width|height|minWidth|maxWidth|minHeight|maxHeight|margin\\w*|padding\\w*|gap|fontSize|zIndex|borderRadius|borderWidth|lineHeight|flexBasis";
+  "left|top|right|bottom|inset\\w*|width|height|minWidth|maxWidth|minHeight|maxHeight|" +
+  "inlineSize|blockSize|minInlineSize|maxInlineSize|minBlockSize|maxBlockSize|" +
+  "margin\\w*|padding\\w*|gap|rowGap|columnGap|fontSize|zIndex|border\\w*Radius|border\\w*Width|" +
+  "outlineWidth|outlineOffset|letterSpacing|wordSpacing|textIndent|flexBasis|scrollMargin\\w*|scrollPadding\\w*";
+const LENGTH_NAME = new RegExp(`^(?:${LENGTH_PROPS})$`);
+/** A length property, camelCase or kebab-case (`setProperty("min-width", ...)`). */
+const isLengthName = (name: string): boolean =>
+  LENGTH_NAME.test(name) ||
+  LENGTH_NAME.test(name.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase()));
+/**
+ * A length property in an object set to a number or an expression (not a string, not a bare 0,
+ * not a type such as `width: number` in an interface or a `type` body).
+ */
+const NUMERIC_LENGTH = new RegExp(
+  `(?<![\\w$.-])["']?(?:${LENGTH_PROPS})["']?\\s*:\\s*(?![\\s"'\`]|0(?![\\w.])|(?:number|string|boolean)\\s*[;,}\\n])`,
+  "g",
+);
+/** A string literal that starts with a unit (`n + "px"`, `.concat("rem")`). */
+const UNIT_TAIL = /(?:\+|\.concat\((?:[^()]*,)?)\s*(["'`])(?:px|rem|em)(?![\w-])/gi;
 
 /**
- * In .ts/.tsx: a px, rem or em length in a string or template literal (`${n}px` too), and every
- * JSX `style={{ ... }}` that sets a length property to a number or an expression rather than a
- * string (React turns those into px). A multi-line template is reported on the line it starts.
+ * In .ts/.tsx: a px, rem or em length in a string or template literal (`${n}px` too), a unit added
+ * to a number (`n + "px"`), every style expression (`style={...}`, a `style:` prop, a local object
+ * it names or spreads) that sets a length property to a number or an expression rather than a
+ * string (React turns those into px), and a DOM style write of a length that is not a string
+ * literal (`el.style.width = w`, `style["width"] = w`, `setProperty("width", w)`, through an alias
+ * of `el.style` too). Findings are the line of the offending part; a literal over several lines is
+ * keyed by its first line and its whole text, whitespace collapsed.
  */
 function tsLengthFindings(file: string, source: string): string[] {
-  const text = stripComments(source, "ts");
-  const lines = text.split("\n");
+  // read with local spreads written in place (same lines); report the line as written, and what
+  // a spread brings in once, on the object's own line (`spread` is true for a match `m` at `index`
+  // that the written line does not hold)
+  const written = stripComments(source, "ts");
+  const text = inlineSpreads(written);
+  const lines = written.split("\n");
   const lineAt = (index: number): string =>
     lines[text.slice(0, index).split("\n").length - 1] ?? "";
+  const spread = (index: number, m: string): boolean =>
+    !lineAt(index).includes(m.split("\n")[0] as string);
   const strings = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
   const literal = [...text.matchAll(strings)]
-    .filter((m) => hasRawLength(m[0].replace(/\$\{[^}]*\}/g, "1")))
-    .map((m) => finding(file, lineAt(m.index)));
-  const numeric = [...text.matchAll(/style=\{\{([\s\S]*?)\}\}/g)]
-    .filter((m) => new RegExp(`\\b(?:${LENGTH_PROPS})\\s*:\\s*(?![\\s"'\`])`).test(m[1] ?? ""))
-    .map((m) => finding(file, lineAt(m.index)));
-  return [...literal, ...numeric];
+    .filter((m) => hasRawLength(m[0].replace(/\$\{[^}]*\}/g, "1")) && !spread(m.index, m[0]))
+    .map((m) => {
+      if (!m[0].includes("\n")) return finding(file, lineAt(m.index));
+      const head = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
+      return finding(file, `${head.trim()} ${m[0].replace(/\s+/g, " ")}`);
+    });
+  const tails = [...text.matchAll(UNIT_TAIL)]
+    .filter((m) => !spread(m.index, m[0]))
+    .map((m) => finding(file, lineAt(m.index)))
+    .filter((f) => !literal.includes(f));
+  // style expressions: `style={...}` and `style: ...`, a local name resolved to what it holds
+  const numeric: string[] = [];
+  for (const m of text.matchAll(/(?<![\w$-])style\s*(?:=\s*\{|:(?!:))/g)) {
+    if (spread(m.index, m[0])) continue; // a style key in a spread object: found on its own line
+    let from = m.index + m[0].length - (m[0].endsWith("{") ? 1 : 0);
+    while (/\s/.test(text[from] ?? "")) from++;
+    // a value's extent: a braced value whole; otherwise up to the next , } ; or line end outside brackets
+    let end = from;
+    if (text[from] === "{") end = closeOf(text, from);
+    else
+      while (end < text.length && !",};\n".includes(text[end] as string))
+        end = "{([\"'`".includes(text[end] as string) ? closeOf(text, end) : end + 1;
+    const expr = text.slice(from, end);
+    const name = /^\{?\s*([A-Za-z_$][\w$]*)\s*\}?$/.exec(expr.trim())?.[1];
+    const held = name ? localValue(text, name) : null;
+    if (held !== null && /[^\s]/.test(held)) {
+      if (new RegExp(NUMERIC_LENGTH.source).test(held))
+        numeric.push(finding(file, lineAt(m.index)));
+      continue;
+    }
+    const hits = new Set([...expr.matchAll(NUMERIC_LENGTH)].map((p) => lineAt(from + p.index)));
+    for (const l of hits) numeric.push(finding(file, l));
+  }
+  // DOM writes: el.style.width = w, el.style["min-width"] = w, setProperty("width", w)
+  const aliases = [
+    ...text.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*[\w$.]*\.style\s*[;\n]/g),
+  ].map((m) => (m[1] as string).replace(/\$/g, "\\$"));
+  const host = `(?:\\.\\s*style|(?<![\\w$.])(?:${["style", ...aliases].join("|")}))`;
+  const dom = new RegExp(
+    `${host}\\s*(?:\\.\\s*([\\w$]+)|\\[\\s*["'\`]([\\w-]+)["'\`]\\s*\\])\\s*=(?!=)\\s*|\\bsetProperty\\(\\s*["'\`]([\\w-]+)["'\`]\\s*,\\s*`,
+    "g",
+  );
+  for (const m of text.matchAll(dom)) {
+    const prop = (m[1] ?? m[2] ?? m[3]) as string;
+    if (!isLengthName(prop)) continue;
+    const rhs = text.slice(m.index + m[0].length);
+    // a literal (its px, if any, is found above) or null (clears the property, like "")
+    if (/^(?:["'`]|null\b)/.test(rhs)) continue;
+    numeric.push(finding(file, lineAt(m.index)));
+  }
+  return [...literal, ...tails, ...numeric];
 }
 
 describe("look units", () => {
@@ -101,9 +188,9 @@ describe("look units", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    // 1 CSS (container queries cannot read custom properties) and 4 measured-geometry sites in TS
+    // 1 CSS (container queries cannot read custom properties) and 7 measured-geometry sites in TS
     // (the hidden twins' placement went with the twins, Task 10; a narrow strip's tab cap, #93)
-    expect(Object.keys(OPT_OUTS)).toHaveLength(5);
+    expect(Object.keys(OPT_OUTS)).toHaveLength(8);
     expect(OPT_OUTS["panels/preview/preview.css: @container (max-width: 460px) {"]).toBe(
       "container query conditions cannot read custom properties",
     );
@@ -195,6 +282,8 @@ describe("look units", () => {
       "letter-spacing: -0.01em",
       "Z-INDEX: 3",
       "--dv-menu-z-index: 3",
+      "--dock-z: 3",
+      "--k-z: 3",
     ])
       expect(new Set(one(bad)).size, bad).toBe(1);
     for (const ok of [
@@ -217,5 +306,74 @@ describe("look units", () => {
     expect(f("<a style={{ width: `${p}%` }} />")).toEqual([]);
     expect(f('<a style={{ width: "var(--k-icon)" }} />')).toEqual([]);
     expect(f("// 12px\nconst a = 1;")).toEqual([]);
+  });
+
+  it("the TS guard catches px added, held in a variable, spread or written to el.style", () => {
+    const f = (src: string): string[] => tsLengthFindings("/x/a.tsx", src);
+    for (const bad of [
+      'el.style.width = n + "px";',
+      "const w = String(n) + 'px';",
+      'const w = `${n}` + "rem";',
+      'const w = "".concat(n, "px");',
+      "const s = { width: 12 };\n<a style={s} />",
+      "const s: CSSProperties = {\n  height: h,\n};\n<a style={s} />",
+      "const base = { left: x };\n<a style={{ ...base }} />",
+      "<a style={on ? undefined : { inlineSize: w }} />",
+      "<a style={\n  pos ? { left: pos.left } : {}\n} />",
+      "<a style={{ transform: `${a}`, width: n }} />",
+      "<a style={{ a: f({ b }), width: n }} />",
+      'React.createElement("a", { style: { top: y } });',
+      "el.style.width = w;",
+      "el.style.marginTop = String(n);",
+      'el.style["min-width"] = w;',
+      'el.style.setProperty("width", w);',
+      "const s = el.style;\ns.left = x;",
+      "const { style } = el;\nstyle.top = y;",
+      'createElement("a", { style: {\n  top: y,\n} });',
+      "const p = { style: on ? { left: x } : undefined };",
+    ])
+      expect(f(bad).length, bad).toBeGreaterThan(0);
+    for (const ok of [
+      "<a style={{ lineHeight: 1.5 }} />",
+      "<a style={{ width: 0 }} />",
+      "<a style={{ flex: 1, opacity: 0.5 }} />",
+      '<a style={{ width: "var(--k-icon)" }} />',
+      'el.style.width = "";',
+      'el.style.transformOrigin = "0 0";',
+      'el.style.setProperty("--k-room", shift);',
+      "el.style.opacity = x;",
+      "const s = { color: c };\n<a style={s} />",
+      'const unit = "px-free";',
+      "interface P { style: { width: number } }",
+      "type P = {\n  style: { width: number; height: number };\n};",
+      "type Q = { style?: { minWidth: string, gap: boolean } };",
+      "el.style.width = null;",
+      'const p = { style: "a", width: n };',
+      "const q = { style: s, width: n };",
+    ])
+      expect(f(ok), ok).toEqual([]);
+  });
+
+  it("what a spread brings in is reported once, on the object's own line", () => {
+    const lines = (src: string): string[] =>
+      tsLengthFindings("/x/a.tsx", src).map((l) => l.replace(/^.*a\.tsx: /, ""));
+    expect(lines("const p = { style: { width: w } };\n<div {...p} />")).toEqual([
+      "const p = { style: { width: w } };",
+    ]);
+    expect(lines('const p = { title: "12px" };\n<div {...p} />')).toEqual([
+      'const p = { title: "12px" };',
+    ]);
+    // a spread inside a style expression is read in place and reported where it is used
+    expect(lines("const base = { width: w };\n<div style={{ ...base }} />")).toEqual([
+      "<div style={{ ...base }} />",
+    ]);
+  });
+
+  it("a multi-line literal is keyed by its whole text, so two never share a key", () => {
+    const f = (src: string): string[] => tsLengthFindings("/x/a.tsx", src);
+    const two = f("const a = `\n  top: 1px;\n`;\nconst a = `\n  top: 2px;\n`;");
+    expect(two).toHaveLength(2);
+    expect(new Set(two).size).toBe(2);
+    expect(two[0]?.endsWith("a.tsx: const a = ` top: 1px; `")).toBe(true);
   });
 });

@@ -17,6 +17,9 @@ on:
       - "apps/desktop/src/main/editor.ts"
       - "apps/desktop/test/unit/win-command.test.ts"
       - "apps/desktop/test/unit/editor.test.ts"
+      # how an export claims and removes its .partial: Windows rename, file ids and in-use errors differ
+      - "apps/desktop/src/main/export-partial.ts"
+      - "apps/desktop/test/unit/export-partial.test.ts"
       - ".github/workflows/windows-tooling.yml"
 permissions:
   contents: read

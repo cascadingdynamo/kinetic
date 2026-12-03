@@ -2,17 +2,22 @@ import {
   linkSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
-import type { FileHandle } from "node:fs/promises";
+import { rename } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  type ClaimedPartial,
   claimPartial,
+  EMPTY_PARTIAL_GRACE_MS,
   PARTIAL_TAG,
   partialState,
   pidAlive,
@@ -22,14 +27,14 @@ import {
 let dir: string;
 let out: string;
 let partial: string;
-const handles: FileHandle[] = [];
+const claims: ClaimedPartial[] = [];
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "kinetic-partial-"));
   out = join(dir, "video.mp4");
   partial = `${out}.partial`;
 });
 afterEach(async () => {
-  for (const h of handles.splice(0)) await h.close().catch(() => {});
+  for (const c of claims.splice(0)) await c.discard();
   rmSync(dir, { recursive: true, force: true });
 });
 
@@ -42,9 +47,35 @@ const video = Buffer.concat([mp4Head, Buffer.alloc(1 << 20, 7)]);
 /** A video being written by `writeVideo`: the video, then the mark after a newline. */
 const writing = (pid: number) => Buffer.concat([video, Buffer.from(`\n${mark(pid)}`)]);
 
+/** Sets `file`'s modified time well past the grace time, as a file a killed export left. */
+function makeOld(file: string) {
+  // whole seconds, so a copy given the same time matches it to the nanosecond
+  const old = Math.floor((Date.now() - EMPTY_PARTIAL_GRACE_MS - 60_000) / 1000);
+  utimesSync(file, old, old);
+}
+
+/** Every pid is running except the killed export's, 999_999. */
+const onlyLeftoverDead = (pid: number) => pid !== 999_999;
+const files = () => readdirSync(dir).sort();
+const runningMsg = () =>
+  `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`;
+
+/**
+ * A rename as on FAT and exFAT drives under Windows: the file id comes from the directory entry,
+ * so the moved file gets another id (and here a new created time), keeping size and modified time.
+ */
+async function fatRename(from: string, to: string) {
+  const st = statSync(from);
+  const data = readFileSync(from);
+  await rename(from, to);
+  rmSync(to);
+  writeFileSync(to, data);
+  utimesSync(to, st.atime, st.mtime);
+}
+
 async function claim(alive_ = dead) {
-  const c = await claimPartial(out, alive_);
-  handles.push(c.handle);
+  const c = await claimPartial(out, { alive: alive_ });
+  claims.push(c);
   return c;
 }
 
@@ -54,16 +85,47 @@ describe("claimPartial", () => {
     expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
-  it("removes what a killed export left: its mark alone, a video followed by its mark, or an empty file", async () => {
+  it("removes what a killed export left: its mark alone, a video followed by its mark, or an old empty file", async () => {
     // an empty one is what older versions left; it holds no data
     for (const left of [mark(999_999), writing(999_999), ""]) {
       writeFileSync(partial, left);
+      if (left === "") makeOld(partial);
       expect(await partialState(partial, dead)).toBe("stale");
       const c = await claim();
-      await c.handle.close();
-      expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
-      rmSync(partial);
+      await c.discard();
+      expect(files()).toEqual([]);
     }
+  });
+
+  it("an empty file only just made is another export's, before its mark is written: kept, and this export stops", async () => {
+    // two exports to the same file started at the same instant (issue #90)
+    writeFileSync(partial, "");
+    expect(await partialState(partial, dead)).toBe("running");
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow(
+      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
+    );
+    expect(readFileSync(partial, "utf8")).toBe("");
+  });
+
+  it("an empty file counts as left over only once it is older than the grace time", async () => {
+    writeFileSync(partial, "");
+    const made = statSync(partial).mtimeMs;
+    expect(await partialState(partial, dead, () => made + EMPTY_PARTIAL_GRACE_MS - 1)).toBe(
+      "running",
+    );
+    expect(await partialState(partial, dead, () => made + EMPTY_PARTIAL_GRACE_MS + 1)).toBe(
+      "stale",
+    );
+    // a time in the future (a clock set back, a network drive's clock ahead) is not old
+    expect(await partialState(partial, dead, () => made - 60_000)).toBe("running");
+  });
+
+  it("removes an old empty file", async () => {
+    writeFileSync(partial, "");
+    makeOld(partial);
+    const c = await claim();
+    await c.handle.close();
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
   it("a mark from this same process counts as left over", async () => {
@@ -74,7 +136,7 @@ describe("claimPartial", () => {
   it("never removes the file of an export still running, rendering or writing its video", async () => {
     for (const running of [mark(999_999), writing(999_999)]) {
       writeFileSync(partial, running);
-      await expect(claimPartial(out, alive)).rejects.toThrow(
+      await expect(claimPartial(out, { alive })).rejects.toThrow(
         `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
       );
       expect(readFileSync(partial)).toEqual(Buffer.from(running));
@@ -92,7 +154,7 @@ describe("claimPartial", () => {
     ];
     for (const content of userFiles) {
       writeFileSync(partial, content);
-      await expect(claimPartial(out, dead)).rejects.toThrow(
+      await expect(claimPartial(out, { alive: dead })).rejects.toThrow(
         `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
       );
       expect(readFileSync(partial)).toEqual(Buffer.from(content));
@@ -101,7 +163,7 @@ describe("claimPartial", () => {
 
   it("never touches a folder, or a file with a second name (hard link)", async () => {
     mkdirSync(partial);
-    await expect(claimPartial(out, dead)).rejects.toThrow("isn't from an export");
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow("isn't from an export");
     rmSync(partial, { recursive: true });
     const other = join(dir, "elsewhere.bin");
     writeFileSync(other, mark(999_999));
@@ -116,14 +178,330 @@ describe("claimPartial", () => {
       const target = join(dir, "target.partial");
       writeFileSync(target, mark(999_999));
       symlinkSync(target, partial);
-      await expect(claimPartial(out, dead)).rejects.toThrow("isn't from an export");
+      await expect(claimPartial(out, { alive: dead })).rejects.toThrow("isn't from an export");
       expect(readFileSync(target, "utf8")).toBe(mark(999_999));
     },
   );
 });
 
+describe("claimPartial, two exports judging one leftover at once", () => {
+  it("never removes the file another export made after this one judged the old one left over", async () => {
+    // A and B both judged the killed export's file "stale"; A removed it and made its own first
+    for (const aFile of [mark(4242), ""]) {
+      writeFileSync(partial, mark(999_999));
+      await expect(
+        claimPartial(out, {
+          alive: onlyLeftoverDead,
+          beforeTakeAside: async () => {
+            rmSync(partial);
+            writeFileSync(partial, aFile, { flag: "wx" });
+          },
+        }),
+      ).rejects.toThrow(runningMsg());
+      expect(readFileSync(partial, "utf8")).toBe(aFile);
+      expect(files()).toEqual(["video.mp4.partial"]);
+      rmSync(partial);
+    }
+  });
+
+  it("leaves no stray file when a third export took the name before the moved file could go back", async () => {
+    writeFileSync(partial, mark(999_999));
+    await expect(
+      claimPartial(out, {
+        alive: dead,
+        rename: async (from, to) => {
+          rmSync(partial);
+          writeFileSync(partial, mark(4242), { flag: "wx" }); // A's file, moved aside below
+          await rename(from, to);
+          writeFileSync(partial, mark(4343), { flag: "wx" }); // C's file
+        },
+      }),
+    ).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(4343));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("goes on when the other export removed the leftover and has not made its own yet", async () => {
+    writeFileSync(partial, mark(999_999));
+    const c = await claimPartial(out, {
+      alive: dead,
+      beforeTakeAside: async () => rmSync(partial),
+    });
+    claims.push(c);
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("stops as running when the other export made its file between the removal and the create", async () => {
+    writeFileSync(partial, mark(999_999));
+    let made = false;
+    await expect(
+      claimPartial(out, {
+        alive: dead,
+        rename: async (from, to) => {
+          await rename(from, to);
+          if (!made) {
+            made = true;
+            writeFileSync(partial, mark(4242), { flag: "wx" });
+          }
+        },
+      }),
+    ).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+  });
+
+  it("stops as running when the leftover can't be moved (Windows: another process has it open)", async () => {
+    writeFileSync(partial, mark(999_999));
+    for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+      await expect(
+        claimPartial(out, {
+          alive: dead,
+          platform: "win32",
+          rename: async () => {
+            throw Object.assign(new Error(code), { code });
+          },
+        }),
+      ).rejects.toThrow(runningMsg());
+      expect(readFileSync(partial, "utf8")).toBe(mark(999_999));
+    }
+  });
+});
+
+describe("claimPartial, drives where a rename changes the file id (FAT, exFAT on Windows)", () => {
+  it("still removes what a killed export left: judged again by what it holds", async () => {
+    for (const left of [mark(999_999), ""]) {
+      writeFileSync(partial, left);
+      makeOld(partial);
+      const c = await claimPartial(out, { alive: onlyLeftoverDead, rename: fatRename });
+      claims.push(c);
+      expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+      expect(files()).toEqual(["video.mp4.partial"]);
+      await c.discard();
+    }
+  });
+
+  it("puts back another export's file of the same size and time: it holds a running export's mark", async () => {
+    writeFileSync(partial, mark(999_999));
+    makeOld(partial);
+    await expect(
+      claimPartial(out, {
+        alive: onlyLeftoverDead,
+        beforeTakeAside: async () => {
+          const st = statSync(partial);
+          rmSync(partial);
+          writeFileSync(partial, mark(424_242), { flag: "wx" }); // same length as the leftover
+          utimesSync(partial, st.atime, st.mtime);
+        },
+        rename: fatRename,
+      }),
+    ).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(424_242));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("our own file is still removed on a failed export", async () => {
+    const c = await claimPartial(out, { alive: dead, rename: fatRename });
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("our own file is still removed when the rename to <out> fails (<out> open in a player)", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: async (from, to) => {
+        if (to === out) throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        await fatRename(from, to);
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EPERM" });
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("our own file is still removed when finish fails after the mark was cut off", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: fatRename,
+      beforeRename: async () => {
+        throw Object.assign(new Error("EIO"), { code: "EIO" });
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("a rename that reports failure but happened (a network drive) never gets the mark appended to <out>", async () => {
+    const c = await claimPartial(out, {
+      alive: dead,
+      rename: async (from, to) => {
+        await rename(from, to);
+        if (to === out) throw Object.assign(new Error("EIO"), { code: "EIO" });
+      },
+    });
+    await writeVideo(c.handle, video);
+    await expect(c.finish(out)).rejects.toMatchObject({ code: "EIO" });
+    await c.discard();
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("our own file is still removed when the export fails after the video was written", async () => {
+    const c = await claimPartial(out, { alive: dead, rename: fatRename });
+    await writeVideo(c.handle, video);
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+});
+
+describe("claimPartial, the moved-aside file", () => {
+  it("is put back by renaming where the drive has no hard links", async () => {
+    writeFileSync(partial, mark(999_999));
+    await expect(
+      claimPartial(out, {
+        alive: onlyLeftoverDead,
+        beforeTakeAside: async () => {
+          rmSync(partial);
+          writeFileSync(partial, mark(4242), { flag: "wx" });
+        },
+        link: async () => {
+          throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+        },
+      }),
+    ).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("a delete that fails does not stop the export", async () => {
+    writeFileSync(partial, mark(999_999));
+    const c = await claimPartial(out, {
+      alive: dead,
+      rm: async () => {
+        throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+      },
+    });
+    claims.push(c);
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+  });
+
+  it("old moved-aside files are removed when their export's process is gone, kept while it runs", async () => {
+    const goneAside = `${partial}.999999-0011223344ff.stale`;
+    const liveAside = `${partial}.4242-0011223344ff.stale`;
+    writeFileSync(goneAside, mark(999_999));
+    writeFileSync(liveAside, mark(4242));
+    const c = await claimPartial(out, { alive: onlyLeftoverDead });
+    claims.push(c);
+    expect(files()).toEqual(["video.mp4.partial", "video.mp4.partial.4242-0011223344ff.stale"]);
+  });
+
+  it("on Linux a rename refused for lack of rights is an error, not another export running", async () => {
+    writeFileSync(partial, mark(999_999));
+    for (const code of ["EPERM", "EACCES"]) {
+      await expect(
+        claimPartial(out, {
+          alive: dead,
+          platform: "linux",
+          rename: async () => {
+            throw Object.assign(new Error(code), { code });
+          },
+        }),
+      ).rejects.toMatchObject({ code });
+    }
+  });
+
+  it("the first export in this process holds the name from its check on, before its file exists", async () => {
+    writeFileSync(partial, mark(999_999));
+    let second: Promise<unknown> = Promise.resolve();
+    const first = await claimPartial(out, {
+      alive: dead,
+      beforeTakeAside: async () => {
+        second = claimPartial(out, { alive: dead }).then((c) => {
+          claims.push(c);
+          return c;
+        });
+        await second.catch(() => {});
+      },
+    });
+    claims.push(first);
+    await expect(second).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("an export that can't start lets the next one in this process have the name", async () => {
+    writeFileSync(partial, "my notes");
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow("isn't from an export");
+    rmSync(partial);
+    await claim();
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+  });
+
+  it("a second export in this same process to the same file is refused as running", async () => {
+    const c = await claim();
+    await expect(claimPartial(out, { alive: dead })).rejects.toThrow(runningMsg());
+    expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
+    await c.discard();
+    const again = await claim();
+    await again.discard();
+  });
+});
+
+describe("finishing or discarding the claimed file", () => {
+  /** The user deleted our .partial and another export made its own at that name. */
+  function replaceWithOthers() {
+    rmSync(partial);
+    writeFileSync(partial, mark(4242), { flag: "wx" });
+  }
+
+  it("finish writes <out> from our file and leaves nothing else", async () => {
+    const c = await claim();
+    await writeVideo(c.handle, video);
+    await c.finish(out);
+    expect(readFileSync(out)).toEqual(video);
+    expect(files()).toEqual(["video.mp4"]);
+  });
+
+  it("discard removes our file and leaves nothing else", async () => {
+    const c = await claim();
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+
+  it("a failed export never removes another export's file put in our file's place", async () => {
+    const c = await claim();
+    replaceWithOthers();
+    await c.discard();
+    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("a finished export never saves another export's file as <out>", async () => {
+    const c = await claim();
+    await writeVideo(c.handle, video);
+    replaceWithOthers();
+    await expect(c.finish(out)).rejects.toThrow(
+      `cannot write ${out}: ${partial} was removed or replaced by another file during the export, so the video was not saved. Export again.`,
+    );
+    await c.discard();
+    expect(readFileSync(partial, "utf8")).toBe(mark(4242));
+    expect(files()).toEqual(["video.mp4.partial"]);
+  });
+
+  it("finish says so plainly when our file was removed", async () => {
+    const c = await claim();
+    await writeVideo(c.handle, video);
+    rmSync(partial);
+    await expect(c.finish(out)).rejects.toThrow("was removed or replaced by another file");
+    await c.discard();
+    expect(files()).toEqual([]);
+  });
+});
+
 describe("writeVideo", () => {
-  it("leaves exactly the video, and the file stays marked as ours until the video is complete", async () => {
+  it("leaves the video followed by our mark, so the file stays recognisably ours until finish", async () => {
     const { handle } = await claim();
     // what another export would see at each step: never a file it may take for a user's
     const seen: string[] = [];
@@ -139,9 +517,8 @@ describe("writeVideo", () => {
       },
     });
     await writeVideo(spy, video);
-    expect(seen).toEqual(["write:stale", "write:stale", "truncate:foreign"]);
-    await handle.close();
-    expect(readFileSync(partial)).toEqual(video);
+    expect(seen).toEqual(["write:stale", "write:stale"]);
+    expect(readFileSync(partial)).toEqual(writing(process.pid));
   });
 
   it("writes through the handle, not the name: a link put in its place gets nothing", async () => {
