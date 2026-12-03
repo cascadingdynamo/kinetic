@@ -439,6 +439,38 @@ function openingTags(text: string): [number, string][] {
   return out;
 }
 
+/** The `{` whose block holds `index` (the nearest unclosed bracket, if it is a brace), or -1. */
+function enclosingBrace(text: string, index: number): number {
+  let depth = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const c = text[i] as string;
+    if (")]}".includes(c)) depth++;
+    else if ("([{".includes(c)) {
+      if (depth === 0) return c === "{" ? i : -1;
+      depth--;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Is the `{` at `open` an object literal? Not when it holds a JSX prop's value (`tabIndex={x}`),
+ * a destructuring pattern (`const { a } = p`, `({ a } = p)`) or a parameter (`function f({ a }: P)`,
+ * `({ a }) =>`).
+ */
+function isObjectLiteral(text: string, open: number): boolean {
+  const before = text.slice(Math.max(0, open - 40), open);
+  const close = closeOf(text, open);
+  const after = text.slice(close, close + 80);
+  if (/[\w$]=$/.test(before)) return false;
+  if (/\b(?:const|let|var)\s*$/.test(before)) return false;
+  if (/^\s*=(?![=>])/.test(after)) return false;
+  if (/[(,]\s*$/.test(before) && /^\s*:/.test(after)) return false;
+  if (/[(,]\s*$/.test(before) && /^\s*(?:=[^,)]*)?\)\s*(?::[^={;]*)?(?:=>|\{)/.test(after))
+    return false;
+  return true;
+}
+
 /** The lines of script source that make an interactive element by hand. One finding per line. */
 export function interactiveFindings(file: string, src: string): string[] {
   const text = fold(src);
@@ -497,11 +529,16 @@ export function interactiveFindings(file: string, src: string): string[] {
       /(?<![\w-])tabIndex\b(?!\s*[=:]\s*\{?\s*-1\b)/i.test(tag) && CONTROL_HANDLER.test(tag);
     if (focusable || PRESS_HANDLER.test(tag)) add(index);
   }
-  // React.createElement("div", { tabIndex: 0, onClick: go }) and the like
-  // (shorthand too: { tabIndex, onClick })
-  for (const m of text.matchAll(/(?<![\w-])tabIndex\s*(?::(?!\s*-1\b)|(?=\s*[,}]))/g)) {
-    const around = text.slice(Math.max(0, m.index - 300), m.index + 300);
-    if (new RegExp(`${CONTROL_HANDLER.source}\\s*[:,}]`, "i").test(around)) add(m.index);
+  // React.createElement("div", { tabIndex: 0, onClick: go }) and the like (shorthand too:
+  // { tabIndex, onClick }): a tabIndex and a handler that are keys of one object literal. A
+  // parameter list, a destructuring pattern or a JSX prop forwarded by name is not one.
+  const handlerKey = new RegExp(`(?<=[{,]\\s*)${CONTROL_HANDLER.source}\\s*[:,}]`, "i");
+  for (const m of text.matchAll(
+    /(?<=[{,]\s*)tabIndex\s*(?::(?!\s*-1\b)(?!\s*(?:number|string)\b)|(?=\s*[,}]))/g,
+  )) {
+    const open = enclosingBrace(text, m.index);
+    if (open === -1 || !isObjectLiteral(text, open)) continue;
+    if (handlerKey.test(text.slice(open, closeOf(text, open)))) add(m.index);
   }
   // el.tabIndex = 0 (or setAttribute("tabindex")) in a file that also listens for clicks or keys
   if (DOM_PRESS_EVENT.test(text))
@@ -869,6 +906,12 @@ describe("interactive elements", () => {
       "<motion.div animate={x} />",
       "el.onclick = go;\nel.tabIndex = -1;",
       'createElement("div", { tabIndex: -1, onClick });',
+      // forwarding props is not making a control: parameters, destructuring, a kit component's props
+      "function Row({ tabIndex, onClick }: P) {\n  return null;\n}",
+      "const { tabIndex, onClick, ...rest } = props;",
+      "<RowButton tabIndex={tabIndex} onClick={onClick} />",
+      "const Row = ({ tabIndex, onKeyDown }) => null;",
+      "interface P {\n  tabIndex: number;\n  onClick: () => void;\n}",
     ])
       expect(f(ok), ok).toEqual([]);
   });

@@ -285,9 +285,19 @@ export function decodeJs(src: string): string {
 
 /**
  * The index just past the bracket that closes the one at `open` (`{`, `(` or `[`), strings and
- * template literals skipped; `text.length` when it never closes.
+ * template literals skipped, or just past the closing quote when `open` is a quote; `text.length`
+ * when it never closes.
  */
 export function closeOf(text: string, open: number): number {
+  const q = text[open] as string;
+  if (q === '"' || q === "'" || q === "`") {
+    // a string: just past its closing quote
+    for (let i = open + 1; i < text.length; i++) {
+      if (text[i] === "\\") i++;
+      else if (text[i] === q) return i + 1;
+    }
+    return text.length;
+  }
   let depth = 0;
   let quote = "";
   for (let i = open; i < text.length; i++) {

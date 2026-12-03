@@ -81,9 +81,12 @@ const LENGTH_NAME = new RegExp(`^(?:${LENGTH_PROPS})$`);
 const isLengthName = (name: string): boolean =>
   LENGTH_NAME.test(name) ||
   LENGTH_NAME.test(name.replace(/-([a-z])/g, (_m, c: string) => c.toUpperCase()));
-/** A length property in an object set to a number or an expression (not a string, not a bare 0). */
+/**
+ * A length property in an object set to a number or an expression (not a string, not a bare 0,
+ * not a type such as `width: number` in an interface or a `type` body).
+ */
 const NUMERIC_LENGTH = new RegExp(
-  `(?<![\\w$.-])["']?(?:${LENGTH_PROPS})["']?\\s*:\\s*(?![\\s"'\`]|0(?![\\w.]))`,
+  `(?<![\\w$.-])["']?(?:${LENGTH_PROPS})["']?\\s*:\\s*(?![\\s"'\`]|0(?![\\w.])|(?:number|string|boolean)\\s*[;,}\\n])`,
   "g",
 );
 /** A string literal that starts with a unit (`n + "px"`, `.concat("rem")`). */
@@ -117,10 +120,14 @@ function tsLengthFindings(file: string, source: string): string[] {
   // style expressions: `style={...}` and `style: ...`, a local name resolved to what it holds
   const numeric: string[] = [];
   for (const m of text.matchAll(/(?<![\w$-])style\s*(?:=\s*\{|:(?!:))/g)) {
-    const from = m.index + m[0].length - (m[0].endsWith("{") ? 1 : 0);
-    const end = m[0].endsWith("{")
-      ? closeOf(text, from)
-      : from + (/^[^,}\n]*/.exec(text.slice(from))?.[0].length ?? 0);
+    let from = m.index + m[0].length - (m[0].endsWith("{") ? 1 : 0);
+    while (/\s/.test(text[from] ?? "")) from++;
+    // a value's extent: a braced value whole; otherwise up to the next , } ; or line end outside brackets
+    let end = from;
+    if (text[from] === "{") end = closeOf(text, from);
+    else
+      while (end < text.length && !",};\n".includes(text[end] as string))
+        end = "{([\"'`".includes(text[end] as string) ? closeOf(text, end) : end + 1;
     const expr = text.slice(from, end);
     const name = /^\{?\s*([A-Za-z_$][\w$]*)\s*\}?$/.exec(expr.trim())?.[1];
     const held = name ? localValue(text, name) : null;
@@ -145,7 +152,8 @@ function tsLengthFindings(file: string, source: string): string[] {
     const prop = (m[1] ?? m[2] ?? m[3]) as string;
     if (!isLengthName(prop)) continue;
     const rhs = text.slice(m.index + m[0].length);
-    if (/^["'`]/.test(rhs)) continue; // a literal: its px, if any, is found above
+    // a literal (its px, if any, is found above) or null (clears the property, like "")
+    if (/^(?:["'`]|null\b)/.test(rhs)) continue;
     numeric.push(finding(file, lineAt(m.index)));
   }
   return [...literal, ...tails, ...numeric];
@@ -311,6 +319,8 @@ describe("look units", () => {
       'el.style.setProperty("width", w);',
       "const s = el.style;\ns.left = x;",
       "const { style } = el;\nstyle.top = y;",
+      'createElement("a", { style: {\n  top: y,\n} });',
+      "const p = { style: on ? { left: x } : undefined };",
     ])
       expect(f(bad).length, bad).toBeGreaterThan(0);
     for (const ok of [
@@ -324,6 +334,12 @@ describe("look units", () => {
       "el.style.opacity = x;",
       "const s = { color: c };\n<a style={s} />",
       'const unit = "px-free";',
+      "interface P { style: { width: number } }",
+      "type P = {\n  style: { width: number; height: number };\n};",
+      "type Q = { style?: { minWidth: string, gap: boolean } };",
+      "el.style.width = null;",
+      'const p = { style: "a", width: n };',
+      "const q = { style: s, width: n };",
     ])
       expect(f(ok), ok).toEqual([]);
   });
