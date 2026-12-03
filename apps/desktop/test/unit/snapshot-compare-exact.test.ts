@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { afterEach, describe, expect, it } from "vitest";
-import { compareShot } from "../integration/snapshot-report.js";
+import { compareShot, MATCH_OPTIONS } from "../integration/snapshot-report.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -76,6 +76,30 @@ describe("kit snapshot comparison", () => {
     dirs.push(d);
     writeFileSync(join(d, "shot.png"), edge());
     const r = compareShot("shot", edge([23, 24, 29]), d, { update: false, soft: false });
+    expect(r.status).toBe("changed");
+    expect(r.differing).toBe(1);
+  });
+
+  it("pins the exact options: threshold 0 and anti-aliased pixels counted (#43)", () => {
+    expect(MATCH_OPTIONS).toEqual({ threshold: 0, includeAA: true });
+  });
+
+  it("counts a one-unit change to a grey edge column between black and white (the golden frames' case, #43)", () => {
+    // Black columns 0-1, a grey edge in column 2, white columns 3-4: pixelmatch classes the grey
+    // pixel as anti-aliased, so with includeAA false this change would be missed.
+    const bgw = (spot?: number): Buffer => {
+      const p = new PNG({ width: 5, height: 5 });
+      for (let i = 0; i < 25; i++) {
+        const [x, y] = [i % 5, Math.floor(i / 5)];
+        const v = x < 2 ? 0 : x > 2 ? 255 : spot !== undefined && y === 2 ? spot : 128;
+        p.data.set([v, v, v, 255], i * 4);
+      }
+      return PNG.sync.write(p);
+    };
+    const d = mkdtempSync(join(tmpdir(), "kinetic-snap-"));
+    dirs.push(d);
+    writeFileSync(join(d, "shot.png"), bgw());
+    const r = compareShot("shot", bgw(129), d, { update: false, soft: false });
     expect(r.status).toBe("changed");
     expect(r.differing).toBe(1);
   });
