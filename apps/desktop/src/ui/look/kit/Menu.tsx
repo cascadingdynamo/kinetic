@@ -43,9 +43,11 @@ import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 export interface MenuItemEntry {
-  label: string;
+  /** A command's name, or the user's own name for a thing (a tab, a safe zone set). */
+  label: Text<"menu">;
   /** a stable key when labels can repeat (default: the label) */
   id?: string;
   shortcut?: string;
@@ -55,18 +57,21 @@ export interface MenuItemEntry {
   /** With `checked`: an on/off item (`menuitemcheckbox`), not one of several (`menuitemradio`). */
   toggle?: boolean;
   /** One sentence: the tooltip and the accessible description (a disabled item: why). */
-  hint?: string;
+  hint?: Text<"tooltip" | "description">;
   /** An icon after the label, with its words (they join the tooltip and the description). */
-  badge?: { icon: ReactNode; label: string };
+  badge?: { icon: ReactNode; label: Text<"tooltip" | "status"> };
   /** An X at the end that removes the item's thing (pointer and touch); Delete does the same.
       `label` is the X's accessible label ("Close Output"). */
-  remove?: { label: string; onSelect: () => void };
+  remove?: { label: Text<"button" | "aria">; onSelect: () => void };
   onSelect: () => void;
   /** The item got the pointer or keyboard focus (e.g. to preview what it would do). */
   onHover?: () => void;
 }
 
-export type MenuEntry = MenuItemEntry | { separator: true } | { group: string; items: MenuEntry[] };
+export type MenuEntry =
+  | MenuItemEntry
+  | { separator: true }
+  | { group: Text<"title">; items: MenuEntry[] };
 
 const isItem = (e: MenuEntry): e is MenuItemEntry => "label" in e;
 const flat = (es: readonly MenuEntry[]): MenuItemEntry[] =>
@@ -83,7 +88,7 @@ export interface MenuProps {
   items: MenuEntry[];
   onClose: () => void;
   /** Accessible name, e.g. the menu bar title ("File"). */
-  label?: string;
+  label?: Text<"menu" | "aria">;
   /** Draws the menu in place, without floating or taking focus (kit showcase, previews). */
   inline?: boolean;
   /** "chooser": one fixed width (`--k-menu-chooser-w`), so the menu never changes width. */
@@ -313,7 +318,7 @@ function Group({
   items,
   onClose,
 }: {
-  label: string;
+  label: Text<"title">;
   items: readonly MenuEntry[];
   onClose: () => void;
 }) {
@@ -339,7 +344,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
     const t = text.current;
     setCut(!!t && t.scrollWidth > t.clientWidth);
   };
-  const words = [item.hint, item.badge?.label].filter((w): w is string => !!w);
+  const words = [item.hint, item.badge?.label].filter((w): w is Text<"tooltip"> => !!w);
   const role =
     item.checked === undefined ? "menuitem" : item.toggle ? "menuitemcheckbox" : "menuitemradio";
   const button = (

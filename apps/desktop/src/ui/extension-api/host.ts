@@ -105,8 +105,9 @@ const sameAgent: Same<NonNullable<ApiSetting["agent"]>, AgentAccess> = true;
 // Every API kind is a registry kind (json aside); an API enum option has no untranslated `name`.
 const kindWithin: Within<ApiSettingKind, Exclude<SettingKind, JsonKind>> = true;
 const sameKindTypes: Same<ApiSettingKind["type"], Exclude<SettingKind, JsonKind>["type"]> = true;
-// Text the app formats for any slot is text the API takes.
-const uiTextIsApiText: Within<UiText, ApiText> = true;
+// The API's text has its own mark: Kinetic's text of one slot can't pass as API text, and so
+// can't pass a kit prop of another slot (look/kit/text.ts).
+const apiTextIsNotUiText: Same<Extract<ApiText, UiText>, never> = true;
 void sameCategory;
 void samePlacement;
 void sameTone;
@@ -116,7 +117,7 @@ void sameTab;
 void sameAgent;
 void kindWithin;
 void sameKindTypes;
-void uiTextIsApiText;
+void apiTextIsNotUiText;
 
 const obj = (v: unknown): Record<string, unknown> | null =>
   typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
@@ -422,7 +423,7 @@ function formatText(key: string, values: unknown): ApiText {
     }
   }
   const english = extensionStrings.get("en")?.get(key);
-  if (!english) return t(key as StringKey, vals) as ApiText;
+  if (!english) return t(key as StringKey, vals) as string as ApiText;
   if (strict()) return formatMessage(english.entry.text, vals, "en") as ApiText;
   try {
     return formatMessage(english.entry.text, vals, "en") as ApiText;

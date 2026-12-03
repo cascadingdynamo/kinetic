@@ -765,6 +765,9 @@ export const TEXT_ARRAYS = ["parts"];
 /** A `t(` call just before a literal: the literal is a key, read by keyCalls. */
 const KEY_ARG = /(?<![\w$])t\s*(?:<[^<>()]*>\s*)?(?:\?\.\s*)?\(\s*$/;
 
+/** An open type argument list just before a literal: `Text<`, `Text<"tooltip" | `. */
+const TYPE_ARG = /(?<![\w$])[A-Z][\w$]*<[^<>()=]*$/;
+
 /** Literals in a value (an attribute's, an object key's or an argument's) except comparisons. */
 function literalsIn(
   text: string,
@@ -780,6 +783,8 @@ function literalsIn(
     const after = value.slice(at + m[0].length).trimStart();
     if (/[!=]==?$/.test(before) || /^[!=]==?/.test(after)) continue;
     if (KEY_ARG.test(value.slice(0, at))) continue;
+    // a type argument (`label: Text<"label">`, a kit prop's slot) names a slot: no text
+    if (TYPE_ARG.test(value.slice(0, at))) continue;
     out.push({ line: lineAt(text, start + at), text: m[0].slice(1, -1), where });
   }
   return out;

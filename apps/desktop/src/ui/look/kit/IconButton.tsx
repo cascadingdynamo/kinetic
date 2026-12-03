@@ -24,10 +24,12 @@ import {
 } from "react";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 interface IconButtonBase
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "children" | "title"> {
-  label: string;
+  /** A button verb, a command's name, or an accessible name. */
+  label: Text<"button" | "menu" | "aria">;
   pressed?: boolean;
   on?: boolean;
   size?: "sm" | "md" | "lg" | "row";
@@ -40,8 +42,8 @@ type IconButtonTip = { tooltip?: true; shortcut?: string } | { tooltip: false; s
 export type IconButtonProps = IconButtonBase &
   IconButtonTip &
   (
-    | { icon: ReactNode; text?: never; caption?: string }
-    | { text: string; icon?: never; caption?: never }
+    | { icon: ReactNode; text?: never; caption?: Text<"label"> }
+    | { text: Text<"label">; icon?: never; caption?: never }
   );
 
 export function IconButton({

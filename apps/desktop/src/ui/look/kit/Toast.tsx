@@ -6,20 +6,22 @@
  * the text with the suggested one on top: picking one runs it and dismisses the toast. Such a toast stays until answered or dismissed.
  */
 import type { ReactNode } from "react";
+import { t } from "../../../shared/strings/index.js";
 import { AlertIcon, CheckIcon, CloseIcon, ErrorIcon, InfoIcon } from "../icons.js";
 import { Badge, type BadgeTone } from "./Badge.js";
 import { Button } from "./Button.js";
 import { IconButton } from "./IconButton.js";
+import type { Text } from "./text.js";
 
 export type ToastTone = "info" | "ok" | "warn" | "bad";
 
 export interface ToastAction {
-  label: string;
+  label: Text<"button">;
   run: () => void;
 }
 
 export interface ToastProps {
-  text: string;
+  text: Text<"toast">;
   tone?: ToastTone | undefined;
   /** The first action is the suggested one. */
   actions?: ToastAction[] | undefined;
@@ -59,7 +61,7 @@ export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
       )}
       <IconButton
         icon={<CloseIcon />}
-        label="Dismiss"
+        label={t("kit.toast.dismiss")}
         size="sm"
         tooltip={false}
         onClick={onDismiss}
@@ -70,15 +72,18 @@ export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
 
 /**
  * The polite live region that holds the toasts, bottom right above the status bar. `inline` lays
- * the stack out where it is written and drops the live region (the showcase's samples).
+ * the stack out where it is written and drops the live region (the showcase's samples); `label`
+ * names it then (default: "Notifications").
  */
 export function ToastStack({
   children,
+  label,
   inline = false,
   onPointerEnter,
   onPointerLeave,
 }: {
   children: ReactNode;
+  label?: Text<"aria">;
   inline?: boolean;
   onPointerEnter?: () => void;
   onPointerLeave?: () => void;
@@ -86,7 +91,7 @@ export function ToastStack({
   return (
     <section
       className={inline ? "k-toasts k-toasts--inline" : "k-toasts"}
-      aria-label={inline ? "Sample notifications" : "Notifications"}
+      aria-label={label ?? t("kit.toasts.label")}
       aria-live={inline ? "off" : "polite"}
       onPointerEnter={onPointerEnter}
       onPointerLeave={onPointerLeave}

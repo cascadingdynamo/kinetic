@@ -76,7 +76,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   'extension-api/host.ts: throw new Error(`${what} must be one of ${list.join(", ")}`);':
     EXTENSION_ERROR,
-  "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as ApiText;":
+  "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
@@ -177,14 +177,14 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "layout/seams.ts": 1,
   "layout/targets.ts": 3,
   "layout/validate.ts": 1,
-  "look/kit/Dialog.tsx": 1,
-  "look/kit/Toast.tsx": 3,
-  "output/OutputPanel.tsx": 6,
+  // +1 each in OutputPanel, Checks and PreviewPanel, +2 in builtins (plan Task 15): EmptyState's
+  // `body` became `hint`, a text prop the guard reads, so hints it could not see now count
+  "output/OutputPanel.tsx": 7,
   "output/status.tsx": 1,
-  "panels/Checks.tsx": 7,
+  "panels/Checks.tsx": 8,
   "panels/PanelErrorBoundary.tsx": 3,
-  "panels/builtins.tsx": 5,
-  "panels/preview/PreviewPanel.tsx": 6,
+  "panels/builtins.tsx": 7,
+  "panels/preview/PreviewPanel.tsx": 7,
   "panels/preview/Transport.tsx": 11,
   "panels/preview/commands.ts": 34,
   "panels/preview/safe-zones-menu.ts": 1,
@@ -280,6 +280,14 @@ describe("the literal-text guard finds", () => {
   ])("%s (dynamic key)", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
     expect(keyCalls(src)).toEqual([{ line: src, key: null }]);
+  });
+
+  it.each([
+    ["a kit prop's slot", 'interface P {\n  label: Text<"label">;\n}'],
+    ["a prop of a few slots", 'interface P {\n  title?: Text<"tooltip" | "menu">;\n}'],
+    ["a slot in a function's type", 'type F = { valueText: (v: number) => Text<"aria"> };'],
+  ])("%s is a type, not text", (_what, src) => {
+    expect(fixture(src), src).toEqual([]);
   });
 
   it.each([

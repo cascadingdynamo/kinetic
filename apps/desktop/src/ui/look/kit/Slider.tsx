@@ -6,16 +6,17 @@
  * leans on a heading ("Interface size" for "Size"); it must contain the label (WCAG 2.5.3).
  */
 import { useId } from "react";
+import type { Text } from "./text.js";
 
 export interface SliderProps {
-  label: string;
-  name?: string;
-  hint?: string;
+  label: Text<"label">;
+  name?: Text<"aria">;
+  hint?: Text<"description">;
   min: number;
   max: number;
   step: number;
   value: number;
-  valueText: (v: number) => string;
+  valueText: (v: number) => Text<"aria">;
   onChange: (v: number) => void;
   onCommit: () => void;
 }

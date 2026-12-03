@@ -811,6 +811,55 @@ textarea {
   color: var(--k-bad);
 }
 
+/* ---------- SegmentedControl ---------- */
+
+/* One grid of equal columns as wide as the widest option: choosing or disabling a segment never
+   moves anything. The chosen segment is a raised piece with a ring, never bolder. */
+.k-seg {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  height: var(--k-control-h);
+  padding: var(--k-line-w);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-panel);
+}
+.k-seg > .k-tip-anchor {
+  display: grid;
+}
+.k-seg-item {
+  min-width: 0;
+  padding: 0 var(--k-space-3);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-dim);
+  font-size: var(--k-text-md);
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--k-dur-fast) var(--k-ease),
+    color var(--k-dur-fast) var(--k-ease);
+}
+.k-seg-item:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-seg-item[aria-checked="true"] {
+  background: var(--k-raised);
+  box-shadow: var(--k-shadow-seg-chosen);
+  color: var(--k-text);
+  cursor: default;
+}
+.k-seg-item[aria-disabled="true"],
+.k-seg-item[aria-disabled="true"]:hover {
+  background: transparent;
+  color: var(--k-faint);
+  cursor: default;
+}
+
 /* ---------- Toggle ---------- */
 
 .k-toggle {

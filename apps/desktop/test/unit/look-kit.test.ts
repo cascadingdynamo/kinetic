@@ -172,7 +172,7 @@ const outsideKit = (kind: "script" | "css"): string[] =>
 
 /** Opt-outs: `"<path>: <source line>": "<reason>"`. */
 const LIVE_OPT_OUTS: Record<string, OptOut> = {
-  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note">':
+  'output/OutputPanel.tsx: <Notice tone="info" as="span" className="k-output-note" text={note} />':
     "the Output note is a polite region that is always on the page; its text comes and goes",
 };
 const TONE_OPT_OUTS: Record<string, OptOut> = {};

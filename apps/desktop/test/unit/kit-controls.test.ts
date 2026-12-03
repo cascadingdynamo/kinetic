@@ -7,6 +7,7 @@ import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import { SegmentedControl, stepSegment } from "../../src/ui/look/kit/SegmentedControl.js";
 import { Slider } from "../../src/ui/look/kit/Slider.js";
 import { TextField } from "../../src/ui/look/kit/TextField.js";
 import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
@@ -327,5 +328,84 @@ describe("Menu height", () => {
     expect(rule).toMatch(/overflow-y:\s*auto/);
     const tsx = readFileSync(new URL("../../src/ui/look/kit/Menu.tsx", import.meta.url), "utf8");
     expect(tsx).toMatch(/maxHeight: room/);
+  });
+});
+
+describe("SegmentedControl", () => {
+  type Unit = "frames" | "time" | "seconds";
+  const options = [
+    { value: "frames" as const, title: "Frames" },
+    {
+      value: "time" as const,
+      title: "Time",
+      disabled: true,
+      disabledReason: "Set a frame rate first.",
+    },
+    { value: "seconds" as const, title: "Seconds" },
+  ];
+  const segmented = (value: Unit) =>
+    renderToStaticMarkup(
+      h(SegmentedControl<Unit>, { label: "Show time as", options, value, onChange: () => {} }),
+    );
+
+  it("is a named radiogroup of radios; only the chosen one is a Tab stop", () => {
+    const html = segmented("seconds");
+    expect(html).toMatch(/<div role="radiogroup" aria-label="Show time as" class="k-seg"/);
+    expect(html.match(/role="radio"/g)).toHaveLength(3);
+    expect(html).toMatch(/role="radio" aria-checked="true" tabindex="0"[^>]*>Seconds/);
+    expect(html).toMatch(/role="radio" aria-checked="false" tabindex="-1"[^>]*>Frames/);
+  });
+
+  it("a disabled segment says so, and its reason is its tooltip and description", () => {
+    const html = segmented("frames");
+    expect(html).toMatch(/aria-disabled="true"[^>]*>Time/);
+    expect(html).toContain('class="k-visually-hidden" aria-hidden="true">Set a frame rate first.');
+  });
+
+  it("arrow keys move to the next enabled segment, wrapping, and skip disabled ones", () => {
+    expect(stepSegment(options, "frames", 1)).toBe("seconds");
+    expect(stepSegment(options, "seconds", 1)).toBe("frames");
+    expect(stepSegment(options, "frames", -1)).toBe("seconds");
+    expect(stepSegment(options, "seconds", -1)).toBe("frames");
+    const allOff = options.map((o) => ({ ...o, disabled: true }));
+    expect(stepSegment(allOff, "frames", 1)).toBe("frames");
+  });
+
+  it("every segment has the width of the widest (one grid of equal columns)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = /\n\.k-seg \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/display:\s*inline-grid/);
+    expect(rule).toMatch(/grid-auto-flow:\s*column/);
+    expect(rule).toMatch(/grid-auto-columns:\s*1fr/);
+    // the chosen segment is not bolder (a heavier weight would widen its text)
+    const checked = /\n\.k-seg-item\[aria-checked="true"\] \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(checked).not.toMatch(/font-weight/);
+  });
+});
+
+describe("Menu checked item (Full Screen)", () => {
+  const menu = (on: boolean) =>
+    renderToStaticMarkup(
+      h(Menu, {
+        inline: true,
+        at: { x: 0, y: 0 },
+        label: "View",
+        onClose: () => {},
+        items: [
+          { label: "Zoom to Fit", onSelect: () => {} },
+          { label: "Full Screen", checked: on, toggle: true, shortcut: "F11", onSelect: () => {} },
+        ],
+      }),
+    );
+  it("is a menuitemcheckbox with aria-checked and the check mark when on", () => {
+    expect(menu(true)).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="true"/);
+    expect(menu(true).match(/<svg/g)).toHaveLength(1);
+    expect(menu(false)).toMatch(/role="menuitemcheckbox"[^>]*aria-checked="false"/);
+    expect(menu(false)).not.toContain("<svg");
+  });
+  it("on and off draw the same columns, so the item keeps its width", () => {
+    const cols = (html: string) => html.match(/class="k-menu-(check|label)"|class="k-kbd"/g);
+    expect(cols(menu(true))).toEqual(cols(menu(false)));
   });
 });

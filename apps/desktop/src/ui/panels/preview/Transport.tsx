@@ -325,11 +325,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}
-          {dropping && (
-            <Notice tone="warn" as="span" live={false}>
-              Dropping frames
-            </Notice>
-          )}
+          {dropping && <Notice tone="warn" as="span" live={false} text="Dropping frames" />}
         </div>
         <div className="k-transport-controls">
           <CommandButton id="playback.start" icon={<ToStartIcon />} />

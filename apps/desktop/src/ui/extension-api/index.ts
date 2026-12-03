@@ -24,8 +24,10 @@ export type Unregister = () => void;
 /**
  * Text for the UI: what `api.t` returns. Panel and command titles and toasts take only this, so
  * an extension's words go through its strings (registered, linted, translatable), never a literal.
+ * The kit's text props take it in any slot (an extension's entry already names its slot). Its
+ * mark is its own: Kinetic's text of one slot is not `ApiText`, so it can't pass as another slot.
  */
-export type ApiText = string & { readonly __uiText: unknown };
+export type ApiText = string & { readonly __uiText: "api" };
 
 /** The text slots of the copy guide (docs/guide/copy.md): each sets case, length and punctuation. */
 export type ApiSlot =

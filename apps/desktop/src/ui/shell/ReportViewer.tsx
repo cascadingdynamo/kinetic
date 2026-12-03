@@ -123,9 +123,7 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
     >
       <div data-report-viewer className="k-stack">
         {current && "error" in current ? (
-          <Notice tone="bad" urgent>
-            {current.error}
-          </Notice>
+          <Notice tone="bad" urgent text={{ what: current.error }} />
         ) : report ? (
           <ReportBody r={report} />
         ) : (

@@ -73,9 +73,8 @@ export function StartScreen() {
               title={failure.message}
               className="k-start-notice"
               data-start-error
-            >
-              {failure.message}
-            </Notice>
+              text={{ what: failure.message }}
+            />
           )}
         </div>
         <section className="k-start-recent" aria-labelledby="k-start-recent-title">
@@ -105,9 +104,8 @@ export function StartScreen() {
                           icon={<ErrorIcon />}
                           className="k-start-notice"
                           data-start-error
-                        >
-                          {failed.message}
-                        </Notice>
+                          text={{ what: failed.message }}
+                        />
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>
                       )}

@@ -1,7 +1,7 @@
 import type{FC}from "react";
 export const KINETIC_API_VERSION = "<version>";
 export type Unregister =()=> void;
-export type ApiText = string &{readonly __uiText:unknown};
+export type ApiText = string &{readonly __uiText:"api"};
 export type ApiSlot = | "button" | "menu" | "label" | "title" | "aria" | "tooltip" | "placeholder" | "description" | "toast" | "emptyTitle" | "emptyHint" | "errorWhat" | "errorFix" | "confirm" | "notice" | "status" | "console";
 export interface ApiStringEntry{text:string;slot:ApiSlot;note:string;}
 export type ApiPlacement = "left" | "centre" | "right" | "bottom";

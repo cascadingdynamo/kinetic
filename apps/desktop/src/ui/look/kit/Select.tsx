@@ -1,18 +1,19 @@
 /** Select: pick one of a few named options. A native <select>, so keyboard and type-ahead work. */
 import { useId } from "react";
 import { ChevronDownIcon } from "../icons.js";
+import type { Text } from "./text.js";
 
 export interface SelectOption<T extends string> {
   value: T;
-  label: string;
+  label: Text<"label">;
 }
 
 export interface SelectProps<T extends string> {
-  label: string;
+  label: Text<"label">;
   value: T;
   options: SelectOption<T>[];
   onChange: (value: T) => void;
-  hint?: string;
+  hint?: Text<"description">;
   disabled?: boolean;
 }
 

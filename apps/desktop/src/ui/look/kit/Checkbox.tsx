@@ -4,14 +4,14 @@
  * click and screen readers work. The row is at least 24 px tall (WCAG 2.5.8) and the box never
  * changes size, so ticking it moves nothing. `title` is the hover text (for a disabled box: why).
  */
-import type { ReactNode } from "react";
+import type { Text } from "./text.js";
 
 export interface CheckboxProps {
-  label: ReactNode;
+  label: Text<"label">;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;
-  title?: string;
+  title?: Text<"tooltip">;
 }
 
 export function Checkbox({ label, checked, onChange, disabled, title }: CheckboxProps) {

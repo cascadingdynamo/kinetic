@@ -421,6 +421,22 @@ export const en = {
     slot: "status",
     note: "Status bar check count, tooltip and accessible name when errors and warnings both fail; {errors} and {warnings} are how many of each (1 or more).",
   },
+  // The kit's own words
+  "kit.dialog.close": {
+    text: "Close",
+    slot: "aria",
+    note: "Accessible name of the X at the top right of every dialog (it has no tooltip): closes the dialog.",
+  },
+  "kit.toast.dismiss": {
+    text: "Dismiss",
+    slot: "aria",
+    note: "Accessible name of the X on a notification (it has no tooltip): hides that notification.",
+  },
+  "kit.toasts.label": {
+    text: "Notifications",
+    slot: "aria",
+    note: "Accessible name of the region at the bottom right that holds the notifications (toasts).",
+  },
   "sandbox-status.label": {
     text: "Sandbox off; install the .deb for full protection",
     slot: "status",

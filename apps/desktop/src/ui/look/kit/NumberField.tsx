@@ -4,16 +4,17 @@
  * goes back to the last value. Up/Down step by `step` (Shift: ten steps).
  */
 import { useEffect, useId, useState } from "react";
+import type { Text } from "./text.js";
 
 export interface NumberFieldProps {
-  label: string;
+  label: Text<"label">;
   value: number;
   onChange: (value: number) => void;
   min?: number;
   max?: number;
   step?: number;
-  unit?: string;
-  hint?: string;
+  unit?: Text<"label">;
+  hint?: Text<"description">;
   disabled?: boolean;
 }
 

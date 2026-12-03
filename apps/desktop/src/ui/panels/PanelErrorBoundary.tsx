@@ -104,17 +104,14 @@ export class PanelErrorBoundary extends Component<Props, State> {
           title={view.title}
           tone="bad"
           fill
-          body={
-            <Notice tone="bad" urgent as="span">
-              {view.body}
-            </Notice>
-          }
           actions={
             <Button variant="primary" onClick={this.retry}>
               Try again
             </Button>
           }
-        />
+        >
+          <Notice tone="bad" urgent as="span" text={{ what: view.body }} />
+        </EmptyState>
       </div>
     );
   }

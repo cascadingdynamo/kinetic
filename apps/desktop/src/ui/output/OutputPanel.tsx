@@ -184,15 +184,13 @@ export function OutputPanel() {
         >
           Clear
         </Button>
-        <Notice tone="info" as="span" className="k-output-note">
-          {note}
-        </Notice>
+        <Notice tone="info" as="span" className="k-output-note" text={note} />
       </div>
       {list.length === 0 ? (
         <EmptyState
           icon={<InfoIcon />}
           title="Nothing here yet"
-          body="Command results and errors appear here."
+          hint="Command results and errors appear here."
         />
       ) : (
         <section

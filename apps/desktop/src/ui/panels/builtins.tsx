@@ -8,11 +8,11 @@ import { PreviewPanel } from "./preview/PreviewPanel.js";
 import { getPanel, registerPanel } from "./registry.js";
 
 function InspectorPlaceholder() {
-  return <Placeholder id="inspector" body="The selected clip's settings will show here." />;
+  return <Placeholder id="inspector" hint="The selected clip's settings will show here." />;
 }
 
 function TimelinePlaceholder() {
-  return <Placeholder id="timeline" body="Your clips and tracks will show here." />;
+  return <Placeholder id="timeline" hint="Your clips and tracks will show here." />;
 }
 
 /** Registers the built-in panels once (safe to call again). */

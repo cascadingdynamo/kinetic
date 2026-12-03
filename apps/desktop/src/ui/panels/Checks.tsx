@@ -107,7 +107,7 @@ export function ChecksPanel() {
         <EmptyState
           tone="ok"
           title="All checks pass"
-          body="Errors in project.json and in your components show up here."
+          hint="Errors in project.json and in your components show up here."
         />
       </div>
     );

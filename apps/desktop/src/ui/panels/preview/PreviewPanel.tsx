@@ -212,9 +212,12 @@ function PreviewBody({ full }: { full: boolean }) {
         </div>
         {error && (
           <div className="k-preview-error">
-            <Notice tone="bad" icon={<ErrorIcon />} live={false}>
-              Couldn't draw this frame: {error}
-            </Notice>
+            <Notice
+              tone="bad"
+              icon={<ErrorIcon />}
+              live={false}
+              text={{ what: `Couldn't draw this frame: ${error}` }}
+            />
           </div>
         )}
         {/* The one voice for the error: always on the page, so a new text is noticed. */}
@@ -231,7 +234,7 @@ function NoProject() {
       <EmptyState
         icon={<FolderIcon />}
         title="No project open"
-        body="Open a project folder to preview it here. Kinetic reloads it whenever you save a file."
+        hint="Open a project folder to preview it here. Kinetic reloads it whenever you save a file."
         actions={
           <Button
             variant="primary"

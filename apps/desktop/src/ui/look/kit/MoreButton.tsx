@@ -18,6 +18,7 @@ import type { Ref } from "react";
 import { ChevronDownIcon } from "../icons.js";
 import { Badge, BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 /** The attribute on an ancestor that makes a MoreButton compact (the chevron alone). */
 export const MORE_COMPACT = "data-more-compact";
@@ -25,7 +26,7 @@ export const MORE_COMPACT = "data-more-compact";
 export interface MoreButtonProps {
   count: number;
   /** the words: the accessible name and the tooltip ("2 more tabs") */
-  label: string;
+  label: Text<"tooltip" | "aria">;
   /** the list is open */
   expanded: boolean;
   onOpen: () => void;

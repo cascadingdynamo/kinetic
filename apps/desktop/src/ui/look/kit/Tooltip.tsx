@@ -19,6 +19,7 @@
  */
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import type { Text } from "./text.js";
 
 const HOVER_DELAY_MS = 450;
 const GAP = 6;
@@ -66,7 +67,8 @@ export function tooltipText(title: string, shortcut?: string): string {
 }
 
 export interface TooltipProps {
-  title: string;
+  /** A tooltip, or a control's name (a command's, a button verb, an accessible name) shown as one. */
+  title: Text<"tooltip" | "menu" | "button" | "aria">;
   shortcut?: string | undefined;
   placement?: "below" | "side";
   children: ReactNode;

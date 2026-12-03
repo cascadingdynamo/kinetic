@@ -3,6 +3,7 @@
  * checks at 1280x800 and 4K. Not a product screen.
  */
 import { type ReactNode, useCallback, useRef, useState } from "react";
+import { userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -40,6 +41,7 @@ import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
+import { SegmentedControl } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
 import { StatusItem } from "./kit/StatusItem.js";
@@ -48,6 +50,9 @@ import { Toast, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
 import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
+
+/** Sample words: the showcase shows the kit, not app copy, so its words are data, not strings keys. */
+const u = userText;
 
 type Safe = "none" | "tiktok" | "shorts" | "reels";
 
@@ -70,7 +75,7 @@ export function KitStatus() {
       <StatusItem>2×</StatusItem>
       <StatusItem tone="warn">Dropping frames</StatusItem>
       <BadgeGroup
-        label="2 errors"
+        label={u("2 errors")}
         onClick={() => undefined}
         badges={[<Badge key="error" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
       />
@@ -90,6 +95,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [withLog, setWithLog] = useState(true);
   const [preset, setPreset] = useState("Kate");
   const [dialog, setDialog] = useState(false);
+  const [fullScreen, setFullScreen] = useState(true);
+  const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
+  const [scope, setScope] = useState<"app" | "project">("app");
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
   const closeMenu = useCallback(() => setMenuAt(null), []);
@@ -97,11 +105,18 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const aboveButton = useRef<HTMLSpanElement>(null);
   const closeAbove = useCallback(() => setAboveAt(null), []);
   const viewItems = [
-    { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
-    { label: "Actual size", shortcut: "Ctrl+1", onSelect: () => {} },
+    { label: u("Zoom to Fit"), shortcut: "Shift+Z", onSelect: () => {} },
+    { label: u("Actual Size"), shortcut: "Ctrl+1", onSelect: () => {} },
     { separator: true as const },
-    { label: "Full screen", shortcut: "F11", onSelect: () => {} },
-    { label: "Reset layout", disabled: true, onSelect: () => {} },
+    // a checked item (exemplar E02): checked while on, a check mark in its own column
+    {
+      label: u("Full Screen"),
+      shortcut: "F11",
+      checked: fullScreen,
+      toggle: true,
+      onSelect: () => setFullScreen(!fullScreen),
+    },
+    { label: u("Reset Layout"), disabled: true, onSelect: () => {} },
   ];
 
   const dialogFooter = (close: () => void) => (
@@ -115,14 +130,14 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const dialogBody = (
     <>
       <NumberField
-        label="Interface size"
+        label={u("Interface size")}
         value={100}
         onChange={() => {}}
         min={80}
         max={200}
-        unit="%"
+        unit={u("%")}
       />
-      <Toggle label="Reopen the last project" checked onChange={() => {}} />
+      <Toggle label={u("Reopen the last project")} checked onChange={() => {}} />
     </>
   );
 
@@ -139,15 +154,15 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           />
           <IconButton
             icon={<LoopIcon />}
-            label="Loop"
+            label={u("Loop")}
             shortcut="Ctrl+L"
             pressed={loop}
             onClick={() => setLoop(!loop)}
           />
-          <IconButton icon={<SettingsIcon />} label="Settings" shortcut="Ctrl+," />
-          <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
-          <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
-          <IconButton text="100%" label="Zoom" />
+          <IconButton icon={<SettingsIcon />} label={u("Settings")} shortcut="Ctrl+," />
+          <IconButton size="sm" icon={<SettingsIcon size="sm" />} label={u("Settings (small)")} />
+          <IconButton size="row" icon={<SettingsIcon size="sm" />} label={u("Settings (row)")} />
+          <IconButton text={u("100%")} label={u("Zoom")} />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…
@@ -164,47 +179,52 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         </div>
         <h3 className="k-kit-head">Fields</h3>
         <div className="k-kit-grid">
-          <TextField label="Project name" value={name} onChange={setName} hint="Folder name" />
+          <TextField
+            label={u("Project name")}
+            value={name}
+            onChange={setName}
+            hint={u("Folder name")}
+          />
           <NumberField
-            label="Frame rate"
+            label={u("Frame rate")}
             value={fps}
             onChange={setFps}
             min={1}
             max={120}
-            unit="fps"
+            unit={u("fps")}
           />
           <Select
-            label="Safe area"
+            label={u("Safe area")}
             value={safe}
             onChange={setSafe}
             options={[
-              { value: "none", label: "None" },
-              { value: "tiktok", label: "TikTok" },
-              { value: "shorts", label: "YouTube Shorts" },
-              { value: "reels", label: "Instagram Reels" },
+              { value: "none", label: u("None") },
+              { value: "tiktok", label: u("TikTok") },
+              { value: "shorts", label: u("YouTube Shorts") },
+              { value: "reels", label: u("Instagram Reels") },
             ]}
           />
           <TextField
-            label="Editor command"
+            label={u("Editor command")}
             value="kate --line {line}"
             onChange={() => {}}
-            error="Add {file} so the editor knows which file to open"
+            error={u("Add {file} so the editor knows which file to open")}
           />
         </div>
         <div className="k-kit-row">
-          <Toggle label="Snap to frames" checked={snap} onChange={setSnap} />
-          <Toggle label="Show safe area" checked={false} onChange={() => {}} />
+          <Toggle label={u("Snap to frames")} checked={snap} onChange={setSnap} />
+          <Toggle label={u("Show safe area")} checked={false} onChange={() => {}} />
           <span className="k-kit-frame">
             <InlineNumber
               value={frame}
               min={0}
               max={1439}
               onCommit={setFrame}
-              valueLabel={`Frame ${frame}`}
-              label="Go to Frame"
-              hint="Double-click to edit"
+              valueLabel={u(`Frame ${frame}`)}
+              label={u("Go to Frame")}
+              hint={u("Double-click to edit")}
               shortcut="G"
-              error={{ what: "Not a frame.", fix: "Type 0–1439." }}
+              error={{ what: u("Not a frame."), fix: u("Type 0–1439.") }}
             />
             <span className="k-kit-frame-total"> / 1439</span>
           </span>
@@ -212,27 +232,27 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         <h3 className="k-kit-head">Choices</h3>
         <div className="k-kit-grid">
           <Slider
-            label="Interface size"
-            hint="Applies as you drag"
+            label={u("Interface size")}
+            hint={u("Applies as you drag")}
             min={80}
             max={200}
             step={5}
             value={size}
-            valueText={(v) => `${v} percent`}
+            valueText={(v) => u(`${v} percent`)}
             onChange={setSize}
             onCommit={() => {}}
           />
           <div className="k-kit-col">
-            <Checkbox label="Include output log" checked={withLog} onChange={setWithLog} />
+            <Checkbox label={u("Include output log")} checked={withLog} onChange={setWithLog} />
             <Checkbox
-              label="Include system info"
+              label={u("Include system info")}
               checked={false}
               disabled
-              title="This report has no system info"
+              title={u("This report has no system info")}
               onChange={() => {}}
             />
           </div>
-          <Fieldset legend="Presets">
+          <Fieldset legend={u("Presets")}>
             {["Kate", "VS Code"].map((p) => (
               <Button key={p} onClick={() => setPreset(p)} disabled={preset === p}>
                 {p}
@@ -248,21 +268,53 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         </div>
         {/* What a row had no room for (a narrow tab strip's hidden tabs): the button (compact:
             the chevron alone), and the list it opens, a name and an X on each row */}
+        {/* Two to four choices that apply at once: every segment as wide as the widest; a
+            disabled one says why in its tooltip */}
+        <div className="k-kit-row">
+          <span data-kit-seg="scope">
+            <SegmentedControl
+              label={u("Settings for")}
+              options={[
+                { value: "app", title: u("App") },
+                {
+                  value: "project",
+                  title: u("Project"),
+                  disabled: true,
+                  disabledReason: u("Open a project to change its settings."),
+                },
+              ]}
+              value={scope}
+              onChange={setScope}
+            />
+          </span>
+          <span data-kit-seg="quality">
+            <SegmentedControl
+              label={u("Preview quality")}
+              options={[
+                { value: "draft", title: u("Draft") },
+                { value: "half", title: u("Half") },
+                { value: "full", title: u("Full Quality") },
+              ]}
+              value={quality}
+              onChange={setQuality}
+            />
+          </span>
+        </div>
         <h3 className="k-kit-head">Lists</h3>
         <div className="k-kit-row">
-          <MoreButton count={2} label="2 more tabs" expanded={false} onOpen={() => {}} />
+          <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
           <span {...{ [MORE_COMPACT]: "" }}>
-            <MoreButton count={3} label="3 more tabs" expanded={false} onOpen={() => {}} />
+            <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
           </span>
           <div className="k-kit-menu">
             <Menu
               inline
               at={{ x: 0, y: 0 }}
-              label="More tabs"
+              label={u("More Tabs")}
               onClose={closeMenu}
-              items={["Inspector", "Output"].map((t) => ({
-                label: t,
-                remove: { label: `Close ${t}`, onSelect: () => {} },
+              items={["Inspector", "Output"].map((name) => ({
+                label: u(name),
+                remove: { label: u(`Close ${name}`), onSelect: () => {} },
                 onSelect: () => {},
               }))}
             />
@@ -290,9 +342,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             </Button>
           </span>
           {/* A chooser's button: an icon and a short name at one width (the Preview's Safe Zones) */}
-          <IconButton icon={<SafeZonesIcon />} caption="None" label="Safe Zones" />
+          <IconButton icon={<SafeZonesIcon />} caption={u("None")} label={u("Safe Zones")} />
         </div>
-        {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
+        {menuAt && <Menu at={menuAt} label={u("View")} onClose={closeMenu} items={viewItems} />}
         <div className="k-kit-row">
           <span ref={aboveButton} className="k-kit-menu">
             <Button
@@ -309,8 +361,8 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </span>
           <IconButton
             icon={<SafeZonesIcon />}
-            caption="Agency brand kit for vertical stories"
-            label="Safe Zones"
+            caption={u("Agency brand kit for vertical stories")}
+            label={u("Safe Zones")}
             on
           />
         </div>
@@ -318,71 +370,76 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <Menu
             at={aboveAt}
             placement="above"
-            label="View"
+            label={u("View")}
             onClose={closeAbove}
             items={viewItems}
           />
         )}
         <div className="k-kit-menu">
-          <Menu inline at={{ x: 0, y: 0 }} label="View" onClose={closeMenu} items={viewItems} />
+          <Menu
+            inline
+            at={{ x: 0, y: 0 }}
+            label={u("View")}
+            onClose={closeMenu}
+            items={viewItems}
+          />
         </div>
         <div className="k-kit-menu">
           <Menu
             inline
             width="chooser"
             at={{ x: 0, y: 0 }}
-            label="Safe Zones"
+            label={u("Safe Zones")}
             onClose={closeMenu}
             items={[
-              { label: "Reels", checked: true, onSelect: () => {} },
+              { label: u("Reels"), checked: true, onSelect: () => {} },
               {
-                label: "TV 16:9",
+                label: u("TV 16:9"),
                 checked: false,
                 disabled: true,
-                hint: "Use with landscape video.",
+                hint: u("Use with landscape video."),
                 badge: {
                   icon: <FolderIcon size="sm" />,
-                  label: "From tv.json in the safe zones folder",
+                  label: u("From tv.json in the safe zones folder"),
                 },
                 onSelect: () => {},
               },
               {
                 group: "Viewer",
-                items: [{ label: "Feed", checked: true, onSelect: () => {} }],
+                items: [{ label: u("Feed"), checked: true, onSelect: () => {} }],
               },
               { separator: true },
-              { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
+              { label: u("Crop Marks"), checked: true, toggle: true, onSelect: () => {} },
             ]}
           />
         </div>
         <h3 className="k-kit-head">Toasts</h3>
-        <ToastStack inline>
-          <Toast text="project.json reloaded" tone="ok" onDismiss={() => {}} />
-          <Toast text="2 components rebuilt" onDismiss={() => {}} />
-          <Toast text="Title.tsx failed to build" tone="bad" onDismiss={() => {}} />
+        <ToastStack inline label={u("Sample notifications")}>
+          <Toast text={u("project.json reloaded")} tone="ok" onDismiss={() => {}} />
+          <Toast text={u("2 components rebuilt")} onDismiss={() => {}} />
+          <Toast text={u("Title.tsx failed to build")} tone="bad" onDismiss={() => {}} />
         </ToastStack>
       </section>
 
       <section className="k-kit-panel k-kit-wide" aria-label="Empty state">
         <EmptyState
           tone="ok"
-          title="All checks pass"
-          body="Validation, build and render errors show up here as you work."
+          title={u("All checks pass")}
+          hint={u("Validation, build and render errors show up here as you work.")}
         />
       </section>
 
       <section className="k-kit-panel k-kit-wide" aria-label="Status">
         <h3 className="k-kit-head">Status</h3>
         <div className="k-kit-row">
-          <Notice tone="info" icon={<InfoIcon />} live={false}>
-            Project reloaded
-          </Notice>
-          <Notice tone="warn" icon={<AlertIcon />} live={false}>
-            Dropping frames
-          </Notice>
-          <Notice tone="bad" icon={<ErrorIcon />} live={false}>
-            Could not draw this frame
-          </Notice>
+          <Notice tone="info" icon={<InfoIcon />} live={false} text={u("Project reloaded")} />
+          <Notice tone="warn" icon={<AlertIcon />} live={false} text={u("Dropping frames")} />
+          <Notice
+            tone="bad"
+            icon={<ErrorIcon />}
+            live={false}
+            text={{ what: u("Could not draw this frame."), fix: u("Try again.") }}
+          />
           <span className="k-kit-gap" />
           <Badge name="error" tone="bad" icon={<ErrorIcon />} count={2} />
           <Badge name="warning" tone="warn" icon={<AlertIcon />} count={120} />
@@ -392,7 +449,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </BadgeSlot>
           <BadgeGroup
             place="inline"
-            label="2 errors, 1 warning"
+            label={u("2 errors, 1 warning")}
             announce={false}
             badges={[
               <Badge key="e" name="error" tone="bad" icon={<ErrorIcon />} count={2} />,
@@ -402,12 +459,12 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <BadgeWordsProvider onWords={null}>
             <BadgeGroup
               place="tab"
-              label="2 errors, 3 warnings"
+              label={u("2 errors, 3 warnings")}
               badges={[<Badge key="e" name="error" tone="bad" icon={<ErrorIcon />} count={2} />]}
             />
           </BadgeWordsProvider>
           <span className="k-kit-gap" />
-          <Tooltip title="Go to frame" shortcut="Ctrl+G">
+          <Tooltip title={u("Go to frame")} shortcut="Ctrl+G">
             <Button size="sm">Hover for a tip</Button>
           </Tooltip>
           <Kbd>Ctrl+K</Kbd>
@@ -484,14 +541,20 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
 
       <section className="k-kit-panel k-kit-wide" aria-label="Dialog">
         <h3 className="k-kit-head">Dialog</h3>
-        <Dialog inline open title="Settings" onClose={() => {}} footer={dialogFooter(() => {})}>
+        <Dialog
+          inline
+          open
+          title={u("Settings")}
+          onClose={() => {}}
+          footer={dialogFooter(() => {})}
+        >
           {dialogBody}
         </Dialog>
       </section>
 
       <Dialog
         open={dialog}
-        title="Settings"
+        title={u("Settings")}
         onClose={() => setDialog(false)}
         footer={dialogFooter(() => setDialog(false))}
       >

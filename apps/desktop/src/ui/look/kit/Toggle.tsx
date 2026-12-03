@@ -1,6 +1,8 @@
 /** Toggle: an on/off setting that applies at once (role="switch"). Space or click flips it. */
+import type { Text } from "./text.js";
+
 export interface ToggleProps {
-  label: string;
+  label: Text<"label">;
   checked: boolean;
   onChange: (checked: boolean) => void;
   disabled?: boolean;

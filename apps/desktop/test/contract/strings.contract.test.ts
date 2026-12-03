@@ -3,9 +3,11 @@
  * text, English first, each English entry passing the copy lint, and reads only its own keys
  * (core keys under its owner prefix count as its own: the in-tree extensions keep theirs there).
  */
-import { afterEach, describe, expect, it } from "vitest";
-import { setLocale } from "../../src/shared/strings/index.js";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import { setLocale, type UiText } from "../../src/shared/strings/index.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
+import type { ApiText } from "../../src/ui/extension-api/index.js";
+import type { StrictText, Text } from "../../src/ui/look/kit/text.js";
 
 const fakeDeps = { copyText: async () => {} };
 const HI = { text: "Hello", slot: "toast", note: "Test toast." } as const;
@@ -152,5 +154,20 @@ describe("api.t", () => {
     expect(createKineticApi("sandbox-status", fakeDeps).t("sandbox-status.label")).toMatch(
       /^Sandbox off/,
     );
+  });
+});
+
+describe("ApiText", () => {
+  it("is its own mark: api.t text goes into any kit text prop; Kinetic's text is not ApiText", () => {
+    const api = createKineticApi("ext", fakeDeps);
+    api.registerStrings("en", { "ext.hi": HI });
+    const hi: ApiText = api.t("ext.hi");
+    // a kit text prop of any slot takes it
+    const title: Text<"emptyTitle"> = hi;
+    const label: Text<"label"> = hi;
+    expect([title, label]).toEqual(["Hello", "Hello"]);
+    expectTypeOf<ApiText>().toExtend<StrictText<"toast">>();
+    // Kinetic's own text of one slot can't pass as API text (and so as another slot)
+    expectTypeOf<UiText<"toast">>().not.toExtend<ApiText>();
   });
 });

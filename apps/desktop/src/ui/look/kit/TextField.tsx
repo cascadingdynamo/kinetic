@@ -1,14 +1,15 @@
 /** TextField: one line of text with a label above it, and an optional hint or error below. */
 import { useId } from "react";
+import type { Text } from "./text.js";
 
 export interface TextFieldProps {
-  label: string;
+  label: Text<"label">;
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
-  hint?: string;
+  placeholder?: Text<"placeholder">;
+  hint?: Text<"description">;
   /** Shown instead of the hint, and marks the field invalid. */
-  error?: string | undefined;
+  error?: Text<"errorWhat"> | undefined;
   disabled?: boolean;
   /** Commit on Enter (the field keeps its value). */
   onEnter?: () => void;

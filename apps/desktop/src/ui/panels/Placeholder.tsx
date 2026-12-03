@@ -6,10 +6,10 @@ import { EmptyState } from "../look/kit/EmptyState.js";
 
 export const ARRIVES = "Arrives in milestone 3";
 
-export function Placeholder({ id, body }: { id: string; body: string }) {
+export function Placeholder({ id, hint }: { id: string; hint: string }) {
   return (
     <div className="k-panel" data-placeholder={id}>
-      <EmptyState title={ARRIVES} body={body} />
+      <EmptyState title={ARRIVES} hint={hint} />
     </div>
   );
 }

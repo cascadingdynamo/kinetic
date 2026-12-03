@@ -206,27 +206,27 @@ describe("kit behaviour", () => {
     });
     expect(await focused(a)).toEqual({
       role: "menuitem",
-      text: "Zoom to fitShift+Z",
+      text: "Zoom to FitShift+Z",
       outline: "solid 2px",
     });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual sizeCtrl+1"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Actual SizeCtrl+1"), {
       timeout: INPUT_WAIT_MS,
     });
     key(a, "Down");
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full screenF11"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Full ScreenF11"), {
       timeout: INPUT_WAIT_MS,
     });
-    key(a, "Down"); // the disabled "Reset layout" takes focus too (aria-disabled), so it is heard
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset layout"), {
+    key(a, "Down"); // the disabled "Reset Layout" takes focus too (aria-disabled), so it is heard
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Reset Layout"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
     key(a, "Enter"); // does nothing: the menu stays open on it
     await a.settle();
-    expect((await focused(a)).text).toBe("Reset layout");
+    expect((await focused(a)).text).toBe("Reset Layout");
     key(a, "Down"); // wraps
-    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to fitShift+Z"), {
+    await vi.waitFor(async () => expect((await focused(a)).text).toBe("Zoom to FitShift+Z"), {
       timeout: INPUT_WAIT_MS,
     });
     key(a, "Escape");
@@ -234,6 +234,116 @@ describe("kit behaviour", () => {
       timeout: INPUT_WAIT_MS,
     });
     expect(await a.ui("document.querySelectorAll('.k-menu:not(.k-menu--inline)').length")).toBe(0);
+  });
+
+  /** The segments of the showcase's segmented control `name`: text, width, checked, focused. */
+  const segments = (a: AppHarness, name: string) =>
+    a.ui(`[...document.querySelectorAll('[data-kit-seg=${name}] [role=radio]')].map(b => ({
+      text: b.textContent, w: b.getBoundingClientRect().width,
+      checked: b.getAttribute('aria-checked'), focused: b === document.activeElement }))`) as Promise<
+      { text: string; w: number; checked: string; focused: boolean }[]
+    >;
+  const pointAt = async (a: AppHarness, js: string) => {
+    const c = (await a.ui(`(() => { const r = (${js}).getBoundingClientRect();
+      return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
+    return { x: c[0] as number, y: c[1] as number };
+  };
+
+  it("a segmented control: equal segments; arrows move and select, skipping a disabled one", async () => {
+    const a = await openKit();
+    const quality = await segments(a, "quality");
+    expect(quality.map((s) => s.text)).toEqual(["Draft", "Half", "Full Quality"]);
+    // the widest option sets every segment's width
+    expect(new Set(quality.map((s) => Math.round(s.w))).size).toBe(1);
+    const scope = await segments(a, "scope");
+    expect(scope.map((s) => [s.text, s.checked])).toEqual([
+      ["App", "true"],
+      ["Project", "false"],
+    ]);
+    expect(Math.round(scope[0]?.w ?? 0)).toBe(Math.round(scope[1]?.w ?? 1));
+    // one Tab stop, the chosen segment ("Half")
+    await tabInto(a, "[data-kit-seg=quality]");
+    expect((await segments(a, "quality")).map((s) => [s.checked, s.focused])).toEqual([
+      ["false", false],
+      ["true", true],
+      ["false", false],
+    ]);
+    key(a, "Right");
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Right"); // wraps to the first
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[0]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    key(a, "Left"); // wraps back to the last
+    await vi.waitFor(
+      async () =>
+        expect((await segments(a, "quality"))[2]).toMatchObject({ checked: "true", focused: true }),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // the widths never moved
+    expect((await segments(a, "quality")).map((s) => s.w)).toEqual(quality.map((s) => s.w));
+    // App | Project: Project is disabled, so the arrows stay on App
+    await tabInto(a, "[data-kit-seg=scope]");
+    key(a, "Right");
+    await a.settle();
+    expect((await segments(a, "scope")).map((s) => [s.checked, s.focused])).toEqual([
+      ["true", true],
+      ["false", false],
+    ]);
+    // hovering the disabled segment shows why
+    const at = await pointAt(
+      a,
+      "document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1]",
+    );
+    a.input({ type: "mouseMove", ...at });
+    await vi.waitFor(
+      async () =>
+        expect(await a.ui("document.querySelector('[role=tooltip]')?.textContent")).toBe(
+          "Open a project to change its settings.",
+        ),
+      { timeout: INPUT_WAIT_MS },
+    );
+    // and a screen reader hears it as the segment's description
+    expect(
+      await a.ui(`(() => { const b = document.querySelectorAll('[data-kit-seg=scope] [role=radio]')[1];
+        return (b.getAttribute('aria-describedby') ?? '').split(' ').map(id => document.getElementById(id)?.textContent).join(); })()`),
+    ).toBe("Open a project to change its settings.");
+    // a click on it changes nothing
+    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await a.settle();
+    expect((await segments(a, "scope")).map((s) => s.checked)).toEqual(["true", "false"]);
+  });
+
+  it("a checked menu item (Full Screen) toggles its check without changing its width", async () => {
+    const a = await openKit();
+    const ITEM =
+      "[...document.querySelectorAll('.k-kit-menu .k-menu--inline [role=menuitemcheckbox]')].find(b => b.textContent.startsWith('Full Screen'))";
+    const read = () =>
+      a.ui(`(() => { const b = ${ITEM}; return { checked: b.getAttribute('aria-checked'),
+        w: b.getBoundingClientRect().width, check: !!b.querySelector('.k-menu-check svg') }; })()`) as Promise<{
+        checked: string;
+        w: number;
+        check: boolean;
+      }>;
+    const before = await read();
+    expect(before).toMatchObject({ checked: "true", check: true });
+    const at = await pointAt(a, ITEM);
+    a.input({ type: "mouseMove", ...at });
+    a.input({ type: "mouseDown", ...at, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", ...at, button: "left", clickCount: 1 });
+    await vi.waitFor(async () => expect((await read()).checked).toBe("false"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    const after = await read();
+    expect(after.check).toBe(false);
+    expect(after.w).toBe(before.w);
   });
 
   it("text on every surface meets 4.5:1 (focus ring and icons 3:1), as rendered", async () => {

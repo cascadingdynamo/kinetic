@@ -5,13 +5,15 @@
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
  */
 import { type ReactNode, useEffect, useId, useRef } from "react";
+import { t } from "../../../shared/strings/index.js";
 import { CloseIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { IconButton } from "./IconButton.js";
+import type { Text } from "./text.js";
 
 export interface DialogProps {
   open: boolean;
-  title: string;
+  title: Text<"title">;
   onClose: () => void;
   children: ReactNode;
   /** Buttons at the bottom, right-aligned; the primary action goes last. */
@@ -83,7 +85,12 @@ export function Dialog({
             <h2 id={titleId} className="k-dialog-title">
               {title}
             </h2>
-            <IconButton icon={<CloseIcon />} label="Close" tooltip={false} onClick={onClose} />
+            <IconButton
+              icon={<CloseIcon />}
+              label={t("kit.dialog.close")}
+              tooltip={false}
+              onClick={onClose}
+            />
           </header>
           <div className="k-dialog-body">{children}</div>
           {footer && (
