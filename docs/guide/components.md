@@ -9,6 +9,9 @@ A component is a props schema plus a `draw(ctx, props, time, h)` function. Built
 - Load assets only through `h.image(id)` and `h.font(id)`; a missing asset draws a placeholder (no fallback font). `h.font(id)` returns a CSS family name; use it quoted, e.g. `` ctx.font = `64px "${h.font("title")}"` ``.
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
 
+## bounds()
+Optional, and every built-in has one: `bounds(props, env)` returns the content box `{ x, y, width, height }` in the clip's own units, before its transform; the Preview draws its handles around it (without it they are a small gizmo at the anchor). `env` gives the frame size (`env.width`, `env.height`), `env.font(id)` and `env.measureText(text, { font, letterSpacing?, textAlign?, textBaseline? })`. Keep it in step with `draw`'s layout; the same purity rules apply, and a bounds that throws or returns a non-finite box counts as none. `examples/hello-short/components/TitleSlam.ts` is a worked example. Text boxes from `measureText`'s `actualBoundingBox*` can reach a few pixels past the ink on curved letters.
+
 The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary (no Node, no network, a watchdog for frozen draws: see [rendering](rendering.md)).
 
 ## Imports in component files

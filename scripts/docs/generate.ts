@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS, type PropDef } from "@kinetic/engine";
 import { VIDEO_FORMATS } from "@kinetic/project";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import {
@@ -43,6 +43,21 @@ generators.push({
     )) {
       parts.push(
         `## ${def.name}\n`,
+        "| Prop | Kind | Default | Limits | Animatable |",
+        "|---|---|---|---|---|",
+        ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),
+        "",
+      );
+    }
+    parts.push(
+      "# Modifiers\n",
+      "A clip's `modifiers` list (project format) uses these types. They apply in list order.\n",
+    );
+    for (const def of [...BUILTIN_MODIFIERS.values()].sort((a, b) =>
+      a.type.localeCompare(b.type),
+    )) {
+      parts.push(
+        `## ${def.type}\n`,
         "| Prop | Kind | Default | Limits | Animatable |",
         "|---|---|---|---|---|",
         ...Object.entries(def.props).map(([n, d]) => propRow(n, d)),

@@ -25,6 +25,12 @@ const root = join(here, "..", "golden");
 const FRAMES = [0, 45, 200, 420];
 /** A v2 project: a hidden track and a disabled clip must leave only the red badge. */
 const flagsExample = join(here, "..", "fixtures", "v2-flags");
+/**
+ * Frame 5: a Shadow (keyframed x); frame 15: a Blur. The lower square's modifiers are off. It is drawn
+ * first: a clip drawn after a blurred shadow of a path gets a faint, part-transparent row along its
+ * bottom edge (Chromium; it happens with ctx.shadow* set by a component too), kept out of the goldens.
+ */
+const modifiersExample = join(here, "..", "fixtures", "modifiers");
 const machine = machineId(GOLDEN_SALT);
 const stampPath = stampFile(root, process.platform);
 const stamp = existsSync(stampPath) ? readFileSync(stampPath, "utf8").trim() : undefined;
@@ -51,6 +57,7 @@ const write = (file: string, bytes: Buffer) => {
 const SETS = [
   { name: "hello-short", dir: example, frames: FRAMES },
   { name: "v2-flags", dir: flagsExample, frames: [10] },
+  { name: "modifiers", dir: modifiersExample, frames: [5, 15] },
 ];
 for (const set of SETS) {
   describe(`${set.name} golden frames`, () => {

@@ -1,0 +1,126 @@
+{
+  "schemaVersion": 2,
+  "settings": {
+    "width": 540,
+    "height": 960,
+    "fps": 30,
+    "durationFrames": 20,
+    "background": "#e8e4dc"
+  },
+  "assets": [],
+  "tracks": [
+    {
+      "id": "off",
+      "name": "Modifier off",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "plain",
+          "component": "Rect",
+          "from": 0,
+          "duration": 20,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#ff5533",
+            "radius": 24
+          },
+          "transform": {
+            "y": 200
+          },
+          "modifiers": [
+            {
+              "id": "s2",
+              "type": "Shadow",
+              "enabled": false,
+              "props": {
+                "blur": 60,
+                "y": 60
+              }
+            },
+            {
+              "id": "b2",
+              "type": "Blur",
+              "enabled": false,
+              "props": {
+                "radius": 40
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "with",
+      "name": "With modifier",
+      "kind": "visual",
+      "clips": [
+        {
+          "id": "shadowed",
+          "component": "Rect",
+          "from": 0,
+          "duration": 10,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#3355ff",
+            "radius": 24
+          },
+          "transform": {
+            "y": -200
+          },
+          "modifiers": [
+            {
+              "id": "s1",
+              "type": "Shadow",
+              "props": {
+                "color": "#000000",
+                "blur": 30,
+                "x": {
+                  "keyframes": [
+                    {
+                      "id": "k1",
+                      "frame": 0,
+                      "value": 0
+                    },
+                    {
+                      "id": "k2",
+                      "frame": 10,
+                      "value": 40
+                    }
+                  ]
+                },
+                "y": 24,
+                "opacity": 0.7
+              }
+            }
+          ]
+        },
+        {
+          "id": "blurred",
+          "component": "Rect",
+          "from": 10,
+          "duration": 10,
+          "props": {
+            "w": 240,
+            "h": 240,
+            "fill": "#3355ff",
+            "radius": 24
+          },
+          "transform": {
+            "y": -200
+          },
+          "modifiers": [
+            {
+              "id": "b1",
+              "type": "Blur",
+              "props": {
+                "radius": 16
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

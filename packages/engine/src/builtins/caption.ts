@@ -21,6 +21,17 @@ export const Caption = defineComponent<{
     // Vertical offset of the caption's center from the canvas center.
     y: p.number({ default: 0 }),
   },
+  bounds(props, env) {
+    const style = { font: `${props.size}px "${env.font(props.font)}"` };
+    const w = env.measureText(props.text, style).width + props.padding * 2;
+    const bh = props.size + props.padding * 2;
+    return {
+      x: env.width / 2 - w / 2,
+      y: env.height / 2 + props.y - bh / 2,
+      width: w,
+      height: bh,
+    };
+  },
   draw(ctx, props, time, h) {
     const family = h.font(props.font);
     ctx.font = `${props.size}px "${family}"`;

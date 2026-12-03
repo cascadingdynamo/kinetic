@@ -242,7 +242,7 @@ describe("format v2", () => {
     expect(r.problems[0]?.message).toContain("k1");
   });
 
-  it("refuses every modifier until modifier types exist", () => {
+  it("refuses a modifier type it does not know, naming it", () => {
     const j = full();
     visualClip(j).modifiers = [{ id: "m1", type: "blur", enabled: false, props: { r: 2 } }];
     const r = validateProject(j, registry);
@@ -250,7 +250,36 @@ describe("format v2", () => {
       ["unknown-modifier", "error", "tracks.0.clips.0.modifiers.0.type"],
     ]);
     expect(r.project).not.toBeNull();
-    expect(r.problems[0]?.message).toContain("blur");
+    expect(r.problems[0]?.message).toContain('"blur"');
+  });
+
+  it("accepts the built-in modifiers, keyframed values included", () => {
+    const j = full();
+    visualClip(j).modifiers = [
+      { id: "m1", type: "Shadow", props: { color: "#000000", blur: 10, x: 2, y: 4, opacity: 0.5 } },
+      {
+        id: "m2",
+        type: "Blur",
+        enabled: false,
+        props: { radius: { keyframes: [kf("km1", 0, 0), kf("km2", 10, 20)] } },
+      },
+    ];
+    expect(validateProject(j, registry).problems).toEqual([]);
+  });
+
+  it("checks modifier values against the modifier's props, like component props", () => {
+    const j = full();
+    visualClip(j).modifiers = [
+      { id: "m1", type: "Blur", props: { radius: 500, radious: 3 } },
+      { id: "m2", type: "Shadow", props: { opacity: { keyframes: [kf("km1", 0, "x")] } } },
+    ];
+    const r = validateProject(j, registry);
+    expect(view(r.problems)).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.modifiers.0.props.radius"],
+      ["unknown-prop", "warning", "tracks.0.clips.0.modifiers.0.props.radious"],
+      ["invalid-prop", "error", "tracks.0.clips.0.modifiers.1.props.opacity.keyframes.0.value"],
+    ]);
+    expect(r.problems[1]?.message).toContain("Blur");
   });
 
   it("flags a modifier id used twice in one clip, but not in two clips", () => {

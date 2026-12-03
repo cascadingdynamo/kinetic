@@ -5,6 +5,8 @@ import {
   MissingAssetError,
 } from "./component.js";
 import { ease } from "./easing.js";
+import type { ModifierRegistry } from "./modifiers/define.js";
+import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { defaultProps } from "./props.js";
 import { seededRandom } from "./random.js";
 import type { DrawItem, DrawList } from "./resolve.js";
@@ -75,6 +77,7 @@ interface Env {
   counter: { depth: number; floor: number };
   list: DrawList;
   components: ComponentRegistry;
+  modifiers: ModifierRegistry;
   assets: RenderAssets;
 }
 
@@ -177,6 +180,26 @@ function drawNamed(
   }
 }
 
+/**
+ * Draws the clip through its modifiers: the first wraps the rest, each in its own save/restore,
+ * so modifier state never outlives the clip. A modifier missing from the registry is skipped
+ * (resolveFrame already left out unknown types).
+ */
+function drawWithModifiers(item: DrawItem, env: Env, i = 0): void {
+  const m = item.modifiers?.[i];
+  if (!m) {
+    drawNamed(item.component, item.props, item, env);
+    return;
+  }
+  const def = env.modifiers.get(m.type);
+  if (!def) {
+    drawWithModifiers(item, env, i + 1);
+    return;
+  }
+  const props = deepFreeze(structuredClone({ ...defaultProps(def), ...m.props }));
+  scoped(env, () => def.apply(env.real, props, () => drawWithModifiers(item, env, i + 1)));
+}
+
 /** Draws a resolved frame. A failing clip draws a placeholder and is reported; the frame survives. */
 export function renderFrame(
   list: DrawList,
@@ -184,6 +207,7 @@ export function renderFrame(
   components: ComponentRegistry,
   assets: RenderAssets,
   skip: ReadonlySet<string> = new Set(),
+  modifiers: ModifierRegistry = BUILTIN_MODIFIERS,
 ): { errors: ClipError[] } {
   const errors: ClipError[] = [];
   const counter = { depth: 0, floor: 0 };
@@ -193,6 +217,7 @@ export function renderFrame(
     counter,
     list,
     components,
+    modifiers,
     assets,
   };
   // Clean slate: a previous frame (or caller) may have left state behind.
@@ -211,7 +236,7 @@ export function renderFrame(
       scoped(env, () => {
         applyTransform(ctx, item.transform);
         const before = impureHits();
-        drawNamed(item.component, item.props, item, env);
+        drawWithModifiers(item, env);
         const swallowed = lastImpureError();
         if (impureHits() !== before && swallowed) throw swallowed;
       });
