@@ -226,6 +226,16 @@ describe("StateStore.update", () => {
     expect(store.get().window).toEqual(DEFAULT_STATE.window);
   });
 
+  it("rejects a safe-zone toggle that isn't a boolean, writing nothing", async () => {
+    const { store } = await StateStore.load(dir);
+    await store.update({ safeZonesShowOptional: false });
+    await expect(
+      store.update({ safeZonesShowOptional: "no" as unknown as boolean }),
+    ).rejects.toThrow();
+    expect(store.get().safeZonesShowOptional).toBe(false);
+    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+  });
+
   it("writes atomically (temp then rename; a crash between leaves the old file intact)", async () => {
     const rename = vi.fn(realRename);
     const { store } = await StateStore.load(dir, { rename });

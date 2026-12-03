@@ -14,11 +14,12 @@
  * Every rejection's message is a strings key (`ProjectWriteProblem`, shared/project-write.ts); the
  * cause goes to the caller's log.
  */
+import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { KeyedFile, type SettingsIo } from "./keyed-file.js";
+import { KeyedFile, type PlannedWrite, type SettingsIo } from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
@@ -44,6 +45,25 @@ async function kindOf(path: string): Promise<"missing" | "dir" | "file" | "link"
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return "missing";
     throw e;
   }
+}
+
+/** `kindOf`, synchronously (for `flushSync`). */
+function kindOfSync(path: string): "missing" | "dir" | "file" | "link" {
+  try {
+    const s = lstatSync(path);
+    if (s.isSymbolicLink()) return "link";
+    return s.isDirectory() ? "dir" : "file";
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    throw e;
+  }
+}
+
+/** A write `set` has queued: `given` once it has reached the file (which then has it pending). */
+interface QueuedSet {
+  id: string;
+  value: unknown;
+  given: boolean;
 }
 
 /**
@@ -98,6 +118,8 @@ export class ProjectLocalPrefs {
 
   /** One write at a time (folder check, re-read and write together), in the order asked. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** Writes given to `set` that haven't finished, oldest first (for `flushSync`). */
+  private readonly waiting: QueuedSet[] = [];
 
   /**
    * Loads `<projectDir>/.kinetic/prefs.json`. Never throws and never writes. `notice`: the file is
@@ -125,8 +147,14 @@ export class ProjectLocalPrefs {
    * `.kinetic` isn't a plain folder, the file still can't be read, or the write fails.
    */
   set(id: string, value: unknown): Promise<void> {
-    const run = this.queue.then(() => this.setNow(id, value));
+    const queued: QueuedSet = { id, value, given: false };
+    this.waiting.push(queued);
+    const run = this.queue.then(() => this.setNow(queued));
     const settled = run.catch(() => {});
+    void settled.then(() => {
+      const i = this.waiting.indexOf(queued);
+      if (i >= 0) this.waiting.splice(i, 1);
+    });
     this.queue = settled;
     lastWrite.set(this.key, settled);
     void settled.then(() => {
@@ -135,7 +163,40 @@ export class ProjectLocalPrefs {
     return run;
   }
 
-  private async setNow(id: string, value: unknown): Promise<void> {
+  /**
+   * Writes the file now, synchronously, with every `set` still waiting: for the moment the process
+   * is about to be ended (Windows logoff, `session-end.ts`), when queued writes would never run.
+   * Makes `.kinetic` (and its `.gitignore`) if needed; writes nothing when no set is waiting, when
+   * the file wasn't usable when read, or when `.kinetic` or the file is a link or a file in the
+   * way. Never throws.
+   */
+  flushSync(): void {
+    if (this.waiting.length === 0 || this.file.isMemoryOnly) return;
+    try {
+      const kind = kindOfSync(this.folder);
+      if (kind === "link" || kind === "file") return;
+      if (kind === "missing") mkdirSync(this.folder);
+      if (kindOfSync(this.folder) !== "dir") return;
+      if (kindOfSync(join(this.folder, LOCAL_FILE)) === "link") return;
+      try {
+        writeFileSync(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+    } catch {
+      return; // nothing more to do while the session ends
+    }
+    // the sets the file already has are in its own pending list
+    const later: PlannedWrite[] = this.waiting
+      .filter((w) => !w.given)
+      .map(
+        (w) => () => (w.value === undefined ? { removed: [w.id] } : { patch: { [w.id]: w.value } }),
+      );
+    this.file.flushSync(later);
+  }
+
+  private async setNow(queued: QueuedSet): Promise<void> {
+    const { id, value } = queued;
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
       // the file wasn't usable when it was read: read it again (the user may have fixed it)
@@ -144,6 +205,7 @@ export class ProjectLocalPrefs {
       this.file = again.file;
     }
     try {
+      queued.given = true;
       if (value === undefined) await this.file.remove(id);
       else await this.file.set(id, value);
     } catch (e) {

@@ -409,7 +409,9 @@ describe("the project calls (plan Task 10)", () => {
   });
 
   it("with no project open: applyOperation answers noProject, setLocalPref rejects", async () => {
-    await start([]);
+    const h = await start([]);
+    // the session-end flush has nothing to write
+    expect(() => h.flushProjectPrefs()).not.toThrow();
     expect(await call("project:applyOperation", ui, set("test.prefs.flag", true))).toEqual({
       problem: { key: "project.write.noProject" },
     });

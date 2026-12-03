@@ -1,9 +1,10 @@
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { lastSession, markCleanExit, markRunning } from "../../src/main/crash-marker.js";
+import { KeyedFile, writeJsonSync } from "../../src/main/keyed-file.js";
 import { endSession, handleSessionEnd } from "../../src/main/session-end.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 
@@ -29,6 +30,7 @@ function deps(calls: string[], over: Partial<Parameters<typeof endSession>[0]> =
   return {
     markCleanExit: () => calls.push("mark"),
     flushSettings: () => calls.push("settings"),
+    flushProjectPrefs: () => calls.push("project"),
     flushDiagnostics: () => calls.push("diagnostics"),
     ...over,
   };
@@ -37,12 +39,12 @@ function deps(calls: string[], over: Partial<Parameters<typeof endSession>[0]> =
 // Electron ends the process as soon as the session-end listeners return, so nothing here awaits:
 // whatever isn't done when emit() returns would never happen on Windows.
 describe("Windows logoff and shutdown (session-end)", () => {
-  it("on Windows, marks a clean exit, then writes settings and the log, all before emit returns", () => {
+  it("on Windows, marks a clean exit, then writes settings, project prefs and the log, all before emit returns", () => {
     const win = new EventEmitter();
     const calls: string[] = [];
     handleSessionEnd({ platform: "win32", window: win, ...deps(calls) });
     win.emit("session-end");
-    expect(calls).toEqual(["mark", "settings", "diagnostics"]);
+    expect(calls).toEqual(["mark", "settings", "project", "diagnostics"]);
   });
 
   it("on Linux and macOS it adds no listener (will-quit and SIGTERM cover them)", () => {
@@ -61,7 +63,10 @@ describe("Windows logoff and shutdown (session-end)", () => {
     expect(() =>
       endSession(deps(calls, { markCleanExit: boom, flushSettings: boom })),
     ).not.toThrow();
-    expect(calls).toEqual(["diagnostics"]);
+    expect(calls).toEqual(["project", "diagnostics"]);
+    calls.length = 0;
+    endSession(deps(calls, { flushProjectPrefs: boom }));
+    expect(calls).toEqual(["mark", "settings", "diagnostics"]);
   });
 
   it("with the real marker and settings: by the time emit returns, the next launch sees no crash and the settings and state are on disk", async () => {
@@ -81,6 +86,7 @@ describe("Windows logoff and shutdown (session-end)", () => {
       window: win,
       markCleanExit: () => markCleanExit(userData),
       flushSettings: () => settings.flushSync({ lastProject: "/p" }),
+      flushProjectPrefs: () => {},
       flushDiagnostics: () => {},
     });
     expect(lastSession(userData, []).crashed).toBe(true); // what a logoff leaves today
@@ -143,5 +149,91 @@ describe("SettingsService.flushSync", () => {
     settings.flushSync();
     expect(readJson(dir, "settings.json").values).not.toHaveProperty(SCALE);
     await r;
+  });
+});
+
+describe("KeyedFile.flushSync", () => {
+  it("re-runs a queued update's plan on the values the earlier queued writes give", async () => {
+    const dir = tempDir();
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values: { "test.a.count": 1, "test.a.gone": true } }),
+    );
+    const { file } = await KeyedFile.load(dir, "settings.json");
+    const seen: Record<string, unknown>[] = [];
+    const writes = [
+      file.set("test.a.count", 5),
+      // what an import does: works out its write from the values as they are when it runs
+      file.update((values) => {
+        seen.push({ ...values });
+        return {
+          patch: { "test.a.next": (values["test.a.count"] as number) + 1 },
+          removed: ["test.a.gone"],
+          result: "done",
+        };
+      }),
+      file.update(() => {
+        throw new Error("a caller's bug");
+      }),
+    ];
+    file.flushSync();
+    // the plan ran on the values with the queued set applied, not on the values at load
+    expect(seen[0]).toEqual({ "test.a.count": 5, "test.a.gone": true });
+    expect(readJson(dir, "settings.json").values).toEqual({ "test.a.count": 5, "test.a.next": 6 });
+    const [, updated, threw] = await Promise.allSettled(writes);
+    expect(updated).toEqual({ status: "fulfilled", value: "done" });
+    expect(threw?.status).toBe("rejected");
+  });
+});
+
+describe("writeJsonSync on a busy file (Windows: an antivirus scanner or indexer holds it)", () => {
+  const busy = (code: string) => Object.assign(new Error(code), { code });
+  /** The real writes, a rename that fails `fails` times with `code`, and a recorded wait. */
+  function io(fails: number, code = "EBUSY") {
+    const waits: number[] = [];
+    let renames = 0;
+    return {
+      waits,
+      renames: () => renames,
+      io: {
+        renameSync: (from: string, to: string) => {
+          renames++;
+          if (renames <= fails) throw busy(code);
+          renameSync(from, to);
+        },
+        sleepSync: (ms: number) => {
+          waits.push(ms);
+        },
+      },
+    };
+  }
+
+  it("retries the rename a few times, briefly, then writes", () => {
+    const dir = tempDir();
+    for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+      const t = io(2, code);
+      expect(writeJsonSync(dir, "state.json", { code }, t.io)).toBe(true);
+      expect(readJson(dir, "state.json")).toEqual({ code });
+      expect(t.waits).toHaveLength(2);
+    }
+  });
+
+  it("gives up after a bounded wait: false, the old file whole, no temp file left", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "state.json"), '{"old":true}');
+    const t = io(Number.POSITIVE_INFINITY);
+    expect(writeJsonSync(dir, "state.json", { old: false }, t.io)).toBe(false);
+    expect(t.renames()).toBeLessThanOrEqual(4);
+    expect(t.waits.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(200);
+    expect(readJson(dir, "state.json")).toEqual({ old: true });
+    expect(readdirSync(dir)).toEqual(["state.json"]);
+  });
+
+  it("any other error is not retried", () => {
+    const dir = tempDir();
+    const t = io(1, "ENOSPC");
+    expect(writeJsonSync(dir, "state.json", {}, t.io)).toBe(false);
+    expect(t.renames()).toBe(1);
+    expect(t.waits).toEqual([]);
   });
 });
