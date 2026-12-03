@@ -26,9 +26,10 @@ export interface ProjectPayload {
       keeps the prefs it has, as it keeps the last good project. */
   prefs?: Record<string, unknown>;
   /** How many of the app's own writes to project.json (`project.applyOperation`) had finished
-      when this payload's files were read, counted per open. A payload read before the newest
+      before this payload's files were read, counted per open. A payload read before the newest
       write the page has had answered is older than what the page shows: its `prefs` are not
-      used (a reload read after that write always follows). Absent on a payload that read nothing. */
+      used. Main asks for a reload after every write and tries a failed one once more; if that
+      fails too, the next change to the files reloads. Absent on a payload that read nothing. */
   writes?: number;
 }
 

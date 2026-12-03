@@ -99,6 +99,10 @@ export class ProjectSession {
   private send: (p: ProjectPayload) => void = () => {};
   /** The app's own writes to project.json that have finished (`noteWrite`); see `ProjectPayload.writes`. */
   private writes = 0;
+  /** `writes` as of the last payload that read the files: the writes the page has a read after. */
+  private readWrites = 0;
+  /** The write count a failed reload was last tried again for (once per count). */
+  private retriedFor = -1;
 
   private constructor(readonly dir: string) {}
 
@@ -271,6 +275,7 @@ export class ProjectSession {
       if (this.closed || this.gone) return;
       this.remember(loaded);
       this.watchFails = 0;
+      this.readWrites = writes;
       this.send({
         dir: this.dir,
         name: basename(this.dir),
@@ -282,11 +287,17 @@ export class ProjectSession {
         writes,
       });
     } catch (e) {
-      // A reload that throws is reported and NOT retried: the next file change tries again.
+      // A reload that throws is reported. It is tried once more only when the page is owed a read
+      // after one of the app's writes (it may be holding back prefs read before it); otherwise
+      // the next file change tries again.
       if (this.closed) return;
       if (!(await exists(this.dir, "dir"))) return this.goneNow();
       const why = e instanceof Error ? e.message : String(e);
       this.report(`Couldn't reload the project: ${why}`, changedNow);
+      if (this.writes > this.readWrites && this.retriedFor !== this.writes) {
+        this.retriedFor = this.writes;
+        this.changed.add("project.json");
+      }
     } finally {
       this.running = false;
       if (!this.closed && !this.gone && this.changed.size > 0) this.schedule();
@@ -326,8 +337,8 @@ export class ProjectSession {
   /**
    * The app has just written project.json (an operation, its undo or redo): numbers the write
    * and asks for a reload, which reads the file after it. So a payload read before the write
-   * (its `writes` is lower) is always followed by one read after it, even if the watcher misses
-   * the event.
+   * (its `writes` is lower) is followed by one read after it even if the watcher misses the
+   * event; a reload that fails then is tried once more (see `flush`).
    */
   noteWrite(): number {
     this.writes++;

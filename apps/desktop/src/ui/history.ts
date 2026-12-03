@@ -163,8 +163,9 @@ export function onOperationApplied(fn: (call: OperationCall) => void): Unregiste
 /**
  * True when a project payload was read before the newest write main has answered (its `writes`,
  * see `ProjectPayload.writes`, is lower): what it read is older than what the page already shows,
- * such as the value an Undo just wrote. Its project values must not be used; main always sends a
- * reload read after that write. False for a payload that doesn't say (it read nothing).
+ * such as the value an Undo just wrote. Its project values must not be used; main asks for a
+ * reload after that write (tried once more if it fails). False for a payload that doesn't say
+ * (it read nothing).
  */
 export function readBeforeLatestWrite(writes: number | undefined): boolean {
   return writes !== undefined && writes < latestWrite;

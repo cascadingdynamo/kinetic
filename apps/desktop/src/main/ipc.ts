@@ -577,11 +577,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     const pref = op.payload as { id?: unknown; value?: unknown } | null;
     if (op.type === "setProjectPref" && typeof pref?.id === "string")
       checkScopedWrite("project", pref.id, "value" in pref ? { value: pref.value } : undefined);
-    const dir = session?.dir;
+    // the open the call was asked in, not just its folder: after a close and an open of the same
+    // folder the page has a new, empty history, so a change still queued from before would be
+    // written where no Undo can take it back (hard rule 3)
+    const opened = session;
     const run = projectWrites.then(async () => {
       const s = session;
-      if (!dir || !s || s.dir !== dir)
-        return { problem: { key: "project.write.noProject" as const } };
+      if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
+      const dir = s.dir;
       // hard rule 3: the undo of this change must pass the same check as this change
       const r = await applyProjectOperation(dir, op, {}, (inverse) => {
         const p = inverse.payload as { id?: unknown; value?: unknown } | null;

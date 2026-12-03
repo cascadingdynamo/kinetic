@@ -22,6 +22,18 @@ import {
 import type { ProjectPayload } from "../../src/shared/bridge.js";
 import { ipcMessage, isProjectError } from "../../src/shared/project-error.js";
 
+// the real loader, which a test can wrap once (`vi.mocked(loadProjectFolder).mockImplementationOnce`)
+// to act while a reload's read is in flight
+vi.mock("../../src/main/project-folder.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../src/main/project-folder.js")>();
+  return { ...real, loadProjectFolder: vi.fn(real.loadProjectFolder) };
+});
+const realLoad = (
+  await vi.importActual<typeof import("../../src/main/project-folder.js")>(
+    "../../src/main/project-folder.js",
+  )
+).loadProjectFolder;
+
 const fx = (name: string): string => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url));
 const temps: string[] = [];
 afterEach(() => {
@@ -374,6 +386,44 @@ describe("ProjectSession watching", () => {
     expect(reloads(got)).toHaveLength(1);
     expect(reloads(got)[0]?.writes).toBe(2);
     expect(reloads(got)[0]?.changed).toEqual(["project.json"]);
+  });
+
+  it("a write that ends while a reload reads: that payload counts as older, and another reload follows", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { got, s } = await openCopy();
+    s.noteWrite(); // write 1 asks for a reload
+    vi.mocked(loadProjectFolder).mockImplementationOnce(async (dir) => {
+      const loaded = await realLoad(dir);
+      s.noteWrite(); // write 2 ends after the read: the payload must not claim it
+      return loaded;
+    });
+    await until("two reloads", () => reloads(got).length >= 2);
+    expect(reloads(got).map((p) => p.writes)).toEqual([1, 2]);
+  });
+
+  it("a reload that fails after a write is tried once more, not again and again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { got, s } = await openCopy();
+    vi.mocked(loadProjectFolder).mockRejectedValueOnce(new Error("busy"));
+    s.noteWrite();
+    await until("the retried reload", () => reloads(got).some((p) => p.load !== null));
+    expect(reloads(got).map((p) => [p.load === null, p.writes])).toEqual([
+      [true, undefined],
+      [false, 1],
+    ]);
+
+    // failing twice: one retry, then nothing until the next change
+    vi.mocked(loadProjectFolder)
+      .mockRejectedValueOnce(new Error("busy"))
+      .mockRejectedValueOnce(new Error("busy"));
+    s.noteWrite();
+    await until("two failed reloads", () => reloads(got).length >= 4);
+    await until("nothing left to reload", idle);
+    expect(
+      reloads(got)
+        .slice(2)
+        .map((p) => p.load),
+    ).toEqual([null, null]);
   });
 
   it("close stops the watching: no payload after close", async () => {

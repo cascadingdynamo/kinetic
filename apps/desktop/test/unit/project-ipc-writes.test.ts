@@ -1,0 +1,124 @@
+/**
+ * `project:applyOperation` in main (`ipc.ts`) writes only to the project open when the call
+ * arrived (hard rule 3). A change asked for while project A was open, still queued behind an
+ * earlier write when A is closed and the same folder opened again, belongs to no history of the
+ * new open (the page cleared it), so it is refused as "no project", never written where no Undo
+ * can take it back. The project session and the file write are faked; the handlers are real.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+type Handler = (e: unknown, ...args: unknown[]) => unknown;
+const handlers = new Map<string, Handler>();
+
+vi.mock("electron", () => ({
+  ipcMain: {
+    handle: (channel: string, fn: Handler) => handlers.set(channel, fn),
+    removeHandler: (channel: string) => handlers.delete(channel),
+    on: () => {},
+    removeAllListeners: () => {},
+  },
+  BrowserWindow: { fromWebContents: () => undefined },
+  clipboard: { writeText: () => {} },
+  dialog: {},
+  shell: {},
+}));
+
+/** A session that opens at once (no bundling) and counts its writes as the real one does. */
+vi.mock("../../src/main/project-session.js", () => {
+  class FakeSession {
+    private writes = 0;
+    constructor(readonly dir: string) {}
+    static async open(dir: string, send: (p: unknown) => void) {
+      send({ dir, name: "p", load: {}, problems: [], changed: [], reason: "open", writes: 0 });
+      return new FakeSession(dir);
+    }
+    noteWrite() {
+      return ++this.writes;
+    }
+    close() {}
+  }
+  return { ProjectSession: FakeSession };
+});
+
+/** Each write waits until the test lets it finish. */
+const writes: { dir: string; finish: () => void }[] = [];
+vi.mock("../../src/main/project-write.js", () => ({
+  applyProjectOperation: vi.fn(
+    (dir: string) =>
+      new Promise((resolve) =>
+        writes.push({
+          dir,
+          finish: () => resolve({ inverse: { type: "setProjectPref", payload: { id: "a.b.c" } } }),
+        }),
+      ),
+  ),
+}));
+
+const { registerBridgeHandlers } = await import("../../src/main/ipc.js");
+const { SettingsService, SettingsStores } = await import("../../src/main/settings.js");
+
+let home: string;
+let project: string;
+let dispose: () => void;
+const mainFrame = {};
+const wc = { mainFrame, isDestroyed: () => false, send: () => {} };
+const ui = { sender: wc, senderFrame: mainFrame };
+const call = (channel: string, ...args: unknown[]) => {
+  const h = handlers.get(channel);
+  if (!h) throw new Error(`no handler ${channel}`);
+  return Promise.resolve().then(() => h(ui, ...args));
+};
+const set = (value: unknown) => ({ type: "setProjectPref", payload: { id: "test.a.b", value } });
+/** Lets queued promise callbacks run (the handler's queue), without any timer. */
+const turn = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+
+beforeEach(async () => {
+  handlers.clear();
+  writes.length = 0;
+  home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
+  project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
+  const service = new SettingsService(await SettingsStores.load(home, {}));
+  const h = registerBridgeHandlers({
+    settings: service,
+    settingsNotices: [],
+    getWindow: () => ({ isDestroyed: () => false, webContents: wc }) as never,
+  });
+  dispose = () => h.dispose();
+});
+afterEach(() => {
+  dispose();
+  rmSync(home, { recursive: true, force: true });
+  rmSync(project, { recursive: true, force: true });
+});
+
+describe("project:applyOperation and the open project", () => {
+  it("each write is numbered within its open", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const first = call("project:applyOperation", set(1));
+    await turn();
+    writes[0]?.finish();
+    expect(await first).toMatchObject({ write: 1 });
+  });
+
+  it("a change asked for before the same folder was opened again is refused, not written", async () => {
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    const first = call("project:applyOperation", set(1));
+    await turn();
+    // asked while the first open is current, queued behind the first write
+    const second = call("project:applyOperation", set(2));
+    await turn();
+    await call("project:close");
+    expect(await call("project:open", project)).toEqual({ ok: true });
+    writes[0]?.finish();
+    await first;
+    await turn();
+    expect(writes).toHaveLength(1); // the second change never reached the file
+    for (const w of writes) w.finish();
+    expect(await second).toEqual({ problem: { key: "project.write.noProject" } });
+  });
+});
