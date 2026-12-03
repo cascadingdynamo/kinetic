@@ -745,12 +745,14 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
       )) as Rect,
     };
   }
-  /** The chip starts after the last shown tab: inside the strip, left of the More button. */
+  /** The chip starts after the last shown tab: inside the strip, no further right than the More button (the fit fills to it, within its 0.5px slack). */
   function expectChipPlaced(chip: Rect | null, g: Awaited<ReturnType<typeof geometry>>) {
     expect(chip, "the chip is drawn").not.toBeNull();
     const c = chip as Rect;
     expect(c.x, "the chip starts in the strip").toBeGreaterThanOrEqual(g.strip.x - 0.5);
-    expect(c.x, "the chip starts left of the More button").toBeLessThan(g.more.x);
+    expect(c.x, "the chip starts no further right than the More button").toBeLessThanOrEqual(
+      g.more.x + 0.5,
+    );
     expect(Math.abs(c.x - (g.last.x + g.last.w)), "after the last shown tab").toBeLessThanOrEqual(
       1,
     );
