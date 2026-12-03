@@ -52,6 +52,17 @@ export const INPUT_WAIT_MS = 10_000;
 export const OPEN_WAIT_MS = 20_000;
 
 /**
+ * The bound on a launched page's first drawn frame: `launchApp` waits for it before it returns.
+ * Until Chromium's GPU process is up, the page draws nothing (no animation frames, no resize
+ * observers, no canvas commits) while its scripts and the DOM carry on. From a cold disk that
+ * took 5 to 9 s on GitHub's Ubuntu runners, and over 10 s on a degraded one (issue #77), which
+ * failed tests whose own bounds started counting inside the stall. 30 s, as the render host's
+ * cold-start limit for the same wait (docs/guide/rendering.md). Like the others, it only decides
+ * how long a real failure takes to report.
+ */
+export const FIRST_FRAME_WAIT_MS = 30_000;
+
+/**
  * True once no animation or transition in the page is still running (infinite ones, such as a
  * spinner, never finish and are not counted): what a screenshot waits for instead of a delay.
  */
@@ -156,6 +167,8 @@ export async function launchApp(o: {
   openTimeoutMs?: number;
   /** Test of the harness only: the app gets `folder` this much later, as a slow open would. */
   openDelayMs?: number;
+  /** Test of the harness only: its GPU process is held this long at its start (Linux). */
+  gpuHoldMs?: number;
 }): Promise<AppHarness> {
   const ownDir = o.userDataDir === undefined;
   const userDataDir = o.userDataDir ?? newProfileDir();
@@ -166,6 +179,7 @@ export async function launchApp(o: {
   const driver = await startDriver({
     script: "test-app-driver.cjs",
     ...(o.args ? { args: o.args } : {}),
+    ...(o.gpuHoldMs ? { gpuHoldMs: o.gpuHoldMs } : {}),
     env: {
       // golden shots must not move with the latest git tag (the status bar shows the version)
       KINETIC_TEST_APP_VERSION: "0.0.0-test",
@@ -201,9 +215,9 @@ export async function launchApp(o: {
     unsettled = true;
     driver.call({ cmd: "input", ev }).catch(() => {});
   };
-  const barrier = () => {
+  const barrier = (timeoutMs = INPUT_WAIT_MS) => {
     unsettled = false;
-    return driver.call({ cmd: "barrier", timeoutMs: INPUT_WAIT_MS });
+    return driver.call({ cmd: "barrier", timeoutMs });
   };
   const input = (ev: AppInput) => {
     if (held) after(() => send(ev));
@@ -327,11 +341,21 @@ export async function launchApp(o: {
       dropOwnDir();
     },
   };
-  if (o.folder) {
-    // The project opens a moment after the page loads; until then the start screen is up and
-    // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
-    // with its error. Its own bound: the first open bundles the project (see OPEN_WAIT_MS).
-    try {
+  try {
+    // The first frame, before anything else: until the GPU process is up the page draws
+    // nothing, and every wait after this one assumes a page that draws (see FIRST_FRAME_WAIT_MS).
+    // A launch without test hooks has no barrier; its tests only read the DOM.
+    if (o.testHooks !== false) {
+      await barrier(FIRST_FRAME_WAIT_MS).catch((e: unknown) => {
+        throw new Error(
+          `launch: the page drew no frame within ${FIRST_FRAME_WAIT_MS}ms (${(e as Error).message})`,
+        );
+      });
+    }
+    if (o.folder) {
+      // The project opens a moment after the page loads; until then the start screen is up and
+      // the editor behind it ignores input. A folder that cannot open leaves the start screen up,
+      // with its error. Its own bound: the first open bundles the project (see OPEN_WAIT_MS).
       await harness.waitFor(
         "!document.querySelector('[data-start-screen]') || !!document.querySelector('[data-start-error]')",
         {
@@ -339,11 +363,11 @@ export async function launchApp(o: {
           timeoutMs: o.openTimeoutMs ?? OPEN_WAIT_MS,
         },
       );
-    } catch (e) {
-      // the caller never gets the harness, so nothing else would quit this app
-      await harness.quit().catch(() => {});
-      throw e;
     }
+  } catch (e) {
+    // the caller never gets the harness, so nothing else would quit this app
+    await harness.quit().catch(() => {});
+    throw e;
   }
   return harness;
 }

@@ -1,7 +1,11 @@
 // Runs the integration tests several times while every core is busy, to shake out races that
 // only show under load (issue #26). Local only; CI never runs it.
 // Usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G]
+//        [--gpu-delay S]
 //   --load N        busy loops to run (default: one per core); 0 runs without load
+//   --gpu-delay S   hold every Electron's GPU process S seconds at its start (Linux), as a cold
+//                   disk on a CI runner does: the page draws no frame until then (issue #77).
+//                   Default 0
 //   --runs R        how many times to run the tests (default 3); every run is reported
 //   --min-mem-gb G  refuse to start, or to start another run, with less memory available
 //                   (default 2.5); 0 turns the check off
@@ -24,11 +28,11 @@ import { killRecorded } from "./test-integration.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const GB = 2 ** 30;
 const USAGE =
-  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G]";
+  "usage: npm run test:integration:stress -- [files...] [--load N] [--runs R] [--min-mem-gb G] [--gpu-delay S]";
 
 /** Reads the command line. Throws a message naming the bad option. */
 export function parseArgs(argv, { cpus }) {
-  const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, selfTest: false };
+  const opts = { files: [], load: cpus, runs: 3, minMemGb: 2.5, gpuDelay: 0, selfTest: false };
   const number = (name, raw, { min, integer }) => {
     const n = Number(raw);
     if (
@@ -59,9 +63,15 @@ export function parseArgs(argv, { cpus }) {
     if (name === "--load") opts.load = number(name, raw, { min: 0, integer: true });
     else if (name === "--runs") opts.runs = number(name, raw, { min: 1, integer: true });
     else if (name === "--min-mem-gb") opts.minMemGb = number(name, raw, { min: 0, integer: false });
+    else if (name === "--gpu-delay") opts.gpuDelay = number(name, raw, { min: 0, integer: false });
     else throw new Error(`unknown option ${name}`);
   }
   return opts;
+}
+
+/** The environment of each run: the GPU delay, when asked for, for the Electron harness. */
+export function runEnv(env, opts) {
+  return opts.gpuDelay > 0 ? { ...env, KINETIC_TEST_GPU_DELAY_S: String(opts.gpuDelay) } : env;
 }
 
 /**
@@ -240,7 +250,8 @@ if (isMain(import.meta.url)) {
     w.on("exit", () => workers.delete(w));
   }
   report("started");
-  console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s), ${mem.message}`);
+  const gpu = opts.gpuDelay > 0 ? `, GPU process ${opts.gpuDelay} s late` : "";
+  console.log(`stress: ${opts.load} busy loop(s), ${opts.runs} run(s)${gpu}, ${mem.message}`);
 
   let passed = 0;
   let done = 0;
@@ -257,6 +268,7 @@ if (isMain(import.meta.url)) {
     const t0 = Date.now();
     child = spawn(process.execPath, [command, ...opts.files], {
       stdio: "inherit",
+      env: runEnv(process.env, opts),
       // its own process group, so a stop reaches the wrapper and kwin. vitest and Electron run
       // in the wrapper's own detached group: the wrapper ends it on SIGTERM, and killGroup
       // finds it through the wrapper's state file for a SIGKILL.

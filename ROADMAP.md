@@ -29,7 +29,8 @@ Smaller work, built in parallel, shipped as one release.
 - **Drag and dock** from the approved prototype, with the built-in safe-zone library. Branch `drag-dock`; Part of [#8](https://github.com/cascadingdynamo/kinetic/issues/8).
 - **Settings registry** ([#22](https://github.com/cascadingdynamo/kinetic/issues/22)) and **strings file** ([#21](https://github.com/cascadingdynamo/kinetic/issues/21)) with the approved copy guide. Branch `settings-strings`, which brings in the copy guide (branch docs/copy-guide). Its later tasks wait for drag and dock to merge.
 - **Windows CI for the dev tooling** ([#39](https://github.com/cascadingdynamo/kinetic/issues/39)): a `windows-latest` job when tooling files change, and the Windows bugs it found (hooks never installed, CRLF checkouts, the lock CLI's arguments, a renamed project folder going unnoticed). Branch `ci/windows-tooling`, PR [#80](https://github.com/cascadingdynamo/kinetic/pull/80) (merged).
-- **Windows-parity fixes** found by the PR #80 review: "Open in editor" starts VS Code's `code.cmd` ([#82](https://github.com/cascadingdynamo/kinetic/issues/82)), a Windows logoff or shutdown no longer shows "closed unexpectedly" ([#83](https://github.com/cascadingdynamo/kinetic/issues/83)), and an export removes the `.partial` a killed export left ([#84](https://github.com/cascadingdynamo/kinetic/issues/84)). Branch `fix/windows-parity`.
+- **Windows-parity fixes** found by the PR #80 review ([#82](https://github.com/cascadingdynamo/kinetic/issues/82), [#83](https://github.com/cascadingdynamo/kinetic/issues/83), [#84](https://github.com/cascadingdynamo/kinetic/issues/84)): done, shipped in v0.6.6.
+- **Test reliability, part 2** (side stream): the integration failure on main CI for a tree that passed on its PR ([#77](https://github.com/cascadingdynamo/kinetic/issues/77)), and the rest of [#26](https://github.com/cascadingdynamo/kinetic/issues/26): no vitest poll on its 1 s default, the crash-test and render-host sleeps replaced by real barriers, the Space-toggle test checked under stress. Branch `fix/test-reliability-2`; plan `docs/superpowers/plans/2026-12-03-test-reliability-2.md`.
 
 ## Next, in this order
 
@@ -39,7 +40,7 @@ Smaller work, built in parallel, shipped as one release.
 2. **M7 AI, part 1: the MCP server.** An agent can read, edit, check and render a project through the same operations the UI uses, with the app open or not. The AI milestone is split and this half is pulled forward, because it is also the best way for an agent to test the app. Agent permissions are decided in its design (#22 comments; approvals as inline cards, [#23](https://github.com/cascadingdynamo/kinetic/issues/23)).
 3. **Finish half-done work and small follow-ups** (smaller work):
    - Half done, with parts shipped:
-     - [#26](https://github.com/cascadingdynamo/kinetic/issues/26) Test reliability: the `vi.waitFor` default guard (Task 5), remaining opt-out debts, hermetic tests.
+     - [#26](https://github.com/cascadingdynamo/kinetic/issues/26) Test reliability: the `vi.waitFor` guard and the opt-out debts are in part 2 (Now); hermetic tests are left.
      - [#27](https://github.com/cascadingdynamo/kinetic/issues/27) Updater: update metadata ships with releases; the updater needs a design talk, then a build.
      - [#8](https://github.com/cascadingdynamo/kinetic/issues/8) User-made safe zones: the built-in library ships with drag and dock; the editor and fit vs cover are left.
    - Small follow-ups, nothing shipped yet:

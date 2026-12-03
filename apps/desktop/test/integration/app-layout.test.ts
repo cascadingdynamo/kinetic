@@ -38,6 +38,11 @@ function dblclick(a: AppHarness, x: number, y: number) {
   }
 }
 const shots = process.env.KINETIC_LOOK_SHOTS;
+/**
+ * Every toast the page has raised: a notice shown at launch can time out (TOAST_MS) before the
+ * launch's first-frame wait is over, so launch notices are read here, not on the screen.
+ */
+const RAISED = "window.__kineticTest.toasts()";
 async function shot(a: AppHarness, name: string) {
   if (!shots) return;
   await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
@@ -188,10 +193,7 @@ describe.each([
     );
     const a = await start(dir);
     expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
-    await until(
-      a,
-      `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("saved layout couldn't be read"))`,
-    );
+    await until(a, `${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`);
   });
 
   it("an old saved layout with a problems panel restores it as checks", async () => {
@@ -239,19 +241,18 @@ describe.each([
       await a.ui(`document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.textContent`),
     ).toContain("Live Checks");
     // The saved layout was kept, not replaced by the Edit preset plus a notice.
-    expect(
-      await a.ui(
-        `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("saved layout couldn't be read"))`,
-      ),
-    ).toBe(false);
+    expect(await a.ui(`${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`)).toBe(
+      false,
+    );
   });
 
   it("an unreadable settings file is reset with a notice, shown once", async () => {
     const dir = tmpUserData();
     writeFileSync(join(dir, "settings.json"), "{ not json");
     const a = await start(dir);
-    const NOTICE = `[...document.querySelectorAll('.k-toast-text')].filter(t => t.textContent.includes("Settings were unreadable"))`;
-    await until(a, `${NOTICE}.length === 1`);
+    const NOTICE = `${RAISED}.filter((t) => t.includes("Settings were unreadable"))`;
+    await until(a, `${NOTICE}.length >= 1`);
+    expect(await a.ui(`${NOTICE}.length`)).toBe(1);
     expect(await a.ui("window.kinetic.settings.notice()")).toBeNull();
   });
 
@@ -267,7 +268,7 @@ describe.each([
         const a = await start(dir);
         await until(
           a,
-          `[...document.querySelectorAll('.k-toast-text')].some(t => t.textContent.includes("Settings couldn't be read (permission denied)"))`,
+          `${RAISED}.some((t) => t.includes("Settings couldn't be read (permission denied)"))`,
         );
         expect(await a.ui("window.kinetic.settings.get().then(s => s.uiScale)")).toBe(1);
       } finally {

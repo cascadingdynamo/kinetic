@@ -11,6 +11,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
 } from "./app-harness.js";
+import { gpuHoldMs } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -253,11 +254,29 @@ describe("app harness", () => {
       launchApp({
         size: [1280, 800],
         folder: EXAMPLE_PROJECT,
-        openDelayMs: 4000,
+        // past the launch's first-frame wait, which a held GPU process (--gpu-delay) stretches
+        openDelayMs: 4000 + gpuHoldMs(process.env),
         openTimeoutMs: 500,
       }),
     ).rejects.toThrow(/waitFor\(the launch folder handled .*\): still false after 500ms/);
   });
+
+  // Issue #77: on a CI runner whose cold disk kept the GPU process waiting, the page drew no frame
+  // for over 10 s after launch, and the first waits of three files failed inside that stall
+  // ("barrier marker 1 was handled but no frame was drawn within 10000ms"). Held longer than
+  // INPUT_WAIT_MS, as there: the launch must not return before the page draws.
+  it.skipIf(process.platform !== "linux")(
+    "launch returns a page that draws, even when the GPU process is held past INPUT_WAIT_MS",
+    async () => {
+      const hold = INPUT_WAIT_MS + 2000;
+      const t = Date.now();
+      app = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT, gpuHoldMs: hold });
+      expect(Date.now() - t).toBeGreaterThanOrEqual(hold); // it waited for the first frame
+      const after = Date.now();
+      await app.settle();
+      expect(Date.now() - after).toBeLessThan(INPUT_WAIT_MS);
+    },
+  );
 
   it("a renderer crash during settle fails it by name, and later settles still work", async () => {
     const a = await start();
@@ -298,7 +317,7 @@ describe("app harness", () => {
       Object.defineProperty(i, "page", { get: () => (++reads === 2 ? "a-new-page" : real) });
       return true; })()`);
     const { error } = await settleOutcome(a);
-    expect(error).toMatch(/settle: the page was reloaded after marker 1 was counted/);
+    expect(error).toMatch(/settle: the page was reloaded after marker \d+ was counted/);
     await a.settle();
   });
 });

@@ -12,7 +12,7 @@ import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as stress from "../test-integration-stress.mjs";
 
-const { parseArgs, memoryVerdict, finalCode } = stress;
+const { parseArgs, memoryVerdict, finalCode, runEnv } = stress;
 const RUNNER = join(dirname(fileURLToPath(import.meta.url)), "..", "test-integration-stress.mjs");
 const GB = 2 ** 30;
 
@@ -23,6 +23,7 @@ describe("parseArgs", () => {
       load: 8,
       runs: 3,
       minMemGb: 2.5,
+      gpuDelay: 0,
       selfTest: false,
     });
   });
@@ -37,10 +38,20 @@ describe("parseArgs", () => {
       load: 2,
       runs: 5,
       minMemGb: 0,
+      gpuDelay: 0,
       selfTest: false,
     });
     expect(parseArgs(["--self-test"], { cpus: 4 }).selfTest).toBe(true);
     expect(parseArgs(["--load", "0"], { cpus: 4 }).load).toBe(0);
+    expect(parseArgs(["--gpu-delay", "12"], { cpus: 4 }).gpuDelay).toBe(12);
+    expect(parseArgs(["--gpu-delay=1.5"], { cpus: 4 }).gpuDelay).toBe(1.5);
+  });
+
+  it("passes the GPU delay to each run only when asked for", () => {
+    const env = { PATH: "/bin" };
+    expect(runEnv(env, { gpuDelay: 0 })).toBe(env);
+    expect(runEnv(env, { gpuDelay: 12 })).toEqual({ PATH: "/bin", KINETIC_TEST_GPU_DELAY_S: "12" });
+    expect(() => parseArgs(["--gpu-delay", "-1"], { cpus: 4 })).toThrow(/--gpu-delay/);
   });
 
   it("rejects bad numbers and unknown options with a message", () => {

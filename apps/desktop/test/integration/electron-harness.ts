@@ -1,6 +1,6 @@
 /** Builds the desktop bundles plus the test driver, launches Electron and sends it commands. */
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -42,8 +42,65 @@ export function displayHint(stderr: string, env: Record<string, string | undefin
   return `\n(no display: ${v("DISPLAY")} ${v("WAYLAND_DISPLAY")}; see docs/guide/rendering.md, Tests)`;
 }
 
+/**
+ * How long to hold Chromium's GPU process at its start: the stress mode's --gpu-delay (the
+ * KINETIC_TEST_GPU_DELAY_S variable, in seconds), else `holdMs`. Until the GPU process runs, the
+ * page draws no frame, as on a CI runner whose cold disk keeps the GPU process waiting (issue
+ * #77). Linux only; 0 elsewhere.
+ */
+export function gpuHoldMs(env: Record<string, string | undefined>, holdMs = 0): number {
+  if (process.platform !== "linux") return 0;
+  const s = env.KINETIC_TEST_GPU_DELAY_S;
+  if (s === undefined || s === "") return holdMs;
+  if (!/^\d+(\.\d+)?$/.test(s))
+    throw new Error(`KINETIC_TEST_GPU_DELAY_S must be seconds, got ${s}`);
+  return Math.max(holdMs, Number(s) * 1000);
+}
+
+/**
+ * Lets the GPU processes under the Electron browser process `pid` go on: `--gpu-startup-dialog`
+ * stops one at its start until it gets SIGUSR1. Chromium starts it through a helper process, so
+ * it is found by ancestry, not as a direct child. Returns how many it let go.
+ */
+export function releaseGpu(pid: number): number {
+  const parent = new Map<number, number>();
+  const gpu: number[] = [];
+  for (const d of readdirSync("/proc")) {
+    if (!/^\d+$/.test(d)) continue;
+    try {
+      // the parent pid is the field after the state, after the parenthesised name
+      const stat = readFileSync(`/proc/${d}/stat`, "utf8");
+      parent.set(Number(d), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
+      if (readFileSync(`/proc/${d}/cmdline`, "utf8").includes("--type=gpu-process"))
+        gpu.push(Number(d));
+    } catch {
+      // the process went away while we looked
+    }
+  }
+  let n = 0;
+  for (const g of gpu) {
+    let p = parent.get(g);
+    for (let depth = 0; p !== undefined && p > 1 && p !== pid && depth < 32; depth++)
+      p = parent.get(p);
+    if (p !== pid) continue;
+    try {
+      process.kill(g, "SIGUSR1");
+      n++;
+    } catch {
+      // it went away
+    }
+  }
+  return n;
+}
+
 export async function startDriver(
-  o: { script?: string; env?: Record<string, string>; args?: string[] } = {},
+  o: {
+    script?: string;
+    env?: Record<string, string>;
+    args?: string[];
+    /** Test of the harness only: hold the GPU process at its start this long (see gpuHoldMs). */
+    gpuHoldMs?: number;
+  } = {},
 ): Promise<Driver> {
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
@@ -56,11 +113,22 @@ export async function startDriver(
     if (!given && !process.env.KEEP_TEST_DIAGNOSTICS)
       rmSync(diagDir, { recursive: true, force: true });
   };
+  const hold = gpuHoldMs(process.env, o.gpuHoldMs);
   const child: ChildProcess = spawn(
     electron,
-    [...(o.args ?? []), join(desktopDir, "dist", o.script ?? "test-driver.cjs")],
+    [
+      ...(hold > 0 ? ["--gpu-startup-dialog"] : []),
+      ...(o.args ?? []),
+      join(desktopDir, "dist", o.script ?? "test-driver.cjs"),
+    ],
     { stdio: ["ignore", "pipe", "pipe", "ipc"], env },
   );
+  if (hold > 0) {
+    // the hold: the GPU process waits, held, until this lets it go (work, not a sleep)
+    const gpu = { release: () => releaseGpu(child.pid ?? -1) };
+    const holding = setTimeout(() => gpu.release(), hold);
+    child.once("exit", () => clearTimeout(holding));
+  }
   let err = "";
   child.stderr?.on("data", (d: Buffer) => {
     err += d.toString();
