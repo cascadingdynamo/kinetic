@@ -126,7 +126,7 @@ describe("listSafeZoneSets", () => {
     writeFileSync(outside, JSON.stringify(SET));
     symlinkSync(outside, join(lib, "link.json"));
     expect(await listSafeZoneSets(lib)).toEqual([
-      { file: "link.json", error: "It's a link to a file outside the safe-zones folder." },
+      { file: "link.json", error: "It's a link to a file outside the safe zones folder." },
     ]);
   });
 
@@ -134,8 +134,8 @@ describe("listSafeZoneSets", () => {
     symlinkSync("/dev/zero", join(lib, "zero.json"));
     symlinkSync(root, join(lib, "up.json"));
     const r = await listSafeZoneSets(lib);
-    expect(errorOf(r, "zero.json")).toBe("It's a link to a file outside the safe-zones folder.");
-    expect(errorOf(r, "up.json")).toBe("It's a link to a file outside the safe-zones folder.");
+    expect(errorOf(r, "zero.json")).toBe("It's a link to a file outside the safe zones folder.");
+    expect(errorOf(r, "up.json")).toBe("It's a link to a file outside the safe zones folder.");
   });
 
   it("a loop of links is skipped with its own reason", async () => {
@@ -317,7 +317,7 @@ describe("listSafeZoneSets", () => {
         },
       });
       expect(r).toEqual([
-        { file: "a.json", error: "It's a link to a file outside the safe-zones folder." },
+        { file: "a.json", error: "It's a link to a file outside the safe zones folder." },
       ]);
     });
 
@@ -374,7 +374,7 @@ describe("readSafeZoneFile refuses names that leave the folder", () => {
     const real = lib;
     expect(await readSafeZoneFile(real, name)).toEqual({
       file: name,
-      error: "Its name points outside the safe-zones folder.",
+      error: "Its name points outside the safe zones folder.",
     });
   });
 

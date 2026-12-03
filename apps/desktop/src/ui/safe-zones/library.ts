@@ -137,7 +137,7 @@ export async function loadZoneLibrary(
   } catch (e) {
     if (mine !== latest) return;
     const reason = ipcMessage(e);
-    report(`\0folder\0${reason}`, `Couldn't read the safe-zones folder: ${reason}`);
+    report(`\0folder\0${reason}`, `Couldn't read the safe zones folder: ${reason}`);
     return;
   }
   // A newer load started while this one waited: its result stands, this one is dropped whole.

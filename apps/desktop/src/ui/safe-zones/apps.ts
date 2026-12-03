@@ -18,7 +18,7 @@ import { phonesOf } from "./library.js";
 export interface AppViewer {
   /** The set's id. */
   id: string;
-  /** The viewer's name ("Stories"; "Main feed" when the set names none). */
+  /** The viewer's name ("Stories"; "Main Feed" when the set names none). */
   name: string;
   set: ZoneSet;
 }
@@ -38,7 +38,7 @@ export interface ZoneApp {
 
 const viewerOf = (set: ZoneSet): AppViewer => ({
   id: set.id,
-  name: set.viewer ?? "Main feed",
+  name: set.viewer ?? "Main Feed",
   set,
 });
 

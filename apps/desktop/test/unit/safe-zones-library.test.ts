@@ -207,7 +207,7 @@ describe("the zone registry", () => {
     await loadZoneLibrary(failing);
     await loadZoneLibrary(failing);
     expect(outputText()).toEqual([
-      ["error", "Safe zones", "Couldn't read the safe-zones folder: It's a file, not a folder."],
+      ["error", "Safe zones", "Couldn't read the safe zones folder: It's a file, not a folder."],
     ]);
     expect(zoneSets()).toHaveLength(BUILTIN_SETS.length);
   });

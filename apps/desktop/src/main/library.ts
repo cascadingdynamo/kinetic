@@ -37,8 +37,8 @@ export function safeZonesDir(userData: string): string {
   return path.join(userData, "library", "safe-zones");
 }
 
-const OUTSIDE_NAME = "Its name points outside the safe-zones folder.";
-const OUTSIDE_LINK = "It's a link to a file outside the safe-zones folder.";
+const OUTSIDE_NAME = "Its name points outside the safe zones folder.";
+const OUTSIDE_LINK = "It's a link to a file outside the safe zones folder.";
 const DANGLING = "It's a link to a file that doesn't exist.";
 const LOOP = "It's a link that leads back to itself.";
 const FOLDER = "It's a folder, not a file.";
@@ -251,7 +251,7 @@ export async function listSafeZoneSets(
   } catch (e) {
     const c = code(e);
     if (c === "ENOENT") return [];
-    // Shown as "Couldn't read the safe-zones folder: <message>", like a file's reason.
+    // Shown as "Couldn't read the safe zones folder: <message>", like a file's reason.
     if (c === "ENOTDIR") throw new Error("It's a file, not a folder.");
     if (c === "EACCES" || c === "EPERM")
       throw new Error("Kinetic isn't allowed to open it (permission denied).");
