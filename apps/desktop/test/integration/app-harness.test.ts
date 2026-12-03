@@ -270,6 +270,23 @@ describe("app harness", () => {
     expect(lines).toEqual([]);
   }, 90_000);
 
+  // A full run once failed every launch for three minutes with only "never mounted" and no clue
+  // why: the report now says how the page loaded, what it answers and which processes ran.
+  it("a page that never mounts its shell fails the launch by name, saying what the page did", async () => {
+    const error = await launchApp({ size: [1280, 800], ignoreMountMs: 1000 }).then(
+      async (a) => {
+        await a.quit();
+        return "launched";
+      },
+      (e: unknown) => (e instanceof Error ? e.message : String(e)),
+    );
+    expect(error).toMatch(/^driver did not start: the page loaded but the shell never mounted/);
+    expect(error).toMatch(/load: finished/);
+    // this page did mount (only the signal was ignored), and its answer says so
+    expect(error).toMatch(/page: \{"readyState":"complete","bridge":true,"shell":true/);
+    expect(error).toMatch(/processes: .*Browser/);
+  });
+
   it("a launch logs its first-frame time only when it is over INPUT_WAIT_MS", async () => {
     const lines: string[] = [];
     app = await launchApp({ size: [1280, 800], log: (l) => lines.push(l) });

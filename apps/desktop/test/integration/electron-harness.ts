@@ -168,9 +168,13 @@ export async function startDriver(
   let nextId = 1;
   let started = false;
   await new Promise<void>((resolve, reject) => {
+    // A launch that fails is ended, and rejects only once Electron has exited and its diagnostics
+    // folder is gone: rejected at once, the test file could end (and its worker with it) before
+    // the exit, leaving the folder behind.
+    let failed: string | undefined;
     const t = setTimeout(() => {
+      failed = `driver did not start:\n${err}`;
       child.kill("SIGKILL");
-      reject(new Error(`driver did not start:\n${err}`));
     }, 30000);
     child.on(
       "message",
@@ -183,8 +187,8 @@ export async function startDriver(
       }) => {
         if (m.startError !== undefined && !started) {
           clearTimeout(t);
+          failed = `driver did not start: ${m.startError}\n${err}`;
           child.kill("SIGKILL");
-          reject(new Error(`driver did not start: ${m.startError}\n${err}`));
           return;
         }
         if (m.ready) {
@@ -203,7 +207,10 @@ export async function startDriver(
     child.on("exit", (code) => {
       clearTimeout(t);
       if (!started) dropDiag();
-      const e = new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
+      const e =
+        failed !== undefined
+          ? new Error(failed)
+          : new Error(`electron exited (${code}):\n${err}${displayHint(err, env)}`);
       reject(e);
       for (const w of waiting.values()) w.reject(e);
       waiting.clear();

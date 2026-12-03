@@ -223,6 +223,11 @@ export async function launchApp(o: {
   gpuHoldMs?: number;
   /** Test of the harness only: JS run in the page before the launch waits for its first frame. */
   beforeFirstFrame?: string;
+  /**
+   * Test of the harness only: the driver ignores the shell's mount signal and reports the launch
+   * as never mounted after this many ms (instead of NEVER_MOUNTED_MS in app-driver.ts).
+   */
+  ignoreMountMs?: number;
   /** Where a slow start is reported (default: stderr, and the GitHub step summary in CI). */
   log?: (line: string) => void;
 }): Promise<AppHarness> {
@@ -250,6 +255,7 @@ export async function launchApp(o: {
       ...(o.openDelayMs ? { KINETIC_TEST_OPEN_DELAY_MS: String(o.openDelayMs) } : {}),
       ...(o.localesDir ? { KINETIC_TEST_LOCALES_DIR: o.localesDir } : {}),
       ...(o.settingsFile ? { KINETIC_TEST_SETTINGS_FILE: o.settingsFile } : {}),
+      ...(o.ignoreMountMs ? { KINETIC_TEST_IGNORE_MOUNT_MS: String(o.ignoreMountMs) } : {}),
     },
   }).catch((e: unknown) => {
     dropOwnDir();
