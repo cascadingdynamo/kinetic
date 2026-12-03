@@ -49,6 +49,7 @@ export function audibleAudioClips(project: {
   const out: ResolvableAudioClip[] = [];
   for (const track of project.tracks) {
     if (track.kind !== "audio" || track.muted === true) continue;
+    // The cast relies on the project schema having validated audio clips.
     for (const clip of track.clips as ReadonlyArray<ResolvableAudioClip>) {
       if (clip.enabled !== false) out.push(clip);
     }
