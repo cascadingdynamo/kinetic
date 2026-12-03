@@ -85,6 +85,19 @@ describe("Windows logoff and shutdown (session-end)", () => {
 });
 
 describe("SettingsStore.flushSync", () => {
+  it("if working out the last patch throws, the rest is still written", async () => {
+    const dir = tempDir();
+    const { store } = await SettingsStore.load(dir);
+    const a = store.update({ uiScale: 1.5 });
+    expect(() =>
+      store.flushSync(() => {
+        throw new Error("window gone");
+      }),
+    ).not.toThrow();
+    expect(savedScale(dir)).toBe(1.5);
+    await a;
+  });
+
   it("writes the settings, queued updates and the patch before it returns, skipping ones that don't validate", async () => {
     const dir = tempDir();
     const { store } = await SettingsStore.load(dir);

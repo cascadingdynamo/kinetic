@@ -6,7 +6,7 @@
  * Electron-free, so it is unit-testable.
  */
 import { spawn } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { NO_EDITOR } from "../shared/messages.js";
@@ -138,13 +138,27 @@ export interface EditorDeps {
   onPath?: (name: string) => Promise<boolean>;
 }
 
-const isFile = (p: string): boolean => {
+/**
+ * Whether a program file is at `p`, as Windows would run it. A Microsoft Store app alias (a
+ * 0-byte reparse point in `%LOCALAPPDATA%\Microsoft\WindowsApps`, such as Kate's `kate.exe`)
+ * can't be followed by stat, and lstat reports it as a link; Windows starts it all the same, so
+ * a link stat can't follow counts. A link to a folder does not.
+ */
+export function programFile(
+  p: string,
+  fs: { statSync: typeof statSync; lstatSync: typeof lstatSync } = { statSync, lstatSync },
+): boolean {
   try {
-    return statSync(p).isFile();
+    return fs.statSync(p).isFile();
   } catch {
-    return false;
+    try {
+      return fs.lstatSync(p).isSymbolicLink();
+    } catch {
+      return false;
+    }
   }
-};
+}
+const isFile = (p: string): boolean => programFile(p);
 
 /**
  * True when `name` is an executable file in a PATH folder. On Windows, as Windows looks: with

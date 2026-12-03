@@ -132,12 +132,19 @@ export class SettingsStore {
   /**
    * Writes the settings now, synchronously: what they are, every update still waiting, then
    * `patch`. For the moment the process is about to be ended (Windows logoff), when the queued
-   * writes would never run. An update that doesn't validate is left out. Never throws.
+   * writes would never run. An update that doesn't validate is left out, and so is `patch` if
+   * working it out throws. Never throws.
    */
-  flushSync(patch: Partial<Settings> = {}): void {
+  flushSync(patch: Partial<Settings> | (() => Partial<Settings>) = {}): void {
     if (this.memoryOnly) return;
+    let last: Partial<Settings> = {};
+    try {
+      last = typeof patch === "function" ? patch() : patch;
+    } catch {
+      // the rest is still worth writing
+    }
     let next = this.current;
-    for (const p of [...this.pending, patch]) {
+    for (const p of [...this.pending, last]) {
       const r = SettingsSchema.safeParse({ ...next, ...p });
       if (r.success) next = r.data;
     }

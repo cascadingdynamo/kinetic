@@ -1,9 +1,23 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { launchFor, openInEditor, programOnPath, spawnDetached } from "../../src/main/editor.js";
+import {
+  launchFor,
+  openInEditor,
+  programFile,
+  programOnPath,
+  spawnDetached,
+} from "../../src/main/editor.js";
 import {
   CMD_MAX,
   cmdLine,
@@ -308,6 +322,49 @@ describe("windowsLaunch", () => {
   });
 });
 
+describe("programFile: what counts as a program on disk", () => {
+  type Fs = Parameters<typeof programFile>[1];
+  const fail = () => {
+    throw Object.assign(new Error("cannot follow"), { code: "UNKNOWN" });
+  };
+  const fs = (stat: () => { isFile(): boolean }, lstat: () => { isSymbolicLink(): boolean }) =>
+    ({ statSync: stat, lstatSync: lstat }) as unknown as Fs;
+
+  it("a plain file counts; a folder doesn't", () => {
+    expect(
+      programFile(
+        "a",
+        fs(() => ({ isFile: () => true }), fail),
+      ),
+    ).toBe(true);
+    expect(
+      programFile(
+        "a",
+        fs(() => ({ isFile: () => false }), fail),
+      ),
+    ).toBe(false);
+  });
+
+  it("a Microsoft Store app alias (stat can't follow it, lstat says link) counts", () => {
+    expect(
+      programFile(
+        "kate.exe",
+        fs(fail, () => ({ isSymbolicLink: () => true })),
+      ),
+    ).toBe(true);
+  });
+
+  it("nothing there, or something stat can't read that isn't a link, doesn't", () => {
+    expect(programFile("a", fs(fail, fail))).toBe(false);
+    expect(
+      programFile(
+        "a",
+        fs(fail, () => ({ isSymbolicLink: () => false })),
+      ),
+    ).toBe(false);
+  });
+});
+
 describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => {
   // node stands in for cmd.exe, so this runs everywhere; the Windows block below uses the real one.
   // The code has no spaces or quotes: on Windows a verbatim launch passes it unquoted.
@@ -388,6 +445,36 @@ describe.runIf(process.platform === "win32")(
         expect(JSON.parse(readFileSync(out, "utf8"))).toEqual(args);
       }
     });
+
+    // Store app aliases: winget is one on the hosted runners; skipped where there is none
+    const apps = join(process.env.LOCALAPPDATA ?? "", "Microsoft", "WindowsApps");
+    const alias = ["winget.exe"]
+      .map((n) => join(apps, n))
+      .find((p) => {
+        try {
+          return lstatSync(p).isSymbolicLink();
+        } catch {
+          return false;
+        }
+      });
+    it.runIf(alias !== undefined)(
+      "a Microsoft Store app alias is found on PATH and really starts",
+      () => {
+        const env = { ...process.env, PATH: apps };
+        expect(programFile(alias as string)).toBe(true);
+        const l = launchFor("winget", ["--version"], "win32", env);
+        expect(l.file.toLowerCase()).toBe((alias as string).toLowerCase());
+        const r = spawnSync(l.file, l.args, {
+          encoding: "utf8",
+          timeout: 60_000,
+          windowsHide: true,
+        });
+        expect(r.error).toBeUndefined();
+        expect(r.status, r.stderr).toBe(0);
+        expect(r.stdout).toMatch(/\d+\.\d+/);
+      },
+      90_000,
+    );
 
     it("a .cmd that fails gives a plain error, not silence", async () => {
       const { bin } = fakeEditor("code");

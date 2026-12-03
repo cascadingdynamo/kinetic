@@ -45,8 +45,9 @@ async function markedPid(fh: FileHandle, size: number): Promise<number | null> {
 
 /**
  * What is at `partial` now. Ours is a plain file (not a link, one name only) that ends with our
- * mark: "running" while that process runs (another export to the same file), else "stale".
- * Anything else is "foreign", an empty file and an unmarked video included.
+ * mark: "running" while that process runs (another export to the same file), else "stale". An
+ * empty plain file is "stale" too (older versions left one; it holds no data). Anything else,
+ * an unmarked video included, is "foreign".
  */
 export async function partialState(
   partial: string,
@@ -59,7 +60,9 @@ export async function partialState(
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return "none";
     throw e;
   }
-  if (!st.isFile() || st.nlink !== 1 || st.size === 0) return "foreign";
+  if (!st.isFile() || st.nlink !== 1) return "foreign";
+  // an older Kinetic left an empty one; it holds nothing a user could lose
+  if (st.size === 0) return "stale";
   const fh = await open(partial, "r");
   let pid: number | null;
   try {

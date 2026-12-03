@@ -155,8 +155,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     window,
     markCleanExit: () => markCleanExit(userData),
     flushSettings: () => {
-      const window = saveBounds.now();
-      settings.flushSync(window ? { window } : {});
+      settings.flushSync(() => {
+        const window = saveBounds.now();
+        return window ? { window } : {};
+      });
     },
     flushDiagnostics: () => diagnostics.flushSync(),
   });

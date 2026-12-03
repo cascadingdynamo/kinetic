@@ -54,8 +54,9 @@ describe("claimPartial", () => {
     expect(readFileSync(partial, "utf8")).toBe(mark(process.pid));
   });
 
-  it("removes what a killed export left: its mark alone, or a video followed by its mark", async () => {
-    for (const left of [mark(999_999), writing(999_999)]) {
+  it("removes what a killed export left: its mark alone, a video followed by its mark, or an empty file", async () => {
+    // an empty one is what older versions left; it holds no data
+    for (const left of [mark(999_999), writing(999_999), ""]) {
       writeFileSync(partial, left);
       expect(await partialState(partial, dead)).toBe("stale");
       const c = await claim();
@@ -80,11 +81,10 @@ describe("claimPartial", () => {
     }
   });
 
-  it("never touches a user's own file of that name: a video, an empty file, text", async () => {
+  it("never touches a user's own file of that name: a video, text", async () => {
     const userFiles = [
       video, // an MP4, MOV or HEIC without our mark
       mp4Head,
-      "",
       "my notes",
       `${mark(999_999)}and more`, // our mark, but not at the end
       `x${mark(999_999)}`, // not on a line of its own
