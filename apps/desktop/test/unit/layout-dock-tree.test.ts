@@ -14,6 +14,7 @@ import {
   fromSerialized,
   groupMin,
   groupOf,
+  keepShown,
   layoutRects,
   leavesOf,
   loadable,
@@ -293,6 +294,42 @@ describe("dock tree: removal (test-tree.cjs 194–198)", () => {
     removePanel(t, "preview");
     removePanel(t, "timeline");
     expect(JSON.stringify(t)).toBe(before);
+  });
+});
+
+describe("dock tree: keepShown (#91, a plan made before a shown tab changed)", () => {
+  // Timeline split off under a group: the plan was made when the shown tabs were these
+  const planned = () =>
+    split("col", [
+      split("row", [leaf("a", ["x", "z"], "x"), leaf("b", ["v", "w"], "v")]),
+      leaf("n", ["t"]),
+    ]);
+  const liveOf = (a: string, b: string) =>
+    split("row", [leaf("a", ["x", "t", "z"], a), leaf("b", ["v", "w"], b)]);
+
+  it("a group the move doesn't touch shows the tab shown now, not the one shown when planned", () => {
+    const got = keepShown(planned(), liveOf("x", "w"), "t");
+    expect(groupOf(got, "w")?.active).toBe("w");
+    expect(groupOf(got, "x")?.active).toBe("x");
+  });
+
+  it("the group the tab leaves keeps the tab shown now", () => {
+    expect(groupOf(keepShown(planned(), liveOf("z", "v"), "t"), "x")?.active).toBe("z");
+  });
+
+  it("when the moved tab is the one shown now, the tab before it is shown, as a move from now would", () => {
+    const plan = planned();
+    (groupOf(plan, "x") as DockLeaf).active = "z"; // planned with z shown
+    expect(groupOf(keepShown(plan, liveOf("t", "v"), "t"), "x")?.active).toBe("x");
+  });
+
+  it("the moved tab's new group still shows it, and the plan's arrangement is kept", () => {
+    const plan = planned();
+    const before = JSON.stringify(plan);
+    const got = keepShown(plan, liveOf("z", "w"), "t");
+    expect(groupOf(got, "t")?.active).toBe("t");
+    expect(shape(got)).toBe(shape(plan));
+    expect(JSON.stringify(plan)).toBe(before); // the plan it is given is not changed
   });
 });
 

@@ -977,6 +977,36 @@ describe.each([
     await until(a, `(${SAID}) === "Timeline now sits under Preview and Inspector"`);
   });
 
+  it("a split chosen after another group's shown tab changed keeps the tab shown now (#91)", async () => {
+    const a = await start();
+    const pv = (await a.ui(GROUP_OF("preview"))) as string;
+    expect(await a.ui(`${L}.applyDrop("inspector", ${LAST_TAB("inspector", pv)})`)).toBe(true);
+    await a.settle();
+    /** The tab group `pv` shows, from the serialized layout. */
+    const SHOWN = `(() => { const find = (n) => n.type === "leaf" ? (n.data.id === ${JSON.stringify(pv)}
+      ? n.data.activeView : null) : n.data.map(find).find(Boolean); return find(${L}.serialize().grid.root); })()`;
+    expect(await a.ui(SHOWN)).toBe("inspector");
+    const full = (await a.ui(groupRect("timeline"))) as Rect;
+    await a.ui(`${L}.openMoveChooser("timeline")`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
+    await chooseByKeys(a, "Next to Live Checks…");
+    await until(
+      a,
+      `!!document.querySelector('[role=menu][aria-label="Move Timeline Next to Live Checks"]')`,
+    );
+    const [choice] = await menuLabels(a);
+    // only the shown tab changes: not a layout change, so the chooser stays open
+    await a.ui(`${L}.showPanel("preview")`);
+    await until(a, `(${SHOWN}) === "preview"`);
+    expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true);
+    await clickMenuItemWithMouse(a, choice as string);
+    await until(a, "!document.querySelector('[role=menu]')");
+    await a.settle();
+    // the split was made: the Timeline no longer runs the full width
+    expect((await settledRect(a, "timeline")).w).toBeLessThan(full.w - 100);
+    expect(await a.ui(SHOWN)).toBe("preview");
+  });
+
   it("a layout change closes the move chooser: Ctrl+B at step two, then Enter moves nothing and Ctrl+B goes back", async () => {
     const a = await start();
     await a.ui(`${L}.showPanel("timeline")`);
