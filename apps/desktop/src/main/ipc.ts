@@ -614,8 +614,9 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   });
 
   // An undoable change to project.json (plan Task 10): one at a time, read fresh each time.
-  ipcMain.handle("project:applyOperation", (e, call: unknown) => {
+  ipcMain.handle("project:applyOperation", (e, call: unknown, exactArg?: unknown) => {
     requireUi(e, "project:applyOperation");
+    const exact = exactOf(exactArg);
     const c = call as { type?: unknown; payload?: unknown } | null;
     if (typeof c?.type !== "string" || c.type.length > MAX_ID_LENGTH)
       throw new Error("project:applyOperation expects { type, payload }");
@@ -634,18 +635,24 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       if (!opened || s !== opened) return { problem: { key: "project.write.noProject" as const } };
       const dir = s.dir;
       // hard rule 3: the undo of this change must pass the same check as this change
-      const r = await applyProjectOperation(dir, op, {}, (inverse) => {
-        const p = inverse.payload as { id?: unknown; value?: unknown } | null;
-        if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
-        try {
-          checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
-          return null;
-        } catch (err) {
-          return err instanceof Error ? err.message : String(err);
-        }
-      });
+      const r = await applyProjectOperation(
+        dir,
+        op,
+        {},
+        (inverse) => {
+          const p = inverse.payload as { id?: unknown; value?: unknown } | null;
+          if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;
+          try {
+            checkScopedWrite("project", p.id, "value" in p ? { value: p.value } : undefined);
+            return null;
+          } catch (err) {
+            return err instanceof Error ? err.message : String(err);
+          }
+        },
+        exact,
+      );
       // numbered by the session it was written for (see ProjectPayload.writes)
-      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite() };
+      if ("inverse" in r) return { inverse: r.inverse, write: s.noteWrite(), exact: r.exact };
       services.diagnostics?.log("warn", "A project change wasn't saved", {
         type: op.type,
         reason: r.reason,
@@ -707,4 +714,20 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       relay.endAll();
     },
   };
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+/** An undo's byte hashes from the page (`ProjectWriteExact`), or undefined when absent; anything
+    else is refused. */
+function exactOf(v: unknown): { before: string; after: string } | undefined {
+  if (v === undefined || v === null) return undefined;
+  const x = v as { before?: unknown; after?: unknown };
+  if (
+    typeof x.before !== "string" ||
+    typeof x.after !== "string" ||
+    !HASH.test(x.before) ||
+    !HASH.test(x.after)
+  )
+    throw new Error("project:applyOperation: exact must be two SHA-256 hashes");
+  return { before: x.before, after: x.after };
 }

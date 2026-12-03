@@ -13,7 +13,7 @@
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
  */
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
@@ -32,8 +32,19 @@ let tmpCount = 0;
 /** How many times a change is tried when project.json keeps changing on disk under it. */
 export const ATTEMPTS = 3;
 
+/**
+ * The file's bytes before and after a write, as hashes (I2). Given back with the inverse, an undo
+ * that finds the file still as the write left it (`after`) writes the bytes from before verbatim
+ * (key order, `1e5`, escapes, an empty `"prefs": {}` as they were); otherwise it runs the inverse
+ * operation, which keeps an edit made on disk since.
+ */
+export interface ExactBytes {
+  before: string;
+  after: string;
+}
+
 export type ProjectWriteResult =
-  | { inverse: OperationCall }
+  | { inverse: OperationCall; exact: ExactBytes }
   /** `reason`: plain English for the log and Output, never shown as the toast. */
   | { problem: ProjectWriteProblem; reason: string };
 
@@ -80,6 +91,24 @@ function prefIdOf(call: OperationCall): string {
   return typeof id === "string" ? id : "";
 }
 
+const hashOf = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
+
+/** Bytes of project.json main wrote or replaced lately, by hash: what an exact undo writes back.
+    Bounded (oldest dropped first); an undo whose bytes are gone runs the operation instead. */
+const KEEP_BYTES = 200;
+const byHash = new Map<string, Buffer>();
+function remember(bytes: Buffer): string {
+  const h = hashOf(bytes);
+  byHash.delete(h);
+  byHash.set(h, bytes);
+  while (byHash.size > KEEP_BYTES) {
+    const oldest = byHash.keys().next().value;
+    if (oldest === undefined) break;
+    byHash.delete(oldest);
+  }
+  return h;
+}
+
 /** Writes in flight, by real file path: calls on one file in this process run one at a time. */
 const inFlight = new Map<string, Promise<unknown>>();
 
@@ -100,6 +129,7 @@ export async function applyProjectOperation(
   call: OperationCall,
   ioPart: Partial<SettingsIo> = {},
   checkInverse?: InverseCheck,
+  exact?: ExactBytes,
 ): Promise<ProjectWriteResult> {
   let file = join(dir, "project.json");
   try {
@@ -108,7 +138,7 @@ export async function applyProjectOperation(
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, call, ioOf(ioPart), checkInverse));
+  const run = before.then(() => applyNow(file, call, ioOf(ioPart), checkInverse, exact));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -123,6 +153,7 @@ async function applyNow(
   call: OperationCall,
   io: ReturnType<typeof ioOf>,
   checkInverse: InverseCheck | undefined,
+  exact: ExactBytes | undefined,
 ): Promise<ProjectWriteResult> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
@@ -157,8 +188,13 @@ async function applyNow(
         { key: "project.write.undoImpossible", id: prefIdOf(call) },
         `This change couldn't be undone: ${undo}`,
       );
-    const written = await replaceIfUnchanged(file, bytes, r.text, io);
-    if (written === "written") return { inverse: r.inverse };
+    // the file is still as the change being undone left it: its bytes from before, verbatim
+    const verbatim =
+      exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
+    const next = verbatim ?? Buffer.from(r.text, "utf8");
+    const written = await replaceIfUnchanged(file, bytes, next, io);
+    if (written === "written")
+      return { inverse: r.inverse, exact: { before: remember(bytes), after: remember(next) } };
     if (written !== "changed") return written;
   }
   return refuse(
@@ -174,7 +210,7 @@ async function applyNow(
 async function replaceIfUnchanged(
   file: string,
   before: Buffer,
-  text: string,
+  text: Uint8Array,
   io: ReturnType<typeof ioOf>,
 ): Promise<"written" | "changed" | ProjectWriteResult> {
   let mode: number;

@@ -14,6 +14,12 @@ import type { ImportResult, PreviousValue, SettingsFileProblem } from "./setting
 import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
+/** project.json's bytes before and after a write, as SHA-256 hex (main keeps the bytes). */
+export interface ProjectWriteExact {
+  before: string;
+  after: string;
+}
+
 export interface ProjectPayload {
   dir: string;
   name: string;
@@ -225,12 +231,16 @@ export interface KineticBridge {
      * project is open, project.json has errors or can't be written, or the operation refuses;
      * `reason` is the plain English cause for Output and the diagnostics log, never the toast.
      * Rejects (nothing written) for a malformed call. `write` numbers the write within the open
-     * project (see `ProjectPayload.writes`). Docs: docs/guide/settings.md.
+     * project (see `ProjectPayload.writes`). `exact` (from an earlier answer, given back with its
+     * inverse) makes an undo byte for byte while project.json is as that write left it. Docs:
+     * docs/guide/settings.md.
      */
     applyOperation(
       call: OperationCall,
+      exact?: ProjectWriteExact,
     ): Promise<
-      { inverse: OperationCall; write: number } | { problem: ProjectWriteProblem; reason?: string }
+      | { inverse: OperationCall; write: number; exact?: ProjectWriteExact }
+      | { problem: ProjectWriteProblem; reason?: string }
     >;
     /** The open project's project-local prefs (`.kinetic/prefs.json`), as stored; {} when none. */
     localPrefs(): Promise<Record<string, unknown>>;

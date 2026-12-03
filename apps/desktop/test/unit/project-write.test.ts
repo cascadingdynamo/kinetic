@@ -59,7 +59,7 @@ describe("applyProjectOperation", () => {
     const tabs = SAMPLE.replace(/\n/g, "\r\n").replace(/ {2}/g, "\t");
     writeFileSync(file(), tabs);
     const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
-    expect(r).toEqual({ inverse: set("test.prefs.flag") });
+    expect(r).toEqual({ inverse: set("test.prefs.flag"), exact: expect.any(Object) });
     const out = read();
     expect(JSON.parse(out).prefs).toEqual({ "test.prefs.flag": true });
     expect(withoutPrefs(out)).toBe(tabs);
@@ -313,5 +313,65 @@ describe("applyProjectOperation", () => {
     expect(read()).toBe(SAMPLE);
     const next = await applyProjectOperation(dir, set("test.prefs.b", 2));
     expect("inverse" in next).toBe(true);
+  });
+});
+
+describe("undo is byte for byte while the file is as the change left it (I2)", () => {
+  /** Applies `call`, then its inverse with the answer's `exact`; returns the file after each. */
+  async function doThenUndo(start: string, call: ReturnType<typeof set>) {
+    writeFileSync(file(), start);
+    const r = await applyProjectOperation(dir, call);
+    if (!("inverse" in r)) throw new Error(r.reason);
+    const changed = read();
+    const u = await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    if (!("inverse" in u)) throw new Error(u.reason);
+    return { changed, undone: read(), redo: u };
+  }
+  const project = (prefs: string) => SAMPLE.replace(/\n}\s*$/, `,\n  "prefs": ${prefs}\n}\n`);
+
+  const cases: [string, string, ReturnType<typeof set>][] = [
+    [
+      "a reset in the middle keeps the key order",
+      '{ "acme.a.a": 1, "acme.a.b": 2, "acme.a.c": 3 }',
+      set("acme.a.b"),
+    ],
+    [
+      "a reset of the only pref brings prefs back as written",
+      '{\n    "acme.a.b" : true\n  }',
+      set("acme.a.b"),
+    ],
+    ["a pre-existing empty prefs stays", "{}", set("acme.a.b", 1)],
+    ["1e5 stays 1e5", '{ "acme.a.b": 1e5 }', set("acme.a.b", 2)],
+    ["escapes stay as written", '{ "acme.a.b": "caf\\u00e9 \\/ x" }', set("acme.a.b", "plain")],
+    [
+      "an inline object stays inline",
+      '{ "acme.a.b": {"x":1,"y":[1,2]} }',
+      set("acme.a.b", { x: 2, y: [] }),
+    ],
+  ];
+  for (const [name, prefs, call] of cases)
+    it(name, async () => {
+      const start = project(prefs);
+      const { changed, undone } = await doThenUndo(start, call);
+      expect(changed).not.toBe(start);
+      expect(undone).toBe(start);
+    });
+
+  it("redo after an exact undo is exact too", async () => {
+    const start = project('{ "acme.a.b": 1e5 }');
+    const { changed, redo } = await doThenUndo(start, set("acme.a.b", 2));
+    if (!("inverse" in redo)) throw new Error("refused");
+    await applyProjectOperation(dir, redo.inverse, {}, undefined, redo.exact);
+    expect(read()).toBe(changed);
+  });
+
+  it("an edit on disk since the change: undo falls back to the operation and keeps the edit", async () => {
+    writeFileSync(file(), project('{ "acme.a.b": 1e5 }'));
+    const r = await applyProjectOperation(dir, set("acme.a.b", 2));
+    if (!("inverse" in r)) throw new Error(r.reason);
+    writeFileSync(file(), read().replace('"prefs"', '"x-note": "hullo",\n  "prefs"'));
+    await applyProjectOperation(dir, r.inverse, {}, undefined, r.exact);
+    expect(JSON.parse(read()).prefs["acme.a.b"]).toBe(100000);
+    expect(read()).toContain('"x-note": "hullo"');
   });
 });

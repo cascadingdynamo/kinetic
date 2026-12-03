@@ -54,6 +54,32 @@ beforeEach(async () => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
+describe("exact undo bytes (I2)", () => {
+  it("Undo and Redo hand main the bytes' hashes its answer gave, each for its own step", async () => {
+    let n = 0;
+    const fn = vi.fn(async (_call: OperationCall, exact?: { before: string; after: string }) => {
+      n++;
+      return {
+        inverse: set("test.prefs.flag"),
+        write: n,
+        exact: { before: `b${n}`, after: `a${n}` },
+        got: exact,
+      };
+    });
+    (
+      window as unknown as { kinetic: { project: { applyOperation: unknown } } }
+    ).kinetic.project.applyOperation = fn;
+    await h.applyOp(set("test.prefs.flag", true), "you");
+    await h.undo();
+    await h.redo();
+    expect(fn.mock.calls.map((c) => c[1])).toEqual([
+      undefined,
+      { before: "b1", after: "a1" },
+      { before: "b2", after: "a2" },
+    ]);
+  });
+});
+
 describe("history", () => {
   it("apply, undo, redo: a round trip", async () => {
     expect(h.canUndo()).toBe(false);

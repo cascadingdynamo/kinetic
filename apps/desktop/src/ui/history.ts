@@ -2,9 +2,11 @@
  * The minimal history of project changes (plan Task 10; hard rules 2 and 3): every change to the
  * project is an operation that main applies to project.json (`project.applyOperation`), and main
  * answers with the call that undoes it. Undo runs that call through the same write path, and its
- * own inverse is what Redo runs. Undo after an outside edit therefore sets the old value and keeps
- * the edit; it never puts back an old copy of the file, and Redo then takes back exactly what Undo
- * did (a hand-written value Undo replaced comes back). Milestone 3 grows this history; it does not
+ * own inverse is what Redo runs. Each answer also carries the file's bytes before and after as
+ * hashes: while project.json is still as that write left it, main undoes (and redoes) byte for
+ * byte. Undo after an outside edit runs the operation instead, so it sets the old value and keeps
+ * the edit, and Redo then takes back exactly what Undo did (a hand-written value Undo replaced
+ * comes back). Milestone 3 grows this history; it does not
  * replace it.
  *
  * Changes run one at a time, in the order asked. A refused change shows one `bad` toast with the
@@ -23,10 +25,22 @@ export type Unregister = () => void;
 /** Who made a change: the user, or an agent (M3 shows it in the history). */
 export type ChangeBy = "you" | "ai";
 
+/** The file's bytes before and after a write, as main hashed them: with them main undoes byte for
+    byte while the file is still as that write left it (`ProjectWriteExact`). */
+type Exact = { before: string; after: string };
+
 interface Entry {
   /** The call to run: the inverse on the Undo stack, the change again on the Redo stack. */
   call: OperationCall;
   by: ChangeBy;
+  /** The write this entry takes back (main's answer to it), if main gave its bytes' hashes. */
+  exact?: Exact;
+}
+
+/** Main's answer to a change that was written: the call that undoes it, and its bytes' hashes. */
+interface Applied {
+  inverse: OperationCall;
+  exact?: Exact;
 }
 
 let undoStack: Entry[] = [];
@@ -55,10 +69,12 @@ function enqueue<T>(job: () => Promise<T>): Promise<T> {
  * `mine`: the era it was asked in; an answer that comes after a project opened or closed says
  * nothing about the project now open, so it is neither counted nor announced.
  */
-async function apply(call: OperationCall, mine: number): Promise<OperationCall | null> {
+async function apply(call: OperationCall, mine: number, exact?: Exact): Promise<Applied | null> {
   let r: Awaited<ReturnType<typeof window.kinetic.project.applyOperation>>;
   try {
-    r = await window.kinetic.project.applyOperation(call);
+    r = await (exact
+      ? window.kinetic.project.applyOperation(call, exact)
+      : window.kinetic.project.applyOperation(call));
   } catch (e) {
     // a malformed call (a bug, not the user's file): the command error route reports it
     throw e instanceof Error ? e : new Error(String(e));
@@ -73,17 +89,20 @@ async function apply(call: OperationCall, mine: number): Promise<OperationCall |
     latestWrite = Math.max(latestWrite, r.write);
     notifyAll(appliedListeners, "history applied", call);
   }
-  return r.inverse;
+  return r.exact ? { inverse: r.inverse, exact: r.exact } : { inverse: r.inverse };
 }
+
+const entry = (call: OperationCall, by: ChangeBy, exact: Exact | undefined): Entry =>
+  exact ? { call, by, exact } : { call, by };
 
 /** Applies a change and records it for Undo. Resolves false when it was refused. */
 export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
   return enqueue(async () => {
     const mine = era;
-    const inverse = await apply(call, mine);
-    if (!inverse) return false;
+    const done = await apply(call, mine);
+    if (!done) return false;
     if (mine === era) {
-      undoStack.push({ call: inverse, by });
+      undoStack.push(entry(done.inverse, by, done.exact));
       redoStack = [];
       changed();
     }
@@ -95,17 +114,17 @@ export function applyOp(call: OperationCall, by: ChangeBy): Promise<boolean> {
 export function undo(): Promise<void> {
   return enqueue(async () => {
     const mine = era;
-    const entry = undoStack.pop();
-    if (!entry) return;
+    const top = undoStack.pop();
+    if (!top) return;
     changed();
-    const inverse = await apply(entry.call, mine).catch((e: unknown) => {
-      if (mine === era) undoStack.push(entry);
+    const done = await apply(top.call, mine, top.exact).catch((e: unknown) => {
+      if (mine === era) undoStack.push(top);
       changed();
       throw e;
     });
     if (mine !== era) return;
-    if (inverse) redoStack.push({ call: inverse, by: entry.by });
-    else undoStack.push(entry);
+    if (done) redoStack.push(entry(done.inverse, top.by, done.exact));
+    else undoStack.push(top);
     changed();
   });
 }
@@ -114,17 +133,17 @@ export function undo(): Promise<void> {
 export function redo(): Promise<void> {
   return enqueue(async () => {
     const mine = era;
-    const entry = redoStack.pop();
-    if (!entry) return;
+    const top = redoStack.pop();
+    if (!top) return;
     changed();
-    const inverse = await apply(entry.call, mine).catch((e: unknown) => {
-      if (mine === era) redoStack.push(entry);
+    const done = await apply(top.call, mine, top.exact).catch((e: unknown) => {
+      if (mine === era) redoStack.push(top);
       changed();
       throw e;
     });
     if (mine !== era) return;
-    if (inverse) undoStack.push({ call: inverse, by: entry.by });
-    else redoStack.push(entry);
+    if (done) undoStack.push(entry(done.inverse, top.by, done.exact));
+    else redoStack.push(top);
     changed();
   });
 }
