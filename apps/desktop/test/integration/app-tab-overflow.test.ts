@@ -695,3 +695,110 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
     expect(await a.errors()).toEqual([]);
   });
 });
+
+/** The drop chip's drawn box (its `data-rect`), or null while it has none. */
+const CHIP = `(() => { const e = document.querySelector('.k-drag-chip[data-rect]'); if (!e) return null;
+  const [x, y, w, h] = e.dataset.rect.split(',').map(Number); return { x, y, w, h }; })()`;
+const tabAt = (id: string) =>
+  `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
+     return [Math.round(r.left + Math.min(r.width / 2, 24)), Math.round(r.top + r.height / 2)]; })()`;
+
+describe("a drop into a narrow strip past its last shown tab (#93)", () => {
+  /** The strip, its More button and its last shown tab, as drawn now. */
+  async function geometry(a: AppHarness) {
+    return {
+      strip: (await a.ui(rectOf(STRIP))) as Rect,
+      more: (await a.ui(rectOf(MORE))) as Rect,
+      last: (await a.ui(
+        rectOf(`${CELLS}.filter((c) => !c.classList.contains('k-tab-out')).at(-1)`),
+      )) as Rect,
+    };
+  }
+  /** The chip starts after the last shown tab: inside the strip, left of the More button. */
+  function expectChipPlaced(chip: Rect | null, g: Awaited<ReturnType<typeof geometry>>) {
+    expect(chip, "the chip is drawn").not.toBeNull();
+    const c = chip as Rect;
+    expect(c.x, "the chip starts in the strip").toBeGreaterThanOrEqual(g.strip.x - 0.5);
+    expect(c.x, "the chip starts left of the More button").toBeLessThan(g.more.x);
+    expect(Math.abs(c.x - (g.last.x + g.last.w)), "after the last shown tab").toBeLessThanOrEqual(
+      1,
+    );
+    expect(c.y).toBeCloseTo(g.strip.y, 0);
+  }
+  /** Picks up panel `id`'s tab and moves to `to` in small steps; resolves once a chip is drawn. */
+  async function dragTo(a: AppHarness, id: string, to: [number, number]) {
+    const from = (await a.ui(tabAt(id))) as [number, number];
+    a.input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
+    const n = 8;
+    for (let i = 1; i <= n; i++) {
+      a.input({
+        type: "mouseMove",
+        x: Math.round(from[0] + ((to[0] - from[0]) * i) / n),
+        y: Math.round(from[1] + ((to[1] - from[1]) * i) / n),
+      });
+    }
+    await a.settle();
+    await a.waitFor(`!!(${CHIP})`, { label: "chip drawn" });
+  }
+  const order = (a: AppHarness) => a.ui(ORDER) as Promise<string[]>;
+
+  it("another group's tab dropped over the More button: the chip after the last shown tab; it lands last", async () => {
+    const { a } = await narrowStrip(2);
+    const g = await geometry(a);
+    const to: [number, number] = [Math.round(g.more.x + 2), Math.round(g.strip.y + g.strip.h / 2)];
+    await dragTo(a, "preview", to);
+    expectChipPlaced((await a.ui(CHIP)) as Rect | null, g);
+    const pending = (await a.ui(`${L}.pendingDrop()`)) as { drop: { k: string; index: number } };
+    expect(pending.drop).toMatchObject({ k: "tab", index: 4 });
+    a.input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+    await a.waitFor(`${ORDER}.includes("preview")`, { label: "landed" });
+    expect(await order(a)).toEqual(["checks", "inspector", "output", "timeline", "preview"]);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("the strip's own shown tab dragged past the last shown tab: the chip after it; it lands at the end", async () => {
+    const { a } = await narrowStrip(2);
+    const g = await geometry(a);
+    const to: [number, number] = [Math.round(g.more.x + 2), Math.round(g.strip.y + g.strip.h / 2)];
+    await dragTo(a, "checks", to);
+    expectChipPlaced((await a.ui(CHIP)) as Rect | null, g);
+    const pending = (await a.ui(`${L}.pendingDrop()`)) as { drop: { k: string; index: number } };
+    expect(pending.drop).toMatchObject({ k: "tab", index: 3 });
+    a.input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+    await a.waitFor(`${ORDER}.at(-1) === "checks"`, { label: "landed" });
+    expect(await order(a)).toEqual(["inspector", "output", "timeline", "checks"]);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  it("the Move chooser's preview of “After Inspector” (before the hidden tabs) draws the chip after the last shown tab", async () => {
+    const { a } = await narrowStrip(2);
+    const g = await geometry(a);
+    await a.ui(`${L}.openMoveChooser("preview")`);
+    await a.waitFor("!!document.querySelector('[role=menu]')", { label: "move chooser open" });
+    const pick = (label: string) =>
+      a.ui(`(() => { const b = [...document.querySelectorAll('[role=menu] [role=menuitem]')]
+        .find((b) => b.firstChild.textContent === ${JSON.stringify(label)}); if (!b) return null;
+        const r = b.getBoundingClientRect(); return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`) as Promise<
+        [number, number] | null
+      >;
+    const step = await a.ui(
+      `[...document.querySelectorAll('[role=menu] [role=menuitem]')].map((b) => b.firstChild.textContent).find((t) => t.startsWith('Tab with') && t.includes('Live Checks'))`,
+    );
+    expect(step, "a Tab with Live Checks… entry").toBeTruthy();
+    await a.ui(
+      `[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((b) => b.firstChild.textContent === ${JSON.stringify(step)}).click()`,
+    );
+    await a.waitFor(
+      `[...document.querySelectorAll('[role=menu] [role=menuitem]')].some((b) => b.firstChild.textContent === 'After Inspector')`,
+      { label: "step two open" },
+    );
+    const item = (await pick("After Inspector")) as [number, number];
+    a.input({ type: "mouseMove", x: item[0], y: item[1] });
+    await a.waitFor(`!!(${CHIP})`, { label: "chip previewed" });
+    expectChipPlaced((await a.ui(CHIP)) as Rect | null, g);
+    a.input({ type: "keyDown", keyCode: "Escape" });
+    a.input({ type: "keyUp", keyCode: "Escape" });
+    await a.settle();
+    expect(await a.errors()).toEqual([]);
+  });
+});

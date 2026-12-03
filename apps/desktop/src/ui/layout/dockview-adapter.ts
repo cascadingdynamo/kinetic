@@ -433,9 +433,14 @@ export class Dock {
         tabs.push({ el: dv, rect: box(R(dv)) });
       }
       // A tab hidden in a narrow strip (#93) keeps its place in the order, with no width: at the
-      // left edge of the next shown tab (the strip's end after the last), so a drop's index
-      // still counts every tab of the group.
-      let next = rect.x + rect.w;
+      // left edge of the next shown tab, so a drop's index still counts every tab of the group.
+      // One after the last shown tab sits at that tab's right edge (the strip's start when none
+      // is shown), never at the header's end: a chip drawn there would lie over the overflow
+      // button or past the group.
+      const lastShown = tabs.filter((_, i) => !hiddenAt.has(i)).at(-1);
+      let next = lastShown
+        ? lastShown.rect.x + lastShown.rect.w
+        : rect.x + (Number.parseFloat(getComputedStyle(head).paddingLeft) || 0);
       for (let i = tabs.length - 1; i >= 0; i--) {
         const t = tabs[i];
         if (!t) continue;
