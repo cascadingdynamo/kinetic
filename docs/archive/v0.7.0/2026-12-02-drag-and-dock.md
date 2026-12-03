@@ -1,3 +1,5 @@
+> Historical: shipped in v0.7.0. Current behaviour: see [the app shell guide](../../guide/app-shell.md).
+
 # Drag and dock (option A, the Quiet look, safe-zone library) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (the owner's choice) to implement this plan task by task. Each task gets a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks it against this plan and the design doc before the next task starts. At the end, a whole-branch review runs: the code-review plugin **plus a security pass**, because Task 13 adds a bridge call that reads user files. UI tasks load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing), and the brief to every subagent says so. Steps use checkbox (`- [ ]`) syntax.

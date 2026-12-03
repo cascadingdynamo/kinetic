@@ -2,7 +2,7 @@
 
 Kinetic is a code-first, Remotion-like desktop video app. Read this before writing code.
 
-**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md` for background).
+**Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-03-after-v0.7.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` for background).
 
 **Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
 

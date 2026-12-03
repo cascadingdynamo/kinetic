@@ -1,6 +1,6 @@
 # Dock geometry spike: how Dockview 8.11 lays out a gap and honours sizes
 
-Date: 2026-12-02. Task 1 of `docs/superpowers/plans/2026-12-02-drag-and-dock.md`.
+Date: 2026-12-02. Task 1 of `docs/archive/v0.7.0/2026-12-02-drag-and-dock.md`.
 Library: `dockview-core` 8.11.0 (pinned). Code cited by function name and line in
 `node_modules/dockview-core/dist/dockview-core.js` (`dist/package/main.esm.mjs`, which the app bundles, has the same functions).
 Measured in the launched app (integration harness, real Electron, private virtual display) at
