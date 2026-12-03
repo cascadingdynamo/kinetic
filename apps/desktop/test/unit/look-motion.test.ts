@@ -149,6 +149,10 @@ function delayFindings(file: string, text: string): string[] {
     if (code.slice(starts[starts.length - 1], end).trim() === "") starts.pop();
     if (starts.length < (sleep ? 1 : 2)) continue; // no delay argument
     const expr = code.slice(starts[starts.length - 1], end).trim();
+    // delay() and wait() are common names: read them only when the argument looks like a time
+    // (a number, a `*_MS` or `*Ms` name, motionMs); sleep() is always a pause
+    const timeLike = /\d|_MS\b|[a-z]Ms\b|\bms\b|motionMs/.test(expr);
+    if (/^(?:delay|wait)$/.test(m[1] as string) && !timeLike) continue;
     if (!delayOk(expr, code)) out.push(lineFinding(file, code, m.index ?? 0));
   }
   return out;
@@ -394,6 +398,10 @@ describe("motion guard", () => {
       "async delay(ms: number): Promise<void> {}",
       "await sleep(TOAST_MS);",
       "store().pause();",
+      // delay() and wait() are common names: only a time-looking argument is read
+      "const p = load();\nawait wait(p);",
+      "const ready = 2;\nawait delay(ready);",
+      "const n = 3;\nwait(n);",
     ];
     for (const src of ok) expect(delayFindings("/x/a.ts", src), src).toEqual([]);
   });

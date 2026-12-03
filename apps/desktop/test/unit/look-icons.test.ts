@@ -105,7 +105,8 @@ function tsFindings(file: string, text: string): string[] {
     /\bk-icon\b/, // the icon class, written by hand
     /["'`]--k-icon[\w-]*["'`]\s*[:,]/, // redefining an icon size token from TS
     // a shape written out: literal path data or points (a drawing from data says `d={...}`)
-    /(?<!\b(?:const|let|var)\s+)(?<![\w$.-])(?:d|points)\s*=(?!=)\s*\{?\s*["'`]/,
+    // (path data or points as an attribute of a JSX or HTML tag: `<path d="M2 2..." />`)
+    /<[A-Za-z][\w.:-]*\s(?:[^<>]*?\s)?(?:d|points)\s*=\s*\{?\s*["'`]/,
     /(?<![\w$-])["']?d["']?\s*:\s*["'`]\s*[Mm]\s*[-.\d]/,
     GLYPH, // a pictographic character in place of an icon
   ];
@@ -204,7 +205,7 @@ function sizeFindings(source: string): string[] {
     for (const n of (m[1] as string).split(","))
       exported.add((/^\s*([\w$]+)/.exec(n)?.[1] ?? "") as string);
   const PARAMS =
-    /^(?:export\s+(default\s+)?)?(?:async\s+)?(?:function\s*([\w$]*)\s*\(([^)]*)\)|(?:const|let|var)\s+([\w$]+)\s*(?::[^=]+)?=\s*(?:(?:React\s*\.\s*)?(?:memo|forwardRef)\s*\(\s*)*(?:function\s*[\w$]*\s*\(([^)]*)\)|\(([^)]*)\)\s*(?::[^=]+)?=>|([\w$]+)\s*=>)?)/;
+    /^(?:export\s+(default\s+)?)?(?:async\s+)?(?:function\s*([\w$]*)\s*(?:<[^>]*>)?\s*\(([^)]*)\)|(?:const|let|var)\s+([\w$]+)\s*(?::[^=]+)?=\s*(?:(?:React\s*\.\s*)?(?:memo|forwardRef)\s*(?:<[^>]*>)?\s*\(\s*)*(?:function\s*[\w$]*\s*\(([^)]*)\)|\(([^)]*)\)\s*(?::[^=]+)?=>|([\w$]+)\s*=>)?)/;
   const bad: string[] = [];
   for (const p of parts) {
     const m = PARAMS.exec(p);
@@ -330,6 +331,9 @@ describe("icon guard", () => {
       "<polyline points={pts} />",
       'const s = "1920×1080 … done";',
       'const d = "M";',
+      'function f(d = "") {\n  return d;\n}',
+      "const points = 'a,b';",
+      'call({ points: "3" });',
     ];
     for (const src of ok) expect(tsFindings(join(UI_DIR, "panels", "a.tsx"), src), src).toEqual([]);
   });
@@ -435,11 +439,14 @@ describe("icon sizes", () => {
       "export const AIcon = memo(() => <Svg />);",
       "export const AIcon = React.memo(function A() { return <Svg />; });",
       "export const AIcon = forwardRef((p, ref) => <Svg size={p.size} />);",
+      "export const AIcon = memo<P>(() => <Svg />);",
     ])
       expect(sizeFindings(src), src).toHaveLength(1);
     for (const src of [
       "export default function PlayIcon({ size }: P) { return <Svg size={size} />; }",
       "export const AIcon = memo(({ size }: P) => <Svg size={size} />);",
+      "export const AIcon = forwardRef<SVGSVGElement, P>(({ size }, ref) => <Svg size={size} />);",
+      "export const AIcon = memo<P>(({ size }) => <Svg size={size} />);",
       "function AIcon({ size }: P) { return <Svg size={size} />; }\nexport { AIcon };",
       "function Svg() { return <svg />; }",
     ])
