@@ -3,6 +3,8 @@
  * Starts the real window app off-screen and answers JSON commands over Node IPC, so tests
  * evaluate JS in the UI window, send real input events and capture its pixels.
  */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   clipboard,
   app as electronApp,
@@ -29,6 +31,7 @@ type Cmd =
   | { id: number; cmd: "idle"; timeoutMs: number; since: number }
   | { id: number; cmd: "capture"; rect?: { x: number; y: number; width: number; height: number } }
   | { id: number; cmd: "folders" }
+  | { id: number; cmd: "restarts" }
   | { id: number; cmd: "errors" }
   | { id: number; cmd: "title" }
   | { id: number; cmd: "zoom" }
@@ -65,6 +68,25 @@ const openDelayMs = Number(process.env.KINETIC_TEST_OPEN_DELAY_MS ?? 0);
 const delayOpen = !!folder && openDelayMs > 0;
 
 const folders: string[] = [];
+
+/**
+ * "Restart now" in place of a real relaunch, which the test would lose: each step as it ran, and,
+ * at the relaunch, what the files the next run reads held then (so a test sees the save came
+ * first).
+ */
+const restarts: {
+  step: "relaunch" | "exit";
+  plan?: unknown;
+  code?: number;
+  files?: Record<string, unknown>;
+}[] = [];
+const readSaved = (name: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(join(userDataDir ?? "", name), "utf8"));
+  } catch (e) {
+    return { unreadable: String(e) };
+  }
+};
 
 /**
  * The shell has mounted (its key handler and commands are live) this many times: once per page
@@ -226,6 +248,15 @@ startWindowApp({
   testHooks: process.env.KINETIC_TEST_HOOKS !== "0",
   ...(userDataDir ? { userDataDir } : {}),
   ...(folder && !delayOpen ? { folder } : {}),
+  restartSeam: {
+    relaunch: (plan) =>
+      restarts.push({
+        step: "relaunch",
+        plan,
+        files: { settings: readSaved("settings.json"), state: readSaved("state.json") },
+      }),
+    exit: (code) => restarts.push({ step: "exit", code }),
+  },
   // the driver's own setting (from the harness), honoured by the app only with the test hooks
   ...(process.env.KINETIC_TEST_LOCALES_DIR
     ? { localesDir: process.env.KINETIC_TEST_LOCALES_DIR }
@@ -413,6 +444,8 @@ startWindowApp({
         return { ok: true };
       case "folders":
         return folders;
+      case "restarts":
+        return restarts;
       case "errors":
         return errors;
       case "clipboard":

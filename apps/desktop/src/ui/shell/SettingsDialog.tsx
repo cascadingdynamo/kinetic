@@ -18,6 +18,8 @@
  * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
  * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
  * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
+ * Closing it with a changed setting that applies after a restart opens the restart prompt, once
+ * (`promptAfterSettings`, settings/restart.ts).
  */
 import {
   type ReactNode,
@@ -59,7 +61,14 @@ import {
   resetWithUndo,
   routeFeedback,
 } from "../settings/feedback.js";
-import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
+import {
+  isChanged,
+  listSections,
+  listSettings,
+  restartPending,
+  subscribeSettings,
+} from "../settings/registry.js";
+import { promptAfterSettings } from "../settings/restart.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
   isEmptyQuery,
@@ -123,10 +132,13 @@ export function SettingsDialog({ open }: { open: boolean }) {
     if (!open) return;
     setSaid((s) => ({ ...s, f: null }));
     const off = routeFeedback((f) => setSaid((s) => nextSaid(s, f)));
+    // what waited for a restart when it opened: closing asks once if that changed
+    const waiting = restartPending();
     return () => {
       off();
       raisePendingUndo(saidNow.current.f ?? undefined);
       saidNow.current = { ...saidNow.current, f: null };
+      promptAfterSettings(waiting);
     };
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);

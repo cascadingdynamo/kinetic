@@ -81,6 +81,15 @@ export interface BridgeServices {
   safeZonesDir?: string | undefined;
   /** Opens a folder in the file manager (default `shell.openPath`; tests replace it). */
   openFolder?: ((dir: string) => Promise<string>) | undefined;
+  /** The user and machine values as loaded at the app's start (`settings:atStart`); without
+      them, the values now. */
+  settingsAtStart?: ReturnType<SettingsService["all"]> | undefined;
+  /**
+   * "Restart now" (main/restart.ts): saves, then starts the app again with `project` (the open
+   * project's folder, none when no project is open) as the one to reopen. Called once every
+   * project write the page asked for has finished. Without it `app:restart` rejects.
+   */
+  restart?: ((open: { project: string | undefined }) => Promise<void>) | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -142,6 +151,7 @@ export interface BridgeHandlers {
 
 const CHANNELS = [
   "settings:all",
+  "settings:atStart",
   "settings:set",
   "settings:reset",
   "settings:notice",
@@ -176,6 +186,7 @@ const CHANNELS = [
   "diagnostics:openFolder",
   "output:append",
   "help:openSandboxGuide",
+  "app:restart",
 ] as const;
 
 const MISSING = "This folder doesn't exist";
@@ -210,6 +221,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   };
 
   ipcMain.handle("settings:all", () => services.settings.all());
+  const atStart = services.settingsAtStart;
+  ipcMain.handle("settings:atStart", () => structuredClone(atStart ?? services.settings.all()));
   // A write may set the editor command, which main later starts: only our own window may write.
   ipcMain.handle("settings:set", (e, scope: unknown, id: unknown, value: unknown) => {
     requireUi(e, "settings:set");
@@ -665,6 +678,14 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     });
     projectWrites = run.catch(() => {});
     return run;
+  });
+  // ---- app ----
+  // "Restart now": after the project writes already asked for, never in the middle of one.
+  ipcMain.handle("app:restart", async (e) => {
+    requireUi(e, "app:restart");
+    if (!services.restart) throw new Error("app:restart is not available");
+    await projectWrites;
+    await services.restart({ project: session?.dir });
   });
   ipcMain.handle("project:localPrefs", async () => {
     if (!local) return {};

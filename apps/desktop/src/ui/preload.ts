@@ -17,12 +17,14 @@ const bridge: KineticBridge = {
     version,
     testHooks: testHooksFromArgv(process.argv),
     sandboxDisabled: sandboxOffFromArgv(process.argv),
+    restart: () => ipcRenderer.invoke("app:restart"),
   },
   help: {
     openSandboxGuide: () => ipcRenderer.invoke("help:openSandboxGuide"),
   },
   settings: {
     all: () => ipcRenderer.invoke("settings:all"),
+    atStart: () => ipcRenderer.invoke("settings:atStart"),
     set: (scope, id, value) => ipcRenderer.invoke("settings:set", scope, id, value),
     reset: (scope, id) => ipcRenderer.invoke("settings:reset", scope, id),
     onChanged(cb) {

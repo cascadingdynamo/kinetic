@@ -93,7 +93,17 @@ export type SafeZoneFile = { file: string; json: unknown } | { file: string; err
 
 export interface KineticBridge {
   /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
-  app: { version: string; testHooks: boolean; sandboxDisabled: boolean };
+  app: {
+    version: string;
+    testHooks: boolean;
+    sandboxDisabled: boolean;
+    /**
+     * Saves everything (settings, the window, the layout state, the project's local prefs, the
+     * log), then starts Kinetic again, which reopens the open project (main/restart.ts). The page
+     * writes what it holds first (`restartKinetic`). Rejects, still running, if saving fails.
+     */
+    restart(): Promise<void>;
+  };
   help: {
     /** Opens the packaging guide's Ubuntu-based section (a fixed URL) in the browser. */
     openSandboxGuide(): Promise<void>;
@@ -105,6 +115,9 @@ export interface KineticBridge {
   settings: {
     /** Every stored value of both files, unknown and bad ones included. */
     all(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
+    /** The same, as they were when this run of the app started (a page reload keeps them): what a
+        setting that applies after a restart is still using. */
+    atStart(): Promise<{ user: Record<string, unknown>; machine: Record<string, unknown> }>;
     /** Stores `value` as given. Rejects, storing nothing, for a core id in the wrong scope, a value
         its schema refuses (the message is the check's strings key, if it has one), an unknown
         `kinetic.` id, a malformed id, or a value that isn't plain JSON of at most 64 KiB. */

@@ -243,12 +243,14 @@
 }
 
 /* ---- crash dialog and report viewer (shell/CrashDialog.tsx, shell/ReportViewer.tsx) ---- */
-.k-crash-text {
+.k-crash-text,
+.k-prompt-text {
   margin: 0;
   color: var(--k-text);
   line-height: var(--k-leading);
 }
-.k-crash-note {
+.k-crash-note,
+.k-prompt-note {
   margin: 0;
   color: var(--k-dim);
   line-height: var(--k-leading);

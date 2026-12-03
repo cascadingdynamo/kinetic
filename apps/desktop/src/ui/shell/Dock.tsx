@@ -1,6 +1,6 @@
 /**
  * The dock area: mounts the layout module, restores the saved layout (or the Edit preset),
- * autosaves every change to state 300 ms after it settles, registers the layout commands and
+ * autosaves every change to state 300 ms after it settles (at once before a restart), registers the layout commands and
  * the built-in panels, asks for a name when saving a preset, and suggests Compact (never forces
  * it) once when the window is narrow.
  */
@@ -19,6 +19,7 @@ import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 import { registerBuiltInPanels } from "../panels/builtins.js";
 import { getValue, setValue } from "../settings/registry.js";
+import { beforeRestart } from "../settings/restart.js";
 import { beginWork } from "../settled.js";
 import { useStore } from "../store.js";
 import { exposeForTests } from "../test-hooks.js";
@@ -51,6 +52,7 @@ export function Dock() {
     let offChange = () => {};
     let offPresets = () => {};
     let offResize = () => {};
+    let offRestart = () => {};
 
     // the presets through the settings runtime (loaded before the first render)
     void window.kinetic.state.get().then((s) => {
@@ -78,6 +80,14 @@ export function Dock() {
         );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+      // a restart writes the layout now, not 300 ms later (the next run reopens it)
+      offRestart = beforeRestart(async () => {
+        clearTimeout(timer);
+        await window.kinetic.state
+          .update({ layout: layout.serialize() })
+          .catch(() => {})
+          .finally(endSave);
+      });
     });
 
     return () => {
@@ -87,6 +97,7 @@ export function Dock() {
       offChange();
       offPresets();
       offResize();
+      offRestart();
       offCommands();
       layout.unmount();
     };

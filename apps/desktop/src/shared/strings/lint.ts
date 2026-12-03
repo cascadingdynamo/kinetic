@@ -259,6 +259,7 @@ export const BUTTON_VERBS: readonly string[] = [
   "Try",
   "Reload",
   "Reopen",
+  "Restart",
   "Replace",
   "Remove",
   "Keep",
@@ -398,6 +399,11 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason:
       "Only joins a command's reviewed name and its shortcut (Play Reverse (J)); a language can change the brackets.",
+  },
+  "settings.restart.later": {
+    rule: "button-verb",
+    reason:
+      "The owner-approved restart design (2026-12-03) names the pair Restart Now and Later: Later closes the prompt and leaves the restart to the user, with no verb that says so in fewer words.",
   },
   "settings.video.size.value": {
     rule: "no-words",

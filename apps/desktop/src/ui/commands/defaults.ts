@@ -3,6 +3,7 @@
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
 import { registerSettingCommands } from "../settings/palette.js";
+import { restartKinetic } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
 import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
@@ -87,6 +88,25 @@ export function registerDefaultCommands(): () => void {
       category: "Settings",
       shortcut: "Ctrl+,",
       run: () => openSettings(),
+    },
+    {
+      // Saves everything, then starts Kinetic again with the same project and layout, so the
+      // settings that apply after a restart take effect (ui/settings/restart.ts). The restart
+      // prompt and the status bar's restart badge run it too. Never runs on its own.
+      id: "app.restart",
+      get title() {
+        return t("command.app.restart");
+      },
+      category: "Settings",
+      menu: false,
+      run: async () => {
+        try {
+          await restartKinetic();
+        } catch {
+          // main couldn't save first: nothing restarted (its diagnostics log says why)
+          useStore.getState().toast(t("settings.restart.failed"), "warn");
+        }
+      },
     },
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In

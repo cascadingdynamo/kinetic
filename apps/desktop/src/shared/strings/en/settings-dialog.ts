@@ -111,7 +111,47 @@ export const settingsDialog = {
   "settings.row.restart": {
     text: "Applies after Kinetic restarts",
     slot: "status",
-    note: "Tooltip of the badge (a power symbol) on a setting that takes effect the next time the app starts (Language).",
+    note: "Tooltip of the badge (a clockwise circular arrow) on a setting that takes effect the next time the app starts (Language).",
+  },
+  "settings.restart.pending": {
+    text: "{count, plural, one {{names} applies after Kinetic restarts} other {{names} apply after Kinetic restarts}}",
+    slot: "status",
+    note: "Tooltip and accessible name of the status bar badge (a clockwise circular arrow) shown while a changed setting waits for a restart; clicking it offers Restart Now. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+  },
+  "settings.restart.title": {
+    text: "Restart Kinetic",
+    slot: "title",
+    note: "Title of the small prompt shown when the Settings dialog closes with a changed setting that applies after a restart (or the status bar's restart badge is clicked).",
+  },
+  "settings.restart.body": {
+    text: "{count, plural, one {{names} applies after Kinetic restarts.} other {{names} apply after Kinetic restarts.}}",
+    slot: "description",
+    note: "First line of the restart prompt. {names} lists the changed settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
+  },
+  "settings.restart.reopens": {
+    text: "Kinetic saves first and reopens {project} as you left it.",
+    slot: "description",
+    note: "Second line of the restart prompt while a project is open: restarting loses nothing. {project} is the project's folder name.",
+  },
+  "settings.restart.reopensNone": {
+    text: "Kinetic saves first and reopens with the same layout.",
+    slot: "description",
+    note: "Second line of the restart prompt when no project is open: restarting loses nothing.",
+  },
+  "settings.restart.now": {
+    text: "Restart Now",
+    slot: "button",
+    note: "Restart prompt's main button: saves everything, closes Kinetic and starts it again.",
+  },
+  "settings.restart.later": {
+    text: "Later",
+    slot: "button",
+    note: "Restart prompt button: closes the prompt; the changes wait for the next start, and the status bar shows a restart badge until then.",
+  },
+  "settings.restart.failed": {
+    text: "Couldn't save before restarting, so Kinetic is still running",
+    slot: "toast",
+    note: "Warning toast when Restart Now couldn't write the settings or the project first: nothing was restarted.",
   },
   "settings.row.machine": {
     text: "Saved on this computer only, not in exported settings",

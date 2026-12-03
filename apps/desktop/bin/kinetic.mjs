@@ -7,6 +7,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { RESTART_EXIT } from "./restart-exit.mjs";
 import { isStale } from "./stale.mjs";
 
 const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,13 +32,24 @@ if (typeof electron !== "string" || !existsSync(electron)) {
   process.exit(2);
 }
 
-const child = spawn(electron, [main, ...process.argv.slice(2)], { stdio: "inherit" });
+// "Restart now" in the window exits with RESTART_EXIT (KINETIC_RESTART_BY_PARENT tells it this
+// wrapper is waiting): start it again here, so the terminal keeps the app and Ctrl+C still stops
+// it. The new run gets no arguments: it reopens the project that was open (its last project).
+let child;
+const start = (args) => {
+  child = spawn(electron, [main, ...args], {
+    stdio: "inherit",
+    env: { ...process.env, KINETIC_RESTART_BY_PARENT: "1" },
+  });
+  child.on("exit", (code, signal) => {
+    if (code === RESTART_EXIT) return start([]);
+    if (code !== null) process.exit(code);
+    process.exit(signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1);
+  });
+};
+start(process.argv.slice(2));
 for (const sig of ["SIGINT", "SIGTERM"]) {
   process.on(sig, () => {
     if (child.exitCode === null) child.kill(sig);
   });
 }
-child.on("exit", (code, signal) => {
-  if (code !== null) process.exit(code);
-  process.exit(signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1);
-});

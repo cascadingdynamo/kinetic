@@ -21,6 +21,7 @@ function fakeBridge(initial: Partial<Record<Scope, Record<string, unknown>>> = {
   };
   const settings = {
     all: vi.fn(async () => structuredClone(files)),
+    atStart: vi.fn(async () => structuredClone(files)),
     set: vi.fn(async (scope: Scope, id: string, value: unknown) => {
       files[scope][id] = structuredClone(value);
       emit(scope, id);
@@ -291,11 +292,12 @@ describe("the settings runtime", () => {
       expect(logged()).toHaveLength(1);
     });
 
-    it("no bridge at all: resolves with the defaults, and logs both failures", async () => {
+    it("no bridge at all: resolves with the defaults, and logs each failure", async () => {
       const { logged } = await fresh(undefined as unknown as Record<string, unknown>);
       await expect(rt.loadSettings()).resolves.toBeUndefined();
       expect(rt.getValue("kinetic.output.runsKept")).toBe(10);
-      expect(logged()).toHaveLength(2);
+      // following changes, reading the values, reading the start values
+      expect(logged()).toHaveLength(3);
     });
 
     it("all() that doesn't answer in time: resolves with the defaults, applies the answer later", async () => {

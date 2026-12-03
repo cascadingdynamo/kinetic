@@ -176,6 +176,14 @@ export interface AppHarness {
   errors(): Promise<string[]>;
   /** Folders the running app was asked to open (its own launch folder, then later launches). */
   folders(): Promise<string[]>;
+  /**
+   * What "Restart now" did, in order: the driver replaces the relaunch and the exit (the app keeps
+   * running), recording the relaunch plan and what settings.json and state.json held at the
+   * relaunch, and the exit code.
+   */
+  restarts(): Promise<
+    { step: "relaunch" | "exit"; plan?: unknown; code?: number; files?: Record<string, unknown> }[]
+  >;
   /** What is on the system clipboard as text. */
   clipboardText(): Promise<string>;
   /** The native window's title. */
@@ -410,6 +418,9 @@ export async function launchApp(o: {
     },
     async folders() {
       return await driver.call<string[]>({ cmd: "folders" });
+    },
+    async restarts() {
+      return await driver.call({ cmd: "restarts" });
     },
     async clipboardText() {
       return await driver.call<string>({ cmd: "clipboard" });

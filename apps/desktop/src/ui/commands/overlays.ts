@@ -1,8 +1,9 @@
-/** Which command overlay is open: the palette, the shortcut list or the settings (one at a time). */
+/** Which command overlay is open: the palette, the shortcut list, the settings or the restart
+    prompt (one at a time). */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 
-export type Overlay = "palette" | "shortcuts" | "settings" | null;
+export type Overlay = "palette" | "shortcuts" | "settings" | "restart" | null;
 
 let current: Overlay = null;
 const listeners = new Set<() => void>();
@@ -11,6 +12,10 @@ export function setOverlay(o: Overlay): void {
   if (o === current) return;
   current = o;
   for (const l of listeners) l();
+}
+/** The overlay open now. */
+export function getOverlay(): Overlay {
+  return current;
 }
 export function toggleOverlay(o: Exclude<Overlay, null>): void {
   setOverlay(current === o ? null : o);

@@ -27,6 +27,7 @@ import { reportedAppVersion } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
@@ -52,6 +53,15 @@ export interface WindowAppOptions {
   localesDir?: string;
   /** Tests: settings export and import use this file instead of asking; needs `testHooks`. */
   settingsFile?: string;
+  /** Tests: what "Restart now" does after saving, in place of relaunching and exiting (a test
+      can't follow a new process); needs `testHooks`. */
+  restartSeam?: RestartSeam;
+}
+
+/** The two last steps of a restart (main/restart.ts), which tests replace. */
+export interface RestartSeam {
+  relaunch(plan: RelaunchPlan): void;
+  exit(code: number): void;
 }
 
 export interface WindowApp {
@@ -102,6 +112,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   if (stores.badIds.length > 0)
     diagnostics.log("warn", "Settings with values that can't be used", { ids: stores.badIds });
   const settings = new SettingsService(stores);
+  // what the settings that apply after a restart are using in this run (`settings:atStart`)
+  const settingsAtStart = settings.all();
   // How the last session ended, read before this one marks itself as running. Only the window app
   // uses the marker; a crash leaves it behind, a normal quit clears it.
   const userData = app.getPath("userData");
@@ -133,8 +145,55 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
+  // "Restart now": the open project becomes the last project, which the next start reopens with
+  // the saved layout; everything is written before the relaunch (main/restart.ts)
+  let reopen: string | undefined;
+  const plan = (): RelaunchPlan =>
+    relaunchPlan({
+      argv: process.argv,
+      execPath: process.execPath,
+      defaultApp: process.defaultApp === true,
+      isPackaged: app.isPackaged,
+      env: process.env,
+      platform: process.platform,
+    });
+  const seam: RestartSeam =
+    o.testHooks === true && o.restartSeam
+      ? o.restartSeam
+      : {
+          relaunch: (p) => {
+            if (p.by === "self") app.relaunch({ execPath: p.execPath, args: p.args });
+          },
+          exit: (code) => app.exit(code),
+        };
+  const restart = createRestart({
+    save: async () => {
+      await settings.state.update({ lastProject: reopen });
+      await saveBounds.flush();
+      // the user and machine files and the state, with every write still waiting
+      settings.flushSync();
+      handlers?.flushProjectPrefs();
+      diagnostics.log("info", "Restarting", { by: plan().by });
+      await diagnostics.flush();
+      markCleanExit(userData);
+    },
+    relaunch: () => seam.relaunch(plan()),
+    exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
+  });
   handlers = registerBridgeHandlers({
     settings,
+    settingsAtStart,
+    restart: async ({ project }) => {
+      reopen = project;
+      try {
+        await restart();
+      } catch (e) {
+        diagnostics.log("warn", "Restart: couldn't save first, so the app keeps running", {
+          error: String(e),
+        });
+        throw e;
+      }
+    },
     diagnostics,
     outputRun,
     lastSession: prior,
