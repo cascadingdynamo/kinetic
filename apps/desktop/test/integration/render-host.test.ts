@@ -433,6 +433,25 @@ describe("RenderHost.exportMp4", () => {
     expect(existsSync(`${out}.partial`)).toBe(false);
   });
 
+  it("removes the .partial a killed export left, and never a user's own file of that name", async () => {
+    const out = join(mkdtempSync(join(tmpRoot, "out-")), "out.mp4");
+    // a hard-killed export's placeholder (its pid no longer runs)
+    writeFileSync(`${out}.partial`, "kinetic export in progress, pid 2147483646\n");
+    const r = await d.call<ExportResult>({ cmd: "export", dir: okFixture, out });
+    expect(r.error).toBeUndefined();
+    expect(existsSync(out)).toBe(true);
+    expect(existsSync(`${out}.partial`)).toBe(false);
+
+    const mine = join(mkdtempSync(join(tmpRoot, "out-")), "out.mp4");
+    writeFileSync(`${mine}.partial`, "my notes");
+    const f = await d.call<ExportResult>({ cmd: "export", dir: okFixture, out: mine });
+    expect(f.ok).toBe(false);
+    expect(f.error?.message).toContain("isn't from an export");
+    expect(f.progress).toEqual([]);
+    expect(readFileSync(`${mine}.partial`, "utf8")).toBe("my notes");
+    expect(existsSync(mine)).toBe(false);
+  });
+
   it("fails before rendering when the destination folder is missing", async () => {
     const r = await d.call<ExportResult>({
       cmd: "export",

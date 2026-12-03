@@ -4,6 +4,7 @@
  * future-version file is kept as `settings.json.bad` and replaced by defaults. A file that
  * can't be read at all gives defaults for the session only. Loading never stops the app.
  */
+import { renameSync, rmSync, writeFileSync } from "node:fs";
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
 import {
@@ -36,6 +37,8 @@ export class SettingsStore {
   private current: Settings;
   private queue: Promise<unknown> = Promise.resolve();
   private saveFailed = false;
+  /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
+  private readonly pending: Partial<Settings>[] = [];
   /** Called the first time a save fails (once per session), so the user can be told once. */
   onSaveFailed: ((e: unknown) => void) | undefined;
 
@@ -98,6 +101,7 @@ export class SettingsStore {
 
   /** Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or a failed write. */
   update(patch: Partial<Settings>): Promise<void> {
+    this.pending.push(patch);
     const run = this.queue.then(async () => {
       const next = SettingsSchema.parse({ ...this.current, ...patch });
       if (!this.memoryOnly) {
@@ -117,8 +121,46 @@ export class SettingsStore {
       }
       this.current = next;
     });
-    this.queue = run.catch(() => {});
+    const done = () => {
+      const i = this.pending.indexOf(patch);
+      if (i >= 0) this.pending.splice(i, 1);
+    };
+    this.queue = run.then(done, done);
     return run;
+  }
+
+  /**
+   * Writes the settings now, synchronously: what they are, every update still waiting, then
+   * `patch`. For the moment the process is about to be ended (Windows logoff), when the queued
+   * writes would never run. An update that doesn't validate is left out, and so is `patch` if
+   * working it out throws. Never throws.
+   */
+  flushSync(patch: Partial<Settings> | (() => Partial<Settings>) = {}): void {
+    if (this.memoryOnly) return;
+    let last: Partial<Settings> = {};
+    try {
+      last = typeof patch === "function" ? patch() : patch;
+    } catch {
+      // the rest is still worth writing
+    }
+    let next = this.current;
+    for (const p of [...this.pending, last]) {
+      const r = SettingsSchema.safeParse({ ...next, ...p });
+      if (r.success) next = r.data;
+    }
+    const file = join(this.dir, "settings.json");
+    const tmp = `${file}.${process.pid}.sync.tmp`;
+    try {
+      writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`);
+      renameSync(tmp, file);
+      this.current = next;
+    } catch {
+      try {
+        rmSync(tmp, { force: true });
+      } catch {
+        // nothing more to do
+      }
+    }
   }
 
   private async write(s: Settings): Promise<void> {

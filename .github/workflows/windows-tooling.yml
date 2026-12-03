@@ -1,6 +1,6 @@
 name: Windows tooling
 # The dev tooling (hooks, check:fast, the heavy-job lock, the temp guard, the integration runner)
-# on Windows. No developer machine runs it there, so this job is its only Windows coverage
+# on Windows, and the app's Windows program launcher (.cmd editors through cmd.exe). No developer machine runs it there, so this job is its only Windows coverage
 # (docs/guide/parallel-work.md, Windows). Pull requests that change tooling files only: a run on
 # main would test the merge result a PR run already tested.
 on:
@@ -12,6 +12,11 @@ on:
       - "package-lock.json"
       - "vitest.config.ts"
       - ".gitattributes"
+      # how the app starts .cmd editors through cmd.exe: only Windows can test it for real
+      - "apps/desktop/src/main/win-command.ts"
+      - "apps/desktop/src/main/editor.ts"
+      - "apps/desktop/test/unit/win-command.test.ts"
+      - "apps/desktop/test/unit/editor.test.ts"
       - ".github/workflows/windows-tooling.yml"
 permissions:
   contents: read
