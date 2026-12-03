@@ -9,6 +9,7 @@ export { type EditResult, setTopLevelMember } from "./json-edit.js";
 export {
   CURRENT_SCHEMA_VERSION,
   migrate,
+  migrateText,
   newKeyframeId,
   renamedV1Key,
   V1_COLLIDING_KEYS,

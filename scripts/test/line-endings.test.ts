@@ -24,10 +24,11 @@ describe("line endings", () => {
   });
 
   it("no tracked text file in this checkout has CRLF line ends", () => {
-    // "i/lf w/crlf ..." per file: what is in the index and what is in the working tree
+    // "i/lf w/crlf attr/... file" per file: the index, the working tree, the attributes. A file
+    // marked -text in .gitattributes keeps its bytes on purpose (the CRLF project fixture).
     const crlf = git("ls-files", "--eol")
       .split("\n")
-      .filter((l) => /\bw\/(crlf|mixed)\b/.test(l));
+      .filter((l) => /\bw\/(crlf|mixed)\b/.test(l) && !/\battr\/-text\b/.test(l));
     expect(crlf).toEqual([]);
   });
 

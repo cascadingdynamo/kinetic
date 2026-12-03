@@ -12,7 +12,9 @@
       "!.kinetic",
       "!scripts/arch-fixtures",
       "!spikes",
-      "!apps/desktop/test/fixtures"
+      "!apps/desktop/test/fixtures",
+      "!packages/project/test/fixtures/v1",
+      "!packages/project/test/fixtures/v1-migrated"
     ]
   },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 100 },

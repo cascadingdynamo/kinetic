@@ -13,7 +13,7 @@ import { isPlainJson } from "./plain-json.js";
 
 export type EditResult = { text: string } | { problem: string };
 
-interface Member {
+export interface Member {
   /** The key, decoded (`"prefs"` is `prefs`). */
   key: string;
   keyStart: number;
@@ -24,7 +24,7 @@ interface Member {
   gap: string;
 }
 
-interface ObjectSpan {
+export interface ObjectSpan {
   open: number;
   close: number;
   members: Member[];
@@ -113,6 +113,23 @@ function scanObject(text: string, open: number): ObjectSpan {
     if (text[i] !== ",") throw new Error("expected a comma");
     gapStart = i + 1;
     i = skipWs(text, gapStart);
+  }
+}
+
+/** `text[open]` is "["; the spans of its items, in order. */
+function scanArray(text: string, open: number): { start: number; end: number }[] {
+  if (text[open] !== "[") throw new Error("not an array");
+  const items: { start: number; end: number }[] = [];
+  let i = skipWs(text, open + 1);
+  if (text[i] === "]") return items;
+  for (;;) {
+    const start = i;
+    const end = skipValue(text, i);
+    items.push({ start, end });
+    i = skipWs(text, end);
+    if (text[i] === "]") return items;
+    if (text[i] !== ",") throw new Error("expected a comma");
+    i = skipWs(text, i + 1);
   }
 }
 
@@ -295,4 +312,64 @@ function edit(text: string, path: readonly string[], value: unknown): EditResult
  */
 export function setTopLevelMember(text: string, key: string, value: unknown): EditResult {
   return setMemberAt(text, [key], value);
+}
+
+/** One splice: replace `text.slice(from, to)` with `text` (an insertion when from === to). */
+export interface TextEdit {
+  from: number;
+  to: number;
+  text: string;
+}
+
+/**
+ * Many minimal edits to one file, for walkers that change members all over it (the v1 to v2
+ * upgrade): the scanner above, by byte spans, plus inserts in the file's own style. The caller
+ * walks valid JSON only (check it with `JSON.parse` first); a scan of anything else throws.
+ */
+export interface JsonText {
+  /** The top-level object (after a BOM and any whitespace). */
+  root: ObjectSpan;
+  /** The object whose "{" is at `at`. */
+  objectAt(at: number): ObjectSpan;
+  /** The items of the array whose "[" is at `at`. */
+  arrayAt(at: number): { start: number; end: number }[];
+  /**
+   * Adds `key: value` as the first member of `obj`, spaced like the object's own members (its
+   * colon, and the gap before its second member: the same line break and indent), else like the
+   * file.
+   */
+  insertFirst(obj: ObjectSpan, key: string, value: string): TextEdit;
+  /** The text with `edits` applied; they must not overlap. */
+  apply(edits: readonly TextEdit[]): string;
+}
+
+export function readJsonText(text: string): JsonText {
+  const start = text.startsWith("\uFEFF") ? 1 : 0;
+  const root = scanObject(text, skipWs(text, start));
+  const style = fileStyle(text, root);
+  return {
+    root,
+    objectAt: (at) => scanObject(text, at),
+    arrayAt: (at) => scanArray(text, at),
+    insertFirst(obj, key, value) {
+      const first = obj.members[0];
+      const entry = (colon: string): string =>
+        `${JSON.stringify(key)}${colon}${JSON.stringify(value)}`;
+      if (!first) return { from: obj.open + 1, to: obj.open + 1, text: entry(style.colon) };
+      const colon = cleanColon(text.slice(first.keyEnd, first.valueStart)) ?? style.colon;
+      const gap = obj.members[1]?.gap ?? (first.gap !== "" ? first.gap : style.sep);
+      return { from: first.keyStart, to: first.keyStart, text: `${entry(colon)},${gap}` };
+    },
+    apply(edits) {
+      const sorted = [...edits].sort((a, b) => a.from - b.from);
+      let out = "";
+      let pos = 0;
+      for (const e of sorted) {
+        if (e.from < pos) throw new Error("overlapping edits");
+        out += text.slice(pos, e.from) + e.text;
+        pos = e.to;
+      }
+      return out + text.slice(pos);
+    },
+  };
 }
