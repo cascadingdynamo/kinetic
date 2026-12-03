@@ -23,6 +23,21 @@ interface Open {
   at: { x: number; y: number };
 }
 
+/**
+ * One menu's items: every command of the category that shows in menus, greyed when it can't run
+ * now (`isAvailable`, so a `when` that throws greys its item and breaks nothing).
+ */
+export function menuBarItems(category: CommandCategory): MenuEntry[] {
+  return menuCommands(category).map((c) => ({
+    label: c.title,
+    ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+    disabled: !isAvailable(c),
+    onSelect: () => {
+      void runCommand(c.id);
+    },
+  }));
+}
+
 export function MenuBar() {
   const version = useSyncExternalStore(subscribeCommands, getCommandsVersion);
   // Opening or closing a project changes which commands are available (e.g. Playback).
@@ -60,18 +75,6 @@ export function MenuBar() {
     const i = categories.indexOf(open.category);
     const next = categories[(i + dir + categories.length) % categories.length];
     if (next) openMenu(next);
-  };
-
-  const items = (category: CommandCategory): MenuEntry[] => {
-    void version;
-    return menuCommands(category).map((c) => ({
-      label: c.title,
-      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-      disabled: !isAvailable(c),
-      onSelect: () => {
-        void runCommand(c.id);
-      },
-    }));
   };
 
   return (
@@ -118,7 +121,7 @@ export function MenuBar() {
           key={open.category}
           at={open.at}
           label={open.category}
-          items={items(open.category)}
+          items={menuBarItems(open.category)}
           onClose={close}
         />
       )}
