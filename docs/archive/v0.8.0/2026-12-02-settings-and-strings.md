@@ -1,3 +1,5 @@
+> Historical: shipped in v0.8.0. Current behaviour: see [the settings guide](../../guide/settings.md) and [the strings guide](../../guide/strings.md).
+
 # Settings registry (#22) and strings file (#21) Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (the owner's standing choice) to implement this plan task by task. Each task gets a fresh **implementer** subagent, then a separate fresh **reviewer** subagent that checks it against this plan, the spec and the issue comments before the next task starts. A whole-branch review runs at the end: the code-review plugin **plus a security pass** (Task 10 writes `project.json`, Task 11 reads a file the user picks, Task 8 reads locale files). UI tasks load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing), and the brief to every UI subagent says so. Copy tasks also load ux-writing. Steps use checkbox (`- [ ]`) syntax.
