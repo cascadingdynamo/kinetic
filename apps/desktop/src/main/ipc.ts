@@ -166,8 +166,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
   // The library code's one write: the folder itself, made empty if missing, at the fixed path.
   ipcMain.handle("library:showSafeZonesFolder", async (e) => {
     requireUi(e, "library:showSafeZonesFolder");
-    if (!services.safeZonesDir) throw new Error("There is no safe zones folder.");
-    await showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
+    // Always set by the app's window (window-app.ts); a bare test bridge may have none.
+    if (!services.safeZonesDir)
+      return { reason: "This run has no user data folder.", fix: "Restart the app." };
+    return showSafeZonesFolder(services.safeZonesDir, services.openFolder ?? shell.openPath);
   });
 
   // ---- diagnostics ----

@@ -145,13 +145,6 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <IconButton size="sm" icon={<SettingsIcon size="sm" />} label="Settings (small)" />
           <IconButton size="row" icon={<SettingsIcon size="sm" />} label="Settings (row)" />
           <IconButton text="100%" label="Zoom" />
-          <IconButton icon={<SafeZonesIcon />} caption="None" label="Safe Zones" />
-          <IconButton
-            icon={<SafeZonesIcon />}
-            caption="Agency brand kit for vertical stories"
-            label="Safe Zones"
-            on
-          />
           <span className="k-kit-gap" />
           <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
             Open project…
@@ -240,36 +233,48 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
 
       <section className="k-kit-panel" aria-label="Menu and toasts">
         <h3 className="k-kit-head">Menu</h3>
-        <span ref={menuButton} className="k-kit-menu">
-          <Button
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={menuAt !== null}
-            onClick={() => {
-              const r = menuButton.current?.getBoundingClientRect();
-              const gap = Number.parseFloat(
-                getComputedStyle(document.documentElement).getPropertyValue("--k-space-1"),
-              );
-              if (r) setMenuAt({ x: r.left, y: r.bottom + gap });
-            }}
-          >
-            View menu
-          </Button>
-        </span>
+        <div className="k-kit-row">
+          <span ref={menuButton} className="k-kit-menu">
+            <Button
+              size="sm"
+              aria-haspopup="menu"
+              aria-expanded={menuAt !== null}
+              onClick={() => {
+                const r = menuButton.current?.getBoundingClientRect();
+                const gap = Number.parseFloat(
+                  getComputedStyle(document.documentElement).getPropertyValue("--k-space-1"),
+                );
+                if (r) setMenuAt({ x: r.left, y: r.bottom + gap });
+              }}
+            >
+              View menu
+            </Button>
+          </span>
+          {/* A chooser's button: an icon and a short name at one width (the Preview's Safe Zones) */}
+          <IconButton icon={<SafeZonesIcon />} caption="None" label="Safe Zones" />
+        </div>
         {menuAt && <Menu at={menuAt} label="View" onClose={closeMenu} items={viewItems} />}
-        <span ref={aboveButton} className="k-kit-menu">
-          <Button
-            size="sm"
-            aria-haspopup="menu"
-            aria-expanded={aboveAt !== null}
-            onClick={() => {
-              const r = aboveButton.current?.getBoundingClientRect();
-              if (r) setAboveAt({ x: r.left, y: r.top });
-            }}
-          >
-            Menu above
-          </Button>
-        </span>
+        <div className="k-kit-row">
+          <span ref={aboveButton} className="k-kit-menu">
+            <Button
+              size="sm"
+              aria-haspopup="menu"
+              aria-expanded={aboveAt !== null}
+              onClick={() => {
+                const r = aboveButton.current?.getBoundingClientRect();
+                if (r) setAboveAt({ x: r.left, y: r.top });
+              }}
+            >
+              Menu above
+            </Button>
+          </span>
+          <IconButton
+            icon={<SafeZonesIcon />}
+            caption="Agency brand kit for vertical stories"
+            label="Safe Zones"
+            on
+          />
+        </div>
         {aboveAt && (
           <Menu
             at={aboveAt}
@@ -290,7 +295,6 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             label="Safe Zones"
             onClose={closeMenu}
             items={[
-              { label: "None", checked: false, onSelect: () => {} },
               { label: "Reels", checked: true, onSelect: () => {} },
               {
                 label: "TV 16:9",
@@ -303,13 +307,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
                 },
                 onSelect: () => {},
               },
-              { separator: true },
               {
                 group: "Viewer",
-                items: [
-                  { label: "Feed", checked: true, onSelect: () => {} },
-                  { label: "Stories", checked: false, onSelect: () => {} },
-                ],
+                items: [{ label: "Feed", checked: true, onSelect: () => {} }],
               },
               { separator: true },
               { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },

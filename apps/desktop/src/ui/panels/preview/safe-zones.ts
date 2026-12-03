@@ -3,7 +3,8 @@
  * Safe zones are suggestions only: nothing here checks the video against them, warns or adds a
  * Live Check.
  *
- * Commands (all in Ctrl+K, category View):
+ * Commands (in Ctrl+K only, `menu: false`: the toolbar chooser is their one menu, so the menu
+ * bar's View menu doesn't list the same choices again):
  * - `view.safeZones.none` "Safe Zones: None";
  * - `view.safeZones.set.<id>` "Safe Zones: <name>" per entry (off when it doesn't fit the video);
  * - `view.safeZones.viewer.<id>` "Safe Zones Viewer: <viewer>" per viewer of a user entry that
@@ -73,17 +74,25 @@ export async function loadSafeZonesShowOptional(): Promise<void> {
   }
 }
 
-/** Opens the safe zones folder in the file manager; a failure is one line in Output. */
+const FOLDER_FAILED = "Couldn't show the safe zones folder";
+
+/** Opens the safe zones folder in the file manager. A failure is said twice: the whole reason in
+    Output, and one toast with what failed and the fix. */
 export async function showSafeZonesFolder(): Promise<void> {
+  let failure: { reason: string; fix: string } | null;
   try {
-    await window.kinetic.library.showSafeZonesFolder();
+    failure = await window.kinetic.library.showSafeZonesFolder();
   } catch (e) {
-    appendOutput({
-      level: "error",
-      source: "Safe zones",
-      text: `Couldn't show the safe zones folder: ${ipcMessage(e)}`,
-    });
+    failure = { reason: ipcMessage(e), fix: "Try again." };
   }
+  if (!failure) return;
+  const reason = /[.!?]$/.test(failure.reason) ? failure.reason : `${failure.reason}.`;
+  appendOutput({
+    level: "error",
+    source: "Safe zones",
+    text: `${FOLDER_FAILED}: ${reason} ${failure.fix}`,
+  });
+  useStore.getState().toast(`${FOLDER_FAILED}. ${failure.fix}`, "bad");
 }
 
 /** The commands for each entry and viewer of the library as it is now. */
@@ -95,6 +104,7 @@ function libraryCommands(): Command[] {
       id: CMD.set(a.id),
       title: `${SAFE_ZONES}: ${a.name}`,
       category: "View",
+      menu: false,
       when: () => hasProject() && appFits(a, videoSize()),
       run: () => chooseSafeZones(a.id),
     });
@@ -104,6 +114,7 @@ function libraryCommands(): Command[] {
           id: CMD.viewer(v.id),
           title: `${SAFE_ZONES} Viewer: ${v.name}`,
           category: "View",
+          menu: false,
           when: () => hasProject() && s().view.safeZones.set === a.id,
           run: () => s().setSafeZones({ viewer: v.id }),
         });
@@ -119,12 +130,14 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.none,
       title: `${SAFE_ZONES}: None`,
       category: "View",
+      menu: false,
       run: () => chooseSafeZones(null),
     },
     {
       id: CMD.crop,
       title: `${SAFE_ZONES}: ${CROP_MARKS}`,
       category: "View",
+      menu: false,
       when: chosen,
       run: () => s().setSafeZones({ crop: !s().view.safeZones.crop }),
     },
@@ -132,6 +145,7 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.showOptional,
       title: `${SAFE_ZONES}: ${SHOW_OPTIONAL}`,
       category: "View",
+      menu: false,
       when: chosen,
       run: toggleSafeZonesShowOptional,
     },
@@ -139,6 +153,7 @@ export function registerSafeZoneCommands(): () => void {
       id: CMD.showFolder,
       title: SHOW_FOLDER,
       category: "View",
+      menu: false,
       run: showSafeZonesFolder,
     },
   ];

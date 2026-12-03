@@ -106,29 +106,34 @@ export function Menu({
   width,
 }: MenuProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   // Fixed when the menu opens, then on for good once a key is used inside it.
   const [keys, setKeys] = useState(lastKeyboard);
   const openedByKeys = useRef(keys);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: placed again when the item count changes (see below)
+  // Every item and group, counted: the menu is placed again when its list changes size.
+  const size = countEntries(items);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: placed again when the list's size changes (see below)
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el || inline) return;
+    // A long menu scrolls inside the room it has: above the opener when it opens above (so it
+    // never covers it), else the window's height.
+    const room = Math.max(0, placement === "above" ? at.y - EDGE : window.innerHeight - 2 * EDGE);
+    const height = Math.min(el.scrollHeight, room);
     const r = el.getBoundingClientRect();
     setPos({
       left: Math.max(EDGE, Math.min(at.x, window.innerWidth - r.width - EDGE)),
       top: Math.max(
         EDGE,
-        Math.min(
-          placement === "above" ? at.y - r.height : at.y,
-          window.innerHeight - r.height - EDGE,
-        ),
+        Math.min(placement === "above" ? at.y - height : at.y, window.innerHeight - height - EDGE),
       ),
+      maxHeight: room,
     });
-    // The item count is a dependency: a chooser whose list grows while it is open (its library
-    // was read again) is placed again, its bottom edge still at `at.y` when it opens above.
-  }, [at.x, at.y, inline, placement, items.length]);
+    // The list's size is a dependency: a menu whose list grows while it is open is placed again,
+    // its bottom edge still at `at.y` when it opens above. (The Preview's chooser keeps its list
+    // fixed while open, so its rows never move.)
+  }, [at.x, at.y, inline, placement, size]);
 
   // Focus moves in once the menu is placed: the measuring render is hidden, and Chrome does not
   // focus hidden elements. On close, focus goes back to whatever opened the menu.
@@ -229,6 +234,12 @@ export function Menu({
       </ChecksColumn.Provider>
     </div>
   );
+}
+
+function countEntries(items: readonly MenuEntry[]): number {
+  let n = 0;
+  for (const e of items) n += "group" in e ? 1 + countEntries(e.items) : 1;
+  return n;
 }
 
 /** True when the menu has a check column: every item keeps it, so all labels line up. */

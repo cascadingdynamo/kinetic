@@ -33,6 +33,8 @@ exposeForTests("__kineticPreview", {
   load: () => useStore.getState().project?.load,
   store: useStore,
   goTo: () => setOverlay("goto"),
+  /** Reads the safe zones library again now (as the chooser does when it opens). */
+  reloadZoneLibrary: () => loadZoneLibrary(),
 });
 exposeForTests("__kineticTest", {
   registerPanel,

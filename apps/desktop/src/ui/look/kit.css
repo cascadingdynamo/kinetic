@@ -298,6 +298,10 @@ textarea {
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
   animation: k-fade var(--k-dur-fast) var(--k-ease);
+  /* A long menu scrolls inside the room it has (Menu.tsx sets max-height). Its list doesn't
+     change while it is open, so the scrollbar never comes or goes under the pointer. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .k-menu--inline {
   position: static;

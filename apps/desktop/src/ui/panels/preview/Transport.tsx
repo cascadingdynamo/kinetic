@@ -25,12 +25,14 @@ import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
+import type { ZoneApp } from "../../safe-zones/apps.js";
 import { loadZoneLibrary } from "../../safe-zones/library.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
 import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
+import { currentZoneApps } from "./safe-zones.js";
 import { SAFE_ZONES, safeZonesMenu } from "./safe-zones-menu.js";
 
 /** How long a chooser waits for its fresh list before it opens anyway (it updates when it comes). */
@@ -140,12 +142,15 @@ function MenuButton({
   pressed,
   width,
   beforeOpen,
+  onOpenChange,
 }: {
   label: string;
   items: MenuEntry[];
   pressed?: boolean;
   width?: "chooser";
   beforeOpen?: () => Promise<void>;
+  /** Called just before the menu shows (true) and when it closes (false). */
+  onOpenChange?: (open: boolean) => void;
 } & (
   | { children: ReactNode; text?: never; caption?: string }
   | { text: string; children?: never; caption?: never }
@@ -163,6 +168,7 @@ function MenuButton({
       ]);
       clearTimeout(timer);
     }
+    onOpenChange?.(true);
     setAt({ x: r.left, y: r.top - 4 });
   };
   const look =
@@ -192,7 +198,10 @@ function MenuButton({
           label={label}
           items={items}
           {...(width ? { width } : {})}
-          onClose={() => setAt(null)}
+          onClose={() => {
+            setAt(null);
+            onOpenChange?.(false);
+          }}
         />
       )}
     </>
@@ -210,6 +219,9 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const safeZones = useStore((s) => s.view.safeZones);
   const showOptional = useStore((s) => s.safeZonesShowOptional);
   const zoneApps = useZoneApps();
+  // The chooser's list is fixed while it is open: a library read that ends later (slower than
+  // FRESH_WAIT_MS) shows on the next open, so no row moves under the pointer.
+  const [openApps, setOpenApps] = useState<ZoneApp[] | null>(null);
   const { full } = usePreviewUi();
   const { width, height } = useVideoSize();
   const fps = project?.fps ?? 30;
@@ -225,7 +237,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   }));
   const chosenApp = zoneApps.find((a) => a.id === safeZones.set) ?? null;
   const safeItems = safeZonesMenu({
-    apps: zoneApps,
+    apps: openApps ?? zoneApps,
     state: safeZones,
     showOptional,
     video: { width, height },
@@ -274,6 +286,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             pressed={chosenApp !== null}
             width="chooser"
             beforeOpen={loadZoneLibrary}
+            onOpenChange={(on) => setOpenApps(on ? currentZoneApps() : null)}
           >
             <SafeZonesIcon />
           </MenuButton>

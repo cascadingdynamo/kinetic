@@ -99,7 +99,9 @@ export function appFits(app: ZoneApp, video: { width: number; height: number }):
 
 /** Why an entry that doesn't fit is greyed out (its tooltip and accessible description). */
 export function unfitReason(app: ZoneApp): string {
-  return app.shape === "wide" ? "Use with landscape video." : "Use with 9:16 video.";
+  // The built-ins fit 9:16 only; a user's tall set fits any video taller than wide (4:5 too).
+  if (app.shape === "wide") return "Use with landscape video.";
+  return app.shape === "tall" ? "Use with vertical video." : "Use with 9:16 video.";
 }
 
 /** The viewers drawn: every one of a built-in app; one of a user entry (the chosen one, else the

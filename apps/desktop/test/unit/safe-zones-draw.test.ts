@@ -233,7 +233,8 @@ describe("user apps", () => {
     expect(unfitReason(app("user.tv"))).toBe("Use with landscape video.");
     expect(appFits(app("user.story-a"), { width: 1080, height: 1350 })).toBe(true);
     expect(appFits(app("user.story-a"), { width: 1920, height: 1080 })).toBe(false);
-    expect(unfitReason(app("user.story-a"))).toBe("Use with 9:16 video.");
+    // it fits any vertical video (4:5 too), so its reason doesn't say 9:16
+    expect(unfitReason(app("user.story-a"))).toBe("Use with vertical video.");
     expect(appFits(app("user.sq"), { width: 1920, height: 1080 })).toBe(true);
     expect(appFits(app("user.sq"), { width: 1080, height: 1920 })).toBe(true);
   });
@@ -455,7 +456,9 @@ describe("the chooser's menu (safeZonesMenu)", () => {
     }
     expect(by("TV 16:9").disabled).toBeFalsy();
     expect(by("Agency brand kit for vertical stories and ads").disabled).toBe(true);
-    expect(by("Agency brand kit for vertical stories and ads").hint).toBe("Use with 9:16 video.");
+    expect(by("Agency brand kit for vertical stories and ads").hint).toBe(
+      "Use with vertical video.",
+    );
     const tall = items(menu({ set: "reels", viewer: null, crop: true }));
     expect(tall.find((i) => i.label === "TV 16:9")?.hint).toBe("Use with landscape video.");
     expect(tall.find((i) => i.label === "TV 16:9")?.disabled).toBe(true);

@@ -103,8 +103,9 @@ export interface KineticBridge {
         when the folder can't be listed. */
     safeZones(): Promise<SafeZoneFile[]>;
     /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
-        missing. Takes no path. Rejects with a reason fit to show. */
-    showSafeZonesFolder(): Promise<void>;
+        missing. Takes no path. Resolves to null when it opened, else to why not and what to do
+        (both fit to show). */
+    showSafeZonesFolder(): Promise<{ reason: string; fix: string } | null>;
   };
   clipboard: {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects

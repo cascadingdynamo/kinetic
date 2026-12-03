@@ -659,6 +659,13 @@ Steps:
 - **Show Safe Zones Folder:** `main/library-folder.ts`, the library code's first and only write (`mkdir -p` of the fixed folder, then `shell.openPath`), behind `library:showSafeZonesFolder` (no arguments). In test runs (`KINETIC_TEST_HOOKS`) the folder is made but no file manager opens. `main/library.ts` still writes nothing.
 - **The menu reads the library again on open:** it opens after the read, or after `FRESH_WAIT_MS` (150 ms) if the read is slow; the Menu places itself again when its item count changes.
 
+**Review fixes (Task 14 review, `.superpowers/sdd/drag-dock/task-14-review.md`):**
+- **M1:** the safe-zone commands are palette-only. The Command interface (an extension point) gains `menu?: false` and the registry `menuCommands(category)`, the same shape settings-strings adds for its user-level commands, so the two merge cleanly. The menu bar's View menu lists none of them; Ctrl+K lists all.
+- **L1:** the chooser keeps its list fixed while open (a read slower than `FRESH_WAIT_MS` shows on the next open). The kit `Menu` caps its height to the room it has and scrolls (`overflow-y: auto`), and is placed again when the count of all its items and groups changes, not only the top-level count.
+- **L2:** a user's tall set says "Use with vertical video."; the built-ins keep "Use with 9:16 video." (they fit 9:16 only).
+- **L3:** `showSafeZonesFolder` resolves to `{ reason, fix }` or null. The reasons name the path that is wrong (a file in its place, a parent that is a file, a link to a folder that doesn't exist). The page writes reason and fix to Output and shows one toast with the fix.
+- **L4:** the kit showcase's caption buttons sit beside the menu buttons, and the chooser example is shorter, so the button row no longer wraps and the dialog fits the window again.
+
 ### Task 15: Docs, owner review and the issue sweep
 
 **Risk:** Low. Docs, owner review, sweep. It also adds a Plans rule to CLAUDE.md: every new task gets a `**Risk:**` tier with a reason, decided at creation; review depth follows. And it adds a docs check that every `### Task` in plans dated after 2026-12-02 has a `**Risk:**` line.

@@ -170,3 +170,14 @@ describe("Menu choosers", () => {
     expect(menu(plain, "chooser")).toContain('class="k-menu k-menu--inline k-menu--chooser"');
   });
 });
+
+describe("Menu height", () => {
+  it("every menu scrolls inside its room (max-height is set where it is placed)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(new URL("../../src/ui/look/kit.css", import.meta.url), "utf8");
+    const rule = /\n\.k-menu \{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/overflow-y:\s*auto/);
+    const tsx = readFileSync(new URL("../../src/ui/look/kit/Menu.tsx", import.meta.url), "utf8");
+    expect(tsx).toMatch(/maxHeight: room/);
+  });
+});

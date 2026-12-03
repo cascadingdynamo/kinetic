@@ -6,28 +6,77 @@
  * Reading stays in `library.ts`, which writes nothing.
  */
 import * as fsp from "node:fs/promises";
+import { dirname } from "node:path";
 
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
 /** Opens a folder in the file manager; resolves to "" or to a failure message (`shell.openPath`). */
 export type OpenFolder = (dir: string) => Promise<string>;
 
+/** Why the folder couldn't be shown (for Output) and what to do about it (for the toast too). */
+export interface FolderFailure {
+  reason: string;
+  fix: string;
+}
+
+const RETRY = "Move or rename that file, then try again.";
+
+/** The nearest part of `dir`'s path that exists, and what it is (or null when none does). */
+async function nearest(dir: string): Promise<{ path: string; link: boolean; dir: boolean } | null> {
+  for (let p = dir; ; p = dirname(p)) {
+    const st = await fsp.lstat(p).catch(() => null);
+    if (st) {
+      const target = st.isSymbolicLink() ? await fsp.stat(p).catch(() => null) : st;
+      return { path: p, link: st.isSymbolicLink(), dir: target?.isDirectory() ?? false };
+    }
+    if (dirname(p) === p) return null;
+  }
+}
+
+/** Why making `dir` failed, in plain words, from what is actually on disk. */
+async function whyNot(dir: string, e: unknown): Promise<FolderFailure> {
+  const c = code(e);
+  if (c === "EACCES" || c === "EPERM")
+    return {
+      reason: "Kinetic isn't allowed to make it (permission denied).",
+      fix: `Let your user write to ${dirname(dir)}, then try again.`,
+    };
+  const at = await nearest(dir);
+  if (at && !at.dir) {
+    if (at.link)
+      return {
+        reason: `It's a link to a folder that doesn't exist: ${at.path}`,
+        fix: "Remove the link or make the folder it points to, then try again.",
+      };
+    if (at.path === dir) return { reason: `A file is in its place: ${dir}`, fix: RETRY };
+    return { reason: `Its parent folder is a file: ${at.path}`, fix: RETRY };
+  }
+  return {
+    reason: `It couldn't be made (${c ? `error ${c}` : "unknown error"}).`,
+    fix: `Make the folder yourself, then try again: ${dir}`,
+  };
+}
+
 /**
- * Makes `dir` if it is missing, then opens it with `reveal`. Rejects with one plain sentence, ready
- * for "Couldn't show the safe zones folder: <reason>".
+ * Makes `dir` if it is missing, then opens it with `reveal`. Resolves to null when it opened, or
+ * to the failure in plain words: "Couldn't show the safe zones folder: <reason> <fix>".
  */
-export async function showSafeZonesFolder(dir: string, reveal: OpenFolder): Promise<void> {
+export async function showSafeZonesFolder(
+  dir: string,
+  reveal: OpenFolder,
+): Promise<FolderFailure | null> {
   try {
     await fsp.mkdir(dir, { recursive: true });
     const st = await fsp.stat(dir);
     if (!st.isDirectory()) throw Object.assign(new Error("not a folder"), { code: "ENOTDIR" });
   } catch (e) {
-    const c = code(e);
-    if (c === "EEXIST" || c === "ENOTDIR") throw new Error("It's a file, not a folder.");
-    if (c === "EACCES" || c === "EPERM")
-      throw new Error("Kinetic isn't allowed to make it (permission denied).");
-    throw new Error(`It couldn't be made (${c ? `error ${c}` : "unknown error"}).`);
+    return whyNot(dir, e);
   }
   const failure = await reveal(dir);
-  if (failure) throw new Error(`The file manager didn't start (${failure}).`);
+  if (failure)
+    return {
+      reason: `The file manager didn't start (${failure}).`,
+      fix: `Open the folder yourself: ${dir}`,
+    };
+  return null;
 }

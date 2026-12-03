@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BUILTIN_SETS } from "../../src/shared/safe-zones/builtins.js";
-import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
+import {
+  getCommands,
+  menuCommands,
+  runCommand,
+  searchCommands,
+} from "../../src/ui/commands/registry.js";
+import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
 import { useStore } from "../../src/ui/store.js";
@@ -91,6 +97,42 @@ describe("safe-zone commands", () => {
       ["view.safeZones.set.reels", "Safe Zones: Reels"],
     ]);
     expect(BUILTIN_SETS.some((s) => s.id === "reels-msg")).toBe(true); // in the data, no command
+  });
+
+  it("Show Safe Zones Folder: a failure is one Output line and one toast with the fix", async () => {
+    clearOutput();
+    for (const t of useStore.getState().toasts) useStore.getState().dismissToast(t.id);
+    const failure = {
+      reason: "Its parent folder is a file: /u/library",
+      fix: "Move or rename that file, then try again.",
+    };
+    (globalThis as { window?: unknown }).window = {
+      kinetic: { settings: { update }, library: { showSafeZonesFolder: async () => failure } },
+    };
+    await runCommand("view.safeZones.showFolder");
+    expect(listOutput().map((o) => o.text)).toEqual([
+      "Couldn't show the safe zones folder: Its parent folder is a file: /u/library. Move or rename that file, then try again.",
+    ]);
+    expect(useStore.getState().toasts.map((t) => [t.text, t.tone])).toEqual([
+      ["Couldn't show the safe zones folder. Move or rename that file, then try again.", "bad"],
+    ]);
+    // shown: no toast, no Output line
+    (globalThis as { window?: unknown }).window = {
+      kinetic: { settings: { update }, library: { showSafeZonesFolder: async () => null } },
+    };
+    clearOutput();
+    await runCommand("view.safeZones.showFolder");
+    expect(listOutput()).toEqual([]);
+    expect(useStore.getState().toasts).toHaveLength(1);
+  });
+
+  it("are in Ctrl+K only: the toolbar chooser is their one menu, so the menu bar has none", () => {
+    open(1080, 1920);
+    const safe = getCommands().filter((c) => c.id.startsWith("view.safeZones."));
+    expect(safe.length).toBeGreaterThan(0);
+    expect(safe.every((c) => c.menu === false)).toBe(true);
+    expect(menuCommands("View").some((c) => c.id.startsWith("view.safeZones."))).toBe(false);
+    expect(searchCommands("Safe Zones").map((c) => c.id)).toContain("view.safeZones.set.reels");
   });
 
   it("a set is available only for a video it fits; choosing it shows it", async () => {

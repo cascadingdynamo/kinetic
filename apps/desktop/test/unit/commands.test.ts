@@ -3,6 +3,7 @@ import {
   getCommands,
   installKeyHandler,
   matchShortcut,
+  menuCommands,
   RESERVED_SHORTCUTS,
   registerCommand,
   runCommand,
@@ -249,5 +250,19 @@ describe("command failures", () => {
     offA();
     expect(b).toEqual(["t.boom2"]);
     expect(a).toEqual(["t.boom2"]);
+  });
+});
+
+describe("palette-only commands (menu: false)", () => {
+  it("a command with menu: false is in the palette but in no menu-bar menu", () => {
+    reg(cmd("s.open"));
+    reg(cmd("s.paletteOnly", { menu: false }));
+    expect(menuCommands("File").map((c) => c.id)).toEqual(["s.open"]);
+    expect(searchCommands("paletteOnly").map((c) => c.id)).toContain("s.paletteOnly");
+  });
+
+  it("a menu holding only palette-only commands has nothing to list", () => {
+    reg({ ...cmd("s.helpOnly", { menu: false }), category: "Help" as const });
+    expect(menuCommands("Help").map((c) => c.id)).toEqual([]);
   });
 });

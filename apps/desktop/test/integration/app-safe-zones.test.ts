@@ -226,6 +226,51 @@ for (const size of [
 }
 
 describe("safe zones: library and keyboard", () => {
+  it("the menu bar's View menu lists no safe-zone item; Ctrl+K still finds every one", async () => {
+    const { dir } = profile({
+      "kit.json": userSet("Brand Kit"),
+      "later.json": userSet("Later Kit"),
+    });
+    const a = await open([1280, 800], dir);
+    await a.ui(
+      "[...document.querySelectorAll('.k-menubar-btn')].find((b) => b.textContent === 'View').click()",
+    );
+    await a.waitFor("!!document.querySelector('[role=menu][aria-label=View]')", {
+      label: "View menu open",
+    });
+    const view = (await a.ui(
+      "[...document.querySelectorAll('[role=menu][aria-label=View] [role^=menuitem]')].map((i) => i.textContent)",
+    )) as string[];
+    expect(view.length).toBeGreaterThan(0);
+    expect(view.filter((t) => /safe zones/i.test(t))).toEqual([]);
+    a.input({ type: "keyDown", keyCode: "Escape" });
+    a.input({ type: "keyUp", keyCode: "Escape" });
+    await a.waitFor("!document.querySelector('[role=menu][aria-label=View]')");
+    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
+    a.input({ type: "char", keyCode: "K", modifiers: ["control"] });
+    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    await a.waitFor("!!document.querySelector('[data-palette]')", { label: "palette open" });
+    for (const ch of "safe zones") {
+      a.input({ type: "keyDown", keyCode: ch === " " ? "Space" : ch });
+      a.input({ type: "char", keyCode: ch });
+      a.input({ type: "keyUp", keyCode: ch === " " ? "Space" : ch });
+    }
+    await a.waitFor(
+      "[...document.querySelectorAll('[data-palette] [role=option]')].some((o) => o.textContent.includes('Safe Zones: Later Kit'))",
+      { label: "palette lists the user set" },
+    );
+    const found = (await a.ui(
+      "[...document.querySelectorAll('[data-palette] [role=option]')].map((o) => o.textContent)",
+    )) as string[];
+    // (Crop Marks and Show Optional Areas are listed only once a set is chosen)
+    for (const name of ["None", "TikTok", "Shorts", "Reels", "Brand Kit"])
+      expect(
+        found.some((t) => t.includes(`Safe Zones: ${name}`)),
+        name,
+      ).toBe(true);
+    expect(found.some((t) => t.includes("Show Safe Zones Folder"))).toBe(true);
+  }, 90000);
+
   it("a user set file appears in the menu, also one dropped in while the app runs", async () => {
     const { dir, lib } = profile({ "kit.json": userSet("Brand Kit") });
     const a = await open([1280, 800], dir);
@@ -248,6 +293,49 @@ describe("safe zones: library and keyboard", () => {
     await a.waitFor("!!document.querySelector('[data-safe-zones=\"user.later\"]')", {
       label: "user set drawn",
     });
+  }, 90000);
+
+  it("a library read that ends while the chooser is open moves no row; the next open shows it", async () => {
+    const { dir, lib } = profile({ "kit.json": userSet("Brand Kit") });
+    const a = await open([1280, 800], dir);
+    await openMenu(a);
+    const rows = `[...${MENU}.querySelectorAll('[role^=menuitem]')].map((i) => ${rect("i")}).join(" | ")`;
+    const labels = `[...${MENU}.querySelectorAll('.k-menu-label')].map((l) => l.textContent)`;
+    const before = await a.ui(rows);
+    writeFileSync(join(lib, "later.json"), JSON.stringify(userSet("Later Kit")));
+    // a slow read that ends after the menu opened (the 150 ms wait ran out)
+    await a.ui("window.__kineticPreview.reloadZoneLibrary()");
+    await a.settle();
+    expect(await a.ui(rows)).toBe(before);
+    expect(await a.ui(labels)).not.toContain("Later Kit");
+    await a.ui(
+      `${MENU}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`,
+    );
+    await a.waitFor(`!${MENU}`);
+    await openMenu(a);
+    expect(await a.ui(labels)).toContain("Later Kit");
+  }, 90000);
+
+  it("a long chooser scrolls inside the space above the button, never covering it", async () => {
+    const files: Record<string, unknown> = {};
+    for (let i = 10; i < 50; i++) files[`set-${i}.json`] = userSet(`Set ${i}`);
+    const a = await open([1280, 800], profile(files).dir);
+    await openMenu(a);
+    const m = (await a.ui(
+      `(() => { const r = ${MENU}.getBoundingClientRect(); const b = ${BUTTON}.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, buttonTop: b.top, scroll: ${MENU}.scrollHeight > ${MENU}.clientHeight }; })()`,
+    )) as { top: number; bottom: number; buttonTop: number; scroll: boolean };
+    expect(m.scroll).toBe(true);
+    expect(m.top).toBeGreaterThanOrEqual(0);
+    expect(m.bottom).toBeLessThanOrEqual(m.buttonTop);
+    // the last item can be reached: the keyboard scrolls it into view
+    await a.ui(`[...${MENU}.querySelectorAll('[role^=menuitem]')].at(-1).focus()`);
+    await a.settle();
+    expect(
+      await a.ui(
+        `(() => { const i = [...${MENU}.querySelectorAll('[role^=menuitem]')].at(-1).getBoundingClientRect(); const r = ${MENU}.getBoundingClientRect(); return i.top >= r.top && i.bottom <= r.bottom; })()`,
+      ),
+    ).toBe(true);
   }, 90000);
 
   it("Show Safe Zones Folder makes the missing folder (and opens no file manager in tests)", async () => {

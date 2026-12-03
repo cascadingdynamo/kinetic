@@ -9,8 +9,8 @@ import {
   availableCommands,
   CATEGORY_ORDER,
   type CommandCategory,
-  getCommands,
   getCommandsVersion,
+  menuCommands,
   runCommand,
   subscribeCommands,
 } from "../commands/registry.js";
@@ -33,7 +33,11 @@ export function MenuBar() {
   const categories = useMemo(() => {
     void version;
     void hasProject;
-    const live = new Set(availableCommands().map((c) => c.category));
+    const live = new Set(
+      availableCommands()
+        .filter((c) => c.menu !== false)
+        .map((c) => c.category),
+    );
     return CATEGORY_ORDER.filter((c) => live.has(c));
   }, [version, hasProject]);
 
@@ -56,16 +60,14 @@ export function MenuBar() {
 
   const items = (category: CommandCategory): MenuEntry[] => {
     void version;
-    return getCommands()
-      .filter((c) => c.category === category)
-      .map((c) => ({
-        label: c.title,
-        ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
-        disabled: c.when?.() === false,
-        onSelect: () => {
-          void runCommand(c.id);
-        },
-      }));
+    return menuCommands(category).map((c) => ({
+      label: c.title,
+      ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
+      disabled: c.when?.() === false,
+      onSelect: () => {
+        void runCommand(c.id);
+      },
+    }));
   };
 
   return (
