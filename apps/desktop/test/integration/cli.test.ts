@@ -502,7 +502,7 @@ describe("usage and diagnostics", () => {
 });
 
 describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
-  it("reports ok once the UI has started, then exits 0", async () => {
+  it("reports ok once the UI has started, with its languages and menu bar words, then exits 0", async () => {
     const userData = join(tmpRoot, "smoke-profile");
     const r = await cliWith({
       KINETIC_SMOKE: "1",
@@ -515,7 +515,18 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
       .filter((l) => l.startsWith("{"))
       .map((l) => JSON.parse(l) as Record<string, unknown>)
       .filter((l) => "smoke" in l);
-    expect(lines, r.stderr).toEqual([{ smoke: "ok", userData, sandbox: expect.any(Boolean) }]);
+    // with the facts the package smoke check reads: this build's languages, the one set and the
+    // menu bar's words as shown
+    expect(lines, r.stderr).toEqual([
+      {
+        smoke: "ok",
+        userData,
+        sandbox: expect.any(Boolean),
+        languages: ["en"],
+        language: "en",
+        menu: expect.arrayContaining(["Kinetic", "File"]),
+      },
+    ]);
     expect(r.code).toBe(0);
   }, 90_000);
 });

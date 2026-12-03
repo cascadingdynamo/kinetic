@@ -49,6 +49,53 @@ describe("smoke hook", () => {
     expect(exits).toEqual([0]);
   });
 
+  it("adds the facts it is given (languages, the menu bar's words) to the ok line, never over its own keys", async () => {
+    const lines: string[] = [];
+    const exits: number[] = [];
+    const hook = installSmokeHook({
+      env: { KINETIC_SMOKE: "1" },
+      userData: "/u",
+      sandbox: false,
+      facts: async () => ({ languages: ["de", "en"], menu: ["Datei"], smoke: "fail" }),
+      print: (l) => lines.push(l),
+      exit: (c) => {
+        exits.push(c);
+      },
+    });
+    hook?.ready();
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    expect(JSON.parse(lines[0] ?? "")).toEqual({
+      languages: ["de", "en"],
+      menu: ["Datei"],
+      smoke: "ok",
+      userData: "/u",
+      sandbox: false,
+    });
+  });
+
+  it("still says ok when the facts can't be read, with the reason (the language check then fails on its own)", async () => {
+    const lines: string[] = [];
+    const exits: number[] = [];
+    const hook = installSmokeHook({
+      env: { KINETIC_SMOKE: "1" },
+      userData: "/u",
+      sandbox: true,
+      facts: () => Promise.reject(new Error("page gone")),
+      print: (l) => lines.push(l),
+      exit: (c) => {
+        exits.push(c);
+      },
+    });
+    hook?.ready();
+    await vi.waitFor(() => expect(exits).toEqual([0]));
+    expect(JSON.parse(lines[0] ?? "")).toEqual({
+      smoke: "ok",
+      userData: "/u",
+      sandbox: true,
+      factsError: "page gone",
+    });
+  });
+
   it("prints the fail line and exits 1 after 60 s without a ready signal", () => {
     const { lines, exits } = setup({ KINETIC_SMOKE: "1" });
     vi.advanceTimersByTime(59_999);

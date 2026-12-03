@@ -8,7 +8,7 @@ import { app, type BrowserWindow, ipcMain, Menu, screen } from "electron";
 import { diagnosticsDir } from "../diagnostics/index.js";
 import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
-import { coreSetting, coreSettings } from "../shared/settings/core.js";
+import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
 import {
   clearFatalCrash,
@@ -178,6 +178,15 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     env: process.env,
     userData,
     sandbox: !sandboxDisabled(),
+    // the languages this package has, the one set and what the menu bar says in it: the smoke
+    // check starts a package set to a shipped language and looks for one of its texts here
+    facts: async () => ({
+      languages: await listLocales(localesDir),
+      language: settings.all().user[LANGUAGE_ID] ?? "en",
+      menu: (await window.webContents.executeJavaScript(
+        `[...document.querySelectorAll(".k-menubar-btn")].map((b) => b.textContent)`,
+      )) as unknown,
+    }),
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {

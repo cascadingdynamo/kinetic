@@ -10,6 +10,13 @@ export interface SmokeOptions {
   userData: string;
   /** Whether Chromium's sandbox is on (no --no-sandbox switch). */
   sandbox: boolean;
+  /**
+   * More facts for the ok line, read once the shell has mounted: the languages this build has and
+   * the menu bar's words, so the smoke check can see a language file read from inside the
+   * package. They never replace the line's own keys; if they can't be read, the line says why
+   * (`factsError`) and is still ok.
+   */
+  facts?: () => Promise<Record<string, unknown>>;
   print(line: string): void;
   exit(code: number): void | Promise<void>;
 }
@@ -28,8 +35,19 @@ export function installSmokeHook(o: SmokeOptions): { ready(): void } | undefined
     () => finish({ smoke: "fail", reason: "the UI did not start within 60 s" }, 1),
     SMOKE_TIMEOUT_MS,
   );
+  const ok = { smoke: "ok", userData: o.userData, sandbox: o.sandbox };
   return {
-    ready: () => finish({ smoke: "ok", userData: o.userData, sandbox: o.sandbox }, 0),
+    ready: () => {
+      if (!o.facts) return finish(ok, 0);
+      // a facts function that throws at once is reported the same way
+      Promise.resolve()
+        .then(o.facts)
+        .then(
+          (facts) => finish({ ...facts, ...ok }, 0),
+          (e: unknown) =>
+            finish({ ...ok, factsError: e instanceof Error ? e.message : String(e) }, 0),
+        );
+    },
   };
 }
 
