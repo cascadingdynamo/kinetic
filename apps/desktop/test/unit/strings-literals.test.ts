@@ -198,7 +198,6 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "shell/FileDropOverlay.tsx": 6,
   "shell/PlaybackStatus.tsx": 4,
   "shell/ReportViewer.tsx": 22,
-  "shell/SettingsDialog.tsx": 17,
   "shell/StartScreen.tsx": 6,
   "store.ts": 2,
 };

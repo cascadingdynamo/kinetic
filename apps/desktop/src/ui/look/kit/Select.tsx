@@ -1,6 +1,10 @@
-/** Select: pick one of a few named options. A native <select>, so keyboard and type-ahead work. */
+/**
+ * Select: pick one of a few named options. A native <select>, so keyboard and type-ahead work.
+ * `labelledBy` names it by an element outside it (a settings row's label): no label of its own.
+ */
 import { useId } from "react";
 import { ChevronDownIcon } from "../icons.js";
+import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface SelectOption<T extends string> {
@@ -15,6 +19,11 @@ export interface SelectProps<T extends string> {
   onChange: (value: T) => void;
   hint?: Text<"description">;
   disabled?: boolean;
+  /** The id of the element that names it (a settings row's label column); its own label and
+      hint are not shown then. */
+  labelledBy?: string | undefined;
+  /** Ids of elements that describe it (a hint, an error). */
+  describedBy?: string | undefined;
 }
 
 export function Select<T extends string>({
@@ -24,20 +33,25 @@ export function Select<T extends string>({
   onChange,
   hint,
   disabled,
+  labelledBy,
+  describedBy,
 }: SelectProps<T>) {
   const id = useId();
   return (
     <div className="k-field">
-      <label className="k-field-label" htmlFor={id}>
-        {label}
-      </label>
+      {labelledBy === undefined && (
+        <label className="k-field-label" htmlFor={id}>
+          {label}
+        </label>
+      )}
       <div className="k-select-wrap">
         <select
           id={id}
           className="k-input k-select"
           value={value}
           disabled={disabled}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-labelledby={labelledBy}
+          aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
           onChange={(e) => onChange(e.target.value as T)}
         >
           {options.map((o) => (
@@ -50,7 +64,7 @@ export function Select<T extends string>({
           <ChevronDownIcon />
         </span>
       </div>
-      {hint && (
+      {hint && labelledBy === undefined && (
         <span id={`${id}-hint`} className="k-field-hint">
           {hint}
         </span>

@@ -5,10 +5,12 @@
 import { useEffect, useState } from "react";
 import type { CrashReport } from "../../diagnostics/index.js";
 import { graphicsSummary } from "../../shared/graphics-summary.js";
+import { coreSetting } from "../../shared/settings/core.js";
 import { Button } from "../look/kit/Button.js";
 import { Checkbox } from "../look/kit/Checkbox.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { Notice } from "../look/kit/Notice.js";
+import { reportSaveFailed } from "../settings/feedback.js";
 import { setValue } from "../settings/registry.js";
 import { useSetting } from "../settings/use-setting.js";
 import { useStore } from "../store.js";
@@ -37,8 +39,8 @@ type Choice = typeof INCLUDE_OUTPUT | typeof INCLUDE_SYSTEM;
 export function ReportViewer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const toast = useStore((s) => s.toast);
   // Both choices are settings (Settings, Output), so the next report starts from them. If one
-  // can't be saved (main's own notice says so), the choice still holds here: excluding system
-  // info must work on a full disk too.
+  // can't be saved, this viewer says so (main's notice is only for writes nobody asked for), and
+  // the choice still holds here: excluding system info must work on a full disk too.
   const [unsaved, setUnsaved] = useState<Partial<Record<Choice, boolean>>>({});
   const choose = (which: Choice) => (v: boolean) => {
     setUnsaved((u) => ({ ...u, [which]: v }));
@@ -50,7 +52,7 @@ export function ReportViewer({ id, onClose }: { id: string | null; onClose: () =
           const { [which]: _, ...rest } = u;
           return rest;
         }),
-      () => {},
+      (e: unknown) => reportSaveFailed(coreSetting(which, "boolean"), e),
     );
   };
   const savedOutput = useSetting<boolean>(INCLUDE_OUTPUT);

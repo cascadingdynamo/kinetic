@@ -50,7 +50,7 @@ export function registerDefaultCommands(): () => void {
     {
       // Settings import and export (ui/settings/transfer.ts): user settings only, one file. In
       // the palette only (owner): user-level items stay out of File, next to project items;
-      // the Settings dialog's ⋯ menu adds them (plan Task 16)
+      // the Settings dialog's ⋯ menu runs them too
       id: "app.settings.export",
       get title() {
         return t("command.app.settings.export");

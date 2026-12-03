@@ -1,0 +1,312 @@
+/**
+ * The control of a setting's row, chosen by its kind (spec §3.2): boolean → Toggle; enum of 2–4
+ * options → SegmentedControl, 5 or more → Select; number → Slider and NumberField; string →
+ * TextField, saved on Enter or when the focus leaves, only when the value is valid. Each applies
+ * at once (no Save): every change goes through the settings runtime, and a failed save says so
+ * (`feedback.ts`). The control is named by the row's label (`labelId`) and described by
+ * `describedBy` (the setting's description and its changed state).
+ * One setting has a control of its own (`CUSTOM`): Editor Command, a text field with a list of
+ * known editors at its end.
+ */
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { schemaOf } from "../../shared/settings/define.js";
+import type { AnySettingDef, EnumSetting, NumberSetting } from "../../shared/settings/types.js";
+import { t, userText } from "../../shared/strings/index.js";
+import { ChevronDownIcon } from "../look/icons.js";
+import { IconButton } from "../look/kit/IconButton.js";
+import { Menu } from "../look/kit/Menu.js";
+import { NumberField } from "../look/kit/NumberField.js";
+import { SegmentedControl } from "../look/kit/SegmentedControl.js";
+import { Select } from "../look/kit/Select.js";
+import { Slider } from "../look/kit/Slider.js";
+import { TextField } from "../look/kit/TextField.js";
+import { Toggle } from "../look/kit/Toggle.js";
+import { resetSetting, saveSetting } from "./feedback.js";
+import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
+import { controlKind, keyText, numberText } from "./text.js";
+import { useSetting } from "./use-setting.js";
+
+export interface ControlProps {
+  def: AnySettingDef;
+  /** The id of the row's label: the control's name. */
+  labelId: string;
+  /** Ids of the hidden words that describe the control. */
+  describedBy?: string | undefined;
+}
+
+/** Saves `value`, or resets when it is the default (nothing stored, the same value in use). */
+export function commitValue(def: AnySettingDef, value: unknown): Promise<boolean> {
+  return JSON.stringify(value) === JSON.stringify(def.default)
+    ? resetSetting(def)
+    : saveSetting(def, value);
+}
+
+export function SettingControl(props: ControlProps) {
+  const Custom = CUSTOM[props.def.id];
+  if (Custom) return <Custom {...props} />;
+  switch (controlKind(props.def)) {
+    case "toggle":
+      return <ToggleControl {...props} />;
+    case "segmented":
+    case "select":
+      return <EnumControl {...props} />;
+    case "number":
+      return <NumberControl {...props} />;
+    case "text":
+      return <TextControl {...props} />;
+    case "none":
+      return null;
+  }
+}
+
+function ToggleControl({ def, labelId, describedBy }: ControlProps) {
+  const value = useSetting<boolean>(def.id);
+  return (
+    <div className="k-settings-fit">
+      <Toggle
+        label={keyText(def.title)}
+        checked={value === true}
+        labelledBy={labelId}
+        describedBy={describedBy}
+        onChange={(v) => void commitValue(def, v)}
+      />
+    </div>
+  );
+}
+
+function EnumControl({ def, labelId, describedBy }: ControlProps) {
+  const value = useSetting<string>(def.id);
+  const options = (def as EnumSetting).kind.options.map((o) => ({
+    value: o.value,
+    // a language's own name is shown as is; any other option is a strings key
+    title: o.name !== undefined ? userText(o.name) : keyText(o.title),
+  }));
+  const choose = (v: string) => void commitValue(def, v);
+  if (controlKind(def) === "segmented")
+    return (
+      <div className="k-settings-fit">
+        <SegmentedControl
+          label={keyText(def.title)}
+          labelledBy={labelId}
+          describedBy={describedBy}
+          options={options}
+          value={value}
+          onChange={choose}
+        />
+      </div>
+    );
+  return (
+    <Select
+      label={keyText(def.title)}
+      labelledBy={labelId}
+      describedBy={describedBy}
+      value={value}
+      options={options.map((o) => ({ value: o.value, label: o.title }))}
+      onChange={choose}
+    />
+  );
+}
+
+/** How a number setting is shown: a `%` value (a fraction) times 100, any other as it is. */
+const shownScale = (def: NumberSetting) => (def.kind.unit === "%" ? 100 : 1);
+/** A shown number back to the value, rounded onto the kind's step. */
+function fromShown(def: NumberSetting, shown: number): number {
+  const v = shown / shownScale(def);
+  const { min, max, step } = def.kind;
+  const snapped = min + Math.round((v - min) / step) * step;
+  return Math.min(max, Math.max(min, Number(snapped.toFixed(10))));
+}
+const toShown = (def: NumberSetting, v: number) => Math.round(v * shownScale(def) * 1e6) / 1e6;
+
+function NumberControl({ def: anyDef, labelId, describedBy }: ControlProps) {
+  const def = anyDef as NumberSetting;
+  const value = useSetting<number>(def.id);
+  // While the slider is dragged: the value it shows, saved when it is let go.
+  const [draft, setDraft] = useState<number | undefined>(undefined);
+  const latest = useRef<number | undefined>(undefined);
+  const shown = toShown(def, draft ?? value);
+  const scale = shownScale(def);
+  const live = def.id === UI_SCALE_ID;
+
+  const move = (s: number) => {
+    const v = fromShown(def, s);
+    latest.current = v;
+    setDraft(v);
+    if (live) previewInterfaceSize(v);
+  };
+  const commit = () => {
+    const v = latest.current;
+    latest.current = undefined;
+    setDraft(undefined);
+    if (v !== undefined && v !== value) void commitValue(def, v);
+  };
+  // Closing the dialog (Escape) while the slider is held still saves where it was.
+  const commitRef = useRef(commit);
+  commitRef.current = commit;
+  useEffect(() => () => commitRef.current(), []);
+
+  const unit =
+    def.kind.unit === "%"
+      ? userText("%")
+      : def.kind.unit === "MB"
+        ? t("settings.unit.mb")
+        : undefined;
+  return (
+    <div className="k-settings-number">
+      <Slider
+        label={keyText(def.title)}
+        labelledBy={labelId}
+        describedBy={describedBy}
+        min={toShown(def, def.kind.min)}
+        max={toShown(def, def.kind.max)}
+        step={toShown(def, def.kind.step) || 1 / scale}
+        value={shown}
+        valueText={(s) => numberText(def, fromShown(def, s))}
+        onChange={move}
+        onCommit={commit}
+      />
+      <div className="k-settings-number-field">
+        <NumberField
+          label={keyText(def.title)}
+          labelledBy={labelId}
+          describedBy={describedBy}
+          value={shown}
+          min={toShown(def, def.kind.min)}
+          max={toShown(def, def.kind.max)}
+          step={toShown(def, def.kind.step)}
+          {...(unit !== undefined ? { unit } : {})}
+          onChange={(s) => {
+            const v = fromShown(def, s);
+            if (live) previewInterfaceSize(v);
+            if (v !== value) void commitValue(def, v);
+          }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** The error line when no more precise message exists (a key, as a `message:` value). */
+const INVALID = { message: "settings.row.invalid" };
+
+/** The error key of a text value, or undefined when it can be saved. */
+export function textError(def: AnySettingDef, text: string): string | undefined {
+  const r = schemaOf(def).safeParse(text);
+  if (r.success) return undefined;
+  const key = r.error.issues[0]?.message;
+  return key !== undefined && keyText(key) !== "" ? key : INVALID.message;
+}
+
+interface TextControlProps extends ControlProps {
+  /** Something at the field's end, given a way to fill the field and save (the editor list). */
+  end?: (fill: (text: string) => void) => ReactNode;
+  placeholder?: string;
+}
+
+function TextControl({ def, labelId, describedBy, end, placeholder }: TextControlProps) {
+  const value = useSetting<string>(def.id);
+  const [text, setText] = useState(value);
+  // The error shows once a save was tried (Enter, or leaving the field) and stays until fixed.
+  const [tried, setTried] = useState(false);
+  const latest = useRef(value);
+  useEffect(() => {
+    // a change from elsewhere (a reset, an import) shows here
+    latest.current = value;
+    setText(value);
+    setTried(false);
+  }, [value]);
+  const error = textError(def, text);
+  const save = (next = latest.current) => {
+    if (textError(def, next) !== undefined) {
+      setTried(true);
+      return;
+    }
+    if (next !== value) void commitValue(def, next);
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => () => saveRef.current(), []);
+  const fill = (next: string) => {
+    latest.current = next;
+    setText(next);
+    setTried(false);
+    save(next);
+  };
+  return (
+    <TextField
+      label={keyText(def.title)}
+      labelledBy={labelId}
+      describedBy={describedBy}
+      value={text}
+      {...(def.kind.type === "string" ? { maxLength: def.kind.maxLength } : {})}
+      {...(placeholder !== undefined ? { placeholder } : {})}
+      error={tried && error !== undefined ? keyText(error) : undefined}
+      reserveError
+      onChange={(v) => {
+        latest.current = v;
+        setText(v);
+        if (textError(def, v) === undefined) setTried(false);
+      }}
+      onEnter={() => save()}
+      onBlur={() => save()}
+      {...(end ? { end: end(fill) } : {})}
+    />
+  );
+}
+
+/** Known editors: the command each fills in (Kinetic replaces {file} and {line}). */
+export const EDITOR_PRESETS = [
+  { id: "kate", command: "kate --line {line} {file}" },
+  { id: "vscode", command: "code --goto {file}:{line}" },
+] as const;
+
+function EditorCommandControl(props: ControlProps) {
+  return (
+    <TextControl
+      {...props}
+      placeholder={t("settings.editing.editorCommand.placeholder")}
+      end={(fill) => <EditorPresets onPick={fill} />}
+    />
+  );
+}
+
+function EditorPresets({ onPick }: { onPick: (command: string) => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const name = (id: (typeof EDITOR_PRESETS)[number]["id"]) =>
+    id === "kate"
+      ? t("settings.editing.editorCommand.preset.kate")
+      : t("settings.editing.editorCommand.preset.vscode");
+  return (
+    <>
+      <IconButton
+        size="sm"
+        icon={<ChevronDownIcon size="sm" />}
+        label={t("settings.editing.editorCommand.presets")}
+        aria-haspopup="menu"
+        aria-expanded={at !== null}
+        data-editor-presets
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          setAt(at ? null : { x: r.right, y: r.bottom });
+        }}
+      />
+      {at && (
+        <Menu
+          at={at}
+          align="end"
+          label={t("settings.editing.editorCommand.presets")}
+          items={EDITOR_PRESETS.map((p) => ({
+            id: p.id,
+            label: name(p.id),
+            onSelect: () => onPick(p.command),
+          }))}
+          onClose={() => setAt(null)}
+        />
+      )}
+    </>
+  );
+}
+
+const CUSTOM: Partial<Record<string, (props: ControlProps) => ReactNode>> = {
+  "kinetic.editing.editorCommand": EditorCommandControl,
+};

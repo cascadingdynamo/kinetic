@@ -510,6 +510,10 @@ textarea {
 .k-dialog--wide {
   width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));
 }
+.k-dialog--settings {
+  width: min(var(--k-dialog-settings-w), calc(100vw - 2 * var(--k-space-5)));
+  height: min(var(--k-dialog-settings-h), calc(100vh - 2 * var(--k-space-6)));
+}
 .k-dialog[open] {
   display: flex;
   flex-direction: column;
@@ -551,6 +555,13 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: var(--k-space-4);
+}
+.k-dialog--settings .k-dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
 }
 .k-dialog-foot {
   display: flex;
@@ -664,6 +675,30 @@ textarea {
   color: var(--k-bad);
   font-size: var(--k-text-xs);
 }
+.k-field-error--line {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-1);
+  height: var(--k-field-error-h);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.k-field-error-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A field with something at its end inside its box (TextField `end`): the input leaves room. */
+.k-field-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.k-field-end {
+  position: absolute;
+  right: calc((var(--k-control-h) - var(--k-control-h-sm)) / 2);
+  display: flex;
+}
 .k-input {
   height: var(--k-control-h);
   width: 100%;
@@ -674,6 +709,9 @@ textarea {
   color: var(--k-text);
   user-select: text;
   transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-box .k-input {
+  padding-right: calc(var(--k-control-h-sm) + var(--k-space-1));
 }
 .k-input::placeholder {
   color: var(--k-faint);
@@ -861,6 +899,53 @@ textarea {
   box-shadow: var(--k-shadow-seg-chosen);
   color: var(--k-text);
   cursor: default;
+}
+
+/* ---------- SectionList (look/kit/SectionList.tsx) ---------- */
+
+.k-seclist {
+  display: flex;
+  flex-direction: column;
+  gap: var(--k-line-w-strong);
+  min-width: 0;
+}
+.k-seclist > .k-tip-anchor {
+  display: flex;
+  flex-direction: column;
+}
+.k-seclist-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--k-space-2);
+  height: var(--k-control-h);
+  min-width: 0;
+  padding: 0 var(--k-space-2);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: transparent;
+  color: var(--k-dim);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.k-seclist-item:hover {
+  background: var(--k-hover);
+  color: var(--k-text);
+}
+.k-seclist-item[aria-selected="true"] {
+  background: var(--k-press);
+  color: var(--k-text);
+}
+.k-seclist-item:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
+.k-seclist-title {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* ---------- Toggle ---------- */
@@ -1127,6 +1212,10 @@ button.k-status-item:hover {
 }
 /* a compact MoreButton (MORE_COMPACT on an ancestor): the chevron alone, the slot as narrow
    as it */
+.k-badge-slot--icon {
+  justify-content: center;
+  width: var(--k-badge-icon-slot-w);
+}
 [data-more-compact] .k-morebtn .k-badge-count {
   display: none;
 }
@@ -1242,6 +1331,10 @@ button.k-status-item:hover {
 }
 .k-kit-menu {
   align-self: flex-start;
+}
+.k-kit-seclist {
+  align-self: flex-start;
+  width: var(--k-settings-nav-w);
 }
 .k-kit-icons {
   display: grid;

@@ -123,6 +123,202 @@ export const en = {
     slot: "label",
     note: "Checkbox label in the crash report viewer and Settings: add the OS and graphics summary to a copied report.",
   },
+  // The Settings dialog (shell/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
+  "settings.dialog.title": {
+    text: "Settings",
+    slot: "title",
+    note: "Title of the Settings dialog (Ctrl+,).",
+  },
+  "settings.dialog.done": {
+    text: "Done",
+    slot: "button",
+    note: "Button at the bottom of the Settings dialog: closes it. Changes apply at once, so there is nothing to save.",
+  },
+  "settings.dialog.tabs": {
+    text: "Settings For",
+    slot: "aria",
+    note: "Accessible name of the App | Project switch at the top of the Settings dialog: whose settings are shown.",
+  },
+  "settings.dialog.tab.app": {
+    text: "App",
+    slot: "label",
+    note: "Segment of the Settings dialog's switch: settings of the app on this computer (interface size, language...).",
+  },
+  "settings.dialog.tab.project": {
+    text: "Project",
+    slot: "label",
+    note: "Segment of the Settings dialog's switch: settings of the open project (video size, frame rate...).",
+  },
+  "settings.dialog.tab.noProject": {
+    text: "Open a project to change its settings.",
+    slot: "tooltip",
+    note: "Tooltip of the Project segment of the Settings dialog while no project is open (the segment is greyed out).",
+  },
+  "settings.dialog.sections": {
+    text: "Sections",
+    slot: "aria",
+    note: "Accessible name of the list of sections on the left of the Settings dialog (Appearance, Editing, Output...).",
+  },
+  "settings.dialog.more": {
+    text: "More",
+    slot: "aria",
+    note: "Accessible name of the ⋯ button at the top right of the Settings dialog; it opens a menu with Reset All, Export Settings… and Import Settings….",
+  },
+  "settings.dialog.resetAll": {
+    text: "Reset All",
+    slot: "menu",
+    note: "Item of the Settings dialog's ⋯ menu: puts every setting of the shown tab (App or Project) back to its default. A toast offers Undo.",
+  },
+  "settings.dialog.resetAll.none": {
+    text: "Every setting here is at its default.",
+    slot: "tooltip",
+    note: "Tooltip of the greyed-out Reset All item: nothing on the shown tab differs from its default.",
+  },
+  "settings.dialog.section.changed": {
+    text: "{count, plural, one {# changed setting} other {# changed settings}}",
+    slot: "status",
+    note: "Tooltip and accessible description of the badge (a dot and a number) beside a section name in the Settings dialog. {count} is how many of the section's settings differ from their defaults (1 or more).",
+  },
+  "settings.dialog.section.locked": {
+    text: "Set in project.json, editable here in milestone 3",
+    slot: "status",
+    note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
+  },
+  "settings.row.changed": {
+    text: "Changed; the default is {value}",
+    slot: "tooltip",
+    note: "Tooltip of the dot before a setting's name when its value differs from the default. {value} is the default as shown: 100%, On, English...",
+  },
+  "settings.row.reset": {
+    text: "Reset to {value}",
+    slot: "button",
+    note: "Tooltip and accessible name of the round-arrow button at the end of a changed setting's row. {value} is the default it goes back to: 100%, On, English...",
+  },
+  "settings.row.restart": {
+    text: "Applies after Kinetic restarts",
+    slot: "status",
+    note: "Tooltip of the badge (a power symbol) on a setting that takes effect the next time the app starts (Language).",
+  },
+  "settings.row.machine": {
+    text: "Saved on this computer only, not in exported settings",
+    slot: "status",
+    note: "Tooltip of the badge (a computer screen) on a setting kept per computer, such as the editor command; Export Settings… leaves it out.",
+  },
+  "settings.row.history": {
+    text: "Changed in this project; Ctrl+Z undoes it",
+    slot: "status",
+    note: "Tooltip of the badge (a curled arrow) on a changed project setting: the change is in the project's undo history.",
+  },
+  "settings.row.extension": {
+    text: "Added by the extension “{extension}”",
+    slot: "status",
+    note: "Tooltip of the badge (a puzzle piece) on a setting that an extension added. {extension} is the extension's id, shown as is.",
+  },
+  "settings.row.invalid": {
+    text: "Not a value this setting can use.",
+    slot: "errorWhat",
+    note: "Error line under a setting's text field when the typed value can't be used (and no more precise message exists). It is not saved.",
+  },
+  "settings.value.on": {
+    text: "On",
+    slot: "label",
+    note: "How an on/off setting's default is named in 'Changed; the default is On' and 'Reset to On'.",
+  },
+  "settings.value.off": {
+    text: "Off",
+    slot: "label",
+    note: "How an on/off setting's default is named in 'Changed; the default is Off' and 'Reset to Off'.",
+  },
+  "settings.value.empty": {
+    text: "Empty",
+    slot: "label",
+    note: "How an empty text setting's default is named in 'Changed; the default is Empty' and 'Reset to Empty'.",
+  },
+  "settings.value.mb": {
+    text: "{value, number} MB",
+    slot: "label",
+    note: "A size in megabytes, shown with a setting's slider and in its default ('Reset to 2 MB'). {value} is the number.",
+  },
+  "settings.unit.mb": {
+    text: "MB",
+    slot: "label",
+    note: "Unit after a number field that holds a size in megabytes (Run Size Limit).",
+  },
+  "settings.reset.done": {
+    text: "{setting} reset",
+    slot: "toast",
+    note: "Toast after a setting's reset button put it back to its default; it offers Undo. {setting} is the setting's name (Interface Size).",
+  },
+  "settings.resetAll.done": {
+    text: "Settings reset",
+    slot: "toast",
+    note: "Toast after Reset All put every setting of the shown tab back to its default; it offers Undo.",
+  },
+  "settings.reset.undo": {
+    text: "Undo",
+    slot: "button",
+    note: "Button on the 'reset' toasts of the Settings dialog: puts back the values from before the reset.",
+  },
+  "settings.save.failed.what": {
+    text: "Couldn't save {setting}.",
+    slot: "errorWhat",
+    note: "Error toast, first sentence, when a setting couldn't be written to Kinetic's settings file (a full disk, say). {setting} is the setting's name (Interface Size). The setting shows its old value again.",
+  },
+  "settings.editing.editorCommand.placeholder": {
+    text: "Automatic (Kate or VS Code)",
+    slot: "placeholder",
+    note: "Shown in the empty Editor Command field: with no command, Kinetic looks for Kate, then VS Code. Kate and VS Code are product names.",
+  },
+  "settings.editing.editorCommand.presets": {
+    text: "Editor Presets",
+    slot: "aria",
+    note: "Accessible name of the chevron button at the end of the Editor Command field; it opens a list of known editors (Kate, VS Code) that fill in the command.",
+  },
+  "settings.editing.editorCommand.preset.kate": {
+    text: "Kate",
+    slot: "menu",
+    note: "Item of the editor list under Editor Command: fills in the command for the Kate editor. A product name: keep it as is.",
+  },
+  "settings.editing.editorCommand.preset.vscode": {
+    text: "VS Code",
+    slot: "menu",
+    note: "Item of the editor list under Editor Command: fills in the command for Visual Studio Code. A product name: keep it as is.",
+  },
+  "settings.video.size.title": {
+    text: "Size",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: row label of the video's width and height.",
+  },
+  "settings.video.fps.title": {
+    text: "Frame Rate",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: row label of the video's frames per second.",
+  },
+  "settings.video.duration.title": {
+    text: "Duration",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: row label of the video's length.",
+  },
+  "settings.video.background.title": {
+    text: "Background",
+    slot: "label",
+    note: "Settings dialog, Project tab, Video section: row label of the video's background colour.",
+  },
+  "settings.video.size.value": {
+    text: "{width} × {height} px",
+    slot: "status",
+    note: "The video's size, read-only in the Video section: {width} and {height} in pixels.",
+  },
+  "settings.video.fps.value": {
+    text: "{fps, number} fps",
+    slot: "status",
+    note: "The video's frame rate, read-only in the Video section: {fps} frames per second.",
+  },
+  "settings.video.duration.value": {
+    text: "{frames, plural, one {# frame} other {# frames}} ({time})",
+    slot: "status",
+    note: "The video's length, read-only in the Video section: {frames} is the number of frames, {time} the same as a time (0:10.00, minutes:seconds.frames).",
+  },
   // Preview: the frame number in the transport (#29)
   "preview.frame.value": {
     text: "Frame {frame}",

@@ -1,5 +1,13 @@
-/** TextField: one line of text with a label above it, and an optional hint or error below. */
-import { useId } from "react";
+/**
+ * TextField: one line of text with a label above it, and an optional hint or error below.
+ * `labelledBy` names it by an element outside it (a settings row's label): no label or hint of
+ * its own then. `reserveError` keeps the error line's height (`--k-field-error-h`) whether or
+ * not there is an error, so an error appearing or clearing moves nothing; the line is the error
+ * icon and the words, one line, and is the field's description while it shows.
+ */
+import { type ReactNode, useId } from "react";
+import { ErrorIcon } from "../icons.js";
+import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface TextFieldProps {
@@ -9,15 +17,26 @@ export interface TextFieldProps {
   placeholder?: Text<"placeholder">;
   hint?: Text<"description">;
   /** Shown instead of the hint, and marks the field invalid. */
-  error?: Text<"errorWhat"> | undefined;
+  error?: Text<"errorWhat" | "errorFix"> | undefined;
   disabled?: boolean;
   /** Commit on Enter (the field keeps its value). */
   onEnter?: () => void;
+  /** Focus left the field. */
+  onBlur?: () => void;
+  maxLength?: number;
   /**
    * Makes the field the input of a list of results below it (a command palette): `controls` is
    * the list's id, `activeDescendant` the id of the highlighted result. The field keeps focus.
    */
   combobox?: { controls: string; expanded: boolean; activeDescendant?: string | undefined };
+  /** The id of the element that names it; its own label and hint are not shown then. */
+  labelledBy?: string | undefined;
+  /** Ids of elements that describe it. */
+  describedBy?: string | undefined;
+  /** Keeps the error line's room when there is no error. */
+  reserveError?: boolean;
+  /** Something drawn at the field's end, inside its box (a button that opens a list). */
+  end?: ReactNode;
 }
 
 export function TextField({
@@ -29,43 +48,76 @@ export function TextField({
   error,
   disabled,
   onEnter,
+  onBlur,
+  maxLength,
   combobox,
+  labelledBy,
+  describedBy,
+  reserveError,
+  end,
 }: TextFieldProps) {
   const id = useId();
-  const note = error ?? hint;
+  const own = labelledBy === undefined;
+  const note = error ?? (own ? hint : undefined);
+  const input = (
+    <input
+      id={id}
+      className="k-input"
+      type="text"
+      spellCheck={false}
+      value={value}
+      placeholder={placeholder}
+      disabled={disabled}
+      maxLength={maxLength}
+      {...(combobox
+        ? {
+            role: "combobox",
+            "aria-autocomplete": "list" as const,
+            "aria-expanded": combobox.expanded,
+            "aria-controls": combobox.controls,
+            "aria-activedescendant": combobox.activeDescendant,
+          }
+        : {})}
+      aria-labelledby={labelledBy}
+      aria-invalid={error ? true : undefined}
+      aria-describedby={idList((reserveError ? error : note) && `${id}-note`, describedBy)}
+      onChange={(e) => onChange(e.target.value)}
+      onBlur={onBlur}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") onEnter?.();
+      }}
+    />
+  );
   return (
     <div className="k-field">
-      <label className="k-field-label" htmlFor={id}>
-        {label}
-      </label>
-      <input
-        id={id}
-        className="k-input"
-        type="text"
-        spellCheck={false}
-        value={value}
-        placeholder={placeholder}
-        disabled={disabled}
-        {...(combobox
-          ? {
-              role: "combobox",
-              "aria-autocomplete": "list" as const,
-              "aria-expanded": combobox.expanded,
-              "aria-controls": combobox.controls,
-              "aria-activedescendant": combobox.activeDescendant,
-            }
-          : {})}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={note ? `${id}-note` : undefined}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") onEnter?.();
-        }}
-      />
-      {note && (
-        <span id={`${id}-note`} className={error ? "k-field-error" : "k-field-hint"}>
-          {note}
+      {own && (
+        <label className="k-field-label" htmlFor={id}>
+          {label}
+        </label>
+      )}
+      {end === undefined ? (
+        input
+      ) : (
+        <div className="k-field-box">
+          {input}
+          <span className="k-field-end">{end}</span>
+        </div>
+      )}
+      {reserveError ? (
+        <span id={error ? `${id}-note` : undefined} className="k-field-error k-field-error--line">
+          {error && (
+            <>
+              <ErrorIcon size="sm" />
+              <span className="k-field-error-text">{error}</span>
+            </>
+          )}
         </span>
+      ) : (
+        note && (
+          <span id={`${id}-note`} className={error ? "k-field-error" : "k-field-hint"}>
+            {note}
+          </span>
+        )
       )}
     </div>
   );

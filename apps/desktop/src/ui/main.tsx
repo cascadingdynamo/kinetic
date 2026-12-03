@@ -5,6 +5,7 @@ import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerDefaultCommands } from "./commands/defaults.js";
+import { openSettings } from "./commands/overlays.js";
 import { installUiDiagnostics, sendDiag } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
@@ -18,6 +19,7 @@ import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
+import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
@@ -61,6 +63,8 @@ exposeForTests("__kineticTest", {
   }),
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
+  /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
+  openSettings,
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts. */
   kit: { h: createElement, useSyncExternalStore, Badge, BadgeGroup, Button, Dialog, ErrorIcon },
@@ -92,6 +96,8 @@ exposeForTests("__kineticToasts", {
   pauses: () => toastTimers.pauses(),
 });
 
+// Interface Size zooms the page whenever its value changes (a reset, an import, its Undo).
+followInterfaceSize();
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
 // "Show Optional Areas", remembered with the layout.

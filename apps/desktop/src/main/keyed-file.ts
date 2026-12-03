@@ -275,19 +275,30 @@ export function writeJsonSync(
   }
 }
 
-/** One write at a time, each after the last, and the first failure reported once. */
+/**
+ * How a write's failure is told. `reported`: the caller tells the user itself (the page asked
+ * for it and shows its own error, an import shows its own toast), so the queue's once-a-session
+ * `onSaveFailed` is not used for it; only writes nobody asked for (state, a migration) use it.
+ * One failure is then said once, never twice.
+ */
+export interface WriteOptions {
+  reported?: boolean;
+}
+
+/** One write at a time, each after the last, and the first failure nobody reports reported once. */
 export class WriteQueue {
   private queue: Promise<unknown> = Promise.resolve();
   private failed = false;
-  /** Called the first time a save fails (once per session), so the user can be told once. */
+  /** Called the first time a save fails that its caller doesn't report (once per session), so
+      the user can be told once. */
   onSaveFailed: ((e: unknown) => void) | undefined;
 
-  run<T>(job: () => Promise<T>): Promise<T> {
+  run<T>(job: () => Promise<T>, options: WriteOptions = {}): Promise<T> {
     const run = this.queue.then(async () => {
       try {
         return await job();
       } catch (e) {
-        if (!this.failed) {
+        if (!options.reported && !this.failed) {
           this.failed = true;
           try {
             this.onSaveFailed?.(e);
@@ -402,19 +413,24 @@ export class KeyedFile {
     return this.content.values;
   }
 
-  set(id: string, value: unknown): Promise<void> {
-    return this.setMany({ [id]: value });
+  set(id: string, value: unknown, options?: WriteOptions): Promise<void> {
+    return this.setMany({ [id]: value }, [], options);
   }
 
-  remove(id: string): Promise<void> {
-    return this.setMany({}, [id]);
+  remove(id: string, options?: WriteOptions): Promise<void> {
+    return this.setMany({}, [id], options);
   }
 
   /** Sets `patch` and removes `removed` in one write. Rejects, changing nothing, if the write fails. */
-  setMany(patch: Record<string, unknown>, removed: readonly string[] = []): Promise<void> {
+  setMany(
+    patch: Record<string, unknown>,
+    removed: readonly string[] = [],
+    options?: WriteOptions,
+  ): Promise<void> {
     return this.queued(
       () => ({ patch, removed }),
       () => this.write(patch, removed),
+      options,
     );
   }
 
@@ -444,13 +460,13 @@ export class KeyedFile {
   }
 
   /** Runs `job` in the write queue, keeping `plan` in `pending` until it has finished. */
-  private queued<T>(plan: PlannedWrite, job: () => Promise<T>): Promise<T> {
+  private queued<T>(plan: PlannedWrite, job: () => Promise<T>, options?: WriteOptions): Promise<T> {
     this.pending.push(plan);
     const done = () => {
       const i = this.pending.indexOf(plan);
       if (i >= 0) this.pending.splice(i, 1);
     };
-    const run = this.writes.run(job);
+    const run = this.writes.run(job, options);
     run.then(done, done);
     return run;
   }
@@ -467,6 +483,7 @@ export class KeyedFile {
       removed?: readonly string[];
       result: T;
     },
+    options?: WriteOptions,
   ): Promise<T> {
     const run = async () => {
       // only the write counts as a failed save: a throwing `fn` is its caller's error
@@ -480,7 +497,7 @@ export class KeyedFile {
       if (Object.keys(patch).length > 0 || removed.length > 0) await this.write(patch, removed);
       return { result };
     };
-    return this.queued(fn, run).then((r) => {
+    return this.queued(fn, run, options).then((r) => {
       if ("threw" in r) throw r.threw;
       return r.result;
     });

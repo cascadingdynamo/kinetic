@@ -34,10 +34,11 @@ export function Badge({
   );
 }
 
-/** A fixed place for one badge (or none). */
-export function BadgeSlot({ children }: { children?: ReactNode }) {
+/** A fixed place for one badge (or none). `size="icon"` is as wide as a state badge (an icon
+    alone, `--k-badge-icon-slot-w`), for a row of states with no counts. */
+export function BadgeSlot({ children, size }: { children?: ReactNode; size?: "icon" }) {
   return (
-    <span className="k-badge-slot" data-badge-slot>
+    <span className={size ? `k-badge-slot k-badge-slot--${size}` : "k-badge-slot"} data-badge-slot>
       {children}
     </span>
   );

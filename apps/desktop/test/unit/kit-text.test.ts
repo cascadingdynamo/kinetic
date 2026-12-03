@@ -74,12 +74,12 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["fix", 'Text<"errorFix">'],
     ["title", 'Text<"tooltip">'],
   ],
-  "Tooltip.tsx": [["title", 'Text<"tooltip" | "menu" | "button" | "aria">']],
+  "Tooltip.tsx": [["title", "Text<TipSlot>"]],
   "TextField.tsx": [
     ["label", 'Text<"label">'],
     ["placeholder", 'Text<"placeholder">'],
     ["hint", 'Text<"description">'],
-    ["error", 'Text<"errorWhat">'],
+    ["error", 'Text<"errorWhat" | "errorFix">'],
   ],
   "NumberField.tsx": [
     ["label", 'Text<"label">'],
@@ -117,6 +117,11 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["disabledReason", 'Text<"tooltip">'],
   ],
   "BadgeGroup.tsx": [["label", 'Text<"status">']],
+  "SectionList.tsx": [
+    ["label", 'Text<"aria">'],
+    ["title", 'Text<"title">'],
+    ["words", 'Text<"status">'],
+  ],
   "RowButton.tsx": [
     ["label", 'Text<"aria">'],
     ["title", 'Text<"tooltip">'],
@@ -138,6 +143,16 @@ describe("kit text slots (props)", () => {
         expect(src, `${file} ${prop}`).toMatch(decl);
       }
     });
+
+  it("Tooltip.tsx: its title's slots are a tooltip, a name, a badge's words, a cut title or label, a description", () => {
+    const src = readFileSync(
+      new URL("../../src/ui/look/kit/Tooltip.tsx", import.meta.url),
+      "utf8",
+    ).replace(/\s+/g, " ");
+    expect(src).toContain(
+      'type TipSlot = | "tooltip" | "menu" | "button" | "aria" | "status" | "title" | "label" | "description";',
+    );
+  });
 
   it("no kit prop says plain `string` where shown text goes", () => {
     for (const file of Object.keys(SLOTS)) {

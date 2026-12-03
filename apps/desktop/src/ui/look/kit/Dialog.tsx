@@ -3,6 +3,10 @@
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
+ * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
+ * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
+ * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
+ * between the title and the close X (a segmented control, say).
  */
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { t } from "../../../shared/strings/index.js";
@@ -24,6 +28,10 @@ export interface DialogProps {
   footerWrap?: boolean;
   /** Shown in place, open and not modal (the showcase): it never takes the page's focus. */
   inline?: boolean;
+  /** "settings": one fixed size from tokens, clamped to the window; the body has no padding. */
+  size?: "settings";
+  /** Controls in the header, after the title and before the close X. */
+  actions?: ReactNode;
 }
 
 export function Dialog({
@@ -35,6 +43,8 @@ export function Dialog({
   wide,
   footerWrap,
   inline = false,
+  size,
+  actions,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -66,7 +76,12 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={["k-dialog", wide && "k-dialog--wide", inline && "k-dialog--inline"]
+      className={[
+        "k-dialog",
+        wide && "k-dialog--wide",
+        size && `k-dialog--${size}`,
+        inline && "k-dialog--inline",
+      ]
         .filter(Boolean)
         .join(" ")}
       open={inline || undefined}
@@ -85,6 +100,7 @@ export function Dialog({
             <h2 id={titleId} className="k-dialog-title">
               {title}
             </h2>
+            {actions}
             <IconButton
               icon={<CloseIcon />}
               label={t("kit.dialog.close")}

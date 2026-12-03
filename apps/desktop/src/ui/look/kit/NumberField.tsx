@@ -2,8 +2,10 @@
  * NumberField: a number with a label and an optional unit ("px", "%", "fps"). Typing is free;
  * the value commits on Enter or when focus leaves, clamped to min..max. Text that is not a number
  * goes back to the last value. Up/Down step by `step` (Shift: ten steps).
+ * `labelledBy` names it by an element outside it (a settings row's label): no label of its own.
  */
 import { useEffect, useId, useState } from "react";
+import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface NumberFieldProps {
@@ -16,6 +18,11 @@ export interface NumberFieldProps {
   unit?: Text<"label">;
   hint?: Text<"description">;
   disabled?: boolean;
+  /** The id of the element that names it (a settings row's label column); its own label and
+      hint are not shown then. */
+  labelledBy?: string | undefined;
+  /** Ids of elements that describe it (a hint, an error). */
+  describedBy?: string | undefined;
 }
 
 /** `n` kept inside min..max. */
@@ -40,6 +47,8 @@ export function NumberField({
   unit,
   hint,
   disabled,
+  labelledBy,
+  describedBy,
 }: NumberFieldProps) {
   const id = useId();
   const [text, setText] = useState(String(value));
@@ -57,9 +66,11 @@ export function NumberField({
 
   return (
     <div className="k-field">
-      <label className="k-field-label" htmlFor={id}>
-        {label}
-      </label>
+      {labelledBy === undefined && (
+        <label className="k-field-label" htmlFor={id}>
+          {label}
+        </label>
+      )}
       <div className={unit ? "k-number k-number--unit" : "k-number"}>
         <input
           id={id}
@@ -69,7 +80,8 @@ export function NumberField({
           spellCheck={false}
           value={text}
           disabled={disabled}
-          aria-describedby={hint ? `${id}-hint` : undefined}
+          aria-labelledby={labelledBy}
+          aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
           onChange={(e) => setText(e.target.value)}
           onBlur={() => commit(text)}
           onKeyDown={(e) => {
@@ -85,7 +97,7 @@ export function NumberField({
         />
         {unit && <span className="k-number-unit">{unit}</span>}
       </div>
-      {hint && (
+      {hint && labelledBy === undefined && (
         <span id={`${id}-hint`} className="k-field-hint">
           {hint}
         </span>

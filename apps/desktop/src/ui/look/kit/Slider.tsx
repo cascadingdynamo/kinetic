@@ -4,8 +4,10 @@
  * user lets go: pointer up, key up or leaving the slider (save it there). `valueText` is what a
  * screen reader says ("120 percent"). `name` is a fuller accessible name when the visible label
  * leans on a heading ("Interface size" for "Size"); it must contain the label (WCAG 2.5.3).
+ * `labelledBy` names it by an element outside it (a settings row's label): no label of its own.
  */
 import { useId } from "react";
+import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface SliderProps {
@@ -19,6 +21,11 @@ export interface SliderProps {
   valueText: (v: number) => Text<"aria">;
   onChange: (v: number) => void;
   onCommit: () => void;
+  /** The id of the element that names it (a settings row's label column); its own label and
+      hint are not shown then. */
+  labelledBy?: string | undefined;
+  /** Ids of elements that describe it (a hint, an error). */
+  describedBy?: string | undefined;
 }
 
 export function Slider({
@@ -32,13 +39,17 @@ export function Slider({
   valueText,
   onChange,
   onCommit,
+  labelledBy,
+  describedBy,
 }: SliderProps) {
   const id = useId();
   return (
     <div className="k-field">
-      <label className="k-field-label" htmlFor={id}>
-        {label}
-      </label>
+      {labelledBy === undefined && (
+        <label className="k-field-label" htmlFor={id}>
+          {label}
+        </label>
+      )}
       <input
         id={id}
         className="k-slider"
@@ -47,15 +58,16 @@ export function Slider({
         max={max}
         step={step}
         value={value}
-        aria-label={name}
-        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-label={labelledBy === undefined ? name : undefined}
+        aria-labelledby={labelledBy}
+        aria-describedby={idList(hint && labelledBy === undefined && `${id}-hint`, describedBy)}
         aria-valuetext={valueText(value)}
         onChange={(e) => onChange(Number(e.target.value))}
         onPointerUp={onCommit}
         onKeyUp={onCommit}
         onBlur={onCommit}
       />
-      {hint && (
+      {hint && labelledBy === undefined && (
         <span id={`${id}-hint`} className="k-field-hint">
           {hint}
         </span>

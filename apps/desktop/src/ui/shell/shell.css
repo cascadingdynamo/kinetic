@@ -316,28 +316,3 @@
 .k-report-fact {
   display: contents;
 }
-
-/* ---------- Settings dialog ---------- */
-
-.k-settings {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-5);
-}
-.k-settings-section {
-  display: flex;
-  flex-direction: column;
-  gap: var(--k-space-2);
-}
-.k-settings-head {
-  margin: 0;
-  font-size: var(--k-text-md);
-  font-weight: var(--k-weight-strong);
-}
-.k-settings-size {
-  display: grid;
-  grid-template-columns: minmax(0, var(--k-settings-size-w)) max-content;
-  justify-content: start;
-  align-items: end;
-  gap: var(--k-space-3);
-}

@@ -2,14 +2,28 @@
  * VisuallyHidden: words for assistive technology that take no room on screen. `Announce` is a
  * live region made of them: it is always on the page, so a screen reader notices when its text
  * changes (a region added together with its text is often missed).
+ * `describes` (with an `id`): the words are read only as a control's description (its
+ * `aria-describedby` names the id), never as page text of their own.
  */
 import { type ReactNode, useEffect, useRef, useState } from "react";
 
 /** The least time between two announcements; the last text always follows. */
 const ANNOUNCE_GAP_MS = 1000;
 
-export function VisuallyHidden({ children }: { children: ReactNode }) {
-  return <span className="k-visually-hidden">{children}</span>;
+export function VisuallyHidden({
+  children,
+  id,
+  describes,
+}: {
+  children: ReactNode;
+  id?: string;
+  describes?: boolean;
+}) {
+  return (
+    <span id={id} className="k-visually-hidden" aria-hidden={describes ? true : undefined}>
+      {children}
+    </span>
+  );
 }
 
 /** `value`, but changing at most once per ANNOUNCE_GAP_MS; the latest value always arrives. */

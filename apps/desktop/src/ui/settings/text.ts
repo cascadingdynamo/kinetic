@@ -1,0 +1,100 @@
+/**
+ * What the Settings dialog shows of a setting, from its declaration: which ones have a row, their
+ * words (every title, description and option title through `extensionText`, Kinetic's and an
+ * extension's alike: a key whose text is gone gives undefined, and the row is left out), and a
+ * value in words ("100%", "On", "English") for the changed dot and the reset button.
+ */
+import { ownerOf } from "../../shared/settings/define.js";
+import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
+import { currentLocale, t, userText } from "../../shared/strings/index.js";
+import { extensionText, settingHasText } from "../extension-api/host.js";
+
+/** The control a setting's row gets, from its kind (spec §3.2). `json` has none: no row. */
+export type ControlKind = "toggle" | "segmented" | "select" | "number" | "text" | "none";
+
+export function controlKind(def: AnySettingDef): ControlKind {
+  switch (def.kind.type) {
+    case "boolean":
+      return "toggle";
+    case "number":
+      return "number";
+    case "string":
+      return "text";
+    case "enum":
+      return def.kind.options.length <= 4 ? "segmented" : "select";
+    case "json":
+      return "none";
+  }
+}
+
+/** True when the setting has a row: a control, and every word it shows still exists. */
+export function hasRow(def: AnySettingDef): boolean {
+  return controlKind(def) !== "none" && settingHasText(def);
+}
+
+/** The settings of `section` that have a row, in registration order. */
+export function rowsOf(section: string, defs: readonly AnySettingDef[]): AnySettingDef[] {
+  return defs.filter((d) => d.section === section && hasRow(d));
+}
+
+/**
+ * The sections of `tab` that show anything, by order: a section with no row is hidden (the
+ * App tab's Layout holds only the presets, a `json` setting managed from the Layout menu).
+ * `always` keeps sections whose rows are not settings (the Project tab's Video).
+ */
+export function visibleSections(
+  sections: readonly SectionDef[],
+  defs: readonly AnySettingDef[],
+  always: readonly string[] = [],
+): SectionDef[] {
+  return sections.filter(
+    (s) =>
+      extensionText(s.title) !== undefined &&
+      (always.includes(s.id) || rowsOf(s.id, defs).length > 0),
+  );
+}
+
+/** The tab a setting's section is on (undefined: no such section). */
+export function tabOf(def: AnySettingDef, sections: readonly SectionDef[]): Tab | undefined {
+  return sections.find((s) => s.id === def.section)?.tab;
+}
+
+/** A key's text in the current language (Kinetic's or an extension's); "" when it is gone. */
+export function keyText(key: string): string {
+  return extensionText(key) ?? "";
+}
+
+/** True for a setting an extension added (its id's owner is not `kinetic`). */
+export function fromExtension(def: AnySettingDef): boolean {
+  return ownerOf(def.id) !== "kinetic";
+}
+
+const number = (n: number, style?: "percent") =>
+  new Intl.NumberFormat(currentLocale(), style ? { style } : {}).format(n);
+
+/** A number of a number setting as shown: 125% (a `%` value is a fraction), 2 MB, 10. */
+export function numberText(def: AnySettingDef, n: number): string {
+  if (def.kind.type !== "number") return number(n);
+  if (def.kind.unit === "%") return userText(number(n, "percent"));
+  if (def.kind.unit === "MB") return t("settings.value.mb", { value: n });
+  return userText(number(n));
+}
+
+/** A setting's value in words: "100%", "On", "English", "Empty", or a text as it is. */
+export function valueText(def: AnySettingDef, value: unknown): string {
+  switch (def.kind.type) {
+    case "boolean":
+      return value ? t("settings.value.on") : t("settings.value.off");
+    case "number":
+      return typeof value === "number" ? numberText(def, value) : "";
+    case "enum": {
+      const o = def.kind.options.find((x) => x.value === value);
+      if (!o) return userText(String(value));
+      return o.name !== undefined ? userText(o.name) : keyText(o.title);
+    }
+    case "string":
+      return value === "" ? t("settings.value.empty") : userText(String(value));
+    case "json":
+      return "";
+  }
+}

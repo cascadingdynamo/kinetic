@@ -66,9 +66,21 @@ export function tooltipText(title: string, shortcut?: string): string {
   return shortcut ? `${title} (${shortcut})` : title;
 }
 
+/** The slots a tooltip's words may come from. */
+type TipSlot =
+  | "tooltip"
+  | "menu"
+  | "button"
+  | "aria"
+  | "status"
+  | "title"
+  | "label"
+  | "description";
+
 export interface TooltipProps {
-  /** A tooltip, or a control's name (a command's, a button verb, an accessible name) shown as one. */
-  title: Text<"tooltip" | "menu" | "button" | "aria">;
+  /** A tooltip, a control's name (a command's, a button verb, an accessible name), a badge's
+      words, a cut title or label in full, or a setting's description, shown as one. */
+  title: Text<TipSlot>;
   shortcut?: string | undefined;
   placement?: "below" | "side";
   children: ReactNode;

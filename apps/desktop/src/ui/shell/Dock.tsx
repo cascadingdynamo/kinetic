@@ -6,7 +6,6 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { coreSetting } from "../../shared/settings/core.js";
-import { resolveValue } from "../../shared/settings/define.js";
 import { t } from "../../shared/strings/index.js";
 import {
   BUILT_IN_PRESETS,
@@ -19,6 +18,7 @@ import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { TextField } from "../look/kit/TextField.js";
 import { registerBuiltInPanels } from "../panels/builtins.js";
+import { getValue, setValue } from "../settings/registry.js";
 import { useStore } from "../store.js";
 import { exposeForTests } from "../test-hooks.js";
 
@@ -51,31 +51,26 @@ export function Dock() {
     let offPresets = () => {};
     let offResize = () => {};
 
-    void Promise.all([window.kinetic.state.get(), window.kinetic.settings.all()]).then(
-      ([s, stored]) => {
-        if (!alive) return;
-        const presets = resolveValue(
-          PRESETS,
-          stored.user[PRESETS.id],
-          Object.hasOwn(stored.user, PRESETS.id),
-        ).value;
-        layout.setUserPresets(presets as UserPreset[]);
-        const { notice } = layout.restoreOrDefault(s.layout);
-        if (notice) toast(notice, "warn");
-        offChange = layout.onChange(() => {
-          clearTimeout(timer);
-          timer = setTimeout(() => {
-            void window.kinetic.state.update({ layout: layout.serialize() }).catch(() => {});
-          }, AUTOSAVE_MS);
-        });
-        offPresets = layout.onPresetsChange(() => {
-          window.kinetic.settings
-            .set("user", PRESETS.id, layout.userPresets())
-            .catch(() => toast(t("settings.layout.presets.saveFailed"), "warn"));
-        });
-        offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
-      },
-    );
+    // the presets through the settings runtime (loaded before the first render)
+    void window.kinetic.state.get().then((s) => {
+      if (!alive) return;
+      layout.setUserPresets(getValue(PRESETS.id) as UserPreset[]);
+      const { notice } = layout.restoreOrDefault(s.layout);
+      if (notice) toast(notice, "warn");
+      offChange = layout.onChange(() => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          void window.kinetic.state.update({ layout: layout.serialize() }).catch(() => {});
+        }, AUTOSAVE_MS);
+      });
+      offPresets = layout.onPresetsChange(() => {
+        // its own toast is the only one: main's notice is for writes nobody asked for
+        setValue(PRESETS.id, layout.userPresets()).catch(() =>
+          toast(t("settings.layout.presets.saveFailed"), "warn"),
+        );
+      });
+      offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+    });
 
     return () => {
       alive = false;

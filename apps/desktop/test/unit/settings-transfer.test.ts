@@ -398,8 +398,12 @@ describe("importSettings", () => {
         },
       })
     ).file;
+    const notice = vi.fn();
+    user.onSaveFailed = notice;
     const r = await importSettings({ user }, file({ [UI]: 2 }));
     expect(r).toEqual({ problem: { key: "settings.import.failed" } });
+    // the page's own error toast says it; main's once-a-session notice stays out of it
+    expect(notice).not.toHaveBeenCalled();
     expect(user.values()).toEqual({ [UI]: 1.1 });
     expect(onDisk()).toEqual({ [UI]: 1.1 });
     expect(readdirSync(dir).filter((n) => n.endsWith(".tmp"))).toEqual([]);

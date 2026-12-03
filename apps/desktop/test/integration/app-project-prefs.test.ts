@@ -111,9 +111,9 @@ describe("project prefs, Undo and Redo", () => {
       `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
     );
     const set = readFileSync(file, "utf8");
-    press(a, ",", ["control"]);
+    await a.ui("window.__kineticTest.openSettings({ settingId: 'kinetic.editing.editorCommand' })");
     await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings opened" });
-    const field = "[data-settings] input[type=text]:not([inputmode])";
+    const field = "[data-settings] [data-setting='kinetic.editing.editorCommand'] input";
     await click(a, field);
     for (const ch of "abc") press(a, ch);
     await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value === 'abc'`, {

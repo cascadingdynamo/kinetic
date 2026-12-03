@@ -21,9 +21,12 @@ export async function openSource(file: string, line?: number): Promise<void> {
     const message = ipcMessage(e);
     // No editor yet: the way forward is one click away, in Settings.
     if (message === NO_EDITOR) {
-      useStore
-        .getState()
-        .toast(message, "warn", [{ label: "Open settings", run: () => openSettings("editor") }]);
+      useStore.getState().toast(message, "warn", [
+        {
+          label: "Open settings",
+          run: () => openSettings({ settingId: "kinetic.editing.editorCommand" }),
+        },
+      ]);
     } else useStore.getState().toast(message, "bad");
   }
 }

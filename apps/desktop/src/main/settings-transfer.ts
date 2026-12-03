@@ -218,12 +218,16 @@ export async function importSettings(
   if (Object.keys(patch).length === 0) return done;
   try {
     // "before" is read in the write queue, after every earlier write has landed
-    done.previous = await stores.user.update((current) => ({
-      patch,
-      result: Object.keys(patch).map((id) =>
-        Object.hasOwn(current, id) ? { id, had: true, value: current[id] } : { id, had: false },
-      ),
-    }));
+    done.previous = await stores.user.update(
+      (current) => ({
+        patch,
+        result: Object.keys(patch).map((id) =>
+          Object.hasOwn(current, id) ? { id, had: true, value: current[id] } : { id, had: false },
+        ),
+      }),
+      // the page's own error toast says it ("Couldn't save the imported settings…")
+      { reported: true },
+    );
   } catch {
     return { problem: { key: "settings.import.failed" } };
   }
@@ -240,18 +244,21 @@ export function restoreSettings(
   user: KeyedFile,
   done: Pick<ImportDone, "previous" | "written">,
 ): Promise<{ left: string[] }> {
-  return user.update((current) => {
-    const patch: Record<string, unknown> = {};
-    const removed: string[] = [];
-    const left: string[] = [];
-    for (const p of done.previous) {
-      const now = Object.hasOwn(current, p.id) ? JSON.stringify(current[p.id]) : undefined;
-      if (now === undefined || now !== done.written[p.id]) left.push(p.id);
-      else if (p.had) put(patch, p.id, p.value);
-      else removed.push(p.id);
-    }
-    return { patch, removed, result: { left } };
-  });
+  return user.update(
+    (current) => {
+      const patch: Record<string, unknown> = {};
+      const removed: string[] = [];
+      const left: string[] = [];
+      for (const p of done.previous) {
+        const now = Object.hasOwn(current, p.id) ? JSON.stringify(current[p.id]) : undefined;
+        if (now === undefined || now !== done.written[p.id]) left.push(p.id);
+        else if (p.had) put(patch, p.id, p.value);
+        else removed.push(p.id);
+      }
+      return { patch, removed, result: { left } };
+    },
+    { reported: true },
+  );
 }
 
 /** O_NONBLOCK where the system has it: opening a FIFO for reading then never waits for a writer. */

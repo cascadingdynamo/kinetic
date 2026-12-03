@@ -10,7 +10,8 @@
  * not bolder, so choosing or disabling a segment never moves anything. The chosen one is filled
  * (`--k-accent-fill`) with a ring that holds 3:1 (`--k-shadow-seg-chosen`), also when disabled. A
  * disabled segment stays in view, dimmed; its `disabledReason` is its tooltip and description.
- * `className` is for placement only.
+ * `labelledBy` names the group by an element outside it (a settings row's label) instead of
+ * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
 import { type KeyboardEvent, useRef } from "react";
 import { Tooltip } from "./Tooltip.js";
@@ -30,6 +31,10 @@ export interface SegmentedControlProps<V extends string> {
   value: V;
   onChange: (value: V) => void;
   className?: string;
+  /** The id of the element that names the group (then `label` is not used as its name). */
+  labelledBy?: string | undefined;
+  /** Ids of elements that describe the group. */
+  describedBy?: string | undefined;
 }
 
 /**
@@ -71,6 +76,8 @@ export function SegmentedControl<V extends string>({
   value,
   onChange,
   className,
+  labelledBy,
+  describedBy,
 }: SegmentedControlProps<V>) {
   const group = useRef<HTMLDivElement>(null);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.
@@ -94,7 +101,9 @@ export function SegmentedControl<V extends string>({
     <div
       ref={group}
       role="radiogroup"
-      aria-label={label}
+      aria-label={labelledBy === undefined ? label : undefined}
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       className={className ? `k-seg ${className}` : "k-seg"}
       onKeyDown={onKeyDown}
     >

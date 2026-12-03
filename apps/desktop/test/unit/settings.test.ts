@@ -563,16 +563,29 @@ describe("SettingsService", () => {
     expect(readJson("machine.json").values).toEqual({});
   });
 
-  it("reports a failed save once across the three files", async () => {
+  it("reports a failed save nobody asked for once across the three files", async () => {
+    const rename = vi.fn().mockRejectedValue(new Error("disk full"));
+    const service = new SettingsService(await SettingsStores.load(dir, { rename }));
+    const failed = vi.fn();
+    service.onSaveFailed = failed;
+    await expect(service.state.update({ recent: ["/a"] })).rejects.toThrow("disk full");
+    await expect(service.state.update({ recent: ["/b"] })).rejects.toThrow("disk full");
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a failed set or reset to the page, which says it: no notice, so never two toasts", async () => {
     const rename = vi.fn().mockRejectedValue(new Error("disk full"));
     const service = new SettingsService(await SettingsStores.load(dir, { rename }));
     const failed = vi.fn();
     service.onSaveFailed = failed;
     await expect(service.set("user", UI_SCALE.id, 1.5)).rejects.toThrow("disk full");
-    await expect(service.state.update({ recent: ["/a"] })).rejects.toThrow("disk full");
     await expect(
       service.set("machine", "kinetic.editing.editorCommand", "kate {file}"),
     ).rejects.toThrow("disk full");
+    await expect(service.reset("user", UI_SCALE.id)).rejects.toThrow("disk full");
+    expect(failed).not.toHaveBeenCalled();
+    // a write nobody asked for still gets main's one notice afterwards
+    await expect(service.state.update({ recent: ["/a"] })).rejects.toThrow("disk full");
     expect(failed).toHaveBeenCalledTimes(1);
   });
 

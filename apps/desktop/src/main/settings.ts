@@ -177,10 +177,16 @@ export function checkScopedWrite(
   if (!isSettingId(id)) throw new Error(`setting id "${id}" is not <owner>.<section>.<name>`);
 }
 
+/** A write the page asked for: the page shows its own error when it fails (the Settings dialog's
+    "Couldn't save …" toast), so main's notice doesn't say it again. */
+const REPORTED = { reported: true } as const;
+
 /**
  * Settings (user and machine files) and state, as main and the bridge use them. A write stores
  * exactly the value given, never a resolved one. Each accepted write is announced once
- * (`onChanged`); a failed save is reported once across the three files.
+ * (`onChanged`). A failed save the page asked for (`set`, `reset`, an import) rejects, and the
+ * page says so; any other failed save (state, a migration) is reported once across the three
+ * files through `onSaveFailed`.
  */
 export class SettingsService {
   private saveFailed = false;
@@ -206,7 +212,8 @@ export class SettingsService {
     stores.state.onSaveFailed = once;
   }
 
-  /** Called the first time any of the three files fails to save (once per session). */
+  /** Called the first time any of the three files fails a save nobody else reports (once per
+      session): state writes and the like; never a `set`, `reset` or import. */
   set onSaveFailed(cb: ((e: unknown) => void) | undefined) {
     this.failedCb = cb;
   }
@@ -238,7 +245,7 @@ export class SettingsService {
   /** Checks (`checkSettingWrite`), then stores `value` as given. Rejects with the reason. */
   async set(scope: unknown, id: unknown, value: unknown): Promise<void> {
     checkSettingWrite(scope, id, { value }, this.core);
-    await this.file(scope).set(id as string, value);
+    await this.file(scope).set(id as string, value, REPORTED);
     this.emit(scope, id as string);
   }
 
@@ -265,7 +272,7 @@ export class SettingsService {
   /** Removes the stored value, so the default applies. */
   async reset(scope: unknown, id: unknown): Promise<void> {
     checkSettingWrite(scope, id, undefined, this.core);
-    await this.file(scope).remove(id as string);
+    await this.file(scope).remove(id as string, REPORTED);
     this.emit(scope, id as string);
   }
 

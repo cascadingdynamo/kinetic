@@ -1,0 +1,199 @@
+/**
+ * One row of the Settings dialog, and the only copy of the row grid: the changed dot, the label,
+ * the control (with its error line where a value can be wrong), the badges and the reset button.
+ * Every column has a fixed width and every slot is always there (an empty dot, empty badge slots,
+ * an empty reset place), so a change, an error or a reset never moves anything.
+ * - The dot shows when the value differs from its default; its tooltip names the default.
+ * - The label ends in an ellipsis when it doesn't fit (a long translation); its tooltip is then
+ *   the label in full, else the setting's description, never a sentence on screen. The control
+ *   is named by the label and described by the description and the changed state.
+ * - Badges, one fixed slot per kind: applies after a restart; this computer only (machine) or in
+ *   the project's undo history (a changed project setting); added by an extension.
+ * - Reset puts the default back at once, with an Undo toast (a project reset is an operation:
+ *   Ctrl+Z works too). The focus moves to the control, since the button goes.
+ */
+import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
+import { ownerOf } from "../../shared/settings/define.js";
+import type { AnySettingDef } from "../../shared/settings/types.js";
+import { t, userText } from "../../shared/strings/index.js";
+import {
+  ChangedIcon,
+  ComputerIcon,
+  ExtensionIcon,
+  HistoryIcon,
+  ResetIcon,
+  RestartIcon,
+} from "../look/icons.js";
+import { Badge } from "../look/kit/Badge.js";
+import { BadgeGroup } from "../look/kit/BadgeGroup.js";
+import { IconButton } from "../look/kit/IconButton.js";
+import { idList } from "../look/kit/ids.js";
+import { Tooltip } from "../look/kit/Tooltip.js";
+import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
+import { SettingControl } from "./controls.js";
+import { resetWithUndo } from "./feedback.js";
+import { isChanged } from "./registry.js";
+import { fromExtension, keyText, valueText } from "./text.js";
+import { useSetting } from "./use-setting.js";
+import "./settings.css";
+
+/** What a row's badge slots hold: words and an icon, or null for an empty slot. */
+export interface RowBadges {
+  restart: string | null;
+  place: { kind: "machine" | "history"; words: string } | null;
+  extension: string | null;
+}
+
+/** The badges of a setting's row (`changed`: its value differs from the default). */
+export function rowBadges(def: AnySettingDef, changed: boolean): RowBadges {
+  return {
+    restart: def.applies === "restart" ? t("settings.row.restart") : null,
+    place:
+      def.scope === "machine"
+        ? { kind: "machine", words: t("settings.row.machine") }
+        : def.scope === "project" && changed
+          ? { kind: "history", words: t("settings.row.history") }
+          : null,
+    extension: fromExtension(def)
+      ? t("settings.row.extension", { extension: userText(ownerOf(def.id)) })
+      : null,
+  };
+}
+
+/** One badge slot: a state badge with its words, or an empty slot of the same width. */
+function BadgeSlotOf({
+  words,
+  icon,
+  name,
+}: {
+  words: string | null;
+  icon: ReactNode;
+  name: string;
+}) {
+  return (
+    <BadgeGroup
+      place="inline"
+      slots="icon"
+      announce={false}
+      label={words ?? ""}
+      badges={[words === null ? null : <Badge key={name} name={name} tone="dim" icon={icon} />]}
+    />
+  );
+}
+
+/** The label column: one line, cut with an ellipsis; its tooltip is the full label when cut,
+    else the description. */
+function RowLabel({ id, text, description }: { id: string; text: string; description: string }) {
+  const el = useRef<HTMLSpanElement>(null);
+  const [cut, setCut] = useState(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the text changes
+  useLayoutEffect(() => {
+    const e = el.current;
+    setCut(!!e && e.scrollWidth > e.clientWidth);
+  }, [text]);
+  const label = (
+    <span ref={el} id={id} className="k-settings-label">
+      {text}
+    </span>
+  );
+  const tip = cut ? text : description;
+  const cell = <span className="k-settings-label-cell">{label}</span>;
+  return tip ? (
+    <Tooltip title={tip} describe={false}>
+      {cell}
+    </Tooltip>
+  ) : (
+    cell
+  );
+}
+
+export function SettingRow({ def }: { def: AnySettingDef }) {
+  const id = useId();
+  const labelId = `${id}-label`;
+  const descId = `${id}-desc`;
+  const stateId = `${id}-state`;
+  const row = useRef<HTMLDivElement>(null);
+  useSetting(def.id); // re-render when the value changes
+  const changed = isChanged(def.id);
+  const title = keyText(def.title);
+  const description = def.description ? keyText(def.description) : "";
+  const defaultText = valueText(def, def.default);
+  const dotWords = t("settings.row.changed", { value: defaultText });
+  const badges = rowBadges(def, changed);
+  const describedBy = idList(description && descId, changed && stateId);
+  const reset = () => {
+    void resetWithUndo([def], title);
+    // the button goes with the change: the keyboard carries on in the control
+    row.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+  };
+  return (
+    <div
+      ref={row}
+      className="k-settings-row"
+      data-setting={def.id}
+      data-changed={changed || undefined}
+    >
+      <span className="k-settings-dot">
+        {changed && (
+          <Tooltip title={dotWords} describe={false}>
+            <span className="k-settings-dot-mark" data-changed-dot>
+              <ChangedIcon size="sm" />
+            </span>
+          </Tooltip>
+        )}
+      </span>
+      <RowLabel id={labelId} text={title} description={description} />
+      <div className="k-settings-control">
+        <SettingControl def={def} labelId={labelId} describedBy={describedBy} />
+        {description && (
+          <VisuallyHidden id={descId} describes>
+            {description}
+          </VisuallyHidden>
+        )}
+        {changed && (
+          <VisuallyHidden id={stateId} describes>
+            {dotWords}
+          </VisuallyHidden>
+        )}
+      </div>
+      <span className="k-settings-states">
+        <BadgeSlotOf words={badges.restart} icon={<RestartIcon />} name="restart" />
+        <BadgeSlotOf
+          words={badges.place?.words ?? null}
+          icon={badges.place?.kind === "history" ? <HistoryIcon /> : <ComputerIcon />}
+          name={badges.place?.kind ?? "place"}
+        />
+        <BadgeSlotOf words={badges.extension} icon={<ExtensionIcon />} name="extension" />
+      </span>
+      <span className="k-settings-reset">
+        {changed && (
+          <IconButton
+            size="sm"
+            icon={<ResetIcon size="sm" />}
+            label={t("settings.row.reset", { value: defaultText })}
+            data-reset
+            onClick={reset}
+          />
+        )}
+      </span>
+    </div>
+  );
+}
+
+/** What gets the focus in a row: its control's first field, switch, select or chosen segment. */
+export const FOCUSABLE =
+  ".k-settings-control :is(input, select, button[role=switch], [role=radio][tabindex='0'])";
+
+/** A read-only row (the Video section until M3): the label and a value, the same grid. */
+export function ReadOnlyRow({ label, children }: { label: string; children: ReactNode }) {
+  const id = useId();
+  return (
+    <div className="k-settings-row" data-readonly>
+      <span className="k-settings-dot" />
+      <RowLabel id={id} text={label} description="" />
+      <div className="k-settings-control k-settings-value">{children}</div>
+      <span className="k-settings-states" />
+      <span className="k-settings-reset" />
+    </div>
+  );
+}

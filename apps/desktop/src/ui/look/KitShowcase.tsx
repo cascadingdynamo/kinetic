@@ -6,18 +6,26 @@ import { type ReactNode, useCallback, useRef, useState } from "react";
 import { userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
+  ChangedIcon,
   CheckIcon,
   ChevronDownIcon,
   CloseIcon,
   CollapseIcon,
+  ComputerIcon,
   ErrorIcon,
   ExpandIcon,
+  ExtensionIcon,
   FolderIcon,
+  HistoryIcon,
   InfoIcon,
   KineticMark,
+  LockIcon,
   LoopIcon,
+  MoreIcon,
   PauseIcon,
   PlayIcon,
+  ResetIcon,
+  RestartIcon,
   SafeZonesIcon,
   SettingsIcon,
   ShieldAlertIcon,
@@ -41,6 +49,7 @@ import { MORE_COMPACT, MoreButton } from "./kit/MoreButton.js";
 import { Notice } from "./kit/Notice.js";
 import { NumberField } from "./kit/NumberField.js";
 import { RowButton } from "./kit/RowButton.js";
+import { SectionList } from "./kit/SectionList.js";
 import { SegmentedControl } from "./kit/SegmentedControl.js";
 import { Select } from "./kit/Select.js";
 import { Slider } from "./kit/Slider.js";
@@ -97,6 +106,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
   const [dialog, setDialog] = useState(false);
   const [fullScreen, setFullScreen] = useState(true);
   const [quality, setQuality] = useState<"draft" | "half" | "full">("half");
+  const [section, setSection] = useState<"appearance" | "editing" | "video">("appearance");
   const [scope, setScope] = useState<"app" | "project">("app");
   const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
   const menuButton = useRef<HTMLSpanElement>(null);
@@ -305,6 +315,27 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <MoreButton count={2} label={u("2 more tabs")} expanded={false} onOpen={() => {}} />
           <span {...{ [MORE_COMPACT]: "" }}>
             <MoreButton count={3} label={u("3 more tabs")} expanded={false} onOpen={() => {}} />
+          </span>
+          {/* Sections shown in a pane beside them (the Settings dialog): a badge slot each */}
+          <span data-kit-seclist className="k-kit-seclist">
+            <SectionList
+              label={u("Sections")}
+              items={[
+                {
+                  value: "appearance",
+                  title: u("Appearance"),
+                  badge: { icon: <ChangedIcon />, count: 2, words: u("2 changed settings") },
+                },
+                { value: "editing", title: u("Editing") },
+                {
+                  value: "video",
+                  title: u("Video"),
+                  badge: { icon: <LockIcon />, words: u("Set in project.json") },
+                },
+              ]}
+              value={section}
+              onChange={setSection}
+            />
           </span>
           <div className="k-kit-menu">
             <Menu
@@ -536,6 +567,30 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </Tile>
           <Tile name="ChevronDownIcon">
             <ChevronDownIcon />
+          </Tile>
+          <Tile name="MoreIcon">
+            <MoreIcon />
+          </Tile>
+          <Tile name="ResetIcon">
+            <ResetIcon />
+          </Tile>
+          <Tile name="RestartIcon">
+            <RestartIcon />
+          </Tile>
+          <Tile name="ComputerIcon">
+            <ComputerIcon />
+          </Tile>
+          <Tile name="ExtensionIcon">
+            <ExtensionIcon />
+          </Tile>
+          <Tile name="HistoryIcon">
+            <HistoryIcon />
+          </Tile>
+          <Tile name="LockIcon">
+            <LockIcon />
+          </Tile>
+          <Tile name="ChangedIcon">
+            <ChangedIcon />
           </Tile>
         </div>
       </section>
