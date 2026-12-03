@@ -56,6 +56,12 @@ const POLL = "await new Promise((r) => setTimeout(r, 100));";
 
 /** Checked `// wait-loop` polls: each sits in a loop that exits on the state it polls. */
 export const WAIT_LOOPS: Record<string, SleepOptOut> = {
+  "apps/desktop/test/integration/electron-harness.ts": {
+    reason:
+      "processesGone: polls whether the quit app's other processes still run (a process's end " +
+      "has no event for a process that isn't our child); bounded by PROCESSES_GONE_MS.",
+    lines: ["await new Promise((r) => setTimeout(r, 25));"],
+  },
   "apps/desktop/test/integration/app-harness.ts": {
     reason:
       "waitFor's own poll: the interval between reads of the condition, bounded by its deadline.",

@@ -387,6 +387,10 @@ describe("safe zones: library and keyboard", () => {
     });
     apps.push(a);
     await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "project open" });
+    // Which read the first open shows must not race FIRST_WAIT_MS: a loaded runner (Windows CI)
+    // can take longer than 1.5 s to answer a read held 300 ms, and the chooser then opens, as
+    // designed, with the built-ins.
+    await a.ui(`window.__kineticPreview.zoneChooserWait.firstMs = 60000; 0`);
     return Object.assign(a, { lib });
   };
   /** Opens the chooser by a click and gives back how it looked when it first showed. */
