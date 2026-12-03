@@ -231,6 +231,7 @@ export async function importSettings(
   } catch {
     return { problem: { key: "settings.import.failed" } };
   }
+  if (stores.user.isMemoryOnly) done.notSaved = true;
   return done;
 }
 

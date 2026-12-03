@@ -576,6 +576,11 @@ export const en = {
     slot: "toast",
     note: "Toast after every setting in the chosen file was imported. It has an Undo button that puts the settings back as they were.",
   },
+  "settings.import.notSaved": {
+    text: "Settings imported, but they can't be saved",
+    slot: "toast",
+    note: "Warning toast after an import while the settings file couldn't be read at start: the imported settings are in use now but are not written to disk. It has an Undo button.",
+  },
   "settings.import.partial": {
     text: "Some settings imported; Output lists the skipped ones",
     slot: "toast",

@@ -141,6 +141,12 @@ export async function importSettingsFromFile(): Promise<void> {
     sayDone(t("settings.import.none"), "warn");
     return;
   }
+  const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
+  // in use now, but main's settings are in memory only (the file couldn't be read)
+  if (r.notSaved) {
+    sayDone(t("settings.import.notSaved"), "warn", undo);
+    return;
+  }
   const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
-  sayDone(text, "info", { label: t("settings.import.undo"), run: () => undoImport(r) });
+  sayDone(text, "info", undo);
 }

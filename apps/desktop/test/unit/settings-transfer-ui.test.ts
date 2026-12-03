@@ -115,6 +115,17 @@ describe("Import Settings…", () => {
     expect(lines()).toEqual([]);
   });
 
+  it("applied but not saved (settings in memory only): a warning that says so, with Undo", async () => {
+    bridge.importFrom.mockResolvedValue(
+      result({ applied: ["kinetic.appearance.uiScale"], previous, notSaved: true }),
+    );
+    await transfer.importSettingsFromFile();
+    const [toast] = toasts();
+    expect(toast?.text).toBe("Settings imported, but they can't be saved");
+    expect(toast?.tone).toBe("warn");
+    expect(toast?.actions?.map((a) => a.label)).toEqual(["Undo"]);
+  });
+
   it("some skipped and kept: each on its own Output line; the toast says where", async () => {
     bridge.importFrom.mockResolvedValue(
       result({

@@ -184,6 +184,15 @@ describe("importSettings", () => {
     expect(raw).toEqual({ version: 5, extra: "x", values: { [RUNS]: 3, futureThing: 1, [UI]: 2 } });
   });
 
+  it("into settings that can't be saved (an unreadable file): applied, and the result says not saved", async () => {
+    const user = KeyedFile.inMemory(dir, "settings.json", {});
+    const r = result(await importSettings({ user }, file({ [UI]: 2 })));
+    expect(r.notSaved).toBe(true);
+    expect(user.values()[UI]).toBe(2);
+    const saved = result(await importSettings(await stores({}), file({ [UI]: 2 })));
+    expect(saved.notSaved).toBeUndefined();
+  });
+
   it("unknown core-looking id and a bad value are skipped with reasons; acme.a.b is kept", async () => {
     const s = await stores({ [UI]: 1.1 });
     const r = result(

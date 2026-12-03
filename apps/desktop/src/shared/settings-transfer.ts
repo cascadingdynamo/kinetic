@@ -42,6 +42,9 @@ export interface ImportResult {
   skipped: { id: string; reason: string }[];
   /** What `settings.restore` puts back: every applied and kept id as it was. */
   previous: PreviousValue[];
+  /** True: applied, but the user settings are in memory only (settings.json couldn't be read
+      or set aside), so nothing reached the disk. */
+  notSaved?: true;
 }
 
 /** The two sentences of a problem: what failed, then what to do. */
