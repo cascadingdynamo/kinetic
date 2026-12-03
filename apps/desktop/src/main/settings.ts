@@ -121,6 +121,11 @@ export class SettingsStore {
     return run;
   }
 
+  /** Resolves once every update made so far has been written (or has failed). */
+  flush(): Promise<void> {
+    return this.queue.then(() => {});
+  }
+
   private async write(s: Settings): Promise<void> {
     const file = join(this.dir, "settings.json");
     const tmp = `${file}.${process.pid}.tmp`;

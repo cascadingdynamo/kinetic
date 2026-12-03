@@ -15,6 +15,7 @@ import {
 import { type BridgeHandlers, registerBridgeHandlers } from "./ipc.js";
 import { type OutputRun, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { sandboxDisabled } from "./sandbox.js";
+import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsStore } from "./settings.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
@@ -94,7 +95,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   }
   markRunning(userData);
   app.on("will-quit", () => markCleanExit(userData));
-  // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash.
+  // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
+  // Windows, logoff and shutdown come as the window's session-end instead (below).
   for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
   handlers = registerBridgeHandlers({
     settings,
@@ -145,6 +147,17 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
+  // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this.
+  handleSessionEnd({
+    platform: process.platform,
+    window,
+    markCleanExit: () => markCleanExit(userData),
+    flushSettings: async () => {
+      await saveBounds.flush();
+      await settings.flush();
+    },
+    flushDiagnostics: () => diagnostics.flush(),
+  });
   currentWindow = window;
   if (o.folder) {
     o.onFolder?.(o.folder);
