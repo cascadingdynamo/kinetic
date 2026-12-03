@@ -66,6 +66,18 @@ const folders: string[] = [];
 const mainWork = workTracker();
 trackMainWork(mainWork, ipcMain, SettingsStore);
 
+/**
+ * The app's processes: Chromium's (browser, GPU, network service, renderers) and, on Windows, the
+ * crash handler, which keeps its database in the profile open and isn't in getAppMetrics. Its
+ * pipe, named in the environment the browser hands its children, carries its pid.
+ */
+function appPids(): number[] {
+  const pids = electronApp.getAppMetrics().map((m) => m.pid);
+  const handler = /crashpad_(\d+)_/.exec(process.env.CHROME_CRASHPAD_PIPE_NAME ?? "");
+  if (handler) pids.push(Number(handler[1]));
+  return pids;
+}
+
 // Test-only: reads of the safe zones library answer later, as a slow disk would. A list of ms:
 // the first read waits the first value, each later read the next, the last value repeats (the
 // chooser's first open must still show the user's sets while the launch's read is out).
@@ -333,7 +345,10 @@ startWindowApp({
         return { ok: true };
       case "quit":
         setTimeout(() => void app.quit(), 50);
-        return { ok: true };
+        // Every process of this app: they end after the browser process does, and on Windows
+        // they hold files in the profile until then, so the harness waits for them before
+        // removing it.
+        return { ok: true, pids: appPids() };
     }
   };
   process.on("message", (m: Cmd) => {
