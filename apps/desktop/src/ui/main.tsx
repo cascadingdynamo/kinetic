@@ -53,7 +53,7 @@ exposeForTests("__kineticTest", {
   panels: () =>
     getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
   api: createKineticApi("test"),
-  /** The settings runtime, for a test setting (the extension door arrives with kineticApi 0.4.0). */
+  /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
       and useSyncExternalStore, and kit parts. */
@@ -81,17 +81,19 @@ exposeForTests("__kineticToasts", {
   pauses: () => toastTimers.pauses(),
 });
 
-// Built-in features start before the first render, so their panels exist when the saved layout is restored.
-activateExtensions(BUILT_IN_EXTENSIONS);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
 // "Show Optional Areas", remembered with the layout.
 void loadSafeZonesShowOptional();
 
 // The stored settings load first, then the chosen language, so the first render already uses
-// both (neither rejects: on a failure the defaults and English are in use).
+// both (neither rejects: on a failure the defaults and English are in use). The built-in features
+// start after the language and before the first render: their titles (`api.t`) are in the chosen
+// language, and their panels exist when the saved layout is restored.
 const root = document.getElementById("root");
-if (root)
-  void loadSettings()
-    .then(() => loadLanguage())
-    .then(() => createRoot(root).render(<App menuBar={<MenuBar />} />));
+void loadSettings()
+  .then(() => loadLanguage())
+  .then(() => {
+    activateExtensions(BUILT_IN_EXTENSIONS);
+    if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+  });

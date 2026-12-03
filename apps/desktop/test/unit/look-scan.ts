@@ -758,7 +758,8 @@ export function cssTexts(css: string): TextHit[] {
 
 /**
  * Every `t(` call (`api.t(` too): its key when the first argument is one plain string literal,
- * else null (a computed key: `t(key)`, `` t(`a.${b}`) ``).
+ * else null (a computed key: `t(key)`, `` t(`a.${b}`) ``). A declaration whose first parameter
+ * has a type (`t(key: string): ApiText;`) is not a call.
  */
 export function keyCalls(src: string): { line: string; key: string | null }[] {
   const text = prepare(src);
@@ -770,6 +771,8 @@ export function keyCalls(src: string): { line: string; key: string | null }[] {
       .slice(start, valueEnd(text, start))
       .trim()
       .replace(/\s+as\s+[\w$.]+$/, "");
+    // a declaration (`t(key: string, …): ApiText;` in the API file) is no call
+    if (/^[\w$]+\??\s*:/.test(arg)) continue;
     const lit = /^(["'`])((?:(?!\1)[^\\])*)\1$/.exec(arg);
     const key =
       lit && !(lit[1] === "`" && (lit[2] as string).includes("${")) ? (lit[2] as string) : null;

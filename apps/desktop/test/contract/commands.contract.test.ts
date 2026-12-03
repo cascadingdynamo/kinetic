@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { getCommands } from "../../src/ui/commands/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { ApiCommand, Unregister } from "../../src/ui/extension-api/index.js";
+import { text } from "./text.js";
 
 const offs: Unregister[] = [];
 afterEach(() => {
@@ -11,7 +12,7 @@ afterEach(() => {
 
 const command = (over: Partial<ApiCommand> = {}): ApiCommand => ({
   id: "ext.go",
-  title: "Go",
+  title: text("Go"),
   category: "View",
   run: () => {},
   ...over,
@@ -24,7 +25,7 @@ describe("api.registerCommand", () => {
     const off = api.registerCommand(command({ run, shortcut: "Ctrl+Alt+F9" }));
     offs.push(off);
     expect(getCommands().find((c) => c.id === "ext.go")).toMatchObject({
-      title: "Go",
+      title: text("Go"),
       category: "View",
       shortcut: "Ctrl+Alt+F9",
     });

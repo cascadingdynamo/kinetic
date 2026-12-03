@@ -68,7 +68,14 @@ const REPORT =
  * Findings that are not shown text: `"<path>: <source line>": "<reason>"` (or `{ reason, count }`
  * for several identical lines). A stale entry fails, so each goes when its line does.
  */
+/** A thrown Error for an extension's author (English, like every registration error). */
+const EXTENSION_ERROR =
+  "an Error thrown to an extension's author about its own mistake (English, like every registration error; it reaches the screen only inside the 'didn't start' toast, which the sweep takes)";
 const OPT_OUTS: Record<string, OptOut> = {
+  'extension-api/host.ts: findings.map((f) => `${f.key}: ${f.rule}: ${f.message}`).join("\\n");':
+    EXTENSION_ERROR,
+  'extension-api/host.ts: throw new Error(`${what} must be one of ${list.join(", ")}`);':
+    EXTENSION_ERROR,
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,
@@ -153,7 +160,6 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "commands/defaults.ts": 14,
   "commands/project.ts": 8,
   "extension-api/host.ts": 1,
-  "extensions/check-count/CheckCount.tsx": 5,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
   // drag and dock (v0.7.0, merged in plan Task 13): the tab Close name, the move menus' place
@@ -267,6 +273,14 @@ describe("the literal-text guard finds", () => {
   ])("%s (dynamic key)", (_what, src) => {
     expect(fixture(src), src).toHaveLength(1);
     expect(keyCalls(src)).toEqual([{ line: src, key: null }]);
+  });
+
+  it.each([
+    ["a method's declaration", "t(key: string, values?: Record<string, string>): ApiText;"],
+    ["an optional parameter's declaration", "t(key?: string): string;"],
+  ])("%s is no key call", (_what, src) => {
+    expect(fixture(src), src).toEqual([]);
+    expect(keyCalls(src)).toEqual([]);
   });
 
   it.each([

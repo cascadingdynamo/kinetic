@@ -8,6 +8,7 @@ import type { ExtensionModule, KineticApi } from "../../src/ui/extension-api/ind
 import { getPanel } from "../../src/ui/panels/registry.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 import { useStore } from "../../src/ui/store.js";
+import { text } from "./text.js";
 
 const initial = useStore.getState();
 beforeEach(() => useStore.setState(initial, true));
@@ -27,8 +28,13 @@ const copyText = async () => {};
 
 /** Registers one of everything under its own id. */
 function everything(api: KineticApi, id: string) {
-  api.registerPanel({ id: `${id}.panel`, title: id, component: View, defaultPlacement: "right" });
-  api.registerCommand({ id: `${id}.cmd`, title: id, category: "View", run: () => {} });
+  api.registerPanel({
+    id: `${id}.panel`,
+    title: text(id),
+    component: View,
+    defaultPlacement: "right",
+  });
+  api.registerCommand({ id: `${id}.cmd`, title: text(id), category: "View", run: () => {} });
   api.registerCheckSource({
     id: `${id}.src`,
     get: () => [{ severity: "warning", message: id }],
@@ -127,7 +133,7 @@ describe("api.activate", () => {
         activate(api) {
           api.registerCommand({
             id: `greedy${shortcut.length}.undo`,
-            title: "Mine",
+            title: text("Mine"),
             category: "View",
             shortcut,
             run: () => {},

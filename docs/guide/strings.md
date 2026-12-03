@@ -42,6 +42,12 @@ The formatter is a small ICU subset (`apps/desktop/src/shared/strings/format.ts`
 1. Add the entry to the English file with its slot and note, worded by [copy.md](copy.md).
 2. Use it through `t`. Never build text with `+`, template literals or `join`; never pick a plural ending in code.
 
+## From an extension
+An extension's text goes through `kineticApi` (0.4.0; contract `apps/desktop/test/contract/strings.contract.test.ts`). A panel's and a command's `title` and a toast take only `ApiText`, which `api.t` returns.
+- **In-tree** extensions (`apps/desktop/src/ui/extensions/<name>/`) keep their keys in `apps/desktop/src/shared/strings/en.ts` under their owner id (`check-count.status.both`, `sandbox-status.label`), so the copy lint, the key-usage check and the language files cover them like any key, and read them with `api.t`.
+- **Others** register theirs: `api.registerStrings("en", { "<owner>.<key>": { text, slot, note } })`. Keys start with `<owner>.` and never replace a key Kinetic or the owner already has. Each English entry must pass `lintEntry` (no opt-outs; quoted names may be Kinetic's labels and titles or the owner's), or the call throws listing every finding (key, rule, message) and registers none of them. English comes first: another language (`api.registerStrings("de", …)`, a code like the locale files') may hold only the owner's English keys, with English's placeholders (`lintLocale`). The unregister function takes that call's entries away.
+- `api.t(key, values)` reads only keys starting with `<owner>.`, any other throws. It uses the owner's text in the current language, then the owner's English, then Kinetic's own strings (where in-tree keys and their translations live), with the same fallbacks as `t`.
+
 ## Adding a language
 Adding a language is adding a file: no code changes.
 1. Create `apps/desktop/src/shared/strings/locales/<code>.json`, a flat JSON object of English keys to texts: `{ "settings.section.appearance": "Darstellung" }`. The code is a language code: two or three lower-case letters, optionally a dash and a two-letter region (`de`, `fil`, `pt-BR`); a file with any other name is ignored. Keys the file leaves out show in English.

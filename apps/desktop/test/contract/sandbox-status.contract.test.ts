@@ -8,7 +8,7 @@ import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
 import { AlertIcon, ErrorIcon } from "../../src/ui/look/icons.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
 
-const LABEL = "Sandbox off. Install the .deb for full protection.";
+const LABEL = "Sandbox off; install the .deb for full protection";
 /** The owner-approved glyph (option F): a shield outline with an exclamation mark, no slash. */
 const SHIELD = "M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z";
 const STEM = "M8 5v3.5";
@@ -41,14 +41,14 @@ describe("api.app.sandboxDisabled", () => {
   });
 });
 
-describe("sandboxStatus extension", () => {
+describe("sandbox-status extension", () => {
   it("registers one right-side status item, first on its side", () => {
     const r = activateExtensions(BUILT_IN_EXTENSIONS, deps(false));
     off = r.deactivate;
     // Leftmost on the right: the side grows leftward, so its appearing moves nothing.
     expect(statusItems("right").map((i) => i.id)).toEqual([
-      "sandboxStatus.status",
-      "checkCount.status",
+      "sandbox-status.status",
+      "check-count.status",
     ]);
   });
 

@@ -3,11 +3,11 @@ import type { ExtensionModule } from "../../extension-api/index.js";
 import { CheckCount } from "./CheckCount.js";
 
 export const checkCount: ExtensionModule = {
-  id: "checkCount",
+  id: "check-count",
   title: "Check count",
   activate(api) {
     api.registerStatusItem({
-      id: "checkCount.status",
+      id: "check-count.status",
       side: "right",
       order: 100,
       component: CheckCount,

@@ -7,15 +7,20 @@ const initial = useStore.getState();
 beforeEach(() => useStore.setState(initial, true));
 
 describe("api.toast", () => {
-  it("adds a toast to the store with the tone", () => {
+  it("adds a toast to the store with the tone, its text from the extension's own keys", () => {
     const api = createKineticApi("ext");
-    api.toast("Saved the thing.", "ok");
-    api.toast("Plain.");
+    const off = api.registerStrings("en", {
+      "ext.saved": { text: "Saved the thing", slot: "toast", note: "Test toast." },
+      "ext.plain": { text: "Plain", slot: "toast", note: "Test toast." },
+    });
+    api.toast(api.t("ext.saved"), "ok");
+    api.toast(api.t("ext.plain"));
     expect(useStore.getState().toasts).toMatchObject([
-      { text: "Saved the thing.", tone: "ok" },
-      { text: "Plain." },
+      { text: "Saved the thing", tone: "ok" },
+      { text: "Plain" },
     ]);
     expect(useStore.getState().toasts[1]?.tone).toBeUndefined();
+    off();
   });
 });
 

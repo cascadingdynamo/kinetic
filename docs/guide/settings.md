@@ -72,7 +72,7 @@ The page reads and writes settings only through `apps/desktop/src/ui/settings/re
 - `setValue(id, value)` checks plain JSON (`isPlainJson` in `packages/project/src/plain-json.ts`, the same rule main applies: no undefined, NaN, Infinity or -0, no Date or class instance, no cycle), then `schemaOf` (a check's message is its strings key), and rejects without calling main when either fails. Then it routes by scope: user and machine to `settings.set`, project-local to `project.setLocalPref`, project as a `setProjectPref` operation through the history (below). With no project open both project scopes read their defaults and a write rejects with "no project open". The new value is in use at once; a read of every value that lands meanwhile keeps it; if main refuses or can't save it, the old value is back when the promise rejects. `resetValue(id)` does the same with `settings.reset`.
 - A failed save is announced by main's own notice (`settings.notice.saveFailed`), once a session; `setValue` itself shows nothing.
 - `storedValue(id)` is the value as stored, usable or not (undefined when none is); only for a reader that must tell the two apart, never to write back.
-- `registerSetting(def)` and `registerSettingsSection(def)` add one at run time (an extension, later through the extension API); both throw on an id already registered, and `registerSetting` checks the declaration with `defineSetting`. Each returns its unregister function: it hides the setting and **keeps its stored value**, so registering it again gives the value back. `listSettings()` and `listSections(tab?)` (by `order`) list them; `subscribeSettings(fn)` hears any change.
+- `registerSetting(def)` and `registerSettingsSection(def)` add one at run time (an extension does it through the extension API, [below](#from-an-extension)); both throw on an id already registered, and `registerSetting` checks the declaration with `defineSetting`. Each returns its unregister function: it hides the setting and **keeps its stored value**, so registering it again gives the value back. `listSettings()` and `listSections(tab?)` (by `order`) list them; `subscribeSettings(fn)` hears any change.
 
 **The language:** `kinetic.appearance.language` (user, `applies: "restart"`) lists only English in `CORE_SETTINGS`; `coreSettings(codes)` (`apps/desktop/src/shared/settings/core.ts`) gives the declarations with this build's languages, a new declaration, never a change to `CORE_SETTINGS`. Main lists the language files at start and loads and checks settings against that list, so `settings.set` accepts a language this build has a file for. The page puts the same list on its registered declaration (`setLanguageOptions`). A stored language code whose file is gone is not a bad value to main (no "unusable values" toast); the page uses English, shows its own notice and keeps the setting ([strings.md](strings.md#adding-a-language)).
 
@@ -97,6 +97,29 @@ Export Settings… and Import Settings… (palette commands only, Ctrl+K: user-l
 - **The write:** only ids in the file change, all in one atomic write of settings.json (unknown ids, fields and a newer version kept); if it fails nothing changes. The values from before are read inside the file's write queue, after any write still in flight, so they are what the file really held. Main announces the import once (`settings:changed` with no id), and the page reads everything again once: a burst of changes costs one read in flight and at most one more after it.
 - **After import:** one toast. "Settings imported" (or "Some settings imported; Output lists the skipped ones") with **Undo**, or a warning when nothing could be used. Output gets a line for each skipped id with its reason, and for each kept id no installed extension declares ("for an extension that isn't installed", or "from an older Kinetic" for a bare key), English, at most 20 lines per import, then "…and N more". Ids are cut at 80 characters and control characters escaped.
 - **Undo** is the toast's own action, not Ctrl+Z (the history is for project changes): `settings.restore` puts back what the import changed, a stored bad value as it was and an id that was absent removed, but only where the setting still holds the imported value. A setting changed or reset since keeps its newer value; Output lists it and the toast says "Import undone, except settings you changed since". So two imports undone in either order each take back only their own change. Main accepts only a `previous` list it handed out (one of the last 20 imports), once, so the page can't write values through it; after a restart there is nothing to undo.
+
+## From an extension
+An extension declares and uses settings only through `kineticApi` (0.4.0; host `apps/desktop/src/ui/extension-api/host.ts`, contract `apps/desktop/test/contract/settings.contract.test.ts`):
+```ts
+api.registerStrings("en", {
+  "acme.look.title": { text: "Acme", slot: "title", note: "Settings section of the Acme extension." },
+  "acme.look.size.title": { text: "Badge Size", slot: "label", note: "Settings row label: how big Acme's badge is." },
+});
+api.registerSettingsSection({ id: "acme.look", title: "acme.look.title", tab: "app" });
+api.registerSetting({
+  id: "acme.look.size",           // <owner>.<section>.<name>
+  section: "acme.look",           // its own section, or one of Kinetic's ("appearance")
+  scope: "user",
+  kind: { type: "number", min: 1, max: 4, step: 1 },
+  default: 2,
+  title: "acme.look.size.title",  // its own strings key, registered first
+});
+const size = api.settings.get("acme.look.size");
+```
+- **What is checked:** every id starts with `<owner>.` (a setting's is `<owner>.<section>.<name>`, a section's `<owner>.<name>`); the section is the owner's own or one of Kinetic's (`CORE_SECTIONS`); `title`, `description` and each enum option's `title` are the owner's strings keys with English text; the kind is `boolean`, `number`, `enum` or `string` (no `json`: an extension's values are plain values); an enum option has a `title` key, never an untranslated `name`; the default passes its kind (`defineSetting`). Only the fields the API names are read: a `check` or anything else a script passes is left out. A section without `order` comes after Kinetic's own (1000).
+- **Reading:** `api.settings.get(id)` gives the value in use of the owner's own settings and Kinetic's (`kinetic.…`), never another extension's (it throws). An object (a layout preset list) comes back as a frozen copy, the same until the value changes, so an extension can't change it in place. `api.settings.subscribe(id, onChange)` calls back when that value changes.
+- **Writing:** `api.settings.set(id, value)` takes only the owner's own registered settings; Kinetic's and another extension's ids reject, writing nothing. The value goes through `setValue`, so it is checked and routed by scope as any write: a `project` setting is a `setProjectPref` operation that Ctrl+Z takes back.
+- **Turning off:** unregistering (or the extension being turned off) hides the setting and its section and keeps the stored value; registered again, the value is back. Main stores any `<owner>.<section>.<name>` id it is given, so values of an extension that isn't installed stay in settings.json, and export and import carry them.
 
 ## Settings or state?
 A setting is something the user chooses and might want back: it has a row, a reset and (in user scope) an export. State is what the app remembers on its own: window bounds, recent projects, the dock layout, dismissed hints. State has no row and no reset. If the user never decides it, it is state.

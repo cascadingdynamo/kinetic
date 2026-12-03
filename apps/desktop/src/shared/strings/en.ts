@@ -379,4 +379,30 @@ export const en = {
     slot: "errorFix",
     note: "Follows a failed write of Kinetic's own settings file (an import, or its undo).",
   },
+  // In-tree extensions (each under its owner id, read through api.t)
+  "check-count.status.pass": {
+    text: "All checks pass",
+    slot: "status",
+    note: "Status bar check count, tooltip and accessible name when a project is open and no check fails (the badge is a quiet tick).",
+  },
+  "check-count.status.errors": {
+    text: "{errors, plural, one {# error} other {# errors}}",
+    slot: "status",
+    note: "Status bar check count, tooltip and accessible name when only errors fail; {errors} is how many (1 or more).",
+  },
+  "check-count.status.warnings": {
+    text: "{warnings, plural, one {# warning} other {# warnings}}",
+    slot: "status",
+    note: "Status bar check count, tooltip and accessible name when only warnings fail; {warnings} is how many (1 or more).",
+  },
+  "check-count.status.both": {
+    text: "{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}",
+    slot: "status",
+    note: "Status bar check count, tooltip and accessible name when errors and warnings both fail; {errors} and {warnings} are how many of each (1 or more).",
+  },
+  "sandbox-status.label": {
+    text: "Sandbox off; install the .deb for full protection",
+    slot: "status",
+    note: "Status bar warning badge (a shield icon), tooltip and accessible name: the app runs with Chromium's sandbox off (some Linux systems block it for the AppImage). The .deb package is the Linux install that keeps it on; clicking opens the guide.",
+  },
 } as const satisfies Record<string, StringEntry>;
