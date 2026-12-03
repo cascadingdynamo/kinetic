@@ -163,6 +163,17 @@ function pidsByEnv(socket) {
 }
 
 const RUN_PREFIX = "kinetic-test-";
+/**
+ * A run record's file name: `<socket>.json`, or `<socket>.json.<writer pid>.tmp` when its writer
+ * was killed between writeState's write and its rename (a full record or half of one). Returns
+ * the writer's pid for a temp file (null for the record itself), or undefined for anything else.
+ */
+export function recordFile(f) {
+  if (!f.startsWith(RUN_PREFIX)) return undefined;
+  if (f.endsWith(".json")) return null;
+  const m = /\.json\.(\d+)\.tmp$/.exec(f);
+  return m ? Number(m[1]) : undefined;
+}
 /** Signals `pid`; a process that is already gone (ESRCH) or not ours to signal is no error. */
 const killQuietly = (pid, sig = "SIGKILL", kill = process.kill) => {
   try {
@@ -198,14 +209,20 @@ function same(rec, needle, d) {
  * Kills what earlier hard-killed runs left (kwin, the test process group) and removes their
  * files. It signals a process only after proving it is the one we started: same start time
  * and a command line naming our private socket (kwin) or vitest (group leader). Malformed
- * records are deleted without signalling anything. Without /proc nothing is reaped.
+ * records are deleted without signalling anything. A record still in its temp file (the wrapper
+ * was killed between writeState's write and rename) counts once its writer is gone, so neither
+ * the file nor the kwin it names is left behind. Without /proc nothing is reaped.
  */
 export function reapStale(runtime, d = realDeps()) {
   if (!d.hasProc) return 0;
   let reaped = 0;
   for (const f of d.list(runtime)) {
-    if (!f.startsWith(RUN_PREFIX) || !f.endsWith(".json")) continue;
+    const writer = recordFile(f);
+    if (writer === undefined) continue;
     const file = join(runtime, f);
+    // a temp record's writer may still be between its write and its rename: leave it be
+    const tmp = writer !== null;
+    if (tmp && validPid(writer, d) && d.start(writer) !== null) continue;
     let r;
     try {
       r = JSON.parse(d.read(file));
@@ -262,7 +279,7 @@ export function killRecorded(runtime, wrapperPid, d = realDeps()) {
     return 0;
   }
   for (const f of files) {
-    if (!f.startsWith(`${RUN_PREFIX}${wrapperPid}-`) || !f.endsWith(".json")) continue;
+    if (!f.startsWith(`${RUN_PREFIX}${wrapperPid}-`) || recordFile(f) === undefined) continue;
     let r;
     try {
       r = JSON.parse(d.read(join(runtime, f)));
