@@ -9,7 +9,9 @@
  * written (see `writeVideo`), so at every moment a killed or running export can be told apart
  * from a user's file, and a running one from a dead one.
  */
-import { type FileHandle, lstat, open, rm } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import type { BigIntStats } from "node:fs";
+import { type FileHandle, link, lstat, open, rename, rm } from "node:fs/promises";
 
 /** The mark's text before the pid. */
 export const PARTIAL_TAG = "kinetic export in progress, pid ";
@@ -53,6 +55,62 @@ async function markedPid(fh: FileHandle, size: number): Promise<number | null> {
   return Number(m[1]);
 }
 
+/** What tells one file from another, kept by a rename: id, size, modified and created times. */
+type Identity = Pick<BigIntStats, "dev" | "ino" | "size" | "mtimeNs" | "birthtimeNs">;
+const identityOf = (st: BigIntStats): Identity => ({
+  dev: st.dev,
+  ino: st.ino,
+  size: st.size,
+  mtimeNs: st.mtimeNs,
+  birthtimeNs: st.birthtimeNs,
+});
+// bigint stats: exact 64-bit file ids on Windows too, and nanosecond times. The times guard
+// against a file id reused at once for a new file (ext4 does that).
+const sameFile = (a: Identity, b: Identity) =>
+  a.dev === b.dev &&
+  a.ino === b.ino &&
+  a.size === b.size &&
+  a.mtimeNs === b.mtimeNs &&
+  a.birthtimeNs === b.birthtimeNs;
+
+/** `partialState`, plus which file was judged when it is "stale". */
+async function inspect(
+  partial: string,
+  alive: (pid: number) => boolean,
+  now: () => number,
+): Promise<{ state: Exclude<PartialState, "stale"> } | { state: "stale"; judged: Identity }> {
+  let st: BigIntStats;
+  try {
+    st = await lstat(partial, { bigint: true });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "none" };
+    throw e;
+  }
+  if (!st.isFile() || st.nlink !== 1n) return { state: "foreign" };
+  // an older Kinetic left an empty one; it holds nothing a user could lose. A fresh one is an
+  // export that has not written its mark yet; a time in the future (clock skew) is fresh too.
+  if (st.size === 0n) {
+    return now() - Number(st.mtimeMs) > EMPTY_PARTIAL_GRACE_MS
+      ? { state: "stale", judged: identityOf(st) }
+      : { state: "running" };
+  }
+  const fh = await open(partial, "r");
+  let pid: number | null;
+  let read: BigIntStats;
+  try {
+    read = await fh.stat({ bigint: true });
+    pid = await markedPid(fh, Number(read.size));
+  } finally {
+    await fh.close();
+  }
+  // the file was swapped between the look and the read: something is writing it
+  if (!sameFile(identityOf(st), identityOf(read))) return { state: "running" };
+  if (pid === null) return { state: "foreign" };
+  return pid !== process.pid && alive(pid)
+    ? { state: "running" }
+    : { state: "stale", judged: identityOf(read) };
+}
+
 /**
  * What is at `partial` now. Ours is a plain file (not a link, one name only) that ends with our
  * mark: "running" while that process runs (another export to the same file), else "stale". An
@@ -65,55 +123,107 @@ export async function partialState(
   alive: (pid: number) => boolean = pidAlive,
   now: () => number = Date.now,
 ): Promise<PartialState> {
-  let st: Awaited<ReturnType<typeof lstat>>;
+  return (await inspect(partial, alive, now)).state;
+}
+
+export interface ClaimOptions {
+  /** Whether a pid is running; tests pass a fake. */
+  alive?: (pid: number) => boolean;
+  /** Milliseconds since the epoch; tests pass a fake. */
+  now?: () => number;
+  /** Test seam: runs after a leftover is judged and before it is moved aside. */
+  beforeTakeAside?: () => Promise<void>;
+  /** Test seam: the rename used to move a leftover aside. */
+  rename?: (from: string, to: string) => Promise<void>;
+}
+
+/** Errors a rename gives on Windows when another process has the file open. */
+const IN_USE = new Set(["EBUSY", "EPERM", "EACCES"]);
+
+/**
+ * Removes the leftover at `partial` only if it is still the file judged left over. Another export
+ * may have judged the same leftover, removed it and made its own file meanwhile; removing by name
+ * would delete that one. So the file is first renamed aside (atomic: whatever is at the name now
+ * moves), then compared with the judged one: the same is deleted; another export's is linked
+ * back, and false is returned (treat as running). Also false when the file can't be moved
+ * (on Windows, another process has it open).
+ */
+async function removeLeftover(
+  partial: string,
+  judged: Identity,
+  move: (from: string, to: string) => Promise<void>,
+): Promise<boolean> {
+  const aside = `${partial}.${process.pid}-${randomBytes(6).toString("hex")}.stale`;
   try {
-    st = await lstat(partial);
+    await move(partial, aside);
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return "none";
+    const code = (e as NodeJS.ErrnoException).code ?? "";
+    if (code === "ENOENT") return true; // already gone: the exclusive create decides who wins
+    if (IN_USE.has(code)) return false;
     throw e;
   }
-  if (!st.isFile() || st.nlink !== 1) return "foreign";
-  // an older Kinetic left an empty one; it holds nothing a user could lose. A fresh one is an
-  // export that has not written its mark yet; a time in the future (clock skew) is fresh too.
-  if (st.size === 0) return now() - st.mtimeMs > EMPTY_PARTIAL_GRACE_MS ? "stale" : "running";
-  const fh = await open(partial, "r");
-  let pid: number | null;
-  try {
-    pid = await markedPid(fh, st.size);
-  } finally {
-    await fh.close();
+  if (sameFile(identityOf(await lstat(aside, { bigint: true })), judged)) {
+    await rm(aside, { force: true });
+    return true;
   }
-  if (pid === null) return "foreign";
-  return pid !== process.pid && alive(pid) ? "running" : "stale";
+  // another export's file: put it back without replacing anything made since
+  try {
+    await link(aside, partial);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") {
+      // no hard links on this drive (FAT): rename back unless the name is taken again
+      const taken = await lstat(partial).then(
+        () => true,
+        () => false,
+      );
+      if (!taken) {
+        await rename(aside, partial);
+        return false;
+      }
+    }
+    // the name was taken again: that export's rename to <out> fails anyway, so drop its file
+  }
+  await rm(aside, { force: true });
+  return false;
 }
 
 /**
- * Makes `<out>.partial` for a new export and returns it open: removes one a killed export left,
- * then creates it afresh (never through a link, never over a file that appeared meanwhile)
- * holding this export's mark. The video is later written through this same handle
- * (`writeVideo`), never by opening the name again. Throws a `cannot write` error, the CLI's
- * wording for an export that can't start, when the file is someone else's or another export to
- * the same file is running.
+ * Makes `<out>.partial` for a new export and returns it open: removes one a killed export left
+ * (only the very file judged left over, see `removeLeftover`), then creates it afresh with an
+ * exclusive create (never through a link, never over a file that appeared meanwhile, so of two
+ * exports only one can win) holding this export's mark. The video is later written through this
+ * same handle (`writeVideo`), never by opening the name again. Throws a `cannot write` error,
+ * the CLI's wording for an export that can't start, when the file is someone else's or another
+ * export to the same file is running.
  */
 export async function claimPartial(
   out: string,
-  alive: (pid: number) => boolean = pidAlive,
-  now: () => number = Date.now,
+  opts: ClaimOptions = {},
 ): Promise<{ path: string; handle: FileHandle }> {
   const partial = `${out}.partial`;
-  const state = await partialState(partial, alive, now);
-  if (state === "foreign") {
+  const running = () =>
+    new Error(
+      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
+    );
+  const found = await inspect(partial, opts.alive ?? pidAlive, opts.now ?? Date.now);
+  if (found.state === "foreign") {
     throw new Error(
       `cannot write ${out}: ${partial} already exists and isn't from an export. Move or rename it, then export again.`,
     );
   }
-  if (state === "running") {
-    throw new Error(
-      `cannot write ${out}: another export to this file is running. Wait for it to finish, or export to another file. If none is running, delete ${partial}.`,
-    );
+  if (found.state === "running") throw running();
+  if (found.state === "stale") {
+    await opts.beforeTakeAside?.();
+    if (!(await removeLeftover(partial, found.judged, opts.rename ?? rename))) throw running();
   }
-  if (state === "stale") await rm(partial, { force: true });
-  const handle = await open(partial, "wx");
+  let handle: FileHandle;
+  try {
+    handle = await open(partial, "wx");
+  } catch (e) {
+    // another export made its file since: it is running
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") throw running();
+    throw e;
+  }
   try {
     await handle.write(markOf(process.pid), 0);
   } catch (e) {
