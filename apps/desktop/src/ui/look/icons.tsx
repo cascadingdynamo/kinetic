@@ -254,22 +254,22 @@ export function MoreIcon({ size }: IconProps) {
   );
 }
 
-/** Reset to the default: an arrow turning back. */
+/** Back to the default: a half-circle arrow turning back down (the Undo shape, ↶). */
 export function ResetIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
-      <path d="M2.5 3.25V7h3.75" />
-      <path d="M2.9 9.75a5.25 5.25 0 1 0 1.1-5.4L2.5 7" />
+      <path d="M12.5 11a4.5 4.5 0 0 0-9 0" />
+      <path d="M1.5 9l2 2.5 2-2.5" />
     </Svg>
   );
 }
 
-/** Applies after a restart: a power symbol. */
+/** Applies after a restart: a clockwise circular arrow (⟳). */
 export function RestartIcon({ size }: IconProps) {
   return (
     <Svg size={size}>
-      <path d="M8 2.25V7.5" />
-      <path d="M4.75 4.4a4.9 4.9 0 1 0 6.5 0" />
+      <path d="M13.5 3.25V7H9.75" />
+      <path d="M13.1 9.75A5.25 5.25 0 1 1 12 4.35L13.5 7" />
     </Svg>
   );
 }
