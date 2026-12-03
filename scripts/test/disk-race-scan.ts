@@ -1,0 +1,364 @@
+/**
+ * Finds tests that race real disk work, for the disk-race guard (no-disk-races.test.ts, issue
+ * #113). Such a test decides "done" from a proxy (a count of fake ticks, the first matching value
+ * in a file) instead of from "every write has finished", so it passes on a fast disk and fails
+ * on a slow one (the Windows runner, or `KINETIC_SLOW_IO`). The scan works on the source with
+ * comments removed (and, for calls, string contents masked), so a call in a fixture string or a
+ * comment is not one. Three rules:
+ *
+ * 1. **fake-timers-real-fs**: a unit test file (apps/desktop/test/unit, packages/*\/test) that
+ *    touches the disk (imports `node:fs`, `node:fs/promises` or one of the app's stores in
+ *    src/main) and moves fake time with `vi.advanceTimersByTime*` without importing
+ *    `fakeTimeIo` (test/unit/helpers/fake-time-io.ts), which moves fake time only while no file
+ *    step is in flight. Reported at each `vi.advanceTimersByTime*` call.
+ * 2. **read-without-settled**: in an integration test that drives the app (it imports
+ *    app-harness.js or calls `launchApp(`), a file read (`readFile*`/`readJson*`, not of a
+ *    fixture) or a `kill`/`crash…`/`forceQuit` call with no `whenSettled(` earlier in the same
+ *    `it(`/`test(` block. A function in the same file that reads counts as a read where it is
+ *    called; one that calls `whenSettled(` (before any read of its own) counts as a settle.
+ * 3. **poll-file**: in an integration file, an `expect.poll(` or `vi.waitFor(` whose callback
+ *    reads a file, or a `// wait-loop` whose loop reads one. Wait for the app's own signal
+ *    (`whenSettled()`, the page's state) and then read once.
+ */
+import { maskStrings, matchClose, splitTop, stripComments } from "./sleep-scan.js";
+
+export type DiskRaceRule = "fake-timers-real-fs" | "read-without-settled" | "poll-file";
+export interface DiskRace {
+  line: number;
+  rule: DiskRaceRule;
+}
+/** A line the guard still allows: the file, the line's code (trimmed, comments removed), why. */
+export interface DiskRaceOptOut {
+  file: string;
+  line: string;
+  reason: string;
+}
+
+/** The app's modules that write files (each goes through the FileIo seam in atomic-file.ts). */
+const STORES = [
+  "atomic-file",
+  "keyed-file",
+  "pending-file",
+  "settings",
+  "settings-migrate",
+  "settings-transfer",
+  "state",
+  "project-write",
+  "project-local",
+  "crash-marker",
+  "output-log",
+  "export-partial",
+];
+const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
+const STORE_SPEC = new RegExp(`/src/main/(${STORES.join("|")})(\\.js)?$`);
+
+const isUnitTest = (file: string) =>
+  /^(apps\/desktop\/test\/unit|packages\/[^/]+\/test)\/.*\.test\.tsx?$/.test(file);
+const isIntegration = (file: string) => /^apps\/desktop\/test\/integration\/[^/]+\.ts$/.test(file);
+
+const READ = /\b(readFile\w*|readJson\w*)\s*\(/g;
+const KILL = /(?<![\w$])(kill|forceQuit|crash[A-Z]\w*)\s*\(/g;
+/** `whenSettled()`, or a clean quit (it waits for every write). */
+const SETTLE = /\b(whenSettled|quit)\s*\(/g;
+const LAUNCH = /\blaunchApp\s*\(/g;
+const BLOCK = /(?<![\w$.])(it|test)(\.\w+)*\s*\(/g;
+const POLL = /(?<![\w$])(expect\.poll|vi\.waitFor)\s*\(/g;
+const LOOP = /(?<![\w$.])(for|while)\s*\(|(?<![\w$.])do\s*\{/g;
+
+function lineStarts(src: string): number[] {
+  const starts = [0];
+  for (let i = 0; i < src.length; i++) if (src[i] === "\n") starts.push(i + 1);
+  return starts;
+}
+
+function lineAt(starts: number[], index: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if ((starts[mid] as number) <= index) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo + 1;
+}
+
+/** The module names the file imports (`from "…"`, `import("…")`, `require("…")`). */
+function imports(code: string): string[] {
+  const specs: string[] = [];
+  for (const m of code.matchAll(
+    /\bfrom\s*["']([^"']+)["']|\b(?:import|require)\s*\(\s*["']([^"']+)["']/g,
+  ))
+    specs.push((m[1] ?? m[2]) as string);
+  return specs;
+}
+
+const indexes = (s: string, re: RegExp, from = 0, to = s.length): number[] =>
+  [...s.slice(from, to).matchAll(new RegExp(re.source, "g"))].map((m) => from + (m.index ?? 0));
+
+/** Where the statement starting at `from` ends: a `;` at its own depth, or an unmatched close. */
+function statementEnd(s: string, from: number): number {
+  let depth = 0;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i] as string;
+    if (c === "(" || c === "[" || c === "{") depth++;
+    else if (c === ")" || c === "]" || c === "}") {
+      if (depth === 0) return i;
+      depth--;
+    } else if (c === ";" && depth === 0) return i;
+  }
+  return s.length;
+}
+
+const nextNonSpace = (s: string, i: number) => {
+  while (i < s.length && /\s/.test(s[i] as string)) i++;
+  return i;
+};
+
+/** The `{` opening a function body that starts at `from`, past a return type (`: Promise<{…}>`). */
+function bodyBrace(s: string, from: number): number {
+  let i = nextNonSpace(s, from);
+  if (s[i] !== ":") return s[i] === "{" ? i : -1;
+  i = nextNonSpace(s, i + 1);
+  if (s[i] === "{") i = matchClose(s, i) + 1; // an object type
+  let angle = 0;
+  for (; i < s.length; i++) {
+    const c = s[i] as string;
+    if (c === "<") angle++;
+    else if (c === ">" && s[i - 1] !== "=") angle--;
+    else if (c === "(" || c === "[") i = matchClose(s, i);
+    else if (c === "{") {
+      if (angle === 0) return i;
+      i = matchClose(s, i);
+    }
+  }
+  return -1;
+}
+
+interface Helper {
+  name: string;
+  start: number;
+  end: number;
+}
+
+/** The functions the file defines by name (`function f(`, `const f = (…) =>`), with their bodies. */
+function helpersOf(masked: string): Helper[] {
+  const out: Helper[] = [];
+  for (const m of masked.matchAll(/\bfunction\s*\*?\s*(\w+)\s*(<[^>]*>)?\s*\(/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const close = matchClose(masked, open);
+    const brace = close < 0 ? -1 : bodyBrace(masked, close + 1);
+    if (brace < 0) continue;
+    out.push({ name: m[1] as string, start: m.index ?? 0, end: matchClose(masked, brace) });
+  }
+  const arrow =
+    /\b(?:const|let)\s+(\w+)\s*(?::[^=]+)?=\s*(?:async\s*)?(?:\([^()]*(?:\([^()]*\)[^()]*)*\)|\w+)\s*(?::[^=;]+)?=>/g;
+  for (const m of masked.matchAll(arrow)) {
+    const at = nextNonSpace(masked, (m.index ?? 0) + m[0].length);
+    const end = masked[at] === "{" ? matchClose(masked, at) : statementEnd(masked, at);
+    out.push({ name: m[1] as string, start: m.index ?? 0, end });
+  }
+  return out;
+}
+
+const callsOf = (masked: string, name: string, from: number, to: number) =>
+  indexes(masked, new RegExp(`(?<![\\w$.])${name}\\s*\\(`), from, to);
+
+interface Analysis {
+  /** Reads that count (not of a fixture), by index. */
+  reads: number[];
+  /** Functions that read a file without settling first. */
+  readers: Set<string>;
+  /** Functions that settle (before any read of their own). */
+  settlers: Set<string>;
+  /** Functions that start the app (`launchApp(`, or one that does). */
+  launchers: Set<string>;
+  helpers: Helper[];
+}
+
+function analyse(code: string, masked: string): Analysis {
+  const reads = indexes(masked, READ).filter((i) => {
+    const open = masked.indexOf("(", i);
+    const args = code.slice(open, matchClose(masked, open) + 1);
+    return !/fixture|\/proc\//i.test(args);
+  });
+  const helpers = helpersOf(masked);
+  const a: Analysis = {
+    reads,
+    readers: new Set(),
+    settlers: new Set(),
+    launchers: new Set(),
+    helpers,
+  };
+  for (let pass = 0; pass < 3; pass++) {
+    for (const h of helpers) {
+      const others = (names: Set<string>) =>
+        [...names].flatMap((n) => (n === h.name ? [] : callsOf(masked, n, h.start + 1, h.end)));
+      if (indexes(masked, LAUNCH, h.start, h.end).length > 0 || others(a.launchers).length > 0)
+        a.launchers.add(h.name);
+      if (a.readers.has(h.name) || a.settlers.has(h.name)) continue;
+      const launched = firstLaunch(a, masked, h.start + 1, h.end);
+      const firstRead = Math.min(
+        ...reads.filter((i) => i > h.start && i < h.end && i > launched),
+        ...others(a.readers).filter((i) => i > launched),
+      );
+      const firstSettle = Math.min(
+        ...indexes(masked, SETTLE, h.start, h.end),
+        ...others(a.settlers),
+      );
+      if (firstSettle < firstRead) a.settlers.add(h.name);
+      else if (firstRead < Number.POSITIVE_INFINITY) a.readers.add(h.name);
+    }
+  }
+  return a;
+}
+
+/**
+ * Where the app is first started between `from` and `to`; before it, nothing of the app's can
+ * be writing, so a read there is no race. `from` when nothing in the range starts it (the app
+ * was started elsewhere: every read counts).
+ */
+function firstLaunch(a: Analysis, masked: string, from: number, to: number): number {
+  const at = [
+    ...indexes(masked, LAUNCH, from, to),
+    ...[...a.launchers].flatMap((n) => callsOf(masked, n, from, to)),
+  ];
+  return at.length > 0 ? Math.min(...at) : from;
+}
+
+/**
+ * Reads (direct or through a reading function) between `from` and `to`. A read in the body of a
+ * named function counts where that function is called, not where it is defined.
+ */
+function readsIn(a: Analysis, masked: string, from: number, to: number): number[] {
+  const inHelper = (i: number) =>
+    a.helpers.some((h) => i > h.start && i < h.end && h.start >= from);
+  return [
+    ...a.reads.filter((i) => i >= from && i < to && !inHelper(i)),
+    ...[...a.readers].flatMap((n) => callsOf(masked, n, from, to)),
+  ];
+}
+
+/** `[start, end]` of each `it(`/`test(` block (for `it.each(table)(…)`, the second call). */
+function blocks(masked: string): [number, number][] {
+  const out: [number, number][] = [];
+  for (const i of indexes(masked, BLOCK)) {
+    const open = masked.indexOf("(", i);
+    let end = matchClose(masked, open);
+    const next = nextNonSpace(masked, end + 1);
+    if (/\.each\b/.test(masked.slice(i, open)) && masked[next] === "(")
+      end = matchClose(masked, next);
+    if (end > 0) out.push([i, end]);
+  }
+  return out;
+}
+
+/** The innermost loop (`for`, `while`, `do`) whose header or body holds `at`, as `[start, end]`. */
+function loopAround(masked: string, at: number): [number, number] | undefined {
+  let best: [number, number] | undefined;
+  for (const i of indexes(masked, LOOP, 0, at)) {
+    let bodyAt: number;
+    if (masked.startsWith("do", i)) bodyAt = masked.indexOf("{", i);
+    else bodyAt = nextNonSpace(masked, matchClose(masked, masked.indexOf("(", i)) + 1);
+    const end = masked[bodyAt] === "{" ? matchClose(masked, bodyAt) : statementEnd(masked, bodyAt);
+    if (end >= at && (!best || i > best[0])) best = [i, end];
+  }
+  return best;
+}
+
+export function scanDiskRaces(src: string, file: string): DiskRace[] {
+  const code = stripComments(src);
+  const masked = maskStrings(src);
+  const starts = lineStarts(src);
+  const found: DiskRace[] = [];
+  const add = (index: number, rule: DiskRaceRule) =>
+    found.push({ line: lineAt(starts, index), rule });
+
+  if (isUnitTest(file)) {
+    const specs = imports(code);
+    const disk = specs.some((s) => FS_MODULES.has(s) || STORE_SPEC.test(s));
+    const helper = specs.some((s) => /(^|\/)fake-time-io(\.js)?$/.test(s));
+    if (disk && !helper)
+      for (const i of indexes(masked, /\bvi\.advanceTimersByTime(Async)?\s*\(/))
+        add(i, "fake-timers-real-fs");
+  }
+
+  if (isIntegration(file)) {
+    const a = analyse(code, masked);
+    const drivesApp =
+      file.endsWith(".test.ts") &&
+      (imports(code).some((s) => /(^|\/)app-harness(\.js)?$/.test(s)) ||
+        /\blaunchApp\s*\(/.test(masked));
+    // a read in a poll's callback is reported once, as the poll
+    const polls: [number, number][] = [];
+    for (const i of indexes(masked, POLL)) {
+      const open = masked.indexOf("(", i);
+      const close = matchClose(masked, open);
+      const first = splitTop(masked.slice(open + 1, close), ",")[0] ?? "";
+      const from = open + 1;
+      if (readsIn(a, masked, from, from + first.length).length > 0) {
+        add(i, "poll-file");
+        polls.push([from, from + first.length]);
+      }
+    }
+    const inPoll = (e: number) => polls.some(([f, t]) => e >= f && e < t);
+    if (drivesApp) {
+      for (const [from, to] of blocks(masked)) {
+        const settles = [
+          ...indexes(masked, SETTLE, from, to),
+          ...[...a.settlers].flatMap((n) => callsOf(masked, n, from, to)),
+        ];
+        const launched = firstLaunch(a, masked, from, to);
+        const events = [
+          ...readsIn(a, masked, from, to).filter((e) => e > launched && !inPoll(e)),
+          ...indexes(masked, KILL, from, to),
+        ];
+        for (const e of events) if (!settles.some((s) => s < e)) add(e, "read-without-settled");
+      }
+    }
+    src.split("\n").forEach((text, n) => {
+      const marker = text.search(/\/\/\s*wait-loop\b/);
+      if (marker < 0) return;
+      const at = (starts[n] as number) + marker;
+      const loop = loopAround(masked, at);
+      if (loop && readsIn(a, masked, loop[0], loop[1]).length > 0) add(at, "poll-file");
+    });
+  }
+
+  const seen = new Set<string>();
+  return found
+    .filter((f) => {
+      const key = `${f.line}:${f.rule}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .sort((x, y) => x.line - y.line);
+}
+
+/**
+ * Compares each file's findings with the opt-out list, by the line's code (trimmed, comments
+ * removed; a line found twice is listed twice). `over`: a finding not listed; `stale`: a listed
+ * line the file no longer has (the list only shrinks); `noReason`: an entry without a reason.
+ */
+export function checkDiskRaces(
+  files: Record<string, string>,
+  optOuts: readonly DiskRaceOptOut[],
+): { over: string[]; stale: string[]; noReason: string[] } {
+  const over: string[] = [];
+  const stale: string[] = [];
+  const all = new Set([...Object.keys(files), ...optOuts.map((o) => o.file)]);
+  for (const file of all) {
+    const src = files[file] ?? "";
+    const lines = stripComments(src).split("\n");
+    const left = optOuts.filter((o) => o.file === file).map((o) => o.line);
+    for (const f of scanDiskRaces(src, file)) {
+      const text = (lines[f.line - 1] ?? "").trim();
+      const i = left.indexOf(text);
+      if (i >= 0) left.splice(i, 1);
+      else over.push(`${file}:${f.line}: ${f.rule} not listed: ${text}`);
+    }
+    for (const s of left) stale.push(`${file}: lists a line it no longer has: ${s}`);
+  }
+  const noReason = optOuts.filter((o) => !o.reason.trim()).map((o) => `${o.file}: ${o.line}`);
+  return { over, stale, noReason };
+}

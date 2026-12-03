@@ -73,6 +73,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.ui(
       `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
     );
+    await a.whenSettled(); // the write is on disk before it is read
     const set = readFileSync(file, "utf8");
     expect(prefsIn(file)).toEqual({ [FLAG]: true });
     expect(withoutPrefs(set)).toBe(original);
@@ -96,13 +97,14 @@ describe("project prefs, Undo and Redo", () => {
     await a.waitFor(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)}) === false`, {
       label: "Undo took the pref back",
     });
-    // the value flips once main has written the file
+    await a.whenSettled(); // the value can flip before main has written the file
     expect(readFileSync(file, "utf8")).toBe(original);
 
     press(a, "Z", ["control", "shift"]);
     await a.waitFor(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)}) === true`, {
       label: "Redo put it back",
     });
+    await a.whenSettled(); // the write is on disk before it is read
     expect(readFileSync(file, "utf8")).toBe(set);
   });
 
@@ -111,6 +113,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.ui(
       `window.__kineticTest.settings.setValue(${JSON.stringify(FLAG)}, true).then(() => 0)`,
     );
+    await a.whenSettled(); // the write is on disk before it is read
     const set = readFileSync(file, "utf8");
     await a.ui("window.__kineticTest.openSettings({ settingId: 'kinetic.editing.editorCommand' })");
     await a.waitFor("!!document.querySelector('[data-settings]')", { label: "Settings opened" });
@@ -124,7 +127,7 @@ describe("project prefs, Undo and Redo", () => {
     await a.waitFor(`document.querySelector(${JSON.stringify(field)}).value !== 'abc'`, {
       label: "the typing was undone",
     });
-    await a.settle();
+    await a.whenSettled();
     expect(readFileSync(file, "utf8")).toBe(set);
     expect(await a.ui(`window.__kineticTest.settings.getValue(${JSON.stringify(FLAG)})`)).toBe(
       true,

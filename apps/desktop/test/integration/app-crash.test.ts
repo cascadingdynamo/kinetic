@@ -252,18 +252,13 @@ describe("closed unexpectedly", () => {
     // Every click above wrote the setting (false, true, now false), one write after another.
     // The file can read false while the write of `true` is still on its way (a slow disk:
     // Windows flushes each write), and a kill then would leave `true`: wait until main has
-    // no write left before reading it.
+    // no write left before reading it, then read once (a poll would stop at the first match).
     await second.whenSettled();
     const settingsFile = join(userDataDir, "settings.json");
-    await vi.waitFor(
-      () =>
-        expect(
-          existsSync(settingsFile) &&
-            (JSON.parse(readFileSync(settingsFile, "utf8")) as { values: Record<string, unknown> })
-              .values["kinetic.output.reportIncludeSystem"],
-        ).toBe(false),
-      { timeout: INPUT_WAIT_MS },
-    );
+    expect(
+      (JSON.parse(readFileSync(settingsFile, "utf8")) as { values: Record<string, unknown> })
+        .values["kinetic.output.reportIncludeSystem"],
+    ).toBe(false);
     // A second window error, then killed again (the setting is on disk already), so the next
     // launch has a report to view.
     await second.ui(`setTimeout(() => { throw new Error("Test window error"); }, 0), true`);
@@ -306,6 +301,7 @@ describe("closed unexpectedly", () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.whenSettled(OPEN_WAIT_MS); // the session's own writes are done before the crash
     await first.crashRenderer();
     await vi.waitFor(() => expect(reportProcs(diagnosticsDir)).toContain("ui"), {
       timeout: OPEN_WAIT_MS,
@@ -322,6 +318,7 @@ describe("closed unexpectedly", () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
     const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await first.whenSettled(OPEN_WAIT_MS); // the session's own writes are done before the crash
     await first.crashRenderer();
     // The page comes back by itself, with the project and a toast saying what happened.
     await vi.waitFor(

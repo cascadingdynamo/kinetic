@@ -1,0 +1,299 @@
+/* biome-ignore-all lint/suspicious/noTemplateCurlyInString: the fixtures hold template syntax as plain text */
+/**
+ * No test races real disk work (issue #113): a test that decides "done" from a proxy (a count
+ * of fake ticks, the first matching value in a file) instead of from "every write has finished"
+ * passes on a fast disk and fails on a slow one. The fixtures below mirror the cases from PR
+ * #110. The lines not yet converted are listed, with a reason, in
+ * apps/desktop/test/disk-race-opt-outs.ts; the list may only shrink.
+ */
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { DISK_RACE_OPT_OUTS } from "../../apps/desktop/test/disk-race-opt-outs.js";
+import { checkDiskRaces, scanDiskRaces } from "./disk-race-scan.js";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const UNIT = "apps/desktop/test/unit/x.test.ts";
+const INTEGRATION = "apps/desktop/test/integration/app-x.test.ts";
+
+const src = (...lines: string[]) => lines.join("\n");
+const found = (s: string, file: string) => scanDiskRaces(s, file);
+
+describe("fake-timers-real-fs", () => {
+  it("finds fake time moved on a tick count while the store writes real files (#110 case 2)", () => {
+    const s = src(
+      'import { mkdtempSync } from "node:fs";',
+      'import { KeyedFile } from "../../src/main/keyed-file.js";',
+      'it("a merge is saved", async () => {',
+      "  vi.useFakeTimers();",
+      "  for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(100);", // 5
+      "  vi.advanceTimersByTime(30_000);", // 6
+      "});",
+    );
+    expect(found(s, UNIT)).toEqual([
+      { line: 5, rule: "fake-timers-real-fs" },
+      { line: 6, rule: "fake-timers-real-fs" },
+    ]);
+  });
+
+  it("counts an app store import alone, and node:fs/promises alone, as touching the disk", () => {
+    const store = src(
+      'import { loadSettings } from "../../src/main/settings.js";',
+      "vi.advanceTimersByTime(10);",
+    );
+    expect(found(store, UNIT)).toEqual([{ line: 2, rule: "fake-timers-real-fs" }]);
+    const promises = src(
+      'import { writeFile } from "node:fs/promises";',
+      "await vi.advanceTimersByTimeAsync(10);",
+    );
+    expect(found(promises, UNIT)).toEqual([{ line: 2, rule: "fake-timers-real-fs" }]);
+  });
+
+  it("passes a file that moves time with fakeTimeIo, or touches no disk, or is not a unit test", () => {
+    const helper = src(
+      'import { writeFileSync } from "node:fs";',
+      'import { fakeTimeIo } from "./helpers/fake-time-io.js";',
+      "const t = fakeTimeIo();",
+      "await vi.advanceTimersByTimeAsync(100);",
+    );
+    expect(found(helper, UNIT)).toEqual([]);
+    const noDisk = src(
+      'import { createToastTimers } from "../../src/ui/shell/toast-timers.js";',
+      "vi.advanceTimersByTime(5000);",
+    );
+    expect(found(noDisk, UNIT)).toEqual([]);
+    const text = src(
+      'import { readFileSync } from "node:fs";',
+      'const fixture = "vi.advanceTimersByTime(5)";',
+      "// vi.advanceTimersByTime(5)",
+    );
+    expect(found(text, UNIT)).toEqual([]);
+    const notUnit = src('import { readFileSync } from "node:fs";', "vi.advanceTimersByTime(5);");
+    expect(found(notUnit, "scripts/test/x.test.ts")).toEqual([]);
+  });
+});
+
+describe("read-without-settled", () => {
+  it("finds a profile read and a kill with no whenSettled before them (#110 cases 3 and 4)", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("keeps the choice", async () => {',
+      "  const a = await launchApp({ userDataDir });",
+      "  await a.ui(`${box}.click()`);",
+      '  const saved = JSON.parse(readFileSync(join(userDataDir, "settings.json"), "utf8"));', // 5
+      "  await a.kill();", // 6
+      "  await a.crashRenderer();", // 7
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([
+      { line: 5, rule: "read-without-settled" },
+      { line: 6, rule: "read-without-settled" },
+      { line: 7, rule: "read-without-settled" },
+    ]);
+  });
+
+  it("a whenSettled in another test, or after the read, does not count", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("one", async () => {',
+      "  await a.whenSettled();",
+      "});",
+      'it("two", async () => {',
+      "  await a.kill();", // 6
+      "  await a.whenSettled();",
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 6, rule: "read-without-settled" }]);
+  });
+
+  it("a local helper that reads counts as a read where it is called; one that settles first, as a settle", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      "const prefsIn = (file: string) => JSON.parse(readFileSync(file, 'utf8')).prefs;",
+      "async function recorded(app: AppHarness) {",
+      "  await app.whenSettled();",
+      '  expect(JSON.parse(readFileSync(join(app.userDataDir, "state.json"), "utf8"))).toBeTruthy();',
+      "}",
+      'it("x", async () => {',
+      "  expect(prefsIn(file)).toEqual({});", // 8
+      "  await recorded(first);",
+      "  await first.kill();",
+      "  expect(prefsIn(file)).toEqual({});",
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 8, rule: "read-without-settled" }]);
+  });
+
+  it("a read before the app starts (here or in a helper) is no race; a clean quit settles", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      "async function openCopy(): Promise<{ file: string; a: AppHarness }> {",
+      '  const original = readFileSync(file, "utf8");',
+      "  const a = await launchApp({});",
+      "  return { file, a };",
+      "}",
+      'it("x", async () => {',
+      '  const before = readFileSync(join(dir, "project.json"), "utf8");',
+      "  const { a } = await openCopy();",
+      '  const after = readFileSync(join(dir, "project.json"), "utf8");', // 10
+      "  await a.quit();",
+      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);',
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 10, rule: "read-without-settled" }]);
+  });
+
+  it("a read in a poll's callback is reported once, as the poll", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("x", async () => {',
+      "  await vi.waitFor(() => expect(readFileSync(log, 'utf8')).toContain('x'));",
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([{ line: 3, rule: "poll-file" }]);
+  });
+
+  it("passes a read after whenSettled, a fixture read, it.each, and files that launch no app", () => {
+    const s = src(
+      'import { launchApp } from "./app-harness.js";',
+      'it.each(["a", "b"])("%s", async (k) => {',
+      '  const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));',
+      "  await a.whenSettled();",
+      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toContain(k);',
+      "  await a.kill();",
+      "});",
+    );
+    expect(found(s, INTEGRATION)).toEqual([]);
+    const cli = src('it("renders", () => {', "  expect(readFileSync(out)).toBeTruthy();", "});");
+    expect(found(cli, "apps/desktop/test/integration/cli.test.ts")).toEqual([]);
+  });
+});
+
+describe("poll-file", () => {
+  it("finds a wait that polls a file for a value (#110 case 4)", () => {
+    const s = src(
+      "await second.whenSettled();",
+      "await vi.waitFor(", // 2
+      "  () =>",
+      "    expect(",
+      '      JSON.parse(readFileSync(settingsFile, "utf8")).values["kinetic.x"],',
+      "    ).toBe(false),",
+      "  { timeout: INPUT_WAIT_MS },",
+      ");",
+      "await expect.poll(() => readFileSync(file, 'utf8')).toContain('x');", // 9
+    );
+    expect(found(s, "apps/desktop/test/integration/app-crash.test.ts")).toEqual([
+      { line: 2, rule: "poll-file" },
+      { line: 9, rule: "poll-file" },
+    ]);
+  });
+
+  it("finds a wait-loop that reads a file, and a wait on a local read helper", () => {
+    const s = src(
+      "const reports = (d: string) => readdirSync(d).map((f) => readFileSync(join(d, f), 'utf8'));",
+      "async function waitForLog() {",
+      "  for (;;) {",
+      "    const text = readFileSync(log, 'utf8');",
+      "    if (text.includes('x')) return text;",
+      "    await new Promise((r) => setTimeout(r, 100)); // wait-loop", // 6
+      "  }",
+      "}",
+      "await vi.waitFor(() => expect(reports(dir)).toHaveLength(1));", // 9
+    );
+    expect(found(s, "apps/desktop/test/integration/render-host.test.ts")).toEqual([
+      { line: 6, rule: "poll-file" },
+      { line: 9, rule: "poll-file" },
+    ]);
+  });
+
+  it("passes a wait on the page or on state, and a wait-loop that reads no file", () => {
+    const s = src(
+      'await app.waitFor("!!document.querySelector(\'dialog\')", { label: "open" });',
+      "await vi.waitFor(async () => expect(await app.ui('1')).toBe(1));",
+      "while (Date.now() < end) {",
+      "  if (await probe()) break;",
+      "  await new Promise((r) => setTimeout(r, 25)); // wait-loop",
+      "}",
+    );
+    expect(found(s, "apps/desktop/test/integration/electron-harness.ts")).toEqual([]);
+  });
+});
+
+describe("checkDiskRaces", () => {
+  const files = {
+    [INTEGRATION]: src(
+      'import { launchApp } from "./app-harness.js";',
+      'it("x", async () => {',
+      "  await a.kill(); // gone",
+      "  await a.kill();",
+      "});",
+    ),
+  };
+  const entry = (line: string, reason = "why") => ({ file: INTEGRATION, line, reason });
+
+  it("passes when each finding is listed by its trimmed line (comments do not matter)", () => {
+    const r = checkDiskRaces(files, [entry("await a.kill();"), entry("await a.kill();")]);
+    expect(r).toEqual({ over: [], stale: [], noReason: [] });
+  });
+
+  it("fails on an unlisted finding, naming the file, line, rule and text", () => {
+    expect(checkDiskRaces(files, [entry("await a.kill();")]).over).toEqual([
+      `${INTEGRATION}:4: read-without-settled not listed: await a.kill();`,
+    ]);
+  });
+
+  it("fails on a stale entry and on an entry without a reason", () => {
+    const r = checkDiskRaces(files, [
+      entry("await a.kill();"),
+      entry("await a.kill();", " "),
+      entry("await b.kill();"),
+    ]);
+    expect(r.stale).toEqual([`${INTEGRATION}: lists a line it no longer has: await b.kill();`]);
+    expect(r.noReason).toEqual([`${INTEGRATION}: await a.kill();`]);
+  });
+});
+
+function sources(dir: string, keep: (name: string) => boolean): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) return sources(p, keep);
+    return keep(e.name) ? [p] : [];
+  });
+}
+
+describe("the repo's tests", () => {
+  const packages = readdirSync(join(ROOT, "packages")).map((p) =>
+    join(ROOT, "packages", p, "test"),
+  );
+  const files = Object.fromEntries(
+    [
+      ...sources(join(ROOT, "apps", "desktop", "test", "unit"), (n) => /\.test\.tsx?$/.test(n)),
+      ...packages.flatMap((d) => sources(d, (n) => /\.test\.tsx?$/.test(n))),
+      ...sources(join(ROOT, "apps", "desktop", "test", "integration"), (n) => n.endsWith(".ts")),
+    ]
+      .map((f) => relative(ROOT, f).split("\\").join("/"))
+      .map((f) => [f, readFileSync(join(ROOT, f), "utf8")]),
+  );
+  const CRASH = "apps/desktop/test/integration/app-crash.test.ts";
+  const plant = (file: string, code: string) => ({ ...files, [file]: `${files[file]}\n${code}\n` });
+
+  it("every test file passes or is listed, and every opt-out still matches a line", () => {
+    expect(Object.keys(files).length).toBeGreaterThan(100);
+    expect(checkDiskRaces(files, DISK_RACE_OPT_OUTS)).toEqual({
+      over: [],
+      stale: [],
+      noReason: [],
+    });
+  });
+
+  it("mutation: a kill with no settle before it fails, naming the file", () => {
+    const code = 'it("planted", async () => {\n  await planted.kill();\n});';
+    expect(checkDiskRaces(plant(CRASH, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /^apps\/desktop\/test\/integration\/app-crash\.test\.ts:\d+: read-without-settled not listed: await planted\.kill\(\);/,
+      ),
+    ]);
+  });
+});

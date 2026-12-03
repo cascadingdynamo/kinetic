@@ -69,6 +69,7 @@ describe("hot reload", () => {
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
     const file = join(dir, "project.json");
+    await app?.whenSettled(); // nothing of the open is still writing
     const text = readFileSync(file, "utf8");
     expect(text).toContain('"#f5f2eb"');
     writeFileSync(file, text.replaceAll('"#f5f2eb"', '"#22dd55"'));
@@ -88,6 +89,7 @@ describe("hot reload", () => {
     const dir = await openCopy();
     await app?.ui(`${STORE}.setFrame(${FRAME})`);
     const before = await app?.ui(HASH);
+    await app?.whenSettled(); // nothing of the open is still writing
     const original = readFileSync(join(dir, "project.json"), "utf8");
     writeFileSync(join(dir, "project.json"), '{"schemaVersion": 1,');
     await vi.waitFor(
