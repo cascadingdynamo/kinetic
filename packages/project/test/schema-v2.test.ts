@@ -204,6 +204,24 @@ describe("format v2", () => {
     expect(r.problems[0]?.clipId).toBe("c1");
   });
 
+  it("reports a keyframe id that is not a non-empty string once, wherever the keyframe is", () => {
+    const j = full();
+    (visualClip(j).props as Json).size = {
+      keyframes: [kf("k1", 0, 1), { id: 5, frame: 9, value: 2 }],
+    };
+    (visualClip(j).props as Json).nope = { keyframes: [{ id: "", frame: 0, value: 1 }] };
+    visualClip(j).component = "Box";
+    visualClip(j).modifiers = [
+      { id: "m1", type: "blur", props: { r: { keyframes: [{ id: null, frame: 0, value: 1 }] } } },
+    ];
+    const r = validateProject(j, registry);
+    expect(view(r.problems.filter((x) => x.code === "invalid-prop"))).toEqual([
+      ["invalid-prop", "error", "tracks.0.clips.0.props.size.keyframes.1.id"],
+      ["invalid-prop", "error", "tracks.0.clips.0.props.nope.keyframes.0.id"],
+      ["invalid-prop", "error", "tracks.0.clips.0.modifiers.0.props.r.keyframes.0.id"],
+    ]);
+  });
+
   it("flags a keyframe id used twice in the project, at the second use", () => {
     const j = minimal();
     (j.tracks as Json[])[0] = {

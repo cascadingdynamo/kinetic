@@ -194,8 +194,10 @@ function buildValueSchema(def: PropDef, o: PropValueSchemaOptions): z.ZodType {
   const value = o.unknownKeys === "strip" ? stripping(def) : def.schema;
   if (!def.animatable) return value;
   const keyframe = z.strictObject({
-    // Optional here (v1-shaped data still resolves); the project package requires it in v2 files.
-    id: z.string().min(1).optional(),
+    // Any value here: the project package checks ids (present in v2 files, a non-empty string,
+    // unique) in one place for every keyframe, including values no schema covers. Rendering
+    // never reads it, so v1-shaped data still resolves.
+    id: z.unknown().optional(),
     frame: z.number().int().min(0),
     value,
     easing: easingSchema.optional(),

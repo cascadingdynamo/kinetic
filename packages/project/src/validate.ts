@@ -50,6 +50,8 @@ export function validateProject(
     return { project: null, problems: [file ? { ...migrated.problem, file } : migrated.problem] };
   }
 
+  for (const pr of migrated.problems) problems.push(file ? { ...pr, file } : pr);
+
   const parsed = projectSchema.safeParse(migrated.json);
   if (!parsed.success) {
     for (const issue of parsed.error.issues) {
@@ -205,8 +207,8 @@ export function validateProject(
 
   /**
    * Keyframe rules the value schema can't see: frames strictly increase, and (format v2) every
-   * keyframe has an id that no other keyframe in the project has. An id of the wrong type is the
-   * value schema's to report.
+   * keyframe has an id (a non-empty string) that no other keyframe in the project has. This is
+   * the one place ids are checked: the value schemas accept any id, and don't cover every value.
    */
   function checkKeyframes(value: unknown, path: Path, clipId: string): void {
     if (!isKeyframed(value as never)) return;
@@ -217,7 +219,9 @@ export function validateProject(
       const idPath = [...path, "keyframes", i, "id"];
       if (kid === undefined) {
         add("error", "invalid-prop", 'Keyframe has no "id"', idPath, clipId);
-      } else if (typeof kid === "string" && kid !== "") {
+      } else if (typeof kid !== "string" || kid === "") {
+        add("error", "invalid-prop", 'A keyframe "id" must be a non-empty string', idPath, clipId);
+      } else {
         if (keyframeIds.has(kid))
           add("error", "duplicate-id", `Duplicate keyframe id "${kid}"`, idPath, clipId);
         keyframeIds.add(kid);

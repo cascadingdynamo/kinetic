@@ -19,7 +19,8 @@ export type ProblemCode =
   | "invalid-prefs"
   | "unknown-modifier"
   | "group-single-clip"
-  | "unknown-clip";
+  | "unknown-clip"
+  | "renamed-v1-key";
 
 export interface Problem {
   severity: "error" | "warning";

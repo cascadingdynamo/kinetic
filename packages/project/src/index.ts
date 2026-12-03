@@ -6,7 +6,13 @@ export {
   type VideoFormat,
 } from "./formats.js";
 export { type EditResult, setTopLevelMember } from "./json-edit.js";
-export { CURRENT_SCHEMA_VERSION, migrate, newKeyframeId } from "./migrate.js";
+export {
+  CURRENT_SCHEMA_VERSION,
+  migrate,
+  newKeyframeId,
+  renamedV1Key,
+  V1_COLLIDING_KEYS,
+} from "./migrate.js";
 export {
   applyOperation,
   applyOperationToText,
