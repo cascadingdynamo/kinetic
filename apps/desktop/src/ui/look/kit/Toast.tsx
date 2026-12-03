@@ -57,7 +57,13 @@ export function Toast({ text, tone = "info", actions, onDismiss }: ToastProps) {
           ))}
         </span>
       )}
-      <IconButton icon={<CloseIcon />} label="Dismiss" size="sm" onClick={onDismiss} />
+      <IconButton
+        icon={<CloseIcon />}
+        label="Dismiss"
+        size="sm"
+        tooltip={false}
+        onClick={onDismiss}
+      />
     </div>
   );
 }

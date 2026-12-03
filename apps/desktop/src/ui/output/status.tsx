@@ -2,7 +2,7 @@
  * The status bar's Output item: a badge (icon and count) when errors arrived that nobody has
  * looked at, and an empty slot of the same width otherwise, so the items beside it never move.
  * The words ("3 new errors") are its tooltip, its label and a polite announcement. Clicking opens
- * Output and puts the keyboard in its log.
+ * Output, which puts the keyboard in its log (`window.show.output` focuses the panel).
  */
 import { useSyncExternalStore } from "react";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
@@ -10,13 +10,6 @@ import { ErrorIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
-
-/** Focuses Output's log once it is on the page (the button that was clicked is gone by then). */
-function focusLog(tries = 3): void {
-  const log = document.querySelector<HTMLElement>(".k-output-scroll");
-  if (log?.isConnected && log.getClientRects().length > 0) log.focus({ preventScroll: true });
-  else if (tries > 0) requestAnimationFrame(() => focusLog(tries - 1));
-}
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
@@ -26,7 +19,8 @@ function OutputStatus({ api }: { api: KineticApi }) {
       <BadgeGroup
         label={words}
         onClick={() => {
-          void api.runCommand("window.show.output").then(() => focusLog());
+          // showing a panel puts the keyboard in it (its log: data-autofocus)
+          void api.runCommand("window.show.output");
           markOutputSeen();
         }}
         badges={[

@@ -1,6 +1,6 @@
 /**
  * The Preview's transport: a scrub bar (drag or click anywhere on it; the playhead follows) and a
- * row with the time, the play controls, loop, safe area, zoom and full screen. Buttons run the
+ * row with the time, the play controls, loop, safe zones, zoom and full screen. Buttons run the
  * same commands as the keys, and their tooltips show those keys. Buttons do not take focus on a
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
@@ -11,10 +11,11 @@ import { getCommands, runCommand } from "../../commands/registry.js";
 import {
   CollapseIcon,
   ExpandIcon,
+  FolderIcon,
   LoopIcon,
   PauseIcon,
   PlayIcon,
-  SafeAreaIcon,
+  SafeZonesIcon,
   StepBackIcon,
   StepForwardIcon,
   ToEndIcon,
@@ -24,10 +25,18 @@ import { IconButton } from "../../look/kit/IconButton.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
+import type { ZoneApp } from "../../safe-zones/apps.js";
+import { loadZoneLibrary } from "../../safe-zones/library.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
-import { safeAreaMenu, useVideoSize } from "./format.js";
+import { useVideoSize } from "./format.js";
 import { usePreviewUi } from "./playback.js";
+import { useZoneApps } from "./SafeZones.js";
+import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
+import { SAFE_ZONES, safeZonesMenu } from "./safe-zones-menu.js";
+
+/** How long a chooser waits for its fresh list before it opens anyway (it updates when it comes). */
+const FRESH_WAIT_MS = 150;
 
 const keepFocus = (e: { preventDefault(): void }) => e.preventDefault();
 
@@ -119,35 +128,81 @@ export function ScrubBar() {
   );
 }
 
-/** A small icon button, or one showing a short value (`text`), that opens a menu above itself. */
+/**
+ * A small icon button, or one showing a short value (`text`) or an icon and a name (`caption`),
+ * that opens a menu above itself. Click, Enter, Space or Up opens it. `beforeOpen` runs first
+ * (e.g. reading a library again); the menu opens once it is done, or after a short wait.
+ */
 function MenuButton({
   label,
   children,
   text,
+  caption,
   items,
   pressed,
+  width,
+  beforeOpen,
+  onOpenChange,
 }: {
   label: string;
   items: MenuEntry[];
   pressed?: boolean;
-} & ({ children: ReactNode; text?: never } | { text: string; children?: never })) {
+  width?: "chooser";
+  beforeOpen?: () => Promise<void>;
+  /** Called just before the menu shows (true) and when it closes (false). */
+  onOpenChange?: (open: boolean) => void;
+} & (
+  | { children: ReactNode; text?: never; caption?: string }
+  | { text: string; children?: never; caption?: never }
+)) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
+  const open = async (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    if (beforeOpen) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        beforeOpen().catch(() => {}),
+        new Promise<void>((done) => {
+          timer = setTimeout(done, FRESH_WAIT_MS);
+        }),
+      ]);
+      clearTimeout(timer);
+    }
+    onOpenChange?.(true);
+    setAt({ x: r.left, y: r.top - 4 });
+  };
+  const look =
+    text === undefined
+      ? { icon: children, ...(caption === undefined ? {} : { caption }) }
+      : { text };
   return (
     <>
       <IconButton
-        {...(text === undefined ? { icon: children } : { text })}
+        {...look}
         label={label}
         aria-haspopup="menu"
         aria-expanded={at !== null}
         on={pressed === true}
         onMouseDown={keepFocus}
-        onClick={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setAt({ x: r.left, y: r.top - 4 });
+        onClick={(e) => void open(e.currentTarget)}
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowUp" || at) return;
+          e.preventDefault();
+          void open(e.currentTarget);
         }}
       />
       {at && (
-        <Menu at={at} placement="above" label={label} items={items} onClose={() => setAt(null)} />
+        <Menu
+          at={at}
+          placement="above"
+          label={label}
+          items={items}
+          {...(width ? { width } : {})}
+          onClose={() => {
+            setAt(null);
+            onOpenChange?.(false);
+          }}
+        />
       )}
     </>
   );
@@ -161,7 +216,12 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
   const zoom = useStore((s) => s.view.zoom);
-  const safeArea = useStore((s) => s.view.safeArea);
+  const safeZones = useStore((s) => s.view.safeZones);
+  const showOptional = useStore((s) => s.safeZonesShowOptional);
+  const zoneApps = useZoneApps();
+  // The chooser's list is fixed while it is open: a library read that ends later (slower than
+  // FRESH_WAIT_MS) shows on the next open, so no row moves under the pointer.
+  const [openApps, setOpenApps] = useState<ZoneApp[] | null>(null);
   const { full } = usePreviewUi();
   const { width, height } = useVideoSize();
   const fps = project?.fps ?? 30;
@@ -170,19 +230,20 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const dpr = window.devicePixelRatio || 1;
   const zoomPct = Math.round((zoom === "fit" ? fitScale * dpr : zoom) * 100);
   const set = (fn: () => void) => () => fn();
-  const zoomItems: MenuEntry[] = [
-    {
-      label: zoom === "fit" ? "✓ Fit" : "Fit",
-      onSelect: set(() => useStore.getState().setZoom("fit")),
-    },
-    ...[0.25, 0.5, 1, 2].map((z) => ({
-      label: `${zoom === z ? "✓ " : ""}${z * 100}%`,
-      onSelect: set(() => useStore.getState().setZoom(z)),
-    })),
-  ];
-  const safeItems = safeAreaMenu(safeArea, { width, height }, (a) =>
-    useStore.getState().setSafeArea(a),
-  );
+  const zoomItems: MenuEntry[] = (["fit", 0.25, 0.5, 1, 2] as const).map((z) => ({
+    label: z === "fit" ? "Fit" : `${z * 100}%`,
+    checked: zoom === z,
+    onSelect: set(() => useStore.getState().setZoom(z)),
+  }));
+  const chosenApp = zoneApps.find((a) => a.id === safeZones.set) ?? null;
+  const safeItems = safeZonesMenu({
+    apps: openApps ?? zoneApps,
+    state: safeZones,
+    showOptional,
+    video: { width, height },
+    folderIcon: <FolderIcon />,
+    run: (id) => void runZoneCommand(id),
+  });
 
   return (
     <div className="k-transport" data-transport-bar>
@@ -218,8 +279,16 @@ export function Transport({ fitScale }: { fitScale: number }) {
         </div>
         <div className="k-transport-tools">
           <CommandButton id="playback.loop" icon={<LoopIcon />} pressed={loop} />
-          <MenuButton label="Safe area" items={safeItems} pressed={safeArea !== "none"}>
-            <SafeAreaIcon />
+          <MenuButton
+            label={SAFE_ZONES}
+            caption={chosenApp?.name ?? "None"}
+            items={safeItems}
+            pressed={chosenApp !== null}
+            width="chooser"
+            beforeOpen={loadZoneLibrary}
+            onOpenChange={(on) => setOpenApps(on ? currentZoneApps() : null)}
+          >
+            <SafeZonesIcon />
           </MenuButton>
           <MenuButton
             label="Zoom"

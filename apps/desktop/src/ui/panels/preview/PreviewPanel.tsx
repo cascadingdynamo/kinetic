@@ -24,9 +24,9 @@ import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Notice } from "../../look/kit/Notice.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import { useStore } from "../../store.js";
-import { safeAreasApply, useVideoSize } from "./format.js";
+import { useVideoSize } from "./format.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
-import { SafeAreaOverlay } from "./SafeArea.js";
+import { SafeZonesOverlay } from "./SafeZones.js";
 import { Transport } from "./Transport.js";
 
 const MIN_ZOOM = 0.1;
@@ -52,9 +52,7 @@ export function PreviewPanel() {
 function PreviewBody({ full }: { full: boolean }) {
   const { width, height } = useVideoSize();
   const zoom = useStore((s) => s.view.zoom);
-  const safeArea = useStore((s) => s.view.safeArea);
   const { error } = usePreviewUi();
-  const applies = safeAreasApply(width, height);
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0, pad: 0 });
@@ -209,7 +207,7 @@ function PreviewBody({ full }: { full: boolean }) {
               height={height}
               aria-label="Video preview"
             />
-            <SafeAreaOverlay area={applies ? safeArea : "none"} width={width} height={height} />
+            <SafeZonesOverlay width={width} height={height} />
           </div>
         </div>
         {error && (

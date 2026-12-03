@@ -5,7 +5,7 @@ export type ApiPlacement = "left" | "centre" | "right" | "bottom";
 export type ApiCategory = "File" | "View" | "Window" | "Playback" | "Help" | "Layout";
 export type ApiTone = "info" | "ok" | "warn" | "bad";
 export type ApiSeverity = "error" | "warning";
-export interface ApiPanel{id:string;title:string;component:FC<{api:KineticApi}>;defaultPlacement:ApiPlacement;}
+export interface ApiPanel{id:string;title:string;component:FC<{api:KineticApi}>;defaultPlacement:ApiPlacement;minSize?:{width?:number;height?:number};tabBadge?:FC<{api:KineticApi}>;}
 export interface ApiCommand{id:string;title:string;category:ApiCategory;shortcut?:string;when?:()=> boolean;repeat?:boolean;run:()=> void | Promise<void>;}
 export interface ApiCheck{readonly severity:ApiSeverity;readonly message:string;readonly code?:string;readonly where?:string;readonly group?:{readonly id:string;readonly title:string};readonly open?:()=> void;}
 export interface ApiCheckSource{id:string;get():readonly ApiCheck[];subscribe(onChange:()=> void):Unregister;}

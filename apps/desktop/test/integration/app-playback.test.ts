@@ -1,8 +1,8 @@
 /**
- * Playback in the real window: the Preview panel's keys, the status bar, the G prompt, preview
- * full screen and the safe-area overlays. Off-screen (it gets animation frames and input). Set
- * KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused preview, a safe area and the G
- * prompt (at 1280×800 and 2259×1271).
+ * Playback in the real window: the Preview panel's keys, the status bar, the G prompt and preview
+ * full screen (the safe zones have their own file, app-safe-zones.test.ts). Off-screen (it gets
+ * animation frames and input). Set KINETIC_LOOK_SHOTS=<folder> to save screenshots of the paused
+ * preview, the TikTok safe zones and the G prompt (at 1280×800 and 2259×1271).
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -16,7 +16,6 @@ afterEach(async () => {
 });
 
 const STORE = "window.__kineticPreview.store.getState()";
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type Mod = "shift" | "control";
 function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
@@ -258,36 +257,6 @@ describe("playback", () => {
     expect(await frame(a)).toBeGreaterThan(60);
     expect(await a.errors()).toEqual([]);
   });
-
-  it("safe-area overlay toggles from View menu", async () => {
-    const a = await open();
-    const openView = async () => {
-      // A click on a title right after its menu closed is taken as "close", not "reopen".
-      await sleep(400);
-      await a.ui(
-        "[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === 'View').click()",
-      );
-      await vi.waitFor(async () =>
-        expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true),
-      );
-    };
-    const pick = (label: string) =>
-      a.ui(
-        `[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes(${JSON.stringify(label)})).click()`,
-      );
-    await openView();
-    await pick("TikTok safe area");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.querySelector('[data-safe-area]')?.dataset.safeArea")).toBe(
-        "tiktok",
-      ),
-    );
-    await openView();
-    await pick("TikTok safe area");
-    await vi.waitFor(async () =>
-      expect(await a.ui("document.querySelector('[data-safe-area]')")).toBe(null),
-    );
-  });
 });
 
 const shots = process.env.KINETIC_LOOK_SHOTS;
@@ -316,9 +285,9 @@ describe.skipIf(!shots)("preview screenshots", () => {
         ),
       );
       await save("preview");
-      await a.ui(`${STORE}.setSafeArea("tiktok")`);
-      await save("safe-area");
-      await a.ui(`${STORE}.setSafeArea("none")`);
+      await a.ui(`${STORE}.setSafeZones({ set: "tiktok" })`);
+      await save("safe-zones");
+      await a.ui(`${STORE}.setSafeZones({ set: null })`);
       await a.ui("window.__kineticPreview.goTo()");
       await save("goto");
     });

@@ -5,41 +5,54 @@
  */
 import { createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { lastInputWasKeyboard } from "../look/kit/Menu.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
-import { getPanel, getPanels, subscribePanels } from "../panels/registry.js";
+import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
-import { type Box, Dock } from "./dockview-adapter.js";
+import {
+  type DockTree,
+  floorOf,
+  floorsFor,
+  fromSerialized,
+  layoutRects,
+  leavesOf,
+  loadable,
+  type SerializedLayout,
+  shape,
+  toSerialized,
+} from "./dock-tree.js";
+import { type Box, Dock, type StripBox } from "./dockview-adapter.js";
 import {
   createDragMachine,
   type DragDeps,
+  type DragGeometry,
   type DragMachine,
-  type PlannedChoice,
-  planView,
+  dropView,
 } from "./drag.js";
-import { createOverlay, type Overlay } from "./Overlay.js";
+import { createOverlay, EMPTY_VIEW, type Overlay } from "./Overlay.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
-import { type Choice, type ChoiceKey, COMPASS_CHOICES, dedupeChoices } from "./regions.js";
+import { type Drop, describe, planTab } from "./seams.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
-import { createBeside, isDuplicateSpan, type SerializedLayout, type Side } from "./tree.js";
+import {
+  type DropTarget,
+  dropTargets,
+  type MoveStep,
+  moveSteps,
+  type TargetDeps,
+} from "./targets.js";
 import { migrateLayout, validateLayout } from "./validate.js";
 
-export type { SerializedLayout } from "./tree.js";
+export type { SerializedLayout } from "./dock-tree.js";
+export type { Drop } from "./seams.js";
+export type { DropTarget } from "./targets.js";
 export { BUILT_IN_PRESETS, validateLayout };
 
-/** Where to put a panel: a compass choice, aimed at a group (default: the panel's own group).
-    For "stack", `index` is the tab slot (default: last). */
-export type LayoutChoice = Pick<Choice, "k" | "side" | "scope"> & {
-  group?: string;
-  index?: number;
-};
-
-/** A choice's result, measured on the hidden twin before anything moves. */
+/** A drop's result, laid out on the pure tree before anything moves: where every group will be
+    (window coordinates), with the same floors the dock is loaded with. */
 export interface Plan {
   boxes: Box[];
   /** the box of the group the moved panel ends up in */
   moved: Box;
-  /** the full layout for create choices (stacking uses Dockview's moveTo instead) */
-  json?: SerializedLayout;
   signature: string;
 }
 
@@ -54,10 +67,15 @@ let dock: Dock | null = null;
 let overlay: Overlay | null = null;
 /** The overlay's React root is made on first use, so it costs nothing at startup. */
 const ov = (): Overlay => {
-  overlay ??= createOverlay();
+  overlay ??= createOverlay({ strip: (group) => dragStrips.get(group) ?? null });
   return overlay;
 };
 let drag: DragMachine | null = null;
+/** The panel being dragged (between the drag's `begin` and `end`). */
+let dragging: string | null = null;
+/** The tab strips the drag read at pick-up, by group: its hit test and the overlay's chip use
+    the same boxes (read again mid-drag, the tabs making room would be read moved). */
+let dragStrips = new Map<string, StripBox>();
 let menuHost: { el: HTMLElement; root: Root } | null = null;
 let offPanels: (() => void) | null = null;
 let userPresets: UserPreset[] = [];
@@ -80,24 +98,125 @@ function signature(boxes: Box[]): string {
     .join("|");
 }
 
-/** Replaces the real layout with `j` (already validated). */
+/** `j` (as Dockview's `toJSON` wrote it) made ready to load: at the dock's size now, stamped
+    with the registry's minimums (`loadable`). */
+function prepared(j: SerializedLayout): SerializedLayout {
+  if (!holdsPanels(j)) return j; // nothing to stamp: a layout with no panels
+  const d = need();
+  return loadable(j, d.size(), d.gap(), minOf);
+}
+
+/** Does `j`'s grid hold at least one panel? */
+function holdsPanels(j: SerializedLayout): boolean {
+  type N = { type: string; data: unknown };
+  const any = (n: N): boolean =>
+    n.type === "leaf"
+      ? ((n.data as { views?: unknown[] }).views?.length ?? 0) > 0
+      : (n.data as N[]).some(any);
+  return any(j.grid.root as unknown as N);
+}
+
+/** Replaces the real layout with `j` (already validated, and from `prepared`). */
 function load(j: SerializedLayout): void {
   const d = need();
   if (d.api.hasMaximizedGroup()) d.api.exitMaximizedGroup();
   d.api.fromJSON(j);
 }
 
+/** What `constrainGroups` last set on each group, so a group whose floor did not change is
+    left alone (`setConstraints` always re-clamps and relays out the group's split). */
+const constrained = new WeakMap<object, string>();
+
+/** Sets each group's minimum to its floor in today's tree (`floorsFor`) as an explicit group
+    constraint, which wins over the tabs' stamps. A load stamps the floors into the panels, but a
+    change made without one (a tab drop with `stack`, a panel added or closed) leaves the stamps
+    of the group's tabs as they were, and Dockview reads only the active tab's.
+    It runs after every add, remove or move of a panel, and a load fires one add per panel, so
+    after a load every new group gets the same numbers as its fresh stamps. Only a group whose
+    floor differs from what was last set here is touched. */
+function constrainGroups(): void {
+  const d = dock;
+  if (!d || d.api.groups.length === 0) return;
+  const gap = d.gap();
+  const tree = fromSerialized(d.api.toJSON(), gap);
+  const floor = floorsFor(tree, minOf, gap);
+  const ids = new Set(leavesOf(tree).map((l) => l.id));
+  for (const g of d.api.groups) {
+    if (!ids.has(g.id)) continue;
+    const f = floor(g.id);
+    const key = `${f.width}x${f.height}`;
+    if (constrained.get(g) === key) continue;
+    constrained.set(g, key);
+    g.api.setConstraints({ minimumWidth: f.width, minimumHeight: f.height });
+  }
+}
+
+/** A preset's layout, ready to load; null if there is none by that name (or it is broken). */
 function presetJson(name: string): SerializedLayout | null {
-  if (isBuiltInPreset(name)) return presetLayout(name, need().size(), known(), titleOf);
+  if (isBuiltInPreset(name)) {
+    const d = need();
+    return presetLayout(name, d.size(), known(), titleOf, d.gap(), minOf);
+  }
   const p = userPresets.find((u) => u.name === name);
   if (!p) return null;
   const layoutJson = migrateLayout(p.layout);
-  return validateLayout(layoutJson, known()) ? layoutJson : null;
+  if (!validateLayout(layoutJson, known())) return null;
+  try {
+    return prepared(layoutJson);
+  } catch {
+    return null; // a layout the converters can't read is broken, as one that fails validation
+  }
+}
+
+/** Each open panel's content root (Dockview's content element), for focusing it. */
+const hosts = new Map<string, HTMLElement>();
+
+/** A text field or editable text: a show from code must not pull the keyboard out of it. (The
+    same test as the command registry's shortcut guard.) */
+function isTyping(el: Element | null): boolean {
+  return (
+    !!el &&
+    (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || (el as HTMLElement).isContentEditable)
+  );
+}
+/** The newest show; an older show's pending focus gives up when a newer one starts. */
+let showToken = 0;
+
+/** Puts the keyboard in panel `id`: its first `[data-autofocus]`, else its content root (made
+    focusable with tabIndex -1). Only for a show the user asked for: not while they type in a field
+    or the window is in the background, and never over a focus they moved since. Waits (up to about
+    half a second) for the panel to draw and for a modal dialog, such as the palette that ran the
+    show, to close. The focus is a script's, so a pointer-started show draws no focus ring
+    (Chromium's :focus-visible rule). */
+function focusPanel(id: string): void {
+  const token = ++showToken;
+  const modal = () => document.querySelector("dialog:modal");
+  // the palette's own field doesn't count: the dialog is closing and gives focus back
+  let from: Element | null = modal() ? null : document.activeElement;
+  if (!document.hasFocus() || isTyping(from)) return;
+  const attempt = (tries: number) => {
+    if (token !== showToken) return;
+    const host = hosts.get(id);
+    const drawn =
+      !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
+    if (from === null && !modal()) from = document.activeElement; // where the dialog put it back
+    const now = document.activeElement;
+    if (from !== null && now !== from && now !== document.body && !host?.contains(now)) return;
+    if (host && drawn && !modal()) {
+      const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
+      if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
+    if (tries > 0) requestAnimationFrame(() => attempt(tries - 1));
+  };
+  attempt(30);
 }
 
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
   const def = getPanel(panelId);
   if (!def) return () => {};
+  hosts.set(panelId, el);
   const root = createRoot(el);
   root.render(
     createElement(
@@ -110,124 +229,177 @@ function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibili
       ),
     ),
   );
-  return () => queueMicrotask(() => root.unmount());
+  return () => {
+    if (hosts.get(panelId) === el) hosts.delete(panelId);
+    queueMicrotask(() => root.unmount());
+  };
 }
 
-/** Called when a move choice in a menu is hovered or focused (null: the menu closed). */
-export type ChoiceHover = (panelId: string, choice: LayoutChoice | null) => void;
-const hoverListeners = new Set<ChoiceHover>();
-/** A compass choice aimed at `group`. */
-const aim = (c: Choice, group: string): LayoutChoice => ({
-  k: c.k,
-  ...(c.side ? { side: c.side } : {}),
-  ...(c.scope ? { scope: c.scope } : {}),
-  group,
-});
-const hover = (panelId: string, choice: LayoutChoice | null) => {
-  for (const cb of hoverListeners) cb(panelId, choice);
+/** Called when a drop in a menu is focused or hovered (null: the menu closed). */
+export type DropHover = (panelId: string, drop: Drop | null) => void;
+const hoverListeners = new Set<DropHover>();
+const hover = (panelId: string, drop: Drop | null) => {
+  for (const cb of hoverListeners) cb(panelId, drop);
 };
 
-const CREATE_LABEL: Record<Side, string> = {
-  left: "New column left",
-  right: "New column right",
-  top: "New row above",
-  bottom: "New row below",
-};
-const SPAN_LABEL: Record<Side, [full: string, partial: string]> = {
-  left: ["Full-height column left", "Tall column left"],
-  right: ["Full-height column right", "Tall column right"],
-  top: ["Full-width row above", "Wide row above"],
-  bottom: ["Full-width row below", "Wide row below"],
-};
-
-/** The choices the compass offers for dropping `panelId` on group `group` (stacking with
-    `targetTitle`): the candidates minus spans that duplicate the plain choice, minus no-ops and
-    equal results, each with its measured plan and its words. */
-function plannedChoices(panelId: string, group: string, targetTitle: string): PlannedChoice[] {
+/** The dock as it is now, as a pure tree (Dockview's live layout, net sizes). */
+function liveTree(): DockTree {
   const d = need();
-  const snap = d.api.toJSON();
-  const plans = new Map<ChoiceKey, Plan>();
-  const candidates = COMPASS_CHOICES.filter(
-    (c) => !(c.scope === "span" && c.side && isDuplicateSpan(snap, group, c.side)),
-  ).map((c) => {
-    const plan = layout.previewChoice(panelId, aim(c, group));
-    if (plan) plans.set(c.k, plan);
-    return { choice: c, signature: plan?.signature ?? null };
+  return fromSerialized(d.api.toJSON(), d.gap());
+}
+
+/** A tree's arrangement, to tell whether a plan was made on the dock as it is now: its groups,
+    their tabs and the split sizes (to 1/10000), but not which tab is shown. */
+function treeKey(t: DockTree): string {
+  return JSON.stringify(t, (k, v: unknown) =>
+    k === "active"
+      ? undefined
+      : k === "sizes"
+        ? (v as number[]).map((f) => Math.round(f * 1e4))
+        : v,
+  );
+}
+
+/** The tree a drop makes from `tree`: a tab drop is planned here, a split carries its tree. */
+function droppedTree(tree: DockTree, panelId: string, drop: Drop): DockTree | null {
+  return drop.k === "tab" ? planTab(tree, panelId, drop.group, drop.index) : drop.plan;
+}
+
+/** Where every group of the tree `drop` makes from `tree` will be (window coordinates), laid out
+    with the floors it is loaded with; null when the drop makes nothing. */
+function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: string }) | null {
+  const d = need();
+  const next = droppedTree(tree, panelId, drop);
+  if (!next) return null;
+  const gap = d.gap();
+  const rects = layoutRects(next, d.area(), gap, floorsFor(next, minOf, gap));
+  const boxes = leavesOf(next).map((l): Box => {
+    const r = rects.get(l.id) ?? { x: 0, y: 0, w: 0, h: 0 };
+    return { group: l.id, ...r, panels: [...l.tabs], moved: l.tabs.includes(panelId) };
   });
-  return dedupeChoices(candidates).flatMap((c) => {
-    const plan = plans.get(c.k);
-    return plan ? [{ choice: c, plan, label: choiceLabel(c, plan, targetTitle) }] : [];
-  });
+  const moved = boxes.find((b) => b.moved);
+  if (!moved) return null;
+  return { boxes, moved, signature: signature(boxes), shape: shape(next) };
 }
 
-/** Words for a choice (interim: the visual labels are a check-in 2 item). */
-function choiceLabel(c: Pick<Choice, "k" | "side" | "scope">, plan: Plan, target: string): string {
-  if (c.k === "stack" || !c.side) return `Stack with ${target}`;
-  if (c.scope !== "span") return CREATE_LABEL[c.side];
-  const { width, height } = need().size();
-  const m = plan.moved;
-  const horizontal = c.side === "left" || c.side === "right";
-  const full = horizontal ? m.h >= height - 2 : m.w >= width - 2;
-  return SPAN_LABEL[c.side][full ? 0 : 1];
-}
-
-/** The title of the panel a group shows. */
-function groupTitle(group: string): string {
-  const g = need().api.groups.find((x) => x.id === group);
-  const p = g?.activePanel ?? g?.panels[0];
-  return p ? titleOf(p.id) : "";
-}
-
-/** The choices the compass would offer for moving `panelId` over `targetId`'s panel. */
-export function choicesOver(
+/** Does `drop` to `panelId`: a tab drop stacks it at its index (Dockview's moveTo), unless it
+    empties the panel's group or raises the target group's floor; those, and a split, load the
+    planned tree through `toSerialized` with the floors it was drawn with, so the planner's tree is
+    the one truth. (Dockview's own removal of an emptied group evens out the whole row or column,
+    and its clamp to a raised minimum takes the px where it likes: neither is what the plan drew.)
+    `base`, the tree the drop was planned on (a menu's, a drag's): when the dock is no longer
+    that tree, nothing is done. Then the groups
+    slide (a new group fades in), the moved panel's group is made active, its tab gets the keyboard
+    focus when the move came from the keyboard (`via`), and the result sentence is
+    announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
+    isn't drawn yet), or null when the drop can't be done. */
+function doDrop(
   panelId: string,
-  targetId: string,
-): { label: string; choice: LayoutChoice }[] {
+  drop: Drop,
+  via: MoveVia,
+  base?: DockTree,
+): { tab: { x: number; y: number } | null } | null {
   const d = need();
-  const target = d.api.getPanel(targetId);
-  if (!target || !d.api.getPanel(panelId) || panelId === targetId) return [];
-  const group = target.group.id;
-  return plannedChoices(panelId, group, target.title ?? targetId).map((p) => ({
-    label: p.label,
-    choice: aim(p.choice, group),
-  }));
+  const panel = d.api.getPanel(panelId);
+  if (!panel) return null;
+  const tree = liveTree();
+  if (base && treeKey(base) !== treeKey(tree)) return null;
+  const next = droppedTree(tree, panelId, drop);
+  if (!next) return null;
+  const from = panel.group.id;
+  const before = d.rectsByPanel();
+  const gap = d.gap();
+  const floors = floorsFor(next, minOf, gap);
+  // a tab drop that leaves its group empty closes the group, and one that raises the target's
+  // floor makes Dockview clamp: either way the px must go where the plan put them, so it is
+  // loaded like a split
+  const emptied = drop.k === "tab" && drop.group !== from && panel.group.panels.length === 1;
+  const raised = (g: string) => {
+    const was = floorOf(tree, g, minOf, gap);
+    const now = floors(g);
+    return now.width > was.width || now.height > was.height;
+  };
+  if (drop.k === "tab" && !emptied && !raised(drop.group)) {
+    if (!d.stack(panelId, drop.group, drop.index)) return null;
+    // stack is not a load: the target group keeps its old minimum. The microtask after the move
+    // would do this too; here it runs before slideFrom reads the rects, so a clamp is part of
+    // the slide.
+    constrainGroups();
+  } else {
+    load(
+      toSerialized(
+        next,
+        d.size(),
+        gap,
+        d.api.toJSON().panels,
+        floors,
+        drop.k === "tab" ? drop.group : drop.newId,
+      ),
+    );
+  }
+  d.api.getPanel(panelId)?.api.setActive();
+  // read before the slide puts its start transform on the group
+  const tabEl = d.el.querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  const r = tabEl?.getBoundingClientRect();
+  const fresh = drop.k === "split" && drop.newId !== from ? drop.newId : undefined;
+  d.slideFrom(before, panelId, fresh);
+  // the owner's Space rule: a move made with the keyboard leaves the keyboard on the moved tab
+  // (its keys and ring); after one made with the pointer no tab takes it, so Space still plays
+  if (via === "keyboard") focusTab(d.el, panelId);
+  ov().announce(describe(tree, panelId, drop, titleOf));
+  return { tab: r && r.width > 0 ? { x: r.left, y: r.top } : null };
 }
 
-function dockRect() {
-  const r = need().el.getBoundingClientRect();
-  return { x: r.left, y: r.top, w: r.width, h: r.height };
-}
+/** How a move was made: with the pointer (a drop, a menu item clicked) or the keyboard. Only a
+    keyboard move puts the keyboard on the moved tab (the owner's Space rule). */
+export type MoveVia = "pointer" | "keyboard";
 
 /** The drag's window: geometry and effects for drag.ts's state machine. */
 function dragDeps(): DragDeps {
   let lifted: HTMLElement | null = null;
+  let measured: DockTree | undefined;
   return {
     begin(panelId, tabEl) {
       const d = need();
+      dragging = panelId;
+      menuWatch?.();
       menuHost?.root.render(null);
       document.body.classList.add("k-dragging");
+      // the kit hides the toasts for the length of the drag (visibility only, kit.css)
+      document.body.toggleAttribute("data-dragging", true);
       tabEl.classList.add("is-lifted");
       lifted = tabEl;
-      const current = d.currentBoxes();
-      const own = current.find((b) => b.panels.includes(panelId));
-      const lone = !!own && own.panels.length === 1;
+      const gap = d.gap();
+      const tab = tabEl.getBoundingClientRect();
+      const strips = d.strips();
+      dragStrips = new Map(strips.map((st) => [st.group, st]));
+      measured = liveTree();
       return {
-        dock: dockRect(),
-        current,
-        lifted: lone ? d.lift(panelId) : current,
-        home: lone && own ? { x: own.x, y: own.y, w: own.w, h: own.h } : null,
+        dock: d.area(),
+        tree: measured,
+        gap,
+        strips,
+        minOf,
+        tab: { w: tab.width, h: tab.height },
+        viewport: { w: innerWidth, h: innerHeight },
       };
     },
     title: titleOf,
-    choices: (panelId, group) => plannedChoices(panelId, group, groupTitle(group)),
+    isMaximized: () => need().api.hasMaximizedGroup(),
     render: (v) => ov().render(v),
     end(e) {
       document.body.classList.remove("k-dragging");
+      document.body.toggleAttribute("data-dragging", false);
       lifted?.classList.remove("is-lifted");
       lifted = null;
-      // on apply, what was shown is done; if it can no longer be done, snap back instead
-      if (e.kind === "apply" && layout.applyChoice(e.panelId, e.choice)) {
-        ov().render(null);
+      dragging = null;
+      // on apply, what was drawn is done and the ghost flies to the moved tab; if it can no
+      // longer be done, it flies back home instead
+      const done = e.kind === "apply" ? doDrop(e.panelId, e.drop, "pointer", measured) : null;
+      measured = undefined;
+      if (done) {
+        if (done.tab) ov().snapBack(done.tab);
+        else ov().render(null);
         return;
       }
       const tab = dock?.el.querySelector(`.k-tab[data-panel="${CSS.escape(e.panelId)}"]`);
@@ -262,38 +434,51 @@ function dragDeps(): DragDeps {
   };
 }
 
-/** A menu choice is hovered: show its result in the drag overlay (null: hide it). */
-function previewHovered(panelId: string, choice: LayoutChoice | null): void {
+/** What the open chooser previews on: the dock as it was when the chooser opened (the drops it
+    lists were planned on it), with the strips and the moved tab's size for a tab drop's chip. */
+let menuGeo: DragGeometry | null = null;
+
+/** A drop in a menu is focused or hovered: draw it as the drag would, without bands or tracks
+    (null: hide it). */
+function previewHovered(panelId: string, drop: Drop | null): void {
   if (drag && drag.state().kind !== "idle") return;
-  const plan = choice ? layout.previewChoice(panelId, choice) : null;
-  if (!choice || !plan) {
+  const v = drop && menuGeo ? dropView(menuGeo, panelId, drop, titleOf(panelId)) : null;
+  if (!v) {
     overlay?.render(null);
     return;
   }
-  const group = choice.group ?? need().api.getPanel(panelId)?.group.id ?? "";
-  ov().render(
-    planView(
-      { title: titleOf },
-      panelId,
-      plan,
-      choiceLabel(choice, plan, groupTitle(group)),
-      dockRect(),
-    ),
-  );
+  // still: moving between items jumps the marks (no slide, no morphing bar)
+  ov().render({ ...EMPTY_VIEW, ...v, still: true });
 }
 
-/** Step one: one entry per other open panel; choosing it opens step two at the same place. */
-function moveEntries(panelId: string, at: { x: number; y: number }): TabMenuItem[] {
-  return need()
-    .api.panels.filter((p) => p.id !== panelId)
-    .map((p) => {
-      const enabled = choicesOver(panelId, p.id).length > 0;
-      return {
-        label: `Next to ${p.title ?? p.id}…`,
-        enabled,
-        run: () => openChooser(panelId, p.id, at),
-      };
-    });
+/** The planner's inputs for the dock now. */
+function targetDeps(): TargetDeps {
+  const d = need();
+  return { area: d.area(), gap: d.gap(), minOf, titleOf };
+}
+
+/** The chooser's two steps for `panelId`, on `tree` (the dock as it is now). */
+function stepsOf(panelId: string, tree: DockTree): MoveStep[] {
+  if (!need().api.getPanel(panelId)) return [];
+  return moveSteps(tree, panelId, targetDeps());
+}
+
+/** Step one: "Tab with …" for each other group, then "Next to …" for each other open panel;
+    choosing one opens step two at the same place. An entry with nothing there is disabled. */
+function moveEntries(panelId: string, at: { x: number; y: number }): (TabMenuItem | "separator")[] {
+  // a maximised group hides every other: nothing on screen to move next to, as the drag refuses
+  if (need().api.hasMaximizedGroup()) return [];
+  const base = liveTree();
+  const steps = stepsOf(panelId, base);
+  const entry = (st: MoveStep): TabMenuItem => ({
+    id: st.id,
+    label: st.label,
+    enabled: st.items.length > 0,
+    run: () => openChooser(panelId, st, at, base),
+  });
+  const tabs = steps.filter((st) => st.kind === "tab").map(entry);
+  const next = steps.filter((st) => st.kind === "next").map(entry);
+  return [...tabs, ...(tabs.length && next.length ? ["separator" as const] : []), ...next];
 }
 
 /** The tab's right-click menu: the move entries, then maximise and close. */
@@ -311,14 +496,14 @@ function tabMenuItems(
     ...moves,
     ...(moves.length ? ["separator" as const] : []),
     {
-      label: maximized ? "Restore size" : "Maximise",
+      label: maximized ? "Restore Size" : "Maximise",
       enabled: d.api.groups.length > 1 || maximized,
       run: () => (maximized ? layout.restore() : layout.maximize(panelId)),
       shortcut: "Double-click",
     },
-    { label: "Close", enabled: true, run: () => layout.closePanel(panelId) },
+    { label: "Close", enabled: true, run: () => layout.closePanel(panelId), shortcut: "Delete" },
     {
-      label: "Close others",
+      label: "Close Others",
       enabled: group.panels.length > 1,
       run: () => {
         for (const p of [...group.panels]) if (p.id !== panelId) p.api.close();
@@ -327,6 +512,11 @@ function tabMenuItems(
   ];
 }
 
+/** Stops the open layout menu's watch of the layout and the window (null: no menu open). */
+let menuWatch: (() => void) | null = null;
+
+/** Shows a layout menu. A layout change (Ctrl+B, a preset, a panel opened or closed) or a window
+    resize closes it, as it cancels a drag: its items were made for the layout it opened on. */
 function showMenu(
   label: string,
   at: { x: number; y: number },
@@ -334,10 +524,25 @@ function showMenu(
   panelId: string,
 ): void {
   if (!menuHost) return;
+  menuWatch?.();
+  const d = need();
+  const opened = treeKey(liveTree());
   const close = () => {
+    unwatch();
     menuHost?.root.render(null);
     hover(panelId, null);
   };
+  // a change of the shown tab or the active group alone is not a layout change
+  const onLayout = d.api.onDidLayoutChange(() => {
+    if (dock && treeKey(liveTree()) !== opened) close();
+  });
+  const unwatch = () => {
+    onLayout.dispose();
+    removeEventListener("resize", close);
+    if (menuWatch === unwatch) menuWatch = null;
+  };
+  addEventListener("resize", close);
+  menuWatch = unwatch;
   menuHost.root.render(
     createElement(TabMenu, { key: `${label}:${Date.now()}`, at, label, items, onClose: close }),
   );
@@ -348,17 +553,43 @@ function openTabMenu(panelId: string, x: number, y: number): void {
   showMenu(`${titleOf(panelId)} tab`, at, tabMenuItems(panelId, at), panelId);
 }
 
-/** Step two: where to put `panelId` relative to `targetId`. */
-function openChooser(panelId: string, targetId: string, at: { x: number; y: number }): void {
-  const items = choicesOver(panelId, targetId).map(
-    ({ label, choice }): TabMenuItem => ({
-      label,
+/** Step two: the drops of one step-one entry, planned on `base`. Focusing or hovering one draws
+    it; choosing it does it (nothing when the dock is no longer `base`), and only a choice made
+    with the keyboard leaves the keyboard on the moved tab. */
+function openChooser(
+  panelId: string,
+  step: MoveStep,
+  at: { x: number; y: number },
+  base: DockTree,
+): void {
+  const d = need();
+  // read once, before any preview makes room in a strip (a later read would see tabs moved)
+  const strips = d.strips();
+  dragStrips = new Map(strips.map((st) => [st.group, st]));
+  const tab = d.el.querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  const r = tab?.getBoundingClientRect();
+  menuGeo = {
+    dock: d.area(),
+    tree: base,
+    gap: d.gap(),
+    strips,
+    touch: false,
+    minOf,
+    tab: { w: r?.width ?? 0, h: r?.height ?? 0 },
+    viewport: { w: innerWidth, h: innerHeight },
+  };
+  const items = step.items.map(
+    (t, i): TabMenuItem => ({
+      id: `${step.id}:${i}`,
+      label: t.label,
       enabled: true,
-      run: () => layout.applyChoice(panelId, choice),
-      hover: () => hover(panelId, choice),
+      run: () => {
+        doDrop(panelId, t.drop, lastInputWasKeyboard() ? "keyboard" : "pointer", base);
+      },
+      hover: () => hover(panelId, t.drop),
     }),
   );
-  showMenu(`Move ${titleOf(panelId)} next to ${titleOf(targetId)}`, at, items, panelId);
+  showMenu(`Move ${titleOf(panelId)} ${step.place}`, at, items, panelId);
 }
 
 /** Adds a closed panel at its default place, sized like the presets' side panels. */
@@ -389,15 +620,17 @@ function addAtDefault(id: string): void {
   else p.group.api.setSize({ width: Math.round(width * 0.22) });
 }
 
-/** Puts keyboard focus on a panel's tab (a rebuilt dock loses it); retries on the next frame
-    when the rebuilt tab is not in the DOM yet. */
+/** Puts keyboard focus on a panel's tab (a rebuilt dock loses it): on the tab cell, where Tab
+    puts it, so the tab's keys and its inset ring apply; retries on the next frame when the
+    rebuilt tab is not in the DOM yet. */
 function focusTab(el: HTMLElement, panelId: string, retry = true): void {
-  const tab = el.querySelector<HTMLElement>(`.k-tab[data-panel="${CSS.escape(panelId)}"]`);
+  const tab = el
+    .querySelector<HTMLElement>(`.k-tab[data-panel="${CSS.escape(panelId)}"]`)
+    ?.closest<HTMLElement>(".dv-tab");
   if (!tab) {
     if (retry) requestAnimationFrame(() => focusTab(el, panelId, false));
     return;
   }
-  if (!tab.hasAttribute("tabindex")) tab.tabIndex = -1;
   tab.focus({ preventScroll: true });
 }
 
@@ -410,19 +643,35 @@ export const layout = {
       tabs: {
         menu: openTabMenu,
         press: (e, panelId, tabEl) => drag?.press(e, panelId, tabEl),
+        slot: tabBadgeOf,
+        onSlotsChange: subscribePanels,
       },
     });
     drag = createDragMachine(dragDeps());
     hoverListeners.add(previewHovered);
     // a panel unregistered at run time closes if it is open
     const d = dock;
+    // a panel added, closed or moved without a load, or a registry change: the groups' minimums follow (once per task)
+    let queued = false;
+    const later = () => {
+      if (queued) return;
+      queued = true;
+      queueMicrotask(() => {
+        queued = false;
+        constrainGroups();
+      });
+    };
     offPanels = subscribePanels(() => {
       const ids = new Set(known());
       for (const p of [...d.api.panels]) if (!ids.has(p.id)) p.api.close();
+      later(); // `minOf` reads the registry at call time
     });
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
+    dock.api.onDidAddPanel(later);
+    dock.api.onDidRemovePanel(later);
+    dock.api.onDidMovePanel(later);
     const host = document.createElement("div");
     host.className = "k-layout-layer";
     document.body.append(host);
@@ -438,6 +687,7 @@ export const layout = {
     hoverListeners.delete(previewHovered);
     overlay?.dispose();
     overlay = null;
+    menuWatch?.();
     menuHost?.root.unmount();
     menuHost?.el.remove();
     menuHost = null;
@@ -445,19 +695,40 @@ export const layout = {
     dock = null;
   },
 
-  /** Opens the move chooser for `panelId` (default: the active panel) below its tab. */
+  /** Opens the move chooser for `panelId` (default: the panel whose tab has the keyboard, else
+      the active one) below its tab; nothing while a group is maximised. */
   openMoveChooser(panelId?: string): void {
-    const d = need();
-    const id = panelId ?? d.api.activePanel?.id;
-    const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
-    if (!id || !tab) return;
-    const r = tab.getBoundingClientRect();
-    const at = { x: r.left, y: r.bottom };
-    showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    // run from the palette, the palette is still closing: wait for it to give focus back, so the
+    // tab the keyboard was on is the one moved
+    const go = (tries: number) => {
+      const d = dock;
+      if (!d) return;
+      if (document.querySelector("dialog:modal") && tries > 0) {
+        requestAnimationFrame(() => go(tries - 1));
+        return;
+      }
+      if (d.api.hasMaximizedGroup()) return; // nothing on screen to move next to
+      const focused = document.activeElement
+        ?.closest(".dv-tab")
+        ?.querySelector<HTMLElement>(".k-tab");
+      const fromFocus = focused && d.el.contains(focused) ? focused.dataset.panel : undefined;
+      const id = panelId ?? fromFocus ?? d.api.activePanel?.id;
+      const tab = id && d.el.querySelector(`.k-tab[data-panel="${CSS.escape(id)}"]`);
+      if (!id || !tab) return;
+      const r = tab.getBoundingClientRect();
+      const at = { x: r.left, y: r.bottom };
+      showMenu(`Move ${titleOf(id)}`, at, moveEntries(id, at), id);
+    };
+    go(30);
   },
 
-  /** Subscribes to hovered move choices in the menus (Task 8 draws their preview). */
-  onChoiceHover(cb: ChoiceHover): () => void {
+  /** A group is maximised (the others are hidden): no move can be offered. */
+  hasMaximized(): boolean {
+    return !!dock?.api.hasMaximizedGroup();
+  },
+
+  /** Subscribes to the drops focused or hovered in the menus (the overlay draws them). */
+  onDropHover(cb: DropHover): () => void {
     hoverListeners.add(cb);
     return () => hoverListeners.delete(cb);
   },
@@ -467,7 +738,8 @@ export const layout = {
     return dock ? dock.api.panels.map((p) => p.id) : [];
   },
 
-  /** Focuses the panel if it is open; otherwise adds it at its default place. */
+  /** Shows the panel (adding it at its default place when it is closed) and puts the keyboard in
+      it: its `[data-autofocus]`, else its content. `window.show.<id>` runs this. */
   showPanel(id: string): void {
     const d = need();
     if (!d.api.getPanel(id)) addAtDefault(id);
@@ -475,6 +747,7 @@ export const layout = {
     if (!p) return;
     if (d.api.hasMaximizedGroup() && !p.group.api.isMaximized()) d.api.exitMaximizedGroup();
     p.api.setActive();
+    focusPanel(id);
   },
 
   closePanel(id: string): void {
@@ -546,7 +819,7 @@ export const layout = {
     if (beforeFocus) {
       const back = beforeFocus;
       beforeFocus = null;
-      if (validateLayout(back, known())) load(back);
+      if (validateLayout(back, known())) load(prepared(back));
       return;
     }
     const was = d.api.toJSON();
@@ -567,7 +840,7 @@ export const layout = {
     const saved = migrateLayout(savedRaw); // a layout saved under an old panel id still loads
     if (validateLayout(saved, known())) {
       try {
-        load(saved);
+        load(prepared(saved));
         // Dockview clears the layout when its own check fails; treat that as broken too.
         if (need().api.panels.length > 0) return {};
       } catch {
@@ -583,46 +856,45 @@ export const layout = {
     return () => changeListeners.delete(cb);
   },
 
-  /** What `choice` would do to `panelId`, measured on the shadow twin; null if nothing would
-      change (or the choice is impossible). Shared by the drag overlay and the tab menu. */
-  previewChoice(panelId: string, choice: LayoutChoice): Plan | null {
-    const d = need();
-    const panel = d.api.getPanel(panelId);
-    if (!panel) return null;
-    const group = choice.group ?? panel.group.id;
-    const snap = d.api.toJSON();
-    let boxes: Box[] | null;
-    let json: SerializedLayout | undefined;
-    if (choice.k === "stack") {
-      if (group === panel.group.id && choice.index === undefined) return null;
-      boxes = d.measureStack(snap, panelId, group, choice.index);
-    } else {
-      if (!choice.side || !choice.scope) return null;
-      const j = createBeside(snap, panelId, group, choice.side, choice.scope);
-      if (!j) return null;
-      json = j;
-      boxes = d.measure(j, panelId);
-    }
-    if (!boxes) return null;
-    const sig = signature(boxes);
-    if (sig === signature(d.currentBoxes())) return null;
-    const moved = boxes.find((b) => b.moved);
-    if (!moved) return null;
-    return { boxes, moved, signature: sig, ...(json ? { json } : {}) };
+  /** What `drop` would do to `panelId`: every group's planned box; null when it makes nothing.
+      The drag draws its slot from the same plan. */
+  previewDrop(panelId: string, drop: Drop): Plan | null {
+    if (!need().api.getPanel(panelId)) return null;
+    const p = planOf(liveTree(), panelId, drop);
+    return p && { boxes: p.boxes, moved: p.moved, signature: p.signature };
   },
 
-  /** Does exactly what `previewChoice` showed, then slides the panels into place. */
-  applyChoice(panelId: string, choice: LayoutChoice): boolean {
-    const d = need();
-    const plan = layout.previewChoice(panelId, choice);
-    if (!plan) return false;
-    const before = d.rectsByPanel();
-    if (plan.json) load(plan.json);
-    else d.stack(panelId, plan.moved.group, choice.index);
-    d.api.getPanel(panelId)?.api.setActive();
-    d.slideFrom(before, panelId);
-    focusTab(d.el, panelId);
-    return true;
+  /** Does exactly what `previewDrop` planned, then slides the panels into place, makes the moved
+      panel's group active (its tab takes the keyboard only `via` the keyboard) and announces the
+      result. */
+  applyDrop(panelId: string, drop: Drop, via: MoveVia = "pointer"): boolean {
+    return doDrop(panelId, drop, via) !== null;
+  },
+
+  /** Every drop the planner can make for `panelId` now, each with its words: exactly what the
+      drag can reach (the tab menu and Move panel… list them in two steps). */
+  targets(panelId: string): DropTarget[] {
+    if (!need().api.getPanel(panelId)) return [];
+    return dropTargets(liveTree(), panelId, targetDeps());
+  },
+};
+
+/** For the integration tests only (on `window.__kineticLayout` with the rest). */
+export const layoutTestHooks = {
+  /** The drop a release would make now, while a panel is dragged (null otherwise, or over
+      nothing): what was drawn is what lands. */
+  pendingDrop(): { panelId: string; drop: Drop } | null {
+    const st = drag?.state();
+    if (!dragging || st?.kind !== "dragging") return null;
+    const t = st.target;
+    if (t.k === "tab")
+      return { panelId: dragging, drop: { k: "tab", group: t.group, index: t.index } };
+    if (t.k === "seam" && t.at === "split")
+      return {
+        panelId: dragging,
+        drop: { k: "split", plan: t.plan, newId: t.newId, cand: t.cand },
+      };
+    return null;
   },
 };
 

@@ -7,17 +7,17 @@
   color-scheme: dark;
   --dv-background-color: var(--k-bg);
   --dv-group-view-background-color: var(--k-panel);
-  --dv-tabs-and-actions-container-background-color: var(--k-bg);
+  --dv-tabs-and-actions-container-background-color: var(--k-panel);
   --dv-tabs-and-actions-container-height: var(--k-tab-h);
   --dv-tabs-and-actions-container-font-size: var(--k-text-md);
   --dv-tabs-container-scrollbar-color: var(--k-line-strong);
-  --dv-activegroup-visiblepanel-tab-background-color: var(--k-panel);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--k-bg);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--k-panel);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--k-bg);
+  --dv-activegroup-visiblepanel-tab-background-color: transparent;
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
+  --dv-inactivegroup-visiblepanel-tab-background-color: transparent;
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-visiblepanel-tab-color: var(--k-text);
-  --dv-activegroup-hiddenpanel-tab-color: var(--k-dim);
-  --dv-inactivegroup-visiblepanel-tab-color: var(--k-dim);
+  --dv-activegroup-hiddenpanel-tab-color: var(--k-faint);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--k-text);
   --dv-inactivegroup-hiddenpanel-tab-color: var(--k-faint);
   --dv-tab-divider-color: var(--k-line);
   --dv-separator-border: var(--k-line);
@@ -48,54 +48,116 @@
   font-size: var(--k-text-md);
 }
 
-/* The active group's visible tab gets an accent mark on its top edge: which panel has focus. */
-.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
-  box-shadow: var(--k-shadow-tab-active);
+/* The Quiet look (design §3, prototype spikes/dock-option-a/index.html:221-230). Each group is
+   a rounded surface with a ring drawn inside it (an inset shadow on top of the content, so it
+   takes no layout space); the dock's background shows through the gutters (THEME.gap, read from
+   --k-dock-gap, and the host's padding at the edges). */
+.k-dockview .dv-groupview {
+  position: relative;
+  border-radius: var(--k-radius-dock);
 }
+.k-dockview .dv-groupview::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: var(--k-z-raise);
+  border-radius: var(--k-radius-dock);
+  box-shadow: var(--k-shadow-dock-ring);
+  pointer-events: none;
+}
+/* The strip is on the panel's own surface with a line under it; tabs are plain text, faint until
+   hovered or shown. No dividers between tabs. */
+.k-dockview .dv-tabs-and-actions-container {
+  padding: 0 var(--k-space-1);
+  box-shadow: var(--k-shadow-strip);
+}
+.k-dockview .dv-tab {
+  padding: 0;
+}
+.k-dockview .dv-tabs-container.dv-horizontal .dv-tab:not(:first-child)::before {
+  content: none;
+}
+/* The shown tab of each group is underlined; only the focused group's in the accent, the one
+   accent in the dock at rest. */
+.k-dockview .dv-tab.dv-active-tab {
+  box-shadow: var(--k-shadow-tab-underline);
+}
+.k-dockview .dv-groupview.dv-active-group > .dv-tabs-and-actions-container .dv-tab.dv-active-tab {
+  box-shadow: var(--k-shadow-tab-underline-active);
+}
+/* Keyboard focus (WCAG 2.4.7, 2.4.11): the standard ring, drawn inside the tab, because the strip
+   clips anything outside it, and a line width clear of the 2 px underline, so on the focused
+   group's tab (both accent) the two never join into one bar. Dockview's own 1 px ring on
+   ::after is switched off. */
 .k-dockview .dv-tab:focus-visible {
   outline: var(--k-focus);
-  outline-offset: calc(var(--k-focus-offset) * -1);
+  outline-offset: calc((var(--k-focus-offset) + var(--k-line-w-strong) + var(--k-line-w)) * -1);
+}
+.k-dockview .dv-tab:is(:focus-visible, :has(:focus-visible))::after {
+  content: none;
 }
 
-/* Our tab (KTab). */
+/* Our tab (KTab): DockTabContent's title, badge slot and close button in a row. */
 .k-tab {
   display: flex;
   align-items: center;
   gap: var(--k-space-1);
   height: 100%;
-  padding: 0 var(--k-space-1) 0 var(--k-space-3);
+  padding: 0 var(--k-space-1) 0 var(--k-tab-pad);
   user-select: none;
   touch-action: none;
 }
 .k-tab-title {
   white-space: nowrap;
 }
+/* a faint tab comes up to the text colour while hovered */
+.k-dockview .dv-tab:hover > .k-tab {
+  color: var(--k-text);
+}
+/* The slot for a panel's tab badge. A panel without one leaves it out (no room, no flex gap). A
+   panel with one (--held, set whenever the panel has a tabBadge) always gets one badge's width,
+   whatever the badge draws: nothing keeps the room, too much is clipped (the tooltip is
+   portalled out, so nothing is lost), so the tab never changes width and the close button is
+   never covered. As tall as the tab. */
+.k-tab-slot {
+  display: none;
+}
+.k-tab-slot--held {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  width: var(--k-badge-slot-w);
+  overflow: clip;
+  font-size: var(--k-text-xs);
+}
+/* The close button (a kit IconButton) always holds its place; it shows on hover, on focus and
+   on the shown tab, so the tab never changes width. Hidden, it is also `visibility: hidden`, so a
+   press there (a touch tap above all) lands on the tab and shows it, never closes it unseen.
+   Visibility transitions as "visible while either end is", so it shows at once and fades in, and
+   it fades out before it hides. */
 .k-tab-close {
-  display: grid;
-  place-items: center;
-  width: var(--k-control-h-sm);
-  height: var(--k-control-h-sm);
-  padding: 0;
-  border: 0;
-  border-radius: var(--k-radius-sm);
-  background: transparent;
-  color: var(--k-faint);
+  display: flex;
   opacity: 0;
-  cursor: pointer;
-  transition: opacity var(--k-dur-fast) var(--k-ease);
+  visibility: hidden;
+  transition:
+    opacity var(--k-dur-fast) var(--k-ease),
+    visibility var(--k-dur-fast) var(--k-ease);
 }
 .dv-tab:hover .k-tab-close,
 .dv-tab:focus-within .k-tab-close,
 .dv-tab.dv-active-tab .k-tab-close {
   opacity: 1;
-}
-.dv-tab .k-tab-close:hover {
-  background: var(--k-hover);
-  color: var(--k-text);
+  visibility: visible;
 }
 
-/* Dividers: Dockview draws a 4px sash centred on the 1px line; widen its grab area to
-   --k-sash-hit around the same centre (4px is Dockview's fixed sash width), and light the line while hovered. */
+/* Sashes are hidden for the length of the drag, so a divider can't light up under it. */
+body.k-dragging .k-dockview .dv-sash {
+  visibility: hidden;
+}
+
+/* Dividers: Dockview's 4px sash fills the gutter between two groups; widen its grab area to
+   --k-sash-hit around the same centre (4px is Dockview's fixed sash width). Hovered, the gutter
+   fills with the line colour; while it is dragged, a brighter fill. */
 .k-dockview .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
   width: var(--k-sash-hit);
   margin-left: calc((var(--k-dock-sash) - var(--k-sash-hit)) / 2);
@@ -109,20 +171,22 @@
   position: absolute;
   inset: 0;
   margin: auto;
-  background: var(--k-accent);
+  background: var(--k-sash-hover);
   opacity: 0;
   transition: opacity var(--k-dur-fast) var(--k-ease);
 }
 .k-dockview .dv-horizontal > .dv-sash-container > .dv-sash::after {
-  width: calc(var(--k-space-1) / 2);
+  width: var(--k-dock-gap);
 }
 .k-dockview .dv-vertical > .dv-sash-container > .dv-sash::after {
-  height: calc(var(--k-space-1) / 2);
+  height: var(--k-dock-gap);
 }
 .k-dockview .dv-sash.dv-enabled:hover::after,
 .k-dockview .dv-sash.dv-enabled:active::after {
   opacity: 1;
-  transition-delay: var(--k-dur-fast);
+}
+.k-dockview .dv-sash.dv-enabled:active::after {
+  background: var(--k-sash-active);
 }
 
 /* Panel content */
@@ -140,23 +204,34 @@
   background: var(--k-panel);
 }
 
+/* Dockview fades a strip's scrollbar over a fixed 1 s; ours follows the motion tokens, so it is
+   instant under reduced motion like everything else. */
+.k-dockview .dv-scrollbar {
+  transition-duration: var(--k-dur);
+}
 /* Slide after a move (FLIP); --k-dur is 0 under reduced motion. */
 .k-sliding {
   transition: transform var(--k-dur) var(--k-ease);
 }
 
-/* The hidden twins: same size as the dock, never seen, never hit. */
-.k-dock-twin {
-  position: fixed;
-  visibility: hidden;
-  pointer-events: none;
-  z-index: var(--k-z-under);
+/* A group a drop made fades in where it lands (slideFrom; --k-dur is 0 under reduced motion). */
+.k-fresh {
+  animation: k-fade-in var(--k-dur) var(--k-ease);
+}
+@keyframes k-fade-in {
+  from {
+    opacity: 0;
+  }
 }
 
-/* The dock fills the shell's dock area. */
+/* The dock fills the shell's dock area, a gutter in from its edges (Dockview puts its gap only
+   between groups). The dock's size is this box's content box (Dock.size()). */
 .k-dock-host {
   position: absolute;
   inset: 0;
+  box-sizing: border-box;
+  padding: var(--k-dock-gap);
+  background: var(--k-bg);
 }
 
 /* ===== Panel drag (drag.ts, Overlay.tsx) ===== */
@@ -172,135 +247,198 @@ body.k-dragging * {
   opacity: 0.4;
 }
 
-/* Above the dock, below menus (900) so a menu's hover preview shows under the menu. */
+/* The drag overlay (Overlay.tsx), above the dock and below menus, so a menu's hover preview
+   shows under the menu. Every mark is placed in window coordinates by a transform and sized
+   (boxStyle), so a moving mark never changes layout. Shapes only, from the tokens: drag-and-dock
+   design §2.2–§2.5 (the prototype's overlay rules, index.html:142–172 and 228–240). */
 .k-drag-overlay {
   position: fixed;
   inset: 0;
   z-index: var(--k-z-drag);
   pointer-events: none;
 }
-.k-drag-scrim {
-  position: fixed;
-  background: var(--k-scrim-strong);
-}
-
-/* One outline per group, at the group's exact box; the outline is inset from it. */
-.k-drag-box {
-  position: fixed;
-  box-sizing: border-box;
-  padding: calc(var(--k-space-1) - var(--k-line-w));
-  transition:
-    left var(--k-dur-snap) var(--k-ease),
-    top var(--k-dur-snap) var(--k-ease),
-    width var(--k-dur-snap) var(--k-ease),
-    height var(--k-dur-snap) var(--k-ease);
-}
-.k-drag-outline {
-  display: flex;
-  align-items: flex-start;
-  height: 100%;
-  overflow: hidden;
-  border: var(--k-line-w-mid) solid var(--k-outline);
-  border-radius: var(--k-radius);
-}
-.k-drag-label {
-  margin: var(--k-space-2);
-  overflow: hidden;
-  color: var(--k-dim);
-  font-size: var(--k-text-sm);
-  font-weight: var(--k-weight-strong);
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.k-drag-box[data-kind="hover"] .k-drag-outline {
-  border-color: var(--k-outline-strong);
-}
-.k-drag-box[data-kind="home"] .k-drag-outline {
-  border: var(--k-line-w-strong) dashed var(--k-outline-strong);
-  background: var(--k-hover);
-}
-.k-drag-box[data-kind="home"] .k-drag-label {
-  color: var(--k-text);
-}
-.k-drag-box[data-kind="moved"] .k-drag-outline {
-  border: var(--k-line-w-strong) solid var(--k-accent);
-  background: var(--k-accent-fill);
-}
-.k-drag-box[data-kind="moved"] .k-drag-label {
-  padding: calc(var(--k-space-1) / 2) var(--k-space-2);
-  border-radius: var(--k-radius-sm);
-  background: var(--k-accent);
-  color: var(--k-on-accent);
-}
-
-/* The compass: only on the hovered panel; the active icon lit, the others at 40 %. */
-.k-compass {
-  position: fixed;
-  inset: 0;
-  animation: k-compass-in var(--k-dur-fast) var(--k-ease);
-}
-@keyframes k-compass-in {
-  from {
-    opacity: 0;
-  }
-}
-.k-compass-btn {
-  position: fixed;
-  display: grid;
-  place-items: center;
-  width: var(--k-compass-btn);
-  height: var(--k-compass-btn);
-  margin: calc(var(--k-compass-btn) / -2) 0 0 calc(var(--k-compass-btn) / -2);
-  border: var(--k-line-w) solid var(--k-outline);
-  border-radius: var(--k-radius-lg);
-  background: var(--k-raised);
-  color: var(--k-text);
-  box-shadow: var(--k-shadow);
-  transition:
-    background var(--k-dur-fast) var(--k-ease),
-    border-color var(--k-dur-fast) var(--k-ease),
-    opacity var(--k-dur-fast) var(--k-ease),
-    transform var(--k-dur-fast) var(--k-ease);
-}
-.k-compass-btn.is-outer {
-  width: var(--k-compass-btn-outer);
-  height: var(--k-compass-btn-outer);
-  margin: calc(var(--k-compass-btn-outer) / -2) 0 0 calc(var(--k-compass-btn-outer) / -2);
-  border-style: dashed;
-  background: var(--k-panel-2);
-}
-.k-compass-btn.is-hot {
-  border-color: var(--k-accent);
-  background: var(--k-accent);
-  color: var(--k-on-accent);
-  transform: scale(1.08);
-}
-.k-compass.has-hot .k-compass-btn:not(.is-hot) {
-  opacity: 0.4;
-}
-
-/* The ghost follows the pointer; on cancel it flies back to its tab. */
-.k-drag-ghost {
+.k-drag-mark {
   position: fixed;
   left: 0;
   top: 0;
-  padding: var(--k-space-1) var(--k-space-3);
-  border: var(--k-line-w) solid var(--k-accent);
-  border-radius: var(--k-radius);
-  background: var(--k-panel-2);
-  color: var(--k-text);
-  box-shadow: var(--k-shadow);
+  box-sizing: border-box;
+}
+/* each panel's body, dimmed (its tab strip stays clear: strips are targets) */
+.k-drag-scrim {
+  background: var(--k-drag-scrim);
+}
+/* a band is exactly what can be hit; the hovered seam's brightens */
+.k-seam-band {
+  background: var(--k-seam-band);
+  transition: background-color var(--k-dur-fast) var(--k-ease);
+}
+.k-seam-band.is-on {
+  background: var(--k-seam-band-on);
+}
+/* a faint track over each segment a drop can use, a tick at each panel boundary */
+.k-seam-line {
+  background: var(--k-track);
+}
+.k-seam-tick {
+  background: var(--k-track-tick);
+}
+/* the hovered seam's reach from its entry: brighter, a square cap at each end (the limit) */
+.k-seam-reach .k-seam-line {
+  background: var(--k-reach);
+}
+.k-seam-reach .k-seam-tick {
+  background: var(--k-reach-tick);
+}
+.k-seam-cap {
+  background: var(--k-reach-cap);
+}
+/* the dragged panel's own group, dashed; lit when the drop changes nothing */
+.k-drag-home {
+  border: var(--k-line-w-strong) dashed var(--k-drag-home);
+  border-radius: var(--k-radius-sm);
+  transition:
+    border-color var(--k-dur-fast) var(--k-ease),
+    background-color var(--k-dur-fast) var(--k-ease);
+}
+.k-drag-home.is-on {
+  border-color: var(--k-drag-home-on);
+  background: var(--k-drag-home-fill);
+}
+/* a tab target's body */
+.k-drag-wash {
+  background: var(--k-drag-wash);
+}
+/* the planned group's exact box. Its side on the seam is a 2px edge with square corners: an
+   indicator of where the panel opens (the owner's call, 2026-12-02; look-stripes.test.ts exempts
+   exactly its left and right lines). */
+.k-drag-slot {
+  border: var(--k-line-w) solid var(--k-slot-line);
+  border-radius: var(--k-radius-dock);
+  background: var(--k-slot-fill);
+}
+.k-drag-slot[data-edge="top"] {
+  border-top: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.k-drag-slot[data-edge="bottom"] {
+  border-bottom: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.k-drag-slot[data-edge="left"] {
+  border-left: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+}
+.k-drag-slot[data-edge="right"] {
+  border-right: var(--k-line-w-strong) solid var(--k-drag-slot-edge);
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+/* a neighbour's new edge */
+.k-drag-after {
+  background: var(--k-after);
+}
+/* the selected span is today's layout: dashed, and nothing else in the grammar is */
+.k-drag-keep {
+  border: 0 dashed var(--k-keep);
+}
+/* one 2px dashed side; on a vertical seam it is an indicator the side-stripe guard exempts
+   (look-stripes.test.ts, the owner's call of 2026-12-02) */
+.k-drag-keep[data-o="h"] {
+  border-top-width: var(--k-line-w-strong);
+}
+.k-drag-keep[data-o="v"] {
+  border-left-width: var(--k-line-w-strong);
+}
+/* the selected segments, as thick as the gutter, so the slot's edge touches it */
+.k-drag-bar {
+  border-radius: var(--k-radius-dock);
+  background: var(--k-drag-bar);
+}
+/* while sliding along a seam, the bar and the slot move */
+.k-drag-slot.is-live,
+.k-drag-bar.is-live {
+  transition:
+    transform var(--k-dur-fast) var(--k-ease),
+    width var(--k-dur-fast) var(--k-ease),
+    height var(--k-dur-fast) var(--k-ease);
+}
+/* a slide past what can be made: the bar nudges that way and comes back (never under reduced
+   motion: Overlay.tsx adds no is-bump, and the duration token is 0) */
+.k-drag-bar.is-bump {
+  animation: k-drag-bump var(--k-dur-snap) var(--k-ease);
+}
+.k-drag-bar[data-o="h"][data-bump="1"] {
+  --k-bump-x: var(--k-drag-bump);
+}
+.k-drag-bar[data-o="h"][data-bump="-1"] {
+  --k-bump-x: calc(var(--k-drag-bump) * -1);
+}
+.k-drag-bar[data-o="v"][data-bump="1"] {
+  --k-bump-y: var(--k-drag-bump);
+}
+.k-drag-bar[data-o="v"][data-bump="-1"] {
+  --k-bump-y: calc(var(--k-drag-bump) * -1);
+}
+@keyframes k-drag-bump {
+  45% {
+    translate: var(--k-bump-x, 0) var(--k-bump-y, 0);
+  }
+}
+/* the panel's chip in the target strip, as wide as its tab; it opens as the tabs after it make room */
+.k-drag-chip {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--k-tab-pad);
+  overflow: hidden;
+  background: var(--k-drag-chip-fill);
+  box-shadow: var(--k-shadow-drag-chip);
+  color: var(--k-drag-chip-text);
   white-space: nowrap;
+  animation: k-drag-chip-in var(--k-dur-fast) var(--k-ease);
 }
-.k-drag-ghost-title {
-  display: block;
-  font-weight: var(--k-weight-strong);
+.k-drag-chip.is-unplaced {
+  visibility: hidden;
 }
-.k-drag-ghost-hint {
-  display: block;
-  color: var(--k-dim);
-  font-size: var(--k-text-xs);
+@keyframes k-drag-chip-in {
+  from {
+    width: 0;
+    padding: 0;
+    opacity: 0.3;
+  }
 }
+.k-dockview .is-making-room {
+  transform: var(--k-room);
+  transition: transform var(--k-dur-fast) var(--k-ease);
+}
+/* The tab cells sit in a clipping box only as wide as the tabs: while some make room, it takes
+   the strip's whole empty end (the empty filler beside it, which grows too, gives its share up),
+   so a tab moved over is drawn whole. Only empty space changes size; no tab moves in the layout. */
+.k-dockview .dv-tabs-and-actions-container:has(.is-making-room) > .dv-scrollable {
+  flex-grow: 1;
+}
+.k-dockview .dv-tabs-and-actions-container:has(.is-making-room) > .dv-void-container {
+  flex-grow: 0;
+}
+/* the ghost: the tab, lifted; it follows the pointer and fades over nothing */
+.k-drag-ghost {
+  display: flex;
+  align-items: center;
+  height: var(--k-tab-h);
+  padding: 0 var(--k-tab-pad);
+  border-radius: var(--k-radius-dock);
+  background: var(--k-drag-ghost-bg);
+  box-shadow: var(--k-shadow-drag-ghost);
+  color: var(--k-drag-ghost-text);
+  white-space: nowrap;
+  transition: opacity var(--k-dur-fast) var(--k-ease);
+}
+.k-drag-ghost.is-void {
+  opacity: 0.5;
+}
+/* on cancel it flies back to its tab */
 .k-drag-ghost.is-returning {
   opacity: 0.2;
   transition:

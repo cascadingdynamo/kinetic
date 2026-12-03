@@ -22,10 +22,7 @@ import {
 
 /** Opt-outs: `"<path>: <source line>"`: reason. A stale entry fails like a violation. */
 const OPT_OUTS: Record<string, OptOut> = {
-  "panels/preview/SafeArea.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
-  // biome-ignore lint/complexity/useLiteralKeys: a template, so the key has no backslash escapes
-  [`layout/dockview-adapter.ts: '<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +`]:
-    "dock tabs are plain DOM built by the layout adapter; the drag-and-dock PR rebuilds tabs and must remove this opt-out",
+  "panels/preview/SafeZones.tsx: <svg": "a drawing of the safe area in video pixels, not an icon",
 };
 
 const ICONS = join(UI_DIR, "look", "icons.tsx");
@@ -181,12 +178,8 @@ describe("icon guard", () => {
   });
 
   it("lists the opt-outs (with their reasons)", () => {
-    expect(Object.keys(OPT_OUTS)).toHaveLength(2);
-    expect(OPT_OUTS["panels/preview/SafeArea.tsx: <svg"]).toMatch(/safe area/);
-    const adapter = Object.entries(OPT_OUTS).find(([k]) =>
-      k.startsWith("layout/dockview-adapter.ts"),
-    );
-    expect(adapter?.[1]).toMatch(/must remove this opt-out/);
+    expect(Object.keys(OPT_OUTS)).toEqual(["panels/preview/SafeZones.tsx: <svg"]);
+    expect(OPT_OUTS["panels/preview/SafeZones.tsx: <svg"]).toMatch(/safe area/);
   });
 
   it("catches SVG drawn in every form", () => {
@@ -295,8 +288,7 @@ describe("icon sizes", () => {
     const names = [...source.matchAll(/^export function (\w*(?:Icon|KineticMark))\(/gm)].map(
       (m) => m[1],
     );
-    for (const n of ["KineticMark", "PlayIcon", "DockStackIcon", "DockSideIcon", "ChevronDownIcon"])
-      expect(names, n).toContain(n);
+    for (const n of ["KineticMark", "PlayIcon", "ChevronDownIcon"]) expect(names, n).toContain(n);
     expect(sizeFindings(source)).toEqual([]);
   });
 
@@ -369,17 +361,5 @@ describe("icon drift traps", () => {
     for (const n of ["a.ts", "a.tsx", "a.js", "a.jsx", "a.mts", "a.cts", "a.mjs", "a.cjs"])
       expect(isUiScript(n), n).toBe(true);
     for (const n of ["a.css", "a.d.ts", "a.d.mts", "a.json"]) expect(isUiScript(n), n).toBe(false);
-  });
-
-  it("the dock tab's CLOSE_SVG draws the same as CloseIcon", () => {
-    const adapter = read(join(UI_DIR, "layout", "dockview-adapter.ts"));
-    const svg = /const CLOSE_SVG =([\s\S]*?);/.exec(adapter)?.[1] ?? "";
-    const html = [...svg.matchAll(/'([^']*)'/g)].map((m) => m[1]).join("");
-    const icon = /export function CloseIcon[\s\S]*?\n}\n/.exec(read(ICONS))?.[0] ?? "";
-    const d = (t: string): string | undefined => /\bd="([^"]+)"/.exec(t)?.[1];
-    expect(d(html)).toBeDefined();
-    expect(d(html)).toBe(d(icon));
-    const stroke = (t: string): string | undefined => /stroke-?[wW]idth[="]+([\d.]+)/.exec(t)?.[1];
-    expect(stroke(html)).toBe(/strokeWidth="([\d.]+)"/.exec(read(ICONS))?.[1]);
   });
 });

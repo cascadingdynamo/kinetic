@@ -220,6 +220,24 @@ textarea {
   font-size: var(--k-text-sm);
   font-variant-numeric: tabular-nums;
 }
+/* An icon and a short name at one fixed width: the toolbar never moves when the name changes. */
+.k-iconbtn--caption {
+  display: inline-flex;
+  justify-content: flex-start;
+  gap: var(--k-space-2);
+  width: var(--k-iconbtn-caption-w);
+  padding: 0 var(--k-space-2);
+}
+.k-iconbtn-caption {
+  overflow: hidden;
+  min-width: 0;
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.k-iconbtn--caption:not(.k-iconbtn--on, :hover) .k-iconbtn-caption {
+  color: var(--k-faint);
+}
 /* The play button: bigger and always in the full text colour. Use it with a "lg" icon. */
 .k-iconbtn--lg {
   width: var(--k-play-btn);
@@ -274,11 +292,16 @@ textarea {
   position: fixed;
   z-index: var(--k-z-menu);
   min-width: var(--k-menu-min-w);
+  max-width: var(--k-menu-max-w);
   padding: var(--k-space-1);
   border-radius: var(--k-radius);
   background: var(--k-raised);
   box-shadow: var(--k-shadow);
   animation: k-fade var(--k-dur-fast) var(--k-ease);
+  /* A long menu scrolls inside the room it has (Menu.tsx sets max-height). Its list doesn't
+     change while it is open, so the scrollbar never comes or goes under the pointer. */
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .k-menu--inline {
   position: static;
@@ -298,6 +321,14 @@ textarea {
   text-align: left;
   cursor: pointer;
 }
+/* The check and badge columns are kept for every item, so a label never moves when chosen. */
+.k-menu--checks .k-menu-item,
+.k-menu--badges .k-menu-item {
+  gap: var(--k-space-2);
+}
+.k-menu-item .k-kbd {
+  flex: none;
+}
 /* Hover lights an item. Focus does too, but only in a menu used from the keyboard (data-keys): one
    opened with the mouse moves focus in for assistive tech and highlights nothing until hovered. */
 .k-menu-item:hover {
@@ -310,10 +341,17 @@ textarea {
 .k-menu-item:focus {
   outline: none;
 }
-.k-menu-item > span:first-child {
+/* one line per row: a long label ends in an ellipsis, the row keeps its height */
+.k-menu-label {
   flex: 1;
+  overflow: hidden;
+  /* room for a glyph's edge that draws past its box, without moving the text */
+  padding-inline: var(--k-line-w);
+  margin-inline: calc(-1 * var(--k-line-w));
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.k-menu-item:disabled {
+.k-menu-item[aria-disabled="true"] {
   color: var(--k-faint);
   background: transparent;
   cursor: default;
@@ -329,11 +367,55 @@ textarea {
   outline-offset: calc(-1 * var(--k-focus-offset));
 }
 /* One item looks selected: the focused one, not one the pointer was left on. */
-.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) {
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) {
   background: transparent;
 }
-.k-menu[data-keys] .k-menu-item:hover:not(:focus, :disabled) .k-kbd {
+.k-menu[data-keys] .k-menu-item:hover:not(:focus, [aria-disabled="true"]) .k-kbd {
   color: var(--k-dim);
+}
+/* Choosers. A fixed width: the menu never follows its labels. */
+.k-menu--chooser {
+  width: var(--k-menu-chooser-w);
+  min-width: var(--k-menu-chooser-w);
+  max-width: var(--k-menu-chooser-w);
+}
+.k-menu-check,
+.k-menu-badge {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  width: var(--k-icon);
+}
+.k-menu-badge {
+  width: var(--k-icon-sm);
+  color: var(--k-dim);
+}
+.k-menu-item[aria-disabled="true"] .k-menu-badge {
+  color: var(--k-faint);
+}
+.k-menu--badges .k-menu-item:not(:has(.k-menu-badge))::after {
+  content: "";
+  flex: none;
+  width: var(--k-icon-sm);
+}
+/* A group's label, lined up with the item labels after the check column. */
+.k-menu-group-label {
+  display: flex;
+  align-items: flex-end;
+  height: var(--k-space-5);
+  padding: 0 var(--k-space-2) var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+}
+.k-menu--checks .k-menu-group-label {
+  padding-left: calc(var(--k-space-2) * 2 + var(--k-icon));
+}
+/* A tooltip anchor around a menu item (its hint) takes the row's whole width. */
+.k-tip-anchor--side {
+  display: block;
+}
+.k-tip--side {
+  white-space: pre-line;
 }
 .k-menu-sep {
   border: 0;
@@ -344,16 +426,17 @@ textarea {
 
 /* ---------- Dialog ---------- */
 
+/* The <dialog> is only the frame the browser places (in the top layer, with the backdrop); the
+   sheet inside it is what you see, and it is what animates. The dialog itself is never
+   transformed and never clips, so a tooltip placed in it is placed against the window. */
 .k-dialog {
   width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));
   padding: 0;
   border: 0;
-  border-radius: var(--k-radius-lg);
-  background: var(--k-panel-2);
-  box-shadow: var(--k-shadow);
+  background: transparent;
   color: var(--k-text);
-  overflow: hidden;
+  overflow: visible;
 }
 .k-dialog--wide {
   width: min(var(--k-dialog-w-wide), calc(100vw - 2 * var(--k-space-5)));
@@ -361,6 +444,16 @@ textarea {
 .k-dialog[open] {
   display: flex;
   flex-direction: column;
+}
+.k-dialog-sheet {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  border-radius: var(--k-radius-lg);
+  background: var(--k-panel-2);
+  box-shadow: var(--k-shadow);
+  overflow: hidden;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
 .k-dialog--inline {
@@ -675,6 +768,12 @@ textarea {
   pointer-events: none;
 }
 
+/* While a panel is dragged (the page marks the body `data-dragging`), the stack is hidden with
+   visibility only: no layout change, and the drag's targets stay clear (drag-and-dock §2.2). */
+body[data-dragging] .k-toasts:not(.k-toasts--inline) {
+  visibility: hidden;
+}
+
 .k-toasts--inline {
   position: static;
   align-items: flex-start;
@@ -827,7 +926,7 @@ button.k-status-item:hover {
   display: inline-flex;
   flex: none;
   align-items: center;
-  width: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
+  width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
 }
 /* ---------- BadgeGroup (look/kit/BadgeGroup.tsx) ---------- */
@@ -842,6 +941,10 @@ button.k-status-item:hover {
   align-items: center;
   /* Not on the text baseline: an empty slot has none, so the line would change with the counts. */
   vertical-align: middle;
+}
+/* In a dock tab: as tall as the tab (so the whole height shows the tooltip), no padding. */
+.k-badge-group--tab {
+  align-self: stretch;
 }
 .k-badge-group .k-tip-anchor {
   flex: 1;

@@ -49,17 +49,6 @@ export const SLEEP_OPT_OUTS: Record<string, SleepOptOut> = {
       "await sleep(350);",
     ],
   },
-  "apps/desktop/test/integration/app-playback.test.ts": {
-    reason:
-      `${MENU_WINDOW} The wait is inside openView (reopens View), so openView is a sleep ` +
-      "helper and its two calls are listed too.",
-    lines: [
-      "const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));",
-      "await sleep(400);",
-      "await openView();",
-      "await openView();",
-    ],
-  },
   "apps/desktop/test/integration/driver.ts": {
     reason:
       "not yet converted (#26): crash-during-render kills the render host delayMs after starting " +

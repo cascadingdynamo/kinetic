@@ -1,22 +1,23 @@
 /* The Dockview side of the layout module (ported from spikes/docking-approach-c). Dockview does
    splits, tabs, sizing, maximise and toJSON/fromJSON; its own drag and drop and floating groups
-   are off. Our KTab is the tab of every group. Two hidden twins of the same size as the dock let
-   us know a result before it happens:
-   - shadow: a candidate layout is loaded into it and measured (plans, previews);
-   - lifted: the layout minus the panel being dragged (Task 8's overlay aims at it).
-   Group ids survive toJSON/fromJSON, so a box measured on a twin matches the real group. */
+   are off. Our KTab is the tab of every group. Where a drop will land is worked out on the pure
+   tree (dock-tree.ts, seams.ts), not measured here: this file gives the drag the live boxes it
+   needs (the area, the tab strips) and slides the groups after a change. */
 import {
   createDockview,
   type DockviewApi,
   type DockviewTheme,
-  type IContentRenderer,
   type ITabRenderer,
   type TabPartInitParameters,
 } from "dockview-core";
+import type { ReactNode } from "react";
 import { motionMs, reducedMotion } from "../look/motion.js";
 import type { PanelVisibility } from "../panels/visibility.js";
+import { type DockTabContentProps, mountTabContent, type TabContent } from "./DockTabContent.js";
+import type { Rect } from "./dock-tree.js";
+import type { Strip } from "./drag.js";
 import { keepScroll } from "./keep-scroll.js";
-import { removePanel, type SerializedLayout } from "./tree.js";
+import type { StripTabs } from "./Overlay.js";
 
 /** Extra wait after the slide before it is finished by hand (a transition that never ends). */
 const SLIDE_GRACE_MS = 180;
@@ -24,12 +25,38 @@ const SLIDE_GRACE_MS = 180;
 /** The running slide of each group element, by the function that cancels it (see slideFrom). */
 const slides = new WeakMap<HTMLElement, () => void>();
 
-/** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var. */
+/** Dockview's look comes from our tokens: `.k-dockview` in layout.css sets every --dv-* var.
+    The gap between groups is the `--k-dock-gap` token, read once when a dock is made (`Dock`). */
 export const THEME: DockviewTheme = {
   name: "kinetic",
   className: "k-dockview",
   colorScheme: "dark",
 };
+
+/** The `--k-dock-gap` token as `el` sees it, in px (0 when it is not set). */
+function dockGap(el: Element): number {
+  const v = Number.parseFloat(getComputedStyle(el).getPropertyValue("--k-dock-gap"));
+  return Number.isFinite(v) && v > 0 ? v : 0;
+}
+
+/** `el`'s content box in window coordinates: the dock lies inside its host's padding. */
+function contentBox(el: Element): { left: number; top: number; width: number; height: number } {
+  const r = el.getBoundingClientRect();
+  const s = getComputedStyle(el);
+  const n = (v: string) => Number.parseFloat(v) || 0;
+  const [l, t, rt, b] = [
+    n(s.paddingLeft) + n(s.borderLeftWidth),
+    n(s.paddingTop) + n(s.borderTopWidth),
+    n(s.paddingRight) + n(s.borderRightWidth),
+    n(s.paddingBottom) + n(s.borderBottomWidth),
+  ];
+  return {
+    left: r.left + l,
+    top: r.top + t,
+    width: Math.max(0, r.width - l - rt),
+    height: Math.max(0, r.height - t - b),
+  };
+}
 
 /** A group's place, in window (client) coordinates. */
 export interface Box {
@@ -49,68 +76,115 @@ export interface TabHooks {
   menu(panelId: string, x: number, y: number): void;
   /** Primary-button press on a tab: the only place a panel drag can start (Task 8). */
   press?(e: PointerEvent, panelId: string, tabEl: HTMLElement): void;
+  /** The panel's tab badge (registry `tabBadge`), or null for none. Read when the tab is made,
+      and again on `onSlotsChange`. */
+  slot?(panelId: string): ReactNode;
+  /** Calls `cb` when what `slot` returns may have changed (the panel registry changed). */
+  onSlotsChange?(cb: () => void): () => void;
 }
 
-const CLOSE_SVG =
-  '<svg class="k-icon k-icon--sm" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" ' +
-  'stroke-linecap="round" aria-hidden="true" focusable="false"><path d="m4 4 8 8M12 4l-8 8"/></svg>';
+/** The accessible name each of our tabs wants on Dockview's `.dv-tab`: its title, then its
+    badge's words ("Live Checks, 2 errors, 3 warnings"). */
+const tabNames = new WeakMap<Element, string>();
 
-/** Our tab. The inert version (twins) draws the same box with no behaviour. */
-class KTab implements ITabRenderer {
+/** The name KTab `el` gives its tab (a test seam). */
+export function tabName(el: Element): string | undefined {
+  return tabNames.get(el);
+}
+
+/** True when `t` is inside a tab's close button: its press and double-click are its own. */
+const inClose = (t: EventTarget | null): boolean =>
+  !!(t as Element | null)?.closest?.(".k-tab-close");
+
+/** Our tab: one React root of kit parts (DockTabContent). */
+export class KTab implements ITabRenderer {
   readonly element = document.createElement("div");
   private offs: (() => void)[] = [];
-  constructor(
-    private readonly inert: boolean,
-    private readonly hooks?: TabHooks,
-  ) {
+  private content: TabContent | null = null;
+  constructor(private readonly hooks?: TabHooks) {
     this.element.className = "k-tab";
-    this.element.innerHTML = `<span class="k-tab-title"></span>`;
-    if (!inert) {
-      const x = document.createElement("button");
-      x.type = "button";
-      x.className = "k-tab-close";
-      x.tabIndex = -1;
-      x.innerHTML = CLOSE_SVG;
-      this.element.append(x);
-    }
   }
 
   init(p: TabPartInitParameters): void {
     const id = p.api.id;
     this.element.dataset.panel = id;
-    const title = this.element.querySelector(".k-tab-title") as HTMLElement;
-    title.textContent = p.title ?? id;
-    if (this.inert) return;
-    const close = this.element.querySelector(".k-tab-close") as HTMLButtonElement;
-    close.setAttribute("aria-label", `Close ${p.title ?? id}`);
-    close.title = "Close";
-    const d = p.api.onDidTitleChange((e) => {
-      title.textContent = e.title;
+    let title = p.title ?? id;
+    let words = "";
+    const name = () => {
+      const n = words ? `${title}, ${words}` : title;
+      tabNames.set(this.element, n);
+      const dv = this.element.parentElement;
+      if (dv?.classList.contains("dv-tab") && dv.getAttribute("aria-label") !== n) {
+        dv.setAttribute("aria-label", n);
+      }
+    };
+    // Dockview names its `.dv-tab` after the title when it makes one (a load; a move wraps this
+    // tab in a new one) and on a rename. Watch only the `.dv-tab` holding this tab (its name, and
+    // this tab leaving it for another) and put the name back right after.
+    let watched: Element | null = null;
+    const names =
+      typeof MutationObserver === "undefined" ? null : new MutationObserver(() => watch());
+    this.offs.push(() => names?.disconnect());
+    const watch = () => {
+      const dv = this.element.parentElement;
+      if (dv !== watched) {
+        names?.disconnect();
+        watched = null;
+        if (dv?.classList.contains("dv-tab")) {
+          names?.observe(dv, {
+            attributes: true,
+            attributeFilter: ["aria-label"],
+            childList: true,
+          });
+          watched = dv;
+        }
+      }
+      name();
+    };
+    let slot = this.hooks?.slot?.(id) ?? null;
+    const onWords = (w: string) => {
+      words = w;
+      name();
+    };
+    const props = (): DockTabContentProps => ({
+      panelId: id,
+      title,
+      onClose: () => p.api.close(),
+      slot,
+      onWords,
     });
+    name();
+    this.content = mountTabContent(this.element, props());
+    // Dockview puts the tab in its `.dv-tab` right after init
+    queueMicrotask(watch);
+    const d = p.api.onDidTitleChange((e) => {
+      title = e.title;
+      this.content?.update(props());
+      name();
+    });
+    this.offs.push(() => d.dispose());
+    const offSlots = this.hooks?.onSlotsChange?.(() => {
+      slot = this.hooks?.slot?.(id) ?? null;
+      this.content?.update(props());
+    });
+    if (offSlots) this.offs.push(offSlots);
     const on = <K extends keyof HTMLElementEventMap>(
-      el: HTMLElement,
       type: K,
       fn: (e: HTMLElementEventMap[K]) => void,
     ) => {
-      el.addEventListener(type, fn);
-      this.offs.push(() => el.removeEventListener(type, fn));
+      this.element.addEventListener(type, fn);
+      this.offs.push(() => this.element.removeEventListener(type, fn));
     };
-    this.offs.push(() => d.dispose());
-    on(close, "pointerdown", (e) => e.stopPropagation());
-    on(close, "click", (e) => {
-      e.stopPropagation();
-      p.api.close();
+    on("pointerdown", (e) => {
+      if (e.button === 0 && !inClose(e.target)) this.hooks?.press?.(e, id, this.element);
     });
-    on(this.element, "pointerdown", (e) => {
-      if (e.button === 0) this.hooks?.press?.(e, id, this.element);
-    });
-    on(this.element, "contextmenu", (e) => {
+    on("contextmenu", (e) => {
       e.preventDefault();
       e.stopPropagation();
       this.hooks?.menu(id, e.clientX, e.clientY);
     });
-    on(this.element, "dblclick", (e) => {
-      if ((e.target as Element).closest(".k-tab-close")) return;
+    on("dblclick", (e) => {
+      if (inClose(e.target)) return;
       const g = p.api.group;
       if (g.api.isMaximized()) p.containerApi.exitMaximizedGroup();
       else g.api.maximize();
@@ -120,20 +194,10 @@ class KTab implements ITabRenderer {
   dispose(): void {
     for (const off of this.offs) off();
     this.offs = [];
+    tabNames.delete(this.element);
+    this.content?.dispose();
+    this.content = null;
   }
-}
-
-const inertContent = (): IContentRenderer => ({
-  element: document.createElement("div"),
-  init() {},
-});
-
-function twin(className: string): HTMLElement {
-  const el = document.createElement("div");
-  el.className = `k-dock-twin ${className}`;
-  el.setAttribute("aria-hidden", "true");
-  document.body.append(el);
-  return el;
 }
 
 const R = (el: Element) => el.getBoundingClientRect();
@@ -144,21 +208,22 @@ export interface DockOptions {
   tabs: TabHooks;
 }
 
+/** A group's tab strip as the drag reads it at pick-up: its box, each tab's middle (the drag's
+    hit test) and each of our tabs with its box (the overlay's chip and the tabs making room). */
+export type StripBox = Strip & StripTabs;
+
 export class Dock {
   readonly api: DockviewApi;
-  private shadow: DockviewApi | null = null;
-  private lifted: DockviewApi | null = null;
-  private shadowEl: HTMLElement | null = null;
-  private liftedEl: HTMLElement | null = null;
 
   constructor(
     readonly el: HTMLElement,
     opts: DockOptions,
   ) {
+    this.theme = { ...THEME, gap: dockGap(el) };
     this.api = createDockview(el, {
       disableDnd: true, // Dockview never runs a drag; we do (Task 8)
       disableFloatingGroups: true, // and its Shift-drag-to-float must never fire
-      theme: THEME,
+      theme: this.theme,
       createComponent: ({ name }) => {
         const element = document.createElement("div");
         element.className = "k-panel-host";
@@ -204,7 +269,7 @@ export class Dock {
           },
         };
       },
-      createTabComponent: () => new KTab(false, opts.tabs),
+      createTabComponent: () => new KTab(opts.tabs),
       defaultTabComponent: "k",
     });
     el.addEventListener("dblclick", this.onDoubleClick);
@@ -219,6 +284,43 @@ export class Dock {
       opts.tabs.menu(id, r.left, r.bottom);
     };
     el.addEventListener("keydown", this.onKey);
+    // Delete or Backspace on a focused tab closes it (Dockview's tablist), once per press, and
+    // Dockview moves focus to a neighbouring tab in the strip. On a group's last tab there is none, and focus
+    // would fall to the page: close it here instead and focus the nearest group's shown tab.
+    this.onDelete = (e: KeyboardEvent) => {
+      if (e.key !== "Delete" && e.key !== "Backspace") return;
+      const tabEl =
+        e.target instanceof HTMLElement && e.target.matches(".dv-tab") ? e.target : null;
+      // A held key closes one tab, not the dock: focus moves on to the next tab after each
+      // close, so a repeat would close that one too (Dockview's own handler included).
+      if (tabEl && e.repeat) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
+      const id = tabEl?.querySelector<HTMLElement>(".k-tab")?.dataset.panel;
+      const panel = id === undefined ? undefined : this.api.getPanel(id);
+      if (!panel) return;
+      if (panel.group.panels.length !== 1) return; // Dockview handles a stacked tab
+      e.preventDefault();
+      e.stopPropagation();
+      const centre = (g: { element: HTMLElement }) => {
+        const r = R(g.element);
+        return [r.left + r.width / 2, r.top + r.height / 2] as const;
+      };
+      const [x, y] = centre(panel.group);
+      const others = this.api.groups
+        .filter((g) => g !== panel.group)
+        .map((g) => {
+          const [gx, gy] = centre(g);
+          return { id: g.id, d: Math.hypot(gx - x, gy - y) };
+        })
+        .sort((a, b) => a.d - b.d);
+      panel.api.close();
+      const near = others.map((o) => this.api.getGroup(o.id)).find((g) => g?.activePanel);
+      if (near?.activePanel) this.focusShownTab(near.activePanel.id);
+    };
+    el.addEventListener("keydown", this.onDelete, true);
     // A mouse click on a tab does not focus it: a focused dockview tab keeps Space, Enter,
     // arrows, Home/End and Delete for itself, so playback keys would stop working after an
     // ordinary click. Tab and the keyboard still reach the tabs.
@@ -230,67 +332,58 @@ export class Dock {
 
   private readonly onMouseDown: (e: MouseEvent) => void;
 
+  /** THEME with the gap read from the token at construction. */
+  private readonly theme: DockviewTheme;
+
   private readonly onKey: (e: KeyboardEvent) => void;
+
+  private readonly onDelete: (e: KeyboardEvent) => void;
+
+  /** Keyboard focus on panel `panelId`'s tab (Dockview's `.dv-tab`, where the focus ring is),
+      on the next frame if the tab is not in the DOM yet. */
+  private focusShownTab(panelId: string, retry = true): void {
+    const tab = this.el
+      .querySelector(`.k-tab[data-panel="${CSS.escape(panelId)}"]`)
+      ?.closest<HTMLElement>(".dv-tab");
+    if (tab) tab.focus({ preventScroll: true });
+    else if (retry) requestAnimationFrame(() => this.focusShownTab(panelId, false));
+  }
 
   dispose(): void {
     this.el.removeEventListener("dblclick", this.onDoubleClick);
     this.el.removeEventListener("keydown", this.onKey);
+    this.el.removeEventListener("keydown", this.onDelete, true);
     this.el.removeEventListener("mousedown", this.onMouseDown);
     this.api.dispose();
-    this.shadow?.dispose();
-    this.lifted?.dispose();
-    this.shadowEl?.remove();
-    this.liftedEl?.remove();
   }
 
+  /** The gap between groups, in px (`--k-dock-gap`, read when the dock was made). */
+  gap(): number {
+    return this.theme.gap ?? 0;
+  }
+
+  /** The size Dockview lays out at: the host's content box (inside the gutter at its edges). */
   size(): { width: number; height: number } {
-    const r = R(this.el);
+    const r = contentBox(this.el);
     return { width: r.width, height: r.height };
   }
 
-  /** A twin placed exactly over the dock and laid out at its size. */
-  private twinApi(which: "shadow" | "lifted"): { api: DockviewApi; el: HTMLElement } {
-    let el = which === "shadow" ? this.shadowEl : this.liftedEl;
-    if (!el) {
-      el = twin(`k-dock-twin--${which}`);
-      if (which === "shadow") this.shadowEl = el;
-      else this.liftedEl = el;
-    }
-    const d = R(this.el);
-    Object.assign(el.style, {
-      left: `${d.left}px`,
-      top: `${d.top}px`,
-      width: `${d.width}px`,
-      height: `${d.height}px`,
-    });
-    let api = which === "shadow" ? this.shadow : this.lifted;
-    if (!api) {
-      api = createDockview(el, {
-        disableDnd: true,
-        disableFloatingGroups: true,
-        theme: THEME,
-        createComponent: inertContent,
-        createTabComponent: () => new KTab(true),
-        defaultTabComponent: "k",
-      });
-      if (which === "shadow") this.shadow = api;
-      else this.lifted = api;
-    }
-    api.layout(d.width, d.height, true);
-    return { api, el };
+  /** Where the groups lie, in window coordinates: the host's content box. The area for
+      `layoutRects` and the seam planner. */
+  area(): { x: number; y: number; w: number; h: number } {
+    const r = contentBox(this.el);
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
   }
 
-  /** Boxes of every group of `api` (hosted in `host`), mapped onto the real dock. */
-  private boxesOf(api: DockviewApi, host: HTMLElement, moved?: string): Box[] {
-    const h = R(host);
-    const d = R(this.el);
-    return api.groups.map((g) => {
+  /** Every group's box, in window coordinates, with its panels in tab order. */
+  currentBoxes(moved?: string): Box[] {
+    return this.api.groups.map((g) => {
       const r = R(g.element);
       const panels = g.panels.map((p) => p.id);
       return {
         group: g.id,
-        x: r.left - h.left + d.left,
-        y: r.top - h.top + d.top,
+        x: r.left,
+        y: r.top,
         w: r.width,
         h: r.height,
         panels,
@@ -299,35 +392,22 @@ export class Dock {
     });
   }
 
-  currentBoxes(moved?: string): Box[] {
-    return this.boxesOf(this.api, this.el, moved);
-  }
-
-  /** Loads `j` into the shadow twin and measures it. */
-  measure(j: SerializedLayout, moved?: string): Box[] {
-    const { api, el } = this.twinApi("shadow");
-    api.fromJSON(j);
-    return this.boxesOf(api, el, moved);
-  }
-
-  /** Measures `snap` with `panelId` stacked into group `groupId` (at `index`, or last). */
-  measureStack(
-    snap: SerializedLayout,
-    panelId: string,
-    groupId: string,
-    index?: number,
-  ): Box[] | null {
-    const { api, el } = this.twinApi("shadow");
-    api.fromJSON(snap);
-    if (!stackInto(api, panelId, groupId, index)) return null;
-    return this.boxesOf(api, el, panelId);
-  }
-
-  /** The layout without `panelId`, measured on the lifted twin (what a drag aims at). */
-  lift(panelId: string): Box[] {
-    const { api, el } = this.twinApi("lifted");
-    api.fromJSON(removePanel(this.api.toJSON(), panelId));
-    return this.boxesOf(api, el);
+  /** Every group's tab strip, in window coordinates (read at a drag's pick-up). */
+  strips(): StripBox[] {
+    const out: StripBox[] = [];
+    for (const g of this.api.groups) {
+      const head = g.element.querySelector(":scope > .dv-tabs-and-actions-container");
+      if (!head) continue;
+      const rect = box(R(head));
+      const tabs: StripBox["tabs"] = [];
+      // the whole tab cell makes room (its underline and hover go with it); moving only our
+      // .k-tab inside it would cut the label off at the cell's edge
+      for (const dv of head.querySelectorAll<HTMLElement>(".dv-tab")) {
+        if (dv.querySelector(":scope > .k-tab")) tabs.push({ el: dv, rect: box(R(dv)) });
+      }
+      out.push({ group: g.id, rect, mids: tabs.map((t) => t.rect.x + t.rect.w / 2), tabs });
+    }
+    return out;
   }
 
   /** Stacks a panel of the real dock into a group (public API: panel.api.moveTo). */
@@ -344,10 +424,15 @@ export class Dock {
     return m;
   }
 
-  /** FLIP: after a change, slide every group from where its panels were (the --k-dur token). */
-  slideFrom(before: Map<string, DOMRect>, movedId: string): void {
+  /** FLIP: after a change, slide every group from where its panels were (the --k-dur token).
+      Group `fresh` (a group the change made) fades in where it is instead. */
+  slideFrom(before: Map<string, DOMRect>, movedId: string, fresh?: string): void {
     if (reducedMotion()) return;
     for (const g of this.api.groups) {
+      if (g.id === fresh) {
+        fadeIn(g.element);
+        continue;
+      }
       const ids = g.panels.map((p) => p.id);
       const key = ids.find((id) => id !== movedId) ?? ids[0];
       const o = key === undefined ? undefined : before.get(key);
@@ -394,6 +479,21 @@ export class Dock {
     const sash = (e.target as Element | null)?.closest?.(".dv-sash");
     if (sash instanceof HTMLElement) evenSash(sash);
   };
+}
+
+const box = (r: DOMRect): Rect => ({ x: r.left, y: r.top, w: r.width, h: r.height });
+
+/** A new group fades in (`k-fresh`, the --k-dur token); the class goes when it has. */
+function fadeIn(el: HTMLElement): void {
+  const done = (e: AnimationEvent) => {
+    if (e.target !== el) return;
+    el.removeEventListener("animationend", done);
+    el.classList.remove("k-fresh");
+  };
+  el.classList.remove("k-fresh");
+  void el.offsetWidth; // a fresh start if it was still fading
+  el.addEventListener("animationend", done);
+  el.classList.add("k-fresh");
 }
 
 function stackInto(api: DockviewApi, panelId: string, groupId: string, index?: number): boolean {

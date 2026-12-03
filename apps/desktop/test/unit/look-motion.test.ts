@@ -29,7 +29,6 @@ const TOKENS = join(UI_DIR, "look", "tokens.css");
 /** Every `*_MS` constant in src/ui is a timer: what it waits for. None of them is motion. */
 const TIMERS: Record<string, string> = {
   HOVER_DELAY_MS: "how long the pointer rests on a control before its tooltip opens",
-  COMPASS_DELAY_MS: "how long a dragged panel hovers a panel before its drop compass opens",
   DROP_HOLD_MS: "how long playback holds a dropped frame before it shows a new one",
   TOAST_MS: "how long a toast stays before it dismisses itself",
   AUTOSAVE_MS: "how long after the last edit before the project is saved",
@@ -39,6 +38,7 @@ const TIMERS: Record<string, string> = {
   SNAP_GRACE_MS: "wait after the ghost's snap-back transition before it is removed",
   ANNOUNCE_GAP_MS: "least time between two screen-reader announcements of a changing text",
   SLIDE_GRACE_MS: "fallback if transitionend never fires after a panel slide",
+  FRESH_WAIT_MS: "how long the Safe Zones menu waits for the library's fresh list before it opens",
 };
 
 const read = (f: string): string => readFileSync(f, "utf8");

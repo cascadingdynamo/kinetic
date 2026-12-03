@@ -224,3 +224,32 @@ describe("clampBounds", () => {
     expect(b.width).toBe(800);
   });
 });
+
+describe("safeZonesShowOptional (remembered with the layout, not a registry setting)", () => {
+  it("defaults to true", () => {
+    expect(DEFAULT_SETTINGS.safeZonesShowOptional).toBe(true);
+  });
+
+  it("an old settings.json without it parses, keeps its values and gets true", async () => {
+    const old = { version: 1, uiScale: 1.25, layout: { grid: 1 }, recent: ["/p"] };
+    writeFileSync(join(dir, "settings.json"), JSON.stringify(old));
+    const r = await SettingsStore.load(dir);
+    expect(r.notice).toBeUndefined();
+    expect(r.store.get()).toMatchObject({ ...old, safeZonesShowOptional: true });
+  });
+
+  it("a stored false survives a reload", async () => {
+    const a = await SettingsStore.load(dir);
+    await a.store.update({ safeZonesShowOptional: false });
+    const b = await SettingsStore.load(dir);
+    expect(b.store.get().safeZonesShowOptional).toBe(false);
+  });
+
+  it("a value that isn't true or false is refused and changes nothing", async () => {
+    const { store } = await SettingsStore.load(dir);
+    await expect(
+      store.update({ safeZonesShowOptional: "no" as unknown as boolean }),
+    ).rejects.toThrow();
+    expect(store.get().safeZonesShowOptional).toBe(true);
+  });
+});
