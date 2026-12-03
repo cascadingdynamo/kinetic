@@ -168,7 +168,7 @@ Full editing of `components/**` (and `components/lib/`) with CodeMirror 6: TypeS
 - **Which file:** the selected clip's component, unless the panel has focus or unsaved typing; a file list switches files and can create, rename and delete component files (each one history entry).
 - **Saving and history:** typed text is written after a short pause and when focus leaves (about half a second after typing stops, and on blur; [owner](#owner-answers-2026-12-03)); each write is one code entry in the shared history. While the panel has focus, Ctrl+Z is the editor's own fine-grained undo (like any text field); elsewhere Ctrl+Z steps through the shared history, and an undo that changes an open file updates the editor in place, cursor kept.
 - **Errors at the line:** esbuild errors and render errors with a location show in the gutter and in Live Checks; the last good build keeps rendering (§7.5). #15's grace period keeps errors about the line being typed quiet until the pause.
-- **Another editor at the same time:** a change on disk to the open file with no unsaved typing reloads in place (an outside entry). With unsaved typing, the plan follows the owner's answer (recommended: merge if they touched different lines; otherwise keep the other editor's version and keep your typing one Undo away, with a notice).
+- **Another editor at the same time:** a change on disk to the open file with no unsaved typing reloads in place (an outside entry). With unsaved typing: if they touched different lines both are kept; otherwise the other editor's version stays and your typing is one Undo away, with a notice ([owner](#owner-answers-2026-12-03)).
 - "Open in editor" (the existing editor command) stays.
 
 ## 11. The optional items not covered above
