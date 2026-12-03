@@ -289,11 +289,11 @@ function planOf(tree: DockTree, panelId: string, drop: Drop): (Plan & { shape: s
     and its clamp to a raised minimum takes the px where it likes: neither is what the plan drew.)
     `base`, the tree the drop was planned on (a menu's, a drag's): when the dock is no longer
     that tree, nothing is done. A chip still drawn (a drop through `applyDrop` mid-drag) is
-    taken away first, so no tab is moved over for it while the tabs move and are measured. Then the groups slide (a new group fades
-    in), the moved panel's group is made active, its tab gets the keyboard focus when the move
-    came from the keyboard (`via`), and the result sentence is announced. Returns where the
-    moved tab is drawn now (for the ghost to fly to; null when it isn't drawn yet), or null when
-    the drop can't be done. */
+    taken away first, so no tab is moved over for it while the tabs move and are measured. Then
+    the groups slide (a new group fades in), the moved panel's group is made active, its tab gets
+    the keyboard focus when the move came from the keyboard (`via`), and the result sentence is
+    announced. Returns where the moved tab is drawn now (for the ghost to fly to; null when it
+    isn't drawn yet), or null when the drop can't be done. */
 function doDrop(
   panelId: string,
   drop: Drop,
