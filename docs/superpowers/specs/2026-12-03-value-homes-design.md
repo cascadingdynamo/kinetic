@@ -63,13 +63,19 @@ modular).
 
 ### Concepts
 
-- **Value kind** — a named kind of value a command can ask for: `frame` first. A kind owns how the
-  value is parsed, formatted and edited (which kit field, with which options), so the home and the
-  quick box behave the same. Built-in kinds are bare ids (`frame`); extension kinds are
+- **Value type** — what a value is and how it is typed: parse, format, bounds and the kit field's
+  options. Shared by every kind of that type, so the home and the quick box behave the same:
+  `frame` first; later number, text, colour (`defineValueType`). (Controller ruling, 2026-12-03:
+  "what kind of value" is split from "what it means".)
+- **Value kind** — what a value means, which a command can ask for: `playhead` first. A kind
+  names its type and its one home, so several commands that edit the same meaning land in the
+  same place, while kinds sharing a type (`playhead`, `inPoint`, `clipStart`, all `frame`) keep
+  their own homes. Built-in kinds are bare ids (`playhead`); extension kinds are
   `<owner>.<name>`.
 - **Home** — the one in-place field that commands use for a kind. A kind declares its home as a
-  panel id. The `frame` home is the Preview's frame number (the Transport's readout).
-- **Host** — a mounted field that can open its edit mode for a kind. The home's panel registers a
+  panel id. The `playhead` home is the Preview's frame number (the Transport's readout).
+- **Host** — a mounted field that can open its edit mode for a kind, given the command's request
+  (its title and apply), so it applies and announces exactly as the box would. The home's panel registers a
   host while its field is mounted. (Other panels may show the same kind without registering as
   host; a click on them still edits in place, as normal kit behaviour.)
 - **Quick box** — a small input in the palette's place (top of the window, same Dialog as the
@@ -95,15 +101,15 @@ on screen they are unavailable (existing `when`: the shortcut does nothing, the 
 as it lists any unavailable command today). This is the same rule, written down so new commands
 pick one of the two shapes on purpose.
 
-### The first kind: `frame`
+### The first type and kind: `frame` and `playhead`
 
-- Value: an integer frame in `0 … last`, parsed and formatted through the shared time format
+- Type `frame`: an integer frame in `0 … last`, parsed and formatted through the shared time format
   (`kinetic.editing.timeFormat`, Task 10: seconds / timecode / frames; input accepts `1.5s`,
   `00:00:01:15`, `45`). Until Task 10 lands, frames only.
-- Home: the Preview's frame number. The Transport registers the host while mounted (replacing
-  today's `onFrameEditRequest`).
+- Kind `playhead` (type `frame`, owner `kinetic`): home the Preview's frame number. The Transport
+  registers the host while mounted (replacing today's `onFrameEditRequest`).
 - Apply: the same as today's frame editor (pause on edit, set frame).
-- G (`playback.goTo`) calls `requestValue("frame", …)` instead of `requestFrameEdit()`.
+- G (`playback.goTo`) calls `requestValue("playhead", …)` instead of `requestFrameEdit()`.
 
 ### Where it lives
 
@@ -137,23 +143,25 @@ alongside the next batch of window-2 controls.
 - Timeline open with its own time readout (once Task 10 lands): G still uses the Preview or the box,
   never the Timeline.
 - A panel-bound command with its panel closed does nothing on its shortcut.
-- Kind registry: duplicate kind ids rejected; an extension cannot claim a built-in kind's home.
+- Kind registry: duplicate kind and type ids rejected; an extension cannot claim a built-in kind's home.
 
 ## Consistency: which commands use this (owner, 2026-12-03)
 
 Every command that edits one value is a value request; every command that only means something
 with its panel open declares `needsPanel`. Nothing else may open a panel's editor directly.
 
-| Command | Kind of value | Home | When |
-|---|---|---|---|
-| Go to frame (G) | `frame` | Preview frame number | now |
-| Set in / out point to a typed time | `frame` | scrub bar brackets | M3 |
-| Rename clip (F2) | `clipName` | Inspector name | M3 |
-| Set clip start / length | `frame` | Inspector | M3 |
-| Set a selected clip's property by keyboard | that property | its Inspector row | M3 |
-| Preview zoom to a typed % | `zoom` | Preview zoom control | M3 |
-| Plugin values | `<owner>.<name>` | the plugin's panel | when needed |
-| Go to line, Timeline zoom | — | `needsPanel` | panel-bound |
+| Command | Kind (meaning) | Type | Home | When |
+|---|---|---|---|---|
+| Go to frame (G) | `playhead` | `frame` | Preview frame number | now |
+| Set in point to a typed time | `inPoint` | `frame` | scrub bar bracket | M3 |
+| Set out point to a typed time | `outPoint` | `frame` | scrub bar bracket | M3 |
+| Set clip start | `clipStart` | `frame` | Inspector | M3 |
+| Set clip length | `clipLength` | `frame` | Inspector | M3 |
+| Rename clip (F2) | `clipName` | text | Inspector name | M3 |
+| Set a selected clip's property by keyboard | `propertyValue` | that property's | its Inspector row | M3 |
+| Preview zoom to a typed % | `previewZoom` | number | Preview zoom control | M3 |
+| Plugin values | `<owner>.<name>` | any type | the plugin's panel | when needed |
+| Go to line, Timeline zoom | — | — | `needsPanel` | panel-bound |
 
 A guard test lists every registered command and fails if one calls a panel's internal editor
 opener instead of `requestValue` (the opener is not exported outside its panel).
@@ -181,7 +189,7 @@ small field in a corner without them noticing. So:
 1. **"On screen" is one layout query.** Add `layout.isPanelOnScreen(id)` in `layout/api.ts`: false for a closed panel, a background tab, a group hidden behind another maximized group, and a panel hidden by focus mode. Today's `usePanelVisible()` only knows tab visibility; extend `panels/visibility.ts` if needed so both agree. Changes to `layout/api.ts` and `visibility.ts` are in scope.
 2. **Preview fullscreen:** "on screen" means the home field is actually showing. If the fullscreen Preview shows the frame readout, G edits it in place; if not, the quick box. The builder checks which it is today.
 3. **Narrow Preview:** today the frame editor opens over the timecode when the number is hidden; that is an overlay (no shift) and counts as in place. With no project open the command is unavailable, as today.
-4. **One copy of the field logic.** The `frame` kind owns parsing, formatting, bounds (`0 … last`, from the store's fps and duration) and the error words (`preview.frame.invalid.*`). The Transport's frame readout is refactored to use the kind's definition; it keeps only its look and placement.
+4. **One copy of the field logic.** The `frame` type owns parsing, formatting, bounds (`0 … last`, from the store's fps and duration) and the error words (`preview.frame.invalid.*`). The Transport's frame readout is refactored to use the type's definition (through the one `fieldParse` adapter the box uses too); it keeps only its look and placement.
 5. **Quick box field:** the kind's `InlineNumber`, opened into edit mode on mount through its existing `edit()` handle; no new kit mode. Only if that proves impossible may the kit gain an always-editing mode (with kit snapshots updated).
 6. **Overlay slot:** `overlays.ts` gains a `value` entry carrying the request (kind, title, apply). G while another overlay or dialog is open does nothing, like other commands. Closing the box puts focus back where it was, as the palette's dialog does.
 7. **Starting content:** the current value, formatted, all selected.

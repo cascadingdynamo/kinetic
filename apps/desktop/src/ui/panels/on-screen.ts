@@ -1,5 +1,6 @@
 /**
- * Whether a panel is on screen, as the registries ask it (value homes, panel-bound commands). The
+ * Whether a panel is on screen, as the registries ask it (value homes, panel-bound commands):
+ * the registries' channel. UI code that re-renders on a change uses `layout.onScreenChange`. The
  * layout module answers (`layout.isPanelOnScreen`, installed by `api.ts`) and calls
  * `screenChanged` whenever an answer may have flipped. Kept apart from `api.ts` and free of the
  * dock and the DOM, so the registries that read it stay free of them too, and unit tests put in

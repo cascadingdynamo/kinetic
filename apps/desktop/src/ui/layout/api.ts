@@ -8,7 +8,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { isTextEntry } from "../commands/registry.js";
+import { notifyAll } from "../listeners.js";
 import { lastModality } from "../look/kit/focus-modality.js";
+import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
@@ -35,7 +37,6 @@ import {
 } from "./drag.js";
 import { describe } from "./drop-words.js";
 import { createOverlay, EMPTY_VIEW, type Overlay } from "./Overlay.js";
-import { screenChanged, setOnScreenQuery } from "./on-screen.js";
 import { BUILT_IN_PRESETS, isBuiltInPreset, presetLayout } from "./presets.js";
 import { type Drop, planTab } from "./seams.js";
 import { TabMenu, type TabMenuItem } from "./TabMenu.js";
@@ -89,8 +90,9 @@ const changeListeners = new Set<() => void>();
 const screenListeners = new Set<() => void>();
 /** The panel covering the whole window (Preview fullscreen), or null. */
 let covering: string | null = null;
+/** Tells the UI's listeners, then the registries'. One that throws stops neither (reported once). */
 const fireScreen = () => {
-  for (const cb of screenListeners) cb();
+  notifyAll(screenListeners, "layout.onScreenChange listener");
   screenChanged();
 };
 const presetListeners = new Set<() => void>();
@@ -779,6 +781,8 @@ export const layout = {
     dock = null;
     covering = null;
     screenListeners.clear();
+    // no dock: every panel is off screen now (the registries' listeners outlive the dock)
+    screenChanged();
   },
 
   /** Opens the move chooser for `panelId` (default: the panel whose tab has the keyboard, else

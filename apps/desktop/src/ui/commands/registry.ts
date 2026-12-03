@@ -6,9 +6,9 @@
 
 import { t, type UiText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
-import { isOnScreen, subscribeOnScreen } from "../layout/on-screen.js";
 import { reportListener } from "../listeners.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
+import { isOnScreen, subscribeOnScreen } from "../panels/on-screen.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
 /**

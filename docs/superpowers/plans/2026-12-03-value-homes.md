@@ -68,6 +68,7 @@ Each line's test is in the owning task (Tasks 2 and 4).
   - `registerValueHost(kindId: string, host: { panelId: string; open(): void }): () => void`
   - `requestValue<T>(kindId: string, req: { title: UiText<"title">; apply(v: T): void }): "home" | "box" | "none"` — "none" when `current()` is null (no project).
   - `useValueRequest()` hook for the box: the pending request or null.
+  - Revised in review (fix round 1, as built): parse/format/field moved to **value types** (`ValueType<T> = { id; field(); format(v); parse(text) }`, `defineValueType`, one `fieldParse(type)` adapter; the field is `Pick<InlineNumberProps, "min" | "max" | "digits">` plus its error pair); a kind is `{ id; owner; home; type: typeId; current() }`; `ValueHost.open(req)` receives the request; titles are `Text<"menu" | "title">`. `apps/desktop/src/ui/values/registry.ts` is the reference.
 
 - [ ] **Step 1: Failing tests**: home on screen → `open()` called, returns "home"; home registered but not on screen → overlay "value" set, returns "box"; no host → "box"; focus elsewhere never changes the answer (call twice with different `document.activeElement`); duplicate kind rejected; `acme.speed` with home `other.panel` rejected; dot-less id via `defineValueKind` rejected; a host whose dispose ran is never called; a host whose `open` throws → falls back to the box and logs once (Review Focus 5); a second `requestValue` while the box is open replaces the request, never stacks (Review Focus 3); `needsPanel: "x"` command unavailable while `isPanelOnScreen("x")` is false.
 - [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/values.test.ts` → fail.
@@ -85,7 +86,7 @@ Each line's test is in the owning task (Tasks 2 and 4).
 - Test: `apps/desktop/test/integration/app-values.test.ts` (new), kit/look guards via `npm run check:fast`
 
 **Interfaces:**
-- Consumes: `useValueRequest`, `ValueKind` (Task 2); the kit `Dialog` the palette uses and `InlineNumber` opened through its `edit()` handle.
+- Consumes: `useValueRequest` (`{ kind, type, title, apply }`), `fieldParse` (Task 2); the kit `Dialog` the palette uses and `InlineNumber` opened through its `edit()` handle.
 - Produces: `<QuickValue />` mounted once in the shell.
 
 - [ ] **Step 1: Failing real-window tests** (with a test kind registered by the test hook): box opens with the current value formatted and fully selected; Enter applies the parsed value and closes; Esc and click-outside apply nothing and close; invalid text shows the field's normal error and keeps the box open; focus returns to the element focused before; the box and the palette never show together; the page layout (all panel rects) is identical before, during and after.
@@ -94,18 +95,18 @@ Each line's test is in the owning task (Tasks 2 and 4).
 - [ ] **Step 4: Run** → pass; kit snapshots unaffected (`npm run kit:snapshots`).
 - [ ] **Step 5: Commit** `feat(values): the quick box`.
 
-### Task 4: The `frame` kind, the Preview as its home, G
+### Task 4: The `frame` type, the `playhead` kind with the Preview as its home, G
 
 **Risk:** Medium. Changes a shipped shortcut's behaviour and refactors the Transport's field.
 
 **Files:**
-- Create: `apps/desktop/src/ui/panels/preview/frame-kind.ts`, `docs/decisions/00NN-value-homes.md` (next free number at merge time; copy 0001 as template)
-- Modify: `apps/desktop/src/ui/panels/preview/Transport.tsx` (uses the kind; registers the host), `commands.ts` (`playback.goTo` → `requestValue("frame", …)`), delete `frame-edit.ts`; `CLAUDE.md` (Extension points row "A command that edits a value shown in a panel → **Value homes** (`apps/desktop/src/ui/values/`)" and a How-to line); `docs/guide/app-shell.md` (commands section: value requests and `needsPanel`)
+- Create: `apps/desktop/src/ui/panels/preview/frame-kind.ts` (the `frame` type and the `playhead` kind), `docs/decisions/00NN-value-homes.md` (next free number at merge time; copy 0001 as template)
+- Modify: `apps/desktop/src/ui/panels/preview/Transport.tsx` (uses the kind; registers the host), `commands.ts` (`playback.goTo` → `requestValue("playhead", …)`), delete `frame-edit.ts`; `CLAUDE.md` (Extension points row "A command that edits a value shown in a panel → **Value homes** (`apps/desktop/src/ui/values/`)" and a How-to line); `docs/guide/app-shell.md` (commands section: value requests and `needsPanel`)
 - Test: `apps/desktop/test/integration/app-values.test.ts`, existing Preview/transport tests stay green unchanged
 
 **Interfaces:**
 - Consumes: Tasks 1–3. The parser: today's `parseFrameInput(text, { fps, last })` from `frame-input.ts`; if Task 10 of the M3 plan (`parseTime` in `apps/desktop/src/shared/time-format.ts`) is on main when this branch merges main, use `parseTime` instead — the kind is the only caller either way.
-- Produces: built-in kind `frame` (integer, `0 … last`, home `preview`, owner `kinetic`).
+- Produces: built-in value type `frame` (`defineValueType`: integer, field `{ min: 0, max: last, digits, error: preview.frame.invalid.* }`, parse/format through the parser above) and built-in kind `playhead` (`defineBuiltInValueKind`: type `frame`, home `preview`, owner `kinetic`). The Transport registers a `ValueHost` whose `open(req)` opens its `InlineNumber` and commits through `req.apply`, announcing "<req.title>, editing"; its field and the box both read with `fieldParse(frameType)`.
 
 - [ ] **Step 1: Failing tests**: Preview on screen → G opens its frame number in place (existing behaviour); Preview closed / background tab / other group maximized / hidden by focus mode → G opens the box and `layout.serialize()` is equal before and after; typing `45` + Enter in the box goes to frame 45; Preview fullscreen → in place if the readout shows (Task 1's answer); a dialog open → G does nothing; no project → G unavailable; box open, then the Preview is opened from the View menu → only the box edits (Review Focus 1); box open, project closed → box closes, nothing applied (Review Focus 2).
 - [ ] **Step 1b: Failing tests for attention and consistency**: a command-opened home field shows the editing ring with the cue class for ≤ 300 ms and a click-opened one does not; with `prefers-reduced-motion: reduce` emulated, no animation runs (computed `animation-name` is `none`); the cue's CSS animates only `opacity` (assert the keyframes' properties); the box and the home field announce the same accessible description ("<title>, editing"); a unit guard iterates every registered command and fails if any imports a panel's internal editor opener (the Transport's opener is module-private; test by `npm run arch` rule or an import scan).

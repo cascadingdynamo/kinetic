@@ -1,97 +1,133 @@
 /**
- * Value homes: the one way a command asks for a value (G's frame first). Each kind of value names
- * one home, a panel whose field the command edits in place; while that panel is not on screen the
- * quick value box asks instead (the palette's place, the same field). Which one depends only on
- * whether the home's panel is on screen, never on focus or click history, and nothing ever opens,
- * reveals or re-tabs a panel. Design: docs/superpowers/specs/2026-12-03-value-homes-design.md.
+ * Value homes: the one way a command asks for a value (Go to frame first). Two layers:
  *
- * Ownership: a built-in kind has a bare id (`frame`) and a built-in panel as home, and is defined
- * only through `defineBuiltInValueKind` (core code; the extension API never offers it). Any other
- * kind is `<owner>.<name>`, with a home panel of the same owner (`<owner>.…`).
+ * - A **value type** says what a value is and how it is typed: parse, format and the kit field's
+ *   options (`frame` now; later number, text, colour). Types are shared: many kinds use `frame`.
+ * - A **value kind** says what a value means (`playhead`, `inPoint`, `clipStart`), which type it
+ *   is, and its one **home**: the panel whose field commands edit in place. While that panel is
+ *   not on screen the quick value box asks instead (the palette's place, the same field).
+ *
+ * Which of the two answers depends only on whether the home's panel is on screen, never on focus
+ * or click history, and nothing ever opens, reveals or re-tabs a panel.
+ * Design: docs/superpowers/specs/2026-12-03-value-homes-design.md.
+ *
+ * Ownership: a built-in kind has a bare id (`playhead`) and a built-in panel as home, and is
+ * defined only through `defineBuiltInValueKind` (core code). Any other kind is `<owner>.<name>`
+ * with a home panel id starting `<owner>.`. Panel ownership is read from the id prefix alone:
+ * `own()` in `apps/desktop/src/ui/extension-api/host.ts` makes every extension panel id start
+ * with its owner. None of this is on the extension API yet; when it is, the API must inject
+ * `owner` itself (never take it from the caller), and check that a host's panel belongs to the
+ * caller. Likewise a type defined from the API must get an `<owner>.` id.
  */
 import { useMemo } from "react";
-import { getValueBox, openValueBox, useValueBox } from "../commands/overlays.js";
-import { isOnScreen } from "../layout/on-screen.js";
+import { getValueBox, openValueBox, setOverlay, useValueBox } from "../commands/overlays.js";
 import { reportListener } from "../listeners.js";
+import type { InlineNumberProps } from "../look/kit/InlineNumber.js";
 import type { Text } from "../look/kit/text.js";
+import { isOnScreen } from "../panels/on-screen.js";
 
 /** Who defines Kinetic's own kinds. */
 export const BUILT_IN_OWNER = "kinetic";
 
-/** How a number value is edited: the kit's `InlineNumber` options. */
-export interface NumberValueField {
-  min?: number;
-  max?: number;
-  step?: number;
-  /** Figures after the point; 0 (the default) for whole numbers. */
-  decimals?: number;
-  /** Shown after the number. */
-  unit?: Text<"label">;
-}
+/** How a number value is edited: the kit's `InlineNumber` options, and the words it shows when
+    the typed text is not a value. */
+export type NumberValueField = Pick<InlineNumberProps, "min" | "max" | "digits"> & {
+  error: InlineNumberProps["error"];
+};
 
 /** The kit field that edits a value of type T (numbers: `InlineNumber`). The home and the quick
-    box both take it from the kind, so both edit alike. */
+    box both take it from the type, so both edit alike. */
 export type ValueField<T> = T extends number ? NumberValueField : never;
 
-/** Why typed text is not a value: what is wrong, and what to type (the field's error). */
-export interface ValueError {
-  what: Text<"errorWhat">;
-  fix: Text<"errorFix">;
+/** What a value is and how it is typed; shared by every kind of that type. */
+export interface ValueType<T> {
+  id: string;
+  /** Read when the field opens: bounds may follow the project (the last frame). */
+  field(): ValueField<T>;
+  format(v: T): string;
+  /** Reads typed text. Not a value: `{ ok: false }`, and the field shows its `error`. */
+  parse(text: string): { ok: true; value: T } | { ok: false };
 }
 
-/** A kind of value a command can ask for. It owns parsing, formatting and the field's options, so
-    the home and the quick box behave the same. */
+/** What a value means: its type, its one home, and its value now. */
 export interface ValueKind<T> {
   id: string;
   owner: string;
   /** The panel id of its home: the one field commands edit in place. */
   home: string;
-  field: () => ValueField<T>;
-  format(v: T): string;
-  parse(text: string): { ok: true; value: T } | { ok: false; error: ValueError };
+  /** The id of its value type. */
+  type: string;
   /** The value now; null when there is none to edit (no project open). */
   current(): T | null;
 }
 
-/** A mounted home field that can open its edit mode in place. */
-export interface ValueHost {
-  /** The panel it sits in: must be its kind's home. */
-  panelId: string;
-  open(): void;
-}
-
-/** What a command asks for: its own title (the box's title) and what to do with the value. */
+/** What a command asks for: its own title and what to do with the value. The home and the box
+    both get it, so either applies the same way and announces "<title>, editing". */
 export interface ValueRequestInit<T> {
   title: Text<"menu" | "title">;
   apply(v: T): void;
 }
 
-/** The open quick box's request, for the box. */
-export interface ValueRequest<T = unknown> {
-  kind: ValueKind<T>;
-  title: Text<"menu" | "title">;
-  apply(v: T): void;
+/** A mounted home field that can open its edit mode in place for a request. */
+export interface ValueHost<T> {
+  /** The panel it sits in: must be its kind's home. */
+  panelId: string;
+  open(req: ValueRequestInit<T>): void;
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: kinds of every value type live in one map
-type AnyKind = ValueKind<any>;
-const kinds = new Map<string, AnyKind>();
+/** The open quick box's request, for the box. */
+export interface ValueRequest<T = unknown> extends ValueRequestInit<T> {
+  kind: ValueKind<T>;
+  type: ValueType<T>;
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: kinds and types of every value type share one map
+type Any = any;
+const types = new Map<string, ValueType<Any>>();
+const kinds = new Map<string, ValueKind<Any>>();
 /** Hosts by kind id, oldest first: the newest mounted one answers. */
-const hosts = new Map<string, ValueHost[]>();
+const hosts = new Map<string, ValueHost<Any>[]>();
 
 const isBuiltInId = (id: string) => !id.includes(".");
 
-function add(kind: AnyKind): () => void {
+/**
+ * The parse an `InlineNumber` (or any kit field) takes: the value, or undefined when the type
+ * does not read the text (the field then shows the type's `field().error`). The home and the
+ * quick box both use this one adapter.
+ */
+export function fieldParse<T>(type: ValueType<T>): (text: string) => T | undefined {
+  return (text) => {
+    const r = type.parse(text);
+    return r.ok ? r.value : undefined;
+  };
+}
+
+/** Defines a value type; returns a function that removes it. Core code (see the file comment). */
+export function defineValueType<T>(type: ValueType<T>): () => void {
+  if (types.has(type.id)) throw new Error(`Value type "${type.id}" is already defined`);
+  types.set(type.id, type);
+  return () => {
+    if (types.get(type.id) === type) types.delete(type.id);
+  };
+}
+
+function add(kind: ValueKind<Any>): () => void {
   if (kinds.has(kind.id)) throw new Error(`Value kind "${kind.id}" is already defined`);
+  if (!types.has(kind.type))
+    throw new Error(`Value kind "${kind.id}": no value type "${kind.type}"`);
   kinds.set(kind.id, kind);
   return () => {
-    if (kinds.get(kind.id) === kind) kinds.delete(kind.id);
+    if (kinds.get(kind.id) !== kind) return;
+    kinds.delete(kind.id);
+    hosts.delete(kind.id);
+    if (getValueBox()?.kindId === kind.id) setOverlay(null);
   };
 }
 
 /**
  * Defines an extension's (or any non-built-in) kind of value: `id` and `home` both start with
- * `<owner>.`. Returns a function that removes it. A bare id is a built-in's: refused here.
+ * `<owner>.`. Returns a function that removes it (with its hosts, and its box if open). A bare id
+ * is a built-in's: refused here.
  */
 export function defineValueKind<T>(kind: ValueKind<T>): () => void {
   const { id, owner, home } = kind;
@@ -119,26 +155,28 @@ export function defineBuiltInValueKind<T>(kind: ValueKind<T>): () => void {
  * The newest host answers (a remount registers before the old one's cleanup ran); a removed host
  * is never called again.
  */
-export function registerValueHost(kindId: string, host: ValueHost): () => void {
+export function registerValueHost<T>(kindId: string, host: ValueHost<T>): () => void {
   const kind = kinds.get(kindId);
   if (!kind) throw new Error(`No value kind "${kindId}"`);
   if (host.panelId !== kind.home)
     throw new Error(
       `A host for "${kindId}" must sit in its home "${kind.home}", not "${host.panelId}"`,
     );
-  const entry: ValueHost = { panelId: host.panelId, open: () => host.open() };
+  const entry: ValueHost<T> = { panelId: host.panelId, open: (req) => host.open(req) };
   hosts.set(kindId, [...(hosts.get(kindId) ?? []), entry]);
   return () => {
-    const list = (hosts.get(kindId) ?? []).filter((h) => h !== entry);
-    if (list.length > 0) hosts.set(kindId, list);
+    const list = hosts.get(kindId);
+    if (!list?.includes(entry)) return;
+    const rest = list.filter((h) => h !== entry);
+    if (rest.length > 0) hosts.set(kindId, rest);
     else hosts.delete(kindId);
   };
 }
 
 /**
  * Asks for a value of `kindId` for a command:
- * - "home": its home field is on screen and opened in place;
- * - "box": the quick value box opened (no home on screen, or its host failed to open);
+ * - "home": its home field is on screen and opened in place with `req`;
+ * - "box": the quick value box opened with `req` (no home on screen, or its host failed to open);
  * - "none": there is no value to edit now (no project); nothing opened.
  * The on-screen state is read once. A request while the box is open replaces that box's request.
  */
@@ -146,10 +184,10 @@ export function requestValue<T>(kindId: string, req: ValueRequestInit<T>): "home
   const kind = kinds.get(kindId) as ValueKind<T> | undefined;
   if (!kind) throw new Error(`No value kind "${kindId}"`);
   if (currentOf(kind) === null) return "none";
-  const host = hosts.get(kindId)?.at(-1);
+  const host = hosts.get(kindId)?.at(-1) as ValueHost<T> | undefined;
   if (host && isOnScreen(host.panelId)) {
     try {
-      host.open();
+      host.open(req);
       return "home";
     } catch (e) {
       reportListener(host.open, `open of the "${kindId}" home`, e);
@@ -170,10 +208,11 @@ function currentOf<T>(kind: ValueKind<T>): T | null {
 
 function resolve(box: ReturnType<typeof getValueBox>): ValueRequest | null {
   const kind = box ? kinds.get(box.kindId) : undefined;
-  return box && kind ? { kind, title: box.title, apply: box.apply } : null;
+  const type = kind ? types.get(kind.type) : undefined;
+  return box && kind && type ? { kind, type, title: box.title, apply: box.apply } : null;
 }
 
-/** The quick box's request while it is open, else null (for the box). */
+/** The quick box's request while it is open, else null. */
 export function getValueRequest(): ValueRequest | null {
   return resolve(getValueBox());
 }

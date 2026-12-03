@@ -13,8 +13,8 @@ import {
   searchCommands,
   setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
-import { screenChanged, setOnScreenQuery } from "../../src/ui/layout/on-screen.js";
 import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
+import { screenChanged, setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 
 const undo: (() => void)[] = [];
 function reg(c: Parameters<typeof registerCommand>[0]) {
