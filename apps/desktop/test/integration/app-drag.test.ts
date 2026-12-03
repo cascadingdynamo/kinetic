@@ -6,7 +6,7 @@
  */
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
 import {
   ANIMATIONS_DONE,
@@ -15,6 +15,7 @@ import {
   launchApp,
   RECORD_STRIP,
   STRIP_FRAMES,
+  STRIP_NOW,
   shiftedFrames,
 } from "./app-harness.js";
 
@@ -135,6 +136,21 @@ function rng(seed: number): () => number {
   };
 }
 
+/** Starts watching where the ghost flies back to: the first place its snap-back puts it. */
+const WATCH_SNAP = `(() => { window.__snapTo = null; window.__snapWatch?.disconnect();
+  const layer = document.querySelector('.k-drag-layer');
+  const look = () => { const g = layer.querySelector('.k-drag-ghost.is-returning');
+    if (g && !window.__snapTo) window.__snapTo = g.dataset.at; };
+  window.__snapWatch = new MutationObserver(look);
+  window.__snapWatch.observe(layer, { subtree: true, childList: true, attributes: true });
+  return true; })()`;
+/** Stops WATCH_SNAP and returns where the ghost flew to ("x,y"), or null. */
+const SNAP_TO = "(window.__snapWatch?.disconnect(), window.__snapWatch = null, window.__snapTo)";
+/** Panel `id`'s tab box. */
+const TAB_RECT = (id: string) =>
+  `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="${id}"]').getBoundingClientRect();
+    return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`;
+
 const shots = process.env.KINETIC_LOOK_SHOTS;
 
 describe.each([
@@ -245,6 +261,10 @@ describe.each([
   });
   afterAll(async () => {
     await a?.quit();
+  });
+  afterEach(async () => {
+    // a failed test must not leave a watcher or a frame recorder running in the shared window
+    await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
   });
   beforeEach(async () => {
     await reset();
@@ -363,7 +383,9 @@ describe.each([
     ).toBe(true);
   });
 
-  it("in its own strip, before the other tab: the chip there, a reorder on release; its own place stays home", async () => {
+  /** Live Checks as Preview's second tab, picked up and held before Preview: the chip at
+      index 0 (both tabs moved over for it). Returns the point it is held at. */
+  async function holdChecksFirst(): Promise<Pt> {
     const pv = await ui<string>(GROUP_OF("preview"));
     expect(await a.ui(`${L}.applyDrop("checks", ${LAST_TAB("checks", pv)})`)).toBe(true);
     await settled();
@@ -381,35 +403,51 @@ describe.each([
       `${AT(at)} && !!document.querySelector('.k-drag-chip[data-index="0"][data-rect]')`,
       "the chip before Preview",
     );
-    // where the ghost flies on release: the first place its snap-back puts it
-    await a.ui(`(() => { window.__snapTo = null; const layer = document.querySelector('.k-drag-layer');
-      const look = () => { const g = layer.querySelector('.k-drag-ghost.is-returning');
-        if (g && !window.__snapTo) window.__snapTo = g.dataset.at; };
-      window.__snapWatch = new MutationObserver(look);
-      window.__snapWatch.observe(layer, { subtree: true, childList: true, attributes: true });
-      return true; })()`);
-    await a.ui(RECORD_STRIP("preview"));
-    await release(at, "reorder");
+    await until(ANIMATIONS_DONE, "the tabs moved over for the chip");
+    return at;
+  }
+
+  /** Preview's strip is in `order` and the ghost flew to Live Checks' tab where it settled
+      (within 1 px). Returns the strip as it is now (a STRIP_NOW frame). */
+  async function expectFlewToTab(order: string[]): Promise<string> {
     await until(ANIMATIONS_DONE, "the ghost home and nothing moving");
-    const frames = await ui<string[]>(STRIP_FRAMES);
-    await a.ui("window.__snapWatch.disconnect(), true");
-    const after = await ui<Tab[]>(STRIP_TABS("preview"));
-    expect(after.map((t) => t.panel)).toEqual(["checks", "preview"]);
-    await until(`(${SAID}) === "Live Checks is now the first tab"`, "the reorder announced");
-    // the ghost flies to where Live Checks settles, not a chip's width right of it
-    const tab = await ui<Rect>(
-      `(() => { const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"]').getBoundingClientRect();
-        return { x: r.left, y: r.top, w: r.width, h: r.height }; })()`,
+    const snap = (await ui<string | null>(SNAP_TO))?.split(",").map(Number);
+    expect((await ui<{ panel: string }[]>(STRIP_TABS("preview"))).map((t) => t.panel)).toEqual(
+      order,
     );
-    const snap = (await ui<string | null>("window.__snapTo"))?.split(",").map(Number);
+    const tab = await ui<Rect>(TAB_RECT("checks"));
     expect(snap, "the ghost flew back").toBeTruthy();
     const [sx, sy] = snap as [number, number];
     expect(Math.abs(sx - tab.x), `snap ${snap} vs tab ${JSON.stringify(tab)}`).toBeLessThanOrEqual(
       1,
     );
     expect(Math.abs(sy - tab.y)).toBeLessThanOrEqual(1);
-    // and no tab is drawn away from its new place and then moves to it (no content shift)
-    expect(shiftedFrames(frames, frames.at(-1) as string)).toEqual([]);
+    const now = await ui<string>(STRIP_NOW("preview"));
+    expect(now.replace(/@-?\d+/g, "").split(" ")).toEqual(order);
+    return now;
+  }
+
+  it("in its own strip, before the other tab: the chip there, a reorder on release; its own place stays home", async () => {
+    const at = await holdChecksFirst();
+    await a.ui(WATCH_SNAP);
+    await a.ui(RECORD_STRIP("preview"));
+    await release(at, "reorder");
+    // the ghost flies to where Live Checks settles, not a chip's width right of it
+    const now = await expectFlewToTab(["checks", "preview"]);
+    // no tab is drawn away from its new place and then moves to it (no content shift); the
+    // recording reached the new order and ends on the strip as it is now
+    const frames = await ui<string[]>(STRIP_FRAMES);
+    expect(frames.at(-1), "the recording ends on the strip as it is now").toBe(now);
+    expect(shiftedFrames(frames, now)).toEqual([]);
+    await until(`(${SAID}) === "Live Checks is now the first tab"`, "the reorder announced");
+  });
+
+  it("in its own strip, the chip before Preview, then Esc: the ghost flies to the tab's own place, not a chip's width off", async () => {
+    await holdChecksFirst();
+    await a.ui(WATCH_SNAP);
+    esc();
+    await settled();
+    await expectFlewToTab(["preview", "checks"]);
   });
 
   it("Timeline onto Preview's bottom seam, then a slide right: the bar covers Preview, then Preview and Inspector; the slot's top edge stays on the seam; it lands under both", async () => {
