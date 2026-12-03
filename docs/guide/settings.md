@@ -21,7 +21,7 @@ Each value is read alone. An absent value is the default. A bad value is the def
 
 ## The files on disk
 - **settings.json** and **machine.json**: `{ "version": 2, "values": { "<setting id>": value } }`, read and written by `apps/desktop/src/main/keyed-file.ts`. Values are stored as they are and checked when read (`resolveValue`). Unknown ids, unknown top-level fields and a newer `version` are kept on every write: a file from a newer Kinetic is read per key, never reset.
-- **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint, safeZonesShowOptional }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Each field is read on its own: a bad one falls back to its own default and its raw value stays in the file until that field is written. Fields it doesn't know are kept.
+- **state.json**: `{ "version": 1, window, recent, lastProject, layout, dismissedCompactHint }`, by `apps/desktop/src/main/state.ts` on `apps/desktop/src/shared/state-schema.ts`. Each field is read on its own: a bad one falls back to its own default and its raw value stays in the file until that field is written. Fields it doesn't know are kept.
 - Every write is atomic and flushed: a temp file, synced to the disk, then a rename (retried briefly when Windows reports the file busy). A symlinked file is written through to wherever it points, so the link stays (don't point it at a folder other people can write), and a file keeps its mode.
 - A leading UTF-8 BOM (some Windows editors save one) is ignored when a file is read.
 - A file that isn't valid JSON, or not the right shape, is copied byte for byte to `<name>.bad` (then `.bad.2`, `.bad.3`: an earlier copy is never overwritten) and replaced by defaults, with a notice. A file that can't be read at all gives defaults for the session and is never written. Each kind of problem is its own notice and its own toast, never glued into one: "Settings were damaged and reset to defaults; a copy was kept", "Settings couldn't be read; using defaults until restart" (the cause, such as "permission denied", goes to the diagnostics log), or one notice for every core setting with a bad value ("Some settings had unusable values and use their defaults"), whose ids go to the diagnostics log (not Output). Notices travel as strings keys (`apps/desktop/src/shared/notices.ts`, `noticeText`), never as text.
@@ -34,18 +34,21 @@ Kinetic 0.7 and earlier kept everything in one v1 settings.json. On the first st
 |---|---|
 | `uiScale` | user `kinetic.appearance.uiScale` |
 | `userPresets` | user `kinetic.layout.presets` |
+| `safeZonesShowOptional` | user `kinetic.preview.safeZones.showOptional` |
 | `editorCommand` | machine `kinetic.editing.editorCommand` |
-| `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint`, `safeZonesShowOptional` | state, same name |
+| `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint` | state, same name |
 | anything else | user values, under its own name (kept, unused) |
 
 Values move as they are; a bad one falls back alone when read. The original is kept byte for byte as settings.v1.json. Writes go in a fixed order, settings.json last by an atomic rename, so a crash part way leaves the v1 file in place and the next start migrates again, with the same result. If the migration can't write at all, the session runs on the migrated values in memory and the files stay as they were. **A downgrade and back keeps everything** (owner decision, 2026-12-02). Kinetic 0.6 or 0.7 sets a v2 settings.json aside as settings.json.bad and writes a v1 file of its defaults plus what that session changed; it never reads machine.json or state.json. The next upgrade then:
 - never overwrites a backup: the new v1 file is kept as settings.v1.2.json (then .3, …), byte for byte; a backup with the same bytes already there is enough;
 - starts user values from the newest settings.json.bad* that is a v2 (or later) file, so v2-only values come back, and starts machine and state values from the files 0.6 left alone;
-- puts each v1 value on top only where it differs from the default 0.6 or 0.7 writes (0.7 also writes `safeZonesShowOptional: true`): what the old app changed wins, being the most recent, and its plain defaults never clobber newer values;
+- puts each v1 value on top only where it differs from the default 0.6 or 0.7 writes (0.7 also writes `safeZonesShowOptional: true`, so a Show Optional Areas turned off in the newer build stays off): what the old app changed wins, being the most recent, and its plain defaults never clobber newer values;
 - merges recent projects (0.6's order first, then the newer ones not already in it, at most 10); `lastProject` is 0.6's if it has one;
 - keeps unknown ids, extra fields and the newer version of both;
 - if 0.6 quit without writing a settings.json at all, puts the set-aside v2 file back as it was;
 - then retires every set-aside v2 file it has used: renamed byte for byte to settings.v2.json (then settings.v2.2.json, …, never over another), so 0.6 can't overwrite it and it is never restored again. A later reset (deleting settings.json, or a corrupt file reset with a notice) stays a reset. Retiring is best effort: if it fails (a busy file on Windows, a folder in the way), the start goes on normally, the failure goes to the diagnostics log, and the next start tries again.
+
+**State that became a setting.** Builds between the v2 files and the Preview settings kept `safeZonesShowOptional` in state.json. Each start that finds it there moves it to the user setting `kinetic.preview.safeZones.showOptional` (settings.json first, then state.json without it, so a crash between repeats the move with the same result) unless it is only the old default (`true`) and the setting already has a value. A settings.json that can't be used is left to the loader, and state keeps the field until a later start; a failed write goes to the diagnostics log and the next start tries again. state.json no longer knows the field: an older value left behind is kept untouched and never read.
 
 Known limits: a value deliberately set back to its default in 0.6 looks the same as one never touched, so the newer value comes back; and a project removed from recent in 0.6 comes back if the newer build still lists it. Both follow from keeping everything without a record of changes.
 

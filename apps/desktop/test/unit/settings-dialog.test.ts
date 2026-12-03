@@ -107,7 +107,7 @@ describe("sections and rows", () => {
       CORE_SECTIONS.filter((s) => s.tab === "app"),
       CORE_SETTINGS,
     ).map((s) => s.id);
-    expect(app).toEqual(["appearance", "editing", "output"]);
+    expect(app).toEqual(["appearance", "editing", "preview", "output"]);
     expect(app).not.toContain("layout");
   });
   it("the Project tab always shows Video (read-only facts), then sections with rows", () => {
@@ -118,6 +118,10 @@ describe("sections and rows", () => {
     expect(app.find((v) => v.section.id === "appearance")?.rows.map((d) => d.id)).toEqual([
       UI_SCALE.id,
       LANGUAGE.id,
+    ]);
+    // the remembered safe-zone set is json (no row): Preview shows only Show Optional Areas
+    expect(app.find((v) => v.section.id === "preview")?.rows.map((d) => d.id)).toEqual([
+      "kinetic.preview.safeZones.showOptional",
     ]);
   });
   it("an extension's setting shows only while its words exist; its section with it", () => {

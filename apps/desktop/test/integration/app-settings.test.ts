@@ -304,7 +304,7 @@ describe("settings dialog", () => {
     // Layout (presets only, managed from the Layout menu) has no section here
     expect(
       await app.ui("[...document.querySelectorAll('.k-seclist-item')].map(e => e.dataset.value)"),
-    ).toEqual(["appearance", "editing", "output"]);
+    ).toEqual(["appearance", "editing", "preview", "output"]);
     await click(app, "[data-settings-more]");
     await until(app, "!!document.querySelector('[role=menu] [role=menuitem]')");
     expect(
@@ -736,7 +736,12 @@ describe("settings search (plan Task 17)", () => {
       await until(a, `document.querySelector('${SEARCH_INPUT}').value === 'size'`);
       expect(await a.ui(GROUPS)).toEqual(["appearance", "output"]);
       expect(await a.ui(FOUND_ROWS)).toEqual([UI_SCALE, "kinetic.output.runSizeMb"]);
-      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "1", editing: "", output: "1" });
+      expect(await a.ui(SECTION_COUNTS)).toEqual({
+        appearance: "1",
+        editing: "",
+        preview: "",
+        output: "1",
+      });
       // the field is a search box; each group is named by its title
       expect(await a.ui(`document.querySelector('${SEARCH_INPUT}').getAttribute('role')`)).toBe(
         "searchbox",
@@ -771,7 +776,12 @@ describe("settings search (plan Task 17)", () => {
       // @changed: only the changed setting
       await typeText(a, "@changed", same);
       await until(a, `JSON.stringify(${FOUND_ROWS}) === '["${INCLUDE}"]'`);
-      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "", editing: "", output: "1" });
+      expect(await a.ui(SECTION_COUNTS)).toEqual({
+        appearance: "",
+        editing: "",
+        preview: "",
+        output: "1",
+      });
       await shot(a, `changed-${w}`, "t17");
       // no match: one line in the pane
       press(a, "A", ["control"]);
@@ -780,7 +790,12 @@ describe("settings search (plan Task 17)", () => {
       expect(await a.ui("document.querySelector('.k-settings-pane .k-empty').textContent")).toBe(
         "No matching settings",
       );
-      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "", editing: "", output: "" });
+      expect(await a.ui(SECTION_COUNTS)).toEqual({
+        appearance: "",
+        editing: "",
+        preview: "",
+        output: "",
+      });
       expect(await a.ui(FRAME_FITS)).toBe("ok");
       await shot(a, `nomatch-${w}`, "t17");
       // the X empties it too, and the field keeps the keyboard

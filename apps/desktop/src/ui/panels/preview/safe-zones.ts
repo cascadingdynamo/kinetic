@@ -15,15 +15,29 @@
  *   missing) in the file manager.
  * The entry and viewer commands follow the library: they are registered again whenever it is read.
  *
- * "Show Optional Areas" is remembered per user with the layout (`safeZonesShowOptional` in
- * state.json, not project state): read at start, written through `window.kinetic.state`.
+ * Both are settings (Task 18), read and written through the settings registry:
+ * - "Show Optional Areas" is the user setting `kinetic.preview.safeZones.showOptional` (also a
+ *   row in Settings, Preview section);
+ * - the chosen entry is remembered per project in the project-local setting
+ *   `kinetic.preview.safeZones.lastSet` (`.kinetic/prefs.json`, never project.json): choosing an
+ *   entry (None too) writes it; a newly opened project starts at None and gets its remembered
+ *   entry once its prefs are read. A remembered entry that no longer exists or doesn't fit the
+ *   video shows as None and stays remembered, so it comes back if its file does. The viewer and
+ *   the crop marks are this session's view only.
  */
 
 import { ipcMessage } from "../../../shared/project-error.js";
+import {
+  coreSetting,
+  SAFE_ZONES_LAST_SET_ID,
+  SAFE_ZONES_SHOW_OPTIONAL_ID,
+} from "../../../shared/settings/core.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { appendOutput } from "../../output/log.js";
 import { appFits, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
+import { reportSaveFailed, saveSetting } from "../../settings/feedback.js";
+import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
 import { CMD, CROP_MARKS, SAFE_ZONES, SHOW_FOLDER, SHOW_OPTIONAL } from "./safe-zones-menu.js";
@@ -54,24 +68,41 @@ export function checkSafeZonesChoice(): void {
     s().setSafeZones({ viewer: null });
 }
 
+/** The entry remembered for the open project (null: None, or no project open). */
+function rememberedSet(): string | null {
+  const v = getValue(SAFE_ZONES_LAST_SET_ID);
+  return typeof v === "string" ? v : null;
+}
+
+/**
+ * Shows the project's remembered entry while nothing is chosen, if it exists and fits the video
+ * (a newly opened project, its prefs just read; or the entry's file back in the library). Then
+ * keeps the choice valid (`checkSafeZonesChoice`).
+ */
+export function syncSafeZonesChoice(): void {
+  const remembered = rememberedSet();
+  if (s().view.safeZones.set === null && remembered !== null && hasProject()) {
+    const app = currentZoneApps().find((a) => a.id === remembered);
+    if (app && appFits(app, videoSize())) s().setSafeZones({ set: remembered, viewer: null });
+  }
+  checkSafeZonesChoice();
+}
+
+/** Chooses an entry (null: None) and remembers it for the open project. */
 export function chooseSafeZones(id: string | null): void {
   s().setSafeZones({ set: id, viewer: null });
+  if (!hasProject()) return;
+  setValue(SAFE_ZONES_LAST_SET_ID, id).catch((e: unknown) => {
+    // refused: no project open after all; anything else main couldn't store says so once
+    if (!(e instanceof SettingRefused))
+      reportSaveFailed(coreSetting(SAFE_ZONES_LAST_SET_ID, "json"), e);
+  });
 }
 
-export function toggleSafeZonesShowOptional(): void {
-  const on = !s().safeZonesShowOptional;
-  s().setSafeZonesShowOptional(on);
-  void window.kinetic.state.update({ safeZonesShowOptional: on }).catch(() => {});
-}
-
-/** Reads the remembered "Show Optional Areas" into the store (at start). */
-export async function loadSafeZonesShowOptional(): Promise<void> {
-  try {
-    const v = (await window.kinetic.state.get()).safeZonesShowOptional;
-    if (typeof v === "boolean") s().setSafeZonesShowOptional(v);
-  } catch {
-    // state unreadable: the default (on) stays
-  }
+/** Turns Show Optional Areas over (the user setting); a failed save says so and puts it back. */
+export function toggleSafeZonesShowOptional(): Promise<boolean> {
+  const def = coreSetting(SAFE_ZONES_SHOW_OPTIONAL_ID, "boolean");
+  return saveSetting(def, getValue(def.id) !== true);
 }
 
 const FOLDER_FAILED = "Couldn't show the safe zones folder";
@@ -157,7 +188,9 @@ export function registerSafeZoneCommands(): () => void {
       category: "View",
       menu: false,
       when: chosen,
-      run: toggleSafeZonesShowOptional,
+      run: async () => {
+        await toggleSafeZonesShowOptional();
+      },
     },
     {
       id: CMD.showFolder,
@@ -172,15 +205,26 @@ export function registerSafeZoneCommands(): () => void {
   const syncLibrary = () => {
     for (const off of offLibrary) off();
     offLibrary = libraryCommands().map((c) => registerCommand(c));
-    checkSafeZonesChoice();
+    syncSafeZonesChoice();
   };
   syncLibrary();
   const offSets = subscribeZoneSets(syncLibrary);
-  // A new project (or a new video size) may not fit the chosen set any more.
+  // A new project (or a new video size) may not fit the chosen set any more, or may now fit the
+  // remembered one.
   const offStore = useStore.subscribe((now, before) => {
-    if (now.project?.load !== before.project?.load) checkSafeZonesChoice();
+    if (now.project?.load !== before.project?.load) syncSafeZonesChoice();
+  });
+  // The project's prefs read (or a choice put back after a failed save): its remembered entry.
+  let remembered = rememberedSet();
+  const offSettings = subscribeSettings(() => {
+    const now = rememberedSet();
+    if (now === remembered) return;
+    remembered = now;
+    if (s().view.safeZones.set !== now) s().setSafeZones({ set: null, viewer: null });
+    syncSafeZonesChoice();
   });
   return () => {
+    offSettings();
     offStore();
     offSets();
     for (const off of offLibrary) off();

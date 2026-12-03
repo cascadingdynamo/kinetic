@@ -6,17 +6,23 @@
  * |---|---|
  * | `uiScale` | user `kinetic.appearance.uiScale` |
  * | `userPresets` | user `kinetic.layout.presets` |
+ * | `safeZonesShowOptional` | user `kinetic.preview.safeZones.showOptional` |
  * | `editorCommand` | machine `kinetic.editing.editorCommand` |
- * | `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint`, `safeZonesShowOptional` | state, same name |
+ * | `window`, `recent`, `lastProject`, `layout`, `dismissedCompactHint` | state, same name |
  * | any other key | user, under its own name (kept, unused) |
  *
  * Values are copied as they are: a bad one is found when read, and costs only itself. Write order:
  * `settings.v1.json` (a byte copy), `machine.json`, `state.json`, then `settings.json` last, by
  * an atomic rename. Until that rename the old file is still v1, so a crash migrates again from
  * scratch, with the same result.
+ *
+ * One state field became a setting later (Task 18): a `safeZonesShowOptional` that a build before
+ * it left in state.json moves to the user setting and leaves state (`moveStateToSettings`), on
+ * every start that finds it there.
  */
 import * as fsp from "node:fs/promises";
 import { join } from "node:path";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../shared/settings/core.js";
 import { SettingsV1Schema } from "../shared/settings-schema.js";
 import {
   ioOf,
@@ -31,16 +37,12 @@ import {
 const TO_USER = new Map([
   ["uiScale", "kinetic.appearance.uiScale"],
   ["userPresets", "kinetic.layout.presets"],
+  ["safeZonesShowOptional", SAFE_ZONES_SHOW_OPTIONAL_ID],
 ]);
 const TO_MACHINE = new Map([["editorCommand", "kinetic.editing.editorCommand"]]);
-const TO_STATE = new Set([
-  "window",
-  "recent",
-  "lastProject",
-  "layout",
-  "dismissedCompactHint",
-  "safeZonesShowOptional",
-]);
+const TO_STATE = new Set(["window", "recent", "lastProject", "layout", "dismissedCompactHint"]);
+/** State fields that became user settings: state key → setting id. */
+const STATE_TO_USER = new Map([["safeZonesShowOptional", SAFE_ZONES_SHOW_OPTIONAL_ID]]);
 
 /** True for a v1 key that has a new home (user, machine or state): its bare name is no setting. */
 export function isMovedV1Key(key: string): boolean {
@@ -163,7 +165,7 @@ const V1_DEFAULTS = new Map<string, unknown>([
   ["window", { width: 1280, height: 800, maximized: false }],
   ["recent", []],
   ["dismissedCompactHint", false],
-  ["safeZonesShowOptional", true], // v0.7 only
+  [SAFE_ZONES_SHOW_OPTIONAL_ID, true], // v0.7 only; state.json held it until Task 18
 ]);
 
 function sameJson(a: unknown, b: unknown): boolean {
@@ -332,6 +334,8 @@ export async function planMigration(dir: string, v1Json: unknown): Promise<Migra
   if (Object.hasOwn(state, "recent") && Object.hasOwn(oldState, "recent"))
     put(nextState, "recent", mergeRecent(state.recent, oldState.recent));
   const oldUser = (await setAsideV2(dir))?.content;
+  // a field an older build left in state.json goes under the v1 file's values (newer still)
+  const moved = takeStateSettings(nextState);
   return {
     machine: {
       version: oldMachine?.version ?? 2,
@@ -341,10 +345,62 @@ export async function planMigration(dir: string, v1Json: unknown): Promise<Migra
     state: { ...nextState, version: oldState.version ?? 1 },
     user: {
       version: oldUser?.version ?? 2,
-      values: overlay(oldUser?.values ?? {}, user),
+      values: overlay(overlay(oldUser?.values ?? {}, moved), user),
       rest: oldUser?.rest ?? {},
     },
   };
+}
+
+/** Takes the fields that became user settings out of `state`; returns them by setting id. */
+function takeStateSettings(state: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, id] of STATE_TO_USER)
+    if (Object.hasOwn(state, key)) {
+      put(out, id, state[key]);
+      delete state[key];
+    }
+  return out;
+}
+
+/** settings.json's content: missing gives an empty v2 file; anything else unusable, undefined. */
+async function currentUser(dir: string): Promise<KeyedContent | undefined> {
+  let text: string;
+  try {
+    text = await fsp.readFile(join(dir, "settings.json"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { version: 2, values: {}, rest: {} };
+    return undefined;
+  }
+  try {
+    return parseKeyed(JSON.parse(text.replace(/^\uFEFF/, "")));
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Moves state.json's fields that became user settings (`safeZonesShowOptional`, Task 18) into
+ * settings.json, then takes them out of state.json; a value that is only the old default never
+ * overwrites one the setting already has. settings.json is written first, so a crash between
+ * the two writes repeats the move with the same result. A settings.json that can't be used is
+ * left to the loader (which sets it aside), and state keeps the field until a later start. Best
+ * effort: a failed write is logged, and the next start tries again.
+ */
+async function moveStateToSettings(dir: string, io: SettingsIo, log: MigrationLog): Promise<void> {
+  const state = await existingState(dir);
+  if (![...STATE_TO_USER.keys()].some((k) => Object.hasOwn(state, k))) return;
+  try {
+    const current = await currentUser(dir);
+    if (current === undefined) return;
+    const rest = { ...state };
+    const moved = takeStateSettings(rest);
+    const values = overlay(current.values, moved);
+    if (!sameJson(values, current.values))
+      await writeJsonAtomic(dir, "settings.json", keyedJson({ ...current, values }), io);
+    await writeJsonAtomic(dir, "state.json", rest, io);
+  } catch (e) {
+    log("Could not move a state field to its setting", { error: String(e) });
+  }
 }
 
 /** Where the migration reports what it couldn't do but needn't stop for (the diagnostics log). */
@@ -367,6 +423,7 @@ export async function runMigrationIfNeeded(
   if (found === undefined) {
     const restored = await restoreSetAside(dir, io);
     await retireSetAsides(dir, io, log);
+    await moveStateToSettings(dir, io, log);
     return restored;
   }
   const plan = await planMigration(dir, found.v1);

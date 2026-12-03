@@ -21,6 +21,11 @@ export const en = {
     slot: "title",
     note: "Settings dialog, App tab: section with the saved layout presets.",
   },
+  "settings.section.preview": {
+    text: "Preview",
+    slot: "title",
+    note: "Settings dialog, App tab: section with what the Preview panel's safe-zone overlay shows.",
+  },
   "settings.section.output": {
     text: "Output",
     slot: "title",
@@ -122,6 +127,21 @@ export const en = {
     text: "Include System Info",
     slot: "label",
     note: "Checkbox label in the crash report viewer and Settings: add the OS and graphics summary to a copied report.",
+  },
+  "settings.preview.safeZones.showOptional.title": {
+    text: "Show Optional Areas",
+    slot: "label",
+    note: "Settings row label (a switch), the same words as the item in the Preview's Safe Zones menu: also hatch the areas an app covers only sometimes.",
+  },
+  "settings.preview.safeZones.showOptional.description": {
+    text: "Safe zones hatch the areas an app covers only sometimes.",
+    slot: "description",
+    note: "Tooltip of the Show Optional Areas row in Settings: what the switch adds to the Preview's safe-zone overlay.",
+  },
+  "settings.preview.safeZones.lastSet.title": {
+    text: "Chosen Safe Zones",
+    slot: "label",
+    note: "Name of the setting that remembers, per project on this computer, which safe-zone set the Preview shows; listed in the settings doc, changed only from the Preview's Safe Zones menu.",
   },
   // The Settings dialog (shell/SettingsDialog.tsx, settings/SettingRow.tsx, settings/controls.tsx)
   "settings.dialog.title": {

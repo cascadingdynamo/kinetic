@@ -12,6 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { t } from "../../../shared/strings/index.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { getCommands, runCommand } from "../../commands/registry.js";
@@ -35,6 +36,7 @@ import { Notice } from "../../look/kit/Notice.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
 import { loadZoneLibrary } from "../../safe-zones/library.js";
+import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
 import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
@@ -278,7 +280,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const project = useStore((s) => s.project);
   const zoom = useStore((s) => s.view.zoom);
   const safeZones = useStore((s) => s.view.safeZones);
-  const showOptional = useStore((s) => s.safeZonesShowOptional);
+  const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
   // FRESH_WAIT_MS) shows on the next open, so no row moves under the pointer.

@@ -200,6 +200,7 @@ describe("the settings runtime", () => {
       "acme",
       "editing",
       "layout",
+      "preview",
       "output",
     ]);
     expect(() =>

@@ -9,6 +9,12 @@ import {
 import { clearOutput, listOutput } from "../../src/ui/output/log.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { loadZoneLibrary, resetZoneLibrary } from "../../src/ui/safe-zones/library.js";
+import {
+  clearProjectValues,
+  getValue,
+  markProjectOpen,
+  setLocalValues,
+} from "../../src/ui/settings/registry.js";
 import { useStore } from "../../src/ui/store.js";
 import { safeAreasApply, videoSizeOf } from "../../src/ui/video-size.js";
 
@@ -31,7 +37,8 @@ describe("safeAreasApply", () => {
   });
 });
 
-function open(width: number, height: number) {
+/** A project payload: a newly opened project, or (`reload`) the open one read again. */
+function open(width: number, height: number, reason: "open" | "reload" = "open") {
   useStore.getState().applyPayload({
     dir: "/p",
     name: "p",
@@ -42,7 +49,7 @@ function open(width: number, height: number) {
     },
     problems: [],
     changed: [],
-    reason: "open",
+    reason,
   });
 }
 
@@ -67,19 +74,38 @@ const files =
 const view = () => useStore.getState().view.safeZones;
 const cmd = (id: string) => getCommands().find((c) => c.id === id);
 
+const SHOW_OPTIONAL = "kinetic.preview.safeZones.showOptional";
+const LAST_SET = "kinetic.preview.safeZones.lastSet";
+
 describe("safe-zone commands", () => {
   let off: () => void = () => {};
   const update = vi.fn(async () => {});
+  const set = vi.fn(async (_scope: string, _id: string, _value: unknown) => {});
+  /** What `.kinetic/prefs.json` holds: main answers each write with the file's values. */
+  let local: Record<string, unknown> = {};
+  const setLocalPref = vi.fn(async (id: string, value: unknown) => {
+    local = { ...local, [id]: value };
+    return local;
+  });
+  const kinetic = () => ({
+    state: { update },
+    settings: { set, all: async () => ({ user: {}, machine: {} }) },
+    project: { setLocalPref },
+  });
   beforeEach(() => {
     resetZoneLibrary();
-    (globalThis as { window?: unknown }).window = { kinetic: { state: { update } } };
+    (globalThis as { window?: unknown }).window = { kinetic: kinetic() };
     update.mockClear();
+    set.mockClear();
+    setLocalPref.mockClear();
+    local = {};
+    clearProjectValues();
     useStore.getState().setSafeZones({ set: null, viewer: null, crop: true });
-    useStore.getState().setSafeZonesShowOptional(true);
     off = registerPlaybackCommands();
   });
   afterEach(() => {
     off();
+    clearProjectValues();
     delete (globalThis as { window?: unknown }).window;
   });
 
@@ -107,7 +133,7 @@ describe("safe-zone commands", () => {
       fix: "Move the file that is in the way, then try again.",
     };
     (globalThis as { window?: unknown }).window = {
-      kinetic: { state: { update }, library: { showSafeZonesFolder: async () => failure } },
+      kinetic: { ...kinetic(), library: { showSafeZonesFolder: async () => failure } },
     };
     await runCommand("view.safeZones.showFolder");
     expect(listOutput().map((o) => o.text)).toEqual([
@@ -121,7 +147,7 @@ describe("safe-zone commands", () => {
     ]);
     // shown: no toast, no Output line
     (globalThis as { window?: unknown }).window = {
-      kinetic: { state: { update }, library: { showSafeZonesFolder: async () => null } },
+      kinetic: { ...kinetic(), library: { showSafeZonesFolder: async () => null } },
     };
     clearOutput();
     await runCommand("view.safeZones.showFolder");
@@ -159,21 +185,78 @@ describe("safe-zone commands", () => {
     expect(view().crop).toBe(false);
   });
 
-  it("Show Optional Areas is remembered with the layout (written to state), not in the view", async () => {
+  it("Show Optional Areas is the user setting: the command writes it, never state or the view", async () => {
     open(1080, 1920);
     await runCommand("view.safeZones.set.reels");
+    expect(getValue(SHOW_OPTIONAL)).toBe(true);
     await runCommand("view.safeZones.showOptional");
-    expect(useStore.getState().safeZonesShowOptional).toBe(false);
-    expect(update).toHaveBeenCalledWith({ safeZonesShowOptional: false });
+    expect(getValue(SHOW_OPTIONAL)).toBe(false);
+    expect(set).toHaveBeenCalledWith("user", SHOW_OPTIONAL, false);
+    expect(update).not.toHaveBeenCalled();
     expect(view()).not.toHaveProperty("showOptional");
+    await runCommand("view.safeZones.showOptional");
+    expect(set).toHaveBeenLastCalledWith("user", SHOW_OPTIONAL, true);
+    expect(getValue(SHOW_OPTIONAL)).toBe(true);
   });
 
-  it("opening a project of another shape resets a set that doesn't fit, with no panel mounted", () => {
+  it("the chosen set is remembered per project (project-local), None included", async () => {
+    open(1080, 1920);
+    markProjectOpen();
+    await runCommand("view.safeZones.set.reels");
+    expect(setLocalPref).toHaveBeenLastCalledWith(LAST_SET, "reels");
+    expect(getValue(LAST_SET)).toBe("reels");
+    await runCommand("view.safeZones.none");
+    expect(setLocalPref).toHaveBeenLastCalledWith(LAST_SET, null);
+    expect(getValue(LAST_SET)).toBe(null);
+    // the crop marks and a viewer stay this session's view
+    await runCommand("view.safeZones.set.shorts");
+    await runCommand("view.safeZones.crop");
+    expect(setLocalPref).toHaveBeenCalledTimes(3);
+  });
+
+  it("opening a project restores its remembered set once its prefs are read", () => {
+    open(1080, 1920);
+    useStore.getState().setSafeZones({ set: "tiktok" });
+    // another project opens: its prefs are not read yet, so nothing is chosen
+    clearProjectValues();
+    markProjectOpen();
+    open(1080, 1920);
+    expect(view().set).toBe(null);
+    setLocalValues({ [LAST_SET]: "reels" });
+    expect(view()).toEqual({ set: "reels", viewer: null, crop: true });
+    // a project with nothing remembered: None
+    clearProjectValues();
+    markProjectOpen();
+    open(1080, 1920);
+    setLocalValues({});
+    expect(view().set).toBe(null);
+  });
+
+  it("a remembered set that no longer exists, or doesn't fit, is None; the file keeps it", async () => {
+    open(1080, 1920);
+    markProjectOpen();
+    setLocalValues({ [LAST_SET]: "user.gone" });
+    expect(view().set).toBe(null);
+    expect(getValue(LAST_SET)).toBe("user.gone");
+    // its file comes back: it is chosen again
+    await loadZoneLibrary(files(["gone.json", TALL]));
+    expect(view().set).toBe("user.gone");
+    // a landscape video: None, and still remembered
+    clearProjectValues();
+    markProjectOpen();
+    open(1920, 1080);
+    setLocalValues({ [LAST_SET]: "reels" });
+    expect(view().set).toBe(null);
+    expect(getValue(LAST_SET)).toBe("reels");
+    expect(setLocalPref).not.toHaveBeenCalled();
+  });
+
+  it("a video that changes to another shape resets a set that doesn't fit, with no panel mounted", () => {
     open(1080, 1920);
     useStore.getState().setSafeZones({ set: "reels" });
-    open(1080, 1920);
+    open(1080, 1920, "reload");
     expect(view().set).toBe("reels");
-    open(1920, 1080);
+    open(1920, 1080, "reload");
     expect(view().set).toBe(null);
   });
 

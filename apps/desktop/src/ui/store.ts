@@ -14,7 +14,9 @@ export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
  * The Preview's safe-zone choice (project view state, design §8.1): the chosen entry ("reels", a
  * user set's id, or null for None), the viewer of a user entry that has several (null: its first),
  * and the crop marks. No phone: every entry draws the worst case over its phones. A choice that no
- * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`).
+ * longer exists or doesn't fit the video becomes None (`panels/preview/safe-zones.ts`). The entry
+ * is remembered per project (the setting `kinetic.preview.safeZones.lastSet`): a newly opened
+ * project starts at None, and its remembered entry is chosen once its prefs are read.
  */
 export interface SafeZonesView {
   set: string | null;
@@ -58,9 +60,6 @@ export interface StoreState {
   clipErrors: ClipError[];
   playback: PlaybackState;
   view: { zoom: "fit" | number; safeZones: SafeZonesView };
-  /** "Show Optional Areas": remembered per user with the layout (`safeZonesShowOptional` in
-      settings.json), mirrored here; the chooser's command writes both. */
-  safeZonesShowOptional: boolean;
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
@@ -75,7 +74,6 @@ export interface StoreState {
   setLoop(b: boolean): void;
   setZoom(z: "fit" | number): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
-  setSafeZonesShowOptional(on: boolean): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
   toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
@@ -154,7 +152,6 @@ export const useStore = create<StoreState>()((set, get) => ({
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
   view: { zoom: "fit", safeZones: { set: null, viewer: null, crop: true } },
-  safeZonesShowOptional: true,
   toasts: [],
 
   applyPayload(p) {
@@ -171,6 +168,10 @@ export const useStore = create<StoreState>()((set, get) => ({
           p.reason === "open"
             ? { ...INITIAL_PLAYBACK, loop: s.playback.loop }
             : { ...s.playback, frame: clamp(s.playback.frame, durationFrames) },
+        // a newly opened project shows its own remembered set, once its prefs are read
+        ...(p.reason === "open"
+          ? { view: { ...s.view, safeZones: { ...s.view.safeZones, set: null, viewer: null } } }
+          : {}),
       }));
       return;
     }
@@ -250,9 +251,6 @@ export const useStore = create<StoreState>()((set, get) => ({
   },
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));
-  },
-  setSafeZonesShowOptional(safeZonesShowOptional) {
-    set({ safeZonesShowOptional });
   },
   setClipErrors(clipErrors) {
     set({ clipErrors });

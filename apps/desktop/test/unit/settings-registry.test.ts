@@ -286,6 +286,8 @@ describe("the core settings", () => {
       ["kinetic.output.runSizeMb", "user", "number", 2, "restart", "allowed"],
       ["kinetic.output.reportIncludeOutput", "user", "boolean", true, "live", "ask"],
       ["kinetic.output.reportIncludeSystem", "user", "boolean", true, "live", "ask"],
+      ["kinetic.preview.safeZones.showOptional", "user", "boolean", true, "live", "allowed"],
+      ["kinetic.preview.safeZones.lastSet", "project-local", "json", null, "live", "allowed"],
     ]);
     expect(uiScale.kind).toEqual({ type: "number", min: 0.8, max: 2, step: 0.01, unit: "%" });
     expect(byId("kinetic.output.runsKept").kind).toEqual({
@@ -314,6 +316,8 @@ describe("the core settings", () => {
       "kinetic.output.runSizeMb": ["log", "size"],
       "kinetic.output.reportIncludeOutput": ["crash report", "log"],
       "kinetic.output.reportIncludeSystem": ["crash report", "graphics", "operating system"],
+      "kinetic.preview.safeZones.showOptional": ["safe zones", "hatching", "overlay"],
+      "kinetic.preview.safeZones.lastSet": undefined,
     });
   });
 
@@ -329,6 +333,7 @@ describe("the core settings", () => {
       ["appearance", "app"],
       ["editing", "app"],
       ["layout", "app"],
+      ["preview", "app"],
       ["output", "app"],
       ["video", "project"],
     ]);
@@ -369,6 +374,21 @@ describe("the core settings", () => {
     expect(en["settings.editing.editorCommand.fileMissing"].text).toBe(
       "Add '{file}' where the file name goes.",
     );
+  });
+
+  it("remember the safe-zone choice: a set id or null, nothing else", () => {
+    const last = byId("kinetic.preview.safeZones.lastSet");
+    const check = (v: unknown) => resolveValue(last, v, true);
+    expect(check("reels")).toEqual({ value: "reels", bad: false });
+    expect(check(null)).toEqual({ value: null, bad: false });
+    expect(check(5)).toEqual({ value: null, bad: true });
+    expect(check({ id: "reels" })).toEqual({ value: null, bad: true });
+    expect(resolveValue(last, undefined, false)).toEqual({ value: null, bad: false });
+    const optional = byId("kinetic.preview.safeZones.showOptional");
+    expect(resolveValue(optional, "no", true)).toEqual({ value: true, bad: true });
+    expect(optional.title).toBe("settings.preview.safeZones.showOptional.title");
+    expect(en["settings.preview.safeZones.showOptional.title"].text).toBe("Show Optional Areas");
+    expect(en["settings.section.preview"].text).toBe("Preview");
   });
 
   it("are each accepted by defineSetting", () => {

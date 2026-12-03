@@ -35,6 +35,7 @@ function expectEveryValueInItsHome(): void {
     values: {
       "kinetic.appearance.uiScale": v1.uiScale,
       "kinetic.layout.presets": v1.userPresets,
+      [SHOW_OPTIONAL]: v1.safeZonesShowOptional,
       futureThing: v1.futureThing,
     },
   });
@@ -49,7 +50,6 @@ function expectEveryValueInItsHome(): void {
     lastProject: v1.lastProject,
     layout: v1.layout,
     dismissedCompactHint: v1.dismissedCompactHint,
-    safeZonesShowOptional: v1.safeZonesShowOptional,
   });
   expect(readFileSync(join(dir, "settings.v1.json"), "utf8")).toBe(fixtureText);
   // a crash retry finds its own backup: no second copy
@@ -57,6 +57,7 @@ function expectEveryValueInItsHome(): void {
 }
 
 const UI_SCALE_ID = "kinetic.appearance.uiScale";
+const SHOW_OPTIONAL = "kinetic.preview.safeZones.showOptional";
 
 describe("migrateV1", () => {
   it("gives every v1 key its new home, unknown keys kept in user values", () => {
@@ -64,6 +65,7 @@ describe("migrateV1", () => {
       user: {
         "kinetic.appearance.uiScale": 1.25,
         "kinetic.layout.presets": v1.userPresets,
+        [SHOW_OPTIONAL]: false,
         futureThing: { a: 1 },
       },
       machine: { "kinetic.editing.editorCommand": "kate --line {line} {file}" },
@@ -73,7 +75,6 @@ describe("migrateV1", () => {
         lastProject: v1.lastProject,
         layout: v1.layout,
         dismissedCompactHint: true,
-        safeZonesShowOptional: false,
       },
     });
   });
@@ -99,8 +100,9 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       window: v1.window,
       recent: v1.recent,
       lastProject: v1.lastProject,
-      safeZonesShowOptional: false,
     });
+    expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(await runMigrationIfNeeded(dir)).toBe("none");
     await SettingsStores.load(dir);
     expectEveryValueInItsHome();
@@ -265,9 +267,9 @@ describe("the v1 migration, with a real v0.6.0 file", () => {
       lastProject: v1.lastProject,
       layout: v1.layout,
       dismissedCompactHint: true,
-      safeZonesShowOptional: false,
       recent: [],
     });
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
     expect(readJson("state.json").recent).toBe("oops");
   });
 
@@ -328,6 +330,7 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
       "kinetic.appearance.uiScale": v1.uiScale,
       "kinetic.layout.presets": v1.userPresets,
       "kinetic.output.runsKept": 42,
+      [SHOW_OPTIONAL]: false,
       futureThing: { a: 1 },
     });
     expect(r.machine.values()["kinetic.editing.editorCommand"]).toBe(v1.editorCommand);
@@ -352,11 +355,22 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
 
   it("keeps the user's safe-zone toggle over v0.7's default (v0.7 writes it on every save)", async () => {
     await upgradeThenUse();
-    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+    expect(readJson("settings.json").values[SHOW_OPTIONAL]).toBe(false);
     // v0.7.0 is v0.6 plus this one default in its v1 file
     runV06({ safeZonesShowOptional: true });
     const r = await SettingsStores.load(dir);
-    expect(r.state.get().safeZonesShowOptional).toBe(false);
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
+  it("lets v0.7 turning the safe-zone toggle off win over the newer build's on", async () => {
+    await upgradeThenUse();
+    const r1 = await SettingsStores.load(dir);
+    await r1.user.set(SHOW_OPTIONAL, true);
+    runV06({ safeZonesShowOptional: false });
+    const r = await SettingsStores.load(dir);
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
   });
 
   it("keeps unknown ids and extra fields of both, and the newer version", async () => {
@@ -541,5 +555,93 @@ describe("a re-upgrade after a downgrade (new → v0.6 → new) keeps everything
       "settings.v1.2.json",
       "settings.v1.json",
     ]);
+  });
+});
+
+describe("the safe-zone toggle moves from state.json to its setting (Task 18)", () => {
+  const STATE = {
+    version: 1,
+    window: { width: 900, height: 700, maximized: false },
+    recent: ["/a"],
+    dismissedCompactHint: true,
+    safeZonesShowOptional: false,
+    newerThing: { b: 2 },
+  };
+  const user = (values: Record<string, unknown>) =>
+    writeFileSync(
+      join(dir, "settings.json"),
+      JSON.stringify({ version: 2, values, extra: "kept" }),
+    );
+
+  it("a state file's value becomes the user setting and leaves state; a second load changes nothing", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
+    user({ [UI_SCALE_ID]: 1.5 });
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    expect(r.user.values()).toEqual({ [UI_SCALE_ID]: 1.5, [SHOW_OPTIONAL]: false });
+    expect(r.state.get()).not.toHaveProperty("safeZonesShowOptional");
+    const { safeZonesShowOptional: _moved, ...rest } = STATE;
+    expect(readJson("state.json")).toEqual(rest);
+    expect(readJson("settings.json")).toEqual({
+      version: 2,
+      values: { [UI_SCALE_ID]: 1.5, [SHOW_OPTIONAL]: false },
+      extra: "kept",
+    });
+    const settings = readFileSync(join(dir, "settings.json"), "utf8");
+    const state = readFileSync(join(dir, "state.json"), "utf8");
+    const files = readdirSync(dir).sort();
+    const again = await SettingsStores.load(dir);
+    expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(settings);
+    expect(readFileSync(join(dir, "state.json"), "utf8")).toBe(state);
+    expect(readdirSync(dir).sort()).toEqual(files);
+  });
+
+  it("with no settings.json yet, makes one holding only the setting", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([]);
+    expect(readJson("settings.json")).toEqual({ version: 2, values: { [SHOW_OPTIONAL]: false } });
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
+  it("a state value that is only the old default never overwrites the setting", async () => {
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({ ...STATE, safeZonesShowOptional: true }),
+    );
+    user({ [SHOW_OPTIONAL]: false });
+    const r = await SettingsStores.load(dir);
+    expect(r.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
+  it("a broken settings.json is left to the loader: the state value waits for the next start", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
+    writeFileSync(join(dir, "settings.json"), "{ not json");
+    const r = await SettingsStores.load(dir);
+    expect(r.notices).toEqual([{ key: "settings.notice.reset" }]);
+    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+    // the next start finds a fresh settings.json and moves it
+    const again = await SettingsStores.load(dir);
+    expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
+  });
+
+  it("a write that fails never stops the start; the next start moves it", async () => {
+    writeFileSync(join(dir, "state.json"), JSON.stringify(STATE));
+    user({});
+    const failing = {
+      rename: async (from: string, to: string) => {
+        if (/[\\/]settings\.json$/.test(to)) throw new Error("disk full");
+        await realRename(from, to);
+      },
+    };
+    const r = await SettingsStores.load(dir, failing);
+    expect(r.user.values()).toEqual({});
+    expect(readJson("state.json").safeZonesShowOptional).toBe(false);
+    const again = await SettingsStores.load(dir);
+    expect(again.user.values()[SHOW_OPTIONAL]).toBe(false);
+    expect(readJson("state.json")).not.toHaveProperty("safeZonesShowOptional");
   });
 });

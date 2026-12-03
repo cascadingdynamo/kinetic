@@ -23,6 +23,7 @@ const RUNS = "kinetic.output.runsKept";
 const RUN_SIZE = "kinetic.output.runSizeMb";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
 const SYSTEM = "kinetic.output.reportIncludeSystem";
+const SHOW_OPTIONAL = "kinetic.preview.safeZones.showOptional";
 
 const nothingChanged = { isChanged: () => false };
 const ids = (query: string, state: { isChanged(id: string): boolean } = nothingChanged) =>
@@ -55,6 +56,10 @@ describe("searchSettings", () => {
     expect(ids("zoom")).toEqual([UI_SCALE]);
     expect(ids("fills in")).toEqual([EDITOR]);
     expect(ids("reportincludesystem")).toEqual([SYSTEM]);
+    // Show Optional Areas by its safe-zone words (the dialog shows only settings with a row)
+    expect(ids("hatching")).toEqual([SHOW_OPTIONAL]);
+    expect(ids("safe zones")).toContain(SHOW_OPTIONAL);
+    expect(ids("optional areas")).toEqual([SHOW_OPTIONAL]);
   });
 
   it("every word must match, anywhere in the setting's words", () => {
@@ -163,12 +168,20 @@ describe("a palette entry per setting", () => {
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
     expect(shown.map((c) => c.id)).toEqual(
-      [UI_SCALE, LANGUAGE, EDITOR, RUNS, RUN_SIZE, INCLUDE, SYSTEM].map(settingCommandId),
+      [UI_SCALE, LANGUAGE, EDITOR, RUNS, RUN_SIZE, INCLUDE, SYSTEM, SHOW_OPTIONAL].map(
+        settingCommandId,
+      ),
     );
     expect(shown.every((c) => c.category === "Settings" && c.menu === false)).toBe(true);
     expect(shown[0]?.title).toBe("Interface Size");
-    // the layout presets (json) have no row, so no entry
+    // the layout presets and the remembered safe-zone set (json) have no row, so no entry
     expect(shown.some((c) => c.id === settingCommandId("kinetic.layout.presets"))).toBe(false);
+    expect(shown.some((c) => c.id === settingCommandId("kinetic.preview.safeZones.lastSet"))).toBe(
+      false,
+    );
+    expect(shown.find((c) => c.id === settingCommandId(SHOW_OPTIONAL))?.title).toBe(
+      "Show Optional Areas",
+    );
   });
 
   it("runs Settings on that setting", async () => {

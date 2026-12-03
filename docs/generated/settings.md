@@ -25,6 +25,13 @@ Applies: `live` takes effect at once, `restart` from the next launch. Agent: an 
 |---|---|---|---|---|---|---|
 | Layout Presets | `kinetic.layout.presets` | user | JSON (no control in the dialog) | `[]` | live | ask |
 
+## Preview (App tab)
+
+| Setting | Id | Scope | Type | Default | Applies | Agent |
+|---|---|---|---|---|---|---|
+| Show Optional Areas | `kinetic.preview.safeZones.showOptional` | user | on or off | on | live | allowed |
+| Chosen Safe Zones | `kinetic.preview.safeZones.lastSet` | project-local | JSON (no control in the dialog) | `null` | live | allowed |
+
 ## Output (App tab)
 
 | Setting | Id | Scope | Type | Default | Applies | Agent |

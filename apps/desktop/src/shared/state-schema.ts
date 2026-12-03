@@ -28,8 +28,9 @@ export const StateSchema = z.looseObject({
   /** Docking layout; validated by the layout module, not here. */
   layout: z.unknown().optional(),
   dismissedCompactHint: z.boolean().default(false),
-  /** Whether the safe-zone overlay shows optional areas; the setting it becomes comes later. */
-  safeZonesShowOptional: z.boolean().default(true),
+  // `safeZonesShowOptional` was here until Task 18: it is the user setting
+  // `kinetic.preview.safeZones.showOptional` now (moved by settings-migrate.ts); an older value
+  // left behind is kept as a field this build doesn't know, and never read.
 });
 
 export type AppState = z.infer<typeof StateSchema>;

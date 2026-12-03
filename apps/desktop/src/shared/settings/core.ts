@@ -8,11 +8,17 @@ export const CORE_SECTIONS: SectionDef[] = [
   { id: "appearance", title: "settings.section.appearance", tab: "app", order: 10 },
   { id: "editing", title: "settings.section.editing", tab: "app", order: 20 },
   { id: "layout", title: "settings.section.layout", tab: "app", order: 30 },
+  { id: "preview", title: "settings.section.preview", tab: "app", order: 35 },
   { id: "output", title: "settings.section.output", tab: "app", order: 40 },
   { id: "video", title: "settings.section.video", tab: "project", order: 10 },
 ];
 
 const SINCE = "0.7.0";
+
+/** Show Optional Areas in the Safe Zones chooser (user). */
+export const SAFE_ZONES_SHOW_OPTIONAL_ID = "kinetic.preview.safeZones.showOptional";
+/** The Safe Zones chooser's set, remembered per project (project-local). */
+export const SAFE_ZONES_LAST_SET_ID = "kinetic.preview.safeZones.lastSet";
 
 /** The error line a check returns, as a `message:` value so the key-usage check sees the key. */
 const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } as const;
@@ -24,6 +30,9 @@ const FILE_MISSING = { message: "settings.editing.editorCommand.fileMissing" } a
 const PresetsSchema = z
   .array(z.looseObject({ name: z.string().min(1), layout: z.unknown() }))
   .max(50);
+
+/** A safe-zone set's id ("reels", "user.<file>"), or null for None. */
+const LastSetSchema = z.string().min(1).max(200).nullable();
 
 /** Kinetic's own settings. */
 export const CORE_SETTINGS: AnySettingDef[] = [
@@ -129,6 +138,33 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["crash report", "graphics", "operating system"],
     applies: "live",
     agent: "ask",
+    since: SINCE,
+  }),
+  defineSetting({
+    id: SAFE_ZONES_SHOW_OPTIONAL_ID,
+    section: "preview",
+    scope: "user",
+    kind: { type: "boolean" },
+    default: true,
+    title: "settings.preview.safeZones.showOptional.title",
+    description: "settings.preview.safeZones.showOptional.description",
+    keywords: ["safe zones", "hatching", "overlay"],
+    applies: "live",
+    agent: "allowed",
+    since: SINCE,
+  }),
+  defineSetting({
+    // the Safe Zones chooser's set for this project on this computer; no row (json): the chooser
+    // is where it changes
+    id: SAFE_ZONES_LAST_SET_ID,
+    section: "preview",
+    scope: "project-local",
+    kind: { type: "json" },
+    default: null,
+    schema: LastSetSchema,
+    title: "settings.preview.safeZones.lastSet.title",
+    applies: "live",
+    agent: "allowed",
     since: SINCE,
   }),
 ];

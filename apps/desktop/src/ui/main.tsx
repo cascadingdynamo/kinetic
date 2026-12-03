@@ -19,7 +19,6 @@ import { BadgeGroup } from "./look/kit/BadgeGroup.js";
 import { Button } from "./look/kit/Button.js";
 import { Dialog } from "./look/kit/Dialog.js";
 import { startPage } from "./page-start.js";
-import { loadSafeZonesShowOptional } from "./panels/preview/safe-zones.js";
 import { getPanels, registerPanel } from "./panels/registry.js";
 import { PreviewWorker } from "./preview/worker-client.js";
 import { loadZoneLibrary } from "./safe-zones/library.js";
@@ -107,8 +106,6 @@ followInterfaceSize();
 setSaveFailedReporter(reportSaveFailed);
 // The user's safe-zone sets: a bad file is named in Output now, not first when the chooser opens.
 void loadZoneLibrary();
-// "Show Optional Areas", remembered with the layout.
-void loadSafeZonesShowOptional();
 
 /** A start step that failed: logged, and the window still renders. */
 function startFailed(step: string, error: unknown): void {

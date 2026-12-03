@@ -161,7 +161,6 @@ describe("StateStore: one bad field costs only itself (I2)", () => {
     lastProject: "/a",
     layout: { grid: 1 },
     dismissedCompactHint: true,
-    safeZonesShowOptional: false,
     extra: "kept",
   };
   const cases: [string, unknown][] = [
@@ -169,7 +168,6 @@ describe("StateStore: one bad field costs only itself (I2)", () => {
     ["recent", "oops"],
     ["dismissedCompactHint", "yes"],
     ["lastProject", 5],
-    ["safeZonesShowOptional", null],
   ];
   for (const [field, bad] of cases) {
     it(`a bad ${field} falls back alone, and stays in the file until it is written`, async () => {
@@ -226,13 +224,13 @@ describe("StateStore.update", () => {
     expect(store.get().window).toEqual(DEFAULT_STATE.window);
   });
 
-  it("rejects a safe-zone toggle that isn't a boolean, writing nothing", async () => {
+  it("keeps an old safe-zone toggle as a field it doesn't know (it is a setting now)", async () => {
+    writeFileSync(
+      join(dir, "state.json"),
+      JSON.stringify({ version: 1, safeZonesShowOptional: false }),
+    );
     const { store } = await StateStore.load(dir);
-    await store.update({ safeZonesShowOptional: false });
-    await expect(
-      store.update({ safeZonesShowOptional: "no" as unknown as boolean }),
-    ).rejects.toThrow();
-    expect(store.get().safeZonesShowOptional).toBe(false);
+    await store.update({ recent: ["/a"] });
     expect(readJson("state.json").safeZonesShowOptional).toBe(false);
   });
 
