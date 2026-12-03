@@ -846,3 +846,132 @@ describe("the backup of each settings file", () => {
     expect(readdirSync(join(dir, ".kinetic"))).toEqual(["prefs.json"]);
   });
 });
+
+describe("a settings file that can't be read", () => {
+  const keyed = (values: Record<string, unknown>) =>
+    `${JSON.stringify({ version: 2, values }, null, 2)}\n`;
+  const file = () => join(dir, "settings.json");
+  const original = keyed({ "kinetic.appearance.uiScale": 1.75 });
+  const good = keyed({ "kinetic.appearance.uiScale": 1.5 });
+  const load = (io = {}) => KeyedFile.load(dir, "settings.json", io, { backup: true });
+  /** A file nobody can read (the test runs as its owner, so the folder still allows renames). */
+  const locked = (path: string, text: string) => {
+    writeFileSync(path, text);
+    chmodSync(path, 0o000);
+  };
+  afterEach(() => {
+    for (const f of readdirSync(dir)) chmodSync(join(dir, f), 0o644);
+    chmodSync(dir, 0o755);
+  });
+
+  it("a read refused for a moment (a scanner, EBUSY) is tried again, and then loads", async () => {
+    writeFileSync(file(), original);
+    let refused = 0;
+    const r = await load({
+      readFile: async (path: string) => {
+        if (path === file() && refused < 2) {
+          refused++;
+          throw Object.assign(new Error("busy"), { code: "EBUSY" });
+        }
+        return readFileSync(path);
+      },
+    });
+    expect(refused).toBe(2);
+    expect(r.notice).toBeUndefined();
+    expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.75 });
+    expect(readdirSync(dir).filter((f) => f.includes("unreadable"))).toEqual([]);
+  });
+
+  it.skipIf(noChmod)(
+    "still unreadable, with a good backup: set aside as .unreadable, the backup in its place, saving works",
+    async () => {
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      locked(file(), original);
+      const r = await load();
+      expect(r.notice).toEqual({ key: "settings.notice.backupUsed" });
+      expect(r.file.isMemoryOnly).toBe(false);
+      expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+      expect(readFileSync(file(), "utf8")).toBe(good);
+      chmodSync(join(dir, "settings.json.unreadable"), 0o644);
+      expect(readFileSync(join(dir, "settings.json.unreadable"), "utf8")).toBe(original);
+      await r.file.set("kinetic.appearance.uiScale", 2);
+      expect(readJson("settings.json").values).toEqual({ "kinetic.appearance.uiScale": 2 });
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "an earlier .unreadable is kept: the new one is numbered",
+    async () => {
+      writeFileSync(join(dir, "settings.json.unreadable"), "older");
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      locked(file(), original);
+      await load();
+      expect(readFileSync(join(dir, "settings.json.unreadable"), "utf8")).toBe("older");
+      chmodSync(join(dir, "settings.json.unreadable.2"), 0o644);
+      expect(readFileSync(join(dir, "settings.json.unreadable.2"), "utf8")).toBe(original);
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "a folder that can't be written: the backup's values in memory only, one notice, nothing moved",
+    async () => {
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      locked(file(), original);
+      chmodSync(dir, 0o555);
+      const r = await load();
+      expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+      expect(r.file.isMemoryOnly).toBe(true);
+      expect(r.file.values()).toEqual({ "kinetic.appearance.uiScale": 1.5 });
+      expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "set aside but the backup can't be written in its place: the original goes back, memory only",
+    async () => {
+      writeFileSync(join(dir, "settings.json.backup"), good);
+      locked(file(), original);
+      const r = await load({
+        rename: async () => {
+          throw Object.assign(new Error("io"), { code: "EIO" });
+        },
+      });
+      expect(r.notice).toEqual({ key: "settings.notice.backupUnsaved" });
+      expect(r.file.isMemoryOnly).toBe(true);
+      expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+      chmodSync(file(), 0o644);
+      expect(readFileSync(file(), "utf8")).toBe(original);
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "no usable backup: defaults in memory, the unreadable notice, the file untouched",
+    async () => {
+      writeFileSync(join(dir, "settings.json.backup"), "{ broken");
+      locked(file(), original);
+      const r = await load();
+      expect(r.notice?.key).toBe("settings.notice.unreadable");
+      expect(r.file.isMemoryOnly).toBe(true);
+      expect(r.file.values()).toEqual({});
+      expect(readdirSync(dir).sort()).toEqual(["settings.json", "settings.json.backup"]);
+    },
+    10_000,
+  );
+
+  it.skipIf(noChmod)(
+    "state.json does the same",
+    async () => {
+      writeFileSync(join(dir, "state.json.backup"), JSON.stringify({ version: 1, recent: ["/b"] }));
+      locked(join(dir, "state.json"), JSON.stringify({ version: 1, recent: ["/a"] }));
+      const r = await StateStore.load(dir);
+      expect(r.notice).toEqual({ key: "settings.notice.backupUsed" });
+      expect(r.store.get().recent).toEqual(["/b"]);
+      expect(existsSync(join(dir, "state.json.unreadable"))).toBe(true);
+    },
+    10_000,
+  );
+});

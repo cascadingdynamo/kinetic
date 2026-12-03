@@ -19,6 +19,8 @@ import type { Notice } from "../shared/notices.js";
 export interface SettingsIo {
   rename(from: string, to: string): Promise<void>;
   writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  /** Reads one of the files `readJsonFile` loads (a test can refuse it for a while). */
+  readFile(path: string): Promise<Buffer>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -35,6 +37,7 @@ async function durableWrite(path: string, data: string | Uint8Array): Promise<vo
 const REAL_IO: SettingsIo = {
   rename: (from, to) => fsp.rename(from, to),
   writeFile: durableWrite,
+  readFile: (path) => fsp.readFile(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -64,7 +67,8 @@ export function reasonOf(e: unknown): string {
   return code ? `error ${code}` : "unknown error";
 }
 
-/** What reading one JSON file gave: its parsed content, or why there is none. */
+/** What reading one JSON file gave: its parsed content, or why there is none. "restored" also
+    covers a file that couldn't be read at all but whose backup could (see `readJsonFile`). */
 export type JsonRead<T> =
   /** Parsed. */
   | { kind: "ok"; value: T }
@@ -135,13 +139,16 @@ export async function readJsonFile<T>(
   }: ReadOptions = {},
 ): Promise<JsonRead<T>> {
   const file = join(dir, name);
+  const io = ioOf(ioPart);
   let bytes: Buffer;
   try {
     if (createDir) await fsp.mkdir(dir, { recursive: true });
-    bytes = await fsp.readFile(file);
+    bytes = await readWithRetry(io, file);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "ENOENT") return { kind: "missing" };
-    return { kind: "unreadable", notice: unreadableNotice(e) };
+    const saved = backup && setAside ? await readBackup(file, parse) : undefined;
+    if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
+    return replaceUnreadable(file, saved, io);
   }
   let value: T | undefined;
   try {
@@ -149,7 +156,6 @@ export async function readJsonFile<T>(
   } catch {
     // corrupt JSON: handled below
   }
-  const io = ioOf(ioPart);
   if (value !== undefined) {
     if (backup) {
       // not awaited: the values are already read; a failure is only logged
@@ -198,6 +204,106 @@ export async function readJsonFile<T>(
       notice: BACKUP_UNSAVED_NOTICE,
       memoryOnly: true,
     };
+  }
+  return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
+}
+
+/** Read errors that never pass with time: not retried. */
+const LASTING = new Set(["ENOENT", "EISDIR", "ENOTDIR"]);
+
+/** Reads `file`, trying again for about 2 s (`RENAME_RETRY_MS`) while the read is refused: a
+    Windows scanner or another program can hold a file for a moment. */
+async function readWithRetry(io: SettingsIo, file: string): Promise<Buffer> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await io.readFile(file);
+    } catch (e) {
+      const wait = RENAME_RETRY_MS[attempt];
+      if (wait === undefined || LASTING.has((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
+/**
+ * Moves `from` to the first free name `nameOf(1)`, `nameOf(2)`, …, never over a file there: a
+ * hard link then an unlink (a rename would replace one), or, where links aren't allowed, a rename
+ * to a name that was free. Needs only the folder's permission, not the file's. Returns the name.
+ */
+async function moveToFree(
+  io: SettingsIo,
+  from: string,
+  nameOf: (n: number) => string,
+): Promise<string> {
+  for (let n = 1; n < 1000; n++) {
+    const to = nameOf(n);
+    try {
+      await fsp.link(from, to);
+    } catch (e) {
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "EEXIST") continue;
+      // no hard links here (or not for this file): a rename, to a name nothing holds
+      try {
+        await fsp.lstat(to);
+        continue;
+      } catch {
+        await renameWithRetry(io, from, to);
+        return to;
+      }
+    }
+    await fsp.unlink(from);
+    return to;
+  }
+  throw new Error(`no free name for ${from}`);
+}
+
+/** Puts a moved file back at `to`, unless something is there now. Best effort. */
+async function moveBack(io: SettingsIo, from: string, to: string): Promise<void> {
+  try {
+    await fsp.link(from, to);
+    await fsp.unlink(from);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
+    await fsp
+      .lstat(to)
+      .catch(() => renameWithRetry(io, from, to))
+      .catch(() => {});
+  }
+}
+
+/**
+ * A file that stays unreadable, with a backup that reads: the file (a symlink's target) is moved
+ * aside as `<name>.unreadable` (never deleted, never over an earlier one), and the backup written
+ * in its place. If either step fails, the backup's values are used in memory only (and a moved
+ * file is put back).
+ */
+async function replaceUnreadable<T>(
+  file: string,
+  saved: { value: T; bytes: Buffer },
+  io: SettingsIo,
+): Promise<JsonRead<T>> {
+  const unsaved = {
+    kind: "restored" as const,
+    value: saved.value,
+    notice: BACKUP_UNSAVED_NOTICE,
+    memoryOnly: true,
+  };
+  let target: string;
+  let aside: string;
+  try {
+    target = await fsp.realpath(file);
+    aside = await moveToFree(io, target, (n) =>
+      n === 1 ? `${target}.unreadable` : `${target}.unreadable.${n}`,
+    );
+  } catch {
+    return unsaved;
+  }
+  try {
+    await writeTextAtomic(file, saved.bytes, io);
+  } catch {
+    // put the original back where it was: the next start tries again
+    await moveBack(io, aside, target);
+    return unsaved;
   }
   return { kind: "restored", value: saved.value, notice: BACKUP_NOTICE, memoryOnly: false };
 }
