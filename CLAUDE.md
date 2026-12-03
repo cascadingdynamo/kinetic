@@ -21,6 +21,11 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 - Look: "tight but approachable". Design tokens only. Enforced by the look guards; see docs/guide/look.md.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for any UI work, and tell subagents to as well.
 
+## Building it right (from the owner)
+- Kinetic is never "features slapped together". Each feature plugs in at its extension point, with one place per concern.
+- Fix bugs by class, not one by one: when the same kind of bug shows up twice, open an issue with the cases and fix it with a shared helper plus a guard that makes the mistake hard to write (example: #113).
+- Do it right the first time; groundwork before features is welcome. Plans and handoffs list "redo-better candidates" (code that could be simpler or clearer, with cost and benefit) for the owner to pick from.
+
 ## Plans (from the owner)
 - Every new task in a plan gets a `**Risk:**` line with a tier and a reason, decided when the task is written: `**Risk:** High|Medium|Low. <reason>`. `npm run docs:check` fails a task without one in plans dated after 2026-12-02.
 - Review depth follows the tier. High: full adversarial review until clean. Medium: full review plus one re-review. Low: a grouped review gate. Reviewers may fix trivial items themselves (`chore(review): …`).
