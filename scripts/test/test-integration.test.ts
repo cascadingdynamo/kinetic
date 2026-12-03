@@ -280,6 +280,14 @@ describe("reapStale", () => {
     expect(w.kills).toEqual([]);
     expect(w.removed).toEqual([tmp]);
   });
+  it("drops every record file of a reaped run, a temp one whose pid was reused too", () => {
+    const tmp = `${SOCK}.json.5.tmp`;
+    // pid 5 is alive again, but it is not the wrapper (another start time)
+    const w = world({ [f]: good, [tmp]: "{half" }, { ...procs, 5: { start: "999", cmd: "x" } });
+    expect(reapStale("/r", w.d)).toBe(1);
+    expect(w.removed).toContain(f);
+    expect(w.removed).toContain(tmp);
+  });
   it("reaps nothing without /proc", () => {
     const w = world({ [f]: good }, procs, false);
     expect(reapStale("/r", w.d)).toBe(0);

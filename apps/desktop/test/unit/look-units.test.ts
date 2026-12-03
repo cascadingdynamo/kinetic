@@ -93,20 +93,28 @@ const NUMERIC_LENGTH = new RegExp(
 );
 /**
  * The [start, end) spans of every `interface` body and `type` alias in `text`: what is written
- * there is a type (`width: Length`), never a value, whatever the type is called.
+ * there is a type (`width: Length`), never a value, whatever the type is called. A declaration
+ * starts a statement (after a line start, `;`, `{` or `}`, maybe `export` or `declare`), and is read
+ * with string literals blanked, so a type word in a string (`title="interface Foo"`) starts none.
  */
 function typeSpans(text: string): [number, number][] {
+  const code = text.replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (q) =>
+    q.replace(/[^\n]/g, " "),
+  );
+  const start = "(?<=(?:^|[;{}])\\s*(?:export\\s+)?(?:declare\\s+)?)";
   const out: [number, number][] = [];
-  for (const m of text.matchAll(/\binterface\s+[\w$]+[^{;]*\{/g)) {
+  for (const m of code.matchAll(new RegExp(`${start}interface\\s+[\\w$]+[^{;]*\\{`, "gm"))) {
     const open = m.index + m[0].length - 1;
-    out.push([m.index, closeOf(text, open)]);
+    out.push([m.index, closeOf(code, open)]);
   }
-  for (const m of text.matchAll(/\btype\s+[\w$]+\s*(?:<[^=;]*>)?\s*=(?![=>])/g)) {
+  for (const m of code.matchAll(
+    new RegExp(`${start}type\\s+[\\w$]+\\s*(?:<[^=;]*>)?\\s*=(?![=>])`, "gm"),
+  )) {
     // up to the `;` (or a line end) outside brackets, as localValue reads a const
     let i = m.index + m[0].length;
-    while (/\s/.test(text[i] ?? "")) i++;
-    while (i < text.length && text[i] !== ";" && text[i] !== "\n")
-      i = "{([\"'`".includes(text[i] as string) ? closeOf(text, i) : i + 1;
+    while (/\s/.test(code[i] ?? "")) i++;
+    while (i < code.length && code[i] !== ";" && code[i] !== "\n")
+      i = "{([".includes(code[i] as string) ? closeOf(code, i) : i + 1;
     out.push([m.index, i]);
   }
   return out;
@@ -355,6 +363,9 @@ describe("look units", () => {
       'createElement("a", { style: {\n  top: y,\n} });',
       "const p = { style: on ? { left: x } : undefined };",
       "type P = { a: 1 };\n<a style={{ width: n }} />",
+      // a type word in a string or in JSX text starts no type (PR #101 review)
+      '<p title="interface Foo">x</p>\n<a style={{ width: n }} />',
+      'const a = "type x =";\n<a style={{ width: n }} />',
       "interface P { a: number }\nconst s = { width: w };\n<a style={s} />",
     ])
       expect(f(bad).length, bad).toBeGreaterThan(0);

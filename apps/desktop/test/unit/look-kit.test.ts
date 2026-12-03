@@ -501,10 +501,14 @@ const isComponentName = (name: string): boolean => /^[A-Z]/.test(name.split(".")
 
 /**
  * The local `const|let|var` whose value holds `index` (`const p = { ... }`, a prop getter
- * `const rowProps = (i) => ({ ... })`, `const p = useMemo(() => ({ ... }), [])`): its name, or null.
+ * `const rowProps = (i) => ({ ... })`, `const p = useMemo(() => ({ ... }), [])`): its name and the
+ * span of the whole declaration, or null.
  */
-function holderOf(text: string, index: number): string | null {
-  let found: string | null = null;
+function holderOf(
+  text: string,
+  index: number,
+): { name: string; start: number; end: number } | null {
+  let found: { name: string; start: number; end: number } | null = null;
   for (const m of text.matchAll(
     /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;\n]+)?=(?![=>])/g,
   )) {
@@ -512,7 +516,7 @@ function holderOf(text: string, index: number): string | null {
     let i = m.index + m[0].length;
     while (i < text.length && text[i] !== ";" && text[i] !== "\n")
       i = "{([\"'`".includes(text[i] as string) ? closeOf(text, i) : i + 1;
-    if (index < i) found = m[1] as string;
+    if (index < i) found = { name: m[1] as string, start: m.index, end: i };
   }
   return found;
 }
@@ -520,32 +524,47 @@ function holderOf(text: string, index: number): string | null {
 /**
  * Is the object literal at `open` (a tabIndex and a handler) made for a kit component? Yes when
  * it is the props of `createElement(Component, { ... })`, or when it is held by a local (an object,
- * a prop getter, a memo) that is spread or passed only to components (`<RowButton {...p} />`,
- * `<RowButton {...rowProps(i)} />`, `createElement(RowButton, p)`). A local that reaches a plain
- * element, or whose uses cannot be seen (exported, returned, passed on), is not: the safe side.
+ * a prop getter, a memo) that is not exported and whose every other mention is a spread into a
+ * component or the props of one (`<RowButton {...p} />`, `<RowButton {...rowProps(i)} />`,
+ * `createElement(RowButton, p)`). Any other mention (`const q = p`, `{ ...p }`, `return p`,
+ * `render(p)`, `Object.assign(el, p)`) or none at all makes it a finding: the safe side. A
+ * component is a capitalised name that does not hold a tag string (`const Div = "div"` is not one).
  */
 function forKitComponent(text: string, open: number, creators: string): boolean {
+  const isComponent = (d: string): boolean => {
+    if (!/^[\w$.]+$/.test(d) || !isComponentName(d)) return false;
+    const held = d.includes(".") ? null : localValue(text, d);
+    return !(held && /^["'`]/.test(held));
+  };
   const call = new RegExp(`(?<![\\w$])(?:${creators})\\(\\s*([^,()]*?)\\s*,\\s*$`).exec(
     text.slice(Math.max(0, open - 200), open),
   );
-  if (call) return /^[\w$.]+$/.test(call[1] as string) && isComponentName(call[1] as string);
-  const name = holderOf(text, open);
-  if (!name) return false;
+  if (call) return isComponent(call[1] as string);
+  const holder = holderOf(text, open);
+  if (!holder) return false;
+  if (/\bexport\s+(?:default\s+)?$/.test(text.slice(Math.max(0, holder.start - 30), holder.start)))
+    return false;
+  const { name } = holder;
   const n = name.replace(/\$/g, "\\$");
-  const destinations: string[] = [];
-  const spreadOf = new RegExp(`\\.\\.\\.\\s*${n}(?![\\w$])`);
-  for (const [, tag] of openingTags(text, true))
-    if (spreadOf.test(tag)) destinations.push(/^<([\w$.-]+)/.exec(tag)?.[1] ?? "");
+  // where the name may stand: spread into a component's tag, or a component's props
+  const ok = new Set<number>();
+  for (const [index, tag] of openingTags(text, true)) {
+    if (!isComponent(/^<([\w$.-]+)/.exec(tag)?.[1] ?? "")) continue;
+    for (const m of tag.matchAll(new RegExp(`\\.\\.\\.\\s*${n}(?![\\w$])`, "g")))
+      ok.add(index + m.index + m[0].length - name.length);
+  }
   for (const m of text.matchAll(
     new RegExp(
       `(?<![\\w$])(?:${creators})\\(\\s*([^,()]*?)\\s*,\\s*(?:\\{\\s*\\.\\.\\.\\s*)?${n}(?![\\w$])`,
       "g",
     ),
   ))
-    destinations.push(m[1] as string);
-  return (
-    destinations.length > 0 && destinations.every((d) => /^[\w$.]+$/.test(d) && isComponentName(d))
-  );
+    if (isComponent(m[1] as string)) ok.add(m.index + m[0].length - name.length);
+  // every mention but a property of something else (`a.p`); a spread (`...p`) counts
+  const uses = [...text.matchAll(new RegExp(`(?<![\\w$])(?<![^.]\\.)${n}(?![\\w$])`, "g"))]
+    .map((m) => m.index)
+    .filter((i) => i < holder.start || i >= holder.end);
+  return uses.length > 0 && uses.every((i) => ok.has(i));
 }
 
 /** The lines of script source that make an interactive element by hand. One finding per line. */
@@ -975,6 +994,15 @@ describe("interactive elements", () => {
       // an object whose destination cannot be seen stays a finding (the safe side)
       "export const rowProps = () => ({ tabIndex: 0, onClick: go });",
       "createElement(as, { tabIndex: 0, onClick: go });",
+      // a holder that also goes anywhere but a component is a finding (PR #101 review)
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\nconst q = p;\n<div {...q} />",
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\nconst q = { ...p };\n<div {...q} />",
+      "export const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\n",
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\nfunction g() {\n  return p;\n}",
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\nrender(p);",
+      "const p = { tabIndex: 0, onClick: go };\n<RowButton {...p} />\nObject.assign(el, p);",
+      // a "component" name that holds a tag string is a plain element
+      'const Div = "div";\ncreateElement(Div, { tabIndex: 0, onClick: go });',
       // G8: raw tags the kit has a primitive for, or that make a control
       "<fieldset><legend>x</legend></fieldset>",
       "<label>x</label>",

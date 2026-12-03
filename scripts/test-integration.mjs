@@ -245,7 +245,8 @@ export function reapStale(runtime, d = realDeps()) {
 }
 
 /**
- * SIGKILLs a recorded run's kwin and test group (each only once proven ours); drops its files.
+ * SIGKILLs a recorded run's kwin and test group (each only once proven ours); drops its files
+ * (every record of that socket, temp ones included).
  * Each kill is quiet: a process can exit between its proof and its signal, and that must not
  * skip the kills and the cleanup after it.
  */
@@ -259,7 +260,15 @@ function killRun(runtime, f, r, socket, d) {
     // private socket in their environment
     for (const pid of d.byEnv(socket)) if (validPid(pid, d)) killQuietly(pid, "SIGKILL", d.kill);
   }
-  for (const x of [f, socket, `${socket}.lock`]) d.remove(join(runtime, x));
+  // every record of the run: the record, and a temp one a killed write left (whoever holds its
+  // pid now), so none outlives the run it names
+  let records = [];
+  try {
+    records = d
+      .list(runtime)
+      .filter((x) => x.startsWith(`${socket}.json`) && recordFile(x) !== undefined);
+  } catch {}
+  for (const x of new Set([f, ...records, socket, `${socket}.lock`])) d.remove(join(runtime, x));
 }
 
 /**
