@@ -2,7 +2,8 @@
  * The menu bar, generated from the command registry: one menu per category that has a command
  * available. The first, the app's own menu (Kinetic), is always there and its title is the Kinetic
  * mark with the name: the brand at the bar's start is that menu, not a label beside it. Click
- * opens a menu; while one is open, hovering another title or pressing Left/Right switches to it. Items show the command's shortcut and run it through the registry.
+ * opens a menu; while one is open, hovering another title or pressing Left/Right switches to it.
+ * Items show the command's shortcut and run it through the registry.
  */
 import { useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatShortcut } from "../commands/keys.js";
