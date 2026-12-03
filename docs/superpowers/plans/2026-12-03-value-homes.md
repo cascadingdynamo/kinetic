@@ -19,6 +19,7 @@
 - No content shifts; the quick box overlays like the palette. No AI-template styling. Strings only through `apps/desktop/src/shared/strings/en/<area>.ts` with slot and translator note.
 - Fine modifier is Ctrl, never Alt (Linux window managers grab Alt+drag).
 - Integration tests wait with `whenSettled()`/`until`, never fixed sleeps.
+- Attention cue hard limits (owner): the home field's existing editing ring fades in once, ~250 ms ease-out, opacity only; no glow, no other colour, no fill change, no scale, no movement, no repeat, no wider outline; reduced motion = ring appears with no fade; not shown when the user clicks the field.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for UI steps.
 
 ## Review Focus
@@ -107,8 +108,9 @@ Each line's test is in the owning task (Tasks 2 and 4).
 - Produces: built-in kind `frame` (integer, `0 … last`, home `preview`, owner `kinetic`).
 
 - [ ] **Step 1: Failing tests**: Preview on screen → G opens its frame number in place (existing behaviour); Preview closed / background tab / other group maximized / hidden by focus mode → G opens the box and `layout.serialize()` is equal before and after; typing `45` + Enter in the box goes to frame 45; Preview fullscreen → in place if the readout shows (Task 1's answer); a dialog open → G does nothing; no project → G unavailable; box open, then the Preview is opened from the View menu → only the box edits (Review Focus 1); box open, project closed → box closes, nothing applied (Review Focus 2).
+- [ ] **Step 1b: Failing tests for attention and consistency**: a command-opened home field shows the editing ring with the cue class for ≤ 300 ms and a click-opened one does not; with `prefers-reduced-motion: reduce` emulated, no animation runs (computed `animation-name` is `none`); the cue's CSS animates only `opacity` (assert the keyframes' properties); the box and the home field announce the same accessible description ("<title>, editing"); a unit guard iterates every registered command and fails if any imports a panel's internal editor opener (the Transport's opener is module-private; test by `npm run arch` rule or an import scan).
 - [ ] **Step 2: Run** `npm run test:integration -- app-values` → fail.
-- [ ] **Step 3: Implement**; the Transport keeps only look and placement.
+- [ ] **Step 3: Implement**; the Transport keeps only look and placement. Add the attention cue to the kit (`InlineNumber` gets `edit({ cue: true })`) so every future home uses the same one.
 - [ ] **Step 4: Run** the touched integration files plus `npm run check` (full) → green; `npm run docs:check` green.
 - [ ] **Step 5: Commit** `feat(preview): go to frame works with the preview closed`.
 

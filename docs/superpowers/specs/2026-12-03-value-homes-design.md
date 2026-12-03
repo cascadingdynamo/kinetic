@@ -139,6 +139,43 @@ alongside the next batch of window-2 controls.
 - A panel-bound command with its panel closed does nothing on its shortcut.
 - Kind registry: duplicate kind ids rejected; an extension cannot claim a built-in kind's home.
 
+## Consistency: which commands use this (owner, 2026-12-03)
+
+Every command that edits one value is a value request; every command that only means something
+with its panel open declares `needsPanel`. Nothing else may open a panel's editor directly.
+
+| Command | Kind of value | Home | When |
+|---|---|---|---|
+| Go to frame (G) | `frame` | Preview frame number | now |
+| Set in / out point to a typed time | `frame` | scrub bar brackets | M3 |
+| Rename clip (F2) | `clipName` | Inspector name | M3 |
+| Set clip start / length | `frame` | Inspector | M3 |
+| Set a selected clip's property by keyboard | that property | its Inspector row | M3 |
+| Preview zoom to a typed % | `zoom` | Preview zoom control | M3 |
+| Plugin values | `<owner>.<name>` | the plugin's panel | when needed |
+| Go to line, Timeline zoom | — | `needsPanel` | panel-bound |
+
+A guard test lists every registered command and fails if one calls a panel's internal editor
+opener instead of `requestValue` (the opener is not exported outside its panel).
+
+## Attention: knowing where the input went (owner, 2026-12-03)
+
+The risk: used to the box, the user opens the Preview, presses G, and the typing goes into a
+small field in a corner without them noticing. So:
+
+- **Same editing look in both places.** The home field's editing state and the box's field use
+  the same kit editing ring (the `InlineNumber` typing state: accent border + focus ring tokens).
+- **One quiet cue when a command opens a home in place.** The field's existing editing ring fades
+  in once, about 250 ms, ease-out, opacity only. Owner: "a brief highlight may be initially made
+  to be loud", so these are hard limits: no glow, no colour other than the ring's own token, no
+  fill or background change, no scale, no movement, no bounce, no repeat, no extra outline width.
+  With reduced motion on, no fade: the ring simply appears. The cue is not used when the user
+  clicks the field themselves.
+- **The box always opens in one spot** (the palette's place) with the command's title.
+- **Screen readers hear the same either way:** the command title and "editing" (e.g. "Go to
+  frame, editing").
+- The cue goes on the next look page for the owner before merge.
+
 ## Settled details (controller's calls after the builder check; correct any)
 
 1. **"On screen" is one layout query.** Add `layout.isPanelOnScreen(id)` in `layout/api.ts`: false for a closed panel, a background tab, a group hidden behind another maximized group, and a panel hidden by focus mode. Today's `usePanelVisible()` only knows tab visibility; extend `panels/visibility.ts` if needed so both agree. Changes to `layout/api.ts` and `visibility.ts` are in scope.
