@@ -6,12 +6,13 @@
  * launch, the last project). Both spots already have room, so nothing moves.
  */
 import { useRef } from "react";
-import { t } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import { runCommand } from "../commands/registry.js";
 import { ErrorIcon, FolderIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Notice } from "../look/kit/Notice.js";
 import { RowButton } from "../look/kit/RowButton.js";
+import { shownTip } from "../look/kit/text.js";
 import { Announce } from "../look/kit/VisuallyHidden.js";
 import {
   folderName,
@@ -35,6 +36,12 @@ function useRows(recent: string[], failure: StartFailure | null): string[] {
   return rows;
 }
 
+/** A failure's words in one line (its tooltip, and what a screen reader says). */
+const said = (f: StartFailure): string =>
+  f.text.fix === undefined
+    ? f.text.what
+    : t("app.error.toast", { what: f.text.what, fix: f.text.fix });
+
 export function StartScreen() {
   const recent = useRecent();
   const failure = useStartFailure();
@@ -44,7 +51,7 @@ export function StartScreen() {
   const turn = useRef<{ f: StartFailure | null; n: number }>({ f: null, n: 0 });
   if (rowFailure && turn.current.f !== rowFailure)
     turn.current = { f: rowFailure, n: turn.current.n + 1 };
-  const spoken = rowFailure ? rowFailure.message + (turn.current.n % 2 ? "" : "\u200b") : "";
+  const spoken = rowFailure ? said(rowFailure) + (turn.current.n % 2 ? "" : "\u200b") : "";
   return (
     <div className="k-start" data-start-screen>
       <div className="k-start-inner">
@@ -68,10 +75,10 @@ export function StartScreen() {
               urgent
               truncate
               icon={<ErrorIcon />}
-              title={failure.message}
+              title={shownTip(said(failure))}
               className="k-start-notice"
               data-start-error
-              text={{ what: failure.message }}
+              text={failure.text}
             />
           )}
         </div>
@@ -89,7 +96,7 @@ export function StartScreen() {
                   <li key={dir}>
                     <RowButton
                       className="k-start-recent-item"
-                      title={failed ? `${failed.message}\n${dir}` : dir}
+                      title={failed ? shownTip(`${said(failed)}\n${dir}`) : userText(dir)}
                       onClick={() => void openProjectFolder(dir, "recent")}
                     >
                       <span className="k-start-recent-name">{folderName(dir)}</span>
@@ -102,7 +109,7 @@ export function StartScreen() {
                           icon={<ErrorIcon />}
                           className="k-start-notice"
                           data-start-error
-                          text={{ what: failed.message }}
+                          text={failed.text}
                         />
                       ) : (
                         <span className="k-start-recent-path">{parentPath(dir)}</span>

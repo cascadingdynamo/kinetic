@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { t } from "../../../shared/strings/index.js";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -77,11 +78,13 @@ export function IconButton({
     setCut(!!c && c.scrollWidth > c.clientWidth);
   }, [caption]);
   const value = text ?? caption;
+  // "Safe Zones: Reels": one message, so a language can order or punctuate it its own way
+  const named = value === undefined ? label : t("kit.iconButton.named", { label, value });
   const button = (
     <button
       type="button"
       className={cls}
-      aria-label={value === undefined ? label : `${label}: ${value}`}
+      aria-label={named}
       {...(pressed === undefined ? {} : { "aria-pressed": pressed })}
       {...rest}
     >
@@ -95,7 +98,7 @@ export function IconButton({
   );
   if (!tooltip) return button;
   return (
-    <Tooltip title={cut ? `${label}: ${caption}` : label} shortcut={shortcut}>
+    <Tooltip title={cut ? named : label} shortcut={shortcut}>
       {button}
     </Tooltip>
   );

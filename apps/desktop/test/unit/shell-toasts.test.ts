@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { userText } from "../../src/shared/strings/index.js";
 import { shownToasts } from "../../src/ui/shell/Toasts.js";
 import { createToastTimers } from "../../src/ui/shell/toast-timers.js";
 
 describe("toasts during a panel drag", () => {
   const list = [
-    { id: 1, text: "a" },
-    { id: 2, text: "b" },
-    { id: 3, text: "c" },
+    { id: 1, text: userText("a") },
+    { id: 2, text: userText("b") },
+    { id: 3, text: userText("c") },
   ];
 
   it("shows every toast when no drag is running", () => {

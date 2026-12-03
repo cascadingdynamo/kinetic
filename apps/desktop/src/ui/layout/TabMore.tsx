@@ -11,6 +11,7 @@ import { t } from "../../shared/strings/index.js";
 import { lastModality } from "../look/kit/focus-modality.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 import { MoreButton } from "../look/kit/MoreButton.js";
+import { panelName } from "../panels/registry.js";
 
 export interface HiddenTab {
   id: string;
@@ -32,7 +33,7 @@ export interface MoreSource {
 }
 
 /** "2 more tabs" */
-export const moreWords = (n: number): string => t("layout.more.count", { count: n });
+export const moreWords = (n: number) => t("layout.more.count", { count: n });
 
 export function TabMore({ src }: { src: MoreSource }) {
   const hidden = useSyncExternalStore(src.subscribe, src.get);
@@ -95,7 +96,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   };
   const items: MenuEntry[] = hidden.map((tab) => ({
     id: tab.id,
-    label: tab.title,
+    label: panelName(tab.title),
     onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
     remove: {
       label: t("layout.tab.close", { title: tab.title }),

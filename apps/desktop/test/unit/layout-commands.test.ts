@@ -44,8 +44,8 @@ describe("Move tab left / Move tab right (#87)", () => {
     layoutCommands();
     const left = getCommands().find((c) => c.id === "layout.moveTabLeft");
     const right = getCommands().find((c) => c.id === "layout.moveTabRight");
-    expect(left).toMatchObject({ title: "Move tab left", category: "Layout" });
-    expect(right).toMatchObject({ title: "Move tab right", category: "Layout" });
+    expect(left).toMatchObject({ title: "Move Tab Left", category: "Layout" });
+    expect(right).toMatchObject({ title: "Move Tab Right", category: "Layout" });
     // Ctrl+K only, in no menu-bar menu (the owner keeps the menus short)
     const inMenu = menuCommands("Layout").map((c) => c.id);
     expect(inMenu).not.toContain("layout.moveTabLeft");

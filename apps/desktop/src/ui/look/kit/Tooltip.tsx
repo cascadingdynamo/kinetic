@@ -19,6 +19,8 @@
  */
 import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { t } from "../../../shared/strings/index.js";
+import { ariaKey } from "./key-names.js";
 import type { Text } from "./text.js";
 
 const HOVER_DELAY_MS = 450;
@@ -26,17 +28,10 @@ const GAP = 6;
 /** What in the wrapped content gets the description: the control, not a decoration around it. */
 const FOCUSABLE = "button, [href], input, select, textarea, [tabindex]";
 
-/** How a shortcut as shown ("Ctrl+K", "Shift+←", "Esc") is written for aria-keyshortcuts. */
-const ARIA_KEYS: Record<string, string> = {
-  Ctrl: "Control",
-  "←": "ArrowLeft",
-  "→": "ArrowRight",
-  "↑": "ArrowUp",
-  "↓": "ArrowDown",
-  Esc: "Escape",
-};
+/** How a shortcut as shown ("Ctrl+K", "Shift+←", "Esc", in any language) is written for
+    aria-keyshortcuts ("Control+K", "Shift+ArrowLeft", "Escape"). */
 export function ariaKeyShortcuts(shortcut: string): string {
-  return shortcut.replace(/[^+]+/g, (key) => ARIA_KEYS[key] ?? key);
+  return shortcut.replace(/[^+]+/g, ariaKey);
 }
 
 /** The name a screen reader gives `el`: its aria-label, else its text. */
@@ -61,9 +56,10 @@ function withId(ids: string, id: string, on: boolean): string {
   return (on ? [...rest, id] : rest).reduce((all, x) => (all ? `${all} ${x}` : x), "");
 }
 
-/** The tooltip's text: "Title (Shortcut)", or just the title. */
+/** The tooltip's text: "Title (Shortcut)" (one message, so a language may punctuate it its own
+    way), or just the title. */
 export function tooltipText(title: string, shortcut?: string): string {
-  return shortcut ? `${title} (${shortcut})` : title;
+  return shortcut ? t("kit.tooltip.shortcut", { name: title, shortcut }) : title;
 }
 
 /** The slots a tooltip's words may come from. */

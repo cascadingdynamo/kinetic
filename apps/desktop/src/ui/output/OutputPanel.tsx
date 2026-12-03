@@ -14,6 +14,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { t, type UiText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
   CollapseIcon,
@@ -44,11 +45,11 @@ import {
 
 const LEVEL: Record<
   OutputLevel,
-  { word: string; icon: (props: IconProps) => React.JSX.Element; tone: BadgeTone }
+  { word: () => UiText<"status">; icon: (props: IconProps) => React.JSX.Element; tone: BadgeTone }
 > = {
-  info: { word: "Info", icon: InfoIcon, tone: "dim" },
-  warn: { word: "Warning", icon: AlertIcon, tone: "warn" },
-  error: { word: "Error", icon: ErrorIcon, tone: "bad" },
+  info: { word: () => t("output.level.info"), icon: InfoIcon, tone: "dim" },
+  warn: { word: () => t("output.level.warn"), icon: AlertIcon, tone: "warn" },
+  error: { word: () => t("output.level.error"), icon: ErrorIcon, tone: "bad" },
 };
 
 /** Within this many pixels of the end counts as "at the bottom". */
@@ -57,7 +58,8 @@ const AT_BOTTOM = 8;
 const NOTE_MS = 2000;
 
 function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () => void }) {
-  const { word, icon: Icon, tone } = LEVEL[e.level];
+  const { icon: Icon, tone } = LEVEL[e.level];
+  const word = LEVEL[e.level].word();
   const body = (
     <>
       <time className="k-output-time" dateTime={new Date(e.time).toISOString()}>
@@ -81,7 +83,7 @@ function Line({ e, open, toggle }: { e: OutputEntry; open: boolean; toggle: () =
           <IconButton
             size="row"
             icon={open ? <CollapseIcon size="sm" /> : <ExpandIcon size="sm" />}
-            label={open ? "Hide details" : "Show details"}
+            label={open ? t("output.details.hide") : t("output.details.show")}
             aria-expanded={open}
             aria-controls={open ? detailId : undefined}
             onClick={toggle}
@@ -105,7 +107,13 @@ const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHei
 export function OutputPanel() {
   const list = useSyncExternalStore(subscribeOutput, listOutput);
   const [openIds, setOpenIds] = useState<ReadonlySet<number>>(new Set());
-  const [note, setNote] = useState("");
+  const [noteKind, setNote] = useState<"" | "copied" | "failed">("");
+  const note =
+    noteKind === "copied"
+      ? t("output.copied")
+      : noteKind === "failed"
+        ? t("output.copyFailed")
+        : "";
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLElement>(null);
   const follow = useRef(true);
@@ -149,15 +157,15 @@ export function OutputPanel() {
   }, [list, visible, usable]);
 
   useEffect(() => {
-    if (note === "") return;
-    const t = setTimeout(() => setNote(""), NOTE_MS);
-    return () => clearTimeout(t);
-  }, [note]);
+    if (noteKind === "") return;
+    const timer = setTimeout(() => setNote(""), NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [noteKind]);
 
   const copy = () => {
     window.kinetic.clipboard.writeText(formatOutput(list)).then(
-      () => setNote("Copied"),
-      () => setNote("Couldn't copy"),
+      () => setNote("copied"),
+      () => setNote("failed"),
     );
   };
   const toggle = (id: number) =>
@@ -171,7 +179,7 @@ export function OutputPanel() {
     <div className="k-panel k-output" data-panel-body="output" ref={root}>
       <div className="k-output-toolbar">
         <Button size="sm" variant="ghost" disabled={list.length === 0} onClick={copy}>
-          Copy all
+          {t("output.copyAll")}
         </Button>
         <Button
           size="sm"
@@ -182,16 +190,12 @@ export function OutputPanel() {
             clearOutput();
           }}
         >
-          Clear
+          {t("output.clear")}
         </Button>
         <Notice tone="info" as="span" className="k-output-note" text={note} />
       </div>
       {list.length === 0 ? (
-        <EmptyState
-          icon={<InfoIcon />}
-          title="Nothing here yet"
-          hint="Command results and errors appear here."
-        />
+        <EmptyState icon={<InfoIcon />} title={t("output.empty")} />
       ) : (
         <section
           className="k-output-scroll"
@@ -202,7 +206,7 @@ export function OutputPanel() {
           data-keep-scroll="end"
           // biome-ignore lint/a11y/noNoninteractiveTabindex: a scrolling region must be reachable by keyboard
           tabIndex={0}
-          aria-label="Output log"
+          aria-label={t("output.log")}
         >
           <ol className="k-output-list">
             {list.map((e) => (

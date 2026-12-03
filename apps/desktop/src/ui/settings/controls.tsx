@@ -21,6 +21,7 @@ import { Select } from "../look/kit/Select.js";
 import { Slider } from "../look/kit/Slider.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Toggle } from "../look/kit/Toggle.js";
+import type { Text } from "../look/kit/text.js";
 import { resetSetting, saveSetting } from "./feedback.js";
 import { previewInterfaceSize, UI_SCALE_ID } from "./interface-size.js";
 import { controlKind, keyText, numberText } from "./text.js";
@@ -203,7 +204,7 @@ export function textError(def: AnySettingDef, text: string): string | undefined 
 interface TextControlProps extends ControlProps {
   /** Something at the field's end, given a way to fill the field and save (the editor list). */
   end?: (fill: (text: string) => void) => ReactNode;
-  placeholder?: string;
+  placeholder?: Text<"placeholder">;
 }
 
 function TextControl({ def, labelId, describedBy, end, placeholder, onError }: TextControlProps) {

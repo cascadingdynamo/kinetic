@@ -5,29 +5,71 @@
  */
 import type { ClipError } from "@kinetic/engine";
 import type { Problem } from "@kinetic/project";
-import { NO_EDITOR } from "../../shared/messages.js";
-import { ipcMessage } from "../../shared/project-error.js";
+import { ipcCode, ipcMessage } from "../../shared/project-error.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
+import { internalErrorText } from "../command-errors.js";
 import { openSettings } from "../commands/overlays.js";
 import type { ApiCheck, KineticApi, Unregister } from "../extension-api/index.js";
+import { appendOutput } from "../output/log.js";
 import { allProblems, useStore } from "../store.js";
 
 export { ipcMessage };
 
-/** Opens a project file at a line; a failure becomes a toast saying why. */
+const error = (what: UiText<"errorWhat">, fix: UiText<"errorFix">) =>
+  t("app.error.toast", { what, fix });
+
+/** The toast's words for a file the editor didn't get, from main's code (E18); null for a
+    failure main gave no code (an application issue). */
+export function editorFailureText(e: unknown): UiText<"toast"> | null {
+  const coded = ipcCode(e);
+  if (!coded) return null;
+  const v = coded.values;
+  const file = userText(v.file ?? "");
+  switch (coded.code) {
+    case "noEditor":
+      return error(t("editor.noEditor.what"), t("editor.noEditor.fix"));
+    case "notStarted":
+      return error(
+        t("editor.notStarted.what", { command: userText(v.command ?? "") }),
+        t("editor.command.fix"),
+      );
+    case "badCommand":
+      return error(t("editor.badCommand.what"), t("editor.command.fix"));
+    case "missing":
+      return error(t("editor.file.what", { file }), t("editor.file.missing"));
+    case "outside":
+      return error(t("editor.file.what", { file }), t("editor.file.outside"));
+    case "invalid":
+      return error(t("editor.file.what", { file }), t("editor.file.invalid"));
+    case "notFile":
+      return error(t("editor.file.what", { file }), t("editor.file.notFile"));
+    case "notOpenable":
+      return error(t("editor.file.what", { file }), t("editor.file.notOpenable"));
+    default:
+      return null;
+  }
+}
+
+/** Opens a project file at a line; a failure becomes a toast saying why (main's English words
+    go to Output, which keeps details such as a Windows editor's path trouble). */
 export async function openSource(file: string, line?: number): Promise<void> {
   try {
     await window.kinetic.project.openInEditor(file, line);
   } catch (e) {
-    const message = ipcMessage(e);
-    // No editor yet: the way forward is one click away, in Settings.
-    if (message === NO_EDITOR) {
-      useStore.getState().toast(message, "warn", [
+    const coded = editorFailureText(e);
+    // the user's own setup (an editor, a file): its English details belong in Output
+    if (coded) appendOutput({ level: "error", source: "Editor", text: ipcMessage(e) });
+    const text = coded ?? internalErrorText();
+    // No editor yet, or one that doesn't start: the way forward is one click away, in Settings.
+    const settings = ipcCode(e)?.code;
+    if (settings === "noEditor" || settings === "notStarted" || settings === "badCommand") {
+      useStore.getState().toast(text, "warn", [
         {
-          label: "Open settings",
+          label: t("checks.openSettings"),
           run: () => openSettings({ settingId: "kinetic.editing.editorCommand" }),
         },
       ]);
-    } else useStore.getState().toast(message, "bad");
+    } else useStore.getState().toast(text, "bad");
   }
 }
 
@@ -36,7 +78,7 @@ async function openClip(c: ClipError): Promise<void> {
     .locateClip({ clipId: c.clipId, component: c.component, kind: c.kind })
     .catch(() => null);
   if (!where) {
-    useStore.getState().toast(`Couldn't find the code for clip ${c.clipId}`, "bad");
+    useStore.getState().toast(t("checks.clip.notFound", { clip: userText(c.clipId) }), "bad");
     return;
   }
   await openSource(where.file, where.line);
@@ -65,8 +107,8 @@ function fromClip(c: ClipError): ApiCheck {
     severity: "error",
     message: c.message,
     code: c.kind,
-    where: `${c.component}, frame ${c.frame}`,
-    group: { id: c.clipId, title: `Clip ${c.clipId}` },
+    where: t("checks.clip.where", { component: userText(c.component), frame: c.frame }),
+    group: { id: c.clipId, title: t("checks.clip.title", { clip: userText(c.clipId) }) },
     open: () => void openClip(c),
   };
 }

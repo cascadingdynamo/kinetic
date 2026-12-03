@@ -13,7 +13,7 @@ import { idList } from "./ids.js";
 import type { Text } from "./text.js";
 
 export interface TextFieldProps {
-  label: Text<"label">;
+  label: Text<"label" | "aria">;
   value: string;
   onChange: (value: string) => void;
   placeholder?: Text<"placeholder">;

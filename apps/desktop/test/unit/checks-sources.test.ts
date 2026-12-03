@@ -61,7 +61,7 @@ describe("built-in check sources", () => {
     expect(listChecks().find((p) => p.sourceId === "checks.clips")).toMatchObject({
       code: "draw-threw",
       where: "Boom, frame 3",
-      group: { id: "c1", title: "Clip c1" },
+      group: { id: "c1", title: "Clip “c1”" },
     }));
   it("counts match the old status count: errors = error checks + clip errors", () =>
     expect(checkCounts()).toEqual({ errors: 2, warnings: 1 }));

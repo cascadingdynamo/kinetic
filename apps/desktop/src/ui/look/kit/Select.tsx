@@ -15,7 +15,10 @@ export interface SelectOption<T extends string> {
 }
 
 export interface SelectProps<T extends string> {
-  label: Text<"label">;
+  /** Its name: a field label, or an accessible name when a label elsewhere names it
+      (`labelledBy`, a settings row) or it stands in for a control named so (a cut segmented
+      control). */
+  label: Text<"label" | "aria">;
   value: T;
   options: SelectOption<T>[];
   onChange: (value: T) => void;

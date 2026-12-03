@@ -119,7 +119,7 @@ describe("safe-zone commands", () => {
     expect(ids).toEqual([
       ["view.safeZones.none", "Safe Zones: None"],
       ["view.safeZones.crop", "Safe Zones: Crop Marks"],
-      ["view.safeZones.showOptional", "Safe Zones: Show Optional Areas"],
+      ["view.safeZones.showOptional", "Safe Zones: Optional Areas"],
       ["view.safeZones.showFolder", "Show Safe Zones Folder"],
       ["view.safeZones.set.tiktok", "Safe Zones: TikTok"],
       ["view.safeZones.set.shorts", "Safe Zones: Shorts"],
@@ -134,6 +134,7 @@ describe("safe-zone commands", () => {
     const failure = {
       reason: "Its parent folder is a file: /u/library",
       fix: "Move the file that is in the way, then try again.",
+      step: { key: "moveFile" as const },
     };
     (globalThis as { window?: unknown }).window = {
       kinetic: { ...kinetic(), library: { showSafeZonesFolder: async () => failure } },

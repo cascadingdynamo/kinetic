@@ -243,7 +243,7 @@ describe.each([
     );
     const a = await start(dir);
     expect(await a.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
-    await until(a, `${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`);
+    await until(a, `${RAISED}.some((t) => t.includes("Couldn't read the saved layout"))`);
   });
 
   it("an old saved layout with a problems panel restores it as checks", async () => {
@@ -291,7 +291,7 @@ describe.each([
       await a.ui(`document.querySelector('[data-dock] .k-tab[data-panel="checks"]')?.textContent`),
     ).toContain("Live Checks");
     // The saved layout was kept, not replaced by the Edit preset plus a notice.
-    expect(await a.ui(`${RAISED}.some((t) => t.includes("saved layout couldn't be read"))`)).toBe(
+    expect(await a.ui(`${RAISED}.some((t) => t.includes("Couldn't read the saved layout"))`)).toBe(
       false,
     );
   });
@@ -655,7 +655,7 @@ describe.each([
     // dashed keep), and the dock's top edge is no target (the tab strips sit on it)
     expect(second).not.toContain("Left of Preview");
     expect(second).not.toContain("Above Preview");
-    expect(second).toContain("Full-Height Column on the Right");
+    expect(second).toContain("Down the Right Side");
     expect(new Set(second).size).toBe(second.length);
     // every listed place is one of the planner's
     const listed = (await a.ui(`${L}.targets("checks").map((t) => t.label)`)) as string[];
@@ -677,12 +677,12 @@ describe.each([
     await rightClickTab(a, "inspector");
     await clickMenuItem(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
-    expect(await menuLabels(a)).toContain("Full-Height Column on the Left");
+    expect(await menuLabels(a)).toContain("Down the Left Side");
     const span = (await a.ui(
-      `${L}.previewDrop("inspector", ${DROP("inspector", "Full-Height Column on the Left")})?.moved`,
+      `${L}.previewDrop("inspector", ${DROP("inspector", "Down the Left Side")})?.moved`,
     )) as Rect | null;
     expect(span).not.toBeNull();
-    await clickMenuItem(a, "Full-Height Column on the Left");
+    await clickMenuItem(a, "Down the Left Side");
     const got = await settledRect(a, "inspector");
     expect(off(got, span as Rect)).toBeLessThanOrEqual(2);
     // the height the groups fill: the dock host's content box, inside the gutter at its edges
@@ -774,7 +774,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
     await chooseByKeys(a, "Next to Preview…");
     await until(a, `!!document.querySelector('[role=menu][aria-label*="Next to Preview"]')`);
     const plan = (await a.ui(`${L}.previewDrop("checks", ${DROP("checks", "Under Preview")})`)) as {
@@ -804,7 +804,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Timeline tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Timeline Tab"]')`);
     await chooseByKeys(a, "Next to Preview…");
     await until(
       a,
@@ -877,7 +877,7 @@ describe.each([
       `document.querySelector('[data-dock] .k-tab[data-panel="checks"]').closest('.dv-tab').focus()`,
     );
     press(a, "F10", ["shift"]);
-    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks tab"]')`);
+    await until(a, `!!document.querySelector('[role=menu][aria-label="Live Checks Tab"]')`);
     const open = await a.ui(`${L}.openPanels().sort().join()`);
     await focusByKeys(a, "Close Others");
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
@@ -1171,7 +1171,7 @@ describe.each([
     const a = await start(tmpUserData());
     await a.ui(`${L}.closePanel("inspector")`);
     await openMenuBar(a, "Layout");
-    await clickMenuItem(a, "Save layout as preset…");
+    await clickMenuItem(a, "Save Layout Preset…");
     await until(a, "document.activeElement?.tagName === 'INPUT'");
     type(a, "Mine");
     press(a, "Enter");
@@ -1182,14 +1182,14 @@ describe.each([
     );
     await sleep(350); // the menu bar ignores a click on the title of a menu that just closed
     await openMenuBar(a, "Layout");
-    expect(await menuLabels(a)).toContain("“Mine” layout (saved)");
+    expect(await menuLabels(a)).toContain("“Mine” Layout");
     press(a, "Escape");
 
     // E24: the same name again turns Save into Replace and shows the hint, in place: the button
     // keeps its width and the hint its line, so nothing in the dialog moves
     await sleep(350);
     await openMenuBar(a, "Layout");
-    await clickMenuItem(a, "Save layout as preset…");
+    await clickMenuItem(a, "Save Layout Preset…");
     await until(a, "document.activeElement?.tagName === 'INPUT'");
     const SAVE = "document.querySelector('[data-save-button]')";
     const NOTE = "document.querySelector('[data-save-preset] .k-field-error--line')";
@@ -1219,7 +1219,7 @@ describe.each([
     await b.ui(`${L}.reset()`);
     expect(await b.ui(OPEN)).toEqual(["checks", "inspector", "preview", "timeline"]);
     await openMenuBar(b, "Layout");
-    await clickMenuItem(b, "“Mine” layout (saved)");
+    await clickMenuItem(b, "“Mine” Layout");
     await until(b, `!${L}.openPanels().includes("inspector")`);
     expect(await b.ui(OPEN)).toEqual(["checks", "preview", "timeline"]);
     expect(await presets(b)).toHaveLength(1);

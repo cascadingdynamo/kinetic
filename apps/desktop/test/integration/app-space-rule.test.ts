@@ -84,10 +84,10 @@ describe("Space with keyboard focus on something Space means nothing to", () => 
   it("the Output log: Space plays and pauses, and does not scroll it", async () => {
     const a = await open();
     await a.ui('window.__kineticLayout.showPanel("output"), 0');
-    await a.waitFor("!!document.querySelector('[aria-label=\"Output log\"]')", {
+    await a.waitFor("!!document.querySelector('[aria-label=\"Output Log\"]')", {
       label: "the Output log shows",
     });
-    await tabInto(a, '[aria-label="Output log"]');
+    await tabInto(a, '[aria-label="Output Log"]');
     const top = await a.ui("document.activeElement.scrollTop");
     await spacePlays(a);
     expect(await a.ui("document.activeElement.scrollTop")).toBe(top);
@@ -220,7 +220,7 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     // A transport button takes no focus from a click (so Space keeps playing), and nothing in
     // the main window that does opens nothing. As in the Select case: a pointer press elsewhere,
     // then focus. Keyboard-focused, Space would press Loop; reached this way it must play.
-    const loopButton = '.k-transport [aria-label="Loop playback"]';
+    const loopButton = '.k-transport [aria-label="Loop Playback"]';
     const isLoopButton = `document.activeElement === document.querySelector(${JSON.stringify(loopButton)})`;
     const loop = () => a.ui(`${STORE}.playback.loop`);
     await click(a, '.dv-groupview[aria-label="Inspector"] .dv-content-container');

@@ -8,6 +8,7 @@
  * start does not: it is reported and the shell carries on.
  */
 import { noticeText } from "../../shared/notices.js";
+import type { UiText } from "../../shared/strings/index.js";
 import { installCommandErrorReporter } from "../command-errors.js";
 import { installKeyHandler } from "../commands/registry.js";
 import { watchChecksForOutput } from "../output/events.js";
@@ -17,7 +18,7 @@ import { takeLanguageNotice } from "../settings/language.js";
 import { coreFailure } from "./core.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
-export function startShell(toast: (text: string, tone: "warn") => void): () => void {
+export function startShell(toast: (text: UiText<"toast">, tone: "warn") => void): () => void {
   // Kinetic's own commands, check sources and status items are registered before the extensions
   // start (core.ts, from main.tsx), not here; if that failed, stop before the smoke signal.
   const core = coreFailure();

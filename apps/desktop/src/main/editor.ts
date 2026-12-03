@@ -8,8 +8,8 @@
 import { spawn } from "node:child_process";
 import { lstatSync, readFileSync, statSync } from "node:fs";
 import { access, constants, readdir, readFile, realpath, stat } from "node:fs/promises";
-import { delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { NO_EDITOR } from "../shared/messages.js";
+import { basename, delimiter, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { CodedError } from "../shared/coded-error.js";
 import {
   EditorLaunchError,
   findWindowsProgram,
@@ -48,7 +48,8 @@ export function splitCommand(template: string): string[] {
       inToken = true;
     }
   }
-  if (quote) throw new Error("The editor command has a quote that is never closed");
+  if (quote)
+    throw new CodedError("badCommand", {}, "The editor command has a quote that is never closed");
   if (inToken) out.push(cur);
   return out;
 }
@@ -65,7 +66,8 @@ export function editorArgs(
   line?: number,
 ): { cmd: string; args: string[] } {
   const [cmd, ...rest] = splitCommand(template);
-  if (cmd === undefined || cmd === "") throw new Error("The editor command is empty");
+  if (cmd === undefined || cmd === "")
+    throw new CodedError("badCommand", {}, "The editor command is empty");
   const hasFile = rest.some((t) => t.includes("{file}"));
   // One pass per token: text that came from the file name is never read as a placeholder.
   const fill = (t: string) =>
@@ -87,7 +89,11 @@ const inside = (root: string, file: string): boolean => {
  */
 export async function resolveInProject(dir: string, file: string): Promise<string> {
   if (typeof file !== "string" || file === "" || file.includes("\0")) {
-    throw new Error("Couldn't open this file: its name isn't valid");
+    throw new CodedError(
+      "invalid",
+      { file: String(file) },
+      "Couldn't open this file: its name isn't valid",
+    );
   }
   const root = await realpath(dir);
   let real: string;
@@ -96,14 +102,23 @@ export async function resolveInProject(dir: string, file: string): Promise<strin
   } catch {
     // Missing: still say "outside" when it plainly points out of the project.
     if (!inside(root, resolve(root, file))) {
-      throw new Error("Couldn't open this file: it's outside the project folder");
+      throw new CodedError(
+        "outside",
+        { file },
+        "Couldn't open this file: it's outside the project folder",
+      );
     }
-    throw new Error("Couldn't open this file: it doesn't exist");
+    throw new CodedError("missing", { file }, "Couldn't open this file: it doesn't exist");
   }
   if (!inside(root, real)) {
-    throw new Error("Couldn't open this file: it's outside the project folder");
+    throw new CodedError(
+      "outside",
+      { file },
+      "Couldn't open this file: it's outside the project folder",
+    );
   }
-  if (!(await stat(real)).isFile()) throw new Error("Couldn't open this: it isn't a file");
+  if (!(await stat(real)).isFile())
+    throw new CodedError("notFile", { file }, "Couldn't open this: it isn't a file");
   return real;
 }
 
@@ -121,7 +136,8 @@ const OPENABLE = new Set([
   ".md",
 ]);
 export const NOT_OPENABLE = "Kinetic only opens code and text files from a project.";
-export { NO_EDITOR };
+/** Output's words (English) when a file should open in an editor but none is set and none was found. */
+export const NO_EDITOR = "Choose an editor in Settings to open files.";
 
 /** Editors tried, in order, when no editor command is set. */
 const KNOWN_EDITORS = [
@@ -221,7 +237,10 @@ export function spawnDetached(
   failMs = CMD_FAIL_MS,
 ): Promise<void> {
   return new Promise((ok, fail) => {
-    const cannot = () => new Error(`Couldn't start ${cmd}. Check the editor command in Settings.`);
+    // the program as the user wrote it (kate, code), for the window's words; English for Output
+    const command = basename(cmd);
+    const cannot = (english = `Couldn't start ${cmd}. Check the editor command in Settings.`) =>
+      new CodedError("notStarted", { command }, english);
     let child: ReturnType<typeof spawn>;
     let l: WinLaunch;
     try {
@@ -235,7 +254,7 @@ export function spawnDetached(
       });
     } catch (e) {
       // spawn itself can throw (EINVAL on Windows); never show that raw text
-      fail(e instanceof EditorLaunchError ? e : cannot());
+      fail(e instanceof EditorLaunchError ? cannot(e.message) : cannot());
       return;
     }
     child.once("error", () => fail(cannot()));
@@ -266,7 +285,8 @@ export async function openInEditor(deps: EditorDeps, file: string, line?: number
     throw new Error("The line must be a positive whole number");
   }
   const real = await resolveInProject(deps.dir, file);
-  if (!OPENABLE.has(extname(real).toLowerCase())) throw new Error(NOT_OPENABLE);
+  if (!OPENABLE.has(extname(real).toLowerCase()))
+    throw new CodedError("notOpenable", { file }, NOT_OPENABLE);
   let template = deps.editorCommand?.trim();
   if (!template) {
     for (const e of KNOWN_EDITORS) {
@@ -276,7 +296,7 @@ export async function openInEditor(deps: EditorDeps, file: string, line?: number
       }
     }
   }
-  if (!template) throw new Error(NO_EDITOR);
+  if (!template) throw new CodedError("noEditor", {}, NO_EDITOR);
   const { cmd, args } = editorArgs(template, real, line);
   await (deps.spawn ?? spawnDetached)(cmd, args);
 }

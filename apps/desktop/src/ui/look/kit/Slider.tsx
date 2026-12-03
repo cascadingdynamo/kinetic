@@ -18,7 +18,7 @@ export interface SliderProps {
   max: number;
   step: number;
   value: number;
-  valueText: (v: number) => Text<"aria">;
+  valueText: (v: number) => Text<"aria" | "label">;
   onChange: (v: number) => void;
   onCommit: () => void;
   /** The id of the element that names it (a settings row's label column); its own label and

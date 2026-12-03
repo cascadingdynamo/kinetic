@@ -8,6 +8,7 @@ import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
+import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
 import type { ImportResult, PreviousValue, SettingsFileProblem } from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
@@ -38,13 +39,36 @@ export interface ProjectPayload {
 }
 
 /**
+ * Why "Show Safe Zones Folder" couldn't show the folder: `reason` and `fix` in plain English for
+ * Output (English by design), and `step`, what to do, which the page says in its own language
+ * (owner decision 3: main sends keys, never text, for what the window shows).
+ */
+export interface FolderFailure {
+  reason: string;
+  fix: string;
+  step:
+    | { key: "allowWriting" | "makeIt" | "openIt"; folder: string }
+    | { key: "removeLink" | "moveFile" };
+}
+
+/**
  * The answer to opening a project: on failure, a message fit to show the user as it is.
  * `project` is true when the cause is the user's own project (a missing folder, bad files): it
  * goes to Output. Without it the failure is an application issue.
  */
 export type OpenResult = { ok: true } | OpenFailure;
-/** A failed open: `project` marks the user's own problem (see shared/project-error.ts). */
-export type OpenFailure = { ok: false; message: string; project?: true };
+/**
+ * A failed open: `message` in English for Output; `project` marks the user's own problem (see
+ * shared/project-error.ts); `dir` the folder; `cause`, for the user's own problem, why, which the
+ * start screen says in the window's language (main sends no words for it, owner decision 3).
+ */
+export type OpenFailure = {
+  ok: false;
+  message: string;
+  project?: true;
+  dir?: string;
+  cause?: OpenCause;
+};
 
 /** How the last window session ended (given once per launch; see `diagnostics.lastSession`). */
 export interface LastSession {
@@ -161,7 +185,7 @@ export interface KineticBridge {
     /** Opens the safe-zone library folder in the file manager, making it (empty) if it is
         missing. Takes no path. Resolves to null when it opened, else to why not and what to do
         (both fit to show). */
-    showSafeZonesFolder(): Promise<{ reason: string; fix: string } | null>;
+    showSafeZonesFolder(): Promise<FolderFailure | null>;
   };
   clipboard: {
     /** Puts plain text on the clipboard (the page itself has no clipboard permission). Rejects

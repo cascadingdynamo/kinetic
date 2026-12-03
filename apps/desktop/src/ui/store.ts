@@ -9,6 +9,7 @@ import type { ProjectPayload } from "../shared/bridge.js";
 import { t } from "../shared/strings/index.js";
 import type { LoadPayload } from "../worker/protocol.js";
 import type { ToastAction, ToastTone } from "./look/kit/Toast.js";
+import type { Text } from "./look/kit/text.js";
 
 export type Speed = 1 | 2 | 4 | -1 | -2 | -4;
 /**
@@ -46,7 +47,7 @@ export interface PlaybackState {
 
 export interface ToastItem {
   id: number;
-  text: string;
+  text: Text<"toast">;
   tone?: ToastTone;
   actions?: ToastAction[];
 }
@@ -78,7 +79,7 @@ export interface StoreState {
   setSafeZones(patch: Partial<SafeZonesView>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
-  toast(text: string, tone?: ToastTone, actions?: ToastAction[]): void;
+  toast(text: Text<"toast">, tone?: ToastTone, actions?: ToastAction[]): void;
   dismissToast(id: number): void;
   stopAndReturn(): void;
 }

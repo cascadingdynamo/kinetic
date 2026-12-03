@@ -25,7 +25,7 @@ import {
 import type { LastSession, OpenResult, ProjectPayload } from "../shared/bridge.js";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { type OutputEntry, parseOutputEntry } from "../shared/output-entry.js";
-import { ipcMessage, isProjectError } from "../shared/project-error.js";
+import { ipcMessage, isProjectError, ProjectError } from "../shared/project-error.js";
 import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
@@ -458,9 +458,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     } catch (e) {
       const message = ipcMessage(e);
       if (message === MISSING) await forgetRecent(dir);
-      return isProjectError(e) ? { ok: false, message, project: true } : { ok: false, message };
+      if (!isProjectError(e)) return { ok: false, message, dir };
+      const cause = e instanceof ProjectError ? e.openCause : undefined;
+      return { ok: false, message, project: true, dir, ...(cause ? { cause } : {}) };
     }
-    if (!payload) return { ok: false, message: "Couldn't open this project" };
+    if (!payload) return { ok: false, message: "Couldn't open this project", dir };
     if (!payload.load) {
       next.close();
       const first = payload.problems.find((p) => p.severity === "error");
@@ -469,6 +471,8 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         ok: false,
         message: `Can't open this project. ${first?.message ?? "Its files have errors."}${where}`,
         project: true,
+        dir,
+        cause: "errors",
       };
     }
     // The project-local prefs travel in the open payload, so the page's first frame of the

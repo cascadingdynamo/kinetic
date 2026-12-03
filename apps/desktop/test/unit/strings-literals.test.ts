@@ -24,10 +24,8 @@
  * the `CommandCategory` union, whose menu and group names are keys (`menuName`, `groupName` in
  * commands/registry.ts).
  *
- * Until the sweep (plan Tasks 19 and 20), files that still hold literals are listed in
- * NOT_YET_SWEPT with their exact count of findings. A listed file may not gain a finding, and
- * when it loses one its count must go down, so the list only shrinks; every other file, new ones
- * included, is held to zero.
+ * Every file is held to zero findings; a finding that is not shown text is an OPT_OUTS entry with
+ * its reason.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -72,6 +70,10 @@ const REPORT =
 /** A thrown Error for an extension's author (English, like every registration error). */
 const EXTENSION_ERROR =
   "an Error thrown to an extension's author about its own mistake (English, like every registration error; it reaches the screen only inside the 'didn't start' toast, which the sweep takes)";
+/** An extension module's `title` (kineticApi 0.x takes plain text there: it is read before the
+    module has an `api` to translate with). */
+const EXTENSION_NAME =
+  "an extension module's own name (ExtensionModule.title, plain text in kineticApi 0.x, read before it has an api.t); shown only in the 'didn't start' toast, quoted as the module's name";
 const OPT_OUTS: Record<string, OptOut> = {
   'extension-api/host.ts: findings.map((f) => `${f.key}: ${f.rule}: ${f.message}`).join("\\n");':
     EXTENSION_ERROR,
@@ -86,7 +88,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     CLASS_LIST,
   'look/kit/Menu.tsx: aria-description={words.length > 0 ? words.join(" ") : undefined}':
     CALLER_WORDS,
-  'look/kit/Menu.tsx: title={(cut ? [item.label, ...words] : words).join("\\n")}': CALLER_WORDS,
+  'look/kit/Menu.tsx: title={shownTip((cut ? [item.label, ...words] : words).join("\\n"))}':
+    CALLER_WORDS,
   'layout/dock-tree.ts: n.t === "leaf" ? `[${n.tabs.join(",")}]` : `${n.dir}(${n.kids.map(shape).join("|")})`;':
     { reason: TREE_SIGNATURE, count: 2 },
   'layout/seams.ts: ? `${n.id}[${n.tabs.join(",")}]`': TREE_SIGNATURE,
@@ -110,7 +113,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   'layout/api.ts: .join("|");': "a layout signature to compare two layouts, never shown",
   'commands/keys.ts: return [...parts, key].join("+");':
     "a shortcut's canonical form (Ctrl+Shift+K) for matching, not words",
-  'commands/keys.ts: .join("+");':
+  'commands/keys.ts: return canonicalShortcut(shortcut).split("+").map(keyName).join("+");':
     "joins key names into a shortcut (Shift+←); the key names are the finding, if any",
   "commands/keys.ts: return key.length === 1 ? key.toUpperCase() : key[0]?.toUpperCase() + key.slice(1);":
     {
@@ -146,47 +149,14 @@ const OPT_OUTS: Record<string, OptOut> = {
     OUTPUT,
   "settings/transfer.ts: text: `Settings import undo kept ${shown(id)}: changed since the import`,":
     OUTPUT,
+  'panels/preview/safe-zones.ts: failure = { reason: ipcMessage(e), fix: "Try again.", step: null };':
+    "the English fix for the Output line (owner decision 3); the toast says it by `step`, from its own key",
+  'layout/validate.ts: problems: { id: "checks", oldTitle: "Problems", title: "Live Checks" },':
+    "a saved layout's stored English default title, rewritten when a panel id is renamed (data, matched as stored; the tab shows the registry's translated title)",
+  'extensions/check-count/index.ts: title: "Check count",': EXTENSION_NAME,
+  'extensions/sandbox-status/index.ts: title: "Sandbox status",': EXTENSION_NAME,
   'checks/builtin-sources.ts: if (p.file === undefined) return p.path.length > 0 ? p.path.join(".") : "";':
     "a JSON path into project.json (fps.value), shown verbatim like a file name",
-};
-
-/**
- * Files that still show literal text, with their exact number of findings, until the sweep moves
- * the text into the strings file (Task 19: shell, commands, project and diagnostics; Task 20:
- * everything else, then this list goes). Lower a count when a literal goes; never raise one.
- */
-const NOT_YET_SWEPT: Record<string, number> = {
-  "checks/builtin-sources.ts": 3,
-  "extensions/check-count/index.ts": 1,
-  "extensions/sandbox-status/index.ts": 1,
-  // drag and dock (v0.7.0, merged in plan Task 13): the move menus' place names and their
-  // "A, B and C" joiner, and the safe-zone chooser and its commands. Docking polish (v0.7.2):
-  // +2 in layout/commands.ts, the titles of Move tab left / right (the Task 20 sweep takes them
-  // with the file's other titles, whose Title Case renames them all);
-  // +1 in layout/targets.ts, "In This Group…" (with the other step-one place names). The drop
-  // sentences of layout/seams.ts `describe` (the reorder's "is now the first tab" / "is now after"
-  // among them) are templates the scanner does not count: the sweep takes the whole function.
-  "layout/api.ts": 4,
-  // Task 19: a command's `category` is an id, not text (its names are keys), so the category
-  // lines left layout/commands.ts (-9), panels/preview/commands.ts (-17) and safe-zones.ts (-6)
-  "layout/commands.ts": 8,
-  "layout/seams.ts": 1,
-  "layout/targets.ts": 3,
-  "layout/validate.ts": 1,
-  // +1 each in OutputPanel, Checks and PreviewPanel, +2 in builtins (plan Task 15): EmptyState's
-  // `body` became `hint`, a text prop the guard reads, so hints it could not see now count
-  "output/OutputPanel.tsx": 7,
-  "output/status.tsx": 1,
-  "panels/Checks.tsx": 8,
-  "panels/PanelErrorBoundary.tsx": 3,
-  "panels/builtins.tsx": 7,
-  // +1 in PreviewPanel and safe-zones (Task 15 review): `what`, `fix` and `disabledReason` are
-  // text keys now; PreviewPanel's notice line is read as its `text` and its `what`
-  "panels/preview/PreviewPanel.tsx": 8,
-  "panels/preview/Transport.tsx": 11,
-  "panels/preview/commands.ts": 17,
-  "panels/preview/safe-zones-menu.ts": 1,
-  "panels/preview/safe-zones.ts": 3,
 };
 
 /** Every finding of the guard in one file (script or CSS), in the shared finding format. */
@@ -371,17 +341,8 @@ describe("the literal-text guard over the UI", () => {
   const found = files.flatMap((f) => textFindings(f, readFileSync(f, "utf8")));
   const { unlisted, stale, noReason } = checkOptOuts(found, OPT_OUTS);
 
-  it("finds no literal text outside the files the sweep has yet to reach", () => {
-    const perFile = new Map<string, number>();
-    for (const f of unlisted) {
-      const file = f.slice(0, f.indexOf(": "));
-      perFile.set(file, (perFile.get(file) ?? 0) + 1);
-    }
-    const outside = unlisted.filter(
-      (f) => !Object.hasOwn(NOT_YET_SWEPT, f.slice(0, f.indexOf(": "))),
-    );
-    expect(outside).toEqual([]);
-    expect(Object.fromEntries(perFile)).toEqual(NOT_YET_SWEPT);
+  it("finds no literal text in the UI", () => {
+    expect(unlisted).toEqual([]);
   });
 
   it("has no stale or unexplained opt-outs", () => {
@@ -394,13 +355,6 @@ describe("the literal-text guard over the UI", () => {
     for (const [file, reason] of Object.entries(EXEMPT_FILES)) {
       expect(existsSync(join(UI_DIR, file)), file).toBe(true);
       expect(reason.trim(), file).not.toBe("");
-    }
-  });
-
-  it("lists only files that exist, each with at least one finding", () => {
-    for (const [file, n] of Object.entries(NOT_YET_SWEPT)) {
-      expect(existsSync(join(UI_DIR, file)), file).toBe(true);
-      expect(n, file).toBeGreaterThan(0);
     }
   });
 });

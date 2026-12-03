@@ -11,11 +11,13 @@ import "./panel-error.css";
 import { Component, createRef, type ErrorInfo, Fragment, type ReactNode } from "react";
 import { oneLine } from "../../shared/one-line.js";
 import { ipcMessage } from "../../shared/project-error.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { ErrorIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { Notice } from "../look/kit/Notice.js";
+import { panelName } from "./registry.js";
 
 const MAX = 200;
 
@@ -24,10 +26,13 @@ export function panelErrorView(
   title: string,
   error: unknown,
   again = false,
-): { title: string; body: string } {
+): { title: UiText<"emptyTitle">; body: UiText<"errorWhat"> | UiText<"data"> } {
+  const panel = panelName(title);
+  const body = oneLine(ipcMessage(error), MAX);
   return {
-    title: again ? `${title} still isn't working` : `${title} stopped working`,
-    body: oneLine(ipcMessage(error), MAX) || "No details",
+    title: again ? t("panel.crashed.again", { panel }) : t("panel.crashed.title", { panel }),
+    // the error's own words (from the code that threw), else a fixed sentence
+    body: body ? userText(body) : t("panel.crashed.noDetails"),
   };
 }
 
@@ -106,7 +111,7 @@ export class PanelErrorBoundary extends Component<Props, State> {
           fill
           actions={
             <Button variant="primary" onClick={this.retry}>
-              Try again
+              {t("panel.crashed.retry")}
             </Button>
           }
         >

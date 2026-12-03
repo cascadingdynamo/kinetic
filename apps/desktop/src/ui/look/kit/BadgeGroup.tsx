@@ -17,7 +17,7 @@
 import { createContext, type ReactNode, useContext, useLayoutEffect } from "react";
 import { BadgeSlot } from "./Badge.js";
 import { Tooltip } from "./Tooltip.js";
-import type { Text } from "./text.js";
+import type { NoText, Text } from "./text.js";
 import { Announce, VisuallyHidden } from "./VisuallyHidden.js";
 
 const BadgeWordsContext = createContext<((words: string) => void) | null>(null);
@@ -36,7 +36,7 @@ export function BadgeWordsProvider({
 
 export interface BadgeGroupProps {
   /** The words of the counts ("2 errors, 1 warning"): tooltip, accessible name, live region. */
-  label: Text<"status">;
+  label: Text<"status"> | NoText;
   badges: readonly (ReactNode | null)[];
   onClick?: () => void;
   place?: "status" | "inline" | "tab";

@@ -5,13 +5,14 @@
 import type { ReactNode } from "react";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
+import type { Text } from "./text.js";
 
 export interface StatusItemProps {
   children: ReactNode;
   icon?: ReactNode;
   tone?: "default" | "ok" | "warn" | "bad";
   onClick?: () => void;
-  tooltip?: string;
+  tooltip?: Text<"tooltip" | "status">;
   shortcut?: string;
 }
 

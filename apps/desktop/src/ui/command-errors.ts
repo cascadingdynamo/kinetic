@@ -7,7 +7,7 @@
  */
 import { oneLine } from "../shared/one-line.js";
 import { ipcMessage, isProjectError } from "../shared/project-error.js";
-import { t } from "../shared/strings/index.js";
+import { t, type UiText } from "../shared/strings/index.js";
 import { type Command, setCommandErrorReporter } from "./commands/registry.js";
 import { sendDiag } from "./diagnostics.js";
 import { appendOutput } from "./output/log.js";
@@ -16,7 +16,7 @@ import { useStore } from "./store.js";
 const MAX = 200;
 
 /** The toast's words for an application issue (E19), read when shown. */
-export const internalErrorText = (): string =>
+export const internalErrorText = (): UiText<"toast"> =>
   t("app.error.toast", {
     what: t("app.internalError.what"),
     fix: t("app.internalError.fix"),

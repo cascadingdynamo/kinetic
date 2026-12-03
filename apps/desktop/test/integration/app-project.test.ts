@@ -95,7 +95,14 @@ describe("opening a project", () => {
       ok: false,
       message: "No project.json in this folder",
       project: true,
+      dir: empty,
+      cause: "noProjectJson",
     });
+    // the start screen says it in the window's words (E16); the message above is Output's
+    await until(
+      app,
+      `document.querySelector("[data-start-error]")?.textContent.includes("Pick a folder with a project.json file.")`,
+    );
     expect(await app.ui(START)).toBe(true);
   });
 
@@ -133,7 +140,7 @@ describe("a project that won't open, with the start screen up", () => {
   it("from the command line: the error shows on the start screen, in Output, and in no toast", async () => {
     app = await launchApp({ size: [1280, 800], folder: join(temp(), "gone") });
     await until(app, START);
-    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    await until(app, `${ERROR}?.textContent.includes("Check that the folder still exists")`);
     expect(await app.ui(`${ERROR}.getAttribute('role')`)).toBe("alert");
     expect(await app.ui(TOASTS)).toBe("");
     // Not seen yet: Output is behind the start screen.
@@ -155,7 +162,7 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
     await until(app, `!!${ERROR}`);
     expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
     expect(await app.ui(PLACES)).toBe(before);
     expect(await app.ui("document.activeElement?.classList.contains('k-start-recent-item')")).toBe(
       true,
@@ -178,15 +185,18 @@ describe("a project that won't open, with the start screen up", () => {
     await app.ui("document.querySelector('.k-start-recent-item').click(), 0");
     await until(app, `!!${ERROR}`);
     const ALERTS = "[...document.querySelectorAll('[data-start-screen] [role=alert]')]";
-    await until(app, `${ALERTS}.some(a => a.textContent.includes("This folder doesn't exist"))`);
+    await until(
+      app,
+      `${ALERTS}.some(a => a.textContent.includes("Check that the folder still exists"))`,
+    );
     expect(await app.ui("document.querySelector('.k-start-recent-item [role=alert]')")).toBeNull();
     expect(
       await app.ui(
-        `${ALERTS}.filter(a => a.textContent.includes("This folder doesn't exist")).length`,
+        `${ALERTS}.filter(a => a.textContent.includes("Check that the folder still exists")).length`,
       ),
     ).toBe(1);
     expect(await app.ui(`${ERROR}.closest('.k-start-recent-item') !== null`)).toBe(true);
-    expect(await app.ui(`${ERROR}.textContent`)).toContain("This folder doesn't exist");
+    expect(await app.ui(`${ERROR}.textContent`)).toContain("Check that the folder still exists");
     expect(await app.ui(RECTS)).toBe(before);
   });
 
@@ -200,7 +210,7 @@ describe("a project that won't open, with the start screen up", () => {
     rmSync(dir, { recursive: true, force: true });
     app = await launchApp({ size: [1280, 800], userDataDir });
     await until(app, START);
-    await until(app, `${ERROR}?.textContent.includes("This folder doesn't exist")`);
+    await until(app, `${ERROR}?.textContent.includes("Check that the folder still exists")`);
     expect(await app.ui(TOASTS)).toBe("");
   });
 });

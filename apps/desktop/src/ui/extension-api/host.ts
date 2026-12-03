@@ -759,7 +759,7 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
     },
     toast(text, tone) {
       const shown = checkedText("A toast's text", text);
-      useStore.getState().toast(shown, tone);
+      useStore.getState().toast(shown as ApiText, tone);
     },
     copyText: (text) => deps.copyText(text),
     registerCheckSource(source) {

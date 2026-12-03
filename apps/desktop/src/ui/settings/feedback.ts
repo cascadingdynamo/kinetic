@@ -31,7 +31,7 @@ export interface FailedParts {
  * would sit behind the modal dialog): a reset with its Undo, or a failed save.
  */
 export type Feedback =
-  | { kind: "reset"; text: UiText<"notice">; undo: () => Promise<void> }
+  | { kind: "reset"; text: UiText<"toast">; undo: () => Promise<void> }
   | { kind: "failed"; error: FailedParts }
   | {
       /** Something finished (an export, an import, its undo), with an Undo when it can be. */
@@ -103,7 +103,7 @@ export function saveFailedParts(def: AnySettingDef, error: unknown): FailedParts
 }
 
 /** The toast for a write of `def` that failed (none for the project scope). */
-export function saveFailedText(def: AnySettingDef, error: unknown): string | undefined {
+export function saveFailedText(def: AnySettingDef, error: unknown): UiText<"toast"> | undefined {
   const parts = saveFailedParts(def, error);
   return parts && t("app.error.toast", { what: parts.what, fix: parts.fix });
 }

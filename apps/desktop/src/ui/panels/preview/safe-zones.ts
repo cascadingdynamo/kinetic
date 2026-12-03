@@ -26,12 +26,14 @@
  *   the crop marks are this session's view only.
  */
 
+import type { FolderFailure } from "../../../shared/bridge.js";
 import { ipcMessage } from "../../../shared/project-error.js";
 import {
   coreSetting,
   SAFE_ZONES_LAST_SET_ID,
   SAFE_ZONES_SHOW_OPTIONAL_ID,
 } from "../../../shared/settings/core.js";
+import { t, type UiText, userText } from "../../../shared/strings/index.js";
 import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { sendDiag } from "../../diagnostics.js";
 import { appendOutput } from "../../output/log.js";
@@ -41,7 +43,7 @@ import { saveSetting } from "../../settings/feedback.js";
 import { getValue, SettingRefused, setValue, subscribeSettings } from "../../settings/registry.js";
 import { useStore } from "../../store.js";
 import { videoSizeOf } from "../../video-size.js";
-import { CMD, CROP_MARKS, SAFE_ZONES, SHOW_FOLDER, SHOW_OPTIONAL } from "./safe-zones-menu.js";
+import { CMD } from "./safe-zones-menu.js";
 
 const s = () => useStore.getState();
 const hasProject = () => s().project !== null;
@@ -120,16 +122,35 @@ export function toggleSafeZonesShowOptional(): Promise<boolean> {
   return saveSetting(def, getValue(def.id) !== true);
 }
 
+/** Output's words (console text, English by design) for a folder that couldn't be shown. */
 const FOLDER_FAILED = "Couldn't show the safe zones folder";
 
+/** What to do, in the window's language: from main's `step` (never its English words). */
+function folderFix(step: FolderFailure["step"] | null): UiText<"errorFix"> {
+  switch (step?.key) {
+    case "allowWriting":
+      return t("safeZones.folder.fix.allowWriting", { folder: userText(step.folder) });
+    case "makeIt":
+      return t("safeZones.folder.fix.makeIt", { folder: userText(step.folder) });
+    case "openIt":
+      return t("safeZones.folder.fix.openIt", { folder: userText(step.folder) });
+    case "removeLink":
+      return t("safeZones.folder.fix.removeLink");
+    case "moveFile":
+      return t("safeZones.folder.fix.moveFile");
+    default:
+      return t("safeZones.folder.fix.retry");
+  }
+}
+
 /** Opens the safe zones folder in the file manager. A failure is said twice: the whole reason in
-    Output, and one toast with what failed and the fix. */
+    Output (English), and one toast with what failed and the fix (translated). */
 export async function showSafeZonesFolder(): Promise<void> {
-  let failure: { reason: string; fix: string } | null;
+  let failure: { reason: string; fix: string; step: FolderFailure["step"] | null } | null;
   try {
     failure = await window.kinetic.library.showSafeZonesFolder();
   } catch (e) {
-    failure = { reason: ipcMessage(e), fix: "Try again." };
+    failure = { reason: ipcMessage(e), fix: "Try again.", step: null };
   }
   if (!failure) return;
   const reason = /[.!?]$/.test(failure.reason) ? failure.reason : `${failure.reason}.`;
@@ -138,7 +159,12 @@ export async function showSafeZonesFolder(): Promise<void> {
     source: "Safe zones",
     text: `${FOLDER_FAILED}: ${reason} ${failure.fix}`,
   });
-  useStore.getState().toast(`${FOLDER_FAILED}. ${failure.fix}`, "bad");
+  useStore
+    .getState()
+    .toast(
+      t("app.error.toast", { what: t("safeZones.folder.failed"), fix: folderFix(failure.step) }),
+      "bad",
+    );
 }
 
 /** The commands for each entry and viewer of the library as it is now. */
@@ -148,7 +174,9 @@ function libraryCommands(): Command[] {
   for (const a of apps) {
     out.push({
       id: CMD.set(a.id),
-      title: `${SAFE_ZONES}: ${a.name}`,
+      get title() {
+        return t("command.safeZones.set", { set: userText(a.name) });
+      },
       category: "View",
       menu: false,
       when: () => hasProject() && appFits(a, videoSize()),
@@ -158,7 +186,9 @@ function libraryCommands(): Command[] {
       for (const v of a.viewers)
         out.push({
           id: CMD.viewer(v.id),
-          title: `${SAFE_ZONES} Viewer: ${v.name}`,
+          get title() {
+            return t("command.safeZones.viewer", { viewer: userText(v.name) });
+          },
           category: "View",
           menu: false,
           when: () => hasProject() && s().view.safeZones.set === a.id,
@@ -184,14 +214,18 @@ export function registerSafeZoneCommands(): () => void {
   const fixed: Command[] = [
     {
       id: CMD.none,
-      title: `${SAFE_ZONES}: None`,
+      get title() {
+        return t("command.safeZones.set", { set: t("safeZones.none") });
+      },
       category: "View",
       menu: false,
       run: () => chooseSafeZones(null),
     },
     {
       id: CMD.crop,
-      title: `${SAFE_ZONES}: ${CROP_MARKS}`,
+      get title() {
+        return t("command.safeZones.crop");
+      },
       category: "View",
       menu: false,
       when: chosen,
@@ -199,7 +233,9 @@ export function registerSafeZoneCommands(): () => void {
     },
     {
       id: CMD.showOptional,
-      title: `${SAFE_ZONES}: ${SHOW_OPTIONAL}`,
+      get title() {
+        return t("command.safeZones.optional");
+      },
       category: "View",
       menu: false,
       when: chosen,
@@ -209,7 +245,9 @@ export function registerSafeZoneCommands(): () => void {
     },
     {
       id: CMD.showFolder,
-      title: SHOW_FOLDER,
+      get title() {
+        return t("command.safeZones.showFolder");
+      },
       category: "View",
       menu: false,
       run: showSafeZonesFolder,

@@ -7,6 +7,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { userText } from "../../src/shared/strings/index.js";
 import { Badge } from "../../src/ui/look/kit/Badge.js";
 import { BadgeGroup } from "../../src/ui/look/kit/BadgeGroup.js";
 import { registerBuiltInPanels } from "../../src/ui/panels/builtins.js";
@@ -16,7 +17,7 @@ const tab = (label: string, count: number | null, onClick?: () => void) =>
   renderToStaticMarkup(
     createElement(BadgeGroup, {
       place: "tab",
-      label,
+      label: label === "" ? "" : userText(label),
       ...(onClick ? { onClick } : {}),
       badges: [
         count === null

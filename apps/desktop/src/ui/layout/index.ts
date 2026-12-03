@@ -11,7 +11,6 @@ export {
   layout,
   layoutTestHooks,
   type Plan,
-  RESTORE_NOTICE,
   type SerializedLayout,
   type UserPreset,
   validateLayout,

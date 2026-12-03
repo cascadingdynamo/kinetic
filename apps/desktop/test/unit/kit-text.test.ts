@@ -1,25 +1,19 @@
 /**
- * The kit's typed text slots. `Text<S>` still has the transitional `LegacyText` (any string)
- * until the sweep (plan Task 20) deletes it, so these checks run against `StrictText<S>`, the
- * type `Text<S>` becomes then: a literal is refused, `t()` of the right slot is taken, a key of
- * another slot is refused. A source check pins which slot each kit text prop takes.
+ * The kit's typed text slots: `Text<S>` is `StrictText<S>`. A literal is refused, `t()` of the
+ * right slot is taken, a key of another slot is refused. A source check pins which slot each kit
+ * text prop takes.
  */
 import { readFileSync } from "node:fs";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { t, type UiText, userText } from "../../src/shared/strings/index.js";
 import type { ApiText } from "../../src/ui/extension-api/index.js";
 import type { EmptyStateProps } from "../../src/ui/look/kit/EmptyState.js";
-import type { LegacyText, StrictText, Text } from "../../src/ui/look/kit/text.js";
+import type { StrictText, Text } from "../../src/ui/look/kit/text.js";
 
-/** EmptyState's props as they will be once LegacyText is gone. */
-type StrictEmptyState = Omit<EmptyStateProps, "title" | "hint"> & {
-  title: StrictText<"emptyTitle">;
-  hint?: StrictText<"emptyHint">;
-};
-const emptyState = (p: StrictEmptyState) => p;
+const emptyState = (p: EmptyStateProps) => p;
 
 describe("kit text slots (types)", () => {
-  it("a literal is refused once LegacyText is gone; text of the slot is taken", () => {
+  it("a literal is refused; text of the slot is taken", () => {
     // @ts-expect-error a literal is not UI text
     emptyState({ title: "No clips yet" });
     const title = "" as UiText<"emptyTitle">;
@@ -43,10 +37,10 @@ describe("kit text slots (types)", () => {
     expectTypeOf<UiText<"toast">>().not.toExtend<ApiText>();
   });
 
-  it("Text is StrictText plus the transitional string, for now", () => {
-    expectTypeOf<LegacyText>().toEqualTypeOf<string>();
-    expectTypeOf<"x">().toExtend<Text<"emptyTitle">>();
-    expectTypeOf<StrictText<"title">>().toExtend<Text<"title">>();
+  it("Text is StrictText: no plain string", () => {
+    expectTypeOf<Text<"title">>().toEqualTypeOf<StrictText<"title">>();
+    expectTypeOf<"x">().not.toExtend<Text<"emptyTitle">>();
+    expectTypeOf<string>().not.toExtend<Text<"emptyTitle">>();
   });
 });
 
@@ -76,7 +70,7 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
   ],
   "Tooltip.tsx": [["title", "Text<TipSlot>"]],
   "TextField.tsx": [
-    ["label", 'Text<"label">'],
+    ["label", 'Text<"label" | "aria">'],
     ["placeholder", 'Text<"placeholder">'],
     ["hint", 'Text<"description">'],
     ["error", 'Text<"errorWhat" | "errorFix">'],
@@ -90,10 +84,11 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
     ["label", 'Text<"label">'],
     ["name", 'Text<"aria">'],
     ["hint", 'Text<"description">'],
-    ["valueText", 'Text<"aria">'],
+    ["valueText", 'Text<"aria" | "label">'],
   ],
   "Select.tsx": [
     ["label", 'Text<"label">'],
+    ["label", 'Text<"label" | "aria">'],
     ["hint", 'Text<"description">'],
   ],
   "Checkbox.tsx": [
@@ -103,7 +98,7 @@ const SLOTS: Record<string, [prop: string, type: string][]> = {
   "Toggle.tsx": [["label", 'Text<"label">']],
   "Fieldset.tsx": [["legend", 'Text<"title">']],
   "Menu.tsx": [
-    ["label", 'Text<"menu">'],
+    ["label", 'Text<"menu" | "title">'],
     ["label", 'Text<"menu" | "aria">'],
     ["badge", 'label: Text<"tooltip" | "status">'],
     ["remove", 'label: Text<"button" | "aria">'],

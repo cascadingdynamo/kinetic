@@ -4,12 +4,13 @@
  * lists the drops there, exactly the ones a drag can make (`targets.ts`). Focusing or hovering an
  * item calls its `hover` (the overlay draws the drop there).
  */
+import type { UiText } from "../../shared/strings/index.js";
 import { Menu, type MenuEntry } from "../look/kit/Menu.js";
 
 export interface TabMenuItem {
   /** a stable key when labels can repeat */
   id?: string;
-  label: string;
+  label: UiText<"menu">;
   enabled: boolean;
   run: () => void;
   shortcut?: string;
@@ -19,7 +20,7 @@ export interface TabMenuItem {
 export interface TabMenuProps {
   at: { x: number; y: number };
   /** Accessible name of the menu. */
-  label: string;
+  label: UiText<"aria">;
   items: (TabMenuItem | "separator")[];
   onClose: () => void;
 }

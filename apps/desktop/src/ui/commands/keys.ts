@@ -2,6 +2,7 @@
  * Shortcut strings. A shortcut is written like "Ctrl+K", "Shift+ArrowLeft" or "Space". Two
  * spellings of the same keys ("shift+ctrl+z") compare equal through `canonicalShortcut`.
  */
+import { keyName } from "../look/kit/key-names.js";
 
 const MODIFIER_ORDER = ["Ctrl", "Alt", "Shift"] as const;
 const MODIFIER_ALIASES: Record<string, string> = {
@@ -72,20 +73,8 @@ export function eventToShortcut(e: {
   return build(mods, key);
 }
 
-const GLYPHS: Record<string, string> = {
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  Escape: "Esc",
-  PageUp: "Page Up",
-  PageDown: "Page Down",
-};
-
-/** How a shortcut reads in menus and tooltips: "Shift+←", "Ctrl+K". */
+/** How a shortcut reads in menus and tooltips: "Shift+←", "Ctrl+K", in the current language
+    ("Strg+K" where the key caps say so). */
 export function formatShortcut(shortcut: string): string {
-  return canonicalShortcut(shortcut)
-    .split("+")
-    .map((p) => GLYPHS[p] ?? p)
-    .join("+");
+  return canonicalShortcut(shortcut).split("+").map(keyName).join("+");
 }

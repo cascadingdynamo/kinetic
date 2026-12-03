@@ -7,17 +7,14 @@
  */
 import * as fsp from "node:fs/promises";
 import { dirname } from "node:path";
+import type { FolderFailure } from "../shared/bridge.js";
+
+export type { FolderFailure };
 
 const code = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
 /** Opens a folder in the file manager; resolves to "" or to a failure message (`shell.openPath`). */
 export type OpenFolder = (dir: string) => Promise<string>;
-
-/** Why the folder couldn't be shown (for Output) and what to do about it (for the toast too). */
-export interface FolderFailure {
-  reason: string;
-  fix: string;
-}
 
 const RETRY = "Move the file that is in the way, then try again.";
 
@@ -40,6 +37,7 @@ async function whyNot(dir: string, e: unknown): Promise<FolderFailure> {
     return {
       reason: "Kinetic isn't allowed to make it (permission denied).",
       fix: `Allow writing to ${dirname(dir)}, then try again.`,
+      step: { key: "allowWriting", folder: dirname(dir) },
     };
   const at = await nearest(dir);
   if (at && !at.dir) {
@@ -47,13 +45,16 @@ async function whyNot(dir: string, e: unknown): Promise<FolderFailure> {
       return {
         reason: `It's a link to a folder that doesn't exist: ${at.path}`,
         fix: "Remove the link or make the folder it points to, then try again.",
+        step: { key: "removeLink" },
       };
-    if (at.path === dir) return { reason: `A file is in its place: ${dir}`, fix: RETRY };
-    return { reason: `Its parent folder is a file: ${at.path}`, fix: RETRY };
+    const step = { key: "moveFile" } as const;
+    if (at.path === dir) return { reason: `A file is in its place: ${dir}`, fix: RETRY, step };
+    return { reason: `Its parent folder is a file: ${at.path}`, fix: RETRY, step };
   }
   return {
     reason: `It couldn't be made (${c ? `error ${c}` : "unknown error"}).`,
     fix: `Make the folder yourself, then try again: ${dir}`,
+    step: { key: "makeIt", folder: dir },
   };
 }
 
@@ -77,6 +78,7 @@ export async function showSafeZonesFolder(
     return {
       reason: `The file manager didn't start (${failure}).`,
       fix: `Open the folder yourself: ${dir}`,
+      step: { key: "openIt", folder: dir },
     };
   return null;
 }

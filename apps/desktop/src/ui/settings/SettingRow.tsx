@@ -17,7 +17,7 @@
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { ownerOf } from "../../shared/settings/define.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
-import { t, userText } from "../../shared/strings/index.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import {
   ChangedIcon,
   ComputerIcon,
@@ -32,6 +32,7 @@ import { lastModality } from "../look/kit/focus-modality.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { idList } from "../look/kit/ids.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
+import type { NoText, Text } from "../look/kit/text.js";
 import { useIsCut } from "../look/kit/use-is-cut.js";
 import { VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { SettingControl } from "./controls.js";
@@ -43,9 +44,9 @@ import "./settings.css";
 
 /** What a row's badge slots hold: words and an icon, or null for an empty slot. */
 export interface RowBadges {
-  restart: string | null;
-  place: { kind: "machine" | "history"; words: string } | null;
-  extension: string | null;
+  restart: UiText<"status"> | null;
+  place: { kind: "machine" | "history"; words: UiText<"status"> } | null;
+  extension: UiText<"status"> | null;
 }
 
 /** The badges of a setting's row (`changed`: its value differs from the default). */
@@ -70,7 +71,7 @@ function BadgeSlotOf({
   icon,
   name,
 }: {
-  words: string | null;
+  words: UiText<"status"> | null;
   icon: ReactNode;
   name: string;
 }) {
@@ -95,8 +96,8 @@ function RowLabel({
   onCut,
 }: {
   id: string;
-  text: string;
-  description: string;
+  text: Text<"label">;
+  description: Text<"description"> | NoText;
   /** The keyboard is in the row's control: the tip shows, so its words reach sighted users. */
   shown?: boolean;
   /** Hears whether the label is cut (then it has a tip even without a description). */
@@ -224,7 +225,7 @@ export const FOCUSABLE =
   ".k-settings-control :is(input, select, button[role=switch], [role=radio][tabindex='0'])";
 
 /** A read-only row (the Video section until M3): the label and a value, the same grid. */
-export function ReadOnlyRow({ label, children }: { label: string; children: ReactNode }) {
+export function ReadOnlyRow({ label, children }: { label: Text<"label">; children: ReactNode }) {
   const id = useId();
   return (
     <div className="k-settings-row" data-readonly>

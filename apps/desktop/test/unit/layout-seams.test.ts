@@ -19,14 +19,13 @@ import {
   removePanel,
   shape,
 } from "../../src/ui/layout/dock-tree.js";
+import { describe as describeDrop, menuLabel } from "../../src/ui/layout/drop-words.js";
 import {
   bestSpan,
   type Cand,
   cellRects,
   type Drop,
-  describe as describeDrop,
   type Line,
-  menuLabel,
   newSel,
   nextSel,
   type PlanResult,
@@ -1000,14 +999,14 @@ describe("describe and menuLabel: the result words", () => {
     expect(describeDrop(edit(), "problems", d, titleOf)).toBe(
       "Problems is now a full-height column on the right",
     );
-    expect(menuLabel(edit(), "problems", d, titleOf)).toBe("Full-Height Column on the Right");
+    expect(menuLabel(edit(), "problems", d, titleOf)).toBe("Down the Right Side");
   });
   it("Timeline now spans the full width at the bottom", () => {
     const d = splitDrop(bStart(), "timeline", "h", 600, ["g1", "g2", "g3"], "bottom");
     expect(describeDrop(bStart(), "timeline", d, titleOf)).toBe(
       "Timeline now spans the full width at the bottom",
     );
-    expect(menuLabel(bStart(), "timeline", d, titleOf)).toBe("Full Width at the Bottom");
+    expect(menuLabel(bStart(), "timeline", d, titleOf)).toBe("Across the Bottom");
   });
   it("Left of Preview, Above Preview, Right of Preview, Under Preview", () => {
     const left = splitDrop(edit(), "timeline", "v", 200, ["g1"], "left");

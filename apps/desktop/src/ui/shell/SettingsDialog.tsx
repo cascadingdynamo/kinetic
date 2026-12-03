@@ -29,7 +29,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
-import { t, userText } from "../../shared/strings/index.js";
+import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
 import {
@@ -585,7 +585,7 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
 interface VideoFact {
   id: string;
   titleKey: string;
-  label: string;
+  label: UiText<"label">;
   value: string;
   /** A colour swatch before the value (the background). */
   swatch?: string;

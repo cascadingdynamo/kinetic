@@ -379,6 +379,26 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "Only joins two reviewed sentences from this file (what failed, what to do) into one toast; translators can still reorder them.",
   },
+  "kit.iconButton.named": {
+    rule: "no-words",
+    reason:
+      "Only joins a control's reviewed name and the value it shows (Safe Zones: Reels); a language can change the colon or the order.",
+  },
+  "checks.row.name": {
+    rule: "no-words",
+    reason:
+      "Only joins a check's reviewed severity word and its message (Error: Unknown component); a language can change the colon or the order.",
+  },
+  "checks.row.nameWhere": {
+    rule: "no-words",
+    reason:
+      "Only joins a check's severity word, its message and its place in a file; a language can change the punctuation or the order.",
+  },
+  "kit.tooltip.shortcut": {
+    rule: "no-words",
+    reason:
+      "Only joins a command's reviewed name and its shortcut (Play Reverse (J)); a language can change the brackets.",
+  },
   "settings.video.size.value": {
     rule: "no-words",
     reason:

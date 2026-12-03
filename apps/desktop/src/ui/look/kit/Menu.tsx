@@ -43,11 +43,12 @@ import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
 import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
 import { Tooltip } from "./Tooltip.js";
-import type { Text } from "./text.js";
+import { shownTip, type Text } from "./text.js";
 
 export interface MenuItemEntry {
-  /** A command's name, or the user's own name for a thing (a tab, a safe zone set). */
-  label: Text<"menu">;
+  /** A command's name, the name of a thing it lists (a panel's title, a hidden tab's), or the
+      user's own name for a thing (a safe zone set). */
+  label: Text<"menu" | "title">;
   /** a stable key when labels can repeat (default: the label) */
   id?: string;
   shortcut?: string;
@@ -402,7 +403,7 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       <Tooltip
         placement="side"
         describe={false}
-        title={(cut ? [item.label, ...words] : words).join("\n")}
+        title={shownTip((cut ? [item.label, ...words] : words).join("\n"))}
       >
         {button}
       </Tooltip>

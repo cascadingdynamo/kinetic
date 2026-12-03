@@ -1,6 +1,7 @@
 import type { Problem } from "@kinetic/project";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { ProjectPayload } from "../../src/shared/bridge.js";
+import { userText } from "../../src/shared/strings/index.js";
 import { allProblems, useStore } from "../../src/ui/store.js";
 
 function payload(over: Partial<ProjectPayload> = {}, duration = 100): ProjectPayload {
@@ -168,7 +169,7 @@ describe("store", () => {
   });
 
   it("toasts add and dismiss", () => {
-    s().toast("hi");
+    s().toast(userText("hi"));
     const [t] = s().toasts;
     expect(t?.text).toBe("hi");
     s().dismissToast(t?.id ?? -1);

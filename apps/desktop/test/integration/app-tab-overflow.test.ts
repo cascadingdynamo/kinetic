@@ -696,7 +696,7 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
         const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         set.call(f, 'move tab right'); f.dispatchEvent(new Event('input', { bubbles: true })); })()`,
     );
-    await a.waitFor(`${titles}[0] === "Move tab right"`, { label: "Move tab right listed first" });
+    await a.waitFor(`${titles}[0] === "Move Tab Right"`, { label: "Move Tab Right listed first" });
     enter(a);
     await a.waitFor(`(${SAID}) === "Live Checks is now after Inspector"`, { label: "moved" });
     expect(await a.ui(ORDER)).toEqual(["inspector", "checks", "output", "timeline"]);

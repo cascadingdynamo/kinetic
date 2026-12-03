@@ -4,9 +4,11 @@
  * words imply: a checked item, a menu of the app's own, a hint and a button that change in place,
  * a badge in a reserved slot.
  */
+
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { userText } from "../../src/shared/strings/index.js";
 import {
   groupName,
   MENU_ORDER,
@@ -108,7 +110,13 @@ describe("Save Layout Preset over a saved name (E24)", () => {
   it("a field with reserveError shows its hint in the reserved line, the error in its place", () => {
     const field = (over: object) =>
       renderToStaticMarkup(
-        h(TextField, { label: "Name", value: "", onChange: () => {}, reserveError: true, ...over }),
+        h(TextField, {
+          label: userText("Name"),
+          value: "",
+          onChange: () => {},
+          reserveError: true,
+          ...over,
+        }),
       );
     const empty = field({});
     const hinted = field({ hint: "Replaces the saved “Review” layout." });

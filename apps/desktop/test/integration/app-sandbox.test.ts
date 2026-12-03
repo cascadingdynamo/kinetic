@@ -65,7 +65,7 @@ describe("sandbox badge", () => {
 
     // Clear any toast (the layout suggestion) so the screenshot shows only the status bar.
     await a.ui(
-      `document.querySelectorAll('.k-toast [aria-label="Dismiss"]').forEach((b) => b.click()); true`,
+      `document.querySelectorAll('.k-toast [aria-label="Close"]').forEach((b) => b.click()); true`,
     );
     await tabInto(a, BADGE);
     expect(await a.ui("document.activeElement.matches(':focus-visible')")).toBe(true);

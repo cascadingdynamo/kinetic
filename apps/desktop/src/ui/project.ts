@@ -4,9 +4,9 @@
  * Main does the opening (see main/ipc.ts); nothing here touches files.
  */
 import { useSyncExternalStore } from "react";
-import type { ProjectPayload } from "../shared/bridge.js";
-import { ProjectError } from "../shared/project-error.js";
-import { t, userText } from "../shared/strings/index.js";
+import type { OpenFailure, ProjectPayload } from "../shared/bridge.js";
+import { type OpenCause, ProjectError } from "../shared/project-error.js";
+import { t, type UiText, userText } from "../shared/strings/index.js";
 import { reportFailure } from "./command-errors.js";
 import { clearHistory, readBeforeLatestWrite } from "./history.js";
 import type { ToastTone } from "./look/kit/Toast.js";
@@ -66,7 +66,8 @@ export type StartSlot = "actions" | "recent";
 
 /** A project that failed to open while the start screen was up, shown where the user acted. */
 export interface StartFailure {
-  message: string;
+  /** What failed and what to do, in the window's language (E16); Output has main's English. */
+  text: { what: UiText<"errorWhat">; fix?: UiText<"errorFix"> };
   slot: StartSlot;
   /** The recent row's folder (slot "recent"). */
   dir?: string;
@@ -101,18 +102,39 @@ export function useStartFailure(): StartFailure | null {
 function failOpen(
   id: string,
   title: string,
-  r: { message: string; project?: true },
+  r: Omit<OpenFailure, "ok">,
   slot: StartSlot = "actions",
   dir?: string,
 ): void {
   if (r.project && useStore.getState().project === null) {
-    setStartFailure({ message: r.message, slot, ...(slot === "recent" && dir ? { dir } : {}) });
+    const text = openFailureText(r.dir ?? dir, r.cause);
+    setStartFailure({ text, slot, ...(slot === "recent" && dir ? { dir } : {}) });
   }
   reportFailure({ id, title }, r.project ? new ProjectError(r.message) : new Error(r.message));
 }
 
+/** The start screen's words for a project that didn't open (E16): the folder, and what to do. */
+export function openFailureText(
+  dir: string | undefined,
+  cause: OpenCause | undefined,
+): StartFailure["text"] {
+  const what = t("start.failed.what", { folder: userText(dir ? folderName(dir) : "") });
+  switch (cause) {
+    case "missing":
+      return { what, fix: t("start.failed.missing") };
+    case "noProjectJson":
+      return { what, fix: t("start.failed.noProjectJson") };
+    case "unreadable":
+      return { what, fix: t("start.failed.unreadable") };
+    case "errors":
+      return { what, fix: t("start.failed.errors") };
+    default:
+      return { what };
+  }
+}
+
 /** A failed open that main started (command line, second launch, last project). */
-export function failOpenRequest(r: { message: string; project?: true }): void {
+export function failOpenRequest(r: Omit<OpenFailure, "ok">): void {
   failOpen("file.open", t("command.file.open"), r);
 }
 
@@ -167,7 +189,7 @@ export const titleFor = (name: string | null, hasErrors = false): string =>
  * shown). A reload that worked shows itself, so it gets no toast (copy.md, What goes unsaid): its
  * words go to Output (`reloadLines`). Null when there is nothing to say.
  */
-export function reloadToast(p: ProjectPayload): { text: string; tone?: ToastTone } | null {
+export function reloadToast(p: ProjectPayload): { text: UiText<"toast">; tone?: ToastTone } | null {
   if (p.reason === "gone") return { text: t("project.reload.gone"), tone: "bad" };
   if (p.reason !== "open" && p.load === null)
     return { text: t("project.reload.errors"), tone: "bad" };

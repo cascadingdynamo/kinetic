@@ -13,7 +13,7 @@ import { markOutputSeen, subscribeOutput, unseenErrors } from "./log.js";
 
 function OutputStatus({ api }: { api: KineticApi }) {
   const n = useSyncExternalStore(subscribeOutput, unseenErrors);
-  const words = n > 0 ? `${n} new ${n === 1 ? "error" : "errors"}` : "";
+  const words = n > 0 ? api.t("output.status.newErrors", { count: n }) : "";
   return (
     <span data-status="output" data-count={n}>
       <BadgeGroup

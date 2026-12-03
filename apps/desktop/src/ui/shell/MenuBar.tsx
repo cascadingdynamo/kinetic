@@ -8,6 +8,7 @@ import { formatShortcut } from "../commands/keys.js";
 import {
   availableCommands,
   type CommandCategory,
+  commandName,
   getCommandsVersion,
   isAvailable,
   MENU_ORDER,
@@ -31,7 +32,7 @@ interface Open {
  */
 export function menuBarItems(category: CommandCategory): MenuEntry[] {
   return menuCommands(category).map((c) => ({
-    label: c.title,
+    label: commandName(c),
     ...(c.shortcut ? { shortcut: formatShortcut(c.shortcut) } : {}),
     ...(c.checked ? { checked: isChecked(c.checked), toggle: true } : {}),
     disabled: !isAvailable(c),

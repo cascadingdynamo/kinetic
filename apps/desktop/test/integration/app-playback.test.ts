@@ -212,7 +212,7 @@ describe("playback", () => {
     );
     await click(
       a,
-      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom preview to fit'))",
+      "[...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Zoom Preview to Fit'))",
     );
     await vi.waitFor(
       async () => expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(false),

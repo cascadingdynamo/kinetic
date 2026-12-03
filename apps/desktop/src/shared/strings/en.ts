@@ -311,13 +311,13 @@ export const en = {
   },
   "settings.reset.done": {
     text: "{setting} reset",
-    slot: "notice",
-    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
+    slot: "toast",
+    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. A toast with the same Undo if the dialog closes first. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
-    slot: "notice",
-    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
+    slot: "toast",
+    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows. A toast with the same Undo if the dialog closes first.",
   },
   "settings.reset.undo": {
     text: "Undo",
@@ -430,7 +430,7 @@ export const en = {
   "app.error.toast": {
     text: "{what} {fix}",
     slot: "toast",
-    note: "An error toast, or an error line in Live Checks: {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated. Keep the order unless your language needs another.",
+    note: "An error in one line: a toast, a line in Live Checks, an error shown in a panel or the start screen, or what a screen reader says of it. {what} is one sentence saying what failed, {fix} one sentence saying what to do; both come from this file already translated, except that {fix} may be an error's own message from the user's code. Keep the order unless your language needs another.",
   },
   // Saving a change to the open project's project.json (shared/project-write.ts)
   "project.write.save.what": {
@@ -757,7 +757,7 @@ export const en = {
   "command.file.open": {
     text: "Open Project…",
     slot: "menu",
-    note: "File menu item and command (Ctrl+O): asks for a project folder, then opens it. Also the Open button's tooltip on the start screen.",
+    note: "File menu item and command (Ctrl+O): asks for a project folder, then opens it. Also the Open button's tooltip on the start screen and in the empty Preview.",
   },
   "command.file.close": {
     text: "Close Project",
@@ -901,7 +901,7 @@ export const en = {
   "start.open": {
     text: "Open Project…",
     slot: "button",
-    note: "Start screen's main button (Ctrl+O): asks for a project folder, then opens it.",
+    note: "Start screen's main button (Ctrl+O), and the button under 'No project open' in the Preview: asks for a project folder, then opens it.",
   },
   "start.recent": {
     text: "Recent",
@@ -1336,6 +1336,876 @@ export const en = {
     slot: "errorFix",
     note: "Follows 'Project settings are invalid.': fps, durationFrames and project.json are names in the file, never translated.",
   },
+  // Key names in shortcuts (commands/keys.ts, the kit's Tooltip): the words on the key caps
+  "key.ctrl": {
+    text: "Ctrl",
+    slot: "menu",
+    note: "Name of the Control key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.shift": {
+    text: "Shift",
+    slot: "menu",
+    note: "Name of the Shift key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.alt": {
+    text: "Alt",
+    slot: "menu",
+    note: "Name of the Alt key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.escape": {
+    text: "Esc",
+    slot: "menu",
+    note: "Name of the Escape key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.enter": {
+    text: "Enter",
+    slot: "menu",
+    note: "Name of the Enter (Return) key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.space": {
+    text: "Space",
+    slot: "menu",
+    note: "Name of the space bar in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.tab": {
+    text: "Tab",
+    slot: "menu",
+    note: "Name of the Tab key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.backspace": {
+    text: "Backspace",
+    slot: "menu",
+    note: "Name of the Backspace key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.delete": {
+    text: "Delete",
+    slot: "menu",
+    note: "Name of the Delete key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.home": {
+    text: "Home",
+    slot: "menu",
+    note: "Name of the Home key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.end": {
+    text: "End",
+    slot: "menu",
+    note: "Name of the End key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.pageUp": {
+    text: "Page Up",
+    slot: "menu",
+    note: "Name of the Page Up key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  "key.pageDown": {
+    text: "Page Down",
+    slot: "menu",
+    note: "Name of the Page Down key in a shortcut shown in menus and tooltips (Ctrl+Shift+Page Up). Use the word printed on that key on keyboards for your language.",
+  },
+  // Panels (panels/builtins.tsx, Placeholder.tsx, PanelErrorBoundary.tsx)
+  "panel.preview.title": {
+    text: "Preview",
+    slot: "title",
+    note: "Name of a panel (the video viewer): its dock tab, Window > Show {panel}, the move menus.",
+  },
+  "panel.checks.title": {
+    text: "Live Checks",
+    slot: "title",
+    note: "Name of a panel (the list of what is wrong with the open project right now): its dock tab, Window > Show {panel}, the move menus.",
+  },
+  "panel.inspector.title": {
+    text: "Inspector",
+    slot: "title",
+    note: "Name of a panel (the selected clip's settings, from milestone 3): its dock tab, Window > Show {panel}, the move menus.",
+  },
+  "panel.timeline.title": {
+    text: "Timeline",
+    slot: "title",
+    note: "Name of a panel (the clips and tracks, from milestone 3): its dock tab, Window > Show {panel}, the move menus.",
+  },
+  "panel.output.title": {
+    text: "Output",
+    slot: "title",
+    note: "Name of a panel (the log of events and errors): its dock tab, Window > Show {panel}, the move menus.",
+  },
+  "panel.placeholder.title": {
+    text: "Arrives in milestone 3",
+    slot: "emptyTitle",
+    note: "Timeline and Inspector panels, which are empty until milestone 3 of the app's roadmap (E14). No hint follows.",
+  },
+  "panel.crashed.title": {
+    text: "{panel} stopped working",
+    slot: "emptyTitle",
+    note: "A panel that crashed shows this in its place; {panel} is its name (Preview, Output). The error's own words follow, then a Try Again button.",
+  },
+  "panel.crashed.again": {
+    text: "{panel} still isn't working",
+    slot: "emptyTitle",
+    note: "As '{panel} stopped working', after Try Again failed too.",
+  },
+  "panel.crashed.noDetails": {
+    text: "No details.",
+    slot: "errorWhat",
+    note: "Under '{panel} stopped working' when the error gave no message.",
+  },
+  "panel.crashed.retry": {
+    text: "Try Again",
+    slot: "button",
+    note: "Button in a crashed panel: draws the panel again.",
+  },
+  // Preview: the empty state, the picture and the transport (panels/preview/)
+  "preview.empty.title": {
+    text: "No project open",
+    slot: "emptyTitle",
+    note: "Preview panel with no project open (E11).",
+  },
+  "preview.empty.hint": {
+    text: "Open a project folder, or drop one here.",
+    slot: "emptyHint",
+    note: "Under 'No project open' in the Preview (E11); an Open Project… button follows.",
+  },
+  "preview.canvas": {
+    text: "Video Preview",
+    slot: "aria",
+    note: "Accessible name of the picture in the Preview panel: the open project's video at the current frame.",
+  },
+  "preview.drawFailed": {
+    text: "Couldn't draw this frame.",
+    slot: "errorWhat",
+    note: "Over the Preview's picture when the project's code failed to draw the current frame; the error's own message (from the user's code, untranslated) follows.",
+  },
+  "preview.dropping": {
+    text: "Dropping frames",
+    slot: "notice",
+    note: "Next to the time under the Preview while playback can't keep up and skips frames (also said to screen readers).",
+  },
+  "preview.playhead": {
+    text: "Playhead",
+    slot: "aria",
+    note: "Accessible name of the scrub bar above the Preview's controls: a slider for the current frame.",
+  },
+  "preview.playhead.value": {
+    text: "Frame {frame, number}, {time}",
+    slot: "aria",
+    note: "What a screen reader says for the scrub bar's value (E10): {frame} is the frame number, {time} the same as a time (0:04.10, minutes:seconds.frames).",
+  },
+  "preview.play": {
+    text: "Play",
+    slot: "button",
+    note: "Accessible name and tooltip of the play button under the Preview (Space).",
+  },
+  "preview.pause": {
+    text: "Pause",
+    slot: "button",
+    note: "The play button's name while playing (Space).",
+  },
+  "preview.zoom": {
+    text: "Zoom",
+    slot: "aria",
+    note: "Name of the zoom button under the Preview; it shows the zoom (Fit or a percentage) and opens a menu of zooms.",
+  },
+  "preview.zoom.fit": {
+    text: "Fit",
+    slot: "menu",
+    note: "Zoom menu item under the Preview: the picture as large as the panel allows.",
+  },
+  "preview.zoom.fitValue": {
+    text: "Fit",
+    slot: "label",
+    note: "The zoom button's face under the Preview while the picture fits the panel (its name reads 'Zoom: Fit').",
+  },
+  "preview.safeZones": {
+    text: "Safe Zones",
+    slot: "aria",
+    note: "Name of the Safe Zones button under the Preview and of its menu: overlays that mark where an app's buttons and captions cover the video. Its face shows the chosen set ('Safe Zones: Reels').",
+  },
+  "preview.safeZones.noneValue": {
+    text: "None",
+    slot: "label",
+    note: "The Safe Zones button's face when no set is chosen (its name reads 'Safe Zones: None').",
+  },
+  // Playback and Preview view commands (panels/preview/commands.ts): Playback and View menus, Ctrl+K, button tooltips
+  "command.playback.toggle": {
+    text: "Play/Pause",
+    slot: "menu",
+    note: "Command and menu item: plays or pauses (Space). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.stepBack": {
+    text: "Back 1 Frame",
+    slot: "menu",
+    note: "Command and menu item: moves one frame back (Left arrow). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.stepForward": {
+    text: "Forward 1 Frame",
+    slot: "menu",
+    note: "Command and menu item: moves one frame on (Right arrow). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.stepBackSecond": {
+    text: "Back 1 Second",
+    slot: "menu",
+    note: "Command and menu item: moves one second of frames back (Shift+Left). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.stepForwardSecond": {
+    text: "Forward 1 Second",
+    slot: "menu",
+    note: "Command and menu item: moves one second of frames on (Shift+Right). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.start": {
+    text: "Go to Start",
+    slot: "menu",
+    note: "Command and menu item: goes to the first frame (Home). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.end": {
+    text: "Go to End",
+    slot: "menu",
+    note: "Command and menu item: goes to the last frame (End). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.shuttleBack": {
+    text: "Play Reverse",
+    slot: "menu",
+    note: "Command and menu item: plays backwards; pressing it again plays faster (J, E03). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.shuttleStop": {
+    text: "Stop",
+    slot: "menu",
+    note: "Command and menu item: stops playback (K). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.shuttleForward": {
+    text: "Play Forward",
+    slot: "menu",
+    note: "Command and menu item: plays forwards; pressing it again plays faster (L). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.goTo": {
+    text: "Go to Frame…",
+    slot: "menu",
+    note: "Command and menu item: opens the frame number for typing a frame or a time (G). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.stopAndReturn": {
+    text: "Stop and Return",
+    slot: "menu",
+    note: "Command and menu item: stops and goes back to the frame where play started (Enter, E04). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.playback.loop": {
+    text: "Loop Playback",
+    slot: "menu",
+    note: "Command and menu item: on/off item with a check: playback starts again at the end (Shift+L). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.view.previewFullscreen": {
+    text: "Full Screen Preview",
+    slot: "menu",
+    note: "Command and menu item: the Preview fills the window (F). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.view.exitPreviewFullscreen": {
+    text: "Exit Full Screen Preview",
+    slot: "menu",
+    note: "Command and menu item: the Preview goes back into the layout (Esc). Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.view.zoomFit": {
+    text: "Zoom Preview to Fit",
+    slot: "menu",
+    note: "Command and menu item: the picture as large as the panel allows. Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  "command.view.zoom100": {
+    text: "Zoom Preview to 100%",
+    slot: "menu",
+    note: "Command and menu item: one video pixel per screen pixel. Also the tooltip of its button under the Preview, followed by the shortcut.",
+  },
+  // Safe zones (panels/preview/safe-zones*.ts, safe-zones/apps.ts)
+  "command.safeZones.set": {
+    text: "Safe Zones: {set}",
+    slot: "menu",
+    note: "Ctrl+K command that shows one set of safe zones over the Preview; {set} is the set's name (Reels, TikTok, a user's set) or 'None'.",
+  },
+  "command.safeZones.viewer": {
+    text: "Safe Zones Viewer: {viewer}",
+    slot: "menu",
+    note: "Ctrl+K command that picks which viewer of the chosen user set is drawn; {viewer} is its name from the set file (Stories, Main Feed).",
+  },
+  "command.safeZones.crop": {
+    text: "Safe Zones: Crop Marks",
+    slot: "menu",
+    note: "Ctrl+K on/off command with a check: marks where taller phones crop the video's sides.",
+  },
+  "command.safeZones.optional": {
+    text: "Safe Zones: Optional Areas",
+    slot: "menu",
+    note: "Ctrl+K on/off command with a check: the same as Show Optional Areas in the Safe Zones menu.",
+  },
+  "command.safeZones.showFolder": {
+    text: "Show Safe Zones Folder",
+    slot: "menu",
+    note: "Command and the last item of the Safe Zones menu: opens the folder of the user's own safe zone sets in the file manager.",
+  },
+  "safeZones.none": {
+    text: "None",
+    slot: "menu",
+    note: "First item of the Safe Zones menu: no safe zones drawn. Also the {set} of 'Safe Zones: {set}'.",
+  },
+  "safeZones.crop": {
+    text: "Crop Marks",
+    slot: "menu",
+    note: "On/off item of the Safe Zones menu: marks where taller phones crop the video's sides.",
+  },
+  "safeZones.optional": {
+    text: "Show Optional Areas",
+    slot: "menu",
+    note: "On/off item of the Safe Zones menu: also hatches the areas an app covers only sometimes (the same setting as the Settings row).",
+  },
+  "safeZones.crop.hint": {
+    text: "Mark where taller phones crop the sides.",
+    slot: "description",
+    note: "Tooltip beside the Crop Marks item of the Safe Zones menu.",
+  },
+  "safeZones.optional.hint": {
+    text: "Hatch areas that only sometimes cover the video.",
+    slot: "description",
+    note: "Tooltip beside the Show Optional Areas item of the Safe Zones menu.",
+  },
+  "safeZones.folder.hint": {
+    text: "Add a set file here to list it in this menu.",
+    slot: "description",
+    note: "Tooltip beside Show Safe Zones Folder in the Safe Zones menu.",
+  },
+  "safeZones.noSet": {
+    text: "Choose a set first.",
+    slot: "description",
+    note: "Tooltip of the Crop Marks and Show Optional Areas items while they are greyed out because no set is chosen.",
+  },
+  "safeZones.fromFile": {
+    text: "From {file} in the safe zones folder",
+    slot: "tooltip",
+    note: "Tooltip of the folder badge on a user's own set in the Safe Zones menu; {file} is its file name (my-brand.json).",
+  },
+  "safeZones.viewer": {
+    text: "Viewer",
+    slot: "title",
+    note: "Name of the group in the Safe Zones menu that lists the viewers of the chosen user set (Stories, Main Feed).",
+  },
+  "safeZones.mainFeed": {
+    text: "Main Feed",
+    slot: "label",
+    note: "The name of a safe zone set's viewer when its file names none: the app's main feed.",
+  },
+  "safeZones.unfit.wide": {
+    text: "Use with landscape video.",
+    slot: "description",
+    note: "Tooltip of a greyed-out set in the Safe Zones menu that is made for landscape video.",
+  },
+  "safeZones.unfit.tall": {
+    text: "Use with vertical video.",
+    slot: "description",
+    note: "Tooltip of a greyed-out set in the Safe Zones menu that is made for vertical video.",
+  },
+  "safeZones.unfit.square": {
+    text: "Use with 9:16 video.",
+    slot: "description",
+    note: "Tooltip of a greyed-out set in the Safe Zones menu that needs a 9:16 video exactly.",
+  },
+  "safeZones.folder.failed": {
+    text: "Couldn't show the safe zones folder.",
+    slot: "errorWhat",
+    note: "Error toast after Show Safe Zones Folder failed; a sentence saying what to do follows.",
+  },
+  "safeZones.folder.fix.retry": {
+    text: "Try again.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.' when no other step helps.",
+  },
+  "safeZones.folder.fix.allowWriting": {
+    text: "Allow writing to {folder}, then try again.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': Kinetic may not make the folder there. {folder} is the parent folder's path.",
+  },
+  "safeZones.folder.fix.removeLink": {
+    text: "Remove the link or make the folder it points to, then try again.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': the folder is a link to a folder that doesn't exist.",
+  },
+  "safeZones.folder.fix.moveFile": {
+    text: "Move the file that is in the way, then try again.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': a file is where the folder (or a folder above it) should be.",
+  },
+  "safeZones.folder.fix.makeIt": {
+    text: "Make the folder {folder} yourself, then try again.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': it couldn't be made. {folder} is its full path.",
+  },
+  "safeZones.folder.fix.openIt": {
+    text: "Open the folder {folder} yourself.",
+    slot: "errorFix",
+    note: "After 'Couldn't show the safe zones folder.': the file manager didn't start. {folder} is its full path.",
+  },
+  // Layout: commands, presets, the tab menu and the move chooser (layout/)
+  "command.layout.preset": {
+    text: "{preset} Layout",
+    slot: "menu",
+    note: "Layout menu item and command: switches to a built-in layout; {preset} is its name (Edit, Focus, Compact).",
+  },
+  "command.layout.userPreset": {
+    text: "“{name}” Layout",
+    slot: "menu",
+    note: "Layout menu item and command: switches to a layout the user saved; {name} is the name they gave it.",
+  },
+  "layout.preset.edit": {
+    text: "Edit",
+    slot: "menu",
+    note: "Name of the built-in layout for editing (every panel), in '{preset} Layout'.",
+  },
+  "layout.preset.focus": {
+    text: "Focus",
+    slot: "menu",
+    note: "Name of the built-in layout with the side panels hidden, in '{preset} Layout'.",
+  },
+  "layout.preset.compact": {
+    text: "Compact",
+    slot: "menu",
+    note: "Name of the built-in layout for small windows, in '{preset} Layout'.",
+  },
+  "command.layout.focusMode": {
+    text: "Focus Mode",
+    slot: "menu",
+    note: "Layout menu on/off item with a check (Ctrl+B): switches to the Focus layout, and back to the layout from before.",
+  },
+  "command.layout.savePreset": {
+    text: "Save Layout Preset…",
+    slot: "menu",
+    note: "Layout menu item and command: asks for a name, then saves the current layout under it.",
+  },
+  "command.layout.movePanel": {
+    text: "Move Panel…",
+    slot: "menu",
+    note: "Layout menu item and command: lists the places the focused panel can move to.",
+  },
+  "command.layout.moveTabLeft": {
+    text: "Move Tab Left",
+    slot: "menu",
+    note: "Ctrl+K command (Ctrl+Shift+Page Up): moves the focused group's shown tab one place left.",
+  },
+  "command.layout.moveTabRight": {
+    text: "Move Tab Right",
+    slot: "menu",
+    note: "Ctrl+K command (Ctrl+Shift+Page Down): moves the focused group's shown tab one place right.",
+  },
+  "command.layout.reset": {
+    text: "Reset Layout",
+    slot: "menu",
+    note: "Layout menu item and command: back to the Edit layout.",
+  },
+  "command.window.show": {
+    text: "Show {panel}",
+    slot: "menu",
+    note: "Window menu item and command, one per panel: shows the panel (opens it where it belongs if it was closed); {panel} is its name.",
+  },
+  "layout.preset.unusable": {
+    text: "Couldn't use the “{name}” layout",
+    slot: "toast",
+    note: "Toast when a saved layout no longer fits the app's panels; {name} is the name the user gave it.",
+  },
+  "layout.restore.failed": {
+    text: "Couldn't read the saved layout, showing the {preset} layout",
+    slot: "toast",
+    note: "Warning toast at start when the layout saved last time can't be used; {preset} is the built-in layout shown instead (Edit).",
+  },
+  "layout.tab.menu": {
+    text: "{panel} Tab",
+    slot: "aria",
+    note: "Accessible name of a dock tab's right-click menu; {panel} is the tab's panel name.",
+  },
+  "layout.tab.maximise": {
+    text: "Maximise",
+    slot: "menu",
+    note: "Tab menu item: the tab's group fills the dock (double-click on the tab does the same).",
+  },
+  "layout.tab.restore": {
+    text: "Restore Size",
+    slot: "menu",
+    note: "Tab menu item while the tab's group fills the dock: back to its place.",
+  },
+  "layout.tab.closeItem": {
+    text: "Close",
+    slot: "menu",
+    note: "Tab menu item: closes the panel (Delete).",
+  },
+  "layout.tab.closeOthers": {
+    text: "Close Others",
+    slot: "menu",
+    note: "Tab menu item: closes the other tabs of the same group.",
+  },
+  "layout.tab.doubleClick": {
+    text: "Double-Click",
+    slot: "label",
+    note: "Shown where a shortcut goes, beside Maximise in a tab's menu: a double-click on the tab does the same.",
+  },
+  "layout.move.inGroup": {
+    text: "In This Group…",
+    slot: "menu",
+    note: "Tab menu item: lists the places for the tab in its own group (first tab, after another tab).",
+  },
+  "layout.move.tabWith": {
+    text: "Tab with {panels}…",
+    slot: "menu",
+    note: "Tab menu item: lists the places for the tab in another group; {panels} names that group's panels (Preview, or Preview and Output).",
+  },
+  "layout.move.nextTo": {
+    text: "Next to {panels}…",
+    slot: "menu",
+    note: "Tab menu item: lists the places beside another group; {panels} names that group's panels.",
+  },
+  "layout.chooser.move": {
+    text: "Move {panel}",
+    slot: "aria",
+    note: "Accessible name of the list that Move Panel… opens (the places a panel can go); {panel} is the panel being moved.",
+  },
+  "layout.chooser.inGroup": {
+    text: "Move {panel} in This Group",
+    slot: "aria",
+    note: "Accessible name of the list that 'In This Group…' opens; {panel} is the tab being moved.",
+  },
+  "layout.chooser.tabWith": {
+    text: "Move {panel} to a Tab with {panels}",
+    slot: "aria",
+    note: "Accessible name of the list that 'Tab with {panels}…' opens; {panel} is the tab being moved, {panels} the panels of the group it goes to.",
+  },
+  "layout.chooser.nextTo": {
+    text: "Move {panel} Next to {panels}",
+    slot: "aria",
+    note: "Accessible name of the list that 'Next to {panels}…' opens; {panel} is the tab being moved, {panels} the panels it goes beside.",
+  },
+  "layout.place.firstTab": {
+    text: "First Tab",
+    slot: "menu",
+    note: "A place in the move list: the tab becomes its group's first tab.",
+  },
+  "layout.place.after": {
+    text: "After {tab}",
+    slot: "menu",
+    note: "A place in the move list: the tab goes right after another tab; {tab} is that tab's panel name.",
+  },
+  "layout.place.top": {
+    text: "Across the Top",
+    slot: "menu",
+    note: "A place in the move list: the panel spans the whole width of the dock, at the top.",
+  },
+  "layout.place.bottom": {
+    text: "Across the Bottom",
+    slot: "menu",
+    note: "A place in the move list: the panel spans the whole width of the dock, at the bottom.",
+  },
+  "layout.place.left": {
+    text: "Down the Left Side",
+    slot: "menu",
+    note: "A place in the move list: the panel is a full-height column on the left.",
+  },
+  "layout.place.right": {
+    text: "Down the Right Side",
+    slot: "menu",
+    note: "A place in the move list: the panel is a full-height column on the right.",
+  },
+  "layout.place.above": {
+    text: "Above {panels}",
+    slot: "menu",
+    note: "A place in the move list: above the named panels ({panels}: Preview, or Preview and Output).",
+  },
+  "layout.place.under": {
+    text: "Under {panels}",
+    slot: "menu",
+    note: "A place in the move list: under the named panels.",
+  },
+  "layout.place.leftOf": {
+    text: "Left of {panels}",
+    slot: "menu",
+    note: "A place in the move list: left of the named panels.",
+  },
+  "layout.place.rightOf": {
+    text: "Right of {panels}",
+    slot: "menu",
+    note: "A place in the move list: right of the named panels.",
+  },
+  "layout.drop.none": {
+    text: "Nothing changed",
+    slot: "status",
+    note: "Said to screen readers after a drop or move that changed nothing.",
+  },
+  "layout.drop.firstTab": {
+    text: "{panel} is now the first tab",
+    slot: "status",
+    note: "Said to screen readers after a move; {panel} is the moved panel's name.",
+  },
+  "layout.drop.after": {
+    text: "{panel} is now after {tab}",
+    slot: "status",
+    note: "Said to screen readers after a move within a group; {panel} is the moved panel, {tab} the tab it now follows.",
+  },
+  "layout.drop.tabWith": {
+    text: "{panel} is now a tab with {panels}",
+    slot: "status",
+    note: "Said to screen readers after a move into another group; {panels} names that group's other panels.",
+  },
+  "layout.drop.top": {
+    text: "{panel} now spans the full width at the top",
+    slot: "status",
+    note: "Said to screen readers after a move to the top edge of the dock.",
+  },
+  "layout.drop.bottom": {
+    text: "{panel} now spans the full width at the bottom",
+    slot: "status",
+    note: "Said to screen readers after a move to the bottom edge of the dock.",
+  },
+  "layout.drop.left": {
+    text: "{panel} is now a full-height column on the left",
+    slot: "status",
+    note: "Said to screen readers after a move to the left edge of the dock.",
+  },
+  "layout.drop.right": {
+    text: "{panel} is now a full-height column on the right",
+    slot: "status",
+    note: "Said to screen readers after a move to the right edge of the dock.",
+  },
+  "layout.drop.above": {
+    text: "{panel} now sits above {panels}",
+    slot: "status",
+    note: "Said to screen readers after a move above other panels ({panels}: Preview, or Preview and Output).",
+  },
+  "layout.drop.under": {
+    text: "{panel} now sits under {panels}",
+    slot: "status",
+    note: "Said to screen readers after a move under other panels.",
+  },
+  "layout.drop.leftOf": {
+    text: "{panel} now sits left of {panels}",
+    slot: "status",
+    note: "Said to screen readers after a move to the left of other panels.",
+  },
+  "layout.drop.rightOf": {
+    text: "{panel} now sits right of {panels}",
+    slot: "status",
+    note: "Said to screen readers after a move to the right of other panels.",
+  },
+  // Output panel (output/)
+  "output.copyAll": {
+    text: "Copy All",
+    slot: "button",
+    note: "Output toolbar button: copies every line of the log as text.",
+  },
+  "output.clear": {
+    text: "Clear",
+    slot: "button",
+    note: "Output toolbar button: empties the log.",
+  },
+  "output.copied": {
+    text: "Copied",
+    slot: "notice",
+    note: "Shown for two seconds beside the Output toolbar after Copy All worked.",
+  },
+  "output.copyFailed": {
+    text: "Couldn't copy",
+    slot: "notice",
+    note: "Shown for two seconds beside the Output toolbar after Copy All failed.",
+  },
+  "output.empty": {
+    text: "No output yet",
+    slot: "emptyTitle",
+    note: "Output panel with an empty log (E12). No hint follows.",
+  },
+  "output.log": {
+    text: "Output Log",
+    slot: "aria",
+    note: "Accessible name of the scrolling list of Output lines.",
+  },
+  "output.details.show": {
+    text: "Show Details",
+    slot: "button",
+    note: "Chevron button on an Output line with more lines hidden: shows them.",
+  },
+  "output.details.hide": {
+    text: "Hide Details",
+    slot: "button",
+    note: "The same chevron while the details show: hides them.",
+  },
+  "output.level.info": {
+    text: "Info",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on an Output line that is information.",
+  },
+  "output.level.warn": {
+    text: "Warning",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on an Output line that is a warning.",
+  },
+  "output.level.error": {
+    text: "Error",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on an Output line that is an error.",
+  },
+  "output.status.newErrors": {
+    text: "{count, plural, one {# new error} other {# new errors}}",
+    slot: "status",
+    note: "Status bar badge's tooltip and accessible name: errors arrived in Output since it was last looked at; {count} is how many (1 or more). Clicking shows Output.",
+  },
+  // Live Checks panel (panels/Checks.tsx, checks/builtin-sources.ts)
+  "checks.empty.title": {
+    text: "All checks pass",
+    slot: "emptyTitle",
+    note: "Live Checks panel when nothing is wrong with the open project (E13).",
+  },
+  "checks.empty.hint": {
+    text: "Checks project.json and every component.",
+    slot: "emptyHint",
+    note: "Under 'All checks pass' in Live Checks (E13): what is checked.",
+  },
+  "checks.severity.error": {
+    text: "Error",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on a Live Checks row that is an error.",
+  },
+  "checks.severity.warning": {
+    text: "Warning",
+    slot: "status",
+    note: "Tooltip and hidden word of the badge on a Live Checks row that is a warning.",
+  },
+  "checks.summary.errors": {
+    text: "{errors, plural, one {# error} other {# errors}}",
+    slot: "status",
+    note: "Tooltip and accessible name of the counts at the top of Live Checks when only errors fail; {errors} is how many.",
+  },
+  "checks.summary.warnings": {
+    text: "{warnings, plural, one {# warning} other {# warnings}}",
+    slot: "status",
+    note: "As above, when only warnings fail; {warnings} is how many.",
+  },
+  "checks.summary.both": {
+    text: "{errors, plural, one {# error} other {# errors}}, {warnings, plural, one {# warning} other {# warnings}}",
+    slot: "status",
+    note: "As above, when errors and warnings both fail; {errors} and {warnings} are how many of each.",
+  },
+  "checks.list": {
+    text: "Project Checks",
+    slot: "aria",
+    note: "Accessible name of the list of the project's own checks (project.json, components, files) in Live Checks.",
+  },
+  "checks.group": {
+    text: "Checks in {group}",
+    slot: "aria",
+    note: "Accessible name of the list of checks under one heading in Live Checks; {group} is the heading (Clip “intro-title”).",
+  },
+  "checks.row.name": {
+    text: "{severity}: {message}",
+    slot: "aria",
+    note: "Accessible name of a Live Checks row that opens its file: {severity} is Error or Warning (translated here), {message} the check's own text (from the project's code or files). Change the colon or the order if your language needs to.",
+  },
+  "checks.row.nameWhere": {
+    text: "{severity}: {message}, {where}",
+    slot: "aria",
+    note: "As '{severity}: {message}', with {where}, the place the check points at (components/Title.tsx, line 12).",
+  },
+  "checks.row.open": {
+    text: "Open in editor",
+    slot: "tooltip",
+    note: "Hover text of a Live Checks row that opens its file at the line in the code editor.",
+  },
+  "checks.clip.title": {
+    text: "Clip “{clip}”",
+    slot: "title",
+    note: "Heading over the checks of one clip that failed to draw; {clip} is the clip's id from project.json.",
+  },
+  "checks.clip.where": {
+    text: "{component}, frame {frame}",
+    slot: "status",
+    note: "Where a clip failed, under its message in Live Checks; {component} is the component's name from the user's code, {frame} the frame number.",
+  },
+  "checks.clip.notFound": {
+    text: "Couldn't find the code for clip “{clip}”",
+    slot: "toast",
+    note: "Error toast after clicking a failed clip whose code can't be found; {clip} is the clip's id.",
+  },
+  "checks.openSettings": {
+    text: "Open Settings",
+    slot: "button",
+    note: "Action on the toast that says no code editor is set: opens Settings at Editor Command.",
+  },
+  // Opening a file in the code editor (main/editor.ts sends keys; checks/builtin-sources.ts shows them)
+  "editor.noEditor.what": {
+    text: "No code editor found.",
+    slot: "errorWhat",
+    note: "Toast when a file should open in an editor but none is set and none was found; an Open Settings button follows.",
+  },
+  "editor.noEditor.fix": {
+    text: "Set Editor Command in Settings.",
+    slot: "errorFix",
+    note: "After 'No code editor found.'",
+  },
+  "editor.notStarted.what": {
+    text: "Couldn't start the editor ({command}).",
+    slot: "errorWhat",
+    note: "Toast when the editor command didn't run (E18); {command} is the program it names (kate, code).",
+  },
+  "editor.badCommand.what": {
+    text: "Editor Command isn't valid.",
+    slot: "errorWhat",
+    note: "Toast when the editor command in Settings can't be read (it is empty or has a quote that is never closed).",
+  },
+  "editor.command.fix": {
+    text: "Check Editor Command in Settings.",
+    slot: "errorFix",
+    note: "After an editor that didn't start or a command that isn't valid (E18).",
+  },
+  "editor.file.what": {
+    text: "Couldn't open {file}.",
+    slot: "errorWhat",
+    note: "Toast when a project file can't be handed to the editor; {file} is its path in the project (components/Title.tsx). A sentence saying why or what to do follows.",
+  },
+  "editor.file.missing": {
+    text: "Check that the file exists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {file}.': the file is gone.",
+  },
+  "editor.file.outside": {
+    text: "Kinetic opens only files inside the project folder.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {file}.': the path leads out of the project folder.",
+  },
+  "editor.file.invalid": {
+    text: "Check the file name.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {file}.': the name can't be a file name.",
+  },
+  "editor.file.notFile": {
+    text: "Pick a file, not a folder.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {file}.': the path is a folder.",
+  },
+  "editor.file.notOpenable": {
+    text: "Kinetic opens only code and text files.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {file}.': the file is of a kind Kinetic never hands to an editor (a program, an image).",
+  },
+  // A project that didn't open, on the start screen (E16; main sends the cause)
+  "start.failed.what": {
+    text: "Couldn't open {folder}.",
+    slot: "errorWhat",
+    note: "Start screen, under the Open button or in a recent project's row, when a project didn't open (E16); {folder} is the folder's name.",
+  },
+  "start.failed.noProjectJson": {
+    text: "Pick a folder with a project.json file.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.' (E16): the folder has no project.json.",
+  },
+  "start.failed.missing": {
+    text: "Check that the folder still exists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder is gone.",
+  },
+  "start.failed.unreadable": {
+    text: "Check that Kinetic can read the folder.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the folder or a file in it can't be read (permissions, a link that loops).",
+  },
+  "start.failed.errors": {
+    text: "Fix the errors that Output lists.",
+    slot: "errorFix",
+    note: "After 'Couldn't open {folder}.': the project's files have errors; Output lists each one.",
+  },
   // The kit's own words
   "kit.dialog.close": {
     text: "Close",
@@ -1343,9 +2213,19 @@ export const en = {
     note: "Accessible name of the X at the top right of every dialog (it has no tooltip): closes the dialog.",
   },
   "kit.toast.dismiss": {
-    text: "Dismiss",
+    text: "Close",
     slot: "aria",
-    note: "Accessible name of the X on a notification (it has no tooltip): hides that notification.",
+    note: "Accessible name of the X on a notification (it has no tooltip): closes that notification (E08).",
+  },
+  "kit.iconButton.named": {
+    text: "{label}: {value}",
+    slot: "aria",
+    note: "Accessible name of a toolbar button that shows a value or a name beside its icon, and its tooltip when that name is cut: {label} is the button's name (Safe Zones, Zoom), {value} what it shows now (Reels, Fit, 100%). Change the colon or the order if your language needs to.",
+  },
+  "kit.tooltip.shortcut": {
+    text: "{name} ({shortcut})",
+    slot: "tooltip",
+    note: "A tooltip that names a command and its keyboard shortcut: {name} is the command's name (Play Reverse), {shortcut} the keys (J, Ctrl+K). Change the brackets if your language writes them otherwise.",
   },
   "kit.toasts.label": {
     text: "Notifications",

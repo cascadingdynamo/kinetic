@@ -2,6 +2,7 @@
  * The playback and preview-view commands. Registered once for the app; each shows in the
  * Playback or View menu, in Ctrl+K, in the shortcut list and in its transport button's tooltip.
  */
+import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import { useStore } from "../../store.js";
 import { requestFrameEdit } from "./frame-edit.js";
@@ -34,14 +35,18 @@ export function registerPlaybackCommands(): () => void {
   const defs: Command[] = [
     {
       id: "playback.toggle",
-      title: "Play / pause",
+      get title() {
+        return t("command.playback.toggle");
+      },
       category: "Playback",
       shortcut: "Space",
       run: togglePlayback,
     },
     {
       id: "playback.stepBack",
-      title: "Back one frame",
+      get title() {
+        return t("command.playback.stepBack");
+      },
       category: "Playback",
       shortcut: "ArrowLeft",
       repeat: true,
@@ -49,7 +54,9 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "playback.stepForward",
-      title: "Forward one frame",
+      get title() {
+        return t("command.playback.stepForward");
+      },
       category: "Playback",
       shortcut: "ArrowRight",
       repeat: true,
@@ -57,7 +64,9 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "playback.stepBackSecond",
-      title: "Back one second",
+      get title() {
+        return t("command.playback.stepBackSecond");
+      },
       category: "Playback",
       shortcut: "Shift+ArrowLeft",
       repeat: true,
@@ -65,7 +74,9 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "playback.stepForwardSecond",
-      title: "Forward one second",
+      get title() {
+        return t("command.playback.stepForwardSecond");
+      },
       category: "Playback",
       shortcut: "Shift+ArrowRight",
       repeat: true,
@@ -73,42 +84,54 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "playback.start",
-      title: "Go to start",
+      get title() {
+        return t("command.playback.start");
+      },
       category: "Playback",
       shortcut: "Home",
       run: () => s().setFrame(0),
     },
     {
       id: "playback.end",
-      title: "Go to end",
+      get title() {
+        return t("command.playback.end");
+      },
       category: "Playback",
       shortcut: "End",
       run: () => s().setFrame(last()),
     },
     {
       id: "playback.shuttleBack",
-      title: "Play backwards (again: faster)",
+      get title() {
+        return t("command.playback.shuttleBack");
+      },
       category: "Playback",
       shortcut: "J",
       run: () => s().shuttle(-1),
     },
     {
       id: "playback.shuttleStop",
-      title: "Stop",
+      get title() {
+        return t("command.playback.shuttleStop");
+      },
       category: "Playback",
       shortcut: "K",
       run: () => s().shuttle(0),
     },
     {
       id: "playback.shuttleForward",
-      title: "Play forwards (again: faster)",
+      get title() {
+        return t("command.playback.shuttleForward");
+      },
       category: "Playback",
       shortcut: "L",
       run: () => s().shuttle(1),
     },
     {
       id: "playback.goTo",
-      title: "Go to frame…",
+      get title() {
+        return t("command.playback.goTo");
+      },
       category: "Playback",
       shortcut: "G",
       run: () => {
@@ -117,28 +140,37 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "playback.stopAndReturn",
-      title: "Stop and go back to where play started",
+      get title() {
+        return t("command.playback.stopAndReturn");
+      },
       category: "Playback",
       shortcut: "Enter",
       run: () => s().stopAndReturn(),
     },
     {
       id: "playback.loop",
-      title: "Loop playback",
+      get title() {
+        return t("command.playback.loop");
+      },
       category: "Playback",
       shortcut: "Shift+L",
+      checked: () => s().playback.loop,
       run: () => s().setLoop(!s().playback.loop),
     },
     {
       id: "view.previewFullscreen",
-      title: "Preview full screen",
+      get title() {
+        return t("command.view.previewFullscreen");
+      },
       category: "View",
       shortcut: "F",
       run: () => setPreviewFull(!getPreviewUi().full),
     },
     {
       id: "view.exitPreviewFullscreen",
-      title: "Leave preview full screen",
+      get title() {
+        return t("command.view.exitPreviewFullscreen");
+      },
       category: "View",
       shortcut: "Escape",
       // Esc in an open dialog closes the dialog instead.
@@ -147,13 +179,17 @@ export function registerPlaybackCommands(): () => void {
     },
     {
       id: "view.zoomFit",
-      title: "Zoom preview to fit",
+      get title() {
+        return t("command.view.zoomFit");
+      },
       category: "View",
       run: () => s().setZoom("fit"),
     },
     {
       id: "view.zoom100",
-      title: "Zoom preview to 100%",
+      get title() {
+        return t("command.view.zoom100");
+      },
       category: "View",
       run: () => s().setZoom(1),
     },

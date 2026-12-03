@@ -483,10 +483,10 @@ describe("tooltips: what a screen reader hears", () => {
     const play = '.k-transport [aria-label="Play"]';
     expect(await attr(a, play, "aria-describedby")).toBe(null);
     expect(await attr(a, play, "aria-keyshortcuts")).toBe("Space");
-    expect(await attr(a, '.k-transport [aria-label="Back one frame"]', "aria-keyshortcuts")).toBe(
+    expect(await attr(a, '.k-transport [aria-label="Back 1 Frame"]', "aria-keyshortcuts")).toBe(
       "ArrowLeft",
     );
-    expect(await attr(a, '.k-transport [aria-label="Loop playback"]', "aria-keyshortcuts")).toBe(
+    expect(await attr(a, '.k-transport [aria-label="Loop Playback"]', "aria-keyshortcuts")).toBe(
       "Shift+L",
     );
     // A caption button's tip is the start of its name ("Safe Zones" of "Safe Zones: None").

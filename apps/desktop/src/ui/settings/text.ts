@@ -6,8 +6,9 @@
  */
 import { ownerOf } from "../../shared/settings/define.js";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
-import { currentLocale, t, userText } from "../../shared/strings/index.js";
+import { currentLocale, t, type UiText, userText } from "../../shared/strings/index.js";
 import { extensionText, settingHasText } from "../extension-api/host.js";
+import type { ApiText } from "../extension-api/index.js";
 
 /** The control a setting's row gets, from its kind (spec §3.2). `json` has none: no row. */
 export type ControlKind = "toggle" | "segmented" | "select" | "number" | "text" | "none";
@@ -66,9 +67,14 @@ export function tabOf(def: AnySettingDef, sections: readonly SectionDef[]): Tab 
   return sections.find((s) => s.id === def.section)?.tab;
 }
 
-/** A key's text in the current language (Kinetic's or an extension's); "" when it is gone. */
-export function keyText(key: string): string {
-  return extensionText(key) ?? "";
+/**
+ * A declared key's text in the current language (Kinetic's or an extension's); "" when it is
+ * gone. The key comes from a setting's or a section's declaration, so its slot is the
+ * declaration's (a title is a label, a description a description), checked where it was
+ * registered: the text passes as any slot, as an extension's `api.t` text does.
+ */
+export function keyText(key: string): ApiText {
+  return (extensionText(key) ?? "") as ApiText;
 }
 
 /** True for a setting an extension added (its id's owner is not `kinetic`). */
@@ -80,8 +86,8 @@ const number = (n: number, style?: "percent") =>
   new Intl.NumberFormat(currentLocale(), style ? { style } : {}).format(n);
 
 /** A number of a number setting as shown: 125% (a `%` value is a fraction), 2 MB, 10. */
-export function numberText(def: AnySettingDef, n: number): string {
-  if (def.kind.type !== "number") return number(n);
+export function numberText(def: AnySettingDef, n: number): UiText<"data"> | UiText<"label"> {
+  if (def.kind.type !== "number") return userText(number(n));
   if (def.kind.unit === "%") return userText(number(n, "percent"));
   if (def.kind.unit === "MB") return t("settings.value.mb", { value: n });
   return userText(number(n));

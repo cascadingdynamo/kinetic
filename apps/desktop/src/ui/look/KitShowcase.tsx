@@ -59,6 +59,7 @@ import { TextField } from "./kit/TextField.js";
 import { Toast, ToastStack } from "./kit/Toast.js";
 import { Toggle } from "./kit/Toggle.js";
 import { Tooltip } from "./kit/Tooltip.js";
+import type { Text } from "./kit/text.js";
 import { Announce, VisuallyHidden } from "./kit/VisuallyHidden.js";
 
 /** Sample words: the showcase shows the kit, not app copy, so its words are data, not strings keys. */
@@ -93,7 +94,11 @@ export function KitStatus() {
   );
 }
 
-export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "bad") => void }) {
+export function KitShowcase({
+  toast,
+}: {
+  toast: (text: Text<"toast">, tone?: "ok" | "bad") => void;
+}) {
   const [playing, setPlaying] = useState(false);
   const [loop, setLoop] = useState(true);
   const [name, setName] = useState("hello-short");
@@ -159,7 +164,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
         <div className="k-kit-row">
           <IconButton
             icon={playing ? <PauseIcon /> : <PlayIcon />}
-            label={playing ? "Pause" : "Play"}
+            label={playing ? u("Pause") : u("Play")}
             shortcut="Space"
             onClick={() => setPlaying(!playing)}
           />
@@ -175,12 +180,12 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           <IconButton size="row" icon={<SettingsIcon size="sm" />} label={u("Settings (row)")} />
           <IconButton text={u("100%")} label={u("Zoom")} />
           <span className="k-kit-gap" />
-          <Button variant="primary" onClick={() => toast("Project opened", "ok")}>
+          <Button variant="primary" onClick={() => toast(u("Project opened"), "ok")}>
             Open project…
           </Button>
           <Button onClick={() => setDialog(true)}>Settings…</Button>
           <Button variant="ghost">Reset</Button>
-          <Button variant="danger" onClick={() => toast("Layout preset deleted", "bad")}>
+          <Button variant="danger" onClick={() => toast(u("Layout preset deleted"), "bad")}>
             Delete preset
           </Button>
           <Button disabled>Export</Button>
@@ -271,7 +276,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
             ))}
           </Fieldset>
           <div className="k-kit-col">
-            <RowButton className="k-kit-rowbtn" onClick={() => toast("Project opened", "ok")}>
+            <RowButton className="k-kit-rowbtn" onClick={() => toast(u("Project opened"), "ok")}>
               <span>hello-short</span>
               <Kbd>Ctrl+O</Kbd>
             </RowButton>
@@ -457,7 +462,7 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
                 onSelect: () => {},
               },
               {
-                group: "Viewer",
+                group: u("Viewer"),
                 items: [{ label: u("Feed"), checked: true, onSelect: () => {} }],
               },
               { separator: true },

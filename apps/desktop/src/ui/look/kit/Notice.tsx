@@ -10,9 +10,10 @@
  * `data-*` attributes (for tests) pass through.
  */
 import { type ReactNode, useRef } from "react";
+import { t } from "../../../shared/strings/index.js";
 import { IconSizeProvider } from "../icons.js";
 import { Tooltip } from "./Tooltip.js";
-import type { Text } from "./text.js";
+import { type NoText, shownTip, type Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
 
 /** No element to measure (a notice without `cutTip`). */
@@ -29,7 +30,7 @@ export interface NoticeError {
 export type NoticeProps =
   // a toast's words too: the Settings dialog's footer says in place what would be a toast
   (
-    | { tone: "info" | "warn"; text: Text<"notice" | "toast"> }
+    | { tone: "info" | "warn"; text: Text<"notice" | "toast"> | NoText }
     | { tone: "bad"; text: NoticeError }
   ) & {
     icon?: ReactNode;
@@ -73,19 +74,17 @@ export function Notice({
         </span>
       )}
       <span ref={textEl} className="k-notice-text">
-        {typeof text === "string" ? (
-          text
-        ) : (
-          <>
-            {text.what}
-            {text.fix !== undefined && <> {text.fix}</>}
-          </>
-        )}
+        {typeof text === "string"
+          ? text
+          : text.fix === undefined
+            ? text.what
+            : // one message, so a language can join the two sentences its own way
+              t("app.error.toast", { what: text.what, fix: text.fix })}
       </span>
     </Tag>
   );
   return tipped ? (
-    <Tooltip title={words} describe={false} disabled={words === ""}>
+    <Tooltip title={shownTip(words)} describe={false} disabled={words === ""}>
       {notice}
     </Tooltip>
   ) : (

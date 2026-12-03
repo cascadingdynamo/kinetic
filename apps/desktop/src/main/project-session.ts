@@ -35,7 +35,10 @@ export function projectFsError(e: unknown, abs: string): ProjectError | null {
   if (!words) return null;
   const rel = typeof path === "string" ? relative(abs, resolve(path)) : "";
   if (rel.startsWith("..") || isAbsolute(rel)) return null;
-  return new ProjectError(words(rel === "" ? "this folder" : rel.split(sep).join("/")));
+  return new ProjectError(
+    words(rel === "" ? "this folder" : rel.split(sep).join("/")),
+    code === "ENOENT" ? "missing" : "unreadable",
+  );
 }
 
 /** Like `exists`, but a folder Kinetic may not look into is the project's error, not "missing". */
@@ -307,9 +310,10 @@ export class ProjectSession {
   /** Opens `dir`. Rejects with a message fit to show the user when it cannot be opened. */
   static async open(dir: string, send: (p: ProjectPayload) => void): Promise<ProjectSession> {
     const abs = resolve(dir);
-    if (!(await present(abs, "dir", abs))) throw new ProjectError("This folder doesn't exist");
+    if (!(await present(abs, "dir", abs)))
+      throw new ProjectError("This folder doesn't exist", "missing");
     if (!(await present(join(abs, "project.json"), "file", abs))) {
-      throw new ProjectError("No project.json in this folder");
+      throw new ProjectError("No project.json in this folder", "noProjectJson");
     }
     let loaded: LoadedProject;
     let load: Awaited<ReturnType<typeof buildLoadPayload>>;

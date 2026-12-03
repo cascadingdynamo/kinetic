@@ -3,6 +3,7 @@
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { userText as u } from "../../src/shared/strings/index.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
 import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
@@ -21,7 +22,7 @@ import { titleRepeatsName } from "../../src/ui/look/kit/Tooltip.js";
 const field = (combobox?: { controls: string; expanded: boolean; activeDescendant?: string }) =>
   renderToStaticMarkup(
     h(TextField, {
-      label: "Search",
+      label: u("Search"),
       value: "",
       onChange: () => {},
       ...(combobox ? { combobox } : {}),
@@ -55,7 +56,7 @@ describe("TextField combobox", () => {
 describe("IconButton size", () => {
   const cls = (size?: "sm" | "md" | "lg" | "row") =>
     /class="(k-iconbtn[^"]*)"/.exec(
-      renderToStaticMarkup(h(IconButton, { icon: "x", label: "L", ...(size ? { size } : {}) })),
+      renderToStaticMarkup(h(IconButton, { icon: "x", label: u("L"), ...(size ? { size } : {}) })),
     )?.[1];
   it("row is its own class, sm and md are unchanged", () => {
     expect(cls("row")).toBe("k-iconbtn k-iconbtn--row");
@@ -65,7 +66,7 @@ describe("IconButton size", () => {
 });
 
 describe("IconButton text", () => {
-  const html = renderToStaticMarkup(h(IconButton, { text: "100%", label: "Zoom" }));
+  const html = renderToStaticMarkup(h(IconButton, { text: u("100%"), label: u("Zoom") }));
   it("shows the text and puts it in the accessible name (WCAG 2.5.3 Label in Name)", () => {
     expect(html).toContain('aria-label="Zoom: 100%"');
     expect(html).toMatch(/>100%<\/button>/);
@@ -77,15 +78,15 @@ describe("Slider name", () => {
   const slider = (name?: string) =>
     renderToStaticMarkup(
       h(Slider, {
-        label: "Size",
+        label: u("Size"),
         min: 1,
         max: 3,
         step: 1,
         value: 2,
-        valueText: (v: number) => `${v}`,
+        valueText: (v: number) => u(`${v}`),
         onChange: () => {},
         onCommit: () => {},
-        ...(name ? { name } : {}),
+        ...(name ? { name: u(name) } : {}),
       }),
     );
   it("a longer accessible name keeps the visible label in it (WCAG 2.5.3)", () => {
@@ -101,11 +102,11 @@ describe("InlineNumber at rest", () => {
       min: 0,
       max: 1439,
       onCommit: () => {},
-      valueLabel: "Frame 124",
-      label: "Go to Frame",
-      hint: "Double-click to edit",
+      valueLabel: u("Frame 124"),
+      label: u("Go to Frame"),
+      hint: u("Double-click to edit"),
       shortcut: "G",
-      error: { what: "Not a frame.", fix: "Type 0–1439." },
+      error: { what: u("Not a frame."), fix: u("Type 0–1439.") },
     }),
   );
   it("shows only the number: no field until it is opened", () => {
@@ -138,7 +139,7 @@ describe("InlineNumber at rest", () => {
 
 describe("IconButton caption (an icon and a name at one width)", () => {
   const html = renderToStaticMarkup(
-    h(IconButton, { icon: "i", caption: "Reels", label: "Safe Zones", on: true }),
+    h(IconButton, { icon: "i", caption: u("Reels"), label: u("Safe Zones"), on: true }),
   );
   it("names the button 'label: caption', and draws the caption after the icon", () => {
     expect(html).toContain('aria-label="Safe Zones: Reels"');
@@ -171,16 +172,16 @@ describe("Menu choosers", () => {
       h(Menu, {
         inline: true,
         at: { x: 0, y: 0 },
-        label: "Safe Zones",
+        label: u("Safe Zones"),
         items,
         onClose: () => {},
         ...(width ? { width } : {}),
       }),
     );
   const plain: MenuEntry[] = [
-    { label: "Zoom to fit", shortcut: "Shift+Z", onSelect: () => {} },
+    { label: u("Zoom to fit"), shortcut: "Shift+Z", onSelect: () => {} },
     { separator: true },
-    { label: "Reset layout", disabled: true, onSelect: () => {} },
+    { label: u("Reset layout"), disabled: true, onSelect: () => {} },
   ];
 
   it("a menu without choices is unchanged: no check column, plain menu items", () => {
@@ -193,10 +194,10 @@ describe("Menu choosers", () => {
 
   it("choices are radio or checkbox items with aria-checked, the check in its own column", () => {
     const html = menu([
-      { label: "None", checked: false, onSelect: () => {} },
-      { label: "Reels", checked: true, onSelect: () => {} },
-      { label: "Crop Marks", checked: true, toggle: true, onSelect: () => {} },
-      { label: "Show Safe Zones Folder", onSelect: () => {} },
+      { label: u("None"), checked: false, onSelect: () => {} },
+      { label: u("Reels"), checked: true, onSelect: () => {} },
+      { label: u("Crop Marks"), checked: true, toggle: true, onSelect: () => {} },
+      { label: u("Show Safe Zones Folder"), onSelect: () => {} },
     ]);
     expect(html).toContain("k-menu--checks");
     expect(html).toMatch(/role="menuitemradio"[^>]*aria-checked="false"/);
@@ -211,15 +212,15 @@ describe("Menu choosers", () => {
   it("a group is labelled by its label; a hint and a badge's words describe the item", () => {
     const html = menu([
       {
-        group: "Viewer",
-        items: [{ label: "Stories", checked: true, onSelect: () => {} }],
+        group: u("Viewer"),
+        items: [{ label: u("Stories"), checked: true, onSelect: () => {} }],
       },
       {
-        label: "TV 16:9",
+        label: u("TV 16:9"),
         checked: false,
         disabled: true,
-        hint: "Use with landscape video.",
-        badge: { icon: "F", label: "From tv.json in the safe zones folder" },
+        hint: u("Use with landscape video."),
+        badge: { icon: "F", label: u("From tv.json in the safe zones folder") },
         onSelect: () => {},
       },
     ]);
@@ -247,15 +248,25 @@ describe("Menu choosers", () => {
 describe("Menu remove action", () => {
   const menu = (items: MenuEntry[]) =>
     renderToStaticMarkup(
-      h(Menu, { inline: true, at: { x: 0, y: 0 }, label: "More tabs", items, onClose: () => {} }),
+      h(Menu, {
+        inline: true,
+        at: { x: 0, y: 0 },
+        label: u("More tabs"),
+        items,
+        onClose: () => {},
+      }),
     );
   const rows: MenuEntry[] = [
     {
-      label: "Inspector",
-      remove: { label: "Close Inspector", onSelect: () => {} },
+      label: u("Inspector"),
+      remove: { label: u("Close Inspector"), onSelect: () => {} },
       onSelect: () => {},
     },
-    { label: "Output", remove: { label: "Close Output", onSelect: () => {} }, onSelect: () => {} },
+    {
+      label: u("Output"),
+      remove: { label: u("Close Output"), onSelect: () => {} },
+      onSelect: () => {},
+    },
   ];
 
   it("each row is one menu item named by its label; Delete is its keyboard way to remove", () => {
@@ -280,7 +291,7 @@ describe("Menu remove action", () => {
   });
 
   it("a menu without remove actions is unchanged", () => {
-    const html = menu([{ label: "Zoom to fit", onSelect: () => {} }]);
+    const html = menu([{ label: u("Zoom to fit"), onSelect: () => {} }]);
     expect(html).not.toContain("k-menu-row");
     expect(html).not.toContain("k-menu--removes");
     expect(html).not.toContain("aria-keyshortcuts");
@@ -290,7 +301,7 @@ describe("Menu remove action", () => {
 describe("MoreButton", () => {
   const more = (count: number, expanded = false) =>
     renderToStaticMarkup(
-      h(MoreButton, { count, label: `${count} more tabs`, expanded, onOpen: () => {} }),
+      h(MoreButton, { count, label: u(`${count} more tabs`), expanded, onOpen: () => {} }),
     );
 
   it("is a menu button named by its words, with the count as a badge in a fixed slot", () => {
@@ -340,18 +351,18 @@ describe("Menu height", () => {
 describe("SegmentedControl", () => {
   type Unit = "frames" | "time" | "seconds";
   const options = [
-    { value: "frames" as const, title: "Frames" },
+    { value: "frames" as const, title: u("Frames") },
     {
       value: "time" as const,
-      title: "Time",
+      title: u("Time"),
       disabled: true,
-      disabledReason: "Set a frame rate first.",
+      disabledReason: u("Set a frame rate first."),
     },
-    { value: "seconds" as const, title: "Seconds" },
+    { value: "seconds" as const, title: u("Seconds") },
   ];
   const segmented = (value: Unit) =>
     renderToStaticMarkup(
-      h(SegmentedControl<Unit>, { label: "Show time as", options, value, onChange: () => {} }),
+      h(SegmentedControl<Unit>, { label: u("Show time as"), options, value, onChange: () => {} }),
     );
 
   it("is a named radiogroup of radios; only the chosen one is a Tab stop", () => {
@@ -432,13 +443,13 @@ describe("SegmentedControl", () => {
 
   it("the select fallback keeps a disabled choice disabled, and the chosen one's reason heard", () => {
     const opts = [
-      { value: "a", title: "Fast" },
-      { value: "b", title: "Slow", disabled: true, disabledReason: "Needs a project" },
+      { value: "a", title: u("Fast") },
+      { value: "b", title: u("Slow"), disabled: true, disabledReason: u("Needs a project") },
     ] as const;
     const html = (value: "a" | "b") =>
       renderToStaticMarkup(
         h(SegmentSelect<"a" | "b">, {
-          label: "Pace",
+          label: u("Pace"),
           options: [...opts],
           value,
           onChange: () => {},
@@ -474,11 +485,17 @@ describe("Menu checked item (Full Screen)", () => {
       h(Menu, {
         inline: true,
         at: { x: 0, y: 0 },
-        label: "View",
+        label: u("View"),
         onClose: () => {},
         items: [
-          { label: "Zoom to Fit", onSelect: () => {} },
-          { label: "Full Screen", checked: on, toggle: true, shortcut: "F11", onSelect: () => {} },
+          { label: u("Zoom to Fit"), onSelect: () => {} },
+          {
+            label: u("Full Screen"),
+            checked: on,
+            toggle: true,
+            shortcut: "F11",
+            onSelect: () => {},
+          },
         ],
       }),
     );

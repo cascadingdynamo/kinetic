@@ -53,6 +53,13 @@ export interface Command {
 }
 
 /**
+ * A command's title as the kit takes it (a menu item, a button's name): Kinetic's commands set it
+ * from `t()` of a menu key (the literal-text guard finds anything else), an extension's from its
+ * own `api.t` (the host refuses any other text), so it is a reviewed name either way.
+ */
+export const commandName = (c: Pick<Command, "title">): UiText<"menu"> => c.title as UiText<"menu">;
+
+/**
  * Keys the editor keeps for itself (undo, redo, split, delete). No command may bind them, except
  * the built-in command named in `KEY_OWNERS`: Ctrl+Z is Undo's, Ctrl+Shift+Z and Ctrl+Y Redo's
  * (`app.undo`, `app.redo` in defaults.ts, registered before any extension starts).
