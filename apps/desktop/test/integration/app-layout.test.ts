@@ -1605,8 +1605,37 @@ describe.each([
       expect(shown).toBe(true);
       expect(await a.ui(onScreen("preview"))).toBe(shown);
       // the other panels sit under the covering Preview
+      for (const id of ["checks", "inspector", "timeline"])
+        expect(await a.ui(onScreen(id)), id).toBe(false);
       await a.ui("window.__kineticTest.api.runCommand('view.exitPreviewFullscreen'), 0");
       await until(a, "!document.querySelector('[data-panel-away=preview]')");
+    });
+
+    it("a covering Preview is on screen from a background tab; leaving fullscreen restores the dock's answers", async () => {
+      const a = await start();
+      expect(await a.ui(`${L}.applyPreset('Compact')`)).toBe(true);
+      await a.whenSettled();
+      await a.ui(`${L}.showPanel("checks")`);
+      // Inspector is the background tab here
+      expect(await a.ui(onScreen("inspector"))).toBe(false);
+      await a.ui(`${L}.setCovering("inspector")`);
+      expect(await a.ui(onScreen("inspector"))).toBe(true);
+      for (const id of ["checks", "preview", "timeline"])
+        expect(await a.ui(onScreen(id)), id).toBe(false);
+      await a.ui(`${L}.setCovering(null)`);
+      expect(await a.ui(onScreen("inspector"))).toBe(false);
+      expect(await a.ui(onScreen("checks"))).toBe(true);
+      expect(await a.ui(onScreen("preview"))).toBe(true);
+    });
+
+    it("closing the covering Preview in fullscreen gives the other panels back their dock answers", async () => {
+      const a = await start();
+      await a.ui("window.__kineticTest.api.runCommand('view.previewFullscreen'), 0");
+      await until(a, `${onScreen("checks")} === false`);
+      await a.ui(`${L}.closePanel("preview")`);
+      await until(a, `!${L}.openPanels().includes("preview")`);
+      expect(await a.ui(onScreen("checks"))).toBe(true);
+      expect(await a.ui(onScreen("preview"))).toBe(false);
     });
 
     it("onScreenChange fires when a tab is shown, a group maximized, and stops after unsubscribing", async () => {

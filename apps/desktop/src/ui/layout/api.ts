@@ -86,6 +86,11 @@ let userPresets: UserPreset[] = [];
 let beforeFocus: SerializedLayout | null = null;
 const changeListeners = new Set<() => void>();
 const screenListeners = new Set<() => void>();
+/** The panel covering the whole window (Preview fullscreen), or null. */
+let covering: string | null = null;
+const fireScreen = () => {
+  for (const cb of screenListeners) cb();
+};
 const presetListeners = new Set<() => void>();
 
 const known = () => getPanels().map((p) => p.id);
@@ -730,9 +735,7 @@ export const layout = {
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
-    const screenChanged = () => {
-      for (const cb of screenListeners) cb();
-    };
+    const screenChanged = fireScreen;
     dock.api.onDidLayoutChange(screenChanged);
     dock.api.onDidActivePanelChange(screenChanged);
     dock.api.onDidMaximizedGroupChange(screenChanged);
@@ -848,15 +851,25 @@ export const layout = {
   /**
    * True while the panel is open and its content is actually showing: not a background tab, not
    * in a group hidden behind a maximized one (focus mode closes the other panels, so they are
-   * simply not open). Read fresh from the dock each time. Preview fullscreen lifts the Preview's
-   * body out of the dock to cover the window; the Preview's own tab is what counts here.
+   * simply not open). Read fresh from the dock each time. A covering panel (setCovering) is the
+   * only one on screen.
    */
   isPanelOnScreen(id: string): boolean {
     if (!dock) return false;
     const p = dock.api.getPanel(id);
     if (!p) return false;
+    // a closed panel covers nothing (a layout load closes and reopens panels, so the request
+    // stays until its owner clears it)
+    if (covering !== null && dock.api.getPanel(covering)) return id === covering;
     const away = dock.api.hasMaximizedGroup() && !p.group.api.isMaximized();
     return !away && p.api.isVisible && p.group.api.isVisible;
+  },
+
+  /** A panel covers the whole window (Preview fullscreen) until `setCovering(null)` : only it counts as on screen meanwhile, whatever its dock tab says. */
+  setCovering(panelId: string | null): void {
+    if (covering === panelId) return;
+    covering = panelId;
+    fireScreen();
   },
 
   /** Subscribes to changes that may flip any panel's on-screen state (tab shown, maximize,
