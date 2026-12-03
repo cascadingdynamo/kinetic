@@ -76,6 +76,10 @@ function checkNumberKind(id: string, kind: NumberKind): void {
     );
 }
 
+/** The most a string setting's value may take as JSON, in UTF-8 bytes, escapes included: main's
+    cap for an extension's value (`MAX_VALUE_BYTES` in `apps/desktop/src/main/settings.ts`). */
+export const MAX_STRING_VALUE_BYTES = 64 * 1024;
+
 /** The zod schema of a setting: from its kind, plus its check (whose key is the issue message). */
 export function schemaOf<D extends AnySettingDef>(def: D): z.ZodType<ValueOf<D>>;
 export function schemaOf(def: AnySettingDef): z.ZodType {
@@ -98,7 +102,14 @@ export function schemaOf(def: AnySettingDef): z.ZodType {
       break;
     }
     case "string":
-      schema = z.string().max(kind.maxLength);
+      // measured as main stores it too: an escaped character takes up to 6 bytes
+      schema = z
+        .string()
+        .max(kind.maxLength)
+        .refine(
+          (v) => new TextEncoder().encode(JSON.stringify(v)).length <= MAX_STRING_VALUE_BYTES,
+          `longer than ${MAX_STRING_VALUE_BYTES / 1024} KiB as JSON`,
+        );
       break;
     case "json": {
       // a plain-JS extension can still leave it out

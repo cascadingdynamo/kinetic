@@ -7,6 +7,7 @@ import {
   defineSetting,
   isKind,
   isSettingId,
+  MAX_STRING_VALUE_BYTES,
   ownerOf,
   resolveValue,
   schemaOf,
@@ -231,6 +232,20 @@ describe("schemaOf", () => {
     const r = schemaOf(editor).safeParse("code --goto");
     expect(r.success).toBe(false);
     expect(r.error?.issues[0]?.message).toBe("settings.editing.editorCommand.fileMissing");
+  });
+
+  it("a string is measured as main stores it too: its JSON, escapes included, in UTF-8 bytes", () => {
+    const def = defineSetting({
+      ...base,
+      id: "kinetic.a.b",
+      kind: { type: "string", maxLength: 16 * 1024 },
+      default: "",
+    });
+    expect(MAX_STRING_VALUE_BYTES).toBe(64 * 1024);
+    // 16 Ki characters, each written \u0001 (6 bytes): over main's 64 KiB
+    expect(schemaOf(def).safeParse("\u0001".repeat(16 * 1024)).success).toBe(false);
+    // 16 Ki two-byte characters: 32 KiB, fine
+    expect(schemaOf(def).safeParse("é".repeat(16 * 1024)).success).toBe(true);
   });
 
   it("uses the declared schema for json", () => {

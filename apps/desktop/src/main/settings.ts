@@ -7,7 +7,13 @@
 import { isPlainJson } from "@kinetic/project";
 import { type Notice, sameNotice } from "../shared/notices.js";
 import { CORE_SETTINGS, LANGUAGE_ID } from "../shared/settings/core.js";
-import { isSettingId, ownerOf, resolveValue, schemaOf } from "../shared/settings/define.js";
+import {
+  isSettingId,
+  MAX_STRING_VALUE_BYTES,
+  ownerOf,
+  resolveValue,
+  schemaOf,
+} from "../shared/settings/define.js";
 import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
@@ -114,7 +120,7 @@ async function loadFiles(
 export type FileScope = "user" | "machine";
 
 /** Largest value an extension setting may store, as JSON (plan Task 6). */
-export const MAX_VALUE_BYTES = 64 * 1024;
+export const MAX_VALUE_BYTES = MAX_STRING_VALUE_BYTES;
 /** Largest value a core setting may store, as JSON: room for 50 layout presets. */
 export const MAX_CORE_VALUE_BYTES = 1024 * 1024;
 /** Longest setting id. */

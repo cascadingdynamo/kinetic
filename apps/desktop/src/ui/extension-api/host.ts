@@ -237,7 +237,8 @@ const DEFAULT_SECTION_ORDER = 1000;
 /** The most options an enum, and the most search words a setting, may have. */
 const MAX_OPTIONS = 200;
 const MAX_KEYWORDS = 20;
-/** The longest text a string setting may hold (main caps an extension value at 64 KiB as JSON). */
+/** The longest text a string setting may hold, in characters; its value is also refused over
+    64 KiB as JSON in UTF-8 bytes (`MAX_STRING_VALUE_BYTES`), as main caps it. */
 const MAX_STRING_LENGTH = 16 * 1024;
 
 /** What one extension (owner) may register at most, and how long its texts may be. */
