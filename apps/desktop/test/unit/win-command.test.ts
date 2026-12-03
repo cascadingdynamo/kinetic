@@ -309,7 +309,8 @@ describe("windowsLaunch", () => {
 });
 
 describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => {
-  // node stands in for cmd.exe, so this runs everywhere; the Windows block below uses the real one
+  // node stands in for cmd.exe, so this runs everywhere; the Windows block below uses the real one.
+  // The code has no spaces or quotes: on Windows a verbatim launch passes it unquoted.
   const via = (code: string) => () => ({
     file: process.execPath,
     args: ["-e", code],
@@ -325,7 +326,7 @@ describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => 
   it("exit code 0, or still running after the wait, counts as started", async () => {
     await expect(spawnDetached("code", [], via("process.exit(0)"), 5000)).resolves.toBeUndefined();
     await expect(
-      spawnDetached("code", [], via("setTimeout(() => {}, 1500)"), 100),
+      spawnDetached("code", [], via("setTimeout(Object,1500)"), 100),
     ).resolves.toBeUndefined();
   });
 
