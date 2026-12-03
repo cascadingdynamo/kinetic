@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // A name right after a quote is text, not a global (the command id "window.show.checks").
@@ -28,7 +28,9 @@ function files(dir: string): string[] {
 /** "<file>: <global>" for every forbidden global in the files under `root`. */
 function globalsIn(root: string): string[] {
   return files(root).flatMap((f) =>
-    [...readFileSync(f, "utf8").matchAll(FORBIDDEN)].map((m) => `${relative(root, f)}: ${m[0]}`),
+    [...readFileSync(f, "utf8").matchAll(FORBIDDEN)].map(
+      (m) => `${relative(root, f).replaceAll(sep, "/")}: ${m[0]}`,
+    ),
   );
 }
 

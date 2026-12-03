@@ -1,5 +1,13 @@
 import { defineConfig } from "vitest/config";
 
+/**
+ * The unit tests' time bound. Several make throwaway git repos and spawn git dozens of times; on
+ * Windows a process start costs several times what it does on Linux, and on the CI runner the
+ * size report's test took 2.9 s in one run and over vitest's 5 s default in the next. The bound
+ * only catches a hung test, so Windows gets more room instead of a flaky failure.
+ */
+const UNIT_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5000;
+
 export default defineConfig({
   test: {
     passWithNoTests: true,
@@ -9,6 +17,7 @@ export default defineConfig({
           name: "unit",
           // every run gets its own temp folder; a test that leaves anything there fails the run
           globalSetup: ["scripts/test/tmp-guard.ts"],
+          testTimeout: UNIT_TIMEOUT_MS,
           include: [
             "packages/*/test/**/*.test.ts",
             "apps/desktop/test/unit/**/*.test.ts",
@@ -22,6 +31,7 @@ export default defineConfig({
           // The extension API's promises, one file per area (see src/ui/extension-api/index.ts).
           name: "contract",
           globalSetup: ["scripts/test/tmp-guard.ts"],
+          testTimeout: UNIT_TIMEOUT_MS,
           include: ["apps/desktop/test/contract/**/*.contract.test.ts"],
         },
       },

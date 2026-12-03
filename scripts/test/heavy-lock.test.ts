@@ -29,7 +29,7 @@ describe("lockFile", () => {
   const none = { uid: 1000, dirExists: () => false };
   it("is one path for the whole machine, whatever the checkout, cwd or TMPDIR", () => {
     const env = { XDG_RUNTIME_DIR: "/run/user/1000", TMPDIR: "/tmp/elsewhere" };
-    expect(lockFile(env, none)).toBe("/run/user/1000/kinetic-heavy.lock");
+    expect(lockFile(env, none)).toBe(join("/run/user/1000", "kinetic-heavy.lock"));
     expect(lockFile(env, none)).not.toContain(CHECKOUT);
   });
   it("without XDG_RUNTIME_DIR uses the user's runtime folder if there is one", () => {
@@ -388,6 +388,101 @@ describe("heavy-lock CLI (flock)", () => {
       expect(await c.exited).not.toBe(0);
       expect(c.err()).toMatch(/symlink/);
       expect(existsSync(c.marker)).toBe(false);
+    },
+    30_000,
+  );
+});
+
+describe("winSpawn (how the CLI starts its command on Windows)", () => {
+  const { winSpawn } = heavy;
+  const env = { PATH: "C:\\node;C:\\bin", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+  const on =
+    (...files: string[]) =>
+    (p: string) =>
+      files.includes(p);
+
+  it("starts a program directly, so its arguments reach it unchanged", () => {
+    const exe = "C:\\Program Files\\nodejs\\node.exe";
+    const plan = winSpawn([exe, "-e", 'console.log("a b")'], env, on(exe));
+    expect(plan).toEqual({ file: exe, args: ["-e", 'console.log("a b")'], shell: false });
+  });
+  it("finds a bare name on PATH with PATHEXT", () => {
+    const plan = winSpawn(["node", "x.js"], env, on("C:\\node\\node.EXE"));
+    expect(plan).toEqual({ file: "C:\\node\\node.EXE", args: ["x.js"], shell: false });
+  });
+  it("runs a .cmd shim (npm) through cmd.exe, quoted", () => {
+    // the extensionless npm next to it is a shell script, which Windows does not run
+    const files = on("C:\\node\\npm", "C:\\node\\npm.CMD");
+    const plan = winSpawn(["npm", "run", "check:fast:steps"], env, files);
+    expect(plan).toEqual({ file: '"C:\\node\\npm.CMD" run check:fast:steps', shell: true });
+  });
+  it("refuses a .cmd argument that cmd.exe would reinterpret, instead of running it wrongly", () => {
+    for (const bad of ["a b", "a&b", "%PATH%", 'say "hi"', "a|b", "a\nb"]) {
+      expect(() => winSpawn(["npm", "run", bad], env, on("C:\\node\\npm.CMD"))).toThrow(
+        /cannot pass/,
+      );
+    }
+  });
+  it("says what to do instead when it refuses", () => {
+    expect(() => winSpawn(["npm", "run", "a b"], env, on("C:\\node\\npm.CMD"))).toThrow(
+      /only ASCII letters, digits and -\._:\/\\=@\+.*Run the command directly/,
+    );
+  });
+  it("reads a PATH entry written in quotes", () => {
+    const quoted = { ...env, PATH: '"C:\\Quoted Dir";C:\\bin' };
+    const plan = winSpawn(["tool", "x"], quoted, on("C:\\Quoted Dir\\tool.EXE"));
+    expect(plan).toEqual({ file: "C:\\Quoted Dir\\tool.EXE", args: ["x"], shell: false });
+  });
+  it("treats a .bat or .cmd it cannot find as a shim: same rules, same clear refusal", () => {
+    expect(winSpawn(["X.BAT", "run"], env, on())).toEqual({ file: '"X.BAT" run', shell: true });
+    expect(() => winSpawn(["X.bat", "a&b"], env, on())).toThrow(/cannot pass/);
+  });
+  it("leaves a name it cannot find to spawn, which reports it", () => {
+    expect(winSpawn(["nope", "a"], env, on())).toEqual({ file: "nope", args: ["a"], shell: false });
+  });
+});
+
+describe("heavy-lock CLI on Windows (no flock: unlocked by design)", () => {
+  const base = (): Record<string, string | undefined> => {
+    const e: Record<string, string | undefined> = { ...process.env };
+    delete e.CI;
+    delete e.KINETIC_HEAVY_LOCK_HELD;
+    return e;
+  };
+  const runCli = (args: string[]) =>
+    new Promise<{ code: number | null; out: string; err: string }>((ok) => {
+      const c = spawn(process.execPath, [HELPER, ...args], { env: base() });
+      let out = "";
+      let err = "";
+      c.stdout.on("data", (d) => {
+        out += d;
+      });
+      c.stderr.on("data", (d) => {
+        err += d;
+      });
+      c.on("exit", (code) => ok({ code, out, err }));
+    });
+
+  it.runIf(process.platform === "win32")(
+    "runs the command with its arguments intact, says it is unlocked once, passes the exit code",
+    async () => {
+      // node's own path has a space on the runners (C:\Program Files\nodejs\node.exe)
+      const script =
+        'console.log(JSON.stringify(["a b", process.env.KINETIC_HEAVY_LOCK_HELD])); process.exit(7)';
+      const r = await runCli([process.execPath, HELPER, process.execPath, "-e", script]);
+      expect(r.code).toBe(7);
+      expect(JSON.parse(r.out.trim())).toEqual(["a b", "unlocked"]);
+      expect(r.err.match(/Windows has no flock/g)).toHaveLength(1);
+    },
+    30_000,
+  );
+
+  it.runIf(process.platform === "win32")(
+    "runs an npm script through npm.cmd",
+    async () => {
+      const r = await runCli(["npm", "--version"]);
+      expect(r.code).toBe(0);
+      expect(r.out.trim()).toMatch(/^\d+\.\d+\.\d+/);
     },
     30_000,
   );

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { isMain } from "../is-main.mjs";
 
@@ -63,16 +63,18 @@ describe("isMain", () => {
     const win = { argv1, platform: "win32", realpath: same };
     // fileURLToPath of a C: URL only works on Windows; the helper compares the folded strings.
     if (process.platform === "win32") expect(isMain(meta, win)).toBe(true);
+    // the path of file:///a/tool.mjs on this OS (on Windows it gains the current drive)
+    const lowerPath = fileURLToPath(pathToFileURL("/a/tool.mjs").href);
     expect(
       isMain(pathToFileURL("/a/Tool.mjs").href, {
-        argv1: "/a/tool.mjs",
+        argv1: lowerPath,
         realpath: same,
         platform: "linux",
       }),
     ).toBe(false);
     expect(
       isMain(pathToFileURL("/a/Tool.mjs").href, {
-        argv1: "/a/tool.mjs",
+        argv1: lowerPath,
         realpath: same,
         platform: "win32",
       }),

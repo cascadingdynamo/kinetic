@@ -18,6 +18,13 @@ const fail = (msg) => {
   process.exit(1);
 };
 
+// A freedesktop menu entry (and launch-dev.mjs's kdialog/zenity dialogs): Linux desktops only.
+if (process.platform !== "linux") {
+  fail(
+    "the Kinetic (dev) menu entry is for Linux desktops. Start the app with: npm run desktop:dev",
+  );
+}
+
 const root = resolve(flag("root") ?? join(dirname(fileURLToPath(import.meta.url)), ".."));
 const main = resolve(flag("main") ?? join(root, "apps/desktop/dist/main.cjs"));
 const launchDev = join(root, "apps/desktop/bin/launch-dev.mjs");

@@ -37,6 +37,8 @@ function fixture(opts: { electronBody?: string; tools?: string[]; build?: string
   mkdirSync(join(desktop, "src"), { recursive: true });
   mkdirSync(join(desktop, "dist"), { recursive: true });
   writeFileSync(join(desktop, "dist/main.cjs"), "");
+  // A dev build's stamp (bin/stale.mjs): built in the mode the launcher wants.
+  writeFileSync(join(desktop, "dist/build-mode.json"), '{"nodeEnv":"development"}\n');
   writeFileSync(join(desktop, "src/a.ts"), "");
   // Make dist newer than the source: not stale by default.
   const old = new Date(Date.now() - 60_000);
@@ -94,7 +96,9 @@ function run(f: ReturnType<typeof fixture>, extra: string[] = []) {
 const dialogs = (f: ReturnType<typeof fixture>) =>
   existsSync(f.dialogLog) ? readFileSync(f.dialogLog, "utf8") : "";
 
-describe("dev menu launcher (launch-dev.mjs)", () => {
+// Only the Linux menu entry starts it (install-dev-launcher.mjs refuses elsewhere), and its fakes
+// are shebang scripts, which Windows cannot run.
+describe.runIf(process.platform === "linux")("dev menu launcher (launch-dev.mjs)", () => {
   it("rebuilds when a source is newer than dist/main.cjs", () => {
     const f = fixture();
     const fresh = new Date(Date.now() + 5_000);
@@ -115,6 +119,13 @@ describe("dev menu launcher (launch-dev.mjs)", () => {
     expect(app.git).toEqual([]);
     expect(app.r).toBeNull();
     process.kill(app.pid);
+  });
+
+  it("rebuilds when npm run package left a production build in dist (#75)", () => {
+    const f = fixture();
+    writeFileSync(join(f.desktop, "dist/build-mode.json"), '{"nodeEnv":"production"}\n');
+    run(f);
+    expect(existsSync(f.marker)).toBe(true);
   });
 
   it("does not rebuild when dist is current", () => {

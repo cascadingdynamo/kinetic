@@ -32,14 +32,16 @@ const STAGE_NAMES = [STAGE_MARKER, "dist", "node_modules", "package.json", "pack
 
 /**
  * Whether `name` (a path under apps/desktop/dist) goes into the package: not the test-only
- * entries, the test and source folders, or TypeScript's build cache (.tsbuildinfo).
+ * entries, the test and source folders, TypeScript's build cache (.tsbuildinfo), or the build
+ * stamp the dev launcher reads (build-mode.json, apps/desktop/bin/stale.mjs).
  */
 export function shipsFromDist(name) {
   return !(
     /^test-[^/\\]*\.cjs$/.test(name) ||
     name === "test" ||
     name === "src" ||
-    name === ".tsbuildinfo"
+    name === ".tsbuildinfo" ||
+    name === "build-mode.json"
   );
 }
 
@@ -138,21 +140,31 @@ export function stagedPackageJson({ version, esbuild }) {
   };
 }
 
-/** Builds the desktop app into apps/desktop/dist. */
-async function buildApp() {
+/** Builds the desktop app into apps/desktop/dist, with `env` as the build's environment. */
+async function buildApp(env) {
   // shell:true is needed for npm.cmd on Windows; the arguments are fixed strings, no paths.
   await run(npm, ["run", "build", "-w", "@kinetic/desktop"], {
     cwd: repo,
+    env,
     shell: process.platform === "win32",
   });
 }
 
-/** `build` replaces the app build (tests only). */
+/**
+ * The environment of a staged app's build: KINETIC_PACKAGE_BUILD=1 makes it a package build
+ * (apps/desktop/build-defines.mjs: React's production build). Set here, so
+ * `node scripts/package/stage.mjs` on its own stages the same app `npm run package` does.
+ */
+export function stageBuildEnv(env = process.env) {
+  return { ...env, KINETIC_PACKAGE_BUILD: "1" };
+}
+
+/** `build` replaces the app build (tests only); it gets the build's environment. */
 export async function stage({ target, out, version, build = buildApp }) {
   if (!OS[target]) throw new Error(`unknown target "${target}" (linux or win)`);
   assertSafeStageDir(out);
   const desktop = join(repo, "apps/desktop");
-  await build();
+  await build(stageBuildEnv());
   // The build takes a while: clearStage checks the folder again right before deleting.
   await clearStage(out);
   await mkdir(out, { recursive: true });

@@ -4,6 +4,8 @@ Kinetic is a code-first, Remotion-like desktop video app. Read this before writi
 
 **Starting a new session?** Read the latest handoff first: `docs/superpowers/handoffs/2026-12-02-after-v0.6.0.md` (it points back to `docs/superpowers/handoffs/2026-12-02-after-v0.5.0.md` for background).
 
+**Before planning any work,** read `ROADMAP.md` (what is done, being built and next, in order). Handoffs point to it instead of repeating the order.
+
 ## Git rules (from the owner)
 - `main` holds only release versions. All work happens on feature branches; merge to main only after the final review passes and the owner approves; releases are tagged semver (v0.1.0, ...). Never commit directly to main.
 - Commit messages: `type(scope): summary`.
@@ -80,6 +82,7 @@ Docs stay organized and current by machine checks (`npm run docs:check`, part of
 - **Stale references fail:** a doc may not mention repo paths, `npm run` scripts, links, anchors or CLI commands that do not exist. History (`docs/archive`, `docs/superpowers`, `docs/decisions`) is exempt. For an intentional example, put `<!-- docs-check: ignore-next-line -->` on the line before.
 - **Generated docs:** facts that exist in code (CLI commands, built-in component props) are never hand-written. Register a generator in `scripts/docs/generate.ts` (output goes to `docs/generated/*.md`) and run `npm run docs:gen`. Never edit generated files. Adding a CLI command or a built-in component means registering or updating its generator.
 - **Doc-touch rule:** on a PR, if code in an area changed, one of that area's docs must change too. If none is affected, add the commit trailer `Docs: unaffected — <reason>` (a reason is required). Docs-only and test-only changes need nothing.
+- **Roadmap rule:** on a PR that closes an issue (`Closes #N`, `Fixes #N`, in a commit or the PR body) or adds or moves a plan (`docs/superpowers/plans/`, `docs/archive/`), `ROADMAP.md` must change too, or a commit carries the trailer `Roadmap: unaffected — <reason>`. The Roadmap workflow checks it, again on every PR body edit; issues linked only in GitHub's Development sidebar are not seen.
 - **Archive rule:** when a plan's release is tagged, move its plan (only the plan) to `docs/archive/<version>/` with the banner `> Historical: shipped in vX.Y.Z. Current behaviour: see <hub link>.` The spec stays where it is: it is the living vision, updated as the app changes. See `docs/archive/README.md`.
 - `npm run docs:size` prints line counts, growth and staleness. Informational, never blocks.
 

@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "esbuild";
+import { clearBuildStamp, writeBuildStamp } from "./bin/stale.mjs";
+import { browserNodeEnv } from "./build-defines.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const dist = join(root, "dist");
@@ -45,13 +47,15 @@ const nodeCjs = {
   },
 };
 
+// Not minified, packaged builds included: the UI's crash reports carry raw Error.stack, which
+// Chromium does not map through the source map, so readable names and lines matter more than size.
 const browser = {
   bundle: true,
   platform: "browser",
   target: "chrome140",
   sourcemap: "inline",
   logLevel: "warning",
-  define,
+  define: { ...define, "process.env.NODE_ENV": JSON.stringify(browserNodeEnv(process.env)) },
 };
 
 // Dockview ships its stylesheet only inside its UMD bundle (injected at run time). Our CSP and
@@ -96,6 +100,8 @@ const drivers = process.argv.flatMap((a, i) =>
 );
 
 mkdirSync(dist, { recursive: true });
+// The stamp names the mode of a complete build (bin/stale.mjs): gone while building, written last.
+clearBuildStamp(root);
 await Promise.all([
   build({
     ...nodeCjs,
@@ -147,3 +153,4 @@ await Promise.all([
 ]);
 copyFileSync(join(root, "src/ui/index.html"), join(dist, "ui.html"));
 copyFileSync(join(root, "src/host/host.html"), join(dist, "host.html"));
+writeBuildStamp(root, process.env);

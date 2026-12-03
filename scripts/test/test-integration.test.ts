@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as wrapper from "../test-integration.mjs";
@@ -151,10 +151,10 @@ function world(
     hasProc,
     list: () => Object.keys(files),
     read: (p: string) => {
-      const v = files[p.split("/").pop() as string];
+      const v = files[basename(p)];
       return typeof v === "string" ? v : JSON.stringify(v);
     },
-    remove: (p: string) => removed.push(p.split("/").pop() as string),
+    remove: (p: string) => removed.push(basename(p)),
     start: (pid: number) => procs[pid]?.start ?? null,
     pgid: (pid: number) => procs[pid]?.pgid ?? null,
     cmdline: (pid: number) => procs[pid]?.cmd ?? null,
@@ -268,12 +268,13 @@ describe("reapStale", () => {
 
 describe("findOnPath", () => {
   it("only accepts what the executable check accepts", () => {
-    const env = { PATH: "/a:/b" };
-    expect(findOnPath("x", env, (p: string) => p === "/b/x")).toBe("/b/x");
+    const env = { PATH: ["/a", "/b"].join(delimiter) };
+    const bx = join("/b", "x");
+    expect(findOnPath("x", env, (p: string) => p === bx)).toBe(bx);
     expect(findOnPath("x", env, () => false)).toBeNull();
   });
   it("skips relative PATH entries (a planted ./kwin_wayland is never run)", () => {
-    const env = { PATH: [".", "bin", "", "/b"].join(process.platform === "win32" ? ";" : ":") };
+    const env = { PATH: [".", "bin", "", "/b"].join(delimiter) };
     expect(findOnPath("x", env, () => true)).toBe(join("/b", "x"));
   });
 });

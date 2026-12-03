@@ -10,7 +10,6 @@
  * Deterministic by construction: reduced motion on, fonts loaded, no running animations, the
  * caret hidden, the mouse parked outside the window, and every wait is on a condition.
  */
-import { createHash } from "node:crypto";
 import {
   appendFileSync,
   existsSync,
@@ -19,7 +18,6 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pixelmatch from "pixelmatch";
@@ -32,6 +30,7 @@ import {
   newProfileDir,
   tabInto,
 } from "./app-harness.js";
+import { machineId } from "./machine-id.js";
 import { compareShot, MATCH_OPTIONS, type ShotResult, writeReport } from "./snapshot-report.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -40,21 +39,8 @@ const inCi = Boolean(process.env.CI);
 const baselines = join(root, inCi ? `${process.platform}-ci` : process.platform);
 const update = Boolean(process.env.UPDATE_KIT_SNAPSHOTS);
 const stampFile = join(baselines, "machine.txt");
-
-/**
- * This machine, as a one-way app-specific hash (of /etc/machine-id, or the host name where there
- * is none): it tells "the baselines were made here" without putting anything identifying in git.
- */
-function machineId(): string {
-  let raw = "";
-  try {
-    raw = readFileSync("/etc/machine-id", "utf8").trim();
-  } catch {}
-  return createHash("sha256")
-    .update(`kinetic-kit-snapshots:${raw || hostname()}`)
-    .digest("hex")
-    .slice(0, 16);
-}
+/** The salt of this machine's hash in machine.txt (machine-id.ts). */
+const KIT_SALT = "kinetic-kit-snapshots";
 
 /** Why the shots are not compared on this run, or "" when they are. */
 function skipReason(): string {
@@ -66,7 +52,7 @@ function skipReason(): string {
   const stamp = existsSync(stampFile) ? readFileSync(stampFile, "utf8").trim() : "";
   if (!stamp)
     return `kit snapshots not compared: no ${process.platform} baselines from this machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
-  if (stamp !== machineId())
+  if (stamp !== machineId(KIT_SALT))
     return `kit snapshots not compared: the ${process.platform} baselines come from another machine (npm run kit:snapshots -- --update makes local ones; do not commit them)`;
   return "";
 }
@@ -149,7 +135,7 @@ beforeAll(async () => {
 afterAll(async () => {
   // the report is written whatever happened, so a failure can be looked at
   if (results.length) writeReport(results, reportFile);
-  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId()}\n`);
+  if (update && !inCi && results.length) writeFileSync(stampFile, `${machineId(KIT_SALT)}\n`);
   const skipped = results.filter((r) => r.status === "skipped").map((r) => r.name);
   if (skipped.length && process.env.GITHUB_STEP_SUMMARY)
     appendFileSync(

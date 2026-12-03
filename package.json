@@ -42,7 +42,7 @@
     "check:fast": "node scripts/heavy-lock.mjs npm run check:fast:steps",
     "check:fast:steps": "npm run typecheck && npm run lint && npm run arch && npm test && npm run test:versioning && npm run docs:check",
     "check": "npm run check:fast && npm run test:integration",
-    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
+    "prepare": "node scripts/install-hooks.mjs",
     "kit:snapshots": "node scripts/kit-snapshots.mjs",
     "test:versioning": "bash scripts/test-versioning.sh",
     "version:next": "bash scripts/next-version.sh",

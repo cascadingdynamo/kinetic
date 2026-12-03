@@ -78,17 +78,37 @@ function put(root: string, rel: string, body: string | Buffer = "x") {
   writeFileSync(p, body);
 }
 
-/** A minimal asar archive listing `files` (paths with "/"), all empty. */
-function asar(files: string[]): Buffer {
+/** The packaged UI bundle: React's production build (issue #40). */
+const UI_PRODUCTION =
+  "// node_modules/react/cjs/react.production.js\nthrow Error('Minified React error #' + c);\n";
+/** The UI bundle as an unminified dev build ships it: React's development build. */
+const UI_DEVELOPMENT =
+  '// node_modules/react-dom/cjs/react-dom-client.development.js\nvar n = "react-stack-top-frame";\n';
+
+/**
+ * A minimal asar archive listing `files` (paths with "/"), all empty, plus `contents` (path ->
+ * text). dist/ui.js is the production UI unless `contents` says otherwise.
+ */
+function asar(files: string[], contents: Record<string, string> = {}): Buffer {
+  const all: Record<string, string> = {
+    "dist/ui.js": UI_PRODUCTION,
+    ...Object.fromEntries(files.map((f) => [f, ""])),
+    ...contents,
+  };
   const header: { files: Record<string, unknown> } = { files: {} };
-  for (const f of files) {
+  const data: Buffer[] = [];
+  let offset = 0;
+  for (const [f, body] of Object.entries(all)) {
     let node = header;
     const parts = f.split("/");
     for (const dir of parts.slice(0, -1)) {
       node.files[dir] ??= { files: {} };
       node = node.files[dir] as typeof header;
     }
-    node.files[parts.at(-1) as string] = { size: 0, offset: "0" };
+    const bytes = Buffer.from(body);
+    node.files[parts.at(-1) as string] = { size: bytes.length, offset: String(offset) };
+    data.push(bytes);
+    offset += bytes.length;
   }
   const json = Buffer.from(JSON.stringify(header));
   const aligned = json.length + ((4 - (json.length % 4)) % 4);
@@ -98,7 +118,7 @@ function asar(files: string[]): Buffer {
   head.writeUInt32LE(4 + aligned, 8);
   head.writeUInt32LE(json.length, 12);
   json.copy(head, 16);
-  return head;
+  return Buffer.concat([head, ...data]);
 }
 
 interface AppTree {
@@ -107,6 +127,10 @@ interface AppTree {
   desktop?: string | null;
   extra?: string[];
   asarFiles?: string[];
+  /** File contents in the asar (path -> text; default: a production dist/ui.js). */
+  asarContents?: Record<string, string>;
+  /** Bytes cut off the end of the asar (a truncated archive). */
+  asarCut?: number;
   /** Licence files left out of the app folder (default: all four are there). */
   without?: string[];
 }
@@ -121,7 +145,14 @@ const LICENCES = [
 
 /** An installed app folder: resources/app.asar plus the unpacked esbuild binary. */
 function appTree(root: string, t: AppTree) {
-  put(root, "resources/app.asar", asar(t.asarFiles ?? ["dist/main.cjs", "package.json"]));
+  put(
+    root,
+    "resources/app.asar",
+    asar(t.asarFiles ?? ["dist/main.cjs", "package.json"], t.asarContents).subarray(
+      0,
+      t.asarCut ? -t.asarCut : undefined,
+    ),
+  );
   const bin = t.esbuild === "win32-x64" ? "esbuild.exe" : "bin/esbuild";
   put(root, `resources/app.asar.unpacked/node_modules/@esbuild/${t.esbuild}/${bin}`);
   for (const e of t.extra ?? []) put(root, e);
@@ -261,6 +292,43 @@ describe.skipIf(process.platform !== "linux")("verify", () => {
     );
     expect(problems).toEqual([
       "Kinetic-1.2.3-windows-x64-setup.exe: ships app.asar/dist/.tsbuildinfo",
+    ]);
+  }, 60_000);
+
+  // #40: esbuild bundled React's development build into the packaged UI until package builds
+  // defined process.env.NODE_ENV as "production" (apps/desktop/build-defines.mjs).
+  it("catches React's development build in the packaged UI", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        deb: { esbuild: "linux-x64", asarContents: { "dist/ui.js": UI_DEVELOPMENT } },
+      }),
+    );
+    expect(problems).toEqual([
+      "kinetic_1.2.3_amd64.deb: dist/ui.js holds React's development build (react-stack-top-frame, .development.js); package builds must define NODE_ENV as production",
+    ]);
+  }, 60_000);
+
+  // A short read leaves the buffer's zero-filled tail, which holds no marker: fail closed.
+  it("catches an asar cut short inside dist/ui.js", async () => {
+    const problems = await check(
+      fakeOut({
+        ...GOOD,
+        deb: { esbuild: "linux-x64", asarContents: { "dist/ui.js": UI_DEVELOPMENT }, asarCut: 40 },
+      }),
+    );
+    const n = Buffer.byteLength(UI_DEVELOPMENT);
+    expect(problems).toEqual([
+      `kinetic_1.2.3_amd64.deb: app.asar is cut short in dist/ui.js (read ${n - 40} of ${n} bytes)`,
+    ]);
+  }, 60_000);
+
+  it("catches an empty dist/ui.js", async () => {
+    const problems = await check(
+      fakeOut({ ...GOOD, win: { esbuild: "win32-x64", asarContents: { "dist/ui.js": "" } } }),
+    );
+    expect(problems).toEqual([
+      "Kinetic-1.2.3-windows-x64-setup.exe: app.asar has an empty dist/ui.js",
     ]);
   }, 60_000);
 

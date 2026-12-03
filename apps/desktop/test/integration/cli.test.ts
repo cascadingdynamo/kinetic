@@ -299,11 +299,16 @@ describe("the documented commands", () => {
   /** Runs a command from the repository root and returns its exit code and output. */
   function sh(cmd: string, args: string[]): Promise<Run> {
     const started = Date.now();
-    const child = spawn(cmd, args, {
+    const opts = {
       cwd: repoRoot,
-      stdio: ["ignore", "pipe", "pipe"],
+      stdio: ["ignore", "pipe", "pipe"] as ["ignore", "pipe", "pipe"],
       env: { ...process.env, KINETIC_DIAGNOSTICS_DIR: diagDir },
-    });
+    };
+    // npm is npm.cmd on Windows, which only cmd.exe can start (the arguments here are plain words)
+    const child =
+      process.platform === "win32" && cmd === "npm"
+        ? spawn([cmd, ...args].join(" "), { ...opts, shell: true })
+        : spawn(cmd, args, opts);
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => {
@@ -402,7 +407,9 @@ describe("crash capture in the CLI", () => {
   );
 });
 
-describe("export interrupted", () => {
+// Windows cannot send SIGINT or SIGTERM to another process: child.kill ends it at once, so
+// nothing can clean up there.
+describe.skipIf(process.platform === "win32")("export interrupted", () => {
   for (const signal of ["SIGINT", "SIGTERM"] as const) {
     it(`removes <out>.partial on ${signal} and writes no file`, async () => {
       buildOnce();
