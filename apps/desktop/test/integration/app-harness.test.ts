@@ -319,11 +319,16 @@ describe("app harness", () => {
 
   it("whenSettled fails naming the work when main keeps starting more", async () => {
     const a = await start();
-    await a.ui("window.__churn = setInterval(() => window.kinetic.library.safeZones(), 20); 0");
+    // Each call starts as the one before it answers, so a new one is always out before the
+    // harness's next look at the page comes back. (A timer left gaps: Windows' ~15.6 ms timer
+    // granularity made a 20 ms interval fire about once per look, and a look with no new call
+    // is, rightly, settled.)
+    await a.ui(`window.__churn = true;
+      (function go() { if (window.__churn) window.kinetic.library.safeZones().then(go); })(); 0`);
     await expect(a.whenSettled(1000)).rejects.toThrow(
       /main kept starting work: library:safeZones.* \(bound 1000ms, \d+ms in all\)/,
     );
-    await a.ui("clearInterval(window.__churn); 0");
+    await a.ui("window.__churn = false; 0");
   });
 
   it("a normal launch has no barrier listener, and settle says why", async () => {
