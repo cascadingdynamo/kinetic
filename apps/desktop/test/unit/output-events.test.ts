@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { registerCheckSource } from "../../src/ui/checks/registry.js";
 import type { KineticApi } from "../../src/ui/extension-api/index.js";
 import { watchChecksForOutput } from "../../src/ui/output/events.js";
-import { clearOutput, listOutput } from "../../src/ui/output/log.js";
+import { appendOutput, clearOutput, listOutput, unseenErrors } from "../../src/ui/output/log.js";
 
 type P = Parameters<KineticApi["registerCheckSource"]>[0];
 type Prob = ReturnType<P["get"]>[number];
@@ -63,5 +63,19 @@ describe("Output events from checks", () => {
     ]);
     stop();
     src.off();
+  });
+});
+
+describe("the Output badge counts only what Live Checks doesn't show (I6)", () => {
+  it("an error copied from Live Checks is logged but not counted as unseen", () => {
+    const s = source("checks.clips");
+    const off = watchChecksForOutput();
+    s.set([clip("boom")]);
+    expect(listOutput()).toHaveLength(1);
+    expect(unseenErrors()).toBe(0);
+    appendOutput({ level: "error", source: "Project", text: "Change not saved" });
+    expect(unseenErrors()).toBe(1);
+    off();
+    s.off();
   });
 });

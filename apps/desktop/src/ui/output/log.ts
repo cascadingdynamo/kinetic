@@ -19,11 +19,15 @@ function changed() {
   for (const l of listeners) l();
 }
 
-export function appendOutput(e: Omit<OutputEntry, "id" | "time">): OutputEntry {
+export function appendOutput(
+  e: Omit<OutputEntry, "id" | "time">,
+  { unseen: counts = true }: { unseen?: boolean } = {},
+): OutputEntry {
   const entry: OutputEntry = { ...e, id: nextId++, time: Date.now() };
   const next = [...entries, entry];
   entries = next.length > OUTPUT_MAX ? next.slice(next.length - OUTPUT_MAX) : next;
-  if (entry.level === "error") unseen++;
+  // `unseen: false`: an error another badge already shows (a copy from Live Checks)
+  if (entry.level === "error" && counts) unseen++;
   changed();
   saveToRun(entry);
   return entry;
