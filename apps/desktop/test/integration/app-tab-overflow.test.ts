@@ -45,8 +45,8 @@ const ORDER = `${CELLS}.map((c) => c.querySelector('.k-tab').dataset.panel)`;
 const ACTIVE = `${STRIP}.querySelector('.dv-tab.dv-active-tab .k-tab').dataset.panel`;
 const MENU = "document.querySelector('[role=menu]')";
 const ROWS =
-  "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map((b) => b.textContent)";
-const FOCUSED_ROW = "document.activeElement?.closest('[role=menuitem]')?.textContent ?? null";
+  "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) => b.textContent)";
+const FOCUSED_ROW = "document.activeElement?.closest('[role^=menuitem]')?.textContent ?? null";
 const FOCUSED_TAB =
   "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
 const shots = process.env.KINETIC_LOOK_SHOTS;
@@ -310,6 +310,81 @@ describe("narrow tab strip (#93)", () => {
     expect(await a.errors()).toEqual([]);
   });
 
+  it("with no room for the shown tab's X, the list holds the shown tab first, checked, with its X; the count stays the hidden ones", async () => {
+    const { a, sash } = await narrowStrip(2);
+    const TITLES: Record<string, string> = {
+      checks: "Live Checks",
+      inspector: "Inspector",
+      output: "Output",
+      timeline: "Timeline",
+    };
+    const LISTED = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((b) => [b.textContent, b.getAttribute('aria-checked')])`;
+    const BARE = `${STRIP}.querySelector('.dv-tab.dv-active-tab').classList.contains('k-tab-bare')`;
+    const COMPACT = `${STRIP}.querySelector('.k-tab-more').hasAttribute('data-more-compact')`;
+    const openList = async () => {
+      click(a, ...centre((await a.ui(rectOf(MORE))) as Rect));
+      await a.waitFor(`!!${MENU}`);
+    };
+    const closeList = async () => {
+      press(a, "Escape");
+      await a.waitFor(`!${MENU}`);
+    };
+    /** the list now: the shown tab first and checked, then the hidden tabs, none checked */
+    const expectShownListed = async () => {
+      const hidden = ((await a.ui(HIDDEN)) as string[]).map((id) => TITLES[id]);
+      expect(await a.ui(LISTED)).toEqual([
+        ["Live Checks", "true"],
+        ...hidden.map((t) => [t, "false"]),
+      ]);
+      // the button counts and names the hidden tabs only
+      expect(await a.ui(`${MORE}.getAttribute('aria-label')`)).toBe(`${hidden.length} more tabs`);
+    };
+
+    // the X still fits: the list holds only the hidden tabs, no check
+    expect(await a.ui(BARE)).toBe(false);
+    await openList();
+    expect(await a.ui(LISTED)).toEqual([
+      ["Output", null],
+      ["Timeline", null],
+    ]);
+    await closeList();
+
+    // bare: the shown tab's X is gone, so it is in the list
+    let at = await slide(a, sash, -1, async () => (await a.ui(BARE)) as boolean, 400);
+    expect(await a.ui(COMPACT)).toBe(false);
+    await openList();
+    await expectShownListed();
+    await closeList();
+
+    // the chevron alone: still there
+    at = await slide(a, at, -1, async () => (await a.ui(COMPACT)) as boolean, 400);
+    expect(await a.ui(BARE)).toBe(true);
+    await openList();
+    await expectShownListed();
+    await closeList();
+
+    // wide enough for the X again: the shown tab leaves the list
+    at = await slide(a, at, 1, async () => !(await a.ui(BARE)), 400);
+    await openList();
+    expect(((await a.ui(LISTED)) as [string, string | null][]).map((r) => r[0])).not.toContain(
+      "Live Checks",
+    );
+    await closeList();
+
+    // bare again: picking the shown tab's row keeps it shown; its X closes it
+    at = await slide(a, at, -1, async () => (await a.ui(BARE)) as boolean, 400);
+    await openList();
+    const row = `[...document.querySelectorAll('[role=menu] [role^=menuitem]')].find((b) => b.textContent === 'Live Checks')`;
+    click(a, ...centre((await a.ui(rectOf(row))) as Rect));
+    await a.waitFor(`!${MENU}`);
+    expect(await a.ui(ACTIVE)).toBe("checks");
+    await openList();
+    const x = `[...document.querySelectorAll('[role=menu] .k-menu-remove')].find((b) => b.getAttribute('aria-label') === 'Close Live Checks')`;
+    click(a, ...centre((await a.ui(rectOf(x))) as Rect));
+    await a.waitFor(`!${L}.openPanels().includes("checks")`, { label: "X closes Live Checks" });
+    expect(await a.errors()).toEqual([]);
+  });
+
   it("at the group's narrowest the button is there: named, Tab reaches it, the list opens; nothing scrolls", async () => {
     const { a, sash } = await narrowStrip(2);
     let last = -1;
@@ -351,13 +426,17 @@ describe("narrow tab strip (#93)", () => {
       "none",
     );
     await stripShot(a, "tab-overflow-narrowest.png");
-    // keyboard: from the shown tab, Tab reaches the button; Down opens the list of the rest
+    // keyboard: from the shown tab, Tab reaches the button; Down opens the list of the rest. The
+    // pointer leaves the divider first: the list may reach down to where it is, and a row under
+    // the pointer takes the keyboard focus
+    a.input({ type: "mouseMove", x: 2, y: 2 });
     await a.ui(`${cell}.focus()`);
     press(a, "Tab");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Tab reaches the button" });
     press(a, "Down");
-    await a.waitFor(`(${FOCUSED_ROW}) === "Inspector"`, { label: "the list opens" });
-    expect(await a.ui(ROWS)).toEqual(["Inspector", "Output", "Timeline"]);
+    // its X made way, so the shown tab is listed first (checked), then the hidden ones
+    await a.waitFor(`(${FOCUSED_ROW}) === "Live Checks"`, { label: "the list opens" });
+    expect(await a.ui(ROWS)).toEqual(["Live Checks", "Inspector", "Output", "Timeline"]);
     press(a, "Escape");
     await a.waitFor(`document.activeElement === ${MORE}`, { label: "Escape returns focus" });
     // closing the shown tab stays on the keyboard

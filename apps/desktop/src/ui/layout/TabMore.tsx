@@ -3,6 +3,8 @@
  * under it, a kit Menu of the tabs the strip has no room for, in strip order. The list hangs from
  * a fixed point, the strip's bottom edge with its right edge on the button's, never from the
  * pointer, and never covers the strip. A row's name shows that tab; its X (or Delete) closes it.
+ * When the shown tab has no room for its own X (bare), it is listed too, first and checked, so the
+ * pointer can still close it; the button still counts the hidden tabs only.
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
@@ -13,11 +15,14 @@ import { MoreButton } from "../look/kit/MoreButton.js";
 export interface HiddenTab {
   id: string;
   title: string;
+  /** the group's shown tab, listed because its own X has no room (first in the list) */
+  current?: boolean;
 }
 
 /** What the strip tells the button, and what the button asks of the strip. */
 export interface MoreSource {
-  /** the hidden tabs, in strip order (the same array until it changes) */
+  /** the listed tabs: the shown one first when it is bare, then the hidden ones in strip order
+      (the same array until it changes) */
   get(): readonly HiddenTab[];
   subscribe(cb: () => void): () => void;
   /** shows the tab; `keyboard`: the keyboard goes to it */
@@ -33,7 +38,7 @@ export interface MoreSource {
 export const moreWords = (n: number): string => `${n} more ${n === 1 ? "tab" : "tabs"}`;
 
 export function TabMore({ src }: { src: MoreSource }) {
-  const hidden = useSyncExternalStore(src.subscribe, src.get);
+  const listed = useSyncExternalStore(src.subscribe, src.get);
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const open = useRef(false);
@@ -71,7 +76,7 @@ export function TabMore({ src }: { src: MoreSource }) {
   // Nothing hidden any more (the last one closed or shown, the strip widened): the list closes,
   // and a keyboard that was in it goes to the shown tab (the strip does the same for one that
   // was on the button: tab-overflow.ts).
-  const count = hidden.length;
+  const count = listed.filter((t) => !t.current).length;
   useLayoutEffect(() => {
     if (count > 0 || !open.current) return;
     setAt(null);
@@ -91,9 +96,13 @@ export function TabMore({ src }: { src: MoreSource }) {
     if (!r || count === 0) return;
     setAt({ x: r.right, y: src.bottom() });
   };
-  const items: MenuEntry[] = hidden.map((t) => ({
+  // the shown tab, when listed, is the checked choice (the kit's check column, kept for every
+  // row, so no label moves)
+  const choice = listed.some((t) => t.current);
+  const items: MenuEntry[] = listed.map((t) => ({
     id: t.id,
     label: t.title,
+    ...(choice ? { checked: !!t.current } : {}),
     onSelect: () => src.show(t.id, lastInputWasKeyboard()),
     remove: { label: `Close ${t.title}`, onSelect: () => src.close(t.id) },
   }));

@@ -79,7 +79,7 @@ export function stepShownTab(e: KeyboardEvent): boolean {
 /** The overflow button of one group's strip (Dockview's right header action). */
 export class TabOverflow implements IHeaderActionsRenderer {
   readonly element = document.createElement("div");
-  private hidden: readonly HiddenTab[] = [];
+  private listed: readonly HiddenTab[] = [];
   /** the panels the strip showed after the last fit: they stay while they still fit */
   private shownIds = new Set<string>();
   private readonly listeners = new Set<() => void>();
@@ -93,7 +93,7 @@ export class TabOverflow implements IHeaderActionsRenderer {
   init(_p: IGroupHeaderProps): void {
     const g = this.group;
     const src: MoreSource = {
-      get: () => this.hidden,
+      get: () => this.listed,
       subscribe: (cb) => {
         this.listeners.add(cb);
         return () => this.listeners.delete(cb);
@@ -219,18 +219,28 @@ export class TabOverflow implements IHeaderActionsRenderer {
       for (const c of cells) c.tabIndex = c.classList.contains("dv-active-tab") ? 0 : -1;
     }
     const titles = new Map(this.group.panels.map((p) => [p.id, p.title ?? p.id]));
-    const hidden = cells.flatMap((c, i) => {
+    const listed: HiddenTab[] = cells.flatMap((c, i) => {
       const id = panelOf(c);
       return shown[i] || id === undefined ? [] : [{ id, title: titles.get(id) ?? id }];
     });
+    // the shown tab with no room for its X is listed too, first, so the pointer can close it
+    // (owner: "If the X is hidden, it gets moved into More")
+    const ownId = own && fit.bare ? panelOf(own) : undefined;
+    if (ownId !== undefined && listed.length > 0)
+      listed.unshift({ id: ownId, title: titles.get(ownId) ?? ownId, current: true });
     const same =
-      hidden.length === this.hidden.length &&
-      hidden.every((h, i) => h.id === this.hidden[i]?.id && h.title === this.hidden[i]?.title);
+      listed.length === this.listed.length &&
+      listed.every(
+        (h, i) =>
+          h.id === this.listed[i]?.id &&
+          h.title === this.listed[i]?.title &&
+          !!h.current === !!this.listed[i]?.current,
+      );
     if (!same) {
-      this.hidden = hidden;
+      this.listed = listed;
       for (const l of this.listeners) l();
     }
-    if (wasOnButton && (hidden.length === 0 || !button)) {
+    if (wasOnButton && (listed.every((h) => h.current) || !button)) {
       requestAnimationFrame(() => {
         const now = document.activeElement;
         const id = this.group.activePanel?.id;
