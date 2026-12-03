@@ -12,6 +12,9 @@ import { extensionText, settingHasText } from "../extension-api/host.js";
 /** The control a setting's row gets, from its kind (spec §3.2). `json` has none: no row. */
 export type ControlKind = "toggle" | "segmented" | "select" | "number" | "text" | "none";
 
+/** Language: always a select (its options are the build's language files). */
+const LANGUAGE_ID = "kinetic.appearance.language";
+
 export function controlKind(def: AnySettingDef): ControlKind {
   switch (def.kind.type) {
     case "boolean":
@@ -21,7 +24,11 @@ export function controlKind(def: AnySettingDef): ControlKind {
     case "string":
       return "text";
     case "enum":
-      return def.kind.options.length <= 4 ? "segmented" : "select";
+      // two to four choices all in view; one, five or more, or a list of languages that grows
+      // with the build: a select
+      return def.id !== LANGUAGE_ID && def.kind.options.length >= 2 && def.kind.options.length <= 4
+        ? "segmented"
+        : "select";
     case "json":
       return "none";
   }

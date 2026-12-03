@@ -31,6 +31,11 @@ export interface SectionListProps<V extends string> {
   className?: string;
 }
 
+/** The id of the tab for `value` in a list whose pane is `panel` (the pane's aria-labelledby). */
+export function sectionTabId(panel: string, value: string): string {
+  return `${panel}-tab-${value}`;
+}
+
 /** Where a key goes from item `i` of `n`: an index, or undefined for a key the list ignores. */
 export function sectionKey(
   e: { key: string; shiftKey?: boolean; ctrlKey?: boolean; altKey?: boolean; metaKey?: boolean },
@@ -114,6 +119,7 @@ function SectionTab<V extends string>({
     <button
       type="button"
       role="tab"
+      id={panel === undefined ? undefined : sectionTabId(panel, item.value)}
       aria-selected={chosen}
       aria-controls={panel}
       aria-description={words || undefined}

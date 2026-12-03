@@ -28,7 +28,7 @@ Each slot has one job and a size it cannot outgrow.
 |---|---|---|
 | Menu item / command | Verb + object, or a state name with a check mark. 1 to 4 words. | "Close Project"; "Full Screen" (checked when on) |
 | Button | Verb + object, or the verb alone when the object is obvious. Never "OK", "Yes" or "Submit". | "Reopen Intro"; "Save" in the Save Layout Preset dialog |
-| Tooltip | The command name, then the shortcut. A description only when the name can't carry it, one sentence. | "Play Reverse (J)" |
+| Tooltip | The command name, then the shortcut. A description only when the name can't carry it, one sentence. A full sentence ends in a period; a fragment (a name, a state, a short phrase) has none. | "Play Reverse (J)"; "Open a project to change its settings."; "Set in project.json" |
 | Accessible label | The visible name or the tooltip's name, word for word. States go in `aria-pressed` or `aria-checked`, not the label. | "Close Preview" |
 | Empty state | Title: the state, 2 to 4 words. Hint: one line, the action. Often no hint at all. | "No project open" / "Open a project folder, or drop one here." |
 | Error | {what, fix}: what failed, then what to do. Two short sentences. | "Couldn't open Intro." / "Pick a folder with a project.json file." |

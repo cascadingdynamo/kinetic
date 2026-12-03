@@ -107,6 +107,7 @@
 .k-settings-fit {
   display: flex;
   align-self: flex-start;
+  max-width: 100%;
   align-items: center;
   min-height: var(--k-control-h);
 }
@@ -128,4 +129,21 @@
 
 .k-settings-reset {
   justify-content: center;
+}
+
+/* The footer: the dialog's own feedback at the left (always reserved), Done at the right. */
+.k-settings-foot {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-3);
+  min-width: 0;
+}
+.k-settings-said {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+  min-height: var(--k-control-h);
 }

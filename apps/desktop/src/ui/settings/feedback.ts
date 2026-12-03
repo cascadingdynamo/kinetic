@@ -1,6 +1,7 @@
 /**
- * What the page says when a setting it asked to change couldn't be saved, and the reset toasts
- * with Undo. One failure is said once: main's own notice (`settings.notice.saveFailed`) is only
+ * What the page says when a setting it asked to change couldn't be saved, and a reset with Undo:
+ * in the Settings dialog's footer while it is open (`routeFeedback`), else as a toast. One
+ * failure is said once: main's own notice (`settings.notice.saveFailed`) is only
  * for writes nobody asked for (state, a migration); a write the page asks for rejects, and its
  * caller reports it here.
  * - user and machine: "Couldn't save {setting}." then what to do (the value in use goes back to
@@ -9,9 +10,10 @@
  * - project: nothing here: the history's own error toast already says why.
  */
 import { ipcMessage } from "../../shared/project-error.js";
-import { projectWriteProblemOf, projectWriteText } from "../../shared/project-write.js";
+import { projectWriteParts, projectWriteProblemOf } from "../../shared/project-write.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
-import { t } from "../../shared/strings/index.js";
+import { t, type UiText } from "../../shared/strings/index.js";
+import { setSaveFailedReporter } from "../extension-api/host.js";
 import { useStore } from "../store.js";
 import { getValue, isChanged, resetValue, setValue, storedValue } from "./registry.js";
 import { keyText } from "./text.js";
@@ -19,25 +21,57 @@ import { keyText } from "./text.js";
 const toast = (...args: Parameters<ReturnType<typeof useStore.getState>["toast"]>) =>
   useStore.getState().toast(...args);
 
-/** The toast for a write of `def` that was refused or failed (none for the project scope). */
-export function saveFailedText(def: AnySettingDef, error: unknown): string | undefined {
+/** A failed save's two sentences: what failed, then what to do. */
+export interface FailedParts {
+  what: UiText<"errorWhat">;
+  fix: UiText<"errorFix">;
+}
+
+/**
+ * What the Settings dialog says in its footer slot instead of a toast while it is open (a toast
+ * would sit behind the modal dialog): a reset with its Undo, or a failed save.
+ */
+export type Feedback =
+  | { kind: "reset"; text: UiText<"notice">; undo: () => Promise<void> }
+  | { kind: "failed"; error: FailedParts };
+
+let sink: ((f: Feedback) => void) | null = null;
+
+/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the undo. */
+export function routeFeedback(fn: (f: Feedback) => void): () => void {
+  sink = fn;
+  return () => {
+    if (sink === fn) sink = null;
+  };
+}
+
+/** A failed write of `def`, in two sentences (none for the project scope: the history's own
+    toast says why). */
+export function saveFailedParts(def: AnySettingDef, error: unknown): FailedParts | undefined {
   if (def.scope === "project") return undefined;
   if (def.scope === "project-local") {
     const problem = projectWriteProblemOf(ipcMessage(error));
-    if (problem) return projectWriteText(problem);
+    if (problem) return projectWriteParts(problem);
   }
-  return t("app.error.toast", {
+  return {
     what: t("settings.save.failed.what", { setting: keyText(def.title) }),
     fix: t("settings.save.fix"),
-  });
+  };
 }
 
-/** Shows the error toast for a failed write of `def` (see `saveFailedText`). */
+/** The toast for a write of `def` that failed (none for the project scope). */
+export function saveFailedText(def: AnySettingDef, error: unknown): string | undefined {
+  const parts = saveFailedParts(def, error);
+  return parts && t("app.error.toast", { what: parts.what, fix: parts.fix });
+}
+
+/** Says that a write of `def` failed, once: in the open dialog's footer, else as a toast. */
 export function reportSaveFailed(def: AnySettingDef, error: unknown): void {
-  const text = saveFailedText(def, error);
-  if (text !== undefined) toast(text, "bad");
+  const parts = saveFailedParts(def, error);
+  if (parts === undefined) return;
+  if (sink) sink({ kind: "failed", error: parts });
+  else toast(t("app.error.toast", { what: parts.what, fix: parts.fix }), "bad");
 }
-
 /** `setValue`, with its failure reported. Resolves true when it was saved. */
 export async function saveSetting(def: AnySettingDef, value: unknown): Promise<boolean> {
   try {
@@ -70,14 +104,16 @@ function before(def: AnySettingDef): Before {
     : { def, stored: true, value: getValue(def.id) };
 }
 
-/** Puts back what a reset took away (the value in use then). */
+/** Puts back what a reset took away (the value in use then), for each setting still at its
+    reset value: one changed again since keeps its new value. */
 async function restore(list: readonly Before[]): Promise<void> {
-  for (const b of list) if (b.stored) await saveSetting(b.def, b.value);
+  for (const b of list) if (b.stored && !isChanged(b.def.id)) await saveSetting(b.def, b.value);
 }
 
 /**
- * Resets each changed setting of `defs` at once, then one toast with Undo, which puts the values
- * back. `name`: the toast names that setting ("Interface Size reset"); otherwise "Settings reset".
+ * Resets each changed setting of `defs` at once, then says so once with Undo in the open
+ * dialog's footer (the only place a reset is made), which puts the values back. `name`: it names that setting or
+ * section ("Interface Size reset"); otherwise "Settings reset".
  * Resolves with how many were reset.
  */
 export async function resetWithUndo(
@@ -91,6 +127,9 @@ export async function resetWithUndo(
   if (done.length === 0) return 0;
   const text =
     name !== undefined ? t("settings.reset.done", { setting: name }) : t("settings.resetAll.done");
-  toast(text, "ok", [{ label: t("settings.reset.undo"), run: () => void restore(done) }]);
+  sink?.({ kind: "reset", text, undo: () => restore(done) });
   return done.length;
 }
+
+// An extension's write that main couldn't save is said the same way, once.
+setSaveFailedReporter(reportSaveFailed);

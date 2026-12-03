@@ -13,7 +13,7 @@
  * `labelledBy` names the group by an element outside it (a settings row's label) instead of
  * `label`; `describedBy` adds descriptions. `className` is for placement only.
  */
-import { type KeyboardEvent, useRef } from "react";
+import { type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
@@ -80,6 +80,17 @@ export function SegmentedControl<V extends string>({
   describedBy,
 }: SegmentedControlProps<V>) {
   const group = useRef<HTMLDivElement>(null);
+  // Segments whose title is cut (a long translation in a narrow place): their tooltip is the
+  // whole title. Measured after every render; a change only when the set differs.
+  const [cut, setCut] = useState<string>("");
+  useLayoutEffect(() => {
+    const now = [...(group.current?.querySelectorAll<HTMLElement>(".k-seg-item") ?? [])]
+      .filter((b) => b.scrollWidth > b.clientWidth)
+      .map((b) => b.dataset.value);
+    const key = JSON.stringify(now);
+    if (key !== cut) setCut(key);
+  });
+  const isCut = (v: string) => (JSON.parse(cut || "[]") as string[]).includes(v);
   // The Tab stop: the chosen segment, or the first enabled one when the chosen one is disabled.
   const stop =
     options.find((o) => o.value === value && !o.disabled)?.value ??
@@ -126,8 +137,14 @@ export function SegmentedControl<V extends string>({
             {o.title}
           </button>
         );
-        return o.disabled && o.disabledReason !== undefined ? (
-          <Tooltip key={o.value} title={o.disabledReason}>
+        if (o.disabled && o.disabledReason !== undefined)
+          return (
+            <Tooltip key={o.value} title={o.disabledReason}>
+              {segment}
+            </Tooltip>
+          );
+        return isCut(o.value) ? (
+          <Tooltip key={o.value} title={o.title}>
             {segment}
           </Tooltip>
         ) : (

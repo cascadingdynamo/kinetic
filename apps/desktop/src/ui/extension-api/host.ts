@@ -51,6 +51,7 @@ import {
   listSettings,
   registerSettingsSection as registerRuntimeSection,
   registerSetting as registerRuntimeSetting,
+  SettingRefused,
   setValue,
   subscribeSettings,
 } from "../settings/registry.js";
@@ -807,7 +808,15 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
         // own ids only: never Kinetic's, never another extension's
         if (typeof id !== "string" || !id.startsWith(`${owner}.`))
           throw new Error(`Setting "${String(id)}" must start with "${owner}."`);
-        await setValue(id, value);
+        try {
+          await setValue(id, value);
+        } catch (e) {
+          // a value main couldn't save is said once, as for Kinetic's own settings; a refused
+          // one (the extension's own mistake) only rejects
+          const def = listSettings().find((d) => d.id === id);
+          if (def && !(e instanceof SettingRefused)) saveFailed(def, e);
+          throw e;
+        }
       },
     }),
     registerStrings(locale, entries) {
@@ -821,6 +830,13 @@ function buildApi(owner: string, deps: HostDeps): { api: KineticApi; undo(): voi
       for (const un of [...live].reverse()) un();
     },
   };
+}
+
+/** Says that an extension's write couldn't be saved; set by `ui/settings/feedback.ts` (which
+    needs this module's texts, so it can't be imported here). */
+let saveFailed: (def: AnySettingDef, error: unknown) => void = () => {};
+export function setSaveFailedReporter(fn: (def: AnySettingDef, error: unknown) => void): void {
+  saveFailed = fn;
 }
 
 /** The API object for `owner`. Every id it registers must start with "<owner>.". */

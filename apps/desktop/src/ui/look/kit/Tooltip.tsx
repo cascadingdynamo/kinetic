@@ -8,7 +8,7 @@
  * control even when the control rewrites its own). A title that only repeats the name ("Play" on
  * "Play", or "Safe Zones" on "Safe Zones: Reels", `titleRepeatsName`) is not read twice. `showOnClick` shows the tip at once on a click instead of hiding it
  * (a control whose single click does nothing else, such as InlineNumber's readout); `disabled`
- * hides it and keeps it shut.
+ * hides it and keeps it shut; `shown` shows it from outside while true.
  * `placement="side"` (a menu item's hint) puts it beside the control instead, to the right, or to
  * the left when there is no room, so it covers none of the items around it; its anchor is a block
  * then, and the text may hold line breaks ("\n").
@@ -86,6 +86,9 @@ export interface TooltipProps {
   children: ReactNode;
   showOnClick?: boolean;
   disabled?: boolean;
+  /** true: shown now, as on keyboard focus, while it stays true (a settings row shows its
+      label's tip while the keyboard is in the row's control). */
+  shown?: boolean;
   /** false: the control is not described by the title (its words are already said elsewhere, as
       a dock tab's badges are in the tab's own name). Default true. */
   describe?: boolean;
@@ -128,6 +131,7 @@ export function Tooltip({
   showOnClick,
   disabled,
   describe = true,
+  shown,
 }: TooltipProps) {
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null);
@@ -158,6 +162,14 @@ export function Tooltip({
     setPos(null);
   }, [disabled]);
   useEffect(() => () => clearTimeout(timer.current), []);
+  // Shown from outside while `shown` holds, hidden again when it stops.
+  const wasShown = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: show and hide only touch refs and setters
+  useEffect(() => {
+    if (shown) show(0);
+    else if (wasShown.current) hide();
+    wasShown.current = shown === true;
+  }, [shown]);
 
   // What a screen reader hears on the control itself (not its wrapper), always, not only while
   // the tip shows: the shortcut as aria-keyshortcuts, and the title as a description unless it

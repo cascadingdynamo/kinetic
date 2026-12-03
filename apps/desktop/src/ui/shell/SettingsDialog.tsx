@@ -1,8 +1,8 @@
 /**
  * Settings (Ctrl+,), built from the settings registry (plan Task 16, the owner's option A, the
  * section list). One fixed size: the header holds App | Project (Project greyed out with its
- * reason while no project is open); the line under it holds the ⋯ menu (Reset All, Export
- * Settings…, Import Settings…: their only places besides the palette); the tab's sections are on
+ * reason while no project is open); the line under it holds the ⋯ menu (Reset {section}, Reset
+ * All, Export Settings…, Import Settings…); the tab's sections are on
  * the left, each with a badge slot for its count of changed settings; the chosen section's rows
  * are on the right, in a pane that scrolls with a kept gutter. A section with no row is hidden
  * (the Layout section's presets are a `json` setting with no control: the Layout menu manages
@@ -10,21 +10,26 @@
  * background, read-only until M3 brings `updateSettings`.
  * Every change applies at once (no Save); Done closes. `openSettings({ settingId })` opens on that
  * setting's section with the focus in its control.
+ * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
+ * reset ("Interface Size reset") with Undo, or a failed save. It takes the place of a toast,
+ * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
  */
 import { useEffect, useId, useLayoutEffect, useState, useSyncExternalStore } from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
-import { ChangedIcon, LockIcon, MoreIcon } from "../look/icons.js";
+import { ChangedIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Menu } from "../look/kit/Menu.js";
-import { SectionList, type SectionListItem } from "../look/kit/SectionList.js";
+import { Notice } from "../look/kit/Notice.js";
+import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
+import { Announce } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
-import { resetWithUndo } from "../settings/feedback.js";
+import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
 import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import { keyText, rowsOf, visibleSections } from "../settings/text.js";
@@ -71,6 +76,13 @@ export function openView(
 
 export function SettingsDialog({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
+  const [said, setSaid] = useState<Feedback | null>(null);
+  // While open, a reset or a failed save is said in the footer; each opening starts empty.
+  useEffect(() => {
+    if (!open) return;
+    setSaid(null);
+    return routeFeedback(setSaid);
+  }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
   const [view, setView] = useState<{ tab: Tab; section: string | undefined }>({
     tab: "app",
@@ -121,15 +133,19 @@ export function SettingsDialog({ open }: { open: boolean }) {
         />
       }
       footer={
-        <Button variant="primary" onClick={close} data-autofocus>
-          {t("settings.dialog.done")}
-        </Button>
+        <div className="k-settings-foot">
+          <FooterSaid said={said} onUndone={() => setSaid(null)} />
+          <Button variant="primary" onClick={close} data-autofocus data-settings-done>
+            {t("settings.dialog.done")}
+          </Button>
+        </div>
       }
     >
       <SettingsBody
         tab={view.tab}
         section={view.section}
         onSection={(section) => setView({ tab: view.tab, section })}
+        onLeave={close}
       />
     </Dialog>
   );
@@ -139,10 +155,13 @@ function SettingsBody({
   tab,
   section,
   onSection,
+  onLeave,
 }: {
   tab: Tab;
   section: string | undefined;
   onSection: (id: string) => void;
+  /** Closes the dialog (before Export or Import, whose result toast it would cover). */
+  onLeave: () => void;
 }) {
   useSettingsVersion();
   const paneId = useId();
@@ -169,10 +188,14 @@ function SettingsBody({
   return (
     <div className="k-settings" data-settings data-tab={tab}>
       <div className="k-settings-bar">
-        <MoreMenu rows={allRows} />
+        <MoreMenu
+          section={current && { title: keyText(current.section.title), rows: current.rows }}
+          rows={allRows}
+          onLeave={onLeave}
+        />
       </div>
       <div className="k-settings-main">
-        <nav className="k-settings-nav">
+        <div className="k-settings-nav">
           {current && (
             <SectionList
               label={t("settings.dialog.sections")}
@@ -182,28 +205,40 @@ function SettingsBody({
               panel={paneId}
             />
           )}
-        </nav>
-        <section
+        </div>
+        <div
           id={paneId}
+          role="tabpanel"
           className="k-settings-pane"
           data-section={current?.section.id}
-          aria-label={current ? keyText(current.section.title) : undefined}
+          aria-labelledby={current ? sectionTabId(paneId, current.section.id) : undefined}
         >
           {current?.section.id === VIDEO ? (
             <VideoRows />
           ) : (
             current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
           )}
-        </section>
+        </div>
       </div>
     </div>
   );
 }
 
-/** The dialog's ⋯ menu: Reset All (the shown tab), Export Settings…, Import Settings…. */
-function MoreMenu({ rows }: { rows: readonly AnySettingDef[] }) {
+/** The dialog's ⋯ menu: Reset {section} (the shown one), Reset All (the shown tab), Export
+    Settings…, Import Settings…. */
+function MoreMenu({
+  section,
+  rows,
+  onLeave,
+}: {
+  section: { title: string; rows: readonly AnySettingDef[] } | undefined;
+  rows: readonly AnySettingDef[];
+  onLeave: () => void;
+}) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const anyChanged = rows.some((d) => isChanged(d.id));
+  const sectionChanged = section?.rows.some((d) => isChanged(d.id)) ?? false;
+  const name = section?.title ?? "";
   return (
     <>
       <IconButton
@@ -225,6 +260,19 @@ function MoreMenu({ rows }: { rows: readonly AnySettingDef[] }) {
           label={t("settings.dialog.more")}
           onClose={() => setAt(null)}
           items={[
+            ...(section && section.rows.length > 0
+              ? [
+                  {
+                    id: "reset-section",
+                    label: t("settings.dialog.resetSection", { section: name }),
+                    disabled: !sectionChanged,
+                    ...(sectionChanged
+                      ? {}
+                      : { hint: t("settings.dialog.resetSection.none", { section: name }) }),
+                    onSelect: () => void resetWithUndo(section.rows, name),
+                  },
+                ]
+              : []),
             {
               id: "reset-all",
               label: t("settings.dialog.resetAll"),
@@ -236,17 +284,66 @@ function MoreMenu({ rows }: { rows: readonly AnySettingDef[] }) {
             {
               id: "export",
               label: t("command.app.settings.export"),
-              onSelect: () => void runCommand("app.settings.export"),
+              onSelect: () => {
+                onLeave();
+                void runCommand("app.settings.export");
+              },
             },
             {
               id: "import",
               label: t("command.app.settings.import"),
-              onSelect: () => void runCommand("app.settings.import"),
+              onSelect: () => {
+                onLeave();
+                void runCommand("app.settings.import");
+              },
             },
           ]}
         />
       )}
     </>
+  );
+}
+
+/**
+ * The footer's feedback slot, always there (so Done never moves): a reset with Undo, or a
+ * failed save, one at a time (the newest replaces the one before). Said once to a screen reader
+ * (politely, a failure at once); Undo gives the focus to Done, since the button goes.
+ */
+function FooterSaid({ said, onUndone }: { said: Feedback | null; onUndone: () => void }) {
+  const undo = async (e: { currentTarget: HTMLElement }) => {
+    const dialog = e.currentTarget.closest("dialog");
+    if (said?.kind !== "reset") return;
+    onUndone();
+    dialog?.querySelector<HTMLElement>("[data-settings-done]")?.focus();
+    await said.undo();
+  };
+  return (
+    <div className="k-settings-said" data-settings-said={said?.kind}>
+      {said?.kind === "reset" && (
+        <>
+          <Notice
+            tone="info"
+            icon={<CheckIcon />}
+            text={said.text}
+            live={false}
+            truncate
+            as="span"
+          />
+          <Button size="sm" onClick={(e) => void undo(e)} data-settings-undo>
+            {t("settings.reset.undo")}
+          </Button>
+        </>
+      )}
+      {said?.kind === "failed" && (
+        <Notice tone="bad" icon={<ErrorIcon />} text={said.error} live={false} truncate as="span" />
+      )}
+      <Announce>{said?.kind === "reset" ? said.text : ""}</Announce>
+      <Announce urgent>
+        {said?.kind === "failed"
+          ? t("app.error.toast", { what: said.error.what, fix: said.error.fix })
+          : ""}
+      </Announce>
+    </div>
   );
 }
 
@@ -262,7 +359,7 @@ function VideoRows() {
     <>
       <ReadOnlyRow label={t("settings.video.size.title")}>
         {t("settings.video.size.value", {
-          // pixel sizes read as 1920 × 1080, never with a thousands separator
+          // sizes read as 1920 × 1080, never with a thousands separator
           width: String(num("width")),
           height: String(num("height")),
         })}

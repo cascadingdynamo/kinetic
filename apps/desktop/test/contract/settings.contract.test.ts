@@ -9,6 +9,8 @@ import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
 import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
 import type { ApiSetting, ExtensionModule } from "../../src/ui/extension-api/index.js";
 import { clearHistory } from "../../src/ui/history.js";
+// wires an extension's failed write to Kinetic's error toast, as the app does
+import "../../src/ui/settings/feedback.js";
 import {
   clearProjectValues,
   getValue,
@@ -17,6 +19,7 @@ import {
   setProjectValues,
 } from "../../src/ui/settings/registry.js";
 import { statusItems } from "../../src/ui/shell/status-items.js";
+import { useStore } from "../../src/ui/store.js";
 
 type FileScope = "user" | "machine";
 const fakeDeps = { copyText: async () => {} };
@@ -308,6 +311,21 @@ describe("api.settings.set", () => {
     await expect(api.settings.set("ext.look.size", 11)).rejects.toThrow();
     await expect(api.settings.set("ext.look.size", "3")).rejects.toThrow();
     expect(bridge.settings.set).not.toHaveBeenCalled();
+    un();
+    off();
+  });
+
+  it("a write main can't save says so once, as Kinetic's error toast; a refused value says nothing", async () => {
+    const { api, off } = extApi();
+    const un = api.registerSetting(size());
+    useStore.setState({ toasts: [] });
+    await expect(api.settings.set("ext.look.size", 11)).rejects.toThrow();
+    expect(useStore.getState().toasts).toEqual([]);
+    bridge.settings.set.mockRejectedValueOnce(new Error("disk full"));
+    await expect(api.settings.set("ext.look.size", 3)).rejects.toThrow("disk full");
+    expect(useStore.getState().toasts.map((x) => [x.text, x.tone])).toEqual([
+      ["Couldn't save Size. Check that the disk has space and isn't read-only.", "bad"],
+    ]);
     un();
     off();
   });

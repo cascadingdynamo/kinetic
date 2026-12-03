@@ -183,21 +183,26 @@ function settingOf(id: string): AnySettingDef {
   return def;
 }
 
+/** A write refused before anything was written (not plain JSON, a value its kind refuses, no
+    project open): the caller's own mistake, never said as a failed save. */
+export class SettingRefused extends Error {}
+
 function noProject(): never {
-  throw new Error("no project open");
+  throw new SettingRefused("no project open");
 }
 
 /**
  * Checks `value` (plain JSON, then its schema: a check's error message is its strings key) and
  * writes it to the setting's scope, exactly as given. Rejects, writing nothing, when it is
- * refused. The new value is in use at once; if main can't store it, the old value is back when
- * this rejects (main's own notice says a save failed, so a caller toasts only a refused value).
+ * refused (`SettingRefused`). The new value is in use at once; if main can't store it, the old
+ * value is back when this rejects, and the caller says so (`reportSaveFailed`, feedback.ts):
+ * main's notice is only for writes nobody asked for.
  */
 export async function setValue(id: string, value: unknown): Promise<void> {
   const def = settingOf(id);
-  if (!isPlainJson(value)) throw new Error(`${id}: the value must be plain JSON`);
+  if (!isPlainJson(value)) throw new SettingRefused(`${id}: the value must be plain JSON`);
   const r = schemaOf(def).safeParse(value);
-  if (!r.success) throw new Error(r.error.issues[0]?.message ?? `${id}: bad value`);
+  if (!r.success) throw new SettingRefused(r.error.issues[0]?.message ?? `${id}: bad value`);
   await writeTo(def.scope, id, { value });
 }
 

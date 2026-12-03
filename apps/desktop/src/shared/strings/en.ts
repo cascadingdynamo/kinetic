@@ -167,7 +167,17 @@ export const en = {
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu: puts every setting of the shown tab (App or Project) back to its default. A toast offers Undo.",
+    note: "Item of the Settings dialog's ⋯ menu: puts every setting of the shown tab (App or Project) back to its default. The dialog's footer then offers Undo.",
+  },
+  "settings.dialog.resetSection": {
+    text: "Reset {section}",
+    slot: "menu",
+    note: "Item of the Settings dialog's ⋯ menu, above Reset All: puts every setting of the shown section back to its default. {section} is the section's name (Appearance). The dialog's footer then offers Undo.",
+  },
+  "settings.dialog.resetSection.none": {
+    text: "Every setting in {section} is at its default.",
+    slot: "tooltip",
+    note: "Tooltip of the greyed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
     text: "Every setting here is at its default.",
@@ -180,7 +190,7 @@ export const en = {
     note: "Tooltip and accessible description of the badge (a dot and a number) beside a section name in the Settings dialog. {count} is how many of the section's settings differ from their defaults (1 or more).",
   },
   "settings.dialog.section.locked": {
-    text: "Set in project.json, editable here in milestone 3",
+    text: "Set in project.json",
     slot: "status",
     note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
   },
@@ -246,18 +256,18 @@ export const en = {
   },
   "settings.reset.done": {
     text: "{setting} reset",
-    slot: "toast",
-    note: "Toast after a setting's reset button put it back to its default; it offers Undo. {setting} is the setting's name (Interface Size).",
+    slot: "notice",
+    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
-    slot: "toast",
-    note: "Toast after Reset All put every setting of the shown tab back to its default; it offers Undo.",
+    slot: "notice",
+    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
   },
   "settings.reset.undo": {
     text: "Undo",
     slot: "button",
-    note: "Button on the 'reset' toasts of the Settings dialog: puts back the values from before the reset.",
+    note: "Button after the 'reset' words at the left of the Settings dialog's footer: puts back the values from before the reset.",
   },
   "settings.save.failed.what": {
     text: "Couldn't save {setting}.",
@@ -305,9 +315,9 @@ export const en = {
     note: "Settings dialog, Project tab, Video section: row label of the video's background colour.",
   },
   "settings.video.size.value": {
-    text: "{width} × {height} px",
+    text: "{width} × {height}",
     slot: "status",
-    note: "The video's size, read-only in the Video section: {width} and {height} in pixels.",
+    note: "The video's size, read-only in the Video section: {width} and {height} in pixels (1080 × 1920).",
   },
   "settings.video.fps.value": {
     text: "{fps, number} fps",
@@ -589,7 +599,7 @@ export const en = {
   "settings.save.fix": {
     text: "Check that the disk has space and isn't read-only.",
     slot: "errorFix",
-    note: "Follows a failed write of Kinetic's own settings file (an import, or its undo).",
+    note: "Second sentence after a failed write of Kinetic's own settings file: an import or its undo, or a setting changed in Settings or the report viewer (the setting shows its old value again).",
   },
   "extensions.failed": {
     text: "“{extension}” didn't start; Output says why",

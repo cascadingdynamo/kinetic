@@ -373,6 +373,11 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "Only joins two reviewed sentences from this file (what failed, what to do) into one toast; translators can still reorder them.",
   },
+  "settings.video.size.value": {
+    rule: "no-words",
+    reason:
+      "A video size reads as two numbers and a multiplication sign (1080 × 1920; copy.md, Numbers and units); a language that writes sizes otherwise can still change the sign or the order.",
+  },
 };
 
 export interface LintOptions {

@@ -86,14 +86,53 @@ async function hover(a: AppHarness, selector: string) {
 
 const tooltip = "document.querySelector('[role=tooltip]')?.textContent ?? null";
 
-/** Where the dialog, its nav and pane, and every slot of every row are (rounded px). */
+/** Where everything is (rounded px): `frame` is the dialog, its header controls, the ⋯ line,
+    the section list (every item's title and badge slot), the pane and the footer (its feedback
+    slot and Done); `rows` every slot of every row shown. */
 const LAYOUT = `(() => {
   const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(","); };
   const d = document.querySelector('[data-settings]');
-  const out = { dialog: r(d.closest('dialog')), nav: r(d.querySelector('.k-settings-nav')), pane: r(d.querySelector('.k-settings-pane')) };
+  const dialog = d.closest('dialog');
+  const frame = {
+    dialog: r(dialog),
+    head: [...dialog.querySelector('.k-dialog-head').children].map(r).join(" | "),
+    bar: r(d.querySelector('.k-settings-bar')),
+    nav: r(d.querySelector('.k-settings-nav')),
+    pane: r(d.querySelector('.k-settings-pane')),
+    said: r(dialog.querySelector('.k-settings-said')),
+    done: r(dialog.querySelector('[data-settings-done]')),
+  };
+  for (const item of d.querySelectorAll('.k-seclist-item'))
+    frame['section ' + item.dataset.value] = [item, ...item.children].map(r).join(" | ");
+  const rows = {};
   for (const row of d.querySelectorAll('.k-settings-row'))
-    out[row.dataset.setting ?? row.textContent] = [...row.children].map(r).join(" | ");
-  return out;
+    rows[row.dataset.setting ?? row.textContent] = [...row.children].map(r).join(" | ");
+  return { frame, rows };
+})()`;
+type Layout = { frame: Record<string, string>; rows: Record<string, string> };
+
+/** "ok" when Done is what a click at its middle reaches (no toast or anything else over it). */
+const DONE_CLEAR = `(() => {
+  const b = document.querySelector('[data-settings-done]').getBoundingClientRect();
+  const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+  return hit?.closest('[data-settings-done]') ? 'ok' : 'covered by ' + (hit?.className ?? 'nothing');
+})()`;
+
+/** "ok" when the header, the section list and the pane fit their boxes sideways. */
+const FRAME_FITS = `(() => {
+  const d = document.querySelector('[data-settings]');
+  const head = d.closest('dialog').querySelector('.k-dialog-head');
+  for (const [name, e] of [['head', head], ['nav', d.querySelector('.k-settings-nav')], ['bar', d.querySelector('.k-settings-bar')]])
+    if (e.scrollWidth > e.clientWidth) return name + ' overflows';
+  for (const e of head.querySelectorAll('*'))
+    if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible')
+      return 'head text overflows: ' + e.className;
+  const box = head.getBoundingClientRect();
+  for (const e of head.querySelectorAll('*')) {
+    const b = e.getBoundingClientRect();
+    if (b.width > 0 && (b.right > box.right + 0.5 || b.left < box.left - 0.5)) return 'outside the head: ' + e.className;
+  }
+  return 'ok';
 })()`;
 
 /** True when nothing in the dialog sticks out sideways (no cut-off control, no side scroll). */
@@ -106,11 +145,15 @@ const NO_OVERFLOW = `(() => {
     const b = e.getBoundingClientRect();
     if (b.right > box.right + 0.5 || b.left < box.left - 0.5) return 'outside: ' + e.className;
   }
+  // no text runs out of its box unclipped (a cut title ends in an ellipsis instead)
+  for (const e of pane.querySelectorAll('*'))
+    if (e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX === 'visible')
+      return 'text overflows: ' + e.className;
   return 'ok';
 })()`;
 
 describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
-  it("Interface Size 150% applies live and persists; Reset brings 100% with an Undo toast that restores 150%", async () => {
+  it("Interface Size 150% applies live and persists; Reset brings 100%, its Undo in the footer restores 150%", async () => {
     app = await launchApp({ size: [w, h] });
     const base = (await app.ui("window.devicePixelRatio")) as number;
     await openDialog(app);
@@ -127,39 +170,59 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === 1.5)`);
     await until(app, `!!document.querySelector('${row(UI_SCALE)} [data-changed-dot]')`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+    // at 150% the dialog is clamped to the window: nothing sticks out, nothing covers Done
+    expect(await app.ui(NO_OVERFLOW)).toBe("ok");
+    expect(await app.ui(FRAME_FITS)).toBe("ok");
+    expect(await app.ui(DONE_CLEAR)).toBe("ok");
+    await shot(app, `150-${w}`);
+    const before = (await app.ui(LAYOUT)) as Layout;
     await click(app, `${row(UI_SCALE)} [data-reset]`);
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === null)`);
     await until(app, `window.devicePixelRatio / ${base} < 1.05`);
     // the keyboard carries on in the row's control (the reset button went)
     expect(await app.ui(`!!document.activeElement?.closest('${row(UI_SCALE)}')`)).toBe(true);
-    await until(app, `${toastCount("Interface Size reset")} === 1`);
-    // (at 1280 px the Compact layout's suggestion is in the stack too)
-    await app.ui(
-      `[...document.querySelectorAll('.k-toast')].find(t => t.textContent.includes('Interface Size reset')).querySelector('.k-toast-actions button').setAttribute('data-test-undo', '')`,
+    // said once, in the footer's reserved slot, never as a toast
+    await until(
+      app,
+      "document.querySelector('[data-settings-said=reset]')?.textContent?.includes('Interface Size reset')",
     );
-    await click(app, "[data-test-undo]");
+    expect(await app.ui(toastCount("reset"))).toBe(0);
+    expect(await app.ui(DONE_CLEAR)).toBe("ok");
+    await shot(app, `footer-undo-${w}`);
+    await click(app, "[data-settings-undo]");
     await until(app, `${stored("user", UI_SCALE)}.then(v => v === 1.5)`);
     await until(app, `window.devicePixelRatio / ${base} > 1.45`);
+    await until(app, "!document.querySelector('[data-settings-said=reset]')");
+    // the button went: the focus is on Done; and back at 150% everything is where it was
+    expect(await app.ui("!!document.activeElement?.matches('[data-settings-done]')")).toBe(true);
+    await app.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
+    expect(await app.ui(LAYOUT)).toEqual(before);
   });
 
-  it("no shift: a change, a reset, an error line and the App | Project switch move nothing", async () => {
+  it("no shift: section and tab switches, changes, resets, the footer, an error line move nothing", async () => {
     app = await launchApp({ size: [w, h], folder: EXAMPLE_PROJECT });
     await openDialog(app);
+    expect(await app.ui(DONE_CLEAR)).toBe("ok");
     await shot(app, `app-${w}`);
-    const appLayout = (await app.ui(LAYOUT)) as Record<string, string>;
-    // Project tab: the same dialog, nav and pane; Video's facts read-only
+    const appLayout = (await app.ui(LAYOUT)) as Layout;
+    // every section: the same frame, only the rows differ
+    for (const id of ["editing", "output", "appearance"]) {
+      await click(app, `[data-settings] .k-seclist-item[data-value=${id}]`);
+      await until(app, `document.querySelector('.k-settings-pane')?.dataset.section === '${id}'`);
+      expect(((await app.ui(LAYOUT)) as Layout).frame).toEqual(appLayout.frame);
+    }
+    expect(await app.ui(LAYOUT)).toEqual(appLayout);
+    // Project tab: the same dialog, header, ⋯ line, nav box, pane and footer
     await click(app, ".k-dialog-head [role=radio][data-value=project]");
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
-    const project = (await app.ui(LAYOUT)) as Record<string, string>;
-    expect([project.dialog, project.nav, project.pane]).toEqual([
-      appLayout.dialog,
-      appLayout.nav,
-      appLayout.pane,
-    ]);
+    const { frame: project } = (await app.ui(LAYOUT)) as Layout;
+    for (const k of ["dialog", "head", "bar", "nav", "pane", "said", "done"])
+      expect(project[k], k).toBe(appLayout.frame[k]);
     const video = (await app.ui(
       "[...document.querySelectorAll('[data-settings] .k-settings-value')].map(e => e.textContent)",
     )) as string[];
-    expect(video[0]).toMatch(/^\d+ × \d+ px$/);
+    expect(video[0]).toMatch(/^\d+ × \d+$/);
     expect(video[1]).toMatch(/^\d+ fps$/);
     expect(video[2]).toMatch(/^\d+ frames \(/);
     await shot(app, `project-${w}`);
@@ -167,10 +230,10 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     await until(app, "document.querySelector('[data-settings]')?.dataset.tab === 'app'");
     expect(await app.ui(LAYOUT)).toEqual(appLayout);
 
-    // Output: a change shows its dot and the section's count; nothing moves
+    // Output: a change shows its dot and the section's count; a reset says so in the footer
     await click(app, "[data-settings] .k-seclist-item[data-value=output]");
     await until(app, `!!document.querySelector('${row(INCLUDE)}')`);
-    const output = (await app.ui(LAYOUT)) as Record<string, string>;
+    const output = (await app.ui(LAYOUT)) as Layout;
     await click(app, `${row(INCLUDE)} [role=switch]`);
     await until(app, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
     await until(
@@ -187,12 +250,13 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
       app,
       "!document.querySelector('.k-seclist-item[data-value=output] .k-badge-count')",
     );
+    await until(app, "!!document.querySelector('[data-settings-said=reset]')");
     expect(await app.ui(LAYOUT)).toEqual(output);
 
     // Editing: a command without {file} shows the error line and is not saved; nothing moves
     await click(app, "[data-settings] .k-seclist-item[data-value=editing]");
     await until(app, `!!document.querySelector('${row(EDITOR)}')`);
-    const editing = (await app.ui(LAYOUT)) as Record<string, string>;
+    const editing = (await app.ui(LAYOUT)) as Layout;
     await click(app, `${row(EDITOR)} input`);
     for (const ch of "kate") press(app, ch);
     press(app, "Enter");
@@ -214,7 +278,13 @@ describe.each(SIZES)("settings dialog at %i×%i", (w, h) => {
     await until(app, `${stored("machine", EDITOR)}.then(v => v === 'kate --line {line} {file}')`);
     await until(app, `!document.querySelector('${row(EDITOR)} .k-field-error-text')`);
     expect(await app.ui(LAYOUT)).toEqual(editing);
+    // a text row's reset: the field empties, nothing moves
+    await click(app, `${row(EDITOR)} [data-reset]`);
+    await until(app, `${stored("machine", EDITOR)}.then(v => v === null)`);
+    await until(app, `document.querySelector('${row(EDITOR)} input')?.value === ''`);
+    expect(await app.ui(LAYOUT)).toEqual(editing);
     expect(await app.ui(NO_OVERFLOW)).toBe("ok");
+    expect(await app.ui(FRAME_FITS)).toBe("ok");
   });
 });
 
@@ -241,6 +311,7 @@ describe("settings dialog", () => {
         "[...document.querySelectorAll('[role=menu] [role=menuitem]')].map(e => [e.textContent, e.getAttribute('aria-disabled')])",
       ),
     ).toEqual([
+      [expect.stringContaining("Reset Appearance"), "true"],
       [expect.stringContaining("Reset All"), "true"],
       [expect.stringContaining("Export Settings…"), null],
       [expect.stringContaining("Import Settings…"), null],
@@ -260,6 +331,24 @@ describe("settings dialog", () => {
     press(app, "Escape");
     await until(app, `!${DIALOG}`);
     await until(app, "document.activeElement === document.querySelector('.k-menubar-btn')");
+  });
+
+  it("the keyboard in a row's control shows the row's description, as a hover does", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await openDialog(app);
+    await click(app, "[data-settings] .k-seclist-item[data-value=editing]");
+    await until(app, `!!document.querySelector('${row(EDITOR)}')`);
+    // a click on the section, then Tab: the keyboard reaches the field
+    press(app, "Tab");
+    await until(app, `document.activeElement === document.querySelector('${row(EDITOR)} input')`);
+    await until(app, `(${tooltip}) === "Kinetic fills in {file} and {line}."`);
+    await shot(app, "keyboard-description");
+    // a click into the field shows nothing of itself
+    press(app, "Tab", ["shift"]);
+    await until(app, `(${tooltip}) === null`);
+    await click(app, `${row(EDITOR)} input`);
+    await app.settle();
+    expect(await app.ui(tooltip)).toBe(null);
   });
 
   it("an extension's setting gets a row with the extension badge, its owner in the tooltip", async () => {
@@ -283,14 +372,20 @@ describe("settings dialog", () => {
     await shot(app, "extension");
   });
 
-  it("a long translated label ends in …, the whole label in its tooltip and name; nothing overflows", async () => {
+  it("long translations (a label, a section, App | Project, an option) are cut or fit; nothing overflows", async () => {
     const LONG = "Schnittstellenvergrößerungsvoreinstellungsauswahl aller Ausgaben";
     const fixtures = join(dirname(fileURLToPath(import.meta.url)), "../fixtures/locales");
     const locales = mkdtempSync(join(tmpdir(), "kinetic-locales-"));
     const xx = JSON.parse(readFileSync(join(fixtures, "xx.json"), "utf8"));
     writeFileSync(
       join(locales, "xx.json"),
-      JSON.stringify({ ...xx, "settings.output.reportIncludeOutput.title": LONG }),
+      JSON.stringify({
+        ...xx,
+        "settings.output.reportIncludeOutput.title": LONG,
+        "settings.section.output": "Ausgabeprotokollierungseinstellungen",
+        "settings.dialog.tab.app": "Programmeinstellungen",
+        "settings.dialog.tab.project": "Projekteinstellungen",
+      }),
     );
     const dir = newProfileDir();
     writeFileSync(
@@ -328,7 +423,36 @@ describe("settings dialog", () => {
         ).toBe(LONG);
         await hover(app, label);
         await until(app, `(${tooltip}) === ${JSON.stringify(LONG)}`);
+        expect(await app.ui(FRAME_FITS)).toBe("ok");
         await shot(app, `long-label-${size[0]}`);
+        // an extension's segmented choice with long translated option titles fits its column
+        await app.ui(`(() => { const api = window.__kineticTest.api;
+          api.registerStrings("en", {
+            "test.mode.title": { text: "Mode", slot: "title", note: "A settings section." },
+            "test.mode.pick.title": { text: "Pick", slot: "label", note: "A settings row." },
+            "test.mode.pick.a": { text: "Fast", slot: "label", note: "An option." },
+            "test.mode.pick.b": { text: "Even", slot: "label", note: "An option." },
+            "test.mode.pick.c": { text: "Slow", slot: "label", note: "An option." },
+          });
+          api.registerStrings("xx", {
+            "test.mode.pick.a": { text: "Höchstgeschwindigkeitsmodus", slot: "label", note: "An option." },
+            "test.mode.pick.b": { text: "Gleichmäßigkeitsmodus", slot: "label", note: "An option." },
+            "test.mode.pick.c": { text: "Langsamkeitsmodus", slot: "label", note: "An option." },
+          });
+          api.registerSettingsSection({ id: "test.mode", title: "test.mode.title", tab: "app" });
+          api.registerSetting({ id: "test.mode.pick", section: "test.mode", scope: "user",
+            kind: { type: "enum", options: [{ value: "a", title: "test.mode.pick.a" },
+              { value: "b", title: "test.mode.pick.b" }, { value: "c", title: "test.mode.pick.c" }] },
+            default: "a", title: "test.mode.pick.title" });
+          return 0; })()`);
+        await click(app, "[data-settings] .k-seclist-item[data-value='test.mode']");
+        await until(app, `!!document.querySelector('${row("test.mode.pick")} [role=radiogroup]')`);
+        expect(await app.ui(NO_OVERFLOW)).toBe("ok");
+        expect(await app.ui(FRAME_FITS)).toBe("ok");
+        await shot(app, `long-option-${size[0]}`);
+        // a cut option shows its whole title as its tooltip
+        await hover(app, `${row("test.mode.pick")} [role=radio][data-value=a]`);
+        await until(app, `(${tooltip}) === 'Höchstgeschwindigkeitsmodus'`);
         await app.quit();
         app = undefined;
       }
@@ -339,7 +463,7 @@ describe("settings dialog", () => {
   });
 
   it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-    "a failed save says so once: the dialog's toast, not main's notice too",
+    "a failed save says so once, in the dialog's footer: no toast, not main's notice either",
     async () => {
       app = await launchApp({ size: [1280, 800] });
       await openDialog(app);
@@ -349,9 +473,14 @@ describe("settings dialog", () => {
       chmodSync(dir, 0o555);
       try {
         await click(app, `${row(INCLUDE)} [role=switch]`);
-        await until(app, `${toastCount("Couldn't save Include Output.")} === 1`);
+        await until(
+          app,
+          "document.querySelector('[data-settings-said=failed]')?.textContent === \"Couldn't save Include Output. Check that the disk has space and isn't read-only.\"",
+        );
         await app.settle();
-        expect(await app.ui(toastCount("Couldn't save"))).toBe(1);
+        expect(await app.ui(toastCount("Couldn't save"))).toBe(0);
+        expect(await app.ui(DONE_CLEAR)).toBe("ok");
+        await shot(app, "footer-failed");
         // the switch shows the value in use again
         await until(
           app,

@@ -203,7 +203,6 @@
   --k-dialog-settings-h: 520px;
   --k-settings-nav-w: 184px; /* the Settings dialog's section list */
   --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
-  --k-settings-dot: 6px; /* a settings row's changed dot */
   --k-field-error-h: 16px; /* a field's reserved error line (TextField reserveError) */
   --k-badge-icon-slot-w: 20px; /* one icon-only badge slot (BadgeGroup slots="icon") */
   --k-toast-min-w: 240px;

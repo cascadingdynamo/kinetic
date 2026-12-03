@@ -9,8 +9,10 @@
  *   is named by the label and described by the description and the changed state.
  * - Badges, one fixed slot per kind: applies after a restart; this computer only (machine) or in
  *   the project's undo history (a changed project setting); added by an extension.
- * - Reset puts the default back at once, with an Undo toast (a project reset is an operation:
- *   Ctrl+Z works too). The focus moves to the control, since the button goes.
+ * - Reset puts the default back at once, with Undo in the dialog's footer (a project reset is an
+ *   operation: Ctrl+Z works too). The focus moves to the control, since the button goes.
+ * - While the keyboard is in the control, the label's tip shows (the description, or the whole
+ *   label when it is cut), so a keyboard user sees what a pointer user sees on hover.
  */
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
 import { ownerOf } from "../../shared/settings/define.js";
@@ -26,6 +28,7 @@ import {
 } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
+import { lastModality } from "../look/kit/focus-modality.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { idList } from "../look/kit/ids.js";
 import { Tooltip } from "../look/kit/Tooltip.js";
@@ -83,7 +86,18 @@ function BadgeSlotOf({
 
 /** The label column: one line, cut with an ellipsis; its tooltip is the full label when cut,
     else the description. */
-function RowLabel({ id, text, description }: { id: string; text: string; description: string }) {
+function RowLabel({
+  id,
+  text,
+  description,
+  shown = false,
+}: {
+  id: string;
+  text: string;
+  description: string;
+  /** The keyboard is in the row's control: the tip shows, so its words reach sighted users. */
+  shown?: boolean;
+}) {
   const el = useRef<HTMLSpanElement>(null);
   const [cut, setCut] = useState(false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: measured again when the text changes
@@ -99,7 +113,7 @@ function RowLabel({ id, text, description }: { id: string; text: string; descrip
   const tip = cut ? text : description;
   const cell = <span className="k-settings-label-cell">{label}</span>;
   return tip ? (
-    <Tooltip title={tip} describe={false}>
+    <Tooltip title={tip} describe={false} shown={shown}>
       {cell}
     </Tooltip>
   ) : (
@@ -113,6 +127,8 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
   const descId = `${id}-desc`;
   const stateId = `${id}-state`;
   const row = useRef<HTMLDivElement>(null);
+  // The keyboard (not a click) is in the control: the label's tip shows the description.
+  const [keyed, setKeyed] = useState(false);
   useSetting(def.id); // re-render when the value changes
   const changed = isChanged(def.id);
   const title = keyText(def.title);
@@ -142,8 +158,15 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
           </Tooltip>
         )}
       </span>
-      <RowLabel id={labelId} text={title} description={description} />
-      <div className="k-settings-control">
+      <RowLabel id={labelId} text={title} description={description} shown={keyed} />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it hears focus moving inside the control it holds */}
+      <div
+        className="k-settings-control"
+        onFocus={() => setKeyed(lastModality() === "keyboard")}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setKeyed(false);
+        }}
+      >
         <SettingControl def={def} labelId={labelId} describedBy={describedBy} />
         {description && (
           <VisuallyHidden id={descId} describes>

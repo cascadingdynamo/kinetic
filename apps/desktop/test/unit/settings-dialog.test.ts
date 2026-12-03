@@ -10,7 +10,13 @@ import type { AnySettingDef } from "../../src/shared/settings/types.js";
 import { setLocale } from "../../src/shared/strings/index.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { textError } from "../../src/ui/settings/controls.js";
-import { resetWithUndo, saveFailedText } from "../../src/ui/settings/feedback.js";
+import {
+  type Feedback,
+  reportSaveFailed,
+  resetWithUndo,
+  routeFeedback,
+  saveFailedText,
+} from "../../src/ui/settings/feedback.js";
 import {
   getValue,
   listSections,
@@ -73,11 +79,24 @@ describe("the control of each kind", () => {
     expect(controlKind(EDITOR)).toBe("text");
     expect(controlKind(coreSetting("kinetic.layout.presets", "json"))).toBe("none");
   });
-  it("an enum of up to 4 options is a segmented control; 5 or more a select", () => {
-    expect(controlKind(enumOf(1))).toBe("segmented");
+  it("an enum of 2 to 4 options is a segmented control; 1, or 5 or more, a select", () => {
+    expect(controlKind(enumOf(1))).toBe("select");
     expect(controlKind(enumOf(2))).toBe("segmented");
     expect(controlKind(enumOf(4))).toBe("segmented");
     expect(controlKind(enumOf(5))).toBe("select");
+  });
+  it("Language is always a select, however many languages the build has", () => {
+    const two = {
+      ...LANGUAGE,
+      kind: {
+        type: "enum" as const,
+        options: [
+          { value: "en", name: "English" },
+          { value: "de", name: "Deutsch" },
+        ],
+      },
+    };
+    expect(controlKind(two)).toBe("select");
   });
 });
 
@@ -228,17 +247,60 @@ describe("a failed save says it once, in the caller's words", () => {
 });
 
 describe("reset with Undo", () => {
-  it("resets at once, one toast with Undo, and Undo puts the value back", async () => {
+  it("resets at once, says so once with Undo, and Undo puts the value back", async () => {
     files.user[UI_SCALE.id] = 1.5;
     await loadSettings();
     expect(getValue(UI_SCALE.id)).toBe(1.5);
-    expect(await resetWithUndo([UI_SCALE], "Interface Size")).toBe(1);
+    const got: Feedback[] = [];
+    const off = routeFeedback((f) => got.push(f));
+    try {
+      expect(await resetWithUndo([UI_SCALE], "Interface Size")).toBe(1);
+    } finally {
+      off();
+    }
     expect(getValue(UI_SCALE.id)).toBe(1);
-    const toasts = useStore.getState().toasts;
-    expect(toasts.map((x) => x.text)).toEqual(["Interface Size reset"]);
-    toasts[0]?.actions?.[0]?.run();
-    await vi.waitFor(() => expect(getValue(UI_SCALE.id)).toBe(1.5));
+    expect(got.map((f) => f.kind === "reset" && f.text)).toEqual(["Interface Size reset"]);
+    const reset = got[0];
+    if (reset?.kind === "reset") await reset.undo();
+    expect(getValue(UI_SCALE.id)).toBe(1.5);
     expect(files.user[UI_SCALE.id]).toBe(1.5);
+  });
+  it("Undo puts back only what is still at its reset value", async () => {
+    const RUNS = coreSetting("kinetic.output.runsKept", "number");
+    files.user[UI_SCALE.id] = 1.5;
+    files.user[RUNS.id] = 20;
+    await loadSettings();
+    const got: Feedback[] = [];
+    const off = routeFeedback((f) => got.push(f));
+    try {
+      expect(await resetWithUndo([UI_SCALE, RUNS])).toBe(2);
+      // the user changed Runs Kept again after the reset: Undo leaves it alone
+      await import("../../src/ui/settings/registry.js").then((r) => r.setValue(RUNS.id, 30));
+      const reset = got[0];
+      expect(reset?.kind).toBe("reset");
+      if (reset?.kind === "reset") await reset.undo();
+      expect(getValue(UI_SCALE.id)).toBe(1.5);
+      expect(getValue(RUNS.id)).toBe(30);
+    } finally {
+      off();
+    }
+  });
+  it("while the dialog listens, a reset and a failed save go to it, never to a toast", async () => {
+    files.user[UI_SCALE.id] = 1.5;
+    await loadSettings();
+    const got: Feedback[] = [];
+    const off = routeFeedback((f) => got.push(f));
+    try {
+      await resetWithUndo([UI_SCALE], "Interface Size");
+      reportSaveFailed(UI_SCALE, new Error("disk full"));
+    } finally {
+      off();
+    }
+    expect(useStore.getState().toasts).toEqual([]);
+    expect(got.map((f) => (f.kind === "reset" ? f.text : [f.error.what, f.error.fix]))).toEqual([
+      "Interface Size reset",
+      ["Couldn't save Interface Size.", "Check that the disk has space and isn't read-only."],
+    ]);
   });
   it("a failed reset shows one error toast and no reset toast", async () => {
     files.user[UI_SCALE.id] = 1.5;

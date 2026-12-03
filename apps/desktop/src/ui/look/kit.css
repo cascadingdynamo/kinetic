@@ -859,6 +859,7 @@ textarea {
   display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
+  max-width: 100%;
   height: var(--k-control-h);
   padding: var(--k-line-w);
   border: var(--k-line-w) solid var(--k-line);
@@ -870,6 +871,8 @@ textarea {
 }
 .k-seg-item {
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 var(--k-space-3);
   border: 0;
   border-radius: var(--k-radius-sm);
@@ -1209,6 +1212,11 @@ button.k-status-item:hover {
   align-items: center;
   width: var(--k-badge-slot-w);
   font-size: var(--k-text-xs);
+}
+/* In a SectionList item the slot keeps the item's full height, empty or not: a badge appearing
+   moves nothing. */
+.k-seclist-item > .k-badge-slot {
+  align-self: stretch;
 }
 /* a compact MoreButton (MORE_COMPACT on an ancestor): the chevron alone, the slot as narrow
    as it */

@@ -7,12 +7,8 @@
  * can expire unseen: the timers pause and start again after the drop, and a toast raised during
  * the drag joins the stack only after it, so its announcement is heard (a hidden live region is
  * silent).
- *
- * While a modal dialog is open the page behind it is inert, so the stack moves into the dialog
- * (same place on screen): a toast raised from it (Settings' Reset, with Undo) can be clicked.
  */
 import { useEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { Toast, type ToastAction, ToastStack, type ToastTone } from "../look/kit/Toast.js";
 import { createToastTimers } from "./toast-timers.js";
 
@@ -65,21 +61,7 @@ function useDragging(): boolean {
   return on;
 }
 
-/** The open modal dialog, or null: the page outside it is inert while it is open. */
-function useModal(): Element | null {
-  const [modal, setModal] = useState<Element | null>(null);
-  useEffect(() => {
-    const read = () => setModal(document.querySelector("dialog:modal"));
-    const watch = new MutationObserver(read);
-    watch.observe(document.body, { attributes: true, attributeFilter: ["open"], subtree: true });
-    read();
-    return () => watch.disconnect();
-  }, []);
-  return modal;
-}
-
 export function Toasts({ toasts, onDismiss }: ToastsProps) {
-  const modal = useModal();
   const [hovered, setHovered] = useState(false);
   const dragging = useDragging();
   const held = useRef<Set<number> | null>(null);
@@ -87,14 +69,13 @@ export function Toasts({ toasts, onDismiss }: ToastsProps) {
   if (!dragging) held.current = null;
   usePause("hover", hovered);
   usePause("drag", dragging);
-  const stack = (
+  return (
     <ToastStack onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}>
       {shownToasts(toasts, held.current).map((t) => (
         <TimedToast key={t.id} entry={t} onDismiss={onDismiss} />
       ))}
     </ToastStack>
   );
-  return modal ? createPortal(stack, modal) : stack;
 }
 
 function TimedToast({ entry, onDismiss }: { entry: ToastEntry; onDismiss: (id: number) => void }) {
