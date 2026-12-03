@@ -481,7 +481,11 @@ function isObjectLiteral(text: string, open: number): boolean {
   if (/\b(?:const|let|var)\s*$/.test(before)) return false;
   if (/^\s*=(?![=>])/.test(after)) return false;
   if (/[(,]\s*$/.test(before) && /^\s*:/.test(after)) return false;
-  if (/[(,]\s*$/.test(before) && /^\s*(?:=[^,)]*)?\)\s*(?::[^={;]*)?(?:=>|\{)/.test(after))
+  // a parameter, with more parameters after it (`({ a }, ref) =>`, forwardRef's render function)
+  if (
+    /[(,]\s*$/.test(before) &&
+    /^\s*(?:=[^,)]*)?(?:,[^()]*)?\)\s*(?::[^={;]*)?(?:=>|\{)/.test(after)
+  )
     return false;
   return true;
 }
@@ -979,6 +983,7 @@ describe("interactive elements", () => {
       "const { tabIndex, onClick, ...rest } = props;",
       "<RowButton tabIndex={tabIndex} onClick={onClick} />",
       "const Row = ({ tabIndex, onKeyDown }) => null;",
+      "const Row = forwardRef<HTMLDivElement, P>(({ tabIndex, onClick }, ref) => null);",
       "interface P {\n  tabIndex: number;\n  onClick: () => void;\n}",
     ])
       expect(f(ok), ok).toEqual([]);
@@ -1179,10 +1184,10 @@ describe("kit classes in markup", () => {
       ".k-x:nth-child(odd) { top: 0; }",
       ".k-x:nth-of-type(2n + 1) { top: 0; }",
       // pseudo arguments are names, not element types
-      ".k-x::part(thumb) { top: 0; }",
-      ".k-x::highlight(found) { top: 0; }",
-      ".k-x:state(open) { top: 0; }",
-      "::view-transition-old(root) { top: 0; }",
+      ".k-x::part(button) { top: 0; }",
+      ".k-x::highlight(span) { top: 0; }",
+      ".k-x:state(label) { top: 0; }",
+      "::view-transition-old(header) { top: 0; }",
       // an element type the kit never renders: a panel's own canvas, video or pre
       ".k-x canvas { top: 0; }",
       ".k-x > video { top: 0; }",

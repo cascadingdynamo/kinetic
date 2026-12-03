@@ -105,8 +105,9 @@ function tsFindings(file: string, text: string): string[] {
     /\bk-icon\b/, // the icon class, written by hand
     /["'`]--k-icon[\w-]*["'`]\s*[:,]/, // redefining an icon size token from TS
     // a shape written out: literal path data or points (a drawing from data says `d={...}`)
-    // (path data or points as an attribute of a JSX or HTML tag: `<path d="M2 2..." />`)
-    /<[A-Za-z][\w.:-]*\s(?:[^<>]*?\s)?(?:d|points)\s*=\s*\{?\s*["'`]/,
+    // (path data or points as an attribute of a JSX or HTML tag: `<path d="M2 2..." />`; an
+    // earlier attribute's `{...}` may hold a `>`, as in `onClick={() => go()}`)
+    /<[A-Za-z][\w.:-]*\s(?:(?:[^<>{}]|\{(?:[^{}]|\{[^{}]*\})*\})*?\s)?(?:d|points)\s*=\s*\{?\s*["'`]/,
     /(?<![\w$-])["']?d["']?\s*:\s*["'`]\s*[Mm]\s*[-.\d]/,
     GLYPH, // a pictographic character in place of an icon
   ];
@@ -316,6 +317,8 @@ describe("icon guard", () => {
       "an icons folder": 'import Play from "../icons/play.js";',
       "literal path data": '<path d="M2 2 L14 14" />',
       "literal points": "<polyline points='1,2 3,4' />",
+      "path data after an arrow handler": '<path onClick={() => go()} d="M2 2h12" />',
+      "path data after a style object": '<path style={{ opacity: a > b ? 1 : 0 }} d="M2 2h12" />',
       "path data in an object": 'const shape = { d: "M2 2h12" };',
       "a split icon token": 'el.style.setProperty("--k-" + "icon", "30px");',
       "a split icon token key": 'const s = { ["--k-ic" + "on-sm"]: "1px" };',

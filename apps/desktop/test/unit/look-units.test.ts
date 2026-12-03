@@ -102,24 +102,32 @@ const UNIT_TAIL = /(?:\+|\.concat\((?:[^()]*,)?)\s*(["'`])(?:px|rem|em)(?![\w-])
  * keyed by its first line and its whole text, whitespace collapsed.
  */
 function tsLengthFindings(file: string, source: string): string[] {
-  const text = inlineSpreads(stripComments(source, "ts"));
-  const lines = text.split("\n");
+  // read with local spreads written in place (same lines); report the line as written, and what
+  // a spread brings in once, on the object's own line (`spread` is true for a match `m` at `index`
+  // that the written line does not hold)
+  const written = stripComments(source, "ts");
+  const text = inlineSpreads(written);
+  const lines = written.split("\n");
   const lineAt = (index: number): string =>
     lines[text.slice(0, index).split("\n").length - 1] ?? "";
+  const spread = (index: number, m: string): boolean =>
+    !lineAt(index).includes(m.split("\n")[0] as string);
   const strings = /"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g;
   const literal = [...text.matchAll(strings)]
-    .filter((m) => hasRawLength(m[0].replace(/\$\{[^}]*\}/g, "1")))
+    .filter((m) => hasRawLength(m[0].replace(/\$\{[^}]*\}/g, "1")) && !spread(m.index, m[0]))
     .map((m) => {
       if (!m[0].includes("\n")) return finding(file, lineAt(m.index));
       const head = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index);
       return finding(file, `${head.trim()} ${m[0].replace(/\s+/g, " ")}`);
     });
   const tails = [...text.matchAll(UNIT_TAIL)]
+    .filter((m) => !spread(m.index, m[0]))
     .map((m) => finding(file, lineAt(m.index)))
     .filter((f) => !literal.includes(f));
   // style expressions: `style={...}` and `style: ...`, a local name resolved to what it holds
   const numeric: string[] = [];
   for (const m of text.matchAll(/(?<![\w$-])style\s*(?:=\s*\{|:(?!:))/g)) {
+    if (spread(m.index, m[0])) continue; // a style key in a spread object: found on its own line
     let from = m.index + m[0].length - (m[0].endsWith("{") ? 1 : 0);
     while (/\s/.test(text[from] ?? "")) from++;
     // a value's extent: a braced value whole; otherwise up to the next , } ; or line end outside brackets
@@ -342,6 +350,21 @@ describe("look units", () => {
       "const q = { style: s, width: n };",
     ])
       expect(f(ok), ok).toEqual([]);
+  });
+
+  it("what a spread brings in is reported once, on the object's own line", () => {
+    const lines = (src: string): string[] =>
+      tsLengthFindings("/x/a.tsx", src).map((l) => l.replace(/^.*a\.tsx: /, ""));
+    expect(lines("const p = { style: { width: w } };\n<div {...p} />")).toEqual([
+      "const p = { style: { width: w } };",
+    ]);
+    expect(lines('const p = { title: "12px" };\n<div {...p} />')).toEqual([
+      'const p = { title: "12px" };',
+    ]);
+    // a spread inside a style expression is read in place and reported where it is used
+    expect(lines("const base = { width: w };\n<div style={{ ...base }} />")).toEqual([
+      "<div style={{ ...base }} />",
+    ]);
   });
 
   it("a multi-line literal is keyed by its whole text, so two never share a key", () => {
