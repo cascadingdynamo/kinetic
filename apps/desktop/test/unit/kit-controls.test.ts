@@ -409,7 +409,8 @@ describe("SegmentedControl", () => {
     const rule = /\n\.k-seg \{([^}]*)\}/.exec(css)?.[1] ?? "";
     expect(rule).toMatch(/display:\s*inline-grid/);
     expect(rule).toMatch(/grid-auto-flow:\s*column/);
-    expect(rule).toMatch(/grid-auto-columns:\s*1fr/);
+    // equal shares, which may shrink below their titles in a narrow column (cut with an ellipsis)
+    expect(rule).toMatch(/grid-auto-columns:\s*minmax\(0,\s*1fr\)/);
     // the chosen segment is not bolder (a heavier weight would widen its text)
     const checked = /\n\.k-seg-item\[aria-checked="true"\][^{]*\{([^}]*)\}/.exec(css)?.[1];
     expect(checked).toBeDefined();

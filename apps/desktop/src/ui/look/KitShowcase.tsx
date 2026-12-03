@@ -27,6 +27,7 @@ import {
   ResetIcon,
   RestartIcon,
   SafeZonesIcon,
+  SearchIcon,
   SettingsIcon,
   ShieldAlertIcon,
   StepBackIcon,
@@ -591,6 +592,9 @@ export function KitShowcase({ toast }: { toast: (text: string, tone?: "ok" | "ba
           </Tile>
           <Tile name="ChangedIcon">
             <ChangedIcon />
+          </Tile>
+          <Tile name="SearchIcon">
+            <SearchIcon />
           </Tile>
         </div>
       </section>

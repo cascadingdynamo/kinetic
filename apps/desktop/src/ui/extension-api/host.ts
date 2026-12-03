@@ -82,7 +82,8 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
 type Within<A, B> = [A] extends [B] ? true : never;
 // Every API category is a command category. "Edit" is the app's own: it holds Undo and Redo of
 // the user's work, so extensions may not add to it (decided with kineticApi 0.4.0; checked at run
-// time too, `API_CATEGORIES`).
+// time too, `API_CATEGORIES`). "Settings" is the app's own too: Settings and one entry per
+// setting, an extension's included, which the app adds itself.
 const API_CATEGORIES: readonly ApiCategory[] = [
   "File",
   "View",
@@ -94,7 +95,7 @@ const API_CATEGORIES: readonly ApiCategory[] = [
 const sameApiCategories: Same<(typeof API_CATEGORIES)[number], ApiCategory> = true;
 void sameApiCategories;
 const sameCategory: Within<ApiCategory, CommandCategory> = true;
-const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit"> = true;
+const onlyEditIsAppOwn: Same<Exclude<CommandCategory, ApiCategory>, "Edit" | "Settings"> = true;
 void onlyEditIsAppOwn;
 const samePlacement: Same<ApiPlacement, Placement> = true;
 const sameTone: Same<ApiTone, ToastTone> = true;
@@ -448,6 +449,23 @@ export function extensionText(
     return formatText(key, values);
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The English text of a strings key (an extension's registered one or Kinetic's), as shown:
+ * Settings search matches English words whatever the language. Undefined when English has no
+ * text for it.
+ */
+export function englishText(key: string): string | undefined {
+  const text =
+    extensionStrings.get("en")?.get(key)?.entry.text ??
+    (Object.hasOwn(en, key) ? en[key as StringKey].text : undefined);
+  if (text === undefined) return undefined;
+  try {
+    return formatMessage(text, {}, "en");
+  } catch {
+    return text;
   }
 }
 

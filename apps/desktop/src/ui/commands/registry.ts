@@ -9,7 +9,17 @@ import { reportListener } from "../listeners.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
-export type CommandCategory = "File" | "Edit" | "View" | "Window" | "Playback" | "Help" | "Layout";
+/** "Settings" holds the user-level settings commands, apart from File's project items (owner): a
+    palette group only for now, its commands all `menu: false`. */
+export type CommandCategory =
+  | "File"
+  | "Edit"
+  | "View"
+  | "Window"
+  | "Playback"
+  | "Help"
+  | "Layout"
+  | "Settings";
 
 export interface Command {
   id: string;
@@ -55,6 +65,7 @@ export const CATEGORY_ORDER: CommandCategory[] = [
   "Playback",
   "Layout",
   "Window",
+  "Settings",
   "Help",
 ];
 

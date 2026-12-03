@@ -235,6 +235,16 @@ export function ChevronDownIcon({ size }: IconProps) {
   );
 }
 
+/** Search: a magnifying glass (the Settings search field, a section's match count). */
+export function SearchIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="m10.25 10.25 3.25 3.25" />
+    </Svg>
+  );
+}
+
 /** More actions: three dots in a row (a dialog's ⋯ menu). */
 export function MoreIcon({ size }: IconProps) {
   return (

@@ -189,6 +189,41 @@ export const en = {
     slot: "status",
     note: "Tooltip and accessible description of the badge (a dot and a number) beside a section name in the Settings dialog. {count} is how many of the section's settings differ from their defaults (1 or more).",
   },
+  "settings.search.label": {
+    text: "Search Settings",
+    slot: "aria",
+    note: "Accessible name of the search field at the top left of the Settings dialog (Ctrl+F focuses it).",
+  },
+  "settings.search.placeholder": {
+    text: "Search settings",
+    slot: "placeholder",
+    note: "Placeholder of the Settings dialog's search field. It finds settings by their names and words; @changed, @restart and @ext:<name> filter them (not translated).",
+  },
+  "settings.search.clear": {
+    text: "Clear Search",
+    slot: "aria",
+    note: "Accessible name of the X inside the Settings dialog's search field: empties it, so the sections show again.",
+  },
+  "settings.search.results": {
+    text: "Search Results",
+    slot: "aria",
+    note: "Accessible name of the Settings dialog's pane while it shows what the search field found, grouped by section.",
+  },
+  "settings.search.matches": {
+    text: "{count, plural, one {# match} other {# matches}}",
+    slot: "status",
+    note: "Tooltip and accessible description of the badge (a magnifier and a number) beside a section name while the Settings dialog searches. {count} is how many of the section's settings the search found (1 or more).",
+  },
+  "settings.search.found": {
+    text: "{count, plural, =0 {No matching settings} one {# setting found} other {# settings found}}",
+    slot: "status",
+    note: "Said to a screen reader after each change of the Settings dialog's search: how many settings it found on the shown tab. {count} is 0 or more.",
+  },
+  "settings.search.none": {
+    text: "No matching settings",
+    slot: "emptyTitle",
+    note: "Shown in the Settings dialog's pane when the search finds nothing on the shown tab.",
+  },
   "settings.dialog.section.locked": {
     text: "Set in project.json",
     slot: "status",

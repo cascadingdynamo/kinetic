@@ -161,7 +161,7 @@ const NOT_YET_SWEPT: Record<string, number> = {
   "commands/ShortcutList.tsx": 3,
   // +2 (plan Task 10): the "Edit" category of Undo and Redo; +2 (plan Task 11): the "File"
   // category of Export Settings… and Import Settings…; categories are swept in Task 19
-  "commands/defaults.ts": 14,
+  "commands/defaults.ts": 15,
   "commands/project.ts": 8,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,

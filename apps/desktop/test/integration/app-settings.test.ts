@@ -58,13 +58,13 @@ const stored = (scope: "user" | "machine", id: string) =>
 const toastCount = (words: string) =>
   `window.__kineticTest.toasts().filter(t => t.includes(${JSON.stringify(words)})).length`;
 
-/** Saves a screenshot (settings-t16-<name>.png) once animations are done, when asked to. */
-async function shot(a: AppHarness, name: string) {
+/** Saves a screenshot (settings-<task>-<name>.png) once animations are done, when asked to. */
+async function shot(a: AppHarness, name: string, task = "t16") {
   if (!shots) return;
   await a.waitFor(ANIMATIONS_DONE, { label: "animations finished" });
   await a.settle();
   mkdirSync(shots, { recursive: true });
-  writeFileSync(join(shots, `settings-t16-${name}.png`), await a.capture());
+  writeFileSync(join(shots, `settings-${task}-${name}.png`), await a.capture());
 }
 
 async function openDialog(a: AppHarness) {
@@ -556,6 +556,179 @@ describe("settings dialog", () => {
       }
     },
   );
+});
+
+/** Where the dialog's frame is while searching (rounded px): the dialog, the ⋯ line, the search
+    field and its X's place, the ⋯ button, the section list and each item (title and badge slot),
+    the pane and the footer. */
+const SEARCH_FRAME = `(() => {
+  const r = (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height].map(Math.round).join(","); };
+  const d = document.querySelector('[data-settings]');
+  const out = {
+    dialog: r(d.closest('dialog')),
+    bar: r(d.querySelector('.k-settings-bar')),
+    search: r(d.querySelector('[data-settings-search] input')),
+    clear: r(d.querySelector('.k-settings-search-clear')),
+    more: r(d.querySelector('[data-settings-more]')),
+    nav: r(d.querySelector('.k-settings-nav')),
+    pane: r(d.querySelector('.k-settings-pane')),
+    done: r(d.closest('dialog').querySelector('[data-settings-done]')),
+  };
+  for (const item of d.querySelectorAll('.k-seclist-item'))
+    out['section ' + item.dataset.value] = [item, ...item.children].map(r).join(" | ");
+  return out;
+})()`;
+const SEARCH_INPUT = "[data-settings-search] input";
+/** Each section's badge count while searching ("" for none). */
+const SECTION_COUNTS = `Object.fromEntries([...document.querySelectorAll('[data-settings] .k-seclist-item')].map(e => [e.dataset.value, e.querySelector('.k-badge-count')?.textContent ?? '']))`;
+const FOUND_ROWS =
+  "[...document.querySelectorAll('[data-settings] .k-settings-pane [data-setting]')].map(e => e.dataset.setting)";
+const GROUPS =
+  "[...document.querySelectorAll('[data-settings] [data-group]')].map(e => e.dataset.group)";
+
+async function typeText(a: AppHarness, text: string, each?: () => Promise<void>) {
+  for (const ch of text) {
+    press(a, ch);
+    if (each) await each();
+  }
+}
+
+describe("settings search (plan Task 17)", () => {
+  it.each(SIZES)(
+    "at %i×%i: Ctrl+F, results by section with counts, @changed, no match; nothing moves",
+    async (w, h) => {
+      app = await launchApp({ size: [w, h], folder: EXAMPLE_PROJECT });
+      const a = app;
+      await openDialog(a);
+      // a change first, for @changed
+      await click(a, "[data-settings] .k-seclist-item[data-value=output]");
+      await until(a, `!!document.querySelector('${row(INCLUDE)}')`);
+      await click(a, `${row(INCLUDE)} [role=switch]`);
+      await until(a, `!!document.querySelector('${row(INCLUDE)} [data-changed-dot]')`);
+      const frame = await a.ui(SEARCH_FRAME);
+      press(a, "F", ["control"]);
+      await until(a, `document.activeElement === document.querySelector('${SEARCH_INPUT}')`);
+      // each keystroke: the dialog, the field, the ⋯ button and the section list stay put
+      const same = async () => {
+        await a.settle();
+        expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
+      };
+      await typeText(a, "size", same);
+      await until(a, `document.querySelector('${SEARCH_INPUT}').value === 'size'`);
+      expect(await a.ui(GROUPS)).toEqual(["appearance", "output"]);
+      expect(await a.ui(FOUND_ROWS)).toEqual([UI_SCALE, "kinetic.output.runSizeMb"]);
+      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "1", editing: "", output: "1" });
+      await hover(a, "[data-settings] .k-seclist-item[data-value=output]");
+      await until(a, `(${tooltip}) === '1 match'`);
+      expect(await a.ui(NO_OVERFLOW)).toBe("ok");
+      await shot(a, `search-${w}`, "t17");
+      // Escape in the field empties it; the dialog stays, the section shows again
+      press(a, "Escape");
+      await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);
+      await until(a, "!document.querySelector('[data-settings][data-searching]')");
+      expect(await a.ui(DIALOG)).toBe(true);
+      expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
+      // @changed: only the changed setting
+      await typeText(a, "@changed", same);
+      await until(a, `JSON.stringify(${FOUND_ROWS}) === '["${INCLUDE}"]'`);
+      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "", editing: "", output: "1" });
+      await shot(a, `changed-${w}`, "t17");
+      // no match: one line in the pane
+      press(a, "A", ["control"]);
+      await typeText(a, "zzz", same);
+      await until(a, "!!document.querySelector('[data-settings] .k-settings-pane .k-empty')");
+      expect(await a.ui("document.querySelector('.k-settings-pane .k-empty').textContent")).toBe(
+        "No matching settings",
+      );
+      expect(await a.ui(SECTION_COUNTS)).toEqual({ appearance: "", editing: "", output: "" });
+      expect(await a.ui(FRAME_FITS)).toBe("ok");
+      await shot(a, `nomatch-${w}`, "t17");
+      // the X empties it too, and the field keeps the keyboard
+      await click(a, "[data-settings-search-clear]");
+      await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);
+      expect(
+        await a.ui(`document.activeElement === document.querySelector('${SEARCH_INPUT}')`),
+      ).toBe(true);
+      expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
+      // the Project tab: the video facts are found by their words
+      await click(a, ".k-dialog-head [role=radio][data-value=project]");
+      await until(a, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
+      await click(a, SEARCH_INPUT);
+      await typeText(a, "fps");
+      await until(a, `JSON.stringify(${GROUPS}) === '["video"]'`);
+      expect(
+        await a.ui("[...document.querySelectorAll('.k-settings-pane [data-readonly]')].length"),
+      ).toBe(1);
+      // an empty field: Escape closes the dialog
+      press(a, "Escape");
+      await until(a, `document.querySelector('${SEARCH_INPUT}').value === ''`);
+      press(a, "Escape");
+      await until(a, `!${DIALOG}`);
+    },
+  );
+
+  it("a palette entry per setting, in the Settings group, opens Settings on it", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] input')");
+    await typeText(app, "size");
+    await until(
+      app,
+      "[...document.querySelectorAll('.k-palette-item')].some(e => e.textContent.includes('Interface Size'))",
+    );
+    const items = (await app.ui(
+      "[...document.querySelectorAll('.k-palette-item')].map(e => [e.querySelector('.k-palette-title').textContent, e.querySelector('.k-palette-cat').textContent])",
+    )) as [string, string][];
+    expect(items).toContainEqual(["Interface Size", "Settings"]);
+    expect(items).toContainEqual(["Run Size Limit", "Settings"]);
+    await shot(app, "palette", "t17");
+    press(app, "A", ["control"]);
+    await typeText(app, "Interface Size");
+    await until(
+      app,
+      "document.querySelector('.k-palette-item--active .k-palette-title')?.textContent === 'Interface Size'",
+    );
+    press(app, "Enter");
+    await until(app, DIALOG);
+    await until(
+      app,
+      `document.activeElement === document.querySelector('${row(UI_SCALE)} input[type=range]') || document.activeElement === document.querySelector('${row(UI_SCALE)} input')`,
+    );
+  });
+
+  it("at a 560 px wide window a segmented choice and the search line fit", async () => {
+    app = await launchApp({ size: [560, 700] });
+    await app.ui(`(() => { const api = window.__kineticTest.api;
+      api.registerStrings("en", {
+        "test.pace.title": { text: "Pace", slot: "title", note: "A settings section." },
+        "test.pace.pick.title": { text: "Pick", slot: "label", note: "A settings row." },
+        "test.pace.pick.a": { text: "Fastest", slot: "label", note: "An option." },
+        "test.pace.pick.b": { text: "Even", slot: "label", note: "An option." },
+        "test.pace.pick.c": { text: "Slowest", slot: "label", note: "An option." },
+        "test.pace.pick.d": { text: "Stopped", slot: "label", note: "An option." },
+      });
+      api.registerSettingsSection({ id: "test.pace", title: "test.pace.title", tab: "app" });
+      api.registerSetting({ id: "test.pace.pick", section: "test.pace", scope: "user",
+        kind: { type: "enum", options: [{ value: "a", title: "test.pace.pick.a" },
+          { value: "b", title: "test.pace.pick.b" }, { value: "c", title: "test.pace.pick.c" },
+          { value: "d", title: "test.pace.pick.d" }] },
+        default: "a", title: "test.pace.pick.title" });
+      return 0; })()`);
+    await app.ui("window.__kineticTest.openSettings({ settingId: 'test.pace.pick' })");
+    await until(app, `!!document.querySelector('${row("test.pace.pick")} [role=radiogroup]')`);
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    // the cut segments wear their tooltips (measured), then nothing sticks out
+    await app.settle();
+    expect(await app.ui(NO_OVERFLOW)).toBe("ok");
+    expect(await app.ui(FRAME_FITS)).toBe("ok");
+    expect(
+      await app.ui(`(() => {
+        const bar = document.querySelector('.k-settings-bar');
+        return bar.scrollWidth > bar.clientWidth ? 'bar overflows' : 'ok';
+      })()`),
+    ).toBe("ok");
+    await shot(app, "narrow-560", "t17");
+  });
 });
 
 describe("the language (plan Task 8)", () => {

@@ -710,8 +710,20 @@ textarea {
   user-select: text;
   transition: border-color var(--k-dur-fast) var(--k-ease);
 }
-.k-field-box .k-input {
+/* The input leaves room for what TextField `end` and `start` draw inside its box. */
+.k-input[data-end] {
   padding-right: calc(var(--k-control-h-sm) + var(--k-space-1));
+}
+.k-input[data-start] {
+  padding-left: calc(var(--k-space-2) + var(--k-icon-sm) + var(--k-space-2));
+}
+/* An icon at the start (TextField `start`): dim, never a target; the text starts after it. */
+.k-field-start {
+  position: absolute;
+  left: var(--k-space-2);
+  display: flex;
+  color: var(--k-faint);
+  pointer-events: none;
 }
 .k-input::placeholder {
   color: var(--k-faint);
@@ -858,7 +870,8 @@ textarea {
 .k-seg {
   display: inline-grid;
   grid-auto-flow: column;
-  grid-auto-columns: 1fr;
+  /* equal shares that may shrink below their titles (a cut title ends in an ellipsis) */
+  grid-auto-columns: minmax(0, 1fr);
   max-width: 100%;
   height: var(--k-control-h);
   padding: var(--k-line-w);
@@ -868,6 +881,7 @@ textarea {
 }
 .k-seg > .k-tip-anchor {
   display: grid;
+  min-width: 0;
 }
 .k-seg-item {
   min-width: 0;

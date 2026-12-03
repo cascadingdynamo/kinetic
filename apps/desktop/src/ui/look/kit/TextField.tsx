@@ -37,6 +37,8 @@ export interface TextFieldProps {
   reserveError?: boolean;
   /** Something drawn at the field's end, inside its box (a button that opens a list). */
   end?: ReactNode;
+  /** An icon drawn at the field's start, inside its box (a search field's magnifier). */
+  start?: ReactNode;
 }
 
 export function TextField({
@@ -55,6 +57,7 @@ export function TextField({
   describedBy,
   reserveError,
   end,
+  start,
 }: TextFieldProps) {
   const id = useId();
   const own = labelledBy === undefined;
@@ -69,6 +72,8 @@ export function TextField({
       placeholder={placeholder}
       disabled={disabled}
       maxLength={maxLength}
+      data-start={start !== undefined || undefined}
+      data-end={end !== undefined || undefined}
       {...(combobox
         ? {
             role: "combobox",
@@ -95,12 +100,17 @@ export function TextField({
           {label}
         </label>
       )}
-      {end === undefined ? (
+      {end === undefined && start === undefined ? (
         input
       ) : (
         <div className="k-field-box">
+          {start !== undefined && (
+            <span className="k-field-start" aria-hidden="true">
+              {start}
+            </span>
+          )}
           {input}
-          <span className="k-field-end">{end}</span>
+          {end !== undefined && <span className="k-field-end">{end}</span>}
         </div>
       )}
       {reserveError ? (

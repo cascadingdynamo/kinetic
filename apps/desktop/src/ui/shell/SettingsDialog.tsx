@@ -10,28 +10,59 @@
  * background, read-only until M3 brings `updateSettings`.
  * Every change applies at once (no Save); Done closes. `openSettings({ settingId })` opens on that
  * setting's section with the focus in its control.
+ * Search (Ctrl+F, the field on the ⋯ line; settings/search.ts): while the field holds a query, the
+ * pane shows what it found on the shown tab, grouped under the section titles, and each section's
+ * badge slot holds its match count; nothing found is one line in the pane. Escape in the field
+ * empties it first; the next Escape closes the dialog. Nothing moves as the query changes.
  * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
  * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
  * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
  */
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
-import { AlertIcon, ChangedIcon, CheckIcon, ErrorIcon, LockIcon, MoreIcon } from "../look/icons.js";
+import {
+  AlertIcon,
+  ChangedIcon,
+  CheckIcon,
+  CloseIcon,
+  ErrorIcon,
+  LockIcon,
+  MoreIcon,
+  SearchIcon,
+} from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { EmptyState } from "../look/kit/EmptyState.js";
 import { IconButton } from "../look/kit/IconButton.js";
 import { Menu } from "../look/kit/Menu.js";
 import { Notice } from "../look/kit/Notice.js";
 import { SectionList, type SectionListItem, sectionTabId } from "../look/kit/SectionList.js";
 import { SegmentedControl } from "../look/kit/SegmentedControl.js";
-import { Announce } from "../look/kit/VisuallyHidden.js";
+import { TextField } from "../look/kit/TextField.js";
+import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
 import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
 import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
+import {
+  isEmptyQuery,
+  matchesWords,
+  parseQuery,
+  searchSettings,
+  textsOf,
+} from "../settings/search.js";
 import { keyText, rowsOf, visibleSections } from "../settings/text.js";
 import { useStore } from "../store.js";
 
@@ -89,6 +120,8 @@ export function SettingsDialog({ open }: { open: boolean }) {
     });
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
+  const [query, setQuery] = useState("");
+  const search = useRef<HTMLInputElement | null>(null);
   const [view, setView] = useState<{ tab: Tab; section: string | undefined }>({
     tab: "app",
     section: undefined,
@@ -96,7 +129,23 @@ export function SettingsDialog({ open }: { open: boolean }) {
   // Each opening starts where it was asked to (before the first paint: nothing jumps).
   // biome-ignore lint/correctness/useExhaustiveDependencies: read once per opening
   useLayoutEffect(() => {
-    if (open) setView(openView(getSettingsTarget(), projectOpen, listSettings()));
+    if (!open) return;
+    setView(openView(getSettingsTarget(), projectOpen, listSettings()));
+    setQuery("");
+  }, [open]);
+  // Ctrl+F anywhere in the dialog: the search field, its text selected.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== "KeyF") return;
+      const input = search.current;
+      if (!input) return;
+      e.preventDefault();
+      input.focus();
+      input.select();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
   // The project closed while its tab was shown: back to App.
   useEffect(() => {
@@ -150,6 +199,9 @@ export function SettingsDialog({ open }: { open: boolean }) {
         tab={view.tab}
         section={view.section}
         onSection={(section) => setView({ tab: view.tab, section })}
+        query={query}
+        onQuery={setQuery}
+        searchRef={search}
       />
     </Dialog>
   );
@@ -159,22 +211,46 @@ function SettingsBody({
   tab,
   section,
   onSection,
+  query,
+  onQuery,
+  searchRef,
 }: {
   tab: Tab;
   section: string | undefined;
   onSection: (id: string) => void;
+  query: string;
+  onQuery: (query: string) => void;
+  searchRef: RefObject<HTMLInputElement | null>;
 }) {
   useSettingsVersion();
   const paneId = useId();
+  const pane = useRef<HTMLDivElement>(null);
+  const project = useStore((s) => s.project);
   const shown = tabView(tab, listSections(tab), listSettings());
   const current = shown.find((s) => s.section.id === section) ?? shown[0];
+  const allRows = shown.flatMap((s) => s.rows);
+  const searching = !isEmptyQuery(query);
+  const found = searchSettings(query, allRows, { isChanged });
+  const foundIds = new Set(found.ids);
+  const facts = tab === "project" ? videoFacts(project) : [];
+  const foundFacts = searching ? facts.filter((f) => factMatches(query, f)) : facts;
+  const countOf = (id: string) => (id === VIDEO ? foundFacts.length : (found.perSection[id] ?? 0));
+  const total = shown.reduce((n, s) => n + countOf(s.section.id), 0);
   const items: SectionListItem<string>[] = shown.map(({ section: s, rows }) => {
     const changed = rows.filter((d) => isChanged(d.id)).length;
+    const matches = countOf(s.id);
     return {
       value: s.id,
       title: keyText(s.title),
-      badge:
-        s.id === VIDEO
+      badge: searching
+        ? matches > 0
+          ? {
+              icon: <SearchIcon />,
+              count: matches,
+              words: t("settings.search.matches", { count: matches }),
+            }
+          : null
+        : s.id === VIDEO
           ? { icon: <LockIcon />, words: t("settings.dialog.section.locked") }
           : changed > 0
             ? {
@@ -185,10 +261,59 @@ function SettingsBody({
             : null,
     };
   });
-  const allRows = shown.flatMap((s) => s.rows);
+  // A new query starts at the top of what it found.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: on each new query
+  useLayoutEffect(() => {
+    if (pane.current) pane.current.scrollTop = 0;
+  }, [query, tab]);
+  const choose = (id: string) => {
+    onSection(id);
+    // while searching, a section is a place in the results: its group comes into view
+    if (searching)
+      pane.current
+        ?.querySelector(`[data-group="${CSS.escape(id)}"]`)
+        ?.scrollIntoView({ block: "start" });
+  };
+  let body: ReactNode;
+  if (!searching)
+    body =
+      current?.section.id === VIDEO ? (
+        <VideoRows facts={facts} />
+      ) : (
+        current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
+      );
+  else if (total === 0)
+    body = <EmptyState icon={<SearchIcon />} title={t("settings.search.none")} />;
+  else
+    body = shown.map(({ section: s, rows }) => {
+      if (countOf(s.id) === 0) return null;
+      return (
+        <section
+          key={s.id}
+          className="k-settings-group"
+          data-group={s.id}
+          aria-label={keyText(s.title)}
+        >
+          <h3 className="k-settings-group-title">{keyText(s.title)}</h3>
+          {s.id === VIDEO ? (
+            <VideoRows facts={foundFacts} />
+          ) : (
+            rows
+              .filter((d) => foundIds.has(d.id))
+              .map((def) => <SettingRow key={def.id} def={def} />)
+          )}
+        </section>
+      );
+    });
   return (
-    <div className="k-settings" data-settings data-tab={tab}>
+    <div
+      className="k-settings"
+      data-settings
+      data-tab={tab}
+      data-searching={searching || undefined}
+    >
       <div className="k-settings-bar">
+        <SearchField query={query} onQuery={onQuery} inputRef={searchRef} />
         <MoreMenu
           section={current && { title: keyText(current.section.title), rows: current.rows }}
           rows={allRows}
@@ -201,25 +326,93 @@ function SettingsBody({
               label={t("settings.dialog.sections")}
               items={items}
               value={current.section.id}
-              onChange={onSection}
+              onChange={choose}
               panel={paneId}
             />
           )}
         </div>
         <div
+          ref={pane}
           id={paneId}
           role="tabpanel"
           className="k-settings-pane"
-          data-section={current?.section.id}
-          aria-labelledby={current ? sectionTabId(paneId, current.section.id) : undefined}
+          data-section={searching ? undefined : current?.section.id}
+          aria-labelledby={
+            !searching && current ? sectionTabId(paneId, current.section.id) : undefined
+          }
+          aria-label={searching ? t("settings.search.results") : undefined}
         >
-          {current?.section.id === VIDEO ? (
-            <VideoRows />
-          ) : (
-            current?.rows.map((def) => <SettingRow key={def.id} def={def} />)
-          )}
+          {body}
         </div>
       </div>
+      <Announce>{searching ? t("settings.search.found", { count: total }) : ""}</Announce>
+    </div>
+  );
+}
+
+/**
+ * The search field, on the line under the header, left of ⋯. Escape in it empties a query (the
+ * next Escape closes the dialog); its X does the same for the pointer. The X's place is always
+ * there, so the text never moves when it comes.
+ */
+function SearchField({
+  query,
+  onQuery,
+  inputRef,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  const labelId = useId();
+  const box = useRef<HTMLDivElement>(null);
+  // the kit field owns its input: reach it once mounted, for Ctrl+F
+  useLayoutEffect(() => {
+    inputRef.current = box.current?.querySelector("input") ?? null;
+    return () => {
+      inputRef.current = null;
+    };
+  }, [inputRef]);
+  return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: it hears Escape from the field it holds
+    <div
+      ref={box}
+      className="k-settings-search"
+      data-settings-search
+      onKeyDown={(e) => {
+        if (e.key !== "Escape" || query === "" || e.defaultPrevented) return;
+        e.preventDefault();
+        e.stopPropagation();
+        onQuery("");
+      }}
+    >
+      <VisuallyHidden id={labelId}>{t("settings.search.label")}</VisuallyHidden>
+      <TextField
+        label={t("settings.search.label")}
+        labelledBy={labelId}
+        value={query}
+        onChange={onQuery}
+        placeholder={t("settings.search.placeholder")}
+        maxLength={200}
+        start={<SearchIcon size="sm" />}
+        end={
+          <span className="k-settings-search-clear">
+            {query !== "" && (
+              <IconButton
+                size="sm"
+                icon={<CloseIcon size="sm" />}
+                label={t("settings.search.clear")}
+                tooltip={false}
+                data-settings-search-clear
+                onClick={() => {
+                  onQuery("");
+                  inputRef.current?.focus();
+                }}
+              />
+            )}
+          </span>
+        }
+      />
     </div>
   );
 }
@@ -347,36 +540,78 @@ function FooterSaid({ said, onUndone }: { said: Said; onUndone: () => void }) {
   );
 }
 
-/** The project's video facts, read-only until M3 (`updateSettings`). */
-function VideoRows() {
-  const project = useStore((s) => s.project);
+/** One of the project's video facts: its label key, its label and its value in words. */
+interface VideoFact {
+  id: string;
+  titleKey: string;
+  label: string;
+  value: string;
+  /** A colour swatch before the value (the background). */
+  swatch?: string;
+}
+
+/** The project's video facts, read-only until M3 (`updateSettings`); none without a project. */
+function videoFacts(project: ReturnType<typeof useStore.getState>["project"]): VideoFact[] {
   const settings = (project?.load.project as { settings?: Record<string, unknown> } | undefined)
     ?.settings;
-  if (!project || !settings) return null;
+  if (!project || !settings) return [];
   const num = (k: string) => (typeof settings[k] === "number" ? (settings[k] as number) : 0);
   const background = typeof settings.background === "string" ? settings.background : "";
+  return [
+    {
+      id: "size",
+      titleKey: "settings.video.size.title",
+      label: t("settings.video.size.title"),
+      value: t("settings.video.size.value", {
+        // sizes read as 1920 × 1080, never with a thousands separator
+        width: String(num("width")),
+        height: String(num("height")),
+      }),
+    },
+    {
+      id: "fps",
+      titleKey: "settings.video.fps.title",
+      label: t("settings.video.fps.title"),
+      value: t("settings.video.fps.value", { fps: project.fps }),
+    },
+    {
+      id: "duration",
+      titleKey: "settings.video.duration.title",
+      label: t("settings.video.duration.title"),
+      value: t("settings.video.duration.value", {
+        frames: project.durationFrames,
+        time: formatTime(project.durationFrames, project.fps),
+      }),
+    },
+    {
+      id: "background",
+      titleKey: "settings.video.background.title",
+      label: t("settings.video.background.title"),
+      value: userText(background),
+      swatch: background,
+    },
+  ];
+}
+
+/** A video fact is found by its label (shown and English) and its value; no filter finds it
+    (none is a setting: never changed, never applied after a restart, never an extension's). */
+function factMatches(query: string, fact: VideoFact): boolean {
+  const q = parseQuery(query);
+  if (q.changed || q.restart || q.owners.length > 0) return false;
+  return matchesWords(q.words, [fact.label, ...textsOf(fact.titleKey), fact.value]);
+}
+
+function VideoRows({ facts }: { facts: readonly VideoFact[] }) {
   return (
     <>
-      <ReadOnlyRow label={t("settings.video.size.title")}>
-        {t("settings.video.size.value", {
-          // sizes read as 1920 × 1080, never with a thousands separator
-          width: String(num("width")),
-          height: String(num("height")),
-        })}
-      </ReadOnlyRow>
-      <ReadOnlyRow label={t("settings.video.fps.title")}>
-        {t("settings.video.fps.value", { fps: project.fps })}
-      </ReadOnlyRow>
-      <ReadOnlyRow label={t("settings.video.duration.title")}>
-        {t("settings.video.duration.value", {
-          frames: project.durationFrames,
-          time: formatTime(project.durationFrames, project.fps),
-        })}
-      </ReadOnlyRow>
-      <ReadOnlyRow label={t("settings.video.background.title")}>
-        <span className="k-settings-swatch" style={{ backgroundColor: background }} />
-        {userText(background)}
-      </ReadOnlyRow>
+      {facts.map((f) => (
+        <ReadOnlyRow key={f.id} label={f.label}>
+          {f.swatch !== undefined && (
+            <span className="k-settings-swatch" style={{ backgroundColor: f.swatch }} />
+          )}
+          {f.value}
+        </ReadOnlyRow>
+      ))}
     </>
   );
 }

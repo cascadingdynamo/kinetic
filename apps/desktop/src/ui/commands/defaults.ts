@@ -2,7 +2,9 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { registerSettingCommands } from "../settings/palette.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
+import { useStore } from "../store.js";
 import { openSettings, setOverlay, toggleOverlay } from "./overlays.js";
 import { type Command, registerCommand } from "./registry.js";
 
@@ -95,6 +97,13 @@ export function registerDefaultCommands(): () => void {
     },
   ];
   const offs = defs.map(registerCommand);
+  // one palette entry per setting (Settings group), following the registry
+  offs.push(
+    registerSettingCommands({
+      category: "Settings",
+      projectOpen: () => useStore.getState().project !== null,
+    }),
+  );
   return () => {
     for (const off of offs) off();
   };
