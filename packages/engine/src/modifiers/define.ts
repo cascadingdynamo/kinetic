@@ -20,10 +20,18 @@ export type ApplyFn<P> = (
   env: ModifierEnv,
 ) => void;
 
+/**
+ * How far, in frame pixels, the effect can reach past what it is given (and so how far outside
+ * the frame the clip must still be drawn for the effect to be right at the frame's edges).
+ */
+export type MarginFn<P> = (props: P) => number;
+
 export interface ModifierDef<P> {
   type: string;
   props: Record<string, PropDef>;
   apply: ApplyFn<P>;
+  /** Absent: 0. */
+  margin?: MarginFn<P>;
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: registry holds modifiers of heterogeneous prop types
@@ -33,6 +41,7 @@ export function defineModifier<P>(def: {
   type: string;
   props: Record<string, PropDef>;
   apply: ApplyFn<P>;
+  margin?: MarginFn<P>;
 }): ModifierDef<P> {
   if (!/^[A-Z][A-Za-z0-9]*$/.test(def.type)) {
     throw new Error(`Modifier type "${def.type}" must be PascalCase (/^[A-Z][A-Za-z0-9]*$/)`);
@@ -48,5 +57,10 @@ export function defineModifier<P>(def: {
   if (typeof def.apply !== "function") {
     throw new Error(`Modifier "${def.type}": apply must be a function`);
   }
-  return { type: def.type, props: def.props, apply: def.apply };
+  if (def.margin !== undefined && typeof def.margin !== "function") {
+    throw new Error(`Modifier "${def.type}": margin must be a function`);
+  }
+  const out: ModifierDef<P> = { type: def.type, props: def.props, apply: def.apply };
+  if (def.margin) out.margin = def.margin;
+  return out;
 }

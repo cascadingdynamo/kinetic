@@ -29,7 +29,9 @@ const flagsExample = join(here, "..", "fixtures", "v2-flags");
 /**
  * Modifiers (top row, then bottom): 5 a Shadow with keyframed x, over a square whose Shadow and
  * Blur are off; 15 a Blur, same square; 25 a Caption with a Shadow; 35 a Shadow then Blur stack,
- * over a turned and scaled square with a Shadow. The fixture uses the shared test font.
+ * over a turned and scaled square with a Shadow; 45 a Blur on a rect larger than the frame (no
+ * faded edge); 55 a Shadow on a square half above the frame (its off-frame half still casts).
+ * The fixture uses the shared test font.
  */
 const modifiersExample = fixtureWithFont("modifiers");
 const machine = machineId(GOLDEN_SALT);
@@ -59,7 +61,7 @@ const write = (file: string, bytes: Buffer) => {
 const SETS = [
   { name: "hello-short", dir: example, frames: FRAMES },
   { name: "v2-flags", dir: flagsExample, frames: [10] },
-  { name: "modifiers", dir: modifiersExample.dir, frames: [5, 15, 25, 35] },
+  { name: "modifiers", dir: modifiersExample.dir, frames: [5, 15, 25, 35, 45, 55] },
 ];
 for (const set of SETS) {
   describe(`${set.name} golden frames`, () => {

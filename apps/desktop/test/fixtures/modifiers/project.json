@@ -4,7 +4,7 @@
     "width": 540,
     "height": 960,
     "fps": 30,
-    "durationFrames": 40,
+    "durationFrames": 60,
     "background": "#e8e4dc"
   },
   "assets": [
@@ -144,6 +144,55 @@
               "type": "Blur",
               "props": {
                 "radius": 10
+              }
+            }
+          ]
+        },
+        {
+          "id": "oversized",
+          "component": "Rect",
+          "from": 40,
+          "duration": 10,
+          "props": {
+            "w": 800,
+            "h": 1200,
+            "fill": "#3355ff",
+            "radius": 0
+          },
+          "modifiers": [
+            {
+              "id": "b6",
+              "type": "Blur",
+              "props": {
+                "radius": 30
+              }
+            }
+          ]
+        },
+        {
+          "id": "half-off",
+          "component": "Rect",
+          "from": 50,
+          "duration": 10,
+          "props": {
+            "w": 300,
+            "h": 300,
+            "fill": "#3355ff",
+            "radius": 24
+          },
+          "transform": {
+            "y": -480
+          },
+          "modifiers": [
+            {
+              "id": "s7",
+              "type": "Shadow",
+              "props": {
+                "color": "#000000",
+                "blur": 16,
+                "x": 80,
+                "y": 80,
+                "opacity": 0.8
               }
             }
           ]

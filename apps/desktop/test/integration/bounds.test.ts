@@ -1,6 +1,6 @@
 /**
- * Component bounds and modifiers through the real render path (RenderHost → worker): a
- * component's declared bounds match what it draws, and a disabled modifier draws nothing.
+ * Component bounds through the real render path (RenderHost → worker): a component's declared
+ * bounds match what it draws, stay put while text is retyped, and are left out for failed clips.
  */
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,11 +9,10 @@ import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Driver, startDriver } from "./electron-harness.js";
-import { fixtureWithFont } from "./fixture-with-font.js";
+import { inkRect } from "./png-measure.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const example = join(here, "..", "..", "..", "..", "examples", "hello-short");
-const modifiersFixture = fixtureWithFont("modifiers");
 
 interface Rendered {
   png: string;
@@ -31,27 +30,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await d?.quit();
   if (tmp) rmSync(tmp, { recursive: true, force: true });
-  modifiersFixture.dispose();
 });
-
-/** The smallest rect (pixel edges) holding every pixel `hit` accepts. */
-function inkRect(png: PNG, hit: (r: number, g: number, b: number) => boolean) {
-  let x0 = Number.POSITIVE_INFINITY;
-  let y0 = Number.POSITIVE_INFINITY;
-  let x1 = Number.NEGATIVE_INFINITY;
-  let y1 = Number.NEGATIVE_INFINITY;
-  for (let y = 0; y < png.height; y++) {
-    for (let x = 0; x < png.width; x++) {
-      const i = (y * png.width + x) * 4;
-      if (!hit(png.data[i] ?? 0, png.data[i + 1] ?? 0, png.data[i + 2] ?? 0)) continue;
-      x0 = Math.min(x0, x);
-      y0 = Math.min(y0, y);
-      x1 = Math.max(x1, x + 1);
-      y1 = Math.max(y1, y + 1);
-    }
-  }
-  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
-}
 
 /** A project folder in tmp: the example's components and font, and these clips. */
 function titleProject(name: string, clips: object[], extraComponents: Record<string, string> = {}) {
@@ -145,42 +124,5 @@ describe("component bounds", () => {
     const r = await d.call<Rendered>({ cmd: "render", dir, frame: LANDED });
     expect(r.clipErrors).toMatchObject([{ clipId: "bad", kind: "draw-threw" }]);
     expect(Object.keys(r.bounds)).toEqual(["title"]);
-  });
-});
-
-describe("modifiers", () => {
-  it("a disabled modifier draws nothing outside its clip", async () => {
-    // The lower square (150..390 × 560..800) has a Shadow and a Blur, both off.
-    for (const frame of [5, 15]) {
-      const r = await d.call<Rendered>({ cmd: "render", dir: modifiersFixture.dir, frame });
-      expect(r.problems).toEqual([]);
-      expect(r.clipErrors).toEqual([]);
-      expect(r.bounds).toMatchObject({ plain: { x: 150, y: 360, width: 240, height: 240 } });
-      const png = PNG.sync.read(Buffer.from(r.png, "base64"));
-      const fill = inkRect(png, (red, g, b) => red > 200 && g < 150 && b < 100);
-      expect(fill).toEqual({ x: 150, y: 560, width: 240, height: 240 });
-      // Below and beside the square: background only (#e8e4dc).
-      let off = 0;
-      for (let y = 800; y < 960; y++) {
-        for (let x = 0; x < 540; x++) {
-          const i = (y * 540 + x) * 4;
-          if (png.data[i] !== 0xe8 || png.data[i + 1] !== 0xe4 || png.data[i + 2] !== 0xdc) off++;
-        }
-      }
-      expect(off).toBe(0);
-    }
-  });
-
-  it("every frame stays opaque: no part-transparent row under a clip drawn after a shadow", async () => {
-    // Chromium leaves a part-transparent row along the bottom edge of a path drawn after a
-    // blurred path shadow on the same canvas. Modifiers draw the clip from a layer, which avoids
-    // it; here the shadowed clip is drawn first and a square follows (frame 5).
-    for (const frame of [5, 15, 25, 35]) {
-      const r = await d.call<Rendered>({ cmd: "render", dir: modifiersFixture.dir, frame });
-      const png = PNG.sync.read(Buffer.from(r.png, "base64"));
-      let clear = 0;
-      for (let i = 3; i < png.data.length; i += 4) if (png.data[i] !== 255) clear++;
-      expect(clear, `frame ${frame}`).toBe(0);
-    }
   });
 });

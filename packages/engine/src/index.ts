@@ -21,10 +21,17 @@ export {
   type Keyframe,
   resolveAnimatable,
 } from "./keyframes.js";
-export { createLayerPool, type Layer, type LayerFactory, type LayerPool } from "./layers.js";
+export {
+  createLayerPool,
+  type Layer,
+  type LayerFactory,
+  type LayerPool,
+  type PooledLayer,
+} from "./layers.js";
 export {
   type ApplyFn,
   defineModifier,
+  type MarginFn,
   type ModifierDef,
   type ModifierEnv,
   type ModifierRegistry,

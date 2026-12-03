@@ -5,7 +5,7 @@ import {
   MissingAssetError,
 } from "./component.js";
 import { ease } from "./easing.js";
-import type { LayerPool } from "./layers.js";
+import type { LayerPool, PooledLayer } from "./layers.js";
 import type { ModifierDef, ModifierRegistry } from "./modifiers/define.js";
 import { BUILTIN_MODIFIERS } from "./modifiers/registry.js";
 import { defaultProps } from "./props.js";
@@ -207,13 +207,25 @@ function layerEnv(env: Env, ctx: OffscreenCanvasRenderingContext2D): Env {
   return { ...env, real: ctx, guarded: guardCtx(ctx, counter), counter };
 }
 
-/** Runs fn on a cleared layer, inside its own save/restore. */
-function onLayer(target: Env, list: DrawList, fn: () => void): void {
+/** Runs fn on a layer cleared whole (an earlier, larger use may have left pixels), in its own scope. */
+function onLayer(target: Env, layer: PooledLayer, fn: () => void): void {
   scoped(target, () => {
     target.real.setTransform(1, 0, 0, 1, 0, 0);
-    target.real.clearRect(0, 0, list.width, list.height);
+    target.real.clearRect(0, 0, layer.width, layer.height);
     fn();
   });
+}
+
+/** A modifier's margin, run like its apply; anything but a finite number ≥ 0 counts as 0. */
+function marginOf(
+  // biome-ignore lint/suspicious/noExplicitAny: props were resolved against this def's own PropDefs
+  def: ModifierDef<any>,
+  props: Record<string, unknown>,
+): number {
+  const fn = def.margin;
+  if (!fn) return 0;
+  const m: unknown = withSandbox(() => fn(deepFreeze(structuredClone(props))));
+  return typeof m === "number" && Number.isFinite(m) && m > 0 ? Math.ceil(m) : 0;
 }
 
 /** Runs a modifier like a draw: guarded context, sandbox, no Promise. */
@@ -233,7 +245,10 @@ function runApply(
 /**
  * A clip with modifiers: drawn (with its transform) into layer 0, then each modifier draws the
  * layer so far onto the next one, in list order (the first is innermost), the last onto the
- * frame. Two layers take turns, so a stack of any length needs two.
+ * frame. Two layers take turns, so a stack of any length needs two. Layers are the frame plus
+ * the stack's summed margin on every side, so parts of the clip just outside the frame still
+ * feed a blur or a shadow at the frame's edges: the clip is drawn shifted in by the margin, and
+ * the last layer lands on the frame shifted back.
  */
 function drawWithModifiers(item: DrawItem, env: Env): void {
   const mods = (item.modifiers ?? []).flatMap((m) => {
@@ -247,25 +262,31 @@ function drawWithModifiers(item: DrawItem, env: Env): void {
   }
   const { layers, list } = env;
   if (!layers) throw new NoLayersError();
+  const margin = mods.reduce((sum, { def, props }) => sum + marginOf(def, props), 0);
+  const w = list.width + 2 * margin;
+  const h = list.height + 2 * margin;
   // Slot 1 only when the stack has more than one modifier.
-  const slots = mods.length > 1 ? [0, 1] : [0];
-  const taken = slots.map((slot) => layers.layer(slot, list.width, list.height));
+  const taken = (mods.length > 1 ? [0, 1] : [0]).map((slot) => layers.layer(slot, w, h));
   const envs = taken.map((l) => layerEnv(env, l.ctx));
   const first = envs[0] as Env;
-  onLayer(first, list, () => {
+  onLayer(first, taken[0] as PooledLayer, () => {
+    if (margin > 0) first.real.translate(margin, margin);
     applyTransform(first.real, item.transform);
     drawNamed(item.component, item.props, item, first);
   });
   let cur = 0;
   mods.forEach(({ def, props }, i) => {
-    const src = (taken[cur] as { canvas: CanvasImageSource }).canvas;
+    const src = (taken[cur] as PooledLayer).canvas;
     if (i === mods.length - 1) {
-      scoped(env, () => runApply(def, props, src, env));
+      scoped(env, () => {
+        if (margin > 0) env.real.translate(-margin, -margin);
+        runApply(def, props, src, env);
+      });
       return;
     }
     const next = 1 - cur;
     const target = envs[next] as Env;
-    onLayer(target, list, () => runApply(def, props, src, target));
+    onLayer(target, taken[next] as PooledLayer, () => runApply(def, props, src, target));
     cur = next;
   });
 }

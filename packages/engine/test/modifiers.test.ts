@@ -48,11 +48,11 @@ function item(modifiers?: DrawItem["modifiers"]): DrawItem {
 
 /** Fake layers: each a recording context with a marker canvas, made on demand. */
 function fakeLayers() {
-  const made: { canvas: { layer: number }; calls: Call[] }[] = [];
-  const pool = createLayerPool((): Layer => {
+  const made: { canvas: { layer: number }; calls: Call[]; size: [number, number] }[] = [];
+  const pool = createLayerPool((w, h): Layer => {
     const f = fakeCtx();
     const canvas = { layer: made.length };
-    made.push({ canvas, calls: f.calls });
+    made.push({ canvas, calls: f.calls, size: [w, h] });
     return { canvas: canvas as unknown as CanvasImageSource, ctx: f.ctx };
   });
   return { pool, made };
@@ -152,6 +152,70 @@ describe("built-in modifiers", () => {
     ]);
   });
 
+  it("each built-in says how far past the clip its effect reaches", () => {
+    // Measured in Chromium: a shadow blur reaches ~1.45 × blur, a blur filter ~2.75 × radius.
+    expect(getModifier("Shadow")?.margin?.({ blur: 12, x: 4, y: -6 })).toBe(24);
+    expect(getModifier("Shadow")?.margin?.({ blur: 0, x: 0, y: 0 })).toBe(0);
+    expect(getModifier("Blur")?.margin?.({ radius: 7 })).toBe(21);
+  });
+
+  it("layers are padded by the chain's summed margin, so off-frame parts are kept", () => {
+    const { calls, made } = draw([
+      item([
+        { type: "Shadow", props: { color: "#000000", blur: 12, x: 4, y: -6, opacity: 1 } },
+        { type: "Blur", props: { radius: 7 } },
+      ]),
+    ]);
+    const m = 24 + 21;
+    expect(made.map((l) => l.size)).toEqual([
+      [W + 2 * m, H + 2 * m],
+      [W + 2 * m, H + 2 * m],
+    ]);
+    // The clip is drawn shifted by the margin, before its own transform; layers clear whole.
+    const layer0 = made[0]?.calls ?? [];
+    expect(ops(layer0, "clearRect")[0]?.args).toEqual([0, 0, W + 2 * m, H + 2 * m]);
+    expect(ops(layer0, "translate")[0]?.args).toEqual([m, m]);
+    // The last layer lands on the frame shifted back.
+    const back = ops(calls, "translate", "drawImage").map((c) => [c.op, ...c.args]);
+    expect(back).toEqual([
+      ["translate", -m, -m],
+      ["drawImage", { layer: 1 }, 0, 0],
+    ]);
+  });
+
+  it("a modifier without margin gets none: frame-sized layers, no shift", () => {
+    const plain = defineModifier({
+      type: "Plain",
+      props: {},
+      apply: (dst, src) => dst.drawImage(src, 0, 0),
+    });
+    const { calls, made } = draw(
+      [item([{ type: "Plain", props: {} }])],
+      new Map([["Plain", plain]]),
+    );
+    expect(made.map((l) => l.size)).toEqual([[W, H]]);
+    expect(ops(calls, "translate")).toEqual([]);
+  });
+
+  it("defineModifier rejects a margin that is not a function", () => {
+    expect(() =>
+      defineModifier({ type: "M", props: {}, apply: () => {}, margin: 3 as never }),
+    ).toThrow(/margin/);
+  });
+
+  it("the pool keeps a layer while it is big enough and remakes it only to grow", () => {
+    const { pool, made } = fakeLayers();
+    const a = pool.layer(0, 100, 100);
+    expect(pool.layer(0, 80, 90)).toBe(a);
+    const b = pool.layer(0, 120, 90);
+    expect(b).not.toBe(a);
+    expect(made.map((l) => l.size)).toEqual([
+      [100, 100],
+      [120, 100],
+    ]);
+    expect([b.width, b.height]).toEqual([120, 100]);
+  });
+
   it("a clip without modifiers uses no layer", () => {
     const { calls, made } = draw([item()]);
     expect(made).toEqual([]);
@@ -194,6 +258,7 @@ describe("built-in modifiers", () => {
   });
 
   it("layers are reused across clips and frames", () => {
+    // The larger margin comes first, so the layer never has to grow.
     const { pool, made } = fakeLayers();
     const run = () =>
       renderFrame(
@@ -203,8 +268,8 @@ describe("built-in modifiers", () => {
           height: H,
           background: "#000000",
           items: [
-            item([{ type: "Blur", props: { radius: 2 } }]),
             item([{ type: "Blur", props: { radius: 3 } }]),
+            item([{ type: "Blur", props: { radius: 2 } }]),
           ],
         },
         fakeCtx().ctx,
