@@ -20,7 +20,7 @@
  */
 
 import { ipcMessage } from "../../../shared/project-error.js";
-import { type Command, registerCommand } from "../../commands/registry.js";
+import { type Command, getCommands, registerCommand, runCommand } from "../../commands/registry.js";
 import { appendOutput } from "../../output/log.js";
 import { appFits, type ZoneApp, zoneApps } from "../../safe-zones/apps.js";
 import { subscribeZoneSets, zoneSetFile, zoneSets } from "../../safe-zones/library.js";
@@ -123,6 +123,16 @@ function libraryCommands(): Command[] {
 }
 
 const chosen = () => hasProject() && chosenZoneApp() !== null;
+
+/**
+ * Runs a chooser item's command. The chooser's list is frozen while it is open, so a set whose
+ * file left the library during a slow read keeps its row after its command is gone: choosing that
+ * row does nothing (runCommand would reject for an id that isn't registered).
+ */
+export async function runZoneCommand(id: string): Promise<void> {
+  if (!getCommands().some((c) => c.id === id)) return;
+  await runCommand(id);
+}
 
 export function registerSafeZoneCommands(): () => void {
   const fixed: Command[] = [

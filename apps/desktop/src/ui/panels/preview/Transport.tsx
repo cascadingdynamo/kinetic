@@ -32,7 +32,7 @@ import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
 import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
-import { currentZoneApps } from "./safe-zones.js";
+import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
 import { SAFE_ZONES, safeZonesMenu } from "./safe-zones-menu.js";
 
 /** How long a chooser waits for its fresh list before it opens anyway (it updates when it comes). */
@@ -242,7 +242,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
     showOptional,
     video: { width, height },
     folderIcon: <FolderIcon />,
-    run: (id) => void runCommand(id),
+    run: (id) => void runZoneCommand(id),
   });
 
   return (

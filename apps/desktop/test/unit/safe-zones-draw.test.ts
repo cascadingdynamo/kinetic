@@ -23,6 +23,8 @@ import {
   worstOverViewers,
 } from "../../src/shared/safe-zones/core.js";
 import type { ZoneSet } from "../../src/shared/safe-zones/schema.js";
+import { registerCommand } from "../../src/ui/commands/registry.js";
+import { runZoneCommand } from "../../src/ui/panels/preview/safe-zones.js";
 import { zoneDrawing } from "../../src/ui/panels/preview/safe-zones-draw.js";
 import { safeZonesMenu } from "../../src/ui/panels/preview/safe-zones-menu.js";
 import { appFits, appViewers, unfitReason, zoneApps } from "../../src/ui/safe-zones/apps.js";
@@ -513,5 +515,32 @@ describe("the chooser's menu (safeZonesMenu)", () => {
       "view.safeZones.showOptional",
       "view.safeZones.showFolder",
     ]);
+  });
+});
+
+describe("a chooser item whose command has gone (runZoneCommand)", () => {
+  // The chooser's list is frozen while it is open (Task 14 review L1). A set whose file leaves the
+  // library during a slow read keeps its row, but its command is no longer registered.
+  it("does nothing and never rejects", async () => {
+    await expect(runZoneCommand("view.safeZones.set.user.gone")).resolves.toBeUndefined();
+  });
+
+  it("still runs a command that is registered", async () => {
+    let ran = 0;
+    const off = registerCommand({
+      id: "test.safeZones.registered",
+      title: "Registered",
+      category: "View",
+      menu: false,
+      run: () => {
+        ran++;
+      },
+    });
+    try {
+      await runZoneCommand("test.safeZones.registered");
+      expect(ran).toBe(1);
+    } finally {
+      off();
+    }
   });
 });
