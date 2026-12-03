@@ -3,6 +3,8 @@
  * palette (Ctrl+K) and later the AI all run commands from here, so one action has one name,
  * one shortcut and one implementation.
  */
+
+import { sendDiag } from "../diagnostics.js";
 import { focusedByKeyboard } from "../look/kit/focus-modality.js";
 import { canonicalShortcut, eventToShortcut } from "./keys.js";
 
@@ -65,10 +67,62 @@ function changed() {
   for (const l of listeners) l();
 }
 
-/** Registers a command; returns a function that removes it again. */
+/** The registration token of each command id: an old unregister never removes a newer one. */
+const tokens = new Map<string, object>();
+/** Commands whose keys give way to Kinetic's own (an extension's: `registerExtensionCommand`). */
+const yielding = new WeakSet<Command>();
+
+function keyOf(shortcut: string | undefined): string | undefined {
+  return shortcut === undefined ? undefined : canonicalShortcut(shortcut);
+}
+
+/** `holder` without `key`: its copy takes its place, with the shortcut gone from what it shows. */
+function takeKey(holder: Command, key: string): void {
+  const { shortcut, altShortcuts, ...rest } = holder;
+  const copy: Command = {
+    ...rest,
+    ...(shortcut !== undefined && keyOf(shortcut) !== key ? { shortcut } : {}),
+    ...(altShortcuts
+      ? { altShortcuts: altShortcuts.filter((k) => canonicalShortcut(k) !== key) }
+      : {}),
+  };
+  yielding.add(copy);
+  commands.set(holder.id, copy);
+  for (const [k, c] of byShortcut) if (c === holder) byShortcut.set(k, copy);
+  byShortcut.delete(key);
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg: "an extension's shortcut was taken by a built-in command",
+      data: { command: holder.id, shortcut: key },
+    },
+  });
+}
+
+/** Registers a command; returns a function that removes it again. A shortcut that is reserved or
+    already bound throws. */
 export function registerCommand(c: Command): () => void {
+  return register(c, false);
+}
+
+/**
+ * An extension's command (the extension API): as `registerCommand`, but its keys give way to
+ * Kinetic's own. A built-in command registered later with the same key takes it (the Dock's
+ * commands register when it mounts, after the extensions start), so an extension can never stop
+ * the shell from starting; its command still runs from the menus and the palette.
+ */
+export function registerExtensionCommand(c: Command): () => void {
+  return register(c, true);
+}
+
+function register(c: Command, yields: boolean): () => void {
+  const opts = { yields };
   if (commands.has(c.id)) throw new Error(`Command "${c.id}" is already registered`);
   const keys: string[] = [];
+  const taken: { key: string; holder: Command }[] = [];
   for (const shortcut of [
     ...(c.shortcut !== undefined ? [c.shortcut] : []),
     ...(c.altShortcuts ?? []),
@@ -78,18 +132,26 @@ export function registerCommand(c: Command): () => void {
       throw new Error(`Shortcut "${shortcut}" is reserved and cannot be bound (command "${c.id}")`);
     }
     const holder = byShortcut.get(key) ?? (keys.includes(key) ? c : undefined);
-    if (holder) {
+    if (holder && !(holder !== c && !opts.yields && yielding.has(holder))) {
       throw new Error(`Shortcut "${shortcut}" for "${c.id}" is already bound to "${holder.id}"`);
     }
+    if (holder) taken.push({ key, holder });
     keys.push(key);
   }
+  for (const { key, holder } of taken) takeKey(commands.get(holder.id) ?? holder, key);
+  const token = {};
+  tokens.set(c.id, token);
   commands.set(c.id, c);
+  if (opts.yields) yielding.add(c);
   for (const key of keys) byShortcut.set(key, c);
   changed();
   return () => {
-    if (commands.get(c.id) !== c) return;
+    if (tokens.get(c.id) !== token) return;
+    const current = commands.get(c.id);
+    tokens.delete(c.id);
     commands.delete(c.id);
-    for (const key of keys) if (byShortcut.get(key) === c) byShortcut.delete(key);
+    for (const [key, held] of byShortcut)
+      if (held === current || held === c) byShortcut.delete(key);
     changed();
   };
 }

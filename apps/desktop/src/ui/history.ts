@@ -14,6 +14,7 @@
  */
 import type { OperationCall } from "@kinetic/project";
 import { projectWriteText } from "../shared/project-write.js";
+import { notifyAll } from "./listeners.js";
 import { appendOutput } from "./output/log.js";
 import { useStore } from "./store.js";
 
@@ -39,7 +40,7 @@ const listeners = new Set<() => void>();
 const appliedListeners = new Set<(call: OperationCall) => void>();
 
 function changed(): void {
-  for (const l of [...listeners]) l();
+  notifyAll(listeners, "history");
 }
 
 /** Runs `job` after every change asked for before it. */
@@ -70,7 +71,7 @@ async function apply(call: OperationCall, mine: number): Promise<OperationCall |
   }
   if (mine === era) {
     latestWrite = Math.max(latestWrite, r.write);
-    for (const l of [...appliedListeners]) l(call);
+    notifyAll(appliedListeners, "history applied", call);
   }
   return r.inverse;
 }

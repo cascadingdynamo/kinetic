@@ -30,11 +30,16 @@ const copyText = async () => {};
 function everything(api: KineticApi, id: string) {
   api.registerPanel({
     id: `${id}.panel`,
-    title: text(id),
+    title: text(api, "Panel"),
     component: View,
     defaultPlacement: "right",
   });
-  api.registerCommand({ id: `${id}.cmd`, title: text(id), category: "View", run: () => {} });
+  api.registerCommand({
+    id: `${id}.cmd`,
+    title: text(api, "Command"),
+    category: "View",
+    run: () => {},
+  });
   api.registerCheckSource({
     id: `${id}.src`,
     get: () => [{ severity: "warning", message: id }],
@@ -73,7 +78,7 @@ describe("api.activate", () => {
     expect(has("broken")).toEqual(none);
     expect(has("fine")).toEqual(all);
     expect(useStore.getState().toasts).toMatchObject([
-      { text: "“Broken” didn't start: no luck", tone: "warn" },
+      { text: "“Broken” didn't start; Output says why", tone: "warn" },
     ]);
   });
 
@@ -119,7 +124,7 @@ describe("api.activate", () => {
     expect(has("late")).toEqual(none);
     expect(has("fine")).toEqual(all);
     expect(useStore.getState().toasts).toMatchObject([
-      { text: "“Late” didn't start: too late", tone: "warn" },
+      { text: "“Late” didn't start; Output says why", tone: "warn" },
     ]);
   });
 
@@ -133,7 +138,7 @@ describe("api.activate", () => {
         activate(api) {
           api.registerCommand({
             id: `greedy${shortcut.length}.undo`,
-            title: text("Mine"),
+            title: text(api, "Mine"),
             category: "View",
             shortcut,
             run: () => {},

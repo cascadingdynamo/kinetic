@@ -5,6 +5,7 @@
  */
 import { sendDiag } from "../diagnostics.js";
 import type { ApiCheck, ApiCheckCounts, ApiCheckSource } from "../extension-api/index.js";
+import { notifyAll } from "../listeners.js";
 
 export type CheckEntry = ApiCheck & { readonly sourceId: string };
 
@@ -14,7 +15,7 @@ let version = 0;
 
 function changed() {
   version++;
-  for (const l of listeners) l();
+  notifyAll(listeners, "checks");
 }
 
 /** Registers a source; returns a function that removes it (a no-op once it is gone). */
@@ -79,6 +80,11 @@ function current() {
 }
 
 /** Every source's checks, in registration order. The same array while nothing changed. */
+/** The ids of the registered sources. */
+export function checkSourceIds(): string[] {
+  return [...sources.keys()];
+}
+
 export function listChecks(): readonly CheckEntry[] {
   return current().list;
 }

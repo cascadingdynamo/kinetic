@@ -34,7 +34,7 @@ describe('api.runCommand("window.show.<panelId>")', () => {
     offs.push(
       api.registerPanel({
         id: "ext.shown",
-        title: text("Shown"),
+        title: text(api, "Shown"),
         component: () => null,
         defaultPlacement: "right",
       }),

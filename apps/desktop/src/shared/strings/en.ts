@@ -379,6 +379,11 @@ export const en = {
     slot: "errorFix",
     note: "Follows a failed write of Kinetic's own settings file (an import, or its undo).",
   },
+  "extensions.failed": {
+    text: "“{extension}” didn't start; Output says why",
+    slot: "toast",
+    note: "Warning toast when an extension fails to start; {extension} is its name (or its id). Why it failed is a line in the Output panel.",
+  },
   // In-tree extensions (each under its owner id, read through api.t)
   "check-count.status.pass": {
     text: "All checks pass",

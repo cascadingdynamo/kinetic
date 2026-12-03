@@ -76,6 +76,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   'extension-api/host.ts: throw new Error(`${what} must be one of ${list.join(", ")}`);':
     EXTENSION_ERROR,
+  "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as ApiText;":
+    "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,
@@ -159,7 +161,6 @@ const NOT_YET_SWEPT: Record<string, number> = {
   // category of Export Settings… and Import Settings…; categories are swept in Task 19
   "commands/defaults.ts": 14,
   "commands/project.ts": 8,
-  "extension-api/host.ts": 1,
   "extensions/check-count/index.ts": 1,
   "extensions/sandbox-status/index.ts": 1,
   // drag and dock (v0.7.0, merged in plan Task 13): the tab Close name, the move menus' place

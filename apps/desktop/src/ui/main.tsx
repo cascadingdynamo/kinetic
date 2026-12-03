@@ -5,7 +5,7 @@ import "./look/index.css";
 import { createElement, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { registerDefaultCommands } from "./commands/defaults.js";
-import { installUiDiagnostics } from "./diagnostics.js";
+import { installUiDiagnostics, sendDiag } from "./diagnostics.js";
 import { activateExtensions, createKineticApi } from "./extension-api/host.js";
 import { BUILT_IN_EXTENSIONS } from "./extensions/index.js";
 import { ErrorIcon } from "./look/icons.js";
@@ -21,6 +21,7 @@ import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
+import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { useStore } from "./store.js";
@@ -52,7 +53,11 @@ exposeForTests("__kineticTest", {
   /** Registered panels (id, and the reason when one opts out of the tab-switch scroll test). */
   panels: () =>
     getPanels().map((p) => ({ id: p.id, scrollCheckOptOut: p.scrollCheckOptOut ?? null })),
-  api: createKineticApi("test"),
+  api: createKineticApi("test", {
+    copyText: (text) => window.kinetic.clipboard.writeText(text),
+    // page scripts register test panels and commands with plain titles
+    anyText: true,
+  }),
   /** The settings runtime, for a test setting (an extension's door is `api.registerSetting`). */
   settings: { registerSetting, setValue, getValue },
   /** For a test panel's component (or tab badge), written in page script: React's createElement
@@ -86,14 +91,42 @@ void loadZoneLibrary();
 // "Show Optional Areas", remembered with the layout.
 void loadSafeZonesShowOptional();
 
+/** A start step that failed: logged, and the window still renders. */
+function startFailed(step: string, error: unknown): void {
+  let detail = "unknown";
+  try {
+    detail = error instanceof Error ? String(error.stack ?? error.message) : String(error);
+  } catch {
+    // a hostile value: "unknown"
+  }
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "error",
+      proc: "ui",
+      msg: `start: ${step} failed`,
+      data: { error: detail.slice(0, 2000) },
+    },
+  });
+}
+
 // The stored settings load first, then the chosen language, so the first render already uses
-// both (neither rejects: on a failure the defaults and English are in use). The built-in features
-// start after the language and before the first render: their titles (`api.t`) are in the chosen
-// language, and their panels exist when the saved layout is restored.
+// both (neither rejects: on a failure the defaults and English are in use). Kinetic's own
+// commands, check sources and status items come next, before any extension, so none can take
+// their ids or keys. The built-in features start after them and before the first render: their
+// titles (`api.t`) are in the chosen language, and their panels exist when the saved layout is
+// restored. Whatever fails on the way, the window renders.
 const root = document.getElementById("root");
 void loadSettings()
   .then(() => loadLanguage())
   .then(() => {
-    activateExtensions(BUILT_IN_EXTENSIONS);
-    if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+    try {
+      startCore();
+      activateExtensions(BUILT_IN_EXTENSIONS);
+    } catch (e) {
+      startFailed("core and extensions", e);
+    } finally {
+      if (root) createRoot(root).render(<App menuBar={<MenuBar />} />);
+    }
   });

@@ -60,6 +60,11 @@ interface SettingBase {
   applies?: "live" | "restart";
   /** Default "ask". */
   agent?: AgentAccess;
+  /**
+   * Whether extensions may read it (`api.settings.get`). Every Kinetic setting is readable except
+   * those agents may not touch (`agent: "blocked"`); `"read"` opts such a one in.
+   */
+  extensions?: "read";
   /** The version that added it. */
   since: string;
 }

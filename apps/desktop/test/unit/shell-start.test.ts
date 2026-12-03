@@ -59,6 +59,7 @@ vi.mock("../../src/ui/settings/language.js", () => ({
 }));
 
 const { startShell } = await import("../../src/ui/shell/start.js");
+const { startCore } = await import("../../src/ui/shell/core.js");
 
 beforeEach(() => {
   calls.length = 0;
@@ -84,7 +85,7 @@ describe("shell start", () => {
     expect(calls.at(-1)).toBe("connectProject");
     expect(calls).toEqual(
       expect.arrayContaining([
-        "registerBuiltInCheckSources",
+        "watchChecksForOutput",
         "settings.notice",
         "settings.onNotice",
         "installKeyHandler",
@@ -93,9 +94,9 @@ describe("shell start", () => {
   });
 
   it.each([
-    "registerProjectCommands",
+    "startPlayback",
     "installKeyHandler",
-    "registerBuiltInCheckSources",
+    "watchChecksForOutput",
     "settings.notice",
     "settings.onNotice",
   ])("sends no smoke signal when %s throws", (name) => {
@@ -118,10 +119,42 @@ describe("shell start", () => {
     calls.length = 0;
     stop();
     expect(calls[0]).toBe("off connectProject");
-    expect(calls).toContain("off registerProjectCommands");
+    expect(calls).toContain("off startPlayback");
+    // Kinetic's own commands, check sources and status items (core.ts) and the default commands
+    // (Undo, Redo...) live for the page: main.tsx registers them before any extension starts, so
+    // an extension can't take their ids or keys
+    expect(calls).not.toContain("off registerProjectCommands");
+    expect(calls).not.toContain("off registerBuiltInCheckSources");
     // the default commands (Undo, Redo...) live for the page: main.tsx registers them before
     // any extension starts, so an extension can't take their keys
     expect(calls).not.toContain("off registerDefaultCommands");
     expect(calls).toContain("off settings.onNotice");
+  });
+});
+
+describe("core start (before any extension)", () => {
+  it("registers Kinetic's own commands, check sources and status items, and removes them", () => {
+    const stop = startCore();
+    expect(calls).toEqual([
+      "registerProjectCommands",
+      "registerPlaybackCommands",
+      "registerOutputStatus",
+      "registerBuiltInCheckSources",
+    ]);
+    calls.length = 0;
+    stop();
+    expect(calls).toEqual([
+      "off registerBuiltInCheckSources",
+      "off registerOutputStatus",
+      "off registerPlaybackCommands",
+      "off registerProjectCommands",
+    ]);
+  });
+
+  it("removes what it registered when one step throws", () => {
+    failing = "registerOutputStatus";
+    expect(() => startCore()).toThrow("registerOutputStatus failed");
+    expect(calls).toContain("off registerPlaybackCommands");
+    expect(calls).toContain("off registerProjectCommands");
   });
 });

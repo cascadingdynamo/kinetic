@@ -5,28 +5,21 @@
  * here has run; one that throws first stops the signal and fails the smoke run.
  */
 import { noticeText } from "../../shared/notices.js";
-import { registerBuiltInCheckSources } from "../checks/builtin-sources.js";
 import { installCommandErrorReporter } from "../command-errors.js";
-import { registerProjectCommands } from "../commands/project.js";
 import { installKeyHandler } from "../commands/registry.js";
-import { createKineticApi } from "../extension-api/host.js";
 import { watchChecksForOutput } from "../output/events.js";
-import { registerOutputStatus } from "../output/status.js";
-import { registerPlaybackCommands } from "../panels/preview/commands.js";
 import { startPlayback } from "../panels/preview/playback.js";
 import { connectProject } from "../project.js";
 import { takeLanguageNotice } from "../settings/language.js";
 
 /** Runs the setup, the project connection last; returns the cleanup for the effect. */
 export function startShell(toast: (text: string, tone: "warn") => void): () => void {
-  const offProject = registerProjectCommands();
-  const offPlaybackCommands = registerPlaybackCommands();
+  // Kinetic's own commands, check sources and status items are registered before the extensions
+  // start (core.ts, from main.tsx), not here.
   const offPlayback = startPlayback();
   const offErrors = installCommandErrorReporter();
   const offOutputEvents = watchChecksForOutput();
-  const offOutputStatus = registerOutputStatus(createKineticApi("output"));
   const offKeys = installKeyHandler(window);
-  const offChecks = registerBuiltInCheckSources(createKineticApi("checks"));
   // What went wrong at start (a settings file reset, say): one toast per notice, each once. The
   // page's own language notice comes first.
   const language = takeLanguageNotice();
@@ -45,13 +38,9 @@ export function startShell(toast: (text: string, tone: "warn") => void): () => v
   return () => {
     offConnect();
     offNotice();
-    offChecks();
     offKeys();
     offErrors();
     offOutputEvents();
-    offOutputStatus();
     offPlayback();
-    offPlaybackCommands();
-    offProject();
   };
 }

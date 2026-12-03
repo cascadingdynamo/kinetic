@@ -26,6 +26,7 @@ import { defineSetting, resolveValue, schemaOf } from "../../shared/settings/def
 import type { AnySettingDef, Scope, SectionDef, Tab } from "../../shared/settings/types.js";
 import { sendDiag } from "../diagnostics.js";
 import { applyOp, onOperationApplied } from "../history.js";
+import { notifyAll } from "../listeners.js";
 
 export type Unregister = () => void;
 
@@ -54,8 +55,9 @@ const listeners = new Set<() => void>();
 let listedSettings: readonly AnySettingDef[] = [];
 const listedSections = new Map<Tab | "all", readonly SectionDef[]>();
 
+/** Tells every listener; one that throws (an extension's) never stops the others or a write. */
 function announce(): void {
-  for (const l of [...listeners]) l();
+  notifyAll(listeners, "settings");
 }
 
 function settingsChanged(): void {
@@ -221,11 +223,12 @@ async function writeProject(id: string, next: { value: unknown } | undefined): P
   const had = Object.hasOwn(stored.project, id);
   const before = stored.project[id];
   const entry = { scope: "project" as const, id, next };
-  pending.set(key, entry);
-  stored = withValue(stored, "project", id, next);
-  announce();
   let ok = false;
   try {
+    // inside the try: whatever happens from here, the finally clears the pending entry
+    pending.set(key, entry);
+    stored = withValue(stored, "project", id, next);
+    announce();
     ok = await applyOp(
       { type: "setProjectPref", payload: next ? { id, value: next.value } : { id } },
       "you",
@@ -315,11 +318,12 @@ async function write(scope: DirectScope, id: string, next: { value: unknown } | 
   const before = stored[scope][id];
   const entry = { scope, id, next };
   const era = projectEra;
-  pending.set(key, entry);
-  stored = withValue(stored, scope, id, next);
-  announce();
   let saved: unknown;
   try {
+    // inside the try: if anything here throws, the catch puts the old value back
+    pending.set(key, entry);
+    stored = withValue(stored, scope, id, next);
+    announce();
     if (scope === "project-local") {
       try {
         saved = await window.kinetic.project.setLocalPref(id, next ? next.value : undefined);

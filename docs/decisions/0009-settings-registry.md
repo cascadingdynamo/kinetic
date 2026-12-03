@@ -25,3 +25,7 @@ Settings grew by hand: `uiScale`, `editorCommand` and `userPresets` were fields 
 - A new setting is one declaration plus its strings keys and tests (CLAUDE.md, "How to add one"). Never a schema field or a hand-built dialog section.
 - `settings.json` changes shape once (v1 to v2), with a one-time migration that keeps `settings.v1.json`.
 - The registry lives in `shared/`, so main, the UI and later the CLI read the same declarations.
+
+## Update 2026-12-03 (extension reads)
+A declaration may say `extensions: "read"`. Extensions read Kinetic's settings through `api.settings.get`, except those with `agent: "blocked"` (the editor command), which stay hidden unless the declaration opts in this way. Details in ADR 0007's Task 14 security review update.
+

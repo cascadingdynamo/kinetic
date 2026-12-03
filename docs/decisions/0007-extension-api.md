@@ -85,3 +85,15 @@ Items 2 and 3 are their own PRs, both before M3.
 - **Turning off** keeps values: an unregistered setting is hidden and its stored value stays; registered again, it is back.
 - **Start order:** extensions now start after the settings and the language load, before the first render, so titles read with `api.t` at registration are in the chosen language.
 - **Not done:** no untranslated enum option `name` for extensions; no `json` kind; no setting `check` (an extension can't run code in Kinetic's validation). Agent access is declared, not enforced (as for core settings). `ExtensionModule.title` is still plain text, used only in the "didn't start" toast, which the strings sweep moves to a key.
+
+## Update 2026-12-03 (settings-strings, Task 14 security review)
+- **A callback can't break Kinetic.** The settings, checks and history registries call listeners through `notifyAll` (`apps/desktop/src/ui/listeners.ts`): one that throws is reported once to the diagnostics log and the rest still run. A settings write sets its pending value inside its `try`, so a failure there puts the old value back. The host also wraps every `subscribe` callback an extension passes (settings, project, checks).
+- **Reserved owners.** An extension may not take any namespace Kinetic uses (`reservedOwners`): a fixed list (`kinetic`, `app`, `file`, `edit`, `view`, `window`, `layout`, `help`, `playback`, `output`, `checks`, `settings`, `test`) plus the prefixes of Kinetic's strings keys (except the built-in extensions' own), settings sections and ids, commands, panels, status items and check sources at the time it starts. One id runs once at a time.
+- **Core first.** Kinetic's project and playback commands, its check sources and the Output status item register before any extension (`apps/desktop/src/ui/shell/core.ts`). A key Kinetic holds fails for the extension; a key a built-in command binds later takes it from the extension's command (`registerExtensionCommand`), so the shell always starts.
+- **Commands.** Only the named fields are copied; the Edit category is Kinetic's own (Undo and Redo of the user's work), decided now and checked at run time.
+- **A failed start can't stop the window.** Activation never throws (a hostile error or title gives fixed words), the toast is fixed words with the name, the reason goes to Output, and `main.tsx` renders in a `finally`.
+- **Text checked at run time.** Toasts and panel and command titles must be text the owner's `api.t` returned. Only the test hooks' API object is exempt.
+- **Reads.** Kinetic settings with `agent: "blocked"` are hidden from extensions unless a declaration opts in (`extensions: "read"`).
+- **Limits** per owner: 200 settings, 50 sections, 2000 strings per language, 1000 characters per text and note, 200 per enum value.
+- **For the Settings dialog:** `extensionText` and `settingHasText` resolve an extension's titles and hide a setting whose strings are gone.
+
