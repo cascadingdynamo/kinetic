@@ -1,8 +1,11 @@
 /** The Scrubber's maths (kit/scrubber-math.ts): pointer to frame, keys, the range, the ruler's ticks. */
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { formatTime } from "../../src/shared/time-format.js";
 import {
   clampRange,
   frameAt,
+  LABEL_GAP_PX,
   labelsClear,
   rulerMarks,
   scrubberKey,
@@ -129,22 +132,38 @@ describe("rulerMarks", () => {
   });
 });
 
-describe("labelsClear: a label never sits under the playhead or a bracket", () => {
-  // 450 frames over 449 px: one pixel a frame; the playhead's triangle 12 px, a bracket 8 px
-  const geo = { last: 449, width: 449, labelPx: 30, headW: 12, handleW: 8 };
+describe("rulerMarks: the label step", () => {
+  it("steps by multiples of the major step, so a close ruler gets 4 s, not 10 s", () => {
+    // the Preview's demo ruler: 450 frames at 30 fps over 355 px, labels of 60 px
+    const m = rulerMarks({ last: 449, fps: 30, width: 355, labelPx: 60 });
+    expect(m.major.slice(0, 3)).toEqual([0, 60, 120]); // 2 s majors
+    expect(m.labels).toEqual([0, 120, 240, 360]); // 4 s: more than the two a 10 s step leaves
+  });
+  it("is the first multiple with room for the label and its gap, whatever the width", () => {
+    for (const [last, fps, width, labelPx] of [
+      [449, 30, 355, 60],
+      [449, 30, 355, 26],
+      [1439, 24, 900, 70],
+      [3599, 60, 300, 70],
+    ] as const) {
+      const m = rulerMarks({ last, fps, width, labelPx });
+      const ppf = width / last;
+      const step = (m.labels[1] ?? 0) - (m.labels[0] ?? 0);
+      if (m.labels.length < 2) continue;
+      expect(step * ppf).toBeGreaterThanOrEqual(labelPx + LABEL_GAP_PX);
+      for (const f of m.labels) expect(f % ((m.major[1] ?? 1) - (m.major[0] ?? 0))).toBe(0);
+    }
+  });
+});
+
+describe("labelsClear: a label never sits under a bracket", () => {
+  // 450 frames over 449 px: one pixel a frame; a bracket 8 px; each label 30 px wide
+  const geo = { last: 449, width: 449, widthOf: () => 30, handleW: 8 };
   const labels = [0, 100, 200, 300, 400];
-  it("with nothing to avoid, every label stays", () => {
+  it("with no range, every label stays", () => {
     expect(labelsClear({ ...geo, labels })).toEqual(labels);
   });
-  it("hides the label the playhead is on, and one it overlaps", () => {
-    // playhead at 100: zone 94..106; label 100 starts there
-    expect(labelsClear({ ...geo, labels, playhead: 100 })).toEqual([0, 200, 300, 400]);
-    // a label whose text (100..130) reaches the playhead's zone from the left
-    expect(labelsClear({ ...geo, labels, playhead: 120 })).toEqual([0, 200, 300, 400]);
-    // a playhead clear of every label's text hides nothing
-    expect(labelsClear({ ...geo, labels, playhead: 160 })).toEqual(labels);
-  });
-  it("hides labels under the in bracket (before its point) and the out bracket (after it)", () => {
+  it("hides a label under the in bracket (before its point) or the out bracket (after it)", () => {
     // in at 200: bracket 192..200; the label at 200 starts right after it and stays
     expect(labelsClear({ ...geo, labels, inPoint: 200 })).toEqual(labels);
     // in at 215: bracket 207..215 sits over the text of the label at 200 (200..230)
@@ -152,17 +171,42 @@ describe("labelsClear: a label never sits under the playhead or a bracket", () =
     // out at 300: bracket 300..308 is over the label at 300
     expect(labelsClear({ ...geo, labels, outPoint: 300 })).toEqual([0, 100, 200, 400]);
   });
+  it("uses each label's own width: a short label is not hidden by a bracket clear of it", () => {
+    // out at 106: bracket 106..114. The label "0" at 100 is 6 px wide (100..106): clear; a wide
+    // one (30 px) is under it
+    const wide = (f: number) => (f === 100 ? 30 : 6);
+    expect(labelsClear({ ...geo, labels, outPoint: 106, widthOf: () => 6 })).toEqual(labels);
+    expect(labelsClear({ ...geo, labels, outPoint: 106, widthOf: wide })).toEqual([
+      0, 200, 300, 400,
+    ]);
+  });
   it("a one-frame ruler has nothing to avoid", () => {
     expect(
-      labelsClear({
-        last: 0,
-        width: 100,
-        labelPx: 30,
-        headW: 12,
-        handleW: 8,
-        playhead: 0,
-        labels: [0],
-      }),
+      labelsClear({ last: 0, width: 100, widthOf: () => 30, handleW: 8, labels: [0] }),
     ).toEqual([0]);
+  });
+  it("the playhead never hides a label (it would blink in playback): the Scrubber passes none", () => {
+    const src = readFileSync(
+      new URL("../../src/ui/look/kit/Scrubber.tsx", import.meta.url),
+      "utf8",
+    );
+    const call = /labelsClear\(\{[^}]*\}\)/s.exec(src)?.[0] ?? "";
+    expect(call).not.toBe("");
+    expect(call).not.toMatch(/value|playhead/);
+  });
+  it("the timecode demo ruler keeps at least two labels", () => {
+    // the Preview's second ruler: timecode labels, range 60..330, the playhead anywhere
+    const widest = formatTime(449, 30, "timecode", "label");
+    const m = rulerMarks({ last: 449, fps: 30, width: 355, labelPx: widest.length * 6 + 4 });
+    const kept = labelsClear({
+      labels: m.labels,
+      last: 449,
+      width: 355,
+      widthOf: (f) => formatTime(f, 30, "timecode", "label").length * 6 + 4,
+      handleW: 8,
+      inPoint: 60,
+      outPoint: 330,
+    });
+    expect(kept.length).toBeGreaterThanOrEqual(2);
   });
 });

@@ -5,7 +5,7 @@
 
 import { formatColor } from "@kinetic/engine";
 import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
-import { userText } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
   ChangedIcon,
@@ -153,7 +153,12 @@ function ColorKeyDemo() {
       <ColorField name={u("Disabled")} value={fill} onChange={noop} disabled />
       {/* held in its error, so the floating tip is in the snapshots; room kept under it */}
       <div className="k-kit-tiproom">
-        <ColorField name={u("Invalid")} value={fill} onChange={noop} invalid />
+        <ColorField
+          name={u("Invalid")}
+          value={fill}
+          onChange={noop}
+          error={{ what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") }}
+        />
       </div>
       <div className="k-kit-row">
         {easings.map((easing) => (

@@ -90,6 +90,20 @@ function secondSteps(perSecond: number, last: number): number[] {
   return steps;
 }
 
+/**
+ * The label step: the first multiple of the major step (1, 2, 5, 10, 20, 50 ... times it) with
+ * `room` pixels, so labels stay on majors and a ruler with 2 s majors labels every 4 s rather than
+ * jumping to 10 s. A ruler too short for any returns the last multiple that fits the length.
+ */
+function labelStepFrom(major: number, ppf: number, room: number, last: number): number {
+  let step = major;
+  for (let decade = 1; ; decade *= 10)
+    for (const m of [1, 2, 5]) {
+      step = major * decade * m;
+      if (step * ppf >= room || step >= last) return step;
+    }
+}
+
 const every = (step: number, last: number): number[] => {
   const out: number[] = [];
   for (let f = 0; f <= last; f += step) out.push(f);
@@ -121,9 +135,7 @@ export function rulerMarks(o: {
   const majorStep =
     seconds.find((s) => s % minorStep === 0 && s * ppf >= MAJOR_GAP_PX) ??
     (seconds.at(-1) as number);
-  const labelStep =
-    seconds.find((s) => s % majorStep === 0 && s * ppf >= o.labelPx + LABEL_GAP_PX) ??
-    (seconds.at(-1) as number);
+  const labelStep = labelStepFrom(majorStep, ppf, o.labelPx + LABEL_GAP_PX, last);
   return {
     minor: every(minorStep, last),
     major: every(majorStep, last),
@@ -132,32 +144,30 @@ export function rulerMarks(o: {
 }
 
 /**
- * The labels (frames) that sit clear of the playhead's triangle and the range's brackets. A label
- * whose text (`labelPx` from its frame) would run under one of them is left out, so no mark is
- * drawn over words: the time under the playhead is the playhead's, and the brackets read as
- * brackets. The label keeps its place on the ruler (the caller hides it, never removes it), so
- * nothing moves. `headW` and `handleW` are the marks' widths in pixels, from the tokens.
+ * The labels (frames) that sit clear of the range's brackets. A label whose text (`widthOf(frame)`
+ * pixels from its frame, each label's own width) would run under a bracket is left out, so a
+ * bracket reads as a bracket and no words are cut by it. The playhead is never passed: it draws
+ * over the label row, as on any ruler, and hiding labels for it would blink them in playback. The
+ * caller hides a left-out label in place (never removes it), so nothing moves. `handleW` is a
+ * bracket's width in pixels, from the token.
  */
 export function labelsClear(o: {
   labels: number[];
   last: number;
   width: number;
-  labelPx: number;
-  headW: number;
+  widthOf: (frame: number) => number;
   handleW: number;
-  playhead?: number | undefined;
   inPoint?: number | undefined;
   outPoint?: number | undefined;
 }): number[] {
   if (o.last <= 0 || o.width <= 0) return o.labels;
   const px = (f: number) => (f / o.last) * o.width;
   const zones: [number, number][] = [];
-  if (o.playhead !== undefined)
-    zones.push([px(o.playhead) - o.headW / 2, px(o.playhead) + o.headW / 2]);
   if (o.inPoint !== undefined) zones.push([px(o.inPoint) - o.handleW, px(o.inPoint)]);
   if (o.outPoint !== undefined) zones.push([px(o.outPoint), px(o.outPoint) + o.handleW]);
   return o.labels.filter((f) => {
     const x = px(f);
-    return !zones.some(([z0, z1]) => x < z1 && x + o.labelPx > z0);
+    const w = o.widthOf(f);
+    return !zones.some(([z0, z1]) => x < z1 && x + w > z0);
   });
 }

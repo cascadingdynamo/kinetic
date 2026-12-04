@@ -36,7 +36,7 @@ import {
   withAlphaPercent,
   withPicked,
 } from "./color-field-logic.js";
-import { errorTip } from "./error-tip.js";
+import { errorTip, type FieldError } from "./error-tip.js";
 import { InlineNumber } from "./InlineNumber.js";
 import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
@@ -54,9 +54,9 @@ export interface ColorFieldProps {
   name: Text<"label">;
   /** Several clips with different colours. */
   mixed?: boolean;
-  /** Holds the error ring and tip, as a bad typed code does: a caller whose own rule refused the
-      colour, or a showcase showing the tip. */
-  invalid?: boolean;
+  /** Holds the error ring and tip with the caller's words, as a bad typed code does (a rule of
+      the caller's refused the colour; the showcase's held tip). */
+  error?: FieldError;
   disabled?: boolean;
   onGestureStart?: () => void;
   onGestureEnd?: (committed: boolean) => void;
@@ -69,7 +69,7 @@ export function ColorField({
   onChange,
   name,
   mixed = false,
-  invalid = false,
+  error,
   disabled,
   onGestureStart,
   onGestureEnd,
@@ -80,7 +80,7 @@ export function ColorField({
   const errorId = `${id}-error`;
   const color = readColor(value);
   const [hex, setHex] = useState<HexState>(HEX_IDLE);
-  const bad = hex.invalid || invalid;
+  const bad = hex.invalid || error !== undefined;
   const shown = hex.draft ?? (mixed ? "" : rgbHex(color));
   const hexEl = useRef<HTMLInputElement>(null);
   const nameEl = useRef<HTMLSpanElement>(null);
@@ -203,7 +203,9 @@ export function ColorField({
       {errorTip(
         errorId,
         hexEl,
-        bad ? { what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") } : null,
+        hex.invalid
+          ? { what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") }
+          : (error ?? null),
       )}
     </div>
   );

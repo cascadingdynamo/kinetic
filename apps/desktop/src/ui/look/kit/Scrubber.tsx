@@ -89,8 +89,8 @@ export function Scrubber({
   const probe = useRef<HTMLSpanElement>(null);
   const [width, setWidth] = useState(0);
   const [labelPx, setLabelPx] = useState(0);
-  /** The playhead's triangle and a bracket, in pixels (the tokens), for keeping labels clear. */
-  const [markPx, setMarkPx] = useState({ head: 0, handle: 0 });
+  /** A bracket's width in pixels (the token), for keeping labels clear of it. */
+  const [handlePx, setHandlePx] = useState(0);
   const [dragging, setDragging] = useState<Part | null>(null);
   /** Cancels a running drag (the Scrubber unmounting mid-drag). */
   const abort = useRef<(() => void) | null>(null);
@@ -108,9 +108,8 @@ export function Scrubber({
     if (!el) return;
     const measure = () => {
       setWidth(el.clientWidth);
-      const css = getComputedStyle(el);
-      const px = (name: string) => Number.parseFloat(css.getPropertyValue(name)) || 0;
-      setMarkPx({ head: px("--k-scrubber-head-w"), handle: px("--k-scrubber-handle-w") });
+      const px = getComputedStyle(el).getPropertyValue("--k-scrubber-handle-w");
+      setHandlePx(Number.parseFloat(px) || 0);
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -138,16 +137,17 @@ export function Scrubber({
   const second = framesPerSecond(fps);
   const marks = rulerMarks({ last, fps, width, labelPx });
   const majors = new Set(marks.major);
-  // Labels the playhead or a bracket would sit on are hidden in place (never removed: no moves).
+  // Labels a bracket would sit on are hidden in place (never removed: no moves). Each label's own
+  // width is its characters' share of the widest label's (tabular figures); the playhead never
+  // hides one.
+  const charPx = widest.length > 0 ? labelPx / widest.length : 0;
   const clear = new Set(
     labelsClear({
       labels: marks.labels,
       last,
       width,
-      labelPx,
-      headW: markPx.head,
-      handleW: markPx.handle,
-      playhead: value,
+      widthOf: (f) => formatTime(f, fps, format, "label").length * charPx,
+      handleW: handlePx,
       inPoint: range?.inPoint,
       outPoint: range?.outPoint,
     }),
