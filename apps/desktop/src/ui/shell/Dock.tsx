@@ -80,6 +80,8 @@ export function Dock() {
         );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+      // the suggestion is watching: a test's "nothing was raised" counts from here
+      exposeForTests("__kineticCompactHint", { armed: true });
       // every ending (a quit, a closed window, Restart Now) writes a pending change now, not
       // 300 ms later (the next run reopens it); a failed write stops a restart, so nothing is lost
       offRestart = onEnding(() => autosave.flush());
@@ -105,19 +107,23 @@ export function Dock() {
   );
 }
 
-/** Suggests Compact the first time the window is narrower than COMPACT_BELOW (at start or
-    after a resize), at most once per run, unless the user said "Don't ask again". */
+/** Suggests Compact once per run, when a project is open (so the dock is on screen and the
+    choice shows) and the window is narrower than COMPACT_BELOW, unless the user said "Don't
+    ask again". A window that is narrow on the start screen, or resized there, is judged when a
+    project opens. The suggestion goes with the project: closing it takes the toast away, and
+    reopening one does not ask again. */
 function suggestCompactOnce(
   dismissed: boolean,
   toast: ReturnType<typeof useStore.getState>["toast"],
 ): () => void {
   if (dismissed) return () => {};
   let asked = false;
+  const suggestion = t("layout.compact.suggest");
   const check = () => {
-    if (asked || window.innerWidth >= COMPACT_BELOW) return;
+    if (asked || useStore.getState().project === null || window.innerWidth >= COMPACT_BELOW) return;
     asked = true;
     window.removeEventListener("resize", check);
-    toast(t("layout.compact.suggest"), "info", [
+    toast(suggestion, "info", [
       { label: t("layout.compact.use"), run: () => layout.applyPreset("Compact") },
       {
         label: t("layout.compact.dismiss"),
@@ -125,9 +131,20 @@ function suggestCompactOnce(
       },
     ]);
   };
+  // the project closed: its suggestion goes (a later open does not bring it back)
+  const onStore = (s: ReturnType<typeof useStore.getState>) => {
+    if (s.project === null) {
+      if (!asked) return;
+      for (const item of s.toasts) if (item.text === suggestion) s.dismissToast(item.id);
+    } else check();
+  };
   window.addEventListener("resize", check);
+  const offStore = useStore.subscribe(onStore);
   check();
-  return () => window.removeEventListener("resize", check);
+  return () => {
+    window.removeEventListener("resize", check);
+    offStore();
+  };
 }
 
 /** The name typed in Save Layout Preset, trimmed, and whether saving replaces a saved preset (E24). */
