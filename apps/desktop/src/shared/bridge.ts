@@ -3,9 +3,11 @@
  * namespace per feature; main implements each, the UI only calls. Shared by main, preload and UI,
  * so it holds types only (no Node, no electron).
  */
+
 import type { OperationCall, Problem } from "@kinetic/project";
 import type { CrashReport, CrashSummary } from "../diagnostics/index.js";
 import type { DiagMessage, LoadPayload } from "../worker/protocol.js";
+import type { MachineFacts } from "./machine-facts.js";
 import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
@@ -97,11 +99,14 @@ export interface LastSession {
 export type SafeZoneFile = { file: string; json: unknown } | { file: string; error: string };
 
 export interface KineticBridge {
-  /** `sandboxDisabled`: the app started with Chromium's sandbox off (see shared/sandbox.ts). */
   app: {
     version: string;
     testHooks: boolean;
-    sandboxDisabled: boolean;
+    /**
+     * This run's machine facts (ADR 0012: OS, install kind, sandbox), read once by main. UI code
+     * reads them through `machineFacts()` (ui/machine-facts.ts), never here.
+     */
+    facts: MachineFacts;
     /**
      * Ends this run through the session's one ending (`endRun`, strict: agents stopped, the
      * page's own saves, settings, the window, the layout state, the project's local prefs, the

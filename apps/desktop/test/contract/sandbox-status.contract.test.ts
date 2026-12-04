@@ -1,8 +1,15 @@
-/** Contract: api.app.sandboxDisabled, and the sandbox status item built on it (Decision B). */
+/** Contract: api.app.facts (and its deprecated alias sandboxDisabled), and the sandbox status item
+    built on it (Decision B). */
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  FACT_PROFILES,
+  FALLBACK_FACTS,
+  type MachineFacts,
+} from "../../src/shared/machine-facts.js";
 import { activateExtensions, createKineticApi } from "../../src/ui/extension-api/host.js";
+import type { ApiMachineFacts } from "../../src/ui/extension-api/index.js";
 import { BUILT_IN_EXTENSIONS } from "../../src/ui/extensions/index.js";
 import { sandboxStatus } from "../../src/ui/extensions/sandbox-status/index.js";
 import { AlertIcon, ErrorIcon } from "../../src/ui/look/icons.js";
@@ -13,10 +20,14 @@ const LABEL = "Sandbox off; install the .deb for full protection";
 const SHIELD = "M8 1.75 13 3.5v3.75c0 3-2.1 5.4-5 6.75-2.9-1.35-5-3.75-5-6.75V3.5z";
 const STEM = "M8 5v3.5";
 const DOT = "M8 10.75v.01";
-const deps = (sandboxDisabled: boolean) => ({ copyText: async () => {}, sandboxDisabled });
+const deps = (sandboxOff: boolean) => ({
+  copyText: async () => {},
+  facts: { ...FACT_PROFILES["arch-based"], sandbox: sandboxOff ? "off" : "on" } as const,
+});
 
 let off: (() => void) | undefined;
 afterEach(() => {
+  vi.unstubAllGlobals();
   off?.();
   off = undefined;
 });
@@ -30,6 +41,55 @@ function render(sandboxDisabled: boolean): string {
   return renderToStaticMarkup(h(item.component, { api: item.api }));
 }
 
+describe("api.app.facts", () => {
+  it("gives the machine facts, frozen", () => {
+    const facts = createKineticApi("x", deps(true)).app.facts;
+    expect(facts).toEqual({ os: "linux", install: "appimage", sandbox: "off" });
+    expect(Object.isFrozen(facts)).toBe(true);
+    expect(Object.isFrozen(createKineticApi("x", deps(true)).app)).toBe(true);
+  });
+
+  it("reads the bridge when not given, the fallback without one (no window.kinetic)", () => {
+    expect(createKineticApi("x", { copyText: async () => {} }).app.facts).toEqual(FALLBACK_FACTS);
+    vi.stubGlobal("window", { kinetic: { app: { facts: FACT_PROFILES.windows } } });
+    expect(createKineticApi("x", { copyText: async () => {} }).app.facts).toEqual(
+      FACT_PROFILES.windows,
+    );
+  });
+
+  it("names the same values as the shared facts", () => {
+    // ApiMachineFacts is written out in the API file (no app imports); both ways assignable
+    const a: ApiMachineFacts = FALLBACK_FACTS;
+    const b: MachineFacts = a;
+    expect(b).toBe(FALLBACK_FACTS);
+  });
+});
+
+const withFacts = (facts: MachineFacts) =>
+  createKineticApi("x", { copyText: async () => {}, facts });
+
+describe("api.app.facts.os", () => {
+  it("is linux, windows or mac, as the machine is", () => {
+    for (const os of ["linux", "windows", "mac"] as const)
+      expect(withFacts({ ...FALLBACK_FACTS, os }).app.facts.os).toBe(os);
+  });
+});
+
+describe("api.app.facts.install", () => {
+  it("is how this copy was installed", () => {
+    for (const install of ["dev", "appimage", "deb", "installer", "portable"] as const)
+      expect(withFacts({ ...FALLBACK_FACTS, install }).app.facts.install).toBe(install);
+  });
+});
+
+describe("api.app.facts.sandbox", () => {
+  it("is off when the app started with --no-sandbox", () => {
+    expect(createKineticApi("x", deps(true)).app.facts.sandbox).toBe("off");
+    expect(createKineticApi("x", deps(false)).app.facts.sandbox).toBe("on");
+  });
+});
+
+// deprecated since 0.5.0: an alias of facts.sandbox === "off"
 describe("api.app.sandboxDisabled", () => {
   it("reports whether the app started with the sandbox off", () => {
     expect(createKineticApi("x", deps(true)).app.sandboxDisabled).toBe(true);
