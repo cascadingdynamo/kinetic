@@ -1,11 +1,12 @@
 /** The status bar's playback facts: frame and time, the shuttle speed while playing, dropping frames. */
 import { describeSize } from "@kinetic/project";
 import { t, userText } from "../../shared/strings/index.js";
+import { formatTime } from "../../shared/time-format.js";
 import { AlertIcon } from "../look/icons.js";
 import { Badge } from "../look/kit/Badge.js";
 import { BadgeGroup } from "../look/kit/BadgeGroup.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
-import { formatTime } from "../panels/preview/clock.js";
+import { useTimeFormat } from "../settings/time-format.js";
 import { useStore } from "../store.js";
 import { videoSizeOf } from "../video-size.js";
 
@@ -15,12 +16,15 @@ export function PlaybackStatus() {
   const playing = useStore((s) => s.playback.playing);
   const speed = useStore((s) => s.playback.speed);
   const dropping = useStore((s) => s.playback.dropping);
+  const format = useTimeFormat();
   if (!project) return null;
   return (
     <>
       <span className="k-status-group" data-status="frame">
         <StatusItem>
-          {t("status.frame", { frame, time: userText(formatTime(frame, project.fps)) })}
+          {format === "frames"
+            ? t("status.frame.alone", { frame })
+            : t("status.frame", { frame, time: userText(formatTime(frame, project.fps, format)) })}
         </StatusItem>
       </span>
       {playing && speed !== 1 && (

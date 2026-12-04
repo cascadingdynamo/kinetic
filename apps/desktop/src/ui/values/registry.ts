@@ -36,7 +36,7 @@ export const BUILT_IN_OWNER = "kinetic";
 
 /** How a number value is edited: the kit's `InlineNumber` options, and the words it shows when
     the typed text is not a value. */
-export type NumberValueField = Pick<InlineNumberProps, "min" | "max" | "digits"> & {
+export type NumberValueField = Pick<InlineNumberProps, "min" | "max" | "chars"> & {
   error: InlineNumberProps["error"];
 };
 

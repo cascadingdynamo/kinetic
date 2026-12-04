@@ -384,6 +384,10 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     reason:
       "Only joins a control's reviewed name and the value it shows (Safe Zones: Reels); a language can change the colon or the order.",
   },
+  "kit.colorField.alphaUnit": {
+    rule: "no-words",
+    reason: "A unit symbol (%), like the px and em after the Inspector's other number fields.",
+  },
   "checks.row.name": {
     rule: "no-words",
     reason:
@@ -398,6 +402,11 @@ export const LINT_OPT_OUTS: LintOptOuts = {
     rule: "no-words",
     reason:
       "Only joins a command's reviewed name and its shortcut (Play Reverse (J)); a language can change the brackets.",
+  },
+  "kit.inlineNumber.valueText": {
+    rule: "no-words",
+    reason:
+      "Only joins a number field's value and its reviewed unit (12.5 px) for a screen reader; a language can change the space or the order.",
   },
   "values.editing": {
     rule: "case",

@@ -312,3 +312,46 @@ export function LockIcon({ size }: IconProps) {
     </Svg>
   );
 }
+
+/** Back one step: a chevron pointing left (the keyframe arrows). */
+export function ChevronLeftIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M9.5 4.5 6 8l3.5 3.5" />
+    </Svg>
+  );
+}
+
+/** Forward one step: a chevron pointing right (the keyframe arrows). */
+export function ChevronRightIcon({ size }: IconProps) {
+  return (
+    <Svg size={size}>
+      <path d="M6.5 4.5 10 8l-3.5 3.5" />
+    </Svg>
+  );
+}
+
+export type KeyframeShape = "linear" | "eased" | "hold" | "custom";
+export type KeyframeMark = "off" | "between" | "on-key";
+
+/**
+ * A keyframe (look page option A): the shape says how the value moves on from it (linear: a
+ * diamond; eased: an hourglass; hold: a square; custom: a circle), the mark says where the
+ * playhead is (off and between: an outline, on a key: filled). Colour is the caller's (the
+ * outline is the text colour). Same box for all of them, so a state change moves nothing.
+ */
+export function KeyframeIcon({
+  size,
+  shape,
+  mark,
+}: IconProps & { shape: KeyframeShape; mark: KeyframeMark }) {
+  const fill = mark === "on-key" ? "currentColor" : "none";
+  return (
+    <Svg size={size}>
+      {shape === "linear" && <path d="M8 1.6 14.4 8 8 14.4 1.6 8z" fill={fill} />}
+      {shape === "eased" && <path d="M2.4 2h11.2L8 8l5.6 6H2.4L8 8z" fill={fill} />}
+      {shape === "hold" && <path d="M2.7 2.7h10.6v10.6H2.7z" fill={fill} />}
+      {shape === "custom" && <circle cx="8" cy="8" r="6.1" fill={fill} />}
+    </Svg>
+  );
+}

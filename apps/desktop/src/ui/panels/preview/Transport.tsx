@@ -6,14 +6,23 @@
  */
 
 import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
-  type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
   useState,
 } from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
+import {
+  formatTime,
+  framesPerSecond,
+  parseTime,
+  type TimeFormat,
+  timeChars,
+} from "../../../shared/time-format.js";
 import { formatShortcut } from "../../commands/keys.js";
 import { commandName, getCommands, runCommand } from "../../commands/registry.js";
 import {
@@ -31,7 +40,10 @@ import {
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
+import { keyName } from "../../look/kit/key-names.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
+import { Scrubber } from "../../look/kit/Scrubber.js";
+import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
@@ -40,6 +52,7 @@ import {
   whenZoneLibraryLoaded,
   zoneLibraryLoaded,
 } from "../../safe-zones/library.js";
+import { useTimeFormat } from "../../settings/time-format.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
 import {
@@ -48,7 +61,6 @@ import {
   registerValueHost,
   type ValueRequestInit,
 } from "../../values/index.js";
-import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
 import { frameType, PLAYHEAD } from "./frame-kind.js";
 import { usePreviewUi } from "./playback.js";
@@ -120,64 +132,48 @@ function CommandButton({
   );
 }
 
+/**
+ * The Preview's scrub bar: the kit Scrubber over the project's frames. A drag holds playback and
+ * carries on from the new spot on release (or from where it was, after Esc); a key on the
+ * focused ruler pauses it, as the step commands (`playback.stepForward`, ...) do.
+ */
 export function ScrubBar() {
   const frame = useStore((s) => s.playback.frame);
   const project = useStore((s) => s.project);
-  const ref = useRef<HTMLDivElement>(null);
+  const format = useTimeFormat();
   const resume = useRef(false);
-  const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
   const fps = project?.fps ?? 30;
-
-  const seek = (clientX: number) => {
-    const r = ref.current?.getBoundingClientRect();
-    if (!r || r.width <= 0) return;
-    const t = Math.min(1, Math.max(0, (clientX - r.left) / r.width));
-    useStore.getState().setFrame(Math.round(t * last));
-  };
-  const down = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    e.currentTarget.setPointerCapture(e.pointerId);
-    const s = useStore.getState();
-    // Scrubbing holds playback; it carries on from the new spot on release.
-    resume.current = s.playback.playing;
-    if (s.playback.playing) s.pause();
-    seek(e.clientX);
-  };
-  const up = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
-    e.currentTarget.releasePointerCapture(e.pointerId);
-    if (resume.current) useStore.getState().play();
-    resume.current = false;
-  };
-  const pct = last > 0 ? (frame / last) * 100 : 0;
-
   return (
-    <div
-      ref={ref}
-      className="k-scrub"
-      role="slider"
-      tabIndex={0}
-      aria-label={t("preview.playhead")}
-      aria-valuemin={0}
-      aria-valuemax={last}
-      aria-valuenow={frame}
-      aria-valuetext={t("preview.playhead.value", {
-        frame,
-        time: userText(formatTime(frame, fps)),
-      })}
-      data-scrub
-      onPointerDown={down}
-      onPointerMove={(e) => {
-        if (e.currentTarget.hasPointerCapture(e.pointerId)) seek(e.clientX);
-      }}
-      onPointerUp={up}
-      onPointerCancel={up}
-    >
-      <div className="k-scrub-track">
-        <div className="k-scrub-fill" style={{ width: `${pct}%` }} />
-      </div>
-      <div className="k-scrub-head" style={{ left: `${pct}%` }} />
+    <div className="k-transport-scrub" data-scrub>
+      <Scrubber
+        frames={project?.durationFrames ?? 1}
+        value={frame}
+        fps={fps}
+        format={format}
+        ticks="auto"
+        label={t("preview.playhead")}
+        valueText={(f) =>
+          format === "frames"
+            ? t("preview.playhead.value.alone", { frame: f })
+            : t("preview.playhead.value", { frame: f, time: userText(formatTime(f, fps, format)) })
+        }
+        onChange={(f) => {
+          // a key on the focused ruler steps as the step commands do: playback pauses first
+          // (a drag has paused it already, and carries on at the end)
+          const s = useStore.getState();
+          if (s.playback.playing) s.pause();
+          s.setFrame(f);
+        }}
+        onGestureStart={() => {
+          const s = useStore.getState();
+          resume.current = s.playback.playing;
+          if (s.playback.playing) s.pause();
+        }}
+        onGestureEnd={() => {
+          if (resume.current) useStore.getState().play();
+          resume.current = false;
+        }}
+      />
     </div>
   );
 }
@@ -258,6 +254,7 @@ function FrameReadout({
  */
 function MenuButton({
   label,
+  tip,
   children,
   text,
   caption,
@@ -268,6 +265,8 @@ function MenuButton({
   onOpenChange,
 }: {
   label: UiText<"aria">;
+  /** A tooltip that says more than the name (the zoom's gesture); default: the name. */
+  tip?: Text<"tooltip">;
   items: MenuEntry[];
   pressed?: boolean;
   width?: "chooser";
@@ -316,23 +315,31 @@ function MenuButton({
     text === undefined
       ? { icon: children, ...(caption === undefined ? {} : { caption }) }
       : { text };
+  const common = {
+    ...look,
+    label,
+    "aria-haspopup": "menu" as const,
+    "aria-expanded": at !== null,
+    on: pressed === true,
+    "aria-busy": busy || undefined,
+    onMouseDown: keepFocus,
+    onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void open(e.currentTarget),
+    onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== "ArrowUp" || at) return;
+      e.preventDefault();
+      void open(e.currentTarget);
+    },
+  };
   return (
     <>
-      <IconButton
-        {...look}
-        label={label}
-        aria-haspopup="menu"
-        aria-expanded={at !== null}
-        on={pressed === true}
-        aria-busy={busy || undefined}
-        onMouseDown={keepFocus}
-        onClick={(e) => void open(e.currentTarget)}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowUp" || at) return;
-          e.preventDefault();
-          void open(e.currentTarget);
-        }}
-      />
+      {tip ? (
+        // the tip says more than the name: its own tooltip, the button's name unchanged
+        <Tooltip title={tip}>
+          <IconButton {...common} tooltip={false} />
+        </Tooltip>
+      ) : (
+        <IconButton {...common} />
+      )}
       {at && (
         <Menu
           at={at}
@@ -368,6 +375,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const { full } = usePreviewUi();
   const [editingFrame, setEditingFrame] = useState(false);
   const { width, height } = useVideoSize();
+  const format = useTimeFormat();
   const fps = project?.fps ?? 30;
   const last = Math.max(0, (project?.durationFrames ?? 1) - 1);
 
@@ -397,11 +405,19 @@ export function Transport({ fitScale }: { fitScale: number }) {
         <Announce>{dropping ? t("status.dropping") : ""}</Announce>
         <div
           className={
-            editingFrame ? "k-transport-time k-transport-time--editing" : "k-transport-time"
+            "k-transport-time" +
+            (editingFrame ? " k-transport-time--editing" : "") +
+            // the frame number beside it already says it: the time shows only where it is hidden
+            (format === "frames" ? " k-transport-time--frames" : "")
           }
         >
-          <span className="k-timecode" data-timecode>
-            {formatTime(frame, fps)}
+          {/* held as wide as the last frame's time, so a longer time never moves the number */}
+          <span
+            className="k-timecode"
+            data-timecode
+            style={{ "--k-timecode-ch": timeChars(last, fps, format) } as CSSProperties}
+          >
+            {formatTime(frame, fps, format)}
           </span>
           <span className="k-timecode-frame" data-frame-readout>
             <FrameReadout frame={frame} onEditingChange={setEditingFrame} />
@@ -436,6 +452,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </MenuButton>
           <MenuButton
             label={t("preview.zoom")}
+            tip={t("preview.zoom.tip", { ctrl: keyName("Ctrl") })}
             items={zoomItems}
             text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
           />
