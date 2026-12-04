@@ -710,7 +710,7 @@ export async function acquireHeavyLock({
   if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
   const plan = lockPlan({ env, platform: process.platform, flock });
-  const none = { mode: plan.mode, release: async () => {}, guard: async () => {} };
+  const none = { mode: plan.mode, release: async () => {}, guard: async () => true };
   if (plan.mode === "skip" || plan.mode === "held") return none;
   if (plan.mode === "unlocked") {
     log(plan.notice);
@@ -832,10 +832,13 @@ export async function acquireHeavyLock({
   process.on("exit", dropRecord);
   return {
     mode: "flock",
-    /** Resolves once the holder has been told the group (the command may start then). */
+    /**
+     * Tells the holder the group to end if this process dies. Resolves true once it has been
+     * told (the command may start then), false if it could not be (the holder is gone).
+     */
     guard: (pgid) => {
       guarded = true;
-      return new Promise((r) => holder.stdin.write(`${pgid}\n`, () => r()));
+      return new Promise((r) => holder.stdin.write(`${pgid}\n`, (err) => r(!err)));
     },
     /** Lets the lock go; resolves once the holder has been told (before a process.exit). */
     release: () => {
@@ -999,9 +1002,16 @@ export async function runCommand(argv, lock, { beforeGuard = () => {} } = {}) {
   });
   beforeGuard();
   if (!win && child.pid) {
-    await lock.guard(child.pid);
+    const guarded = await lock.guard(child.pid);
     child.stdio[3].on("error", () => {}); // a gate already gone: its exit says why
-    child.stdio[3].end("go\n");
+    if (guarded) child.stdio[3].end("go\n");
+    else {
+      // nothing could end it if we died, and the lock may be gone with its holder: never run
+      console.error(
+        `could not start ${argv[0]}: the heavy lock's holder is gone, so it was not run`,
+      );
+      child.stdio[3].end();
+    }
   }
 }
 

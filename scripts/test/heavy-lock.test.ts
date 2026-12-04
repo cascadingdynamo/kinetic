@@ -579,6 +579,14 @@ const childrenOf = (pid: number) =>
   readdirSync(`/proc/${pid}/task`).flatMap((t) =>
     readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
   );
+/** The command line of `pid`, its arguments joined by spaces ("" once it is gone). */
+const cmdline = (pid: number) => {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
+  } catch {
+    return "";
+  }
+};
 /** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
 const alive = (pid: number) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -798,8 +806,13 @@ describe("heavy-lock CLI (flock)", () => {
       });
       const ownerExited = new Promise((r) => owner.on("exit", r));
       await vi.waitFor(() => expect(procState(owner.pid)).toBe("T"), { timeout: 10_000 });
-      const started = childrenOf(owner.pid as number);
-      expect(started).toHaveLength(2); // the lock's holder and the command
+      // the lock's holder (the sh with the lock on fd 9) and the command (named by its marker)
+      const kids = childrenOf(owner.pid as number);
+      const holder = kids.filter((pid) => cmdline(pid).includes("exec 9>>"));
+      const cmd = kids.filter((pid) => cmdline(pid).includes(marker));
+      expect(holder).toHaveLength(1);
+      expect(cmd).toHaveLength(1);
+      const started = [...holder, ...cmd];
       try {
         owner.kill("SIGKILL");
         await ownerExited;
@@ -814,6 +827,42 @@ describe("heavy-lock CLI (flock)", () => {
         for (const pid of started.filter(alive)) process.kill(pid, "SIGKILL");
         owner.stdin?.end();
       }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "when the lock's holder cannot be told the command's group, the command never runs",
+    async () => {
+      // The holder dies after the lock is taken, so guard() cannot reach it (EPIPE).
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const marker = join(dir, "noguard-a");
+      const command = `${writeMarker(marker)} ${UNTIL_KILLED}`;
+      const script = `
+        import(${JSON.stringify(HELPER)}).then(async (h) => {
+          const fs = await import("node:fs");
+          const lock = await h.acquireHeavyLock();
+          const kids = fs.readdirSync("/proc/self/task").flatMap((t) =>
+            fs.readFileSync("/proc/self/task/" + t + "/children", "utf8").split(" ").filter(Boolean));
+          const holder = Number(kids.find((p) => fs.readFileSync("/proc/" + p + "/cmdline", "utf8").includes("exec 9>>")));
+          process.kill(holder, "SIGKILL");
+          while (fs.existsSync("/proc/" + holder)) await new Promise((r) => setTimeout(r, 20));
+          await h.runCommand(${JSON.stringify([process.execPath, "-e", command])}, lock);
+        });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...base, ...ISOLATED },
+        stdio: ["pipe", "ignore", "pipe"],
+      });
+      let err = "";
+      owner.stderr?.on("data", (d) => {
+        err += d;
+      });
+      const code = await new Promise((r) => owner.on("exit", r));
+      expect(code).not.toBe(0);
+      expect(err).toMatch(/holder is gone, so it was not run/);
+      expect(existsSync(marker)).toBe(false);
     },
     30_000,
   );
