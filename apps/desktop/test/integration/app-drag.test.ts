@@ -655,7 +655,14 @@ describe.each([
     const host = await ui<Rect>(DOCK);
     const gap = await ui<number>(GUTTER);
     let drops = 0;
-    for (let i = 0; i < 10; i++) {
+    // 10 drops, then more until 5 of them were real (no more than 24 in all). A drop is real when
+    // the pointer ends over a target (a plan). In a shrunk window (Windows fits the window to a
+    // smaller screen, 1024x768 on CI) the seams are short and the slide runs over the dock's whole
+    // length, so most slides end off the seam, over no target, and the release changes nothing
+    // (which is also asserted). Which drops those are depends on the layout, so the seed alone
+    // can't promise a count.
+    let i = 0;
+    for (; i < 24 && (i < 10 || drops < 5); i++) {
       // a panel whose tab can be pressed where pickUp presses it (in a crowded dock a narrow
       // group's strip overflows, and its dropdown covers part of a tab)
       const pressable = await ui<string[]>(`${L}.openPanels().filter((id) => {
@@ -709,8 +716,7 @@ describe.each([
       await release(last, label);
       drops++;
     }
-    // most of them were real drops
-    expect(drops).toBeGreaterThanOrEqual(5);
+    expect(drops, `real drops of the ${i} tried`).toBeGreaterThanOrEqual(5);
   }
   for (const part of [0, 1, 2])
     it(`property: 10 seeded random drops (panel, band, slide) each land within 2 px of what was drawn, part ${part}`, () =>
