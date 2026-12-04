@@ -118,6 +118,9 @@ export interface WaitOptions {
   label?: string;
 }
 
+/** A key held through a drag's moves (see `moveHeld`). */
+export type HeldModifier = "shift" | "control" | "meta";
+
 export interface AppHarness {
   /**
    * How long the page took to draw its first frame, from the app's start (ms), or null for a
@@ -160,6 +163,17 @@ export interface AppHarness {
    * effect. Several may be in flight: each one's first check waits behind the input held before it.
    */
   expectChange(js: string, opts?: Omit<WaitOptions, "mustStartFalse">): Promise<void>;
+  /**
+   * A drag in its phases, for tests that look or press keys between them: `press(at)` puts the
+   * left button down, `moveHeld(to)` moves there in `steps` moves (default 1) from where the
+   * pointer last was, and `release(at)` lets go. Each move always says the left button is held
+   * (`leftbuttondown`, merged with `modifiers`): without it, a move may not reach the element
+   * that captured the pointer. Each only sends input, as `input` does: `settle()` before reading.
+   * Never "alt": Linux window managers take Alt+drag.
+   */
+  press(at: [number, number]): void;
+  moveHeld(to: [number, number], opts?: { modifiers?: HeldModifier[]; steps?: number }): void;
+  release(at: [number, number]): void;
   /** Presses at `from`, moves to `to` in `steps` moves, releases; returns after `settle()`. */
   drag(
     from: [number, number],
@@ -362,13 +376,16 @@ export async function launchApp(o: {
       await new Promise((r) => setTimeout(r, 10)); // wait-loop
     }
   };
+  // Where the pointer last went (press and moveHeld), for the next held move's path.
+  let pointerAt: [number, number] = [0, 0];
   // The steps model a real pointer path; the page may coalesce them (as it would a real pointer's).
-  const moveTo = (
-    from: [number, number],
+  const moveHeld = (
     to: [number, number],
-    steps: number,
-    modifiers: ("leftbuttondown" | "shift")[] = ["leftbuttondown"],
+    o: { modifiers?: HeldModifier[]; steps?: number } = {},
   ) => {
+    const from = pointerAt;
+    const steps = Math.max(1, o.steps ?? 1);
+    const modifiers = ["leftbuttondown" as const, ...(o.modifiers ?? [])];
     for (let i = 1; i <= steps; i++) {
       input({
         type: "mouseMove",
@@ -377,6 +394,15 @@ export async function launchApp(o: {
         modifiers,
       });
     }
+    pointerAt = to;
+  };
+  const press = (at: [number, number]) => {
+    pointerAt = at;
+    input({ type: "mouseDown", x: at[0], y: at[1], button: "left", clickCount: 1 });
+  };
+  const release = (at: [number, number]) => {
+    pointerAt = at;
+    input({ type: "mouseUp", x: at[0], y: at[1], button: "left", clickCount: 1 });
   };
 
   const harness: AppHarness = {
@@ -395,14 +421,17 @@ export async function launchApp(o: {
       while (held) await held;
       return await evalUi(js);
     },
+    press,
+    moveHeld,
+    release,
     async drag(from, to, opts = {}) {
-      input({ type: "mouseDown", x: from[0], y: from[1], button: "left", clickCount: 1 });
-      moveTo(from, to, opts.steps ?? 10);
+      press(from);
+      moveHeld(to, { steps: opts.steps ?? 10 });
       if (opts.esc) {
         input({ type: "keyDown", keyCode: "Escape" });
         await settle();
       }
-      input({ type: "mouseUp", x: to[0], y: to[1], button: "left", clickCount: 1 });
+      release(to);
       await settle();
     },
     async errors() {
