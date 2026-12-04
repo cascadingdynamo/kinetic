@@ -14,14 +14,17 @@
 // Each run is its own process group, stopped on exit, SIGINT, SIGTERM, SIGHUP or a crash. On the
 // virtual-display path the wrapper starts vitest (and Electron) in a further group of their own;
 // the wrapper ends that group on SIGTERM, and when the runner has to SIGKILL (a wedged wrapper,
-// a crash) it kills that group too, found through the wrapper's state file.
-import { spawn, spawnSync } from "node:child_process";
+// a crash) it kills that group too, found through the wrapper's state file. Each run's group is
+// guarded by the heavy lock before it starts (spawnGuarded), so if the runner itself is
+// SIGKILLed the lock's holder ends the run (SIGTERM first, so the wrapper ends its own groups)
+// before the lock goes.
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { availableParallelism, freemem, constants as osConstants } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
-import { acquireHeavyLock, GAVE_UP, maxWaitS } from "./heavy-lock.mjs";
+import { acquireHeavyLock, GAVE_UP, maxWaitS, spawnGuarded } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { killRecorded } from "./test-integration.mjs";
 
@@ -214,8 +217,9 @@ if (isMain(import.meta.url)) {
   // One machine-wide lock for all the runs (each run sees it held and does not wait again);
   // the memory floor is checked once it is ours, so a waiting runner does not judge too early.
   // A stress session is long anyway: it waits as long as it takes, unless told otherwise.
+  let lock;
   try {
-    await acquireHeavyLock({ maxWait: maxWaitS(process.env, 0) });
+    lock = await acquireHeavyLock({ maxWait: maxWaitS(process.env, 0) });
   } catch (e) {
     console.error(`stress: ${e.message}`);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 2);
@@ -271,14 +275,14 @@ if (isMain(import.meta.url)) {
       }
     }
     const t0 = Date.now();
-    child = spawn(process.execPath, [command, ...opts.files], {
+    child = spawnGuarded(lock, process.execPath, [command, ...opts.files], {
       stdio: "inherit",
       env: runEnv(process.env, opts),
       // its own process group, so a stop reaches the wrapper and kwin. vitest and Electron run
       // in the wrapper's own detached group: the wrapper ends it on SIGTERM, and killGroup
       // finds it through the wrapper's state file for a SIGKILL.
       detached: !isWindows,
-    });
+    }).child;
     const result = await new Promise((resolve) => {
       child.on("error", (e) => resolve({ code: null, sig: null, error: e }));
       child.on("exit", (c, s) => resolve({ code: c, sig: s }));
@@ -293,6 +297,8 @@ if (isMain(import.meta.url)) {
       } catch {
         // a recorded process went away between the check and the kill
       }
+      // the run's group is gone: the holder forgets it, so a reuse of its number is never hit
+      if (!groupAlive(child.pid)) await lock.unguard(child.pid);
     }
     child = null;
     const secs = ((Date.now() - t0) / 1000).toFixed(1);
