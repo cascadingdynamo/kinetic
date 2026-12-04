@@ -17,7 +17,13 @@ vi.mock("../../src/ui/history.js", async (original) => ({
   applyOp: (...a: unknown[]) => applyOp(...a),
 }));
 
-import { confirm, confirmEdit, settledAnswer } from "../../src/ui/look/kit/confirm.js";
+import {
+  type ConfirmAfterwards,
+  confirm,
+  confirmEdit,
+  type RunResult,
+  settledAnswer,
+} from "../../src/ui/look/kit/confirm.js";
 import {
   listSettings,
   loadSettings,
@@ -133,15 +139,17 @@ describe("the checkbox's follow-up (afterwards)", () => {
   beforeEach(() => {
     steps.length = 0;
   });
-  const afterwards = {
+  const afterwards: ConfirmAfterwards = {
     label: text("Restart Kinetic Afterwards"),
     busy: text("Saving…"),
     run: async () => {
       steps.push("afterwards");
     },
-    declined: () => steps.push("declined"),
+    declined: () => {
+      steps.push("declined");
+    },
   };
-  const run = async () => {
+  const run: () => Promise<RunResult> = async () => {
     steps.push("run");
   };
   const phases: string[] = [];

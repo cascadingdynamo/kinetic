@@ -50,8 +50,7 @@ export type SayStep = () => void;
  * (so `afterwards` doesn't run); or whether it changed something together with what to say about
  * it once the question has closed.
  */
-// biome-ignore lint/suspicious/noConfusingVoidType: an action that resolves nothing (an `async () => {}`) was done
-export type RunResult = boolean | void | { changed: boolean; say: SayStep };
+export type RunResult = boolean | undefined | { changed: boolean; say: SayStep };
 
 /** A step the dialog's checkbox offers to run after the action (see above). */
 export interface ConfirmAfterwards {
@@ -62,8 +61,7 @@ export interface ConfirmAfterwards {
   /** Runs after `run` when the box is ticked and `run` changed something. A failure is not
       thrown but resolved as what to say once the question has closed; a rejection is a broken
       contract, logged to diagnostics (the action itself was done). */
-  // biome-ignore lint/suspicious/noConfusingVoidType: a follow-up that resolves nothing has nothing to say
-  run: () => Promise<SayStep | void>;
+  run: () => Promise<SayStep | undefined>;
   /** Called after `run` when the box was left unticked: the user chose not to. */
   declined?: () => void;
 }

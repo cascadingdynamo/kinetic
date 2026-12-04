@@ -53,6 +53,10 @@ type Cmd =
   | { id: number; cmd: "quit" };
 
 const send = (m: unknown) => process.send?.(m);
+/** Attaches the DevTools protocol to the window's page once, for the commands that use it. */
+const attachDebugger = (wc: Electron.WebContents) => {
+  if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+};
 const errInfo = (e: unknown) =>
   e instanceof Error
     ? { name: e.name, message: e.message }
@@ -478,7 +482,7 @@ startWindowApp({
         return process.env.CHROME_DESKTOP ?? null;
       case "dragFiles": {
         // A native drag of real files or folders, sent through the page's input pipeline.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Input.dispatchDragEvent", {
           type: c.phase,
           x: 400,
@@ -489,7 +493,7 @@ startWindowApp({
       }
       case "reducedMotion": {
         // The page sees prefers-reduced-motion as the OS setting would give it.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         await wc.debugger.sendCommand("Emulation.setEmulatedMedia", {
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
@@ -498,7 +502,7 @@ startWindowApp({
       case "axNode": {
         // The element as the accessibility tree has it (Chromium's own, through the DevTools
         // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
-        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        attachDebugger(wc);
         const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
           root: { nodeId: number };
         };
