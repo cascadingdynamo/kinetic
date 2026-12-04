@@ -81,6 +81,8 @@ const OPT_OUTS: Record<string, OptOut> = {
     EXTENSION_ERROR,
   "extension-api/host.ts: if (!english) return t(key as StringKey, vals) as string as ApiText;":
     "an extension's own key, known only at run time (api.t checks its owner prefix); Kinetic's strings hold the in-tree extensions' keys",
+  "smoke-texts.ts: out[key] = t(key as StringKey);":
+    "the release smoke check names the keys at run time and reads their shown text; not shown to anyone",
   'look/kit/Menu.tsx: .join(" ");': CLASS_LIST,
   'layout/Overlay.tsx: const cx = (...parts: (string | false)[]) => parts.filter(Boolean).join(" ");':
     CLASS_LIST,

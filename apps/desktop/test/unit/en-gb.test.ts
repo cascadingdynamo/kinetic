@@ -78,7 +78,16 @@ describe("falling back from en-GB to English", () => {
     expect(t("layout.tab.maximize")).toBe("Maximize");
   });
 
-  it("falls back to English for a key the table lacks, with plurals and numbers in en-GB rules", () => {
+  it("formats English's text for a key the table lacks with the active language's number rules", () => {
+    const key = "preview.frame.value";
+    setLocale("en-GB", {});
+    expect(t(key, { frame: 1234 })).toBe("Frame 1,234");
+    // the same fallback in a language that groups digits differently: not "en"'s comma
+    setLocale("de", {});
+    expect(t(key, { frame: 1234 })).toBe("Frame 1.234");
+  });
+
+  it("falls back to English for a key the table lacks", () => {
     setLocale("en-GB", {});
     expect(t("layout.tab.maximize")).toBe("Maximize");
   });

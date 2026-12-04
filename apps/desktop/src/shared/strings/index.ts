@@ -52,9 +52,10 @@ export function t<K extends StringKey>(key: K, values: Values = {}): UiText<Slot
     return key as string as UiText<SlotOf<K>>;
   }
   const text: string = en[key].text;
-  if (strict()) return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+  // English's words, but the current language's numbers and plurals
+  if (strict()) return formatMessage(text, values, locale) as UiText<SlotOf<K>>;
   try {
-    return formatMessage(text, values, "en") as UiText<SlotOf<K>>;
+    return formatMessage(text, values, locale) as UiText<SlotOf<K>>;
   } catch {
     return text as UiText<SlotOf<K>>;
   }

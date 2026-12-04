@@ -727,7 +727,6 @@ describe("US spelling", () => {
     ["maximise", "Maximise"],
     ["organise", "Organise the panels"],
     ["initialising", "Initialising the preview"],
-    ["licence", "Open the licence"],
     ["cancelled", "Render cancelled"],
     ["cancelling", "Cancelling the render"],
     ["analyse", "Analyse the clip"],
@@ -736,6 +735,16 @@ describe("US spelling", () => {
     const found = lint("description", text).filter((f) => f.rule === "spelling");
     expect(found).toHaveLength(1);
     expect(found[0]?.message).toMatch(/US spelling/);
+  });
+
+  it("leaves words that are ambiguous in UK use alone", () => {
+    for (const text of [
+      "Open the licence",
+      "Open the license",
+      "A fair judgement",
+      "Review judgment",
+    ])
+      expect(rules("description", text)).not.toContain("spelling");
   });
 
   it("reads the translator note too", () => {

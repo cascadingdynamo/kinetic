@@ -33,7 +33,7 @@ import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
-import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
+import { installSmokeHook, readyWhenShellMounts, smokeExit, smokeKeysFromEnv } from "./smoke.js";
 import { startApp } from "./start.js";
 import { createUiWindow } from "./ui-window.js";
 
@@ -191,13 +191,13 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     env: process.env,
     userData,
     sandbox: !sandboxDisabled(),
-    // the languages this package has, the one set and what the menu bar says in it: the smoke
-    // check starts a package set to a shipped language and looks for one of its texts here
+    // the languages this package has, the one set and what the window shows for the keys the smoke
+    // check names: it starts a package set to a shipped language and compares them with its file
     facts: async () => ({
       languages: await listLocales(localesDir),
       language: settings.all().user[LANGUAGE_ID] ?? "en",
-      menu: (await window.webContents.executeJavaScript(
-        `[...document.querySelectorAll(".k-menubar-btn")].map((b) => b.textContent)`,
+      texts: (await window.webContents.executeJavaScript(
+        `window.__kineticSmokeTexts(${JSON.stringify(smokeKeysFromEnv(process.env))})`,
       )) as unknown,
     }),
     print: (line) => process.stdout.write(`${line}\n`),

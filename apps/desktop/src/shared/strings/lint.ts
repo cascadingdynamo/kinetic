@@ -297,7 +297,6 @@ export const US_SPELLINGS: readonly SpellingPair[] = [
   pair("favors?|favored|favorite|favorites", "favours?|favoured|favourite|favourites", "favor"),
   pair("neighbors?|neighboring", "neighbours?|neighbouring", "neighbor"),
   pair("honors?|honored", "honours?|honoured", "honor"),
-  pair("licenses?", "licences?", "license"),
   pair("canceled|canceling", "cancelled|cancelling", "canceled"),
   pair("labeled|labeling", "labelled|labelling", "labeled"),
   pair("modeled|modeling", "modelled|modelling", "modeled"),
@@ -305,7 +304,7 @@ export const US_SPELLINGS: readonly SpellingPair[] = [
   pair("analyze[sd]?|analyzing", "analyse[sd]?|analysing", "analyze"),
   pair("catalogs?", "catalogues?", "catalog"),
   pair("aging", "ageing", "aging"),
-  pair("judgment", "judgement", "judgment"),
+  // "artefact" in UK English
   pair("artifacts?", "artefacts?", "artifact"),
   ...IZE_STEMS.map((stem) =>
     pair(

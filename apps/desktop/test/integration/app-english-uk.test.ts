@@ -71,8 +71,20 @@ const RECTS = `(() => {
 const MENU_LABELS =
   "[...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => b.querySelector('.k-menu-label').textContent)";
 
-/** Right-clicks the Live Checks tab and returns the tab menu's labels, then closes the menu. */
-async function tabMenu(a: AppHarness): Promise<string[]> {
+/** An open menu's frame and rows: its box and each row's top and height inside it. */
+const MENU_BOX = `(() => {
+  const m = document.querySelector('[role=menu]').getBoundingClientRect();
+  return {
+    box: [m.width, m.height].map(Math.round),
+    rows: [...document.querySelectorAll('[role=menu] [role^=menuitem]')].map((r) => {
+      const b = r.getBoundingClientRect();
+      return [Math.round(b.top - m.top), Math.round(b.height)];
+    }),
+  };
+})()`;
+
+/** Right-clicks the Live Checks tab and returns the tab menu's labels and measures, then closes it. */
+async function tabMenu(a: AppHarness): Promise<{ labels: string[]; box: unknown }> {
   const [x, y] = (await a.ui(`(() => {
     const r = document.querySelector('[data-dock] .k-tab[data-panel="checks"]').getBoundingClientRect();
     return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)];
@@ -80,17 +92,20 @@ async function tabMenu(a: AppHarness): Promise<string[]> {
   a.input({ type: "mouseDown", x, y, button: "right", clickCount: 1 });
   a.input({ type: "mouseUp", x, y, button: "right", clickCount: 1 });
   await a.waitFor("!!document.querySelector('[role=menu] [role^=menuitem]')");
+  await a.waitFor(ANIMATIONS_DONE, { label: "the menu finished opening" });
   const labels = (await a.ui(MENU_LABELS)) as string[];
+  const box = await a.ui(MENU_BOX);
   press(a, "Escape");
   await a.waitFor("!document.querySelector('[role=menu]')");
-  return labels;
+  return { labels, box };
 }
 
 describe("English (UK)", () => {
-  it("is chosen in Settings, applies after a restart, says Maximise and moves nothing", async () => {
+  it("is chosen in Settings, applies after a restart, says Maximise and moves nothing (dock, menu width and rows)", async () => {
     dir = newProfileDir();
     const first = await start(dir);
-    expect(await tabMenu(first)).toContain("Maximize");
+    const usMenu = await tabMenu(first);
+    expect(usMenu.labels).toContain("Maximize");
     const before = await first.ui(RECTS);
 
     // Settings > Appearance > Language: both Englishes, each by name
@@ -115,14 +130,15 @@ describe("English (UK)", () => {
     // the setting applies after a restart: the running window is still US English
     press(first, "Escape");
     await first.waitFor("!document.querySelector('[data-settings]')");
-    expect(await tabMenu(first)).toContain("Maximize");
+    expect((await tabMenu(first)).labels).toContain("Maximize");
     await stop(first);
 
     const second = await start(dir);
-    const labels = await tabMenu(second);
-    expect(labels).toContain("Maximise");
-    expect(labels).not.toContain("Maximize");
-    // the same dock, tab for tab
+    const ukMenu = await tabMenu(second);
+    expect(ukMenu.labels).toContain("Maximise");
+    expect(ukMenu.labels).not.toContain("Maximize");
+    // nothing moves: the same dock, tab for tab, and the same menu (width, height, every row)
     expect(await second.ui(RECTS)).toEqual(before);
+    expect(ukMenu.box).toEqual(usMenu.box);
   });
 });

@@ -58,52 +58,56 @@ exit 70
 );
 
 /**
- * A package that ships German: set to it (settings.json in its profile), its menu bar says
- * "Datei", or, `english`, stays English (a language file the package failed to read). Its
- * export writes a file and reports done.
+ * A package that ships `languages`: set to one (settings.json in its profile), the app answers
+ * for each key the smoke check names (KINETIC_SMOKE_KEYS) with that language file's text, or, when
+ * `read` is false, with English (a language file the package failed to read). Its export writes a
+ * file and reports done.
  */
-const withGerman = (english: boolean) =>
+const shipping = (name: string, languages: string[], read: boolean) =>
   script(
-    english ? "fake-kinetic-de-unread" : "fake-kinetic-de",
+    name,
     `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
 d="$XDG_CONFIG_HOME/Kinetic"
 lang="$(jq -r '.values["kinetic.appearance.language"] // "en"' "$d/settings.json" 2>/dev/null || echo en)"
-menu='["Kinetic","File"]'
-${english ? "" : `[ "$lang" = de ] && menu='["Kinetic","Datei"]'`}
-printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":["de","en"],"language":"%s","menu":%s}\n' "$d" "$lang" "$menu"
+keys="\${KINETIC_SMOKE_KEYS:-[]}"
+if [ "${read}" = true ] && [ "$lang" != en ]; then
+  texts="$(jq -c --argjson k "$keys" '. as $f | $k | map({(.): $f[.]}) | add // {}' "$SMOKE_LOCALES_DIR/$lang.json")"
+else
+  texts="$(jq -nc --argjson k "$keys" '$k | map({(.): "English"}) | add // {}')"
+fi
+printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":${JSON.stringify(languages)},"language":"%s","texts":%s}\n' "$d" "$lang" "$texts"
 `,
   );
-/** A package that ships only English (UK): a file of the texts that differ, with no menu texts. */
-const withEnGb = script(
-  "fake-kinetic-en-gb",
-  `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
-d="$XDG_CONFIG_HOME/Kinetic"
-printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":["en","en-GB"],"language":"en","menu":["Kinetic","File"]}\\n' "$d"
-`,
-);
+const withGerman = (english: boolean) =>
+  shipping(english ? "fake-kinetic-de-unread" : "fake-kinetic-de", ["de", "en"], !english);
+const withEnGb = (read: boolean) =>
+  shipping(read ? "fake-kinetic-en-gb" : "fake-kinetic-en-gb-unread", ["en", "en-GB"], read);
 const locales = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-locales-")) : "";
 afterAll(() => {
   if (locales) rmSync(locales, { recursive: true, force: true });
 });
-if (enabled)
+if (enabled) {
   writeFileSync(
     join(locales, "de.json"),
-    JSON.stringify({ "menu.file": "Datei", "settings.section.appearance": "Darstellung" }),
+    JSON.stringify({
+      "menu.file": "Datei",
+      "settings.section.appearance": "Darstellung",
+      "preview.frame.value": "Bild {frame}",
+    }),
   );
-const enGbLocales = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-en-gb-")) : "";
-afterAll(() => {
-  if (enGbLocales) rmSync(enGbLocales, { recursive: true, force: true });
-});
-if (enabled)
-  writeFileSync(
-    join(enGbLocales, "en-GB.json"),
-    JSON.stringify({ "layout.tab.maximize": "Maximise" }),
-  );
+  // a file of differences only, with no menu texts, as en-GB is
+  writeFileSync(join(locales, "en-GB.json"), JSON.stringify({ "layout.tab.maximize": "Maximise" }));
+}
 
 const runSmoke = (want: string, env: Record<string, string> = {}, bin = launcher) =>
   spawnSync("bash", [smoke, "--sandbox", want, "--", bin], {
     encoding: "utf8",
-    env: { PATH: `${dir}:${process.env.PATH}`, TMPDIR: dir, ...env },
+    env: {
+      PATH: `${dir}:${process.env.PATH}`,
+      TMPDIR: dir,
+      SMOKE_LOCALES_DIR: locales,
+      ...env,
+    },
   });
 
 describe.runIf(enabled)("smoke.sh", () => {
@@ -130,28 +134,40 @@ describe.runIf(enabled)("smoke.sh", () => {
     expect(r.stderr).toContain("the crash report");
   });
 
-  it("starts a package that ships a language set to it and finds that language's menu text", () => {
+  it("starts a package that ships a language set to it and finds that language's texts", () => {
     const r = runSmoke("true", { SMOKE_LOCALES_DIR: locales }, withGerman(false));
     expect(r.stderr).not.toContain("smoke FAIL");
     expect(r.stdout).toContain("language: de read from the package");
     expect(r.status).toBe(0);
   });
 
-  it("fails when the package's menu bar stays English in a language it ships", () => {
-    const r = runSmoke("true", { SMOKE_LOCALES_DIR: locales }, withGerman(true));
-    expect(r.status).toBe(1);
-    expect(r.stderr).toContain("the menu bar shows none of de.json's menu texts");
+  it("asks only for keys with plain text: no placeholders, no quoting", () => {
+    const r = runSmoke("true", {}, withGerman(false));
+    expect(r.stdout).toContain('"menu.file"');
+    expect(r.stdout).not.toContain("preview.frame.value");
   });
 
-  it("passes a package whose only other language holds no menu texts, and says so", () => {
-    const r = runSmoke("true", { SMOKE_LOCALES_DIR: enGbLocales }, withEnGb);
+  it("fails when a language the package ships comes back in English", () => {
+    const r = runSmoke("true", {}, withGerman(true));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("the texts the app shows in de differ from de.json");
+  });
+
+  it("checks a file of differences only, such as en-GB, by its own keys", () => {
+    const r = runSmoke("true", {}, withEnGb(true));
     expect(r.stderr).not.toContain("smoke FAIL");
-    expect(r.stdout).toContain("language: en-GB has no menu texts to look for; skipped");
+    expect(r.stdout).toContain("language: en-GB read from the package");
     expect(r.status).toBe(0);
+  });
+
+  it("fails when en-GB's file was not read", () => {
+    const r = runSmoke("true", {}, withEnGb(false));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("the texts the app shows in en-GB differ from en-GB.json");
   });
 
   it("says there is nothing to read when the package ships English only", () => {
     const r = runSmoke("true", {}, launcher);
-    expect(r.stdout).toContain("language: the package ships English only");
+    expect(r.stdout).toContain("language: the package has no language besides English");
   });
 });
