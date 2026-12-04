@@ -349,7 +349,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
       },
     });
-  // once the page has saved, the window goes; it comes back if the app runs on after all
+  // the window goes as the ending starts (the page saves hidden); it comes back if the app runs
+  // on after all
   const duringEnding = endingWindow(window, saveBounds);
   const runOn = () => {
     markRunning(userData);
@@ -357,6 +358,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   const endRun = makeEndRun({
     boundMs: endingBoundMs,
+    hideWindow: () => duringEnding.hide(),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
@@ -365,7 +367,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         boundMs,
         log: endingLog,
       }),
-    pageDone: () => duringEnding.hide(),
     finishWrites,
     flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: LOG_SLICE_MS }),
     markClean: () => markCleanExit(userData),

@@ -122,10 +122,10 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
     expect(heard).toEqual([500]);
   });
 
-  it("hides the window once the page has saved, before the writes (the page isn't needed then)", async () => {
+  it("hides the window first, before the page's saves: a slow page or disk never leaves it frozen on screen (#165)", async () => {
     const s = steps();
-    await makeEndRun({ ...s, pageDone: () => s.order.push("hidden") })();
-    expect(s.order).toEqual(["agents", "page", "hidden", "writes", "log", "clean"]);
+    await makeEndRun({ ...s, hideWindow: () => s.order.push("hidden") })();
+    expect(s.order).toEqual(["hidden", "agents", "page", "writes", "log", "clean"]);
   });
 });
 
