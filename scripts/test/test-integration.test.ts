@@ -405,3 +405,16 @@ describe("runKind (the integration run's kind in the heavy-lock queue)", () => {
     expect(wrapper.runKind(["--reporter=dot", "x.test.ts"])).toBe("files");
   });
 });
+
+describe("the runner's signals (#170 review)", () => {
+  it("has one signal owner: every signal handler goes through it, so a switch of child (kwin failing over to the real display) cannot leave an old handler that exits first", () => {
+    const src = readFileSync(join(import.meta.dirname, "..", "test-integration.mjs"), "utf8");
+    const handlers = [
+      ...src.matchAll(/process\.(?:on|once|addListener|prependListener)\(\s*([^,]+),/g),
+    ]
+      .map((m) => (m[1] ?? "").trim())
+      .filter((what) => what !== '"exit"');
+    expect(handlers).toEqual(["s"]);
+    expect(src).toMatch(/for \(const s of FORWARDED\) process\.on\(s, \(\) => onSignal\(s\)\);/);
+  });
+});

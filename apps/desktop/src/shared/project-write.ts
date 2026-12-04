@@ -26,6 +26,14 @@ export type ProjectWriteProblem =
   | { key: "project.write.undoImpossible"; id: string }
   /** Any other refusal (a bad id, a value too large): the reason is in Output. */
   | { key: "project.write.refused" }
+  /** A version 1 project's first change: its upgrade to the current format couldn't be written,
+      so nothing was (the reason is in Output). */
+  | { key: "project.write.upgradeFailed" }
+  /** A version 1 project's first change: the backup before its upgrade couldn't be written, so
+      nothing was. */
+  | { key: "project.write.backupFailed" }
+  /** The project is from a newer Kinetic, so it is read-only (`LoadPayload.readOnly`). */
+  | { key: "project.readOnly.newer" }
   // project-local prefs (main/project-local.ts): the message of a rejected `setLocalPref`
   /** `.kinetic/prefs.json` is broken or can't be read, so it isn't written over. */
   | { key: "project.local.unreadable" }
@@ -43,6 +51,9 @@ const KEYS = new Set<string>([
   "project.write.changedOutside",
   "project.write.prefsNotObject",
   "project.write.refused",
+  "project.write.upgradeFailed",
+  "project.write.backupFailed",
+  "project.readOnly.newer",
   "project.local.unreadable",
   "project.local.notFolder",
   "project.local.failed",
@@ -83,6 +94,12 @@ export function projectWriteParts(p: ProjectWriteProblem): {
       };
     case "project.write.refused":
       return { what: t("project.write.save.what"), fix: t("project.write.refused.fix") };
+    case "project.write.upgradeFailed":
+      return { what: t("project.write.save.what"), fix: t("project.write.upgradeFailed.fix") };
+    case "project.write.backupFailed":
+      return { what: t("project.write.backupFailed.what"), fix: t("project.write.failed.fix") };
+    case "project.readOnly.newer":
+      return { what: t("project.readOnly.newer.what"), fix: t("project.readOnly.newer.fix") };
     case "project.local.unreadable":
       return { what: t("project.local.save.what"), fix: t("project.local.unreadable.fix") };
     case "project.local.notFolder":

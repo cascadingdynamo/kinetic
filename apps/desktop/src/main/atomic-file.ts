@@ -36,7 +36,12 @@ export interface FileIo {
   /** A hard link `to` for `from` (rejects `EEXIST` when `to` is taken). */
   link(from: string, to: string): Promise<void>;
   /** What is at `path`, a symlink not followed (rejects when there is nothing). */
-  lstat(path: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean }>;
+  lstat(path: string): Promise<{
+    isSymbolicLink(): boolean;
+    isDirectory(): boolean;
+    isFile(): boolean;
+    size: number;
+  }>;
   /** Makes a folder (with its parents when `recursive`; one already there is fine then). */
   mkdir(path: string, recursive: boolean): Promise<void>;
   /** The names in a folder. */
@@ -170,6 +175,16 @@ export function traceIo(
 export function parseJsonText(text: string | Uint8Array): unknown {
   const s = typeof text === "string" ? text : Buffer.from(text).toString("utf8");
   return JSON.parse(s.startsWith("\uFEFF") ? s.slice(1) : s);
+}
+
+/**
+ * The names of numbered copies beside `path`, for `writeNewFile` and `moveToFree`: copy 1 is
+ * `<path><suffix>`, copy 2 `<path><suffix>.<second>`, then counting up. Each kind keeps its
+ * documented names through `second`: backups count from 1 (`.backup`, `.backup.1`, …), the
+ * settings' set-aside copies from 2 (`.corrupt`, `.corrupt.2`, …).
+ */
+export function numberedName(path: string, suffix: string, second: number): (n: number) => string {
+  return (n) => (n === 1 ? `${path}${suffix}` : `${path}${suffix}.${n - 2 + second}`);
 }
 
 /**

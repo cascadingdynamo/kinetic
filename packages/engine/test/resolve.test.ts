@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  audibleAudioClips,
   type ComponentRegistry,
   defineComponent,
   lerpColor,
@@ -200,5 +201,104 @@ describe("resolveFrame keyframes", () => {
       ]),
     ]);
     expect(resolveFrame(pr, registry, 75).items[0]?.props.size).toBe(50);
+  });
+});
+
+describe("resolveFrame discrete keyframes", () => {
+  const Pick = defineComponent<unknown>({
+    name: "Pick",
+    props: {
+      shape: p.select({ options: ["square", "circle"] }),
+      img: p.asset({ kind: "image" }),
+    },
+    draw: () => {},
+  });
+  const reg: ComponentRegistry = new Map([["Pick", Pick]]);
+
+  it("holds a keyframed select or asset value until the next keyframe", () => {
+    const pr = proj([
+      vt([
+        c("a", 0, 100, {
+          component: "Pick",
+          props: {
+            shape: {
+              keyframes: [
+                { id: "k1", frame: 10, value: "square", easing: "easeInCubic" },
+                { id: "k2", frame: 20, value: "circle" },
+              ],
+            },
+            img: {
+              keyframes: [
+                { frame: 0, value: "a" },
+                { frame: 5, value: "b" },
+              ],
+            },
+          },
+        }),
+      ]),
+    ]);
+    const at = (f: number) => resolveFrame(pr, reg, f).items[0]?.props;
+    expect(at(0)).toEqual({ shape: "square", img: "a" });
+    expect(at(19)).toEqual({ shape: "square", img: "b" });
+    expect(at(20)).toEqual({ shape: "circle", img: "b" });
+    expect(resolveFrame(pr, reg, 4).items[0]?.propIssues).toEqual([]);
+  });
+});
+
+describe("resolveFrame v2 flags", () => {
+  it("skips disabled clips and clips on hidden tracks; enabled:true and locked still draw", () => {
+    const pr = proj([
+      vt([c("on", 0, 100, { enabled: true }), c("off", 0, 100, { enabled: false })]),
+      { kind: "visual", hidden: true, clips: [c("gone", 0, 100)] } as never,
+      { kind: "visual", locked: true, clips: [c("locked", 0, 100)] } as never,
+    ]);
+    expect(ids(pr, 10)).toEqual(["on", "locked"]);
+  });
+
+  it("holds an asset key until the next key's exact frame", () => {
+    const Img = defineComponent<unknown>({
+      name: "Img",
+      props: { img: p.asset({ kind: "image" }) },
+      draw: () => {},
+    });
+    const reg: ComponentRegistry = new Map([["Img", Img]]);
+    const pr = proj([
+      vt([
+        c("a", 0, 100, {
+          component: "Img",
+          props: {
+            img: {
+              keyframes: [
+                { frame: 10, value: "a" },
+                { frame: 20, value: "b" },
+              ],
+            },
+          },
+        }),
+      ]),
+    ]);
+    const at = (f: number) => resolveFrame(pr, reg, f).items[0]?.props.img;
+    expect([at(5), at(19), at(20), at(50)]).toEqual(["a", "a", "b", "b"]);
+  });
+});
+
+describe("audibleAudioClips", () => {
+  it("leaves out muted tracks and disabled clips", () => {
+    const a = (id: string, extra: object = {}) => ({
+      id,
+      asset: "x",
+      from: 0,
+      duration: 5,
+      ...extra,
+    });
+    const out = audibleAudioClips({
+      tracks: [
+        { kind: "audio", clips: [a("ok"), a("off", { enabled: false })] },
+        { kind: "audio", muted: true, clips: [a("muted")] },
+        { kind: "audio", locked: true, clips: [a("locked")] },
+        { kind: "visual", clips: [] },
+      ] as never,
+    });
+    expect(out.map((x) => x.id)).toEqual(["ok", "locked"]);
   });
 });

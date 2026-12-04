@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { defaultProps, p, propValueSchema } from "../src/props.js";
+import { defaultProps, PROP_KIND_TRAITS, type PropDef, p, propValueSchema } from "../src/props.js";
 
 const ok = (d: ReturnType<typeof p.text>, v: unknown) => propValueSchema(d).safeParse(v).success;
 
@@ -76,5 +76,26 @@ describe("defaultProps", () => {
         },
       }),
     ).toEqual({ t: "", n: 2, i: 0, c: "#ffffff", s: "x", l: [], a: "", o: { q: 4 } });
+  });
+});
+
+describe("PROP_KIND_TRAITS", () => {
+  it("is the one source of each builder's animatable default", () => {
+    const made: Record<string, PropDef> = {
+      text: p.text(),
+      number: p.number(),
+      int: p.int(),
+      color: p.color(),
+      boolean: p.boolean(),
+      select: p.select({ options: ["a"] }),
+      asset: p.asset({ kind: "image" }),
+      list: p.list(p.text()),
+      object: p.object({}),
+    };
+    expect(Object.keys(made).sort()).toEqual(Object.keys(PROP_KIND_TRAITS).sort());
+    for (const [kind, def] of Object.entries(made)) {
+      expect(def.kind).toBe(kind);
+      expect(def.animatable, kind).toBe(PROP_KIND_TRAITS[def.kind].animatableByDefault);
+    }
   });
 });

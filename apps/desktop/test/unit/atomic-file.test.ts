@@ -3,7 +3,14 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { type FileIo, ioOf, REAL_IO, slowIo, writeTextAtomic } from "../../src/main/atomic-file.js";
+import {
+  type FileIo,
+  ioOf,
+  numberedName,
+  REAL_IO,
+  slowIo,
+  writeTextAtomic,
+} from "../../src/main/atomic-file.js";
 
 describe("slowIo", () => {
   it("waits the given time before the real call, then passes the arguments on once", async () => {
@@ -32,7 +39,12 @@ describe("slowIo", () => {
       writeNew: vi.fn(async () => {}),
       unlink: vi.fn(async () => {}),
       link: vi.fn(async () => {}),
-      lstat: vi.fn(async () => ({ isSymbolicLink: () => false, isDirectory: () => false })),
+      lstat: vi.fn(async () => ({
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+        size: 0,
+      })),
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
       readlink: vi.fn(async () => "t"),
@@ -99,7 +111,12 @@ describe("slowIo", () => {
       }
       async lstat() {
         this.bump();
-        return { isSymbolicLink: () => false, isDirectory: () => false };
+        return {
+          isSymbolicLink: () => false,
+          isDirectory: () => false,
+          isFile: () => true,
+          size: 0,
+        };
       }
       async mkdir() {
         this.bump();
@@ -139,4 +156,21 @@ describe("writeTextAtomic", () => {
       }
     },
   );
+});
+
+describe("numberedName", () => {
+  it("names the first copy with the suffix alone, then counts from the given second number", () => {
+    const backup = numberedName("/p/project.json", ".backup", 1);
+    expect([1, 2, 3].map(backup)).toEqual([
+      "/p/project.json.backup",
+      "/p/project.json.backup.1",
+      "/p/project.json.backup.2",
+    ]);
+    const corrupt = numberedName("/s/settings.json", ".corrupt", 2);
+    expect([1, 2, 3].map(corrupt)).toEqual([
+      "/s/settings.json.corrupt",
+      "/s/settings.json.corrupt.2",
+      "/s/settings.json.corrupt.3",
+    ]);
+  });
 });
