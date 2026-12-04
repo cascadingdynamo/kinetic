@@ -363,6 +363,22 @@ describe("InlineNumber field in the real window", () => {
     expect(await typing(1)).toBe(false);
   });
 
+  // Enter with nothing typed (or the same text typed again) keeps the value selected for the next
+  // entry; a select() left owed must not run after the field lost the focus: it took it back.
+  it("Enter with nothing changed, then a move away: the focus stays away", async () => {
+    await set(0, "7");
+    for (const typed of ["", "7"]) {
+      await app.ui(`(${input(0)}.focus(), ${input(0)}.select(), true)`);
+      type(typed);
+      key("Enter");
+      await app.settle();
+      expect(await typing(0)).toBe(true);
+      await app.ui("(document.activeElement.blur(), true)");
+      await app.settle();
+      expect(await typing(0), `after "${typed}"`).toBe(false);
+    }
+  });
+
   it("while typing, dragging the name keeps a valid entry and scrubs from it", async () => {
     await set(0, "0");
     click(await centre(0, ".k-inline-num-box"));

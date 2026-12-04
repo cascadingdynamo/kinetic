@@ -448,10 +448,12 @@ function InlineNumberField(props: InlineNumberFieldProps) {
   const text = draft ?? (showsMixed ? (focused ? "" : MIXED_MARK) : formatted);
   const range = { step, decimals, min, max };
 
+  // Selects the value again after a render that asked for it; only while the field has the
+  // focus: select() focuses, so an owed one run after a blur would take the focus back.
   useLayoutEffect(() => {
     if (!reselect.current) return;
     reselect.current = false;
-    input.current?.select();
+    if (document.activeElement === input.current) input.current?.select();
   });
 
   const openTyping = () => {
@@ -638,6 +640,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
             if (draftNow.current !== null) commitText(draftNow.current, true);
             open.current = false;
             back.current = null;
+            reselect.current = false;
             setDraft(null);
             setInvalid(false);
             setFocused(false);
