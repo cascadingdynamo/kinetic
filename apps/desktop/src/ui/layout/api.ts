@@ -8,7 +8,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { isTextEntry } from "../commands/registry.js";
-import { lastModality } from "../look/kit/focus-modality.js";
+import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
 import { type PanelVisibility, PanelVisibilityContext } from "../panels/visibility.js";
@@ -204,7 +204,15 @@ function focusPanel(id: string): void {
       !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
     if (from === null && !modal()) from = document.activeElement; // where the dialog put it back
     const now = document.activeElement;
-    if (from !== null && now !== from && now !== document.body && !host?.contains(now)) return;
+    // moved by the user: not where it was, the page itself, a parked focus or the panel
+    if (
+      from !== null &&
+      now !== from &&
+      now !== document.body &&
+      !isParkedFocus(now) &&
+      !host?.contains(now)
+    )
+      return;
     if (host && drawn && !modal() && focusHost(host)) return;
     if (tries > 0) requestAnimationFrame(() => attempt(tries - 1));
   };

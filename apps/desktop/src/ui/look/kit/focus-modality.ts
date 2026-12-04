@@ -90,7 +90,16 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
     return true;
   }
   const took = fallback?.() ?? false;
-  parked = took && typeof document !== "undefined" ? document.activeElement : null;
+  const at = took && typeof document !== "undefined" ? document.activeElement : null;
+  parked = at;
+  // parked only while it keeps the focus
+  at?.addEventListener(
+    "focusout",
+    () => {
+      if (parked === at) parked = null;
+    },
+    { once: true },
+  );
   return took;
 }
 

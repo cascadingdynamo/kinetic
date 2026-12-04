@@ -178,7 +178,7 @@ describe("palette → another overlay", () => {
 });
 
 describe("a held Enter on a menu item", () => {
-  it("runs it once, and its repeats never open the menu again", async () => {
+  it("runs it once, and its repeats never reach the menu title it came from", async () => {
     app = await launchApp({ size: [1280, 800] });
     await app.ui(
       "window.__kineticTest.api.registerCommand({ id: 'test.count', title: 'Count Once', category: 'View', run: () => { window.__runs = (window.__runs ?? 0) + 1; } }), 0",
@@ -200,12 +200,13 @@ describe("a held Enter on a menu item", () => {
     app.input({ type: "keyDown", keyCode: "Return" });
     app.input({ type: "char", keyCode: "\r" });
     await until(app, "window.__runs === 1 && !document.querySelector('[role=menu]')");
-    // a keyboard's first repeat comes about 500 ms later: past the menu bar's 300 ms guard
-    // against a click reopening the menu it just closed
-    await app.ui("window.__chosenAt = performance.now(), 0");
-    await app.waitFor("performance.now() - window.__chosenAt > 550", {
-      label: "a held key's first repeat",
-    });
+    expect(await app.ui(FOCUSED_TEXT)).toBe("View");
+    // from here on, count the key events that reach View, the opener the keyboard went back to:
+    // a repeat that got there would press it (and, past the menu bar's 300 ms guard against a
+    // click reopening the menu it just closed, open the menu again)
+    await app.ui(`(() => { window.__atOpener = 0; const b = document.activeElement;
+      for (const t of ["keydown", "keypress"]) b.addEventListener(t, () => window.__atOpener++);
+      return 0; })()`);
     // raw-key: the held Enter's repeats (each with its keypress), then its keyup
     for (let i = 0; i < 2; i++) {
       app.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
@@ -214,6 +215,7 @@ describe("a held Enter on a menu item", () => {
     app.input({ type: "keyUp", keyCode: "Return" });
     await app.settle();
     await frames(app);
+    expect(await app.ui("window.__atOpener")).toBe(0);
     expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
     expect(await app.ui("window.__runs")).toBe(1);
     expect(await app.ui(FOCUSED_TEXT)).toBe("View");

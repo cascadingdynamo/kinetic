@@ -17,8 +17,21 @@ class FakeEl {
   isConnected = true;
   disabled = false;
   readonly ownerDocument = doc;
+  readonly heard: Record<string, (() => void)[]> = {};
   focus() {
-    if (this.isConnected && !this.disabled) doc.activeElement = this;
+    if (!this.isConnected || this.disabled) return;
+    const was = doc.activeElement;
+    doc.activeElement = this;
+    if (was instanceof FakeEl && was !== this) was.fire("focusout");
+  }
+  addEventListener(type: string, f: () => void) {
+    if (!this.heard[type]) this.heard[type] = [];
+    this.heard[type].push(f);
+  }
+  fire(type: string) {
+    const fs = this.heard[type] ?? [];
+    this.heard[type] = [];
+    for (const f of fs) f();
   }
 }
 
@@ -85,5 +98,14 @@ describe("giveFocusBack", () => {
     expect(isParkedFocus(opener)).toBe(false);
     expect(isParkedFocus(region)).toBe(false);
     expect(isParkedFocus(null)).toBe(false);
+  });
+
+  it("a parked focus stops being parked when it leaves that element", () => {
+    const region = new FakeEl();
+    offs.push(setFocusFallback(() => (region.focus(), true)));
+    giveFocusBack(null);
+    expect(isParkedFocus(region)).toBe(true);
+    new FakeEl().focus(); // the user moves on
+    expect(isParkedFocus(region)).toBe(false);
   });
 });

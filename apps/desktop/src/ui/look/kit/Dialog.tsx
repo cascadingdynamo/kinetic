@@ -41,6 +41,36 @@ export interface DialogProps {
   actions?: ReactNode;
 }
 
+/** How many dialogs have been shown: each one's `data-open-order`. */
+let shown = 0;
+
+/** What can take the focus in a dialog when nothing is marked `data-autofocus`. */
+const TABBABLE =
+  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/**
+ * Puts the keyboard in the topmost open modal dialog (the one shown last): its `data-autofocus`
+ * control, else its first control, else the dialog itself. For the shell's focus fallback: a
+ * dialog over another closes and what opened it is gone, so the one underneath takes the focus.
+ * Returns whether one took it.
+ */
+export function focusTopDialog(root: ParentNode = document): boolean {
+  let top: HTMLDialogElement | undefined;
+  for (const d of root.querySelectorAll<HTMLDialogElement>("dialog[open]"))
+    if (
+      d.matches(":modal") &&
+      Number(d.dataset.openOrder ?? 0) >= Number(top?.dataset.openOrder ?? -1)
+    )
+      top = d;
+  if (!top) return false;
+  const target =
+    top.querySelector<HTMLElement>("[data-autofocus]") ??
+    top.querySelector<HTMLElement>(TABBABLE) ??
+    top;
+  target.focus({ preventScroll: true });
+  return top.contains(document.activeElement);
+}
+
 export function Dialog({
   open,
   title,
@@ -69,6 +99,8 @@ export function Dialog({
       // would otherwise click the button focused below (Settings' Done closed Settings at once).
       endHeldKeystrokes();
       d.showModal();
+      // the order dialogs were shown in: the last is on top (the top layer is not DOM order)
+      d.dataset.openOrder = String(++shown);
       // Focus starts on the safe, closing action, not the close X.
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }

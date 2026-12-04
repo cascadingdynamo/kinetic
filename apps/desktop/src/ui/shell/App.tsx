@@ -10,6 +10,7 @@ import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
+import { focusTopDialog } from "../look/kit/Dialog.js";
 import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
@@ -106,21 +107,9 @@ function useHash(): string {
   return hash;
 }
 
-/** Puts the keyboard in the topmost open modal dialog (a menu of it closed): its autofocus
-    control, else the dialog itself. */
-function focusTopDialog(): boolean {
-  const top = [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")]
-    .filter((d) => d.matches(":modal"))
-    .at(-1);
-  if (!top) return false;
-  const target = top.querySelector<HTMLElement>("[data-autofocus]") ?? top;
-  target.focus({ preventScroll: true });
-  return top.contains(document.activeElement);
-}
-
 /**
  * Puts the keyboard on the main region (the dock area, or the start screen): never the body. It
- * is focusable only while it holds the focus: a lasting tabindex would let a click on its empty
+ * is focusable only while it holds the focus (until the focus moves on in the page): a lasting tabindex would let a click on its empty
  * background take the focus too (and a focused region is not where Space plays from a click).
  */
 function focusMain(): boolean {
@@ -128,7 +117,14 @@ function focusMain(): boolean {
   if (!main) return false;
   if (!main.hasAttribute("tabindex")) {
     main.tabIndex = -1;
-    main.addEventListener("blur", () => main.removeAttribute("tabindex"), { once: true });
+    // gone once the focus moves on inside the page; kept while the window is away (the focus
+    // comes back to it when the window does)
+    const off = (e: FocusEvent) => {
+      if (e.relatedTarget === null) return;
+      main.removeAttribute("tabindex");
+      main.removeEventListener("focusout", off);
+    };
+    main.addEventListener("focusout", off);
   }
   main.focus({ preventScroll: true });
   return document.activeElement === main;
