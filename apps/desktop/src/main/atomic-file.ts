@@ -36,7 +36,12 @@ export interface FileIo {
   /** A hard link `to` for `from` (rejects `EEXIST` when `to` is taken). */
   link(from: string, to: string): Promise<void>;
   /** What is at `path`, a symlink not followed (rejects when there is nothing). */
-  lstat(path: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean }>;
+  lstat(path: string): Promise<{
+    isSymbolicLink(): boolean;
+    isDirectory(): boolean;
+    isFile(): boolean;
+    size: number;
+  }>;
   /** Makes a folder (with its parents when `recursive`; one already there is fine then). */
   mkdir(path: string, recursive: boolean): Promise<void>;
   /** The names in a folder. */

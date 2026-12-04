@@ -4,6 +4,7 @@
  * meanwhile, and replaces the file atomically (temp file, flush, rename) through a symlink with its
  * mode kept. Every test works in its own temp folder.
  */
+import { execFileSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
@@ -584,6 +585,32 @@ describe("a version 1 project is upgraded on its first change, after a backup", 
     await applyProjectOperation(dir, set("test.prefs.flag", true));
     expect(readdirSync(dir).sort()).toEqual(["project.json", "project.json.backup"]);
   });
+
+  it.skipIf(process.platform === "win32")(
+    "a .backup that is a link to project.json is taken, never reused: the copy goes to .backup.1",
+    async () => {
+      writeFileSync(file(), V1);
+      symlinkSync(file(), join(dir, "project.json.backup"));
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      const copy = join(dir, "project.json.backup.1");
+      expect(lstatSync(copy).isSymbolicLink()).toBe(false);
+      expect(readFileSync(copy, "utf8")).toBe(V1);
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "a .backup that is a FIFO neither hangs the write nor is reused",
+    async () => {
+      writeFileSync(file(), V1);
+      execFileSync("mkfifo", [join(dir, "project.json.backup")]);
+      const r = await applyProjectOperation(dir, set("test.prefs.flag", true));
+      expect("inverse" in r).toBe(true);
+      expect(readFileSync(join(dir, "project.json.backup.1"), "utf8")).toBe(V1);
+      expect(lstatSync(join(dir, "project.json.backup")).isFIFO()).toBe(true);
+    },
+    5000,
+  );
 
   it.skipIf(process.platform === "win32")(
     "a symlinked project.json: the backup is a plain copy beside the link, in the project folder",

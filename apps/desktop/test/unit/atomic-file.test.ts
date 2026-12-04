@@ -32,7 +32,12 @@ describe("slowIo", () => {
       writeNew: vi.fn(async () => {}),
       unlink: vi.fn(async () => {}),
       link: vi.fn(async () => {}),
-      lstat: vi.fn(async () => ({ isSymbolicLink: () => false, isDirectory: () => false })),
+      lstat: vi.fn(async () => ({
+        isSymbolicLink: () => false,
+        isDirectory: () => false,
+        isFile: () => true,
+        size: 0,
+      })),
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
       readlink: vi.fn(async () => "t"),
@@ -99,7 +104,12 @@ describe("slowIo", () => {
       }
       async lstat() {
         this.bump();
-        return { isSymbolicLink: () => false, isDirectory: () => false };
+        return {
+          isSymbolicLink: () => false,
+          isDirectory: () => false,
+          isFile: () => true,
+          size: 0,
+        };
       }
       async mkdir() {
         this.bump();

@@ -105,7 +105,7 @@ function checkProject(text: string, call: OperationCall): ProjectWriteResult | n
 /**
  * Copies `file`'s bytes (`bytes`, the ones read and upgraded, or as it is now) to `<file>.backup`,
  * or the first of `.backup.1`, `.backup.2`, … that doesn't exist (never over one), flushed to the
- * disk. A backup already there with exactly these bytes is used instead (a change refused after
+ * disk. A backup already there (a regular file, not a link) with exactly these bytes is used instead (a change refused after
  * its backup, then tried again, makes no second copy). Returns the backup's path. Rejects when
  * the copy can't be made. `file` is the path in the project folder: for a symlinked project.json
  * the backup is a plain copy beside the link, never beside its target.
@@ -118,14 +118,21 @@ export async function backupBeforeUpgrade(
   const data = Buffer.from(bytes ?? (await io.readFile(file)));
   const nameOf = (n: number) => (n === 1 ? `${file}.backup` : `${file}.backup.${n - 1}`);
   for (let n = 1; n < 1000; n++) {
-    let have: Buffer;
+    // only a regular file of the same size is read: a link (to project.json, say), a FIFO or a
+    // folder under a backup's name is taken, never reused and never read
+    let info: Awaited<ReturnType<FileIo["lstat"]>>;
     try {
-      have = await io.readFile(nameOf(n));
+      info = await io.lstat(nameOf(n));
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code === "ENOENT") break; // the first free name
-      continue; // one that can't be read is never the same copy
+      continue;
     }
-    if (have.equals(data)) return nameOf(n);
+    if (!info.isFile() || info.isSymbolicLink() || info.size !== data.length) continue;
+    try {
+      if ((await io.readFile(nameOf(n))).equals(data)) return nameOf(n);
+    } catch {
+      // one that can't be read is never the same copy
+    }
   }
   return writeNewFile(nameOf, data, io);
 }
