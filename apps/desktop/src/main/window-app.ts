@@ -11,7 +11,7 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
-import { holdWindowClose } from "./close-hold.js";
+import { beginSystemQuit, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -134,7 +134,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
-  for (const sig of ["SIGTERM", "SIGINT"] as const) process.on(sig, () => app.quit());
+  for (const sig of ["SIGTERM", "SIGINT"] as const)
+    process.on(sig, () => {
+      // a question held open would stop the quit, and the system will not wait for an answer
+      beginSystemQuit();
+      app.quit();
+    });
   handlers = registerBridgeHandlers({
     settings,
     diagnostics,
