@@ -3,6 +3,8 @@
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
+ * The rest of a keystroke under way when it opens (its keypress, repeats, keyup) does not act in
+ * it (`keystroke.ts`): a dialog opened by Enter is not also answered by that Enter.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -13,6 +15,7 @@ import { t } from "../../../shared/strings/index.js";
 import { CloseIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { IconButton } from "./IconButton.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import type { Text } from "./text.js";
 
 export interface DialogProps {
@@ -58,6 +61,9 @@ export function Dialog({
     if (!d || inline) return;
     if (open && !d.open) {
       opener.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+      // The key that opened it (Enter in the palette, a shortcut) ends outside: its keypress
+      // would otherwise click the button focused below (Settings' Done closed Settings at once).
+      endHeldKeystrokes();
       d.showModal();
       // Focus starts on the safe, closing action, not the close X.
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
