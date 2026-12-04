@@ -85,6 +85,7 @@ export function fakeTimeIo(
     lstat: counted("lstat"),
     mkdir: counted("mkdir"),
     readdir: counted("readdir"),
+    readlink: counted("readlink"),
   };
 
   async function settle(): Promise<void> {

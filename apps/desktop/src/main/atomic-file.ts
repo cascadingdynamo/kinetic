@@ -41,6 +41,8 @@ export interface FileIo {
   mkdir(path: string, recursive: boolean): Promise<void>;
   /** The names in a folder. */
   readdir(path: string): Promise<string[]>;
+  /** Where a symlink points, as stored (rejects when `path` isn't one). */
+  readlink(path: string): Promise<string>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -85,6 +87,7 @@ export const REAL_IO: FileIo = {
     await fsp.mkdir(path, { recursive });
   },
   readdir: (path) => fsp.readdir(path),
+  readlink: (path) => fsp.readlink(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -121,6 +124,7 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     lstat: slow("lstat"),
     mkdir: slow("mkdir"),
     readdir: slow("readdir"),
+    readlink: slow("readlink"),
   };
 }
 
@@ -155,7 +159,16 @@ export async function writeNewFile(
 }
 
 /** Where a symlink at `path` points (relative links resolved), or undefined when it isn't one. */
-function linkTarget(path: string): string | undefined {
+async function linkTargetOf(path: string, io: FileIo): Promise<string | undefined> {
+  try {
+    return resolve(dirname(path), await io.readlink(path));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `linkTargetOf` for the synchronous end-of-session write. */
+function linkTargetSync(path: string): string | undefined {
   try {
     return resolve(dirname(path), readlinkSync(path));
   } catch {
@@ -231,7 +244,7 @@ export async function writeTextAtomic(
       file = await io.realpath(file);
     } catch {
       // no file yet: write the path itself; a link whose target was set aside: write its target
-      file = linkTarget(path) ?? path;
+      file = (await linkTargetOf(path, io)) ?? path;
     }
   }
   let mode: number | undefined;
@@ -286,7 +299,7 @@ export function writeJsonSync(
     file = realpathSync(file);
   } catch {
     // no file yet: write the path itself; a link whose target was set aside: write its target
-    file = linkTarget(file) ?? file;
+    file = linkTargetSync(file) ?? file;
   }
   const tmp = `${file}.${process.pid}.sync.tmp`;
   try {

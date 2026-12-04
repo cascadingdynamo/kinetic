@@ -1,6 +1,9 @@
 /** The file-I/O seam: `slowIo` delays every step of a `FileIo` and changes nothing else. */
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { type FileIo, ioOf, slowIo } from "../../src/main/atomic-file.js";
+import { type FileIo, ioOf, REAL_IO, slowIo, writeTextAtomic } from "../../src/main/atomic-file.js";
 
 describe("slowIo", () => {
   it("waits the given time before the real call, then passes the arguments on once", async () => {
@@ -31,6 +34,7 @@ describe("slowIo", () => {
       lstat: vi.fn(async () => ({ isSymbolicLink: () => false, isDirectory: () => false })),
       mkdir: vi.fn(async () => {}),
       readdir: vi.fn(async () => ["x"]),
+      readlink: vi.fn(async () => "t"),
     };
     const io = slowIo(inner, 10);
     expect(await io.realpath("/p")).toBe("/real");
@@ -103,6 +107,10 @@ describe("slowIo", () => {
         this.bump();
         return [];
       }
+      async readlink() {
+        this.bump();
+        return "";
+      }
     }
     const inner = new Counting();
     const io = slowIo(inner, 1);
@@ -111,4 +119,23 @@ describe("slowIo", () => {
     await io.rm("a");
     expect(inner.calls).toBe(3);
   });
+});
+
+describe("writeTextAtomic", () => {
+  it.skipIf(process.platform === "win32")(
+    "finds a dangling link's target through the io, so a test's io sees every step",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-atomic-"));
+      try {
+        const link = join(dir, "settings.json");
+        symlinkSync(join(dir, "real.json"), link);
+        const readlink = vi.fn((p: string) => REAL_IO.readlink(p));
+        await writeTextAtomic(link, "x", ioOf({ readlink }));
+        expect(readlink).toHaveBeenCalledWith(link);
+        expect(readFileSync(join(dir, "real.json"), "utf8")).toBe("x");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+  );
 });
