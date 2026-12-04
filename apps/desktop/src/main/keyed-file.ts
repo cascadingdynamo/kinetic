@@ -6,7 +6,7 @@
  * fields and a newer `version` are kept on every write. Writes are atomic (temp file, then rename)
  * and run one at a time. Loading never throws (ADR 0009).
  */
-import * as fsp from "node:fs/promises";
+import { constants } from "node:fs";
 import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import {
@@ -149,7 +149,7 @@ export async function readJsonFile<T>(
   const io = ioOf(ioPart);
   let bytes: Buffer;
   try {
-    if (createDir) await fsp.mkdir(dir, { recursive: true });
+    if (createDir) await io.mkdir(dir, true);
     bytes = await readWithRetry(io, file);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code ?? "";
@@ -158,7 +158,7 @@ export async function readJsonFile<T>(
     // held by another program (still locked after the retries): never moved. Its backup (or
     // the defaults) until it reads, and this session's changes beside it (`pending-file.ts`),
     // where the folder can be written
-    if (backup && setAside && passes(code) && (await canWrite(dir)))
+    if (backup && setAside && passes(code) && (await canWrite(dir, io)))
       return { kind: "locked", value: saved?.value };
     if (saved === undefined) return { kind: "unreadable", notice: unreadableNotice(e) };
     // anything else (or a lock in a folder nothing can be written in): the backup, this session
@@ -211,7 +211,7 @@ export async function readJsonFile<T>(
   const saved = backup ? await readBackup(file, parse, io) : undefined;
   if (saved === undefined) {
     try {
-      await fsp.rm(target, { force: true });
+      await io.rm(target);
     } catch {
       return { kind: "reset", notice: RESET_NOTICE, memoryOnly: true };
     }
@@ -255,9 +255,9 @@ async function readWithRetry(io: FileIo, file: string): Promise<Buffer> {
 }
 
 /** True when files can be created in `dir` (a pending file could be written there). */
-async function canWrite(dir: string): Promise<boolean> {
+async function canWrite(dir: string, io: FileIo): Promise<boolean> {
   try {
-    await fsp.access(dir, fsp.constants.W_OK);
+    await io.access(dir, constants.W_OK);
     return true;
   } catch {
     return false;
@@ -275,11 +275,11 @@ function refused(code: string): boolean {
 /** Puts a moved file back at `to`, unless something is there now. Best effort. */
 async function moveBack(io: FileIo, from: string, to: string): Promise<void> {
   try {
-    await fsp.link(from, to);
-    await fsp.unlink(from);
+    await io.link(from, to);
+    await io.unlink(from);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") return;
-    await fsp
+    await io
       .lstat(to)
       .catch(() => renameWithRetry(io, from, to))
       .catch(() => {});
@@ -306,7 +306,7 @@ async function replaceUnreadable<T>(
   let target: string;
   let aside: string;
   try {
-    target = await fsp.realpath(file);
+    target = await io.realpath(file);
     aside = await moveToFree(io, target, (n) =>
       n === 1 ? `${target}.unreadable` : `${target}.unreadable.${n}`,
     );
@@ -346,8 +346,8 @@ async function readBackup<T>(
 async function refreshBackup(file: string, bytes: Buffer, io: FileIo): Promise<void> {
   const path = `${file}.backup`;
   try {
-    const own = !(await fsp.lstat(path)).isSymbolicLink();
-    if (own && (await fsp.readFile(path)).equals(bytes)) return;
+    const own = !(await io.lstat(path)).isSymbolicLink();
+    if (own && (await io.readFile(path)).equals(bytes)) return;
   } catch {
     // none yet (or unreadable): write it
   }
@@ -465,7 +465,7 @@ export class KeyedFile {
   }> {
     // the file as found: Kinetic's own repair below (a backup put in its place) is not a change
     // made elsewhere (`startPending`)
-    const found = options.backup ? await stampOf(join(dir, name)) : undefined;
+    const found = options.backup ? await stampOf(join(dir, name), ioOf(ioPart)) : undefined;
     const r = await KeyedFile.open(dir, name, ioPart, options);
     r.file.log = options.log;
     const notices = r.notice ? [r.notice] : [];
@@ -611,7 +611,7 @@ export class KeyedFile {
     }
     let next: KeyedContent;
     let stale = false;
-    if (read && lock.written && (await isStale(lock.record, this.path))) {
+    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
       await setAsideStale(this.path, this.io, this.log);
       stale = true;
       next = read;

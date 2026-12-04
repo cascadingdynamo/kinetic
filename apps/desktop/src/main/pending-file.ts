@@ -11,7 +11,6 @@
  * v0.7 and older never read these names.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { promises as fsp } from "node:fs";
 import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
@@ -76,9 +75,9 @@ function parsePending(json: unknown): PendingRecord | undefined {
 }
 
 /** `path`'s stamp, or undefined when it can't be read. */
-export async function stampOf(path: string): Promise<FileStamp | undefined> {
+export async function stampOf(path: string, io: FileIo): Promise<FileStamp | undefined> {
   try {
-    const st = await fsp.stat(path);
+    const st = await io.stat(path);
     return { mtimeMs: st.mtimeMs, size: st.size };
   } catch {
     return undefined;
@@ -100,7 +99,7 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
   const path = `${file}${PENDING_SUFFIX}`;
   let bytes: Buffer;
   try {
-    bytes = await fsp.readFile(path);
+    bytes = await io.readFile(path);
   } catch {
     return undefined;
   }
@@ -198,12 +197,13 @@ export async function removePending(file: string, io: FileIo, log?: PendingLog):
 export async function isStale(
   r: PendingRecord,
   file: string,
+  io: FileIo,
   /** The file's stamp as found (before the start read it); now when not given. */
   found?: FileStamp,
 ): Promise<boolean> {
   if (!r.base) return false;
-  const now = found ?? (await stampOf(file));
-  const pending = await stampOf(`${file}${PENDING_SUFFIX}`);
+  const now = found ?? (await stampOf(file, io));
+  const pending = await stampOf(`${file}${PENDING_SUFFIX}`, io);
   if (!now || !pending) return false;
   const changed = now.mtimeMs !== r.base.mtimeMs || now.size !== r.base.size;
   return changed && now.mtimeMs > pending.mtimeMs;
@@ -257,7 +257,7 @@ export async function startPending(
     await removePending(file, io, log);
     return { kind: "none" };
   }
-  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, at.found))) {
+  if (!at.locked && !at.repaired && at.found && (await isStale(record, file, io, at.found))) {
     await setAsideStale(file, io, log);
     return { kind: "stale" };
   }
@@ -311,7 +311,7 @@ export class PendingLock {
   async keepCorrupt(bytes: Buffer): Promise<void> {
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (hash === this.copied) return;
-    const target = await fsp.realpath(this.file);
+    const target = await this.io.realpath(this.file);
     await writeNewFile(
       (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
       bytes,

@@ -92,7 +92,7 @@ export class StateStore {
   ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
     const io = ioOf(ioPart);
     // the file as found, before any repair of Kinetic's own (see `KeyedFile.load`)
-    const found = await stampOf(join(dir, NAME));
+    const found = await stampOf(join(dir, NAME), io);
     const read = await readJsonFile(dir, NAME, parseState, {
       backup: true,
       io: ioPart,
@@ -230,7 +230,7 @@ export class StateStore {
     }
     let raw: Record<string, unknown>;
     let stale = false;
-    if (read && lock.written && (await isStale(lock.record, this.path))) {
+    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
       await setAsideStale(this.path, this.io, this.log);
       stale = true;
       raw = read;

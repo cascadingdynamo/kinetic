@@ -22,17 +22,22 @@ describe("slowIo", () => {
       readFile: vi.fn(async () => Buffer.from("a")),
       rm: vi.fn(async () => {}),
       realpath: vi.fn(async () => "/real"),
-      stat: vi.fn(async () => ({ mode: 0o644 })),
+      stat: vi.fn(async () => ({ mode: 0o644, mtimeMs: 0, size: 0 })),
       access: vi.fn(async () => {}),
       chmod: vi.fn(async () => {}),
       writeNew: vi.fn(async () => {}),
       unlink: vi.fn(async () => {}),
       link: vi.fn(async () => {}),
-      lstat: vi.fn(async () => ({})),
+      lstat: vi.fn(async () => ({ isSymbolicLink: () => false, isDirectory: () => false })),
+      mkdir: vi.fn(async () => {}),
+      readdir: vi.fn(async () => ["x"]),
     };
     const io = slowIo(inner, 10);
     expect(await io.realpath("/p")).toBe("/real");
-    expect(await io.stat("/p")).toEqual({ mode: 0o644 });
+    expect(await io.stat("/p")).toEqual({ mode: 0o644, mtimeMs: 0, size: 0 });
+    expect(await io.readdir("/d")).toEqual(["x"]);
+    await io.mkdir("/d", true);
+    expect(inner.mkdir).toHaveBeenCalledWith("/d", true);
     expect((await io.readFile("/p")).toString()).toBe("a");
     await io.rename("a", "b");
     await io.rm("a");
@@ -73,7 +78,7 @@ describe("slowIo", () => {
       }
       async stat() {
         this.bump();
-        return { mode: 0 };
+        return { mode: 0, mtimeMs: 0, size: 0 };
       }
       async access() {
         this.bump();
@@ -89,7 +94,14 @@ describe("slowIo", () => {
       }
       async lstat() {
         this.bump();
-        return {};
+        return { isSymbolicLink: () => false, isDirectory: () => false };
+      }
+      async mkdir() {
+        this.bump();
+      }
+      async readdir() {
+        this.bump();
+        return [];
       }
     }
     const inner = new Counting();

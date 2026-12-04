@@ -17,6 +17,7 @@ import {
 import type { AnySettingDef, Scope, ValueOf } from "../shared/settings/types.js";
 import type { AppState, Rect } from "../shared/state-schema.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
+import { ioOf } from "./atomic-file.js";
 import { type FileIo, KeyedFile, reasonOf } from "./keyed-file.js";
 import {
   type MigrationLog,
@@ -94,9 +95,10 @@ async function loadFiles(
     // the same merge as on disk, in memory: the files stay as they were for the next start
     // a look only: nothing is set aside or written, and an unreadable file counts as missing
     // never throws: failing even that, the session starts from the defaults
-    const plan = await readV1(dir)
-      .then((v1) => planMigration(dir, v1?.v1, { write: false }))
-      .catch(() => planMigration(dir, undefined, { write: false }))
+    const look = { write: false, io: ioOf(io) };
+    const plan = await readV1(dir, look.io)
+      .then((v1) => planMigration(dir, v1?.v1, look))
+      .catch(() => planMigration(dir, undefined, look))
       .catch(() => ({ user: { values: {} }, machine: { values: {} }, state: {} }));
     return {
       stores: {

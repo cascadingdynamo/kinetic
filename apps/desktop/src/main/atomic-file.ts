@@ -25,8 +25,8 @@ export interface FileIo {
   rm(path: string): Promise<void>;
   /** The real path of a file, a symlink followed (rejects when there is none). */
   realpath(path: string): Promise<string>;
-  /** The mode of a file (rejects when there is none). */
-  stat(path: string): Promise<{ mode: number }>;
+  /** The mode, time and size of a file (rejects when there is none). */
+  stat(path: string): Promise<{ mode: number; mtimeMs: number; size: number }>;
   /** Rejects unless the file allows `mode` (`fs.constants.W_OK`, ...). */
   access(path: string, mode: number): Promise<void>;
   chmod(path: string, mode: number): Promise<void>;
@@ -35,8 +35,12 @@ export interface FileIo {
   unlink(path: string): Promise<void>;
   /** A hard link `to` for `from` (rejects `EEXIST` when `to` is taken). */
   link(from: string, to: string): Promise<void>;
-  /** Rejects when nothing is at `path` (a symlink is not followed). */
-  lstat(path: string): Promise<unknown>;
+  /** What is at `path`, a symlink not followed (rejects when there is nothing). */
+  lstat(path: string): Promise<{ isSymbolicLink(): boolean; isDirectory(): boolean }>;
+  /** Makes a folder (with its parents when `recursive`; one already there is fine then). */
+  mkdir(path: string, recursive: boolean): Promise<void>;
+  /** The names in a folder. */
+  readdir(path: string): Promise<string[]>;
 }
 
 /** Writes `data` and flushes it to the disk, so a power cut after the rename can't leave an empty file. */
@@ -77,6 +81,10 @@ export const REAL_IO: FileIo = {
   unlink: (path) => fsp.unlink(path),
   link: (from, to) => fsp.link(from, to),
   lstat: (path) => fsp.lstat(path),
+  mkdir: async (path, recursive) => {
+    await fsp.mkdir(path, { recursive });
+  },
+  readdir: (path) => fsp.readdir(path),
 };
 
 /** `io` with the real operation for each one a test left out. */
@@ -111,6 +119,8 @@ export function slowIo(io: FileIo, ms: number): FileIo {
     unlink: slow("unlink"),
     link: slow("link"),
     lstat: slow("lstat"),
+    mkdir: slow("mkdir"),
+    readdir: slow("readdir"),
   };
 }
 
