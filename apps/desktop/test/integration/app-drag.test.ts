@@ -184,6 +184,7 @@ describe.each([
   const moveTo = (from: Pt, to: Pt, n = 10) => {
     for (const p of path(from, to, n)) move(p);
   };
+  // raw-key: Escape goes down mid-drag, with the button still held
   const esc = () => a.input({ type: "keyDown", keyCode: "Escape" });
   /** Waits for `js`, failing loudly (the harness's one bound, INPUT_WAIT_MS). */
   const until = (js: string, label: string) => a.waitFor(js, { label });

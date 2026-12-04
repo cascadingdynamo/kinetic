@@ -911,8 +911,7 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await a.waitFor(`!!(${CHIP})`, { label: "chip previewed" });
     expectChipPlaced((await a.ui(CHIP)) as Rect | null, g);
-    a.input({ type: "keyDown", keyCode: "Escape" });
-    a.input({ type: "keyUp", keyCode: "Escape" });
+    press(a, "Escape");
     await a.settle();
     expect(await a.errors()).toEqual([]);
   });

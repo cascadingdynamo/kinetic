@@ -114,10 +114,8 @@ describe("Space after a mouse click on a kit control", () => {
     expect(await state()).toBe(after);
 
     // By keyboard (Shift+Tab away and Tab back): Space flips it and does not play.
-    a.input({ type: "keyDown", keyCode: "Tab", modifiers: ["shift"] });
-    a.input({ type: "keyUp", keyCode: "Tab", modifiers: ["shift"] });
-    a.input({ type: "keyDown", keyCode: "Tab" });
-    a.input({ type: "keyUp", keyCode: "Tab" });
+    press(a, "Tab", ["shift"]);
+    press(a, "Tab");
     await a.settle();
     expect(
       await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(sw)})`),
@@ -159,8 +157,7 @@ describe("Space after a mouse click on a kit control", () => {
 describe("dialogs", () => {
   it("in an open dialog, Space does not play, whatever has the focus", async () => {
     const a = await open();
-    a.input({ type: "keyDown", keyCode: ",", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
+    press(a, ",", ["control"]);
     await a.waitFor("!!document.querySelector('dialog[open] .k-dialog-title')", {
       label: "Settings opened",
     });

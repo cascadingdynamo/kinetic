@@ -286,8 +286,7 @@ describe("safe zones: library and keyboard", () => {
     )) as string[];
     expect(view.length).toBeGreaterThan(0);
     expect(view.filter((t) => /safe zones/i.test(t))).toEqual([]);
-    a.input({ type: "keyDown", keyCode: "Escape" });
-    a.input({ type: "keyUp", keyCode: "Escape" });
+    press(a, "Escape");
     await a.waitFor("!document.querySelector('[role=menu][aria-label=View]')");
     press(a, "K", ["control"]);
     await a.waitFor("!!document.querySelector('[data-palette]')", {
@@ -490,8 +489,7 @@ describe("safe zones: library and keyboard", () => {
         `document.activeElement?.getAttribute('role') === 'menuitemradio' && document.activeElement.textContent === 'None'`,
         { label: `${key} opened the menu on None` },
       );
-      a.input({ type: "keyDown", keyCode: "Escape" });
-      a.input({ type: "keyUp", keyCode: "Escape" });
+      press(a, "Escape");
       await a.waitFor(`!${MENU} && document.activeElement === ${BUTTON}`, {
         label: "focus back on the button",
       });

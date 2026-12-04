@@ -449,6 +449,7 @@ describe("go to frame: review fixes", () => {
     const a = await open();
     await setFrame(a, 21);
     await tabInto(a, "[data-frame-readout]");
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Enter" });
     for (let i = 0; i < 3; i++)
       a.input({ type: "keyDown", keyCode: "Enter", modifiers: ["isautorepeat"] });

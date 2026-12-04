@@ -14,6 +14,7 @@ import {
   launchApp,
   newProfileDir,
   press,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -800,7 +801,7 @@ const GROUPS =
 
 async function typeEach(a: AppHarness, text: string, each?: () => Promise<void>) {
   for (const ch of text) {
-    press(a, ch === " " ? "Space" : ch);
+    typeText(a, ch);
     if (each) await each();
   }
 }

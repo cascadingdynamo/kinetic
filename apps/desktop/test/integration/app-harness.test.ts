@@ -14,6 +14,8 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  press,
+  typeText,
 } from "./app-harness.js";
 import { gpuHoldMs } from "./electron-harness.js";
 
@@ -92,17 +94,12 @@ describe("app harness", () => {
 
   it("the marker never reaches the app", async () => {
     const a = await start();
-    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(a, "K", ["control"]);
     await a.waitFor(
       `${PALETTE} && document.activeElement === document.querySelector('[data-palette] input')`,
       { label: "palette open with its field focused" },
     );
-    for (const ch of "ab") {
-      a.input({ type: "keyDown", keyCode: ch });
-      a.input({ type: "char", keyCode: ch });
-      a.input({ type: "keyUp", keyCode: ch });
-    }
+    typeText(a, "ab");
     await a.waitFor("document.querySelector('[data-palette] input').value === 'ab'", {
       label: "typed into the palette",
     });
@@ -152,8 +149,7 @@ describe("app harness", () => {
   it("expectChange resolves on the change the input causes", async () => {
     const a = await start();
     const opened = a.expectChange(PALETTE, { label: "palette opens" });
-    a.input({ type: "keyDown", keyCode: "K", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: "K", modifiers: ["control"] });
+    press(a, "K", ["control"]);
     await opened;
     expect(await a.ui(PALETTE)).toBe(true);
   });

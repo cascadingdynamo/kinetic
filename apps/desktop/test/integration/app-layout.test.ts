@@ -403,6 +403,7 @@ describe.each([
     await a.ui(
       `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
     );
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Delete" });
     for (let i = 0; i < 4; i++)
       a.input({ type: "keyDown", keyCode: "Delete", modifiers: ["isautorepeat"] });

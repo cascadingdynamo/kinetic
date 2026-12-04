@@ -93,6 +93,7 @@ describe("playback", () => {
 
   it("holding → keeps stepping (key auto-repeat)", async () => {
     const a = await open();
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Right" });
     for (let i = 0; i < 4; i++)
       a.input({ type: "keyDown", keyCode: "Right", modifiers: ["isautorepeat"] });
