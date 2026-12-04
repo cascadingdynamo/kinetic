@@ -1647,7 +1647,7 @@ describe.each([
       await until(a, "window.__n >= 1");
       const n1 = (await a.ui("window.__n")) as number;
       await a.ui(`${L}.maximize("preview")`);
-      await until(a, "window.__n > " + n1);
+      await until(a, `window.__n > ${n1}`);
       await a.ui("window.__off(); window.__n = 0; 0");
       await a.ui(`${L}.restore()`);
       await until(a, `!${L}.hasMaximized()`);

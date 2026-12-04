@@ -72,8 +72,8 @@ function QuickValueField({ req }: { req: ValueRequest<number> }) {
 
   // For each request (the first, or the same kind asked again): the focus in the field and all
   // its text selected. After the dialog's own effect has shown it, as the palette's field.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs again for each request (a second G reselects)
   useEffect(() => {
-    if (!req) return;
     const input = root.current?.querySelector("input");
     input?.focus();
     input?.select();

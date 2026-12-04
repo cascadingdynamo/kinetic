@@ -739,13 +739,12 @@ export const layout = {
     dock.api.onDidLayoutChange(() => {
       for (const cb of changeListeners) cb();
     });
-    const screenChanged = fireScreen;
-    dock.api.onDidLayoutChange(screenChanged);
-    dock.api.onDidActivePanelChange(screenChanged);
-    dock.api.onDidMaximizedGroupChange(screenChanged);
-    dock.api.onDidAddPanel(screenChanged);
-    dock.api.onDidRemovePanel(screenChanged);
-    dock.api.onDidMovePanel(screenChanged);
+    dock.api.onDidLayoutChange(fireScreen);
+    dock.api.onDidActivePanelChange(fireScreen);
+    dock.api.onDidMaximizedGroupChange(fireScreen);
+    dock.api.onDidAddPanel(fireScreen);
+    dock.api.onDidRemovePanel(fireScreen);
+    dock.api.onDidMovePanel(fireScreen);
     dock.api.onDidAddPanel(later);
     dock.api.onDidRemovePanel(later);
     dock.api.onDidMovePanel(later);
