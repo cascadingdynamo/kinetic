@@ -27,13 +27,24 @@ afterEach(async () => {
 const STORE = "window.__kineticPreview.store.getState()";
 const playing = (a: AppHarness) => a.ui(`${STORE}.playback.playing`);
 
+/**
+ * Clicks the centre of `sel`, scrolled into view first: on a screen smaller than the window (the
+ * Windows CI runner's is 1024x768) Windows shrinks the window, and the kit showcase scrolls, so a
+ * control can sit below the fold where a click at its centre lands nowhere. Fails, naming what is
+ * there instead, when the point does not hit the control.
+ */
 async function click(a: AppHarness, sel: string) {
-  const c =
-    (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
-    return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)]; })()`)) as [
-      number,
-      number,
-    ];
+  const s = JSON.stringify(sel);
+  await a.ui(`(document.querySelector(${s}).scrollIntoView({ block: "center" }), true)`);
+  await a.settle();
+  const [x, y, hit] = (await a.ui(`(() => { const el = document.querySelector(${s});
+    const r = el.getBoundingClientRect();
+    const x = Math.round(r.x + r.width / 2), y = Math.round(r.y + r.height / 2);
+    const at = document.elementFromPoint(x, y);
+    return [x, y, at === el || el.contains(at) ? "" : (at?.outerHTML.slice(0, 80) ?? "nothing")];
+  })()`)) as [number, number, string];
+  expect(hit, `a click at the centre of ${sel} (${x}, ${y}) hits it`).toBe("");
+  const c = [x, y] as const;
   a.input({ type: "mouseMove", x: c[0], y: c[1] });
   a.input({ type: "mouseDown", x: c[0], y: c[1], button: "left", clickCount: 1 });
   a.input({ type: "mouseUp", x: c[0], y: c[1], button: "left", clickCount: 1 });
