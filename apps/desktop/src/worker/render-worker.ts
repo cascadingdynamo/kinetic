@@ -6,12 +6,17 @@
  */
 import {
   BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
+  boundsEnv,
   type ClipError,
   type ComponentDef,
   type ComponentRegistry,
+  clipBounds,
+  createLayerPool,
   defineComponent,
   EASING_NAMES,
   ease,
+  type LayerPool,
   p,
   propDefProblem,
   type RenderAssets,
@@ -24,6 +29,7 @@ import { type ComponentInfo, describeComponents } from "./describe-components.js
 import { WebCodecsMp4Encoder } from "./encoder.js";
 import { fontFamily } from "./font-family.js";
 import {
+  type ClipBoundsMap,
   type DiagMessage,
   disabledMessage,
   type FromWorker,
@@ -105,6 +111,8 @@ interface Loaded {
   assets: RenderAssets;
   canvas: OffscreenCanvas;
   ctx: OffscreenCanvasRenderingContext2D;
+  /** Offscreen layers for clips with modifiers, kept for the whole job. */
+  layers: LayerPool;
 }
 let loaded: Loaded | undefined;
 
@@ -114,7 +122,7 @@ function messageOf(e: unknown): string {
 
 /** Why `v` is not a usable component (re-checked: the export may not come from defineComponent). */
 function componentProblem(v: unknown): string | undefined {
-  const o = v as { name?: unknown; draw?: unknown; props?: unknown } | null;
+  const o = v as { name?: unknown; draw?: unknown; props?: unknown; bounds?: unknown } | null;
   if (
     typeof o?.name !== "string" ||
     typeof o.draw !== "function" ||
@@ -122,6 +130,9 @@ function componentProblem(v: unknown): string | undefined {
     o.props === null
   ) {
     return "A component file's default export is not a defineComponent(...) result";
+  }
+  if (o.bounds !== undefined && typeof o.bounds !== "function") {
+    return `Component "${o.name}": bounds must be a function`;
   }
   for (const [key, pd] of Object.entries(o.props)) {
     const why = propDefProblem(pd);
@@ -228,7 +239,7 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   const components = await loadComponents(m.componentCode, problems);
   let v: ReturnType<typeof validateProject>;
   try {
-    v = validateProject(m.project, components);
+    v = validateProject(m.project, components, BUILTIN_MODIFIERS);
   } catch (e) {
     // A component that slipped past the checks above must not crash the job.
     v = { project: null, problems: [] };
@@ -246,7 +257,14 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
     const assets = await loadAssets(m.assets, m.project, problems);
-    loaded = { project: v.project, components, assets, canvas, ctx };
+    loaded = {
+      project: v.project,
+      components,
+      assets,
+      canvas,
+      ctx,
+      layers: createLayerPool(newLayer),
+    };
   }
   let info: Record<string, ComponentInfo> = {};
   try {
@@ -262,6 +280,13 @@ async function load(m: Extract<ToWorker, { type: "load" }>): Promise<void> {
   post({ type: "loaded", problems, components: info });
 }
 
+function newLayer(width: number, height: number) {
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("OffscreenCanvas 2D context unavailable");
+  return { canvas, ctx };
+}
+
 interface Skip {
   ids: ReadonlySet<string>;
   frameTimeoutMs: number;
@@ -269,14 +294,24 @@ interface Skip {
 
 /**
  * Draws one frame. Sends `drawing` before each clip so the host's watchdog knows who froze, and
- * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error.
+ * `drew` after the last one. Skipped clips are placeholders with a "disabled" clip error. With
+ * `withBounds` (Preview and single frames, not export), each clip that drew without an error
+ * has its bounds measured right after it, inside the same watchdog window.
  */
-function drawFrame(l: Loaded, frame: number, s: Skip): ClipError[] {
+function drawFrame(
+  l: Loaded,
+  frame: number,
+  s: Skip,
+  withBounds: boolean,
+): { errors: ClipError[]; bounds: ClipBoundsMap } {
   const skip = s.ids;
-  const list = resolveFrame(l.project, l.components, frame);
+  const list = resolveFrame(l.project, l.components, frame, BUILTIN_MODIFIERS);
   l.ctx.reset();
-  const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, skip).errors;
+  const opts = { skip, modifiers: BUILTIN_MODIFIERS, layers: l.layers };
+  const errors = renderFrame({ ...list, items: [] }, l.ctx, l.components, l.assets, opts).errors;
   const clear = { ...list, background: "rgba(0,0,0,0)" };
+  const bounds: ClipBoundsMap = {};
+  const env = withBounds ? boundsEnv(l.ctx, l.assets, list.width, list.height) : undefined;
   for (const item of list.items) {
     if (skip.has(item.clipId)) {
       errors.push({
@@ -289,11 +324,16 @@ function drawFrame(l: Loaded, frame: number, s: Skip): ClipError[] {
     } else {
       post({ type: "drawing", clipId: item.clipId, component: item.component, frame });
     }
-    const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, skip);
+    const r = renderFrame({ ...clear, items: [item] }, l.ctx, l.components, l.assets, opts);
     errors.push(...r.errors);
+    const def = l.components.get(item.component);
+    if (env && def && !skip.has(item.clipId) && r.errors.length === 0) {
+      const b = clipBounds(def, item.props, env);
+      if (b !== undefined) bounds[item.clipId] = b;
+    }
   }
   post({ type: "drew", frame });
-  return errors;
+  return { errors, bounds };
 }
 
 class BlockedError extends Error {}
@@ -305,18 +345,18 @@ function requireLoaded(): Loaded {
 
 async function render(frame: number, skip: Skip): Promise<void> {
   const l = requireLoaded();
-  const clipErrors = drawFrame(l, frame, skip);
+  const { errors: clipErrors, bounds } = drawFrame(l, frame, skip, true);
   const blob = await l.canvas.convertToBlob({ type: "image/png" });
   const png = new Uint8Array(await blob.arrayBuffer());
-  post({ type: "frame", png, clipErrors }, [png.buffer]);
+  post({ type: "frame", png, clipErrors, bounds }, [png.buffer]);
 }
 
 /** Preview frame: the same drawFrame as render/export, handed over as the canvas's own bitmap. */
 function bitmap(frame: number, skip: Skip): void {
   const l = requireLoaded();
-  const clipErrors = drawFrame(l, frame, skip);
+  const { errors: clipErrors, bounds } = drawFrame(l, frame, skip, true);
   const bmp = l.canvas.transferToImageBitmap();
-  post({ type: "bitmap", frame, bitmap: bmp, clipErrors }, [bmp]);
+  post({ type: "bitmap", frame, bitmap: bmp, clipErrors, bounds }, [bmp]);
 }
 
 async function exportMp4(skip: Skip): Promise<void> {
@@ -328,7 +368,7 @@ async function exportMp4(skip: Skip): Promise<void> {
   try {
     await encoder.start({ width, height, fps });
     for (let f = 0; f < durationFrames; f++) {
-      for (const e of drawFrame(l, f, skip)) {
+      for (const e of drawFrame(l, f, skip, false).errors) {
         // one entry per clip and problem, at the first frame it happened
         const key = `${e.clipId}\u0000${e.kind}\u0000${e.message}`;
         if (!seen.has(key)) {

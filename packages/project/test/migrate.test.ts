@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import {
   BUILTIN_COMPONENTS,
+  BUILTIN_MODIFIERS,
   type ComponentRegistry,
   defineComponent,
   type PropDef,
@@ -102,11 +103,11 @@ describe("migrate", () => {
   });
 
   it("upgrades a v1 file into one that validates as v2", () => {
-    const r = validateProject(v1WithKeyframes(), registry);
+    const r = validateProject(v1WithKeyframes(), registry, BUILTIN_MODIFIERS);
     expect(r.problems).toEqual([]);
     expect(r.project?.schemaVersion).toBe(2);
-    expect(validateProject(minimalV1(), registry).project).toEqual(
-      validateProject(minimal(), registry).project,
+    expect(validateProject(minimalV1(), registry, BUILTIN_MODIFIERS).project).toEqual(
+      validateProject(minimal(), registry, BUILTIN_MODIFIERS).project,
     );
   });
 
@@ -114,7 +115,7 @@ describe("migrate", () => {
     const file = new URL("../../../examples/hello-short/project.json", import.meta.url);
     const json: unknown = JSON.parse(readFileSync(file, "utf8"));
     expect((json as Json).schemaVersion).toBe(1);
-    const r = validateProject(json, BUILTIN_COMPONENTS);
+    const r = validateProject(json, BUILTIN_COMPONENTS, BUILTIN_MODIFIERS);
     expect(r.project?.schemaVersion).toBe(2);
     // The example's own components are built by the app; here only they may be unknown.
     const others = r.problems.filter((x) => x.code !== "unknown-component");
@@ -226,7 +227,7 @@ describe("v1 keys that v2 gives a meaning", () => {
       const before = Object.keys(holder);
       holder[key] = odd[key];
       holder.after = 1;
-      const r = validateProject(j, registry);
+      const r = validateProject(j, registry, BUILTIN_MODIFIERS);
       expect(r.project).not.toBeNull();
       expect(r.problems.filter((x) => x.severity === "error")).toEqual([]);
       const got = at(r.project as unknown as Json);
@@ -362,7 +363,7 @@ describe("migrateText: v1 to v2 as minimal text edits", () => {
         const json = parse(r.text);
         expect((json as Json).schemaVersion).toBe(2);
         expect(migrate(json)).toEqual({ json, fromVersion: 2, problems: [] });
-        const v = validateProject(json, stubRegistry(json));
+        const v = validateProject(json, stubRegistry(json), BUILTIN_MODIFIERS);
         expect(v.problems.filter((x) => x.severity === "error")).toEqual([]);
         expect(v.project).not.toBeNull();
       });

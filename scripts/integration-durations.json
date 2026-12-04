@@ -3,6 +3,7 @@
   "files": {
     "app-checks.test.ts": 193,
     "app-commands.test.ts": 196,
+    "app-compact-hint.test.ts": 40,
     "app-crash.test.ts": 300,
     "app-drag.test.ts": 265,
     "app-ending-window.test.ts": 25,
@@ -31,8 +32,10 @@
     "app-space-rule.test.ts": 104,
     "app-tab-overflow.test.ts": 337,
     "app-values.test.ts": 316,
+    "bounds.test.ts": 30,
     "cli.test.ts": 23,
     "golden.test.ts": 1,
+    "modifiers.test.ts": 30,
     "render-host.test.ts": 22
   }
 }

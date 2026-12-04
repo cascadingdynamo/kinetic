@@ -185,6 +185,7 @@ class Run {
           jobId,
           png: m.png,
           clipErrors: this.clipErrors(m.clipErrors),
+          bounds: m.bounds,
         });
         this.end();
         return;

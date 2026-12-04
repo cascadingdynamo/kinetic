@@ -1,3 +1,4 @@
+import { BUILTIN_MODIFIERS } from "@kinetic/engine";
 import { describe, expect, it } from "vitest";
 import { parseProjectText, serializeProject, validateProject } from "../src/index.js";
 import { minimal, registry } from "./fixtures.js";
@@ -5,7 +6,7 @@ import { minimal, registry } from "./fixtures.js";
 function load(text: string) {
   const parsed = parseProjectText(text);
   if (!("json" in parsed)) throw new Error("parse failed");
-  const r = validateProject(parsed.json, registry);
+  const r = validateProject(parsed.json, registry, BUILTIN_MODIFIERS);
   if (!r.project) throw new Error("validate failed");
   return r.project;
 }

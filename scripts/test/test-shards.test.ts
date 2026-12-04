@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as shards from "../test-shards.mjs";
-import { orderByDuration } from "./duration-sequencer.js";
+import DurationSequencer, { orderByDuration } from "./duration-sequencer.js";
 
 const {
   listIntegrationFiles,
@@ -248,5 +248,40 @@ describe("orderByDuration", () => {
   it("does not depend on the input order", () => {
     const a = ["mid.test.ts", "big.test.ts", "b.test.ts"];
     expect(orderByDuration([...a].reverse(), id, d)).toEqual(orderByDuration(a, id, d));
+  });
+});
+
+describe("DurationSequencer.sort", () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const spec = (rel: string) =>
+    ({
+      moduleId: join(root, rel),
+      project: { name: "p", config: { isolate: true, sequence: { groupOrder: 0 } } },
+    }) as never;
+  // no cached results: vitest's own order is by file size, larger first
+  const sequencer = new DurationSequencer({
+    cache: { getTestSpecificationResult: () => undefined },
+  } as never);
+  const I = "apps/desktop/test/integration";
+
+  it("orders integration files heaviest first by the list", async () => {
+    const out = await sequencer.sort([
+      spec(`${I}/cli.test.ts`),
+      spec(`${I}/app-layout-small.test.ts`),
+      spec(`${I}/app-look.test.ts`),
+    ]);
+    expect(out.map((f) => f.moduleId.split("/").pop())).toEqual([
+      "app-layout-small.test.ts",
+      "app-look.test.ts",
+      "cli.test.ts",
+    ]);
+  });
+
+  it("leaves other files in vitest's order (by size), not the list's", async () => {
+    // the list knows neither; by size, the larger file goes first whatever the names say
+    const small = "scripts/is-main.mjs";
+    const large = "scripts/heavy-lock.mjs";
+    const out = await sequencer.sort([spec(small), spec(large)]);
+    expect(out.map((f) => f.moduleId.split("/").pop())).toEqual(["heavy-lock.mjs", "is-main.mjs"]);
   });
 });

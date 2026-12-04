@@ -44,6 +44,7 @@ app.whenReady().then(async () => {
           png: Buffer.from(r.png).toString("base64"),
           problems: r.problems,
           clipErrors: r.clipErrors,
+          bounds: r.bounds,
           ms: Date.now() - started,
         };
       }

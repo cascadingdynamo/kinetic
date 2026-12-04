@@ -62,6 +62,7 @@ Adding to one of these must not need edits elsewhere.
 | New action (menu item, shortcut, anything a user or agent can trigger) | **Command registry**: every action is a named command; shortcuts live only in its definition |
 | A command that edits a value shown in a panel | **Value homes** (`apps/desktop/src/ui/values/`): `requestValue` edits the value's home field when its panel is on screen, else the quick box; never opens a panel |
 | New visual element or effect | **Component registry** (built-ins + the project's own components folder) |
+| New effect applied to any clip (shadow, blur, glow...) | **Modifier registry** (`packages/engine/src/modifiers/`, ADR 0010) |
 | New kind of edit | **Operation registry**: operation = schema + validate + apply + invert |
 | New export format / encoder (FFmpeg fallback, GIF, WebM) | **Encoder interface** |
 | New clip source (video footage, AI-generated clips) | **Clip source interface** in the engine (component clips and audio clips are the first two) |
@@ -71,6 +72,7 @@ Adding to one of these must not need edits elsewhere.
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
 | New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
+| Something that differs by OS or install | **Machine facts** (`apps/desktop/src/shared/machine-facts.ts`, ADR 0012): read with `machineFacts()`, declare `requires: [...]`; UI code never checks the platform itself (a guard) |
 
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.
@@ -79,6 +81,7 @@ Adding to one of these must not need edits elsewhere.
 - **Check source** (feeds Live Checks): in an extension, call `api.registerCheckSource({ id, get, subscribe })` with an id starting `<owner>.`. Add a contract test. Guide: `docs/guide/app-shell.md`.
 - **Status item:** in an extension, call `api.registerStatusItem({ id, side, order, component })`. The model is `apps/desktop/src/ui/extensions/check-count/`. Guide: `docs/guide/app-shell.md`.
 - **Component or effect:** add a file defining its props schema and render function. Register it in the component registry. Add a golden-frame test. Do not touch the renderer.
+- **Modifier:** `defineModifier({ type, props, apply(dst, src, props, env), margin?(props) })` in its own file in `packages/engine/src/modifiers/`; add it to `BUILTIN_MODIFIERS` in `packages/engine/src/modifiers/registry.ts` (validation, resolving, drawing and the generated doc pick it up). `apply` draws the layer `src` (the clip so far) onto `dst` with its effect; `margin` says how many frame pixels the effect reaches past the clip; never touch the renderer. Test it in `packages/engine/test/modifiers.test.ts` and add a golden frame. Guide: `docs/decisions/0010-modifiers.md`.
 - **Edit operation:** define `{ schema, validate, apply, invert }` in one file in `packages/project/src/operations/` and add it to the operation registry (`packages/project/src/operations/registry.ts`). Test apply, reject, and undo (undo gives back the original).
 - **Encoder:** implement the Encoder interface in its own file (feed frames and audio in, get a file out). Register it by format name. Test with a short fixture and check duration, size, fps.
 - **Clip source:** implement the clip source interface in the engine (how to say what a frame looks like at frame N). Register it by `type`. Add resolve tests and a golden frame.
