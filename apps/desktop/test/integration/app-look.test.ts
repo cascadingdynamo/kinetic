@@ -16,6 +16,7 @@ import {
   OPEN_WAIT_MS,
   press,
   tabInto,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -244,6 +245,112 @@ describe("kit behaviour", () => {
       return [Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)]; })()`)) as number[];
     return { x: c[0] as number, y: c[1] as number };
   };
+
+  it("a colour field: Enter keeps a typed code, a bad one keeps its draft and shows a floating tip until Esc; a dimmed arrow keeps the focus", async () => {
+    const a = await openKit();
+    const FIELD = "[data-kit-colorkey] .k-colorfield:nth-child(1)";
+    const hex = `document.querySelector(${JSON.stringify(`${FIELD} .k-colorfield-hex`)})`;
+    const field = `document.querySelector(${JSON.stringify(FIELD)})`;
+    const replaceWith = async (text: string) => {
+      await a.ui(`(${hex}.focus(), ${hex}.select(), true)`);
+      typeText(a, text);
+    };
+    const hexValue = () => a.ui(`${hex}.value`);
+    const invalid = () => a.ui(`${hex}.getAttribute('aria-invalid')`);
+    // this field's own tip (the showcase holds another field in its error, so not "the alert")
+    const tip = () =>
+      a.ui(
+        `document.getElementById(${hex}.getAttribute('aria-describedby') ?? '')?.textContent ?? ''`,
+      );
+    const tipCount = () => a.ui("document.querySelectorAll('.k-inline-num-error').length");
+    const baseTips = await tipCount();
+    const rowBox = () => a.ui(`JSON.stringify(${field}.getBoundingClientRect())`);
+    const before = await rowBox();
+    // the row is as tall as a number row (the parts are --k-num-field-h)
+    expect(await a.ui(`${hex}.getBoundingClientRect().height`)).toBe(
+      await a.ui(
+        "document.querySelector('[data-kit-fields] .k-inline-num-box').getBoundingClientRect().height",
+      ),
+    );
+
+    await replaceWith("00FF00"); // a missing # is added
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+
+    await replaceWith("#12");
+    press(a, "Enter");
+    await vi.waitFor(async () => expect(await invalid()).toBe("true"), { timeout: INPUT_WAIT_MS });
+    expect(await hexValue()).toBe("#12"); // the draft stays
+    await vi.waitFor(async () => expect(await tip()).toContain("Not a colour."), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await tip()).toContain("Type 6 digits, like #ff6a4d.");
+    expect(await rowBox()).toBe(before); // the tip floats: nothing moved
+    press(a, "Escape");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+    expect(await tip()).toBe("");
+
+    // leaving the box with a bad code drops the draft quietly: no flag, no tip (Enter tells)
+    await replaceWith("#12");
+    await a.ui("(document.activeElement.blur(), true)");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await invalid()).toBeNull();
+    expect(await tip()).toBe("");
+    expect(await tipCount()).toBe(baseTips);
+
+    // leaving the box keeps a good code too
+    await replaceWith("#0000ff");
+    await a.ui("(document.activeElement.blur(), true)");
+    await vi.waitFor(async () => expect(await hexValue()).toBe("#0000ff"), {
+      timeout: INPUT_WAIT_MS,
+    });
+
+    // the first diamond's previous arrow is dimmed (aria-disabled), not disabled: Enter on it
+    // changes nothing and the focus stays
+    const prev = "document.querySelector('[data-kit-colorkey] .k-keybutton button')";
+    await a.ui(`(${prev}.focus(), true)`);
+    expect(await a.ui(`${prev}.getAttribute('aria-disabled')`)).toBe("true");
+    press(a, "Enter");
+    await a.settle();
+    expect(await a.ui(`document.activeElement === ${prev}`)).toBe(true);
+  });
+
+  it("the playhead never changes which ruler labels are hidden (they would blink in playback)", async () => {
+    const a = await openKit();
+    // the showcase's second scrubber (timecode labels, a range): labels under a bracket are hidden
+    const RULER = "[data-kit-scrubbers] .k-scrubber:nth-child(2)";
+    const hidden = () =>
+      a.ui(
+        `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label--under:not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
+      ) as Promise<string>;
+    const shown = () =>
+      a.ui(
+        `[...document.querySelectorAll(${JSON.stringify(`${RULER} .k-scrubber-label:not(.k-scrubber-label--under):not(.k-scrubber-probe)`)})].map((l) => l.textContent).join('|')`,
+      ) as Promise<string>;
+    const before = [await hidden(), await shown()];
+    expect(before[0]).not.toBe(""); // something is hidden under a bracket
+    expect(before[1]).not.toBe(""); // and something is shown
+    await a.ui(
+      `(document.querySelector(${JSON.stringify(`${RULER} [role=slider]`)}).focus(), true)`,
+    );
+    for (const k of ["Right", "Right", "Right", "End", "Home", "Right"]) {
+      press(a, k);
+      await a.settle();
+      expect([await hidden(), await shown()], k).toEqual(before);
+    }
+    // a big move: the playhead crosses labels and brackets
+    press(a, "PageDown");
+    await a.settle();
+    expect([await hidden(), await shown()]).toEqual(before);
+  });
 
   it("a segmented control: equal segments; arrows choose, and only focus a disabled one", async () => {
     const a = await openKit();

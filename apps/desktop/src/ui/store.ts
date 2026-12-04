@@ -62,7 +62,9 @@ export interface StoreState {
   workerProblems: Problem[];
   clipErrors: ClipError[];
   playback: PlaybackState;
-  view: { zoom: "fit" | number; safeZones: SafeZonesView };
+  /** The Preview's view: the zoom ("fit", or 1 = one video pixel per device pixel) and the pan,
+      as the video point at the centre of the picture's box (null: the video's centre). */
+  view: { zoom: "fit" | number; center: { x: number; y: number } | null; safeZones: SafeZonesView };
   toasts: ToastItem[];
   applyPayload(p: ProjectPayload): void;
   /** The worker's problems for `load`; dropped if `load` is no longer the current project's. */
@@ -75,7 +77,9 @@ export interface StoreState {
   togglePlay(): void;
   shuttle(dir: -1 | 0 | 1): void;
   setLoop(b: boolean): void;
+  /** Fit also drops the pan, so the next zoom starts from the centre. */
   setZoom(z: "fit" | number): void;
+  setCenter(c: { x: number; y: number } | null): void;
   setSafeZones(patch: Partial<SafeZonesView>): void;
   setClipErrors(e: ClipError[]): void;
   setDropping(b: boolean): void;
@@ -155,7 +159,7 @@ export const useStore = create<StoreState>()((set, get) => ({
   workerProblems: [],
   clipErrors: [],
   playback: INITIAL_PLAYBACK,
-  view: { zoom: "fit", safeZones: { set: null, viewer: null, crop: true } },
+  view: { zoom: "fit", center: null, safeZones: { set: null, viewer: null, crop: true } },
   toasts: [],
 
   applyPayload(p) {
@@ -255,7 +259,10 @@ export const useStore = create<StoreState>()((set, get) => ({
     set((s) => ({ playback: { ...s.playback, loop } }));
   },
   setZoom(zoom) {
-    set((s) => ({ view: { ...s.view, zoom } }));
+    set((s) => ({ view: { ...s.view, zoom, ...(zoom === "fit" ? { center: null } : {}) } }));
+  },
+  setCenter(center) {
+    set((s) => ({ view: { ...s.view, center } }));
   },
   setSafeZones(patch) {
     set((s) => ({ view: { ...s.view, safeZones: { ...s.view.safeZones, ...patch } } }));

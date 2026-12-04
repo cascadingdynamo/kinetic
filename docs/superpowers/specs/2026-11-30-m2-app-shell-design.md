@@ -71,7 +71,7 @@ The owner approved the checklist (artifact "Kinetic M2 Checklist", 57 items) as 
   - Home/End jump to the start or end; **J/K/L** shuttle (repeat L to speed up).
   - **G** goes to a typed frame; **Enter** stops and returns to where playback started.
   - Loop on/off; a scrub bar with frame number and time.
-  - Zoom: fit, 100%, wheel and pinch.
+  - Zoom: fit, 100%, wheel and pinch. *Owner changed 2026-12-03: plain wheel pans, Ctrl+wheel/pinch zooms (M3 Task 11).*
   - Safe-area overlays for TikTok, Shorts and Reels.
   - A "dropping frames" indicator.
   - Preview-only full screen (**F**, Esc exits).
