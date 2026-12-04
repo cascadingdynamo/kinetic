@@ -43,14 +43,29 @@ export function placeTip(
   return { left, top };
 }
 
-/** The elements that clip `el` (an `overflow` other than visible), nearest first. */
+/**
+ * The elements that clip `el` (an `overflow` other than visible), nearest first. The walk ends at
+ * an element in the top layer (a modal dialog, an open popover) or a fixed one: what holds it in
+ * the page does not clip it.
+ */
 export function clippingAncestors(el: Element): Element[] {
   const out: Element[] = [];
   for (let p = el.parentElement; p; p = p.parentElement) {
     const s = getComputedStyle(p);
     if (s.overflowX !== "visible" || s.overflowY !== "visible") out.push(p);
+    if (escapesClipping(p, s)) break;
   }
   return out;
+}
+
+/** Whether nothing above `el` clips it: it is in the top layer, or placed against the window. */
+function escapesClipping(el: Element, s: CSSStyleDeclaration): boolean {
+  if (s.position === "fixed") return true;
+  try {
+    return el.matches(":modal, :popover-open");
+  } catch {
+    return el.matches("dialog[open]");
+  }
 }
 
 /** The area of `el` its content shows (inside its borders and scroll bars), in window coordinates. */
