@@ -19,7 +19,7 @@
 - No content shifts; the quick box overlays like the palette. No AI-template styling. Strings only through `apps/desktop/src/shared/strings/en/<area>.ts` with slot and translator note.
 - Fine modifier is Ctrl, never Alt (Linux window managers grab Alt+drag).
 - Integration tests wait with `whenSettled()`/`until`, never fixed sleeps.
-- Attention cue hard limits (owner): the home field's existing editing ring fades in once, ~250 ms ease-out, opacity only; no glow, no other colour, no fill change, no scale, no movement, no repeat, no wider outline; reduced motion = ring appears with no fade; not shown when the user clicks the field.
+- Attention cue hard limits (owner): the home field's existing editing ring fades in once, `--k-dur` (220 ms) ease-out, opacity only; no glow, no other colour, no fill change, no scale, no movement, no repeat, no wider outline; reduced motion = ring appears with no fade; not shown when the user clicks the field.
 - Load the design skills (interaction-design, frontend-design, accessibility-audit, ux-writing) for UI steps.
 
 ## Review Focus

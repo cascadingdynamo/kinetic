@@ -174,14 +174,14 @@ small field in a corner without them noticing. So:
 - **Same editing look in both places.** The home field's editing state and the box's field use
   the same kit editing ring (the `InlineNumber` typing state: accent border + focus ring tokens).
 - **One quiet cue when a command opens a home in place.** The field's existing editing ring fades
-  in once, about 250 ms, ease-out, opacity only. Owner: "a brief highlight may be initially made
+  in once over `--k-dur` (220 ms), ease-out, opacity only. Owner: "a brief highlight may be initially made
   to be loud", so these are hard limits: no glow, no colour other than the ring's own token, no
   fill or background change, no scale, no movement, no bounce, no repeat, no extra outline width.
   With reduced motion on, no fade: the ring simply appears. The cue is not used when the user
   clicks the field themselves.
 - **The box always opens in one spot** (the palette's place) with the command's title.
 - **Screen readers hear the same either way:** the command title and "editing" (e.g. "Go to
-  frame, editing").
+  Frame, editing").
 - The cue goes on the next look page for the owner before merge.
 
 ## Settled details (controller's calls after the builder check; correct any)

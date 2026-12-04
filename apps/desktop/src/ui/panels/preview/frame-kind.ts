@@ -20,6 +20,8 @@ import { parseFrameInput } from "./frame-input.js";
 export const FRAME_TYPE = "frame";
 export const PLAYHEAD = "playhead";
 
+// With no project the fallbacks below (last frame 0, 30 fps) are placeholders that are never
+// shown: `current` is null then, so G finds nothing to edit and neither home nor box opens.
 const project = () => useStore.getState().project;
 const lastFrame = () => Math.max(0, (project()?.durationFrames ?? 1) - 1);
 const fps = () => project()?.fps ?? 30;

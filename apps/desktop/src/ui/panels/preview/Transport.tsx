@@ -232,6 +232,9 @@ function FrameReadout({
       {...field}
       format={frameType.format}
       parse={fieldParse(frameType)}
+      // Two commit paths, one result: G's request applies through its own `apply` (which sets the
+      // frame), a click edit sets it directly. Keep them equivalent; a change to one is a change
+      // to both.
       onCommit={(n) => (request ? request.apply(n) : useStore.getState().setFrame(n))}
       onEditingChange={(on) => {
         const s = useStore.getState();
