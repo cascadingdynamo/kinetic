@@ -489,6 +489,8 @@ describe("the palette's place and height", () => {
   const withProject = async () => {
     const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
     await until(a, "!!window.__kineticPreview?.store.getState().project");
+    // the panels mounting, the Compact notice and any slide are done: a "before" read is stable
+    await a.whenSettled();
     return a;
   };
 
@@ -503,6 +505,19 @@ describe("the palette's place and height", () => {
     for (let i = 0; i < 4; i++) press(app, "Backspace");
     await until(app, `${OPTIONS} === ${all}`);
     expect(await app.ui(FIELD_TOP)).toBe(top);
+  });
+
+  it("one result to none: the sheet's bottom edge stays", async () => {
+    app = await withProject();
+    await open(app);
+    const BOTTOM =
+      "document.querySelector('[data-palette]').closest('.k-dialog-sheet').getBoundingClientRect().bottom";
+    typeText(app, "loop");
+    await until(app, `${OPTIONS} === 1`);
+    const bottom = (await app.ui(BOTTOM)) as number;
+    typeText(app, "zq");
+    await until(app, "!!document.querySelector('.k-palette-empty')");
+    expect(await app.ui(BOTTOM)).toBe(bottom);
   });
 
   it("the sheet grows downward over the app, capped at 8 rows", async () => {
@@ -531,7 +546,6 @@ describe("the palette's place and height", () => {
     app = await withProject();
     // 14 rows: more than an 800×420 window has room for
     await app.ui(`window.kinetic.settings.set("user", "${ROWS_ID}", 14)`);
-    await until(app, `window.kinetic.settings.all().then(s => s.user["${ROWS_ID}"] === 14)`);
     await open(app);
     await until(app, listIs(14));
     const top = (await app.ui(FIELD_TOP)) as number;

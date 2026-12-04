@@ -41,7 +41,12 @@
   white-space: nowrap;
   overflow: hidden;
 }
+/* No results: one row's height, its line centered, so the sheet's bottom edge stays where a
+   single result left it. */
 .k-palette-empty {
+  display: flex;
+  align-items: center;
+  min-height: var(--k-control-h);
   margin: 0;
   color: var(--k-dim);
 }
