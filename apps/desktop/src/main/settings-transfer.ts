@@ -22,7 +22,7 @@ import type {
   SettingsFileProblem,
 } from "../shared/settings-transfer.js";
 import { isLocaleCode } from "../shared/strings/languages.js";
-import { ioOf, type KeyedFile, type SettingsIo, writeTextAtomic } from "./keyed-file.js";
+import { type FileIo, ioOf, type KeyedFile, writeTextAtomic } from "./keyed-file.js";
 import {
   checkPlainJson,
   checkScopedWrite,
@@ -404,7 +404,7 @@ export async function readImportFile(
 export function writeExportFile(
   path: string,
   text: string,
-  io: Partial<SettingsIo> = {},
+  io: Partial<FileIo> = {},
 ): Promise<void> {
   return writeTextAtomic(path, text, ioOf(io));
 }

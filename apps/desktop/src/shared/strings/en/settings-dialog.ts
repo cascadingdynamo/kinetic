@@ -316,6 +316,11 @@ export const settingsDialog = {
   "settings.video.duration.value": {
     text: "{frames, plural, one {# frame} other {# frames}} ({time})",
     slot: "status",
-    note: "The video's length, read-only in the Video section: {frames} is the number of frames, {time} the same as a time (0:10.00, minutes:seconds.frames).",
+    note: "The video's length, read-only in the Video section: {frames} is the number of frames, {time} the same as a time in the user's time format (15.00s or 00:00:15:00).",
+  },
+  "settings.video.duration.alone": {
+    text: "{frames, plural, one {# frame} other {# frames}}",
+    slot: "status",
+    note: "The video's length, read-only in the Video section, when the user's time format is frames (a time would only repeat the count): {frames} is the number of frames.",
   },
 } as const satisfies Record<string, StringEntry>;

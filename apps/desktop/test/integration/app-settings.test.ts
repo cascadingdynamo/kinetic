@@ -13,6 +13,8 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  press,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -21,12 +23,6 @@ afterEach(async () => {
   await app?.quit();
   app = undefined;
 });
-
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 const DIALOG = "!!document.querySelector('[data-settings]')";
 const shots = process.env.KINETIC_LOOK_SHOTS;
@@ -1216,9 +1212,9 @@ const FOUND_ROWS =
 const GROUPS =
   "[...document.querySelectorAll('[data-settings] [data-group]')].map(e => e.dataset.group)";
 
-async function typeText(a: AppHarness, text: string, each?: () => Promise<void>) {
+async function typeEach(a: AppHarness, text: string, each?: () => Promise<void>) {
   for (const ch of text) {
-    press(a, ch);
+    typeText(a, ch);
     if (each) await each();
   }
 }
@@ -1243,7 +1239,7 @@ describe("settings search (plan Task 17)", () => {
         await a.settle();
         expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
       };
-      await typeText(a, "size", same);
+      await typeEach(a, "size", same);
       await until(a, `document.querySelector('${SEARCH_INPUT}').value === 'size'`);
       expect(await a.ui(GROUPS)).toEqual(["appearance", "output"]);
       expect(await a.ui(FOUND_ROWS)).toEqual([UI_SCALE, "kinetic.output.runSizeMb"]);
@@ -1285,7 +1281,7 @@ describe("settings search (plan Task 17)", () => {
       expect(await a.ui(DIALOG)).toBe(true);
       expect(await a.ui(SEARCH_FRAME)).toEqual(frame);
       // @changed: only the changed setting
-      await typeText(a, "@changed", same);
+      await typeEach(a, "@changed", same);
       await until(a, `JSON.stringify(${FOUND_ROWS}) === '["${INCLUDE}"]'`);
       expect(await a.ui(SECTION_COUNTS)).toEqual({
         appearance: "",
@@ -1296,7 +1292,7 @@ describe("settings search (plan Task 17)", () => {
       await shot(a, `changed-${w}`, "t17");
       // no match: one line in the pane
       press(a, "A", ["control"]);
-      await typeText(a, "zzz", same);
+      await typeEach(a, "zzz", same);
       await until(a, "!!document.querySelector('[data-settings] .k-settings-pane .k-empty')");
       expect(await a.ui("document.querySelector('.k-settings-pane .k-empty').textContent")).toBe(
         "No matching settings",
@@ -1320,7 +1316,7 @@ describe("settings search (plan Task 17)", () => {
       await click(a, ".k-dialog-head [role=radio][data-value=project]");
       await until(a, "document.querySelector('[data-settings]')?.dataset.tab === 'project'");
       await click(a, SEARCH_INPUT);
-      await typeText(a, "fps");
+      await typeEach(a, "fps");
       await until(a, `JSON.stringify(${GROUPS}) === '["video"]'`);
       expect(
         await a.ui("[...document.querySelectorAll('.k-settings-pane [data-readonly]')].length"),
@@ -1337,7 +1333,7 @@ describe("settings search (plan Task 17)", () => {
     app = await launchApp({ size: [1280, 800] });
     press(app, "K", ["control"]);
     await until(app, "!!document.querySelector('[data-palette] input')");
-    await typeText(app, "size");
+    await typeEach(app, "size");
     await until(
       app,
       "[...document.querySelectorAll('.k-palette-item')].some(e => e.textContent.includes('Interface Size'))",
@@ -1349,7 +1345,7 @@ describe("settings search (plan Task 17)", () => {
     expect(items).toContainEqual(["Run Size Limit", "Settings"]);
     await shot(app, "palette", "t17");
     press(app, "A", ["control"]);
-    await typeText(app, "Interface Size");
+    await typeEach(app, "Interface Size");
     await until(
       app,
       "document.querySelector('.k-palette-item--active .k-palette-title')?.textContent === 'Interface Size'",
@@ -1486,6 +1482,7 @@ describe("settings import and export (plan Task 11)", () => {
       app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
       await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
       await until(app, toastText("Settings exported"));
+      await app.whenSettled(); // the toast can come before the file is flushed
       const exported = JSON.parse(readFileSync(file, "utf8"));
       expect(exported).toEqual({
         kind: "kinetic-settings",
@@ -1556,6 +1553,7 @@ describe("settings import and export (plan Task 11)", () => {
       await openDialog(app);
       await pick(app, "Export Settings");
       await until(app, said("done", "Settings exported"));
+      await app.whenSettled(); // the notice can come before the file is flushed
       expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({ [UI]: 1.25 });
       // the same message again is said again: the live region is emptied, then filled
       await app.ui(`(() => {

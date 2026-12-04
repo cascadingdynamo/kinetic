@@ -125,6 +125,12 @@ export const menus = {
     slot: "aria",
     note: "Accessible name of the command palette's result list.",
   },
+  // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
+  "values.editing": {
+    text: "{title}, editing",
+    slot: "aria",
+    note: "Accessible name of the field where a command asks for a value: the quick value box's field, or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
+  },
   "shortcuts.title": {
     text: "Keyboard Shortcuts",
     slot: "title",
@@ -174,7 +180,12 @@ export const menus = {
   "status.frame": {
     text: "Frame {frame} ({time})",
     slot: "status",
-    note: "Status bar: the playhead's frame, then the same point as a time; {frame} is the frame number, {time} like 0:05 or 1:02:10.",
+    note: "Status bar: the playhead's frame, then the same point as a time in the user's time format; {frame} is the frame number, {time} like 4.33s or 00:00:04:10.",
+  },
+  "status.frame.alone": {
+    text: "Frame {frame}",
+    slot: "status",
+    note: "Status bar: the playhead's frame, when the user's time format is frames (the time would only repeat it); {frame} is the frame number.",
   },
   "status.dropping": {
     text: "Dropping frames",

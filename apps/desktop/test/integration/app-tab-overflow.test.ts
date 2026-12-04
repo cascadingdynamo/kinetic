@@ -14,6 +14,7 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  press,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
@@ -52,17 +53,6 @@ const FOCUSED_ROW = "document.activeElement?.closest('[role^=menuitem]')?.textCo
 const FOCUSED_TAB =
   "document.activeElement?.matches('.dv-tab') ? document.activeElement.querySelector('.k-tab').dataset.panel : null";
 const shots = process.env.KINETIC_LOOK_SHOTS;
-
-function press(a: AppHarness, keyCode: string, modifiers: ("shift" | "control")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
-/** Enter as a button sees it (it acts on the keypress the char event makes). */
-function enter(a: AppHarness) {
-  a.input({ type: "keyDown", keyCode: "Return" });
-  a.input({ type: "char", keyCode: "Return" });
-  a.input({ type: "keyUp", keyCode: "Return" });
-}
 function click(a: AppHarness, x: number, y: number) {
   a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
   a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
@@ -198,7 +188,7 @@ describe("narrow tab strip (#93)", () => {
     await a.ui(`${MORE}.focus()`);
     press(a, "Down");
     await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`);
-    enter(a);
+    press(a, "Enter");
     await a.waitFor(`(${ACTIVE}) === "timeline"`);
     await a.settle();
     const before = (await a.ui(SHOWN)) as string[];
@@ -541,11 +531,11 @@ describe("narrow tab strip (#93)", () => {
     expect(await a.ui(`${MORE}.getAttribute('aria-expanded')`)).toBe("false");
 
     // Enter opens too; Enter on a row shows that tab and the keyboard lands on it
-    enter(a);
+    press(a, "Enter");
     await a.waitFor(`(${FOCUSED_ROW}) === "Output"`);
     press(a, "Down");
     await a.waitFor(`(${FOCUSED_ROW}) === "Timeline"`);
-    enter(a);
+    press(a, "Enter");
     await a.waitFor(`!${MENU}`);
     await a.waitFor(`(${ACTIVE}) === "timeline"`);
     await a.waitFor(`(${FOCUSED_TAB}) === "timeline"`, { label: "focus on the shown tab" });
@@ -789,7 +779,7 @@ describe("Move tab left / right: Ctrl+Shift+Page Up / Page Down (#87)", () => {
         set.call(f, 'move tab right'); f.dispatchEvent(new Event('input', { bubbles: true })); })()`,
     );
     await a.waitFor(`${titles}[0] === "Move Tab Right"`, { label: "Move Tab Right listed first" });
-    enter(a);
+    press(a, "Enter");
     await a.waitFor(`(${SAID}) === "Live Checks is now after Inspector"`, { label: "moved" });
     expect(await a.ui(ORDER)).toEqual(["inspector", "checks", "output", "timeline"]);
     expect(await a.errors()).toEqual([]);
@@ -921,8 +911,7 @@ describe("a drop into a narrow strip past its last shown tab (#93)", () => {
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await a.waitFor(`!!(${CHIP})`, { label: "chip previewed" });
     expectChipPlaced((await a.ui(CHIP)) as Rect | null, g);
-    a.input({ type: "keyDown", keyCode: "Escape" });
-    a.input({ type: "keyUp", keyCode: "Escape" });
+    press(a, "Escape");
     await a.settle();
     expect(await a.errors()).toEqual([]);
   });

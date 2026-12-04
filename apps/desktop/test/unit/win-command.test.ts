@@ -396,7 +396,7 @@ describe("spawnDetached through cmd.exe: a failing .cmd is never silent", () => 
 });
 
 // ---------------------------------------------------------------------------------------------
-// The real thing: cmd.exe, a batch file's %* and node's argv. The Windows tooling job runs these.
+// The real thing: cmd.exe, a batch file's %* and node's argv. The Windows CI job runs these.
 
 const temps: string[] = [];
 afterEach(() => {

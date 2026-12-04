@@ -49,14 +49,3 @@ export function rawFrame(
 export function isDropping(requested: number, presented: number): boolean {
   return Math.abs(requested - presented) > 1;
 }
-
-/** A frame as time, "m:ss.ff" (ff = frames into the second). */
-export function formatTime(frame: number, fps: number): string {
-  const f = Math.max(0, Math.round(frame));
-  const perSecond = Math.max(1, Math.round(fps));
-  const seconds = Math.floor(f / perSecond);
-  const ff = f % perSecond;
-  const m = Math.floor(seconds / 60);
-  const ss = seconds % 60;
-  return `${m}:${String(ss).padStart(2, "0")}.${String(ff).padStart(2, "0")}`;
-}

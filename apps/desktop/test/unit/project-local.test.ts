@@ -19,10 +19,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectLocalPrefs } from "../../src/main/project-local.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-project-local-"));
+  dir = realTempDir("kinetic-project-local-");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
@@ -217,6 +218,42 @@ describe("ProjectLocalPrefs", () => {
       "test.view.c": 3,
     });
     expect(readFileSync(local(".gitignore"), "utf8")).toBe("*\n");
+  });
+
+  it("a burst of sets while a write is in flight folds into one more write of the latest values", async () => {
+    // the first write is held at its temp file; `started` says it got there
+    let writes = 0;
+    let reach = () => {};
+    const started = new Promise<void>((r) => {
+      reach = r;
+    });
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const { writeFile } = await import("node:fs/promises");
+    const prefs = (
+      await ProjectLocalPrefs.load(dir, {
+        writeFile: async (path, data) => {
+          if (path.startsWith(local("prefs.json.")) && path.endsWith(".tmp")) {
+            if (++writes === 1) {
+              reach();
+              await held;
+            }
+          }
+          await writeFile(path, data);
+        },
+      })
+    ).prefs;
+    const first = prefs.set("test.view.a", 0);
+    await started;
+    const later = [1, 2, 3, 4, 5].map((n) => prefs.set("test.view.a", n));
+    const removed = prefs.set("test.view.gone", undefined);
+    const other = prefs.set("test.view.b", 9);
+    release();
+    await Promise.all([first, ...later, removed, other]);
+    expect(writes).toBe(2);
+    expect(readJson(local("prefs.json")).values).toEqual({ "test.view.a": 5, "test.view.b": 9 });
   });
 
   it("two instances making .kinetic at once: neither fails on the other's folder", async () => {

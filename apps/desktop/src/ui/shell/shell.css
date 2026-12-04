@@ -33,6 +33,12 @@
   background: var(--k-bg);
   overflow: hidden;
 }
+/* The region takes the keyboard when what had it is gone and no panel can (App's focus
+   fallback): its ring is drawn inside, as a panel host's is, since the region clips outside. */
+.k-dock:focus-visible {
+  outline: var(--k-focus);
+  outline-offset: calc(var(--k-focus-offset) * -1);
+}
 .k-statusbar {
   display: flex;
   align-items: stretch;

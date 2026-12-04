@@ -46,16 +46,19 @@ vi.mock("../../src/main/project-session.js", () => {
 
 /** Each write waits until the test lets it finish. */
 const writes: { dir: string; finish: () => void }[] = [];
+/** Calls waiting for the n-th write to start (`writeStarted`). */
+const reached: { n: number; go: () => void }[] = [];
 vi.mock("../../src/main/project-write.js", () => ({
   forgetProjectBytes: vi.fn(),
   applyProjectOperation: vi.fn(
     (dir: string) =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
         writes.push({
           dir,
           finish: () => resolve({ inverse: { type: "setProjectPref", payload: { id: "a.b.c" } } }),
-        }),
-      ),
+        });
+        for (const r of reached.filter((r) => r.n <= writes.length)) r.go();
+      }),
   ),
 }));
 
@@ -77,6 +80,9 @@ const call = (channel: string, ...args: unknown[]) => {
   return Promise.resolve().then(() => h(ui, ...args));
 };
 const set = (value: unknown) => ({ type: "setProjectPref", payload: { id: "test.a.b", value } });
+/** Resolves once the n-th write has started (the handler reached the faked file write). */
+const writeStarted = (n: number) =>
+  writes.length >= n ? Promise.resolve() : new Promise<void>((go) => reached.push({ n, go }));
 /** Lets queued promise callbacks run (the handler's queue), without any timer. */
 const turn = async () => {
   for (let i = 0; i < 20; i++) await Promise.resolve();
@@ -87,6 +93,7 @@ beforeEach(async () => {
   steps.length = 0;
   restartSave = async () => {};
   writes.length = 0;
+  reached.length = 0;
   home = mkdtempSync(join(tmpdir(), "kinetic-ipc-writes-"));
   project = mkdtempSync(join(tmpdir(), "kinetic-ipc-project-"));
   const service = new SettingsService(await SettingsStores.load(home, {}));
@@ -109,7 +116,7 @@ describe("project:applyOperation and the open project", () => {
   it("each write is numbered within its open", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const first = call("project:applyOperation", set(1));
-    await turn();
+    await writeStarted(1);
     writes[0]?.finish();
     expect(await first).toMatchObject({ write: 1 });
   });
@@ -117,7 +124,7 @@ describe("project:applyOperation and the open project", () => {
   it("a change asked for before the same folder was opened again is refused, not written", async () => {
     expect(await call("project:open", project)).toEqual({ ok: true });
     const first = call("project:applyOperation", set(1));
-    await turn();
+    await writeStarted(1);
     // asked while the first open is current, queued behind the first write
     const second = call("project:applyOperation", set(2));
     await turn();

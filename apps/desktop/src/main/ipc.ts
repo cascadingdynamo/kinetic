@@ -30,6 +30,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import type { FileIo } from "./atomic-file.js";
 import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
@@ -96,6 +97,8 @@ export interface BridgeServices {
   restart?:
     | ((open: { project: string | undefined; writesDone: () => Promise<void> }) => Promise<void>)
     | undefined;
+  /** The file-I/O seam the project writer uses (the real one, or the slow-disk mode's). */
+  io?: FileIo | undefined;
 }
 
 /** The two file pickers of settings export and import: a path, or null when cancelled. */
@@ -524,7 +527,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
     // The project-local prefs travel in the open payload, so the page's first frame of the
     // project already has them (the remembered safe-zone set, never None and then the set).
     // Loading never throws; a damaged or unreadable .kinetic/prefs.json is left as it is.
-    const loaded = await ProjectLocalPrefs.load(next.dir);
+    const loaded = await ProjectLocalPrefs.load(next.dir, services.io ?? {});
     if (mine !== latest || wc.isDestroyed()) {
       next.close();
       return { ok: true };
@@ -687,7 +690,7 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       const r = await applyProjectOperation(
         dir,
         op,
-        {},
+        services.io ?? {},
         (inverse) => {
           const p = inverse.payload as { id?: unknown; value?: unknown } | null;
           if (inverse.type !== "setProjectPref" || typeof p?.id !== "string") return null;

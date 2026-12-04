@@ -13,6 +13,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { LoadPayload } from "../../../worker/protocol.js";
+import { layout } from "../../layout/index.js";
 import { isSuperseded, PreviewWorker } from "../../preview/worker-client.js";
 import { type StoreState, useStore } from "../../store.js";
 import { isDropping, nextFrame, rawFrame } from "./clock.js";
@@ -32,6 +33,7 @@ function setUi(next: Partial<PreviewUiState>): void {
   const merged = { ...ui, ...next };
   if (merged.full === ui.full && merged.error === ui.error) return;
   ui = merged;
+  layout.setCovering(ui.full ? "preview" : null);
   for (const l of uiListeners) l();
 }
 export function getPreviewUi(): PreviewUiState {

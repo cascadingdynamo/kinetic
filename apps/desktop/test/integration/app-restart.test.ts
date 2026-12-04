@@ -15,6 +15,7 @@ import {
   launchApp,
   newProfileDir,
   OPEN_WAIT_MS,
+  press,
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
@@ -47,12 +48,6 @@ const PROMPT = "!!document.querySelector('[data-confirm-host] dialog[open]')";
 const PROMPT_TEXT = "document.querySelector('[data-confirm-host] .k-confirm-text')?.textContent";
 const BADGE = "document.querySelector('[data-status=restart] button')";
 const OPEN_DIALOGS = "document.querySelectorAll('dialog[open]').length";
-
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 
 /** Clicks the middle of `selector` as a pointer would (window coordinates: zoomed). */
 async function click(a: AppHarness, selector: string) {

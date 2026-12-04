@@ -4,10 +4,13 @@
  */
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
+import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
-import { requestFrameEdit } from "./frame-edit.js";
+import { requestValue } from "../../values/index.js";
+import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
+import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
 
 const s = () => useStore.getState();
 const hasProject = () => s().project !== null;
@@ -32,6 +35,8 @@ export function togglePlayback(): void {
 }
 
 export function registerPlaybackCommands(): () => void {
+  // The playhead G asks for (its home, the Preview's frame number, registers when it mounts).
+  const offValues = defineFrameValues();
   const defs: Command[] = [
     {
       id: "playback.toggle",
@@ -134,8 +139,18 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "G",
+      // Asks for the playhead: the Preview's frame number when it is on screen, else the quick
+      // box. Paused first, so either one edits a playhead that holds still.
       run: () => {
-        requestFrameEdit();
+        const st = s();
+        if (st.playback.playing) st.pause();
+        requestValue<number>(PLAYHEAD, {
+          title: t("command.playback.goTo"),
+          apply: (frame) => {
+            if (s().playback.playing) s().pause();
+            s().setFrame(frame);
+          },
+        });
       },
     },
     {
@@ -193,13 +208,100 @@ export function registerPlaybackCommands(): () => void {
       category: "View",
       run: () => s().setZoom(1),
     },
+    ...viewportCommands(),
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
   const offSafeZones = registerSafeZoneCommands();
   return () => {
     offSafeZones();
     for (const off of offs) off();
+    offValues();
   };
+}
+
+/**
+ * Zoom In and Out (one Ctrl+wheel notch, at the centre) and keyboard pan (a quarter of the
+ * panel, Shift a whole one; WCAG 2.1.1 and 2.5.7: everything a drag or the wheel does), through
+ * the Preview's viewport while it is on screen (`needsPanel: "preview"`). Keys: = and - zoom (free; Ctrl+= is left to the
+ * system's sense of page zoom), Ctrl+arrows pan (the bare arrows step frames, Alt is never used).
+ * The whole-panel steps stay out of the menu (the palette and the shortcut list have them).
+ */
+function viewportCommands(): Command[] {
+  const def = (
+    id: string,
+    title: () => string,
+    shortcut: string,
+    run: (v: PreviewViewport) => void,
+    inMenu = true,
+    altShortcuts: readonly string[] = [],
+  ): Command => ({
+    id,
+    get title() {
+      return title();
+    },
+    category: "View",
+    shortcut,
+    ...(altShortcuts.length ? { altShortcuts } : {}),
+    repeat: true,
+    ...(inMenu ? {} : { menu: false as const }),
+    // Not on screen (closed, or a background tab): unavailable, no palette entry, its key does
+    // nothing, and nothing opens the Preview. The viewport is only the bridge to the hook.
+    needsPanel: "preview",
+    run: () => {
+      const v = previewViewport();
+      if (v) run(v);
+    },
+  });
+  const pan = (fx: number, fy: number) => (v: PreviewViewport) => v.stepBy(fx, fy);
+  const q = 0.25;
+  return [
+    def(
+      "view.zoomIn",
+      () => t("command.view.zoomIn"),
+      "=",
+      (v) => v.zoomBy(NOTCH_ZOOM),
+      true,
+      ["+"], // + on the main row (Shift+=) and the number pad's +: both type "+"
+    ),
+    def(
+      "view.zoomOut",
+      () => t("command.view.zoomOut"),
+      "-",
+      (v) => v.zoomBy(1 / NOTCH_ZOOM),
+    ),
+    def("view.panLeft", () => t("command.view.panLeft"), "Ctrl+ArrowLeft", pan(-q, 0)),
+    def("view.panRight", () => t("command.view.panRight"), "Ctrl+ArrowRight", pan(q, 0)),
+    def("view.panUp", () => t("command.view.panUp"), "Ctrl+ArrowUp", pan(0, -q)),
+    def("view.panDown", () => t("command.view.panDown"), "Ctrl+ArrowDown", pan(0, q)),
+    def(
+      "view.panLeftPage",
+      () => t("command.view.panLeftPage"),
+      "Ctrl+Shift+ArrowLeft",
+      pan(-1, 0),
+      false,
+    ),
+    def(
+      "view.panRightPage",
+      () => t("command.view.panRightPage"),
+      "Ctrl+Shift+ArrowRight",
+      pan(1, 0),
+      false,
+    ),
+    def(
+      "view.panUpPage",
+      () => t("command.view.panUpPage"),
+      "Ctrl+Shift+ArrowUp",
+      pan(0, -1),
+      false,
+    ),
+    def(
+      "view.panDownPage",
+      () => t("command.view.panDownPage"),
+      "Ctrl+Shift+ArrowDown",
+      pan(0, 1),
+      false,
+    ),
+  ];
 }
 
 /** Every preview command needs an open project. */

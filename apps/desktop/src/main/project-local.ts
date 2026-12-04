@@ -15,11 +15,18 @@
  * cause goes to the caller's log.
  */
 import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
-import * as fsp from "node:fs/promises";
 import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { KeyedFile, type PlannedWrite, type SettingsIo } from "./keyed-file.js";
+import {
+  type FileIo,
+  FoldedWrites,
+  type FoldOutcome,
+  ioOf,
+  KeyedFile,
+  type PlannedWrite,
+  WriteQueue,
+} from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
@@ -36,9 +43,12 @@ export class LocalPrefsError extends Error {
 }
 
 /** What is at `path` without following a link: "missing", "dir", "file" or "link". */
-async function kindOf(path: string): Promise<"missing" | "dir" | "file" | "link"> {
+async function kindOf(
+  io: Partial<FileIo>,
+  path: string,
+): Promise<"missing" | "dir" | "file" | "link"> {
   try {
-    const s = await fsp.lstat(path);
+    const s = await ioOf(io).lstat(path);
     if (s.isSymbolicLink()) return "link";
     return s.isDirectory() ? "dir" : "file";
   } catch (e) {
@@ -72,13 +82,13 @@ interface QueuedSet {
  */
 async function openFile(
   folder: string,
-  io: Partial<SettingsIo>,
+  io: Partial<FileIo>,
 ): Promise<{ file: KeyedFile; notice?: Notice }> {
   const none = () => ({ file: KeyedFile.inMemory(folder, LOCAL_FILE, {}) });
   try {
-    const kind = await kindOf(folder);
+    const kind = await kindOf(io, folder);
     if (kind === "link" || kind === "file") return none();
-    if (kind === "dir" && (await kindOf(join(folder, LOCAL_FILE))) === "link") return none();
+    if (kind === "dir" && (await kindOf(io, join(folder, LOCAL_FILE))) === "link") return none();
   } catch {
     return { ...none(), notice: { key: "project.local.notice.unreadable" } };
   }
@@ -97,11 +107,36 @@ async function openFile(
  */
 const lastWrite = new Map<string, Promise<unknown>>();
 
+/** Resolves once every project-local write queued so far, in any folder, has ended. */
+export function whenPrefsWritten(): Promise<void> {
+  return Promise.all([...lastWrite.values()]).then(() => {});
+}
+
+/** `ensureFolder`, synchronously (for `flushSync`): false when `.kinetic` or its file is a link
+    or a file in the way, or a step fails (nothing more to do while the session ends). */
+function ensureFolderSync(folder: string): boolean {
+  try {
+    const kind = kindOfSync(folder);
+    if (kind === "link" || kind === "file") return false;
+    if (kind === "missing") mkdirSync(folder);
+    if (kindOfSync(folder) !== "dir") return false;
+    if (kindOfSync(join(folder, LOCAL_FILE)) === "link") return false;
+    try {
+      writeFileSync(join(folder, ".gitignore"), "*\n", { flag: "wx" });
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The project folder's real path (its `.kinetic` may not exist yet); its resolved path if the
     folder can't be resolved. */
-async function writeKey(projectDir: string): Promise<string> {
+async function writeKey(io: Partial<FileIo>, projectDir: string): Promise<string> {
   try {
-    return join(await fsp.realpath(projectDir), LOCAL_DIR);
+    return join(await ioOf(io).realpath(projectDir), LOCAL_DIR);
   } catch {
     return resolve(projectDir, LOCAL_DIR);
   }
@@ -113,11 +148,16 @@ export class ProjectLocalPrefs {
     /** This folder's key in `lastWrite`. */
     private readonly key: string,
     private file: KeyedFile,
-    private readonly io: Partial<SettingsIo>,
+    private readonly io: Partial<FileIo>,
   ) {}
 
   /** One write at a time (folder check, re-read and write together), in the order asked. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly writes = new WriteQueue();
+  /** Sets made while a write is in flight fold into the one write behind it (as `KeyedFile`'s
+      do), so a burst of sets is one more write of the latest values, however slow the disk. */
+  private readonly folded = new FoldedWrites<QueuedSet, void>(this.writes, (sets, outcomes) =>
+    this.setAll(sets, outcomes),
+  );
   /** Writes given to `set` that haven't finished, oldest first (for `flushSync`). */
   private readonly waiting: QueuedSet[] = [];
 
@@ -127,10 +167,10 @@ export class ProjectLocalPrefs {
    */
   static async load(
     projectDir: string,
-    io: Partial<SettingsIo> = {},
+    io: Partial<FileIo> = {},
   ): Promise<{ prefs: ProjectLocalPrefs; notice?: Notice }> {
     const folder = resolve(projectDir, LOCAL_DIR);
-    const key = await writeKey(projectDir);
+    const key = await writeKey(io, projectDir);
     await lastWrite.get(key);
     const r = await openFile(folder, io);
     const prefs = new ProjectLocalPrefs(folder, key, r.file, io);
@@ -149,16 +189,19 @@ export class ProjectLocalPrefs {
   set(id: string, value: unknown): Promise<void> {
     const queued: QueuedSet = { id, value, given: false };
     this.waiting.push(queued);
-    const run = this.queue.then(() => this.setNow(queued));
-    const settled = run.catch(() => {});
-    void settled.then(() => {
-      const i = this.waiting.indexOf(queued);
-      if (i >= 0) this.waiting.splice(i, 1);
-    });
-    this.queue = settled;
-    lastWrite.set(this.key, settled);
-    void settled.then(() => {
-      if (lastWrite.get(this.key) === settled) lastWrite.delete(this.key);
+    // the caller reports a failure itself (the page shows its own error)
+    const run = this.folded.add(queued, { reported: true });
+    void run
+      .catch(() => {})
+      .then(() => {
+        const i = this.waiting.indexOf(queued);
+        if (i >= 0) this.waiting.splice(i, 1);
+      });
+    // every write of this folder queued so far, its own batch included
+    const idle = this.writes.whenIdle();
+    lastWrite.set(this.key, idle);
+    void idle.then(() => {
+      if (lastWrite.get(this.key) === idle) lastWrite.delete(this.key);
     });
     return run;
   }
@@ -174,20 +217,7 @@ export class ProjectLocalPrefs {
   flushSync(): boolean {
     if (this.waiting.length === 0) return true;
     if (this.file.isMemoryOnly) return false;
-    try {
-      const kind = kindOfSync(this.folder);
-      if (kind === "link" || kind === "file") return false;
-      if (kind === "missing") mkdirSync(this.folder);
-      if (kindOfSync(this.folder) !== "dir") return false;
-      if (kindOfSync(join(this.folder, LOCAL_FILE)) === "link") return false;
-      try {
-        writeFileSync(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      }
-    } catch {
-      return false; // nothing more to do while the session ends
-    }
+    if (!ensureFolderSync(this.folder)) return false;
     // the sets the file already has are in its own pending list
     const later: PlannedWrite[] = this.waiting
       .filter((w) => !w.given)
@@ -197,8 +227,9 @@ export class ProjectLocalPrefs {
     return this.file.flushSync(later);
   }
 
-  private async setNow(queued: QueuedSet): Promise<void> {
-    const { id, value } = queued;
+  /** One write for every set folded into it: the folder check and a re-read once, then the
+      latest value of each id (undefined removes it). A failure rejects every set in it. */
+  private async setAll(sets: readonly QueuedSet[], outcomes: FoldOutcome<void>[]): Promise<void> {
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
       // the file wasn't usable when it was read: read it again (the user may have fixed it)
@@ -206,10 +237,22 @@ export class ProjectLocalPrefs {
       if (again.file.isMemoryOnly) throw new LocalPrefsError("project.local.unreadable");
       this.file = again.file;
     }
+    const latest = new Map<string, unknown>();
+    for (const s of sets) {
+      latest.delete(s.id); // keeps the order of the last change
+      latest.set(s.id, s.value);
+      outcomes.push({ ok: true, value: undefined });
+    }
+    const patch: Record<string, unknown> = {};
+    const removed: string[] = [];
+    for (const [id, value] of latest) {
+      if (value === undefined) removed.push(id);
+      else patch[id] = value;
+    }
+    // from here the file has them in its own pending list (for `flushSync`)
+    for (const s of sets) s.given = true;
     try {
-      queued.given = true;
-      if (value === undefined) await this.file.remove(id);
-      else await this.file.set(id, value);
+      await this.file.setMany(patch, removed);
     } catch (e) {
       throw new LocalPrefsError("project.local.failed", e);
     }
@@ -218,24 +261,24 @@ export class ProjectLocalPrefs {
   /** Makes `.kinetic` (and its `.gitignore`) if needed; refuses a link or a file in its place. */
   private async ensureFolder(): Promise<void> {
     try {
-      const kind = await kindOf(this.folder);
+      const kind = await kindOf(this.io, this.folder);
       if (kind === "link" || kind === "file")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${kind}`);
       if (kind === "missing") {
         try {
-          await fsp.mkdir(this.folder);
+          await ioOf(this.io).mkdir(this.folder, false);
         } catch (e) {
           // made meanwhile (another window, another instance): look at what is there now
           if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
         }
-        const now = await kindOf(this.folder);
+        const now = await kindOf(this.io, this.folder);
         if (now !== "dir")
           throw new LocalPrefsError("project.local.notFolder", `${LOCAL_DIR} is a ${now}`);
       }
-      if ((await kindOf(join(this.folder, LOCAL_FILE))) === "link")
+      if ((await kindOf(this.io, join(this.folder, LOCAL_FILE))) === "link")
         throw new LocalPrefsError("project.local.notFolder", `${LOCAL_FILE} is a link`);
       try {
-        await fsp.writeFile(join(this.folder, ".gitignore"), "*\n", { flag: "wx" });
+        await ioOf(this.io).writeNew(join(this.folder, ".gitignore"), "*\n");
       } catch (e) {
         if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
       }

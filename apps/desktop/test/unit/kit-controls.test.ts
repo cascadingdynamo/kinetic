@@ -5,9 +5,10 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { setLocale, userText as u } from "../../src/shared/strings/index.js";
 import { IconButton } from "../../src/ui/look/kit/IconButton.js";
-import { InlineNumber, readEntry, reservedDigits } from "../../src/ui/look/kit/InlineNumber.js";
+import { InlineNumber, readEntry } from "../../src/ui/look/kit/InlineNumber.js";
 import { Menu, type MenuEntry } from "../../src/ui/look/kit/Menu.js";
 import { MoreButton } from "../../src/ui/look/kit/MoreButton.js";
+import { reservedChars } from "../../src/ui/look/kit/number-scrub.js";
 import {
   SegmentedControl,
   SegmentSelect,
@@ -134,11 +135,32 @@ describe("InlineNumber at rest", () => {
   });
   it("reserves room for the widest value, so its neighbours never move", () => {
     expect(html).toContain("--k-inline-num-ch:4");
-    expect(reservedDigits(0, 1439, 7)).toBe(4);
-    expect(reservedDigits(0, 99, 7)).toBe(2);
-    expect(reservedDigits(-100, 99, 7)).toBe(4);
-    expect(reservedDigits(-Infinity, Infinity, 12345)).toBe(5);
-    expect(reservedDigits(0, 0, 0)).toBe(1);
+    expect(reservedChars(0, 1439, 7)).toBe(4);
+    expect(reservedChars(0, 99, 7)).toBe(2);
+    expect(reservedChars(-100, 99, 7)).toBe(4);
+    expect(reservedChars(-Infinity, Infinity, 12345)).toBe(5);
+    expect(reservedChars(0, 0, 0)).toBe(1);
+  });
+  it("with a format, reserves room for the longer of the formatted ends", () => {
+    const pad = (n: number) => String(n).padStart(4, "0");
+    expect(reservedChars(0, 500, 42, 0, undefined, pad)).toBe(4);
+    expect(reservedChars(0, 99999, 42, 0, undefined, pad)).toBe(5);
+    expect(reservedChars(-Infinity, Infinity, 7, 0, undefined, pad)).toBe(4);
+    const shown = renderToStaticMarkup(
+      h(InlineNumber, {
+        value: 42,
+        min: 0,
+        max: 500,
+        format: pad,
+        onCommit: () => {},
+        valueLabel: u("Count 0042"),
+        label: u("Set Count"),
+        hint: u("Double-click to edit"),
+        error: { what: u("Not a count."), fix: u("Type 0–500.") },
+      }),
+    );
+    expect(shown).toContain("--k-inline-num-ch:4");
+    expect(shown).toMatch(/>0042<\/button>/);
   });
   it("clamps what a custom parse reads, as it clamps a plain number", () => {
     const loose = (t: string) => (t === "?" ? undefined : Number(t));

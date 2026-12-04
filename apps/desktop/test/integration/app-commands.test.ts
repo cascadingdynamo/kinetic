@@ -6,22 +6,13 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { ANIMATIONS_DONE, type AppHarness, launchApp } from "./app-harness.js";
+import { ANIMATIONS_DONE, type AppHarness, launchApp, press, typeText } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
   await app?.quit();
   app = undefined;
 });
-
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift" | "alt")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
-function type(a: AppHarness, text: string) {
-  for (const ch of text) press(a, ch);
-}
 const until = (a: AppHarness, js: string) => a.waitFor(js);
 /** Two animation frames: a render, its layout effects and any queued scroll events have run. */
 const frames = (a: AppHarness) =>
@@ -44,7 +35,7 @@ describe("commands", () => {
     await until(app, PALETTE);
     expect(await app.ui("document.activeElement?.tagName")).toBe("INPUT");
     await shot(app, "task-4-palette.png");
-    type(app, "shortcut");
+    typeText(app, "shortcut");
     await until(app, "document.querySelectorAll('[data-palette] [role=option]').length === 1");
     press(app, "Enter");
     await until(app, SHORTCUTS);
@@ -75,7 +66,7 @@ describe("commands", () => {
   async function runFromPalette(a: AppHarness, query: string) {
     press(a, "K", ["control"]);
     await until(a, PALETTE);
-    type(a, query);
+    typeText(a, query);
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length === 1");
     press(a, "Enter");
   }
@@ -309,7 +300,7 @@ describe("commands", () => {
       "[...document.querySelectorAll('[data-palette] [role=option]')].map(o => o.textContent)",
     )) as string[];
     expect(titles.filter((t) => /example/i.test(t))).toEqual([]);
-    type(app, "example");
+    typeText(app, "example");
     await until(app, "!!document.querySelector('.k-palette-empty')");
     expect(await app.ui("document.querySelectorAll('[data-palette] [role=option]').length")).toBe(
       0,

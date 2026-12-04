@@ -11,12 +11,14 @@ import { join } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import { type AppState, DEFAULT_STATE, StateSchema } from "../shared/state-schema.js";
 import {
+  type FileIo,
+  FoldedWrites,
+  type FoldOutcome,
   ioOf,
   type JsonRead,
   parseJsonText,
   type ReadOptions,
   readJsonFile,
-  type SettingsIo,
   WriteQueue,
   writeJsonAtomic,
   writeJsonSync,
@@ -65,6 +67,10 @@ export function parseState(json: unknown): StateRead | undefined {
 
 export class StateStore {
   private readonly writes = new WriteQueue();
+  private readonly folded = new FoldedWrites<Partial<AppState>, void>(
+    this.writes,
+    (patches, outcomes) => this.writePatches(patches, outcomes),
+  );
   /** Patches given to `update` whose write hasn't finished, oldest first (for `flushSync`). */
   private readonly pending: Partial<AppState>[] = [];
   /** While the file is locked: this session's changes (in `state.json.pending`) and the watch. */
@@ -80,7 +86,7 @@ export class StateStore {
     private current: AppState,
     /** Raw values of fields that were bad when read: written back until each field is set. */
     private kept: Record<string, unknown>,
-    private readonly io: SettingsIo,
+    private readonly io: FileIo,
     /** True when the file couldn't be read or set aside: changes stay in memory, never written. */
     private readonly memoryOnly: boolean,
   ) {}
@@ -88,13 +94,13 @@ export class StateStore {
   /** Never throws: whatever goes wrong, the app starts (see `readJsonFile`). */
   static async load(
     dir: string,
-    ioPart: Partial<SettingsIo> = {},
+    ioPart: Partial<FileIo> = {},
     onBackupError?: ReadOptions["onBackupError"],
     log?: PendingLog,
   ): Promise<{ store: StateStore; notice?: Notice; notices: Notice[] }> {
     const io = ioOf(ioPart);
     // the file as found, before any repair of Kinetic's own (see `KeyedFile.load`)
-    const found = await stampOf(join(dir, NAME));
+    const found = await stampOf(join(dir, NAME), io);
     const read = await readJsonFile(dir, NAME, parseState, {
       backup: true,
       io: ioPart,
@@ -111,7 +117,7 @@ export class StateStore {
 
   private static from(
     dir: string,
-    io: SettingsIo,
+    io: FileIo,
     read: Awaited<ReturnType<typeof readJsonFile<StateRead>>>,
   ): { store: StateStore; notice?: Notice } {
     const defaults = () => structuredClone(DEFAULT_STATE);
@@ -232,7 +238,7 @@ export class StateStore {
     }
     let raw: Record<string, unknown>;
     let stale = false;
-    if (read && lock.written && (await isStale(lock.record, this.path))) {
+    if (read && lock.written && (await isStale(lock.record, this.path, this.io))) {
       await setAsideStale(this.path, this.io, this.log);
       stale = true;
       raw = read;
@@ -274,22 +280,49 @@ export class StateStore {
     return this.current;
   }
 
-  /** Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or a failed write. */
+  /** Resolves once every update asked for so far is written (or its write has failed). */
+  whenWritten(): Promise<void> {
+    return this.writes.whenIdle();
+  }
+
+  /** The folded patches, each validated on the state the ones before it leave, in one write. */
+  private async writePatches(
+    patches: readonly Partial<AppState>[],
+    outcomes: FoldOutcome<void>[],
+  ): Promise<void> {
+    let next = this.current;
+    const kept = { ...this.kept };
+    const patch: Partial<AppState> = {};
+    for (const p of patches) {
+      try {
+        next = StateSchema.parse({ ...next, ...p });
+      } catch (e) {
+        outcomes.push({ ok: false, error: e });
+        continue;
+      }
+      for (const key of Object.keys(p)) delete kept[key];
+      Object.assign(patch, p);
+      outcomes.push({ ok: true, value: undefined });
+    }
+    if (outcomes.every((o) => !o.ok)) return;
+    if (this.lock) {
+      // locked: only this session's changes, beside it; never the file or its backup
+      await this.lock.add(patch);
+    } else if (!this.memoryOnly)
+      await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
+    else this.unsaved = true;
+    this.current = next;
+    this.kept = kept;
+  }
+
+  /**
+   * Merges `patch`, validates the result and writes it. Rejects (changing nothing) on bad data or
+   * a failed write. While a write is in flight, later updates fold into one write of the latest
+   * state (`FoldedWrites`), so a burst of them is one more write, not one each.
+   */
   update(patch: Partial<AppState>): Promise<void> {
     this.pending.push(patch);
-    const run = this.writes.run(async () => {
-      const next = StateSchema.parse({ ...this.current, ...patch });
-      const kept = { ...this.kept };
-      for (const key of Object.keys(patch)) delete kept[key];
-      if (this.lock) {
-        // locked: only this session's changes, beside it; never the file or its backup
-        await this.lock.add(patch);
-      } else if (!this.memoryOnly)
-        await writeJsonAtomic(this.dir, NAME, { ...next, ...kept }, this.io);
-      else this.unsaved = true;
-      this.current = next;
-      this.kept = kept;
-    });
+    const run = this.folded.add(patch);
     const done = () => {
       const i = this.pending.indexOf(patch);
       if (i >= 0) this.pending.splice(i, 1);

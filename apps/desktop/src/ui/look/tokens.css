@@ -92,8 +92,8 @@
   --k-drag-ghost-bg: var(--k-panel-2); /* the ghost: the tab, lifted */
   --k-drag-ghost-line: var(--k-accent); /* its underline */
   --k-drag-ghost-text: var(--k-text);
-  /* the preview's scrub bar: the played part, a quiet accent under the accent playhead */
-  --k-scrub-played: color-mix(in oklab, var(--k-accent) 40%, var(--k-line));
+  /* the kit Scrubber (a time ruler): what lies outside the in and out points, dimmed */
+  --k-scrubber-shade: color-mix(in oklab, var(--k-bg) 62%, transparent);
   /* the preview's safe zones (SafeZones.tsx): the text colour at low strengths, so they read on
      dark video and nothing looks like a warning */
   --k-safe-veil: color-mix(in oklab, var(--k-text) 15%, transparent); /* always covered */
@@ -124,7 +124,6 @@
   --k-shadow-drag-chip: inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-chip-line);
   --k-shadow-drag-ghost:
     inset 0 calc(var(--k-line-w-strong) * -1) 0 var(--k-drag-ghost-line), var(--k-shadow);
-  --k-shadow-playhead: 0 0 0 var(--k-playhead-line) var(--k-panel); /* a halo that lifts the knob */
   --k-shadow-inline-edit: 0 0 0 var(--k-focus-offset) var(--k-panel-2); /* an in-place editor's fill, out to its focus ring */
 
   /* Line widths */
@@ -216,17 +215,30 @@
   --k-toggle-inset: 2px;
   --k-empty-icon: 40px;
   --k-drag-bump: 2px; /* how far the drag's bar nudges when a slide runs past what can be made */
-  --k-scrub-hit: 20px; /* preview scrub bar: grab height */
-  --k-scrub-track: 4px; /* preview scrub bar: the line itself */
-  --k-playhead: 12px; /* preview scrub bar: the playhead knob */
-  --k-playhead-line: 2px;
+  /* the kit Scrubber, a time ruler (the Preview's scrub bar, the Timeline's ruler) */
+  --k-scrubber-h: 24px; /* the ruler: its labels on top, its ticks along the bottom */
+  --k-scrubber-tick: 4px; /* a minor tick */
+  --k-scrubber-tick-major: 8px; /* a whole second's tick */
+  --k-scrubber-head-w: 12px; /* the playhead's triangle */
+  --k-scrubber-head-h: 8px;
+  --k-scrubber-handle-w: 8px; /* an in or out bracket */
+  --k-scrubber-handle-hit: 8px; /* a bracket's grab area past each side of it */
   --k-play-btn: 34px; /* the transport's play button, a step up from icon buttons */
   --k-kit-side-min: 260px; /* the showcase's side column */
   --k-kit-row-min: 200px; /* the showcase's second row */
   --k-settings-number-w: 7em; /* a settings row's number field, next to its slider */
+  --k-num-name-w: 84px; /* an InlineNumber field's name column (a longer name ends in …) */
+  --k-num-field-h: 24px; /* an InlineNumber field's value box: 24px meets WCAG 2.5.8 */
+  --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
+  --k-colorfield-hex-w: 96px; /* a colour field's hex box, at least: #rrggbbaa whole */
+  --k-swatch-check: 6px; /* one square of the checker behind a colour swatch */
+  --k-kit-colorfield-w: 330px; /* a showcase tile that holds a colour field */
+  --k-kit-tip-room: 56px; /* room under a showcase field held in its error, for its floating tip */
   --k-kit-tile-min: 200px; /* a showcase tile */
+  --k-kit-viewport-h: 120px; /* the showcase's Viewport */
+  --k-kit-viewport-unit: 1px; /* one content unit of the showcase's Viewport at scale 1 */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
-  --k-preview-pad: 24px; /* space around the picture at Fit (PreviewPanel.tsx reads it) */
+  --k-viewport-pad: 24px; /* space around the content at Fit (kit Viewport reads it) */
 
   /* Focus: always a 2px accent ring, offset so it reads on any fill */
   --k-focus: 2px solid var(--k-accent);

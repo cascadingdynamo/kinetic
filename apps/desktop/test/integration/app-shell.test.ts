@@ -166,6 +166,16 @@ describe("entry point", () => {
   });
 });
 
+describe("slow-disk mode", () => {
+  // the canary of the slow-disk CI run: it fails there if KINETIC_SLOW_IO stops reaching the app
+  it("runs the app's file steps slowed by KINETIC_SLOW_IO, when set", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    const set = Number(process.env.KINETIC_SLOW_IO ?? 0);
+    if (set > 0) expect(await app.slowIoMs()).toBeGreaterThan(0);
+    else expect(await app.slowIoMs()).toBe(0);
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("app id", () => {
   it("is kinetic, so the taskbar matches the window to the Kinetic .desktop entry and icon", async () => {
     // The test window is off-screen (no native window to read a WM_CLASS from), so this reads
