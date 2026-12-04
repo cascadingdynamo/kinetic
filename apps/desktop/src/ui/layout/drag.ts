@@ -240,6 +240,9 @@ interface Frame {
   nid: string;
   /** the remembered seam, kept while the pointer stays in its band (also through a strip notch) */
   memo: { L: Line; sel: Sel } | null;
+  /** the selection the last `hit` slid on from (null: it entered a seam fresh, or hit no seam);
+      `hit` is the one place that decides it */
+  slidFrom: Sel | null;
   bandsFor: Map<Line | null, OverlayView["bands"]>;
   reachFor: Map<string, Track[] | null>;
   /** the target part of the last frame, kept by key so an unchanged target keeps its objects */
@@ -425,6 +428,7 @@ function pickUp(geo: DragGeometry, panelId: string): Frame {
     cache: new Map(),
     nid: freshId(tree),
     memo: null,
+    slidFrom: null,
     bandsFor: new Map(),
     reachFor: new Map(),
     part: null,
@@ -526,8 +530,10 @@ function ownIndex(tree: DockTree, gid: string, pid: string): number {
 /** What is under the pointer, in a fixed order; first match wins (index.html:1190–1228). */
 function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number): Target {
   const { geo } = f;
-  // Sliding along a seam through a tab strip's notch keeps the entry point (the strip still wins there).
+  // The seam slid along is remembered while the pointer stays in its band (a tab strip there
+  // still wins the hit).
   if (f.memo && !inSpan(f, f.memo.L, x, y)) f.memo = null;
+  f.slidFrom = null;
   // 1. nothing outside the dock counts: not the menu bar, not the status bar, not outside the window
   if (!inRect(f.host, x, y)) return { k: "none" };
   // 2. tab strips win
@@ -566,6 +572,7 @@ function hit(f: Frame, panelId: string, cur: Target | null, x: number, y: number
     if (from?.side && off * from.side > -f.hw / 2) side = from.side;
     const sel = from ? { ...nextSel(from, s), side } : newSel(s, side);
     f.memo = { L, sel };
+    f.slidFrom = from;
     return seamTarget(f, panelId, L, sel);
   }
   // 4. home, with a little hysteresis before you leave it
@@ -748,32 +755,21 @@ export function createDragMachine(deps: DragDeps) {
   function update(x: Session): void {
     const f = x.f;
     if (!f) return;
-    const prev = x.target;
-    // the selection this move slides on from, as `hit` picks it: the last target's on the same
-    // line, else the remembered seam's while the pointer is still in its band
-    const memo = f.memo && inSpan(f, f.memo.L, x.px, x.py) ? f.memo : null;
-    const t = hit(f, x.panelId, prev, x.px, x.py);
+    const t = hit(f, x.panelId, x.target, x.px, x.py);
     x.target = t;
     // bump: the selection reached past what the tree can make (index.html:1267). A slide past
-    // the end is a new bump; a move that keeps the selection keeps it, as does one through a
-    // strip's notch (the seam is still remembered); anything else clears it. Judged against the selection slid from, never against the last pointer sample's target: a
-    // sample that fell in a tab strip's notch on the way (or not, when the page merged the moves
-    // of a busy frame) must not decide it (#122).
+    // the end is a new bump; a move that keeps the selection keeps it, as does one while the
+    // pointer stays in the seam's band (the seam is still remembered); anything else clears it.
+    // Judged against the selection `hit` slid on from, never against the last pointer sample's
+    // target: a sample that fell outside the seam on the way (or not, when the page merged the
+    // moves of a busy frame) must not decide it (#122).
     const over = t.k === "seam" && t.at === "split" ? t.over : 0;
-    const from =
-      t.k !== "seam"
-        ? null
-        : prev?.k === "seam" && prev.line === t.line
-          ? prev.sel
-          : memo?.L === t.line
-            ? memo.sel
-            : null;
-    const sameLine = from !== null;
-    const slid = t.k === "seam" && from !== null && (from.lo !== t.lo || from.hi !== t.hi);
+    const from = f.slidFrom;
+    const slid = from !== null && t.k === "seam" && (from.lo !== t.lo || from.hi !== t.hi);
     if (over !== 0 && slid) {
       f.bump = over;
       f.bumps++;
-    } else if (t.k === "seam" ? over === 0 || !sameLine : f.memo === null) f.bump = 0;
+    } else if (t.k === "seam" ? over === 0 || from === null : f.memo === null) f.bump = 0;
     const title = deps.title(x.panelId);
     const key = `${keyOf(f, t)}|${f.bump}|${f.bumps}`;
     if (!f.part || f.part.key !== key)

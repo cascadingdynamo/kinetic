@@ -911,13 +911,32 @@ describe("drag: bump", () => {
 
   // The guard for #122's class: what a slide shows may depend on where it went, never on how
   // many pointer samples the page got on the way (a busy frame merges moves into one). Seeded
-  // slides down every vertical seam and edge, each sample kept or merged at random: the last
+  // slides along every seam (both halves of its band) and every edge the drag offers, down the
+  // vertical ones and across the horizontal ones, each sample kept or merged at random: the last
   // view's bar (its bump too), slot and target must be the same as with every sample.
   it("a slide shows the same whether its moves come one by one or merged (#122)", () => {
     const tree = stacked();
     const R = layoutRects(tree, AREA, GAP);
-    const xs = new Set<number>([AREA.x + 5, AREA.x + AREA.w - 5]);
-    for (const r of R.values()) xs.add(r.x + r.w + GAP / 2);
+    const right = AREA.x + AREA.w;
+    const bottom = AREA.y + AREA.h;
+    // [orientation, the fixed coordinate]: inner seams on both halves of their band, and each
+    // edge's lane both inside the dock and in its outer gutter (the drag hits the whole dock,
+    // outer gutter included: hostOf; the pointer in app-drag.test.ts slides there, past the tab
+    // strips' ends)
+    const lines: ["v" | "h", number][] = [
+      ["v", AREA.x + 5],
+      ["v", AREA.x - GAP / 2],
+      ["v", right - 5],
+      ["v", right + GAP / 2],
+      ["h", bottom - 5],
+      ["h", bottom + GAP / 2],
+    ];
+    for (const r of R.values()) {
+      if (r.x + r.w < right - 1)
+        for (const d of [-1, 1]) lines.push(["v", r.x + r.w + GAP / 2 + d]);
+      if (r.y + r.h < bottom - 1)
+        for (const d of [-1, 1]) lines.push(["h", r.y + r.h + GAP / 2 + d]);
+    }
     // a seeded random number in [0, 1) (mulberry32), so a failing slide can be replayed
     let seed = 122;
     const rand = () => {
@@ -927,18 +946,24 @@ describe("drag: bump", () => {
       t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
-    const ys: number[] = [];
-    for (let y = AREA.y + STRIP_H + 4; y < AREA.y + AREA.h - 4; y += 3) ys.push(y);
-    for (const x of xs) {
+    const along = (o: "v" | "h") => {
+      const out: number[] = [];
+      if (o === "v") for (let y = AREA.y + STRIP_H + 4; y < bottom - 4; y += 3) out.push(y);
+      else for (let x = AREA.x + 4; x < right - 4; x += 3) out.push(x);
+      return out;
+    };
+    for (const [o, at] of lines) {
+      const steps = along(o);
+      const pt = (q: number): [number, number] => (o === "v" ? [at, q] : [q, at]);
       for (let run = 0; run < 8; run++) {
-        const from = Math.floor(rand() * (ys.length - 2));
-        const to = from + 1 + Math.floor(rand() * (ys.length - from - 1));
-        const all = ys.slice(from, to + 1);
+        const from = Math.floor(rand() * (steps.length - 2));
+        const to = from + 1 + Math.floor(rand() * (steps.length - from - 1));
+        const all = steps.slice(from, to + 1);
         const some = all.filter((_, i) => i === 0 || i === all.length - 1 || rand() < 0.3);
         const shown = (path: number[]) => {
           const t = setup(tree);
           t.pick("problems");
-          for (const y of path) t.m.move(t.pt(x, y));
+          for (const q of path) t.m.move(t.pt(...pt(q)));
           const v = t.view();
           const k = t.target();
           return {
@@ -947,7 +972,7 @@ describe("drag: bump", () => {
             target: k.k === "seam" ? `${k.k}:${k.at}:${k.lo}-${k.hi}` : k.k,
           };
         };
-        expect(shown(some), `x ${x}, ${some.join(" ")}`).toEqual(shown(all));
+        expect(shown(some), `${o} ${at}, ${some.join(" ")}`).toEqual(shown(all));
       }
     }
   });
