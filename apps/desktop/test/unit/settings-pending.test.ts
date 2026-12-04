@@ -7,7 +7,6 @@
 import {
   chmodSync,
   existsSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -15,12 +14,12 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { whenLockChecksDone } from "../../src/main/pending-file.js";
 import { StateStore } from "../../src/main/state.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 const noChmod = process.platform === "win32" || process.getuid?.() === 0;
@@ -28,7 +27,7 @@ const noChmod = process.platform === "win32" || process.getuid?.() === 0;
 let dir: string;
 let locked: Set<string>;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-pending-"));
+  dir = realTempDir("kinetic-pending-");
   locked = new Set();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 });

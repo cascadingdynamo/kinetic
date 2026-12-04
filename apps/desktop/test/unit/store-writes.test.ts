@@ -4,17 +4,17 @@
  * layout saves) would otherwise queue thirty full writes and land the newest last. Every caller's
  * promise resolves once a write holding its change has landed; a failed write rejects each.
  */
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { KeyedFile } from "../../src/main/keyed-file.js";
 import { StateStore } from "../../src/main/state.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 import { fakeTimeIo } from "./helpers/fake-time-io.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-fold-"));
+  dir = realTempDir("kinetic-fold-");
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });

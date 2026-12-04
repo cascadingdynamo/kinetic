@@ -7,7 +7,6 @@ import { execFileSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -15,7 +14,6 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
@@ -37,10 +35,11 @@ import {
   writeExportFile,
 } from "../../src/main/settings-transfer.js";
 import { coreSettings } from "../../src/shared/settings/core.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-transfer-"));
+  dir = realTempDir("kinetic-transfer-");
 });
 afterEach(async () => {
   vi.restoreAllMocks();

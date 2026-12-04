@@ -19,10 +19,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ProjectLocalPrefs } from "../../src/main/project-local.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 let dir: string;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "kinetic-project-local-"));
+  dir = realTempDir("kinetic-project-local-");
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
