@@ -187,6 +187,7 @@
   --k-icon: 16px;
   --k-icon-sm: 14px;
   --k-icon-lg: 20px;
+  --k-icon-xs: 12px; /* a mark inside a line of small text (a Menu row's opens-elsewhere arrow) */
   /* one badge slot: as wide as the widest badge ("99+" and its icon), at the badge's text size
      (`ch` is read where it is used, which sets --k-text-xs) */
   --k-badge-slot-w: calc(var(--k-icon-sm) + var(--k-space-1) + 3ch);
@@ -200,6 +201,19 @@
   --k-dialog-w-wide: 720px; /* a dialog made for reading (the crash report) */
   --k-dialog-settings-w: 760px; /* the Settings dialog: one fixed size whatever it shows */
   --k-dialog-settings-h: 520px;
+  /* the kit Menu row (the palette's rows): fixed slots, so titles and keys line up down a list */
+  --k-menu-row-gutter: 16px; /* the left gutter: a check or the kind icon */
+  --k-menu-row-value-w: 96px; /* the value slot after the title: one width whatever the value */
+  --k-menu-row-mark-gap: 6px; /* between the title and each small mark after it */
+  --k-keycap-h: 18px; /* a key cap (and its least width: a one-letter cap is square) */
+  --k-keycap-gap: 3px; /* between the key cap slots */
+  --k-keycap-ctrl-w: 30px; /* the Ctrl slot */
+  --k-keycap-alt-w: 26px; /* the Alt slot */
+  --k-keycap-shift-w: 35px; /* the Shift slot */
+  --k-keycap-key-w: 40px; /* the key's slot, at least (a longer key name widens it) */
+  /* a cut title fades out over its last 20px instead of ending in "…" (a mask: only the alpha
+     counts, and --k-text is opaque) */
+  --k-fade-end: linear-gradient(to right, var(--k-text) calc(100% - 20px), transparent);
   --k-palette-detail-w: 160px; /* a palette entry's detail (a setting's section) before it is cut */
   --k-settings-nav-w: 184px; /* the Settings dialog's section list */
   --k-settings-label-w: 140px; /* a settings row's label column (a longer label ends in …) */
@@ -236,6 +250,9 @@
   --k-kit-tip-room: 56px; /* room under a showcase field held in its error, for its floating tip */
   --k-kit-tile-min: 200px; /* a showcase tile */
   --k-kit-viewport-h: 120px; /* the showcase's Viewport */
+  --k-kit-menurow-w: 480px; /* the showcase's Menu rows, as wide as the palette */
+  /* the showcase's narrow Menu rows: the palette's sheet in a 390 px window (12px each side) */
+  --k-kit-menurow-w-narrow: calc(390px - 2 * var(--k-space-3));
   --k-kit-viewport-unit: 1px; /* one content unit of the showcase's Viewport at scale 1 */
   --k-report-pre-max-h: 200px; /* the crash report's text box */
   --k-viewport-pad: 24px; /* space around the content at Fit (kit Viewport reads it) */

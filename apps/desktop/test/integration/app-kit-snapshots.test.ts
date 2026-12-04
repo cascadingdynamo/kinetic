@@ -70,7 +70,7 @@ const SIZE: [number, number] = [1280, 1600];
 
 const results: ShotResult[] = [];
 /** Every shot the baselines hold: `--update` stamps machine.txt only once all of them are written. */
-const SHOTS = ["kit-rest", "kit-focus", "kit-confirm"];
+const SHOTS = ["kit-rest", "kit-focus", "kit-confirm", "kit-menu-rows"];
 /** Did any test fail? Then `--update` leaves machine.txt as it was (a failed beforeAll runs no shot). */
 let failed = false;
 let app: AppHarness;
@@ -227,6 +227,17 @@ describe("kit snapshots", () => {
     await shot("kit-focus", ctx);
   });
 
+  it("kit-menu-rows matches its baseline", async (ctx) => {
+    // the Menu rows sit below the first 1600 pixels: scroll them to the top, nothing focused
+    await app.ui(`(() => {
+      document.activeElement?.blur();
+      document.querySelector("[data-kit-menurows]")?.scrollIntoView({ block: "start" });
+      return true;
+    })()`);
+    await settledRect("[data-kit-menurows]");
+    await shot("kit-menu-rows", ctx);
+  });
+
   it("kit-confirm matches its baseline", async (ctx) => {
     // the ConfirmDialog section sits below the first 1600 pixels: scroll it to the top, with
     // nothing focused (the focus ring and tooltip of the shot before are gone)
@@ -237,6 +248,142 @@ describe("kit snapshots", () => {
     })()`);
     await settledRect('[aria-label="ConfirmDialog"]');
     await shot("kit-confirm", ctx);
+  });
+});
+
+/**
+ * The Menu row (the palette's rows, #132) in the real window, on the showcase's two lists: one as
+ * wide as the palette, one in a 390 px window. The owner's picks are the tests' names.
+ */
+describe("Menu row in the real window", () => {
+  const LISTS = "[data-kit-menurows] [role=listbox]";
+  /** Per list, per row: the left x of the title and of each key slot, and the row's right edge. */
+  const geometry = () =>
+    app.ui(`[...document.querySelectorAll(${JSON.stringify(LISTS)})].map((list) =>
+      [...list.querySelectorAll(".k-menu-row")].map((row) => {
+        const x = (sel) => row.querySelector(sel).getBoundingClientRect().left;
+        const r = row.getBoundingClientRect();
+        const keys = row.querySelector(".k-keycaps").getBoundingClientRect();
+        return {
+          title: x(".k-menu-row-name"),
+          slots: [...row.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().left),
+          keysEnd: r.right - keys.right,
+        };
+      }))`) as Promise<{ title: number; slots: number[]; keysEnd: number }[][]>;
+  const rowOf = (title: string, list = 0) =>
+    `[...document.querySelectorAll(${JSON.stringify(LISTS)})[${list}].querySelectorAll(".k-menu-row")].find((r) => r.querySelector(".k-menu-row-name").textContent === ${JSON.stringify(title)})`;
+
+  it("On the right: shortcut key caps, flush right, with fixed Ctrl/Alt/Shift/key slots and never truncated.", async () => {
+    await app.ui(
+      `(document.querySelector("[data-kit-menurows]").scrollIntoView({ block: "start" }), true)`,
+    );
+    await settledRect("[data-kit-menurows]");
+    const lists = await geometry();
+    expect(lists).toHaveLength(2);
+    for (const rows of lists) {
+      expect(rows.length).toBeGreaterThan(2);
+      const first = rows[0] as (typeof rows)[0];
+      for (const r of rows) {
+        // every title starts at the same x, every slot of the keys too, down the list
+        expect(r.title).toBe(first.title);
+        expect(r.slots).toEqual(first.slots);
+        // flush right: the keys end where the row's padding starts, on every row
+        expect(r.keysEnd).toBe(first.keysEnd);
+      }
+    }
+    // never truncated: each cap shows whole, inside its slot, in both lists
+    const caps =
+      (await app.ui(`[...document.querySelectorAll("[data-kit-menurows] .k-kbd--cap")].map((c) => {
+      const slot = c.parentElement.getBoundingClientRect(), r = c.getBoundingClientRect();
+      return { text: c.textContent, whole: c.scrollWidth <= c.clientWidth, inside: r.left >= slot.left && r.right <= slot.right };
+    })`)) as { text: string; whole: boolean; inside: boolean }[];
+    expect(caps.length).toBeGreaterThan(8);
+    for (const c of caps) expect(c, c.text).toEqual({ text: c.text, whole: true, inside: true });
+    // Ctrl+Alt+Shift+R fits whole at 390 px, every cap in its slot, no ellipsis
+    expect(
+      await app.ui(
+        `[...${rowOf("Refresh Checks", 1)}.querySelectorAll(".k-kbd--cap")].map((c) => c.textContent)`,
+      ),
+    ).toEqual(["Ctrl", "Alt", "Shift", "R"]);
+  });
+
+  it("The fixed modifier slots leave gaps, macOS style.", async () => {
+    // F11 and Ctrl+Alt+Shift+R: the key caps start at the same x, the empty slots keep their room
+    const key = (title: string) =>
+      app.ui(
+        `${rowOf(title)}.querySelector("[data-slot=key] .k-kbd").getBoundingClientRect().left`,
+      );
+    expect(await key("Full Screen")).toBe(await key("Refresh Checks"));
+    expect(
+      await app.ui(
+        `[...${rowOf("Full Screen")}.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().width > 0)`,
+      ),
+    ).toEqual([true, true, true, true]);
+  });
+
+  it("a cut title fades out, with no ellipsis; a whole title has no fade", async () => {
+    const LONG = "Safe Zones: Agency brand kit for vertical stories, reels and shorts";
+    const name = (title: string, list = 0) =>
+      `${rowOf(title, list)}.querySelector(".k-menu-row-name")`;
+    const look = (title: string, list = 0) =>
+      app.ui(`(() => { const n = ${name(title, list)}, s = getComputedStyle(n);
+        return { cut: n.scrollWidth > n.clientWidth, mask: s.webkitMaskImage !== "none" || s.maskImage !== "none",
+          overflow: s.textOverflow, text: n.textContent }; })()`);
+    expect(await look(LONG)).toEqual({ cut: true, mask: true, overflow: "clip", text: LONG });
+    // a title that fits is never faded, even where the value slot had to give up room for it
+    // (at 390 px, "Interface Size" and its value share a block narrower than both at full size)
+    expect(await look("Interface Size", 1)).toEqual({
+      cut: false,
+      mask: false,
+      overflow: "clip",
+      text: "Interface Size",
+    });
+    expect(await look("Loop Playback")).toEqual({
+      cut: false,
+      mask: false,
+      overflow: "clip",
+      text: "Loop Playback",
+    });
+  });
+
+  it("After the title, small and dim: the opens-elsewhere arrow, then the setting's current value.", async () => {
+    const shown = (title: string, list = 0) =>
+      app.ui(`(() => { const v = ${rowOf(title, list)}.querySelector(".k-menu-row-value");
+        return { text: v.textContent, visible: getComputedStyle(v).visibility === "visible" }; })()`);
+    expect(await shown("Interface Size")).toEqual({ text: "110%", visible: true });
+    // a value that doesn't fit whole is absent, never a stub like "D…"
+    expect(await shown("Language of menus, dialogs and every other word")).toEqual({
+      text: "Deutsch",
+      visible: false,
+    });
+    expect(await shown("Time Format")).toEqual({
+      text: "Timecode with frames and fields",
+      visible: false,
+    });
+    // the arrow comes before the value, each after the title
+    expect(
+      await app.ui(`(() => { const r = ${rowOf("Interface Size")}, x = (s) => r.querySelector(s).getBoundingClientRect().left;
+        return x(".k-menu-row-name") < x(".k-menu-row-opens") && x(".k-menu-row-opens") < x(".k-menu-row-value"); })()`),
+    ).toBe(true);
+  });
+
+  it("a value that changes width moves nothing: not the title's cut point, not the keys", async () => {
+    // the value slot is one width whatever the value, so neither a whole nor a cut title moves
+    for (const [title, list] of [
+      ["Interface Size", 0],
+      ["Language of menus, dialogs and every other word", 0],
+      ["Include System Info", 1],
+    ] as const)
+      expect(
+        await app.ui(`(() => { const r = ${rowOf(title, list)}, v = r.querySelector(".k-menu-row-value");
+          const at = () => JSON.stringify([".k-menu-row-name", ".k-menu-row-value", ".k-keycaps"].map((s) => {
+            const b = r.querySelector(s).getBoundingClientRect(); return [b.left, b.width]; }));
+          const was = v.textContent, before = at(), seen = [];
+          for (const t of ["On", "Off", "90%", "100%", "Deutsch"]) { v.textContent = t; seen.push(at()); }
+          v.textContent = was;
+          return seen.every((s) => s === before); })()`),
+        title,
+      ).toBe(true);
   });
 });
 
