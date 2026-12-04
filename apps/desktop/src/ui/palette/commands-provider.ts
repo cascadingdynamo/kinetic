@@ -57,7 +57,7 @@ export function commandEntry(c: Command): PaletteEntry {
     ...(unavailable !== undefined ? { unavailable } : {}),
     commandId: c.id,
     // the command may have gone since the row was drawn: then nothing runs
-    run: () => void runCommand(c.id).catch(() => {}),
+    run: (via) => void runCommand(c.id, { via }).catch(() => {}),
   };
 }
 

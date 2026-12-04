@@ -1,27 +1,50 @@
 /**
- * Which command overlay is open: the palette, the shortcut list, the settings or the quick value
- * box (one at a time, so none stacks on another).
+ * Which command overlay is open: the palette, the shortcut list or the settings (one at a time,
+ * so none stacks on another). The palette is in one of two stages: its list, or asking for a
+ * value in place (`openPaletteAsk`, filled by `requestValue` in `apps/desktop/src/ui/values/`).
  */
 import { useSyncExternalStore } from "react";
 import type { Tab } from "../../shared/settings/types.js";
 import { closeHeld } from "../look/kit/close-guard.js";
 import type { Text } from "../look/kit/text.js";
 
-export type Overlay = "palette" | "shortcuts" | "settings" | "value" | null;
+export type Overlay = "palette" | "shortcuts" | "settings" | null;
 
-/**
- * What the quick value box was asked for while the overlay is "value": the kind of value, the
- * asking command's title and what to do with the value entered. Filled only by `requestValue`
- * (`apps/desktop/src/ui/values/`), which checks `apply`'s value type against the kind.
- */
-export interface ValueBox {
+/** One value an ask takes: its kind, and what to do with the value entered. `requestValue`
+    checks `apply`'s value type against the kind. */
+export interface AskValue {
   readonly kindId: string;
-  readonly title: Text<"menu" | "title">;
-  apply(value: unknown): void;
+  apply(v: unknown): void;
 }
 
+/**
+ * What the palette asks for in its ask stage: the asking command's title and its values, with
+ * the one being asked (`at`). Every ask today takes one value (`values.length === 1`, `at: 0`);
+ * a list leaves room for a later two-value command (a loop range) without a new stage.
+ */
+export interface AskRequest {
+  readonly title: Text<"menu" | "title">;
+  readonly values: readonly AskValue[];
+  readonly at: number;
+}
+
+/** The palette's list as it was when one of its rows ran: its query and highlighted row. */
+export interface PaletteListPlace {
+  readonly query: string;
+  readonly index: number;
+}
+
+/**
+ * The palette's stage. In `ask`, `back` is the list it came from (Back returns there), or null
+ * when it opened straight into the ask (G with no palette open, an agent's request).
+ */
+export type PaletteStage =
+  | { readonly stage: "list" }
+  | { readonly stage: "ask"; readonly ask: AskRequest; readonly back: PaletteListPlace | null };
+
+const LIST: PaletteStage = { stage: "list" };
 let current: Overlay = null;
-let valueBox: ValueBox | null = null;
+let stage: PaletteStage = LIST;
 const listeners = new Set<() => void>();
 const subscribe = (l: () => void) => {
   listeners.add(l);
@@ -31,16 +54,17 @@ const notify = () => {
   for (const l of listeners) l();
 };
 
-/** Opens an overlay (null: closes the open one). The value box opens only through `openValueBox`. */
-export function setOverlay(o: Exclude<Overlay, "value">): void {
+/** Opens an overlay (null: closes the open one). The palette opens in its list stage; it asks
+    only through `openPaletteAsk`. */
+export function setOverlay(o: Overlay): void {
   if (o === current) return;
   // an open question holds its overlay: Escape, the X, a click outside and Ctrl+, all end here
   if (current !== null && closeHeld()) return;
   current = o;
-  valueBox = null;
+  stage = LIST;
   notify();
 }
-export function toggleOverlay(o: Exclude<Overlay, null | "value">): void {
+export function toggleOverlay(o: Exclude<Overlay, null>): void {
   setOverlay(current === o ? null : o);
 }
 /** The open overlay, outside React. */
@@ -51,19 +75,40 @@ export function useOverlay(): Overlay {
   return useSyncExternalStore(subscribe, () => current);
 }
 
-/** Opens the quick value box with `box` in place of whatever overlay is open; asked again while
-    it is open, the new request replaces the old one (never a second box). */
-export function openValueBox(box: ValueBox): void {
-  current = "value";
-  valueBox = box;
+/**
+ * Opens the palette in its ask stage with `ask`, in place of whatever overlay is open (its list
+ * included: never a second sheet); asked again while it asks, the new request replaces the old.
+ */
+export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): void {
+  current = "palette";
+  stage = { stage: "ask", ask, back };
   notify();
 }
-/** The quick value box's request, or null when the box is not open. */
-export function getValueBox(): ValueBox | null {
-  return valueBox;
+/** The palette's stage (the list while the palette is closed), outside React. */
+export function getPaletteStage(): PaletteStage {
+  return current === "palette" ? stage : LIST;
 }
-export function useValueBox(): ValueBox | null {
-  return useSyncExternalStore(subscribe, getValueBox);
+export function usePaletteStage(): PaletteStage {
+  return useSyncExternalStore(subscribe, getPaletteStage);
+}
+
+let listPlace: PaletteListPlace | null = null;
+/**
+ * Runs `run` (a row of the palette's list) with the list's place known to it: a command that asks
+ * in its synchronous part gets it as its ask's `back`. Returns what `run` returns.
+ */
+export function runFromPaletteList<T>(place: PaletteListPlace, run: () => T): T {
+  const prev = listPlace;
+  listPlace = place;
+  try {
+    return run();
+  } finally {
+    listPlace = prev;
+  }
+}
+/** The palette list's place while one of its rows runs (`runFromPaletteList`), else null. */
+export function getPaletteListPlace(): PaletteListPlace | null {
+  return listPlace;
 }
 
 /** Where Settings opens: a tab, and a setting whose row gets the focus (its section shown). */

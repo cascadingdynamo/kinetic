@@ -10,6 +10,7 @@ import {
   RESERVED_SHORTCUTS,
   registerCommand,
   runCommand,
+  runVia,
   searchCommands,
   setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
@@ -568,5 +569,41 @@ describe("panel-bound commands (needsPanel)", () => {
     const removed = getCommandsVersion();
     screenChanged();
     expect(getCommandsVersion()).toBe(removed);
+  });
+});
+
+describe("where a command was run from (runVia)", () => {
+  it("is the palette inside the synchronous part of its run, and nothing after an await", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(
+      cmd("test.via", {
+        run: async () => {
+          seen.push(runVia());
+          await Promise.resolve();
+          seen.push(runVia());
+        },
+      }),
+    );
+    await runCommand("test.via", { via: "palette" });
+    expect(seen).toEqual(["palette", undefined]);
+    expect(runVia()).toBeUndefined();
+  });
+
+  it("is nothing for a run that is not the palette's, and after a run that throws", async () => {
+    const seen: (string | undefined)[] = [];
+    reg(cmd("test.plain", { run: () => void seen.push(runVia()) }));
+    reg(
+      cmd("test.throws", {
+        run: () => {
+          throw new Error("broken");
+        },
+      }),
+    );
+    const off = setCommandErrorReporter(() => {});
+    await runCommand("test.plain");
+    await runCommand("test.throws", { via: "palette" });
+    off();
+    expect(seen).toEqual([undefined]);
+    expect(runVia()).toBeUndefined();
   });
 });

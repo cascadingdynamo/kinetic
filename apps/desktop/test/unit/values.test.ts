@@ -3,9 +3,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../src/ui/diagnostics.js", () => ({ sendDiag: vi.fn() }));
 
 import type { UiText } from "../../src/shared/strings/index.js";
-import { getValueBox, setOverlay } from "../../src/ui/commands/overlays.js";
+import {
+  type AskRequest,
+  getOverlay,
+  getPaletteStage,
+  runFromPaletteList,
+  setOverlay,
+} from "../../src/ui/commands/overlays.js";
+import {
+  getCommands,
+  isAvailable,
+  matchShortcut,
+  registerCommand,
+  runCommand,
+  unavailableReason,
+} from "../../src/ui/commands/registry.js";
 import { sendDiag } from "../../src/ui/diagnostics.js";
 import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
+import { registerPanel } from "../../src/ui/panels/registry.js";
 import {
   defineBuiltInValueKind,
   defineValueKind,
@@ -49,12 +64,24 @@ const frameType: ValueType<number> = {
   },
 };
 
+/** The ask the palette holds, or null while it is not asking. */
+function asked(): AskRequest | null {
+  const st = getPaletteStage();
+  return getOverlay() === "palette" && st.stage === "ask" ? st.ask : null;
+}
+/** The one value the ask holds (every ask today takes one). */
+const askedValue = () => {
+  const a = asked();
+  return a ? a.values[a.at] : undefined;
+};
+
 function kind(over: Partial<ValueKind<number>> = {}): ValueKind<number> {
   return {
     id: "playhead",
     owner: "kinetic",
     home: "preview",
     type: "frame",
+    scope: "app",
     current: () => 5,
     ...over,
   };
@@ -68,7 +95,7 @@ describe("requestValue", () => {
     onScreen.add("preview");
     expect(requestValue("playhead", { title, apply: () => {} })).toBe("home");
     expect(open).toHaveBeenCalledTimes(1);
-    expect(getValueBox()).toBeNull();
+    expect(asked()).toBeNull();
   });
 
   it("hands the home the request: its commit applies with the command's own apply and title", () => {
@@ -91,24 +118,28 @@ describe("requestValue", () => {
     expect(apply).toHaveBeenCalledWith(12);
   });
 
-  it("opens the quick box when the home is registered but not on screen", () => {
+  it("an app value whose home is not on screen: the palette asks, with no list to go back to", () => {
     keep(defineBuiltInValueKind(kind()));
     const open = vi.fn();
     keep(registerValueHost("playhead", { panelId: "preview", open }));
     const apply = vi.fn();
-    expect(requestValue("playhead", { title, apply })).toBe("box");
+    expect(requestValue("playhead", { title, apply })).toBe("ask");
     expect(open).not.toHaveBeenCalled();
-    const box = getValueBox();
-    expect(box?.kindId).toBe("playhead");
-    expect(box?.title).toBe(title);
-    box?.apply(7);
+    const st = getPaletteStage();
+    expect(st.stage === "ask" ? st.back : "not asking").toBeNull();
+    const ask = asked();
+    expect(ask?.title).toBe(title);
+    expect(ask?.values.length).toBe(1);
+    expect(ask?.at).toBe(0);
+    expect(askedValue()?.kindId).toBe("playhead");
+    askedValue()?.apply(7);
     expect(apply).toHaveBeenCalledWith(7);
   });
 
-  it("opens the quick box when no host is registered, even with the home panel on screen", () => {
+  it("asks in the palette when no host is registered, even with the home panel on screen", () => {
     keep(defineBuiltInValueKind(kind()));
     onScreen.add("preview");
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
   });
 
   it("answers none and opens nothing when there is no current value (no project)", () => {
@@ -118,7 +149,7 @@ describe("requestValue", () => {
     onScreen.add("preview");
     expect(requestValue("playhead", { title, apply: () => {} })).toBe("none");
     expect(open).not.toHaveBeenCalled();
-    expect(getValueBox()).toBeNull();
+    expect(asked()).toBeNull();
   });
 
   it("never looks at focus: the same layout gives the same answer", () => {
@@ -153,7 +184,7 @@ describe("requestValue", () => {
     const off = registerValueHost("playhead", { panelId: "preview", open });
     off();
     onScreen.add("preview");
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
     expect(open).not.toHaveBeenCalled();
   });
 
@@ -173,7 +204,7 @@ describe("requestValue", () => {
     expect(a).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the box when the host's open throws, and logs it once", () => {
+  it("falls back to the palette's ask when the host's open throws, and logs it once", () => {
     keep(defineBuiltInValueKind(kind()));
     keep(
       registerValueHost("playhead", {
@@ -184,13 +215,13 @@ describe("requestValue", () => {
       }),
     );
     onScreen.add("preview");
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
     setOverlay(null);
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
     expect(vi.mocked(sendDiag)).toHaveBeenCalledTimes(1);
   });
 
-  it("falls back to the box when the on-screen query throws", () => {
+  it("falls back to the palette's ask when the on-screen query throws", () => {
     keep(defineBuiltInValueKind(kind()));
     const open = vi.fn();
     keep(registerValueHost("playhead", { panelId: "preview", open }));
@@ -199,36 +230,159 @@ describe("requestValue", () => {
         throw new Error("no dock");
       }),
     );
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
     expect(open).not.toHaveBeenCalled();
   });
 
-  it("a second request while the box is open replaces the first, never stacks", () => {
+  it("a second request while the palette asks replaces the first, never stacks", () => {
     keep(defineBuiltInValueKind(kind()));
     const first = vi.fn();
     const second = vi.fn();
     const other = "Set In Point…" as UiText<"menu">;
     requestValue("playhead", { title, apply: first });
-    expect(requestValue("playhead", { title: other, apply: second })).toBe("box");
-    const box = getValueBox();
-    expect(box?.title).toBe(other);
-    box?.apply(3);
+    expect(requestValue("playhead", { title: other, apply: second })).toBe("ask");
+    expect(asked()?.title).toBe(other);
+    askedValue()?.apply(3);
     expect(second).toHaveBeenCalledWith(3);
     expect(first).not.toHaveBeenCalled();
   });
 
-  it("the request goes when the box closes or another overlay takes its place", () => {
+  it("the request goes when the palette closes or another overlay takes its place", () => {
     keep(defineBuiltInValueKind(kind()));
     requestValue("playhead", { title, apply: () => {} });
-    setOverlay("palette");
-    expect(getValueBox()).toBeNull();
+    setOverlay("settings");
+    expect(asked()).toBeNull();
+    expect(getPaletteStage().stage).toBe("list");
     requestValue("playhead", { title, apply: () => {} });
     setOverlay(null);
-    expect(getValueBox()).toBeNull();
+    expect(asked()).toBeNull();
+    // opened again, the palette shows its list
+    setOverlay("palette");
+    expect(getPaletteStage().stage).toBe("list");
   });
 
   it("an unknown kind throws", () => {
     expect(() => requestValue("nope", { title, apply: () => {} })).toThrow(/nope/);
+  });
+});
+
+describe("a value kind's scope, and where it is asked (#132)", () => {
+  /** Registers a command that asks for `kindId`; its run requests the value. */
+  function asking(id: string, kindId: string, extra: object = {}) {
+    const apply = vi.fn();
+    keep(
+      registerCommand({
+        id,
+        title,
+        category: "Playback",
+        asks: kindId,
+        run: () => {
+          requestValue(kindId, { title, apply });
+        },
+        ...extra,
+      }),
+    );
+    const c = getCommands().find((x) => x.id === id);
+    if (!c) throw new Error("not registered");
+    return { c, apply };
+  }
+
+  it("a kind without a scope fails to define, naming the kind", () => {
+    const { scope: _, ...unscoped } = kind();
+    expect(() => defineBuiltInValueKind(unscoped as ValueKind<number>)).toThrow(/playhead/);
+    expect(() =>
+      defineValueKind({
+        ...(unscoped as ValueKind<number>),
+        id: "acme.speed",
+        owner: "acme",
+        home: "acme.panel",
+      }),
+    ).toThrow(/acme\.speed/);
+    expect(() => defineBuiltInValueKind(kind({ scope: "element" as unknown as "app" }))).toThrow(
+      /playhead/,
+    );
+  });
+
+  it("run from the palette, an app value asks in the palette even with its home on screen", async () => {
+    keep(defineBuiltInValueKind(kind()));
+    const open = vi.fn();
+    keep(registerValueHost("playhead", { panelId: "preview", open }));
+    onScreen.add("preview");
+    asking("test.goTo", "playhead");
+    await runCommand("test.goTo", { via: "palette" });
+    expect(open).not.toHaveBeenCalled();
+    expect(askedValue()?.kindId).toBe("playhead");
+  });
+
+  it("run from the palette's list, Back returns to that list as it was", async () => {
+    keep(defineBuiltInValueKind(kind()));
+    asking("test.goTo", "playhead");
+    setOverlay("palette");
+    await runFromPaletteList({ query: "go to", index: 3 }, () =>
+      runCommand("test.goTo", { via: "palette" }),
+    );
+    const st = getPaletteStage();
+    expect(st.stage === "ask" ? st.back : "not asking").toEqual({ query: "go to", index: 3 });
+  });
+
+  it("run from the palette, a project value with its home on screen edits there", async () => {
+    keep(defineBuiltInValueKind(kind({ id: "clipStart", scope: "project" })));
+    const open = vi.fn();
+    keep(registerValueHost("clipStart", { panelId: "preview", open }));
+    onScreen.add("preview");
+    asking("test.clipStart", "clipStart");
+    await runCommand("test.clipStart", { via: "palette" });
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(asked()).toBeNull();
+    // and its answer, asked directly
+    expect(requestValue("clipStart", { title, apply: () => {} })).toBe("home");
+  });
+
+  it("Project and element values whose panel is closed are unavailable.", () => {
+    keep(defineBuiltInValueKind(kind({ id: "clipStart", scope: "project" })));
+    const open = vi.fn();
+    keep(registerValueHost("clipStart", { panelId: "preview", open }));
+    expect(requestValue("clipStart", { title, apply: () => {} })).toBe("none");
+    expect(open).not.toHaveBeenCalled();
+    expect(asked()).toBeNull();
+    expect(getOverlay()).toBeNull();
+  });
+
+  it("a command asking for a project value whose home is off screen is dimmed with its reason; its key does nothing", async () => {
+    keep(
+      registerPanel({
+        id: "preview",
+        title: "Preview",
+        component: () => null,
+        defaultPlacement: "right",
+      }),
+    );
+    keep(defineBuiltInValueKind(kind({ id: "clipStart", scope: "project" })));
+    keep(registerValueHost("clipStart", { panelId: "preview", open: () => {} }));
+    const { c } = asking("test.clipStart", "clipStart", { shortcut: "Shift+J" });
+    const press = {
+      key: "J",
+      shiftKey: true,
+      ctrlKey: false,
+      altKey: false,
+      metaKey: false,
+      target: {},
+      preventDefault: () => {},
+    } as unknown as KeyboardEvent;
+    expect(isAvailable(c)).toBe(false);
+    expect(unavailableReason(c)).toBe("Needs the Preview panel on screen");
+    expect(matchShortcut(press)).toBeUndefined();
+    onScreen.add("preview");
+    expect(isAvailable(c)).toBe(true);
+    expect(unavailableReason(c)).toBeUndefined();
+    expect(matchShortcut(press)?.id).toBe("test.clipStart");
+  });
+
+  it("a command asking for an app value is available with its home off screen", () => {
+    keep(defineBuiltInValueKind(kind()));
+    const { c } = asking("test.goTo", "playhead");
+    expect(isAvailable(c)).toBe(true);
+    expect(unavailableReason(c)).toBeUndefined();
   });
 });
 
@@ -267,7 +421,7 @@ describe("value kinds", () => {
     off();
     keep(defineBuiltInValueKind(kind()));
     off();
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
   });
 
   it("removing a value type removes its kinds, their hosts and their open box", () => {
@@ -276,18 +430,18 @@ describe("value kinds", () => {
     keep(defineBuiltInValueKind(kind()));
     const open = vi.fn();
     keep(registerValueHost("clips", { panelId: "preview", open }));
-    expect(requestValue("clips", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("clips", { title, apply: () => {} })).toBe("ask");
     expect(getValueRequest()?.kind.id).toBe("clips");
     offType();
-    expect(getValueBox()).toBeNull();
+    expect(asked()).toBeNull();
     expect(() => requestValue("clips", { title, apply: () => {} })).toThrow(/clips/);
     // a kind of another type stays
-    expect(requestValue("playhead", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("playhead", { title, apply: () => {} })).toBe("ask");
     // the id is free again, with no host left over
     keep(defineValueType({ ...frameType, id: "count" }));
     keep(defineBuiltInValueKind(kind({ id: "clips", type: "count" })));
     onScreen.add("preview");
-    expect(requestValue("clips", { title, apply: () => {} })).toBe("box");
+    expect(requestValue("clips", { title, apply: () => {} })).toBe("ask");
     expect(open).not.toHaveBeenCalled();
   });
 

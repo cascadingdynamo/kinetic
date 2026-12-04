@@ -22,7 +22,7 @@
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PALETTE_ROWS_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
-import { setOverlay } from "../commands/overlays.js";
+import { runFromPaletteList, setOverlay } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
@@ -86,7 +86,8 @@ function PaletteBody({ close }: { close: () => void }) {
     const entry = results[i];
     if (!entry || entry.unavailable !== undefined) return;
     close();
-    entry.run("palette");
+    // a command that asks in place gets this list as the place Back returns to
+    runFromPaletteList({ query, index: i }, () => entry.run("palette"));
   };
   const highlight = (i: number) => setLit({ id: results[i]?.id ?? null, index: i });
 
@@ -114,9 +115,9 @@ function PaletteBody({ close }: { close: () => void }) {
     >
       <TextField
         label={t("palette.search")}
-        value={query}
         // owner: no visible "Search Commands" over the field; it stays the field's name
         labelHidden
+        value={query}
         placeholder={t("palette.placeholder")}
         onChange={(v) => {
           setQuery(v);

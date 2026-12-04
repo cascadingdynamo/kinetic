@@ -1,6 +1,8 @@
 /**
- * The quick value box: where a command asks for a value whose home panel is not on screen
- * (`requestValue`, registry.ts). It reads as the command palette asking a question: the palette's
+ * The quick value box: it draws the palette's ask stage (`usePaletteStage`, overlays.ts), where a
+ * command asks for an app value whose home panel is not on screen, or that it was run for from the
+ * palette (`requestValue`, registry.ts); the palette's own sheet takes it over later. It reads as
+ * the command palette asking a question: the palette's
  * place and width, no header, and one line in the palette's field style, the command's name as a
  * prefix inside its left end, the value typed in figures after it, the type's range and the Enter
  * key quietly at its end. Under it, one line says what the type takes (`type.hint()`); on text

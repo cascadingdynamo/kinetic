@@ -5,7 +5,7 @@
  */
 import { type ReactNode, useEffect, useState } from "react";
 import { t, userText } from "../../shared/strings/index.js";
-import { useOverlay } from "../commands/overlays.js";
+import { useOverlay, usePaletteStage } from "../commands/overlays.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
 import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
@@ -37,6 +37,8 @@ export function App({ menuBar, children }: AppProps) {
   const dismiss = useStore((s) => s.dismissToast);
   const kit = useHash() === "#kit";
   const overlay = useOverlay();
+  // the palette's ask stage is drawn by the quick value field for now (QuickValue)
+  const stage = usePaletteStage();
   const project = useStore((s) => s.project);
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
@@ -88,7 +90,7 @@ export function App({ menuBar, children }: AppProps) {
           </StatusItem>
         }
       />
-      <Palette open={overlay === "palette"} />
+      <Palette open={overlay === "palette" && stage.stage === "list"} />
       <QuickValue />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />

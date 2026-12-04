@@ -139,8 +139,10 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "G",
-      // Asks for the playhead: the Preview's frame number when it is on screen, else the quick
-      // box. Paused first, so either one edits a playhead that holds still.
+      asks: PLAYHEAD,
+      // Asks for the playhead: the Preview's frame number when it is on screen, else the palette
+      // (always the palette when run from it). Paused first, so either one edits a playhead that
+      // holds still.
       run: () => {
         const st = s();
         if (st.playback.playing) st.pause();
