@@ -4,7 +4,7 @@
  * in a file) instead of from "every write has finished", so it passes on a fast disk and fails
  * on a slow one (the Windows runner, or `KINETIC_SLOW_IO`). The scan works on the source with
  * comments removed (and, for calls, string contents masked), so a call in a fixture string or a
- * comment is not one. Three rules:
+ * comment is not one. Four rules:
  *
  * 1. **fake-timers-real-fs**: a unit test file (apps/desktop/test/unit, packages/*\/test) that
  *    touches the disk (imports `node:fs`, `node:fs/promises` or one of the app's stores in
@@ -22,10 +22,20 @@
  * 3. **poll-file**: in an integration file, an `expect.poll(` or `vi.waitFor(` whose callback
  *    reads a file, or a `// wait-loop` whose loop reads one. Wait for the app's own signal
  *    (`whenSettled()`, the page's state) and then read once.
+ * 4. **tick-poll**: in a unit test file that touches the disk (as in rule 1, or imports
+ *    `fakeTimeIo`), a loop that awaits a tick (`setImmediate`, `nextTick`, `queueMicrotask`,
+ *    `Promise.resolve()`) while it checks a condition (`i < 1000 && !ok()`, `while (!ok())`): a
+ *    count of ticks is no bound on a disk step running on the threadpool. Wait on a signal the
+ *    step gives (a promise it resolves), or on `fakeTimeIo`'s `settle`/`advanceUntil`. A fixed
+ *    count of turns with no condition (`i < 20`) only lets queued callbacks run, and passes.
  */
 import { maskStrings, matchClose, splitTop, stripComments } from "./sleep-scan.js";
 
-export type DiskRaceRule = "fake-timers-real-fs" | "read-without-settled" | "poll-file";
+export type DiskRaceRule =
+  | "fake-timers-real-fs"
+  | "read-without-settled"
+  | "poll-file"
+  | "tick-poll";
 export interface DiskRace {
   line: number;
   rule: DiskRaceRule;
@@ -78,6 +88,11 @@ const LAUNCH = /\blaunchApp\s*\(/g;
 const BLOCK = /(?<![\w$.])(it|test)(\.\w+)*\s*\(/g;
 const POLL = /(?<![\w$])(expect\.poll|vi\.waitFor)\s*\(/g;
 const LOOP = /(?<![\w$.])(for|while)\s*\(|(?<![\w$.])do\s*\{/g;
+/** An awaited tick: one turn of the event loop or the microtask queue. */
+const TICK = /\b(setImmediate|nextTick|queueMicrotask)\b|\bPromise\.resolve\(\s*\)/;
+const IO_HELPER = /(^|\/)helpers\/fake-time-io(\.js)?$/;
+/** A loop condition that only counts (`i < 20`), as opposed to one that checks for work done. */
+const COUNT_ONLY = /^\s*[\w$]+\s*[<>]=?\s*[\w$.]+\s*$/;
 
 function lineStarts(src: string): number[] {
   const starts = [0];
@@ -298,6 +313,39 @@ function loopAround(masked: string, at: number): [number, number] | undefined {
   return best;
 }
 
+/** Loops that await a tick while they check a condition (rule 4), by their start. */
+function tickPolls(masked: string): number[] {
+  const out: number[] = [];
+  for (const i of indexes(masked, LOOP)) {
+    const isDo = masked.startsWith("do", i);
+    let cond: string;
+    let body: [number, number];
+    if (isDo) {
+      const open = masked.indexOf("{", i);
+      const close = matchClose(masked, open);
+      body = [open, close];
+      const w = nextNonSpace(masked, close + 1);
+      if (!masked.startsWith("while", w)) continue;
+      const p = masked.indexOf("(", w);
+      cond = masked.slice(p + 1, matchClose(masked, p));
+    } else {
+      const p = masked.indexOf("(", i);
+      const close = matchClose(masked, p);
+      const header = masked.slice(p + 1, close);
+      cond = masked.startsWith("for", i) ? (splitTop(header, ";")[1] ?? "") : header;
+      const bodyAt = nextNonSpace(masked, close + 1);
+      body = [
+        bodyAt,
+        masked[bodyAt] === "{" ? matchClose(masked, bodyAt) : statementEnd(masked, bodyAt),
+      ];
+    }
+    const text = masked.slice(body[0], body[1] + 1);
+    if (/\bawait\b/.test(text) && TICK.test(text) && cond.trim() && !COUNT_ONLY.test(cond))
+      out.push(i);
+  }
+  return out;
+}
+
 export function scanDiskRaces(src: string, file: string): DiskRace[] {
   const code = stripComments(src);
   const masked = maskStrings(src);
@@ -310,6 +358,8 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
     const specs = imports(code);
     const disk = specs.some((s) => FS_MODULES.has(s) || STORE_SPEC.test(s));
     if (disk) for (const i of indexes(masked, MOVE_TIME)) add(i, "fake-timers-real-fs");
+    if (disk || specs.some((s) => IO_HELPER.test(s)))
+      for (const i of tickPolls(masked)) add(i, "tick-poll");
   }
 
   if (isIntegration(file)) {

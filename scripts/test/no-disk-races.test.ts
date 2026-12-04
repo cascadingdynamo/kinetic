@@ -89,6 +89,50 @@ describe("fake-timers-real-fs", () => {
   });
 });
 
+describe("tick-poll", () => {
+  it("finds a loop that polls a condition on a count of ticks while disk steps run (store-writes)", () => {
+    const s = src(
+      'import { fakeTimeIo } from "./helpers/fake-time-io.js";',
+      "async function until(ok: () => boolean) {",
+      "  for (let i = 0; i < 1000 && !ok(); i++) await new Promise<void>((r) => setImmediate(r));",
+      "}",
+      "async function wait(ok: () => boolean) {",
+      "  while (!ok()) await Promise.resolve();",
+      "}",
+      "async function spin(ok: () => boolean) {",
+      "  let n = 0;",
+      "  do {",
+      "    await new Promise((r) => process.nextTick(r));",
+      "  } while (!ok() && ++n < 50);",
+      "}",
+    );
+    expect(found(s, UNIT)).toEqual([
+      { line: 3, rule: "tick-poll" },
+      { line: 6, rule: "tick-poll" },
+      { line: 10, rule: "tick-poll" },
+    ]);
+  });
+
+  it("counts a store import, fs, or the io helpers as touching the disk", () => {
+    const loop = "for (let i = 0; i < 9 && !done; i++) await new Promise((r) => setImmediate(r));";
+    for (const spec of ["../../src/main/state.js", "node:fs", "../../src/main/atomic-file.js"])
+      expect(found(src(`import { x } from "${spec}";`, loop), UNIT)).toEqual([
+        { line: 2, rule: "tick-poll" },
+      ]);
+  });
+
+  it("passes a fixed count of turns, a loop that awaits no tick, a file with no disk, and integration files", () => {
+    const disk = 'import { readFileSync } from "node:fs";';
+    expect(found(src(disk, "for (let i = 0; i < 20; i++) await Promise.resolve();"), UNIT)).toEqual(
+      [],
+    );
+    expect(found(src(disk, "while (!done) await step();"), UNIT)).toEqual([]);
+    const poll = "for (let i = 0; i < 9 && !done; i++) await Promise.resolve();";
+    expect(found(src('import { x } from "../../src/ui/a.js";', poll), UNIT)).toEqual([]);
+    expect(found(src(disk, poll), INTEGRATION)).toEqual([]);
+  });
+});
+
 describe("read-without-settled", () => {
   it("finds a profile read and a kill with no whenSettled before them (#110 cases 3 and 4)", () => {
     const s = src(
@@ -360,6 +404,17 @@ describe("the repo's tests", () => {
       stale: [],
       noReason: [],
     });
+  });
+
+  it("mutation: a tick-count poll planted in store-writes fails, naming the file", () => {
+    const file = "apps/desktop/test/unit/store-writes.test.ts";
+    const code =
+      "async function planted(ok: () => boolean) {\n  for (let i = 0; i < 1000 && !ok(); i++) await new Promise<void>((r) => setImmediate(r));\n}";
+    expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /^apps\/desktop\/test\/unit\/store-writes\.test\.ts:\d+: tick-poll not listed: for \(let i = 0; i < 1000 && !ok\(\); i\+\+\)/,
+      ),
+    ]);
   });
 
   it("mutation: a kill with no settle before it fails, naming the file", () => {

@@ -20,27 +20,39 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** An io whose writes of `name`'s temp files are counted, and held while `held` is set. */
+/**
+ * An io whose writes of `name`'s temp files are counted, and held while `held` is set. `started`
+ * (made by `hold`) resolves when a write reaches the hold: the signal to wait on, since the steps
+ * before it run on the threadpool and take as long as the disk takes.
+ */
 function gatedIo(name: string) {
   const g = {
     writes: 0,
     held: undefined as Promise<void> | undefined,
+    started: Promise.resolve(),
     release: () => {},
     fail: false,
     hold() {
+      let reached = () => {};
+      g.started = new Promise<void>((r) => {
+        reached = r;
+      });
       g.held = new Promise<void>((r) => {
         g.release = () => {
           g.held = undefined;
           r();
         };
       });
+      g.reach = reached;
     },
+    reach: () => {},
   };
   const t = fakeTimeIo({
     writeFile: async (path, data) => {
       const { writeFile } = await import("node:fs/promises");
       if (path.startsWith(join(dir, `${name}.`)) && path.endsWith(".tmp")) {
         g.writes++;
+        if (g.held) g.reach();
         await g.held;
         if (g.fail) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       }
@@ -50,10 +62,10 @@ function gatedIo(name: string) {
   return { g, io: t.io, busy: () => t.busy() };
 }
 
-/** Real ticks until `ok()`: the held write has started. */
-async function until(ok: () => boolean) {
-  for (let i = 0; i < 1000 && !ok(); i++) await new Promise<void>((r) => setImmediate(r));
-  expect(ok()).toBe(true);
+/** Waits until the held write has started: the first write of the batch, and only it. */
+async function heldWriteStarted(g: { started: Promise<void>; writes: number }) {
+  await g.started;
+  expect(g.writes).toBe(1);
 }
 
 const onDisk = (name: string) => JSON.parse(readFileSync(join(dir, name), "utf8"));
@@ -64,7 +76,7 @@ describe("StateStore.update", () => {
     const { store } = await StateStore.load(dir, io);
     g.hold();
     const first = store.update({ lastProject: "/p/0" });
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const later = [1, 2, 3, 4, 5].map((n) => store.update({ lastProject: `/p/${n}` }));
     g.release();
     await Promise.all([first, ...later]);
@@ -78,7 +90,7 @@ describe("StateStore.update", () => {
     const { store } = await StateStore.load(dir, io);
     g.hold();
     const first = store.update({ lastProject: "/p/0" });
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const later = [1, 2, 3].map((n) => store.update({ lastProject: `/p/${n}` }));
     g.fail = true;
     g.release();
@@ -92,7 +104,7 @@ describe("StateStore.update", () => {
     const { store } = await StateStore.load(dir, io);
     g.hold();
     const first = store.update({ lastProject: "/p/0" });
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const good = store.update({ lastProject: "/p/1" });
     const bad = store.update({ lastProject: 42 as unknown as string });
     g.release();
@@ -108,7 +120,7 @@ describe("StateStore.update", () => {
     const { store } = await StateStore.load(dir, io);
     g.hold();
     void store.update({ lastProject: "/p/0" });
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     void store.update({ lastProject: "/p/1" });
     let written = false;
     const waiting = store.whenWritten().then(() => {
@@ -128,7 +140,7 @@ describe("KeyedFile.update", () => {
     const { file } = await KeyedFile.load(dir, "settings.json", io);
     g.hold();
     const first = file.set("a.x", 0);
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const later = [file.set("a.x", 1), file.set("a.y", 2), file.remove("a.y"), file.set("a.x", 3)];
     g.release();
     await Promise.all([first, ...later]);
@@ -141,7 +153,7 @@ describe("KeyedFile.update", () => {
     const { file } = await KeyedFile.load(dir, "settings.json", io);
     g.hold();
     const first = file.set("n", 1);
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const bump = () =>
       file.update((v) => ({ patch: { n: (v.n as number) + 1 }, result: (v.n as number) + 1 }));
     const results = [bump(), bump(), bump()];
@@ -157,7 +169,7 @@ describe("KeyedFile.update", () => {
     const { file } = await KeyedFile.load(dir, "settings.json", io);
     g.hold();
     const first = file.set("a", 0);
-    await until(() => g.writes === 1);
+    await heldWriteStarted(g);
     const threw = file.update(() => {
       throw new Error("bad plan");
     });
