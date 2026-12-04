@@ -267,8 +267,9 @@ describe.each([
   afterEach(async () => {
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
-    // nor its layout saves: each is a full state write (they don't merge), and on a slow disk
-    // a backlog left here ran out the next test's bounds
+    // nor its layout saves still running: on a slow disk they would run into the next test's
+    // bounds (the saves fold into one write behind the one in flight, but that write still takes
+    // its time)
     await a?.whenSettled();
   });
   beforeEach(async () => {

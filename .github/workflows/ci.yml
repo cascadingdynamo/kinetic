@@ -39,7 +39,8 @@ jobs:
     # work fails here on every pull request, not only on the Windows runner. Test builds only: a
     # packaged app ignores it. That run takes about 24 min, so it is split in two shards (vitest
     # --shard, by file), each well inside the timeout; every launch in either one checks that the
-    # app really slows its disk (slowDiskMismatch in app-harness.ts). All three are required.
+    # app really slows its disk (slowDiskMismatch in app-harness.ts). All three run on every pull
+    # request, and a merge waits for every check to be green.
     name: integration${{ matrix.slow_io && format(' (slow disk {0}/2)', matrix.shard) || '' }}
     strategy:
       fail-fast: false
