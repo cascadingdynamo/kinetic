@@ -3,7 +3,7 @@
  * KINETIC_SMOKE=1. A stub xvfb-run (first on PATH) just runs its command. Linux only, needs jq.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -75,7 +75,12 @@ if [ "${read}" = true ] && [ "$lang" != en ]; then
 else
   texts="$(jq -nc --argjson k "$keys" '$k | map({(.): "English"}) | add // {}')"
 fi
-printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":${JSON.stringify(languages)},"language":"%s","texts":%s}\n' "$d" "$lang" "$texts"
+if [ -n "\${SMOKE_ENGLISH_FILE:-}" ]; then
+  english="$(jq -c --argjson k "$keys" '. as $f | $k | map({(.): $f[.]}) | add // {}' "$SMOKE_ENGLISH_FILE")"
+else
+  english="$(jq -nc --argjson k "$keys" '$k | map({(.): "English"}) | add // {}')"
+fi
+printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":${JSON.stringify(languages)},"language":"%s","texts":%s,"english":%s}\n' "$d" "$lang" "$texts" "$english"
 `,
   );
 const withGerman = (english: boolean) =>
@@ -151,6 +156,14 @@ describe.runIf(enabled)("smoke.sh", () => {
     const r = runSmoke("true", {}, withGerman(true));
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("the texts the app shows in de differ from de.json");
+  });
+
+  it("refuses a file whose checked keys all read the same as English", () => {
+    const same = join(dir, "english-same.json");
+    writeFileSync(same, readFileSync(join(locales, "de.json")));
+    const r = runSmoke("true", { SMOKE_ENGLISH_FILE: same }, withGerman(false));
+    expect(r.status).toBe(1);
+    expect(r.stderr).toContain("could not be told from English");
   });
 
   it("checks a file of differences only, such as en-GB, by its own keys", () => {

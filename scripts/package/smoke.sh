@@ -118,15 +118,17 @@ printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/
 [ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
 
 # 1b. Each language the package ships is read from inside it (app.asar): start again with a
-#     profile set to it, name up to 5 of its keys (KINETIC_SMOKE_KEYS: keys whose text is plain,
+#     profile set to it, name up to 40 of its keys (KINETIC_SMOKE_KEYS: keys whose text is plain,
 #     no placeholders or quotes, any key, so a file of differences only is covered) and compare
-#     what the app shows for them with the repo's own file of that language.
+#     what the app shows for them with the repo's own file of that language. At least one of the
+#     keys must read differently from the built-in English, so a file read as English that
+#     matches the file in its "OK" and "Kinetic" entries cannot pass.
 others="$(printf '%s' "$lines" | jq -r '[.languages // [] | .[] | select(. != "en")] | .[]')"
 shipped=0
 for lang in $others; do
   src="${SMOKE_LOCALES_DIR:-$repo/apps/desktop/src/shared/strings/locales}/$lang.json"
   [ -f "$src" ] || fail "the package ships $lang but the repo has no $src"
-  keys="$(jq -c '[to_entries[] | select(.value | test("^[^{}\u0027\"]+$")) | .key] | .[:5]' "$src")"
+  keys="$(jq -c '[to_entries[] | select(.value | test("^[^{}\u0027\"]+$")) | .key] | .[:40]' "$src")"
   if [ "$keys" = "[]" ]; then
     echo "language: $lang.json has no plain texts to compare; skipped"
     continue
@@ -145,6 +147,8 @@ for lang in $others; do
     fail "the start in $lang did not report ok in $lang"
   printf '%s' "$lline" | jq -e --argjson w "$want_texts" '.texts == $w' >/dev/null ||
     fail "the texts the app shows in $lang differ from $lang.json (the language file was not read from the package?); expected $want_texts"
+  printf '%s' "$lline" | jq -e --argjson w "$want_texts" '. as $l | [$w | to_entries[] | select(.value != $l.english[.key])] | length > 0' >/dev/null ||
+    fail "none of the $lang.json keys checked reads differently from English, so $lang.json could not be told from English"
   echo "language: $lang read from the package"
   shipped=$((shipped + 1))
 done

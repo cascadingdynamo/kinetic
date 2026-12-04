@@ -87,6 +87,17 @@ describe("falling back from en-GB to English", () => {
     expect(t(key, { frame: 1234 })).toBe("Frame 1.234");
   });
 
+  it("picks a fallback plural with English's rules, and formats its numbers in the language", () => {
+    const key = "project.reload.components";
+    // French counts 0 as "one": English's words must still say "0 components"
+    setLocale("fr", {});
+    expect(t(key, { count: 0 })).toBe("0 components rebuilt");
+    expect(t(key, { count: 1 })).toBe("1 component rebuilt");
+    expect(t(key, { count: 1234 })).toBe(
+      `${new Intl.NumberFormat("fr").format(1234)} components rebuilt`,
+    );
+  });
+
   it("falls back to English for a key the table lacks", () => {
     setLocale("en-GB", {});
     expect(t("layout.tab.maximize")).toBe("Maximize");

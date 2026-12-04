@@ -176,11 +176,13 @@ describe("smoke exit", () => {
 });
 
 describe("smokeKeysFromEnv", () => {
-  it("reads a JSON array of key names, at most 5", () => {
+  it("reads a JSON array of key names, at most 40", () => {
     expect(smokeKeysFromEnv({ KINETIC_SMOKE_KEYS: '["a.b","c.d"]' })).toEqual(["a.b", "c.d"]);
     expect(
-      smokeKeysFromEnv({ KINETIC_SMOKE_KEYS: JSON.stringify(["1", "2", "3", "4", "5", "6"]) }),
-    ).toEqual(["1", "2", "3", "4", "5"]);
+      smokeKeysFromEnv({
+        KINETIC_SMOKE_KEYS: JSON.stringify(Array.from({ length: 50 }, (_, i) => `k${i}`)),
+      }),
+    ).toHaveLength(40);
   });
 
   it("gives none for anything else", () => {

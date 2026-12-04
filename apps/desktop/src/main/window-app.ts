@@ -196,9 +196,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     facts: async () => ({
       languages: await listLocales(localesDir),
       language: settings.all().user[LANGUAGE_ID] ?? "en",
-      texts: (await window.webContents.executeJavaScript(
+      ...((await window.webContents.executeJavaScript(
         `window.kineticSmokeTexts(${JSON.stringify(smokeKeysFromEnv(process.env))})`,
-      )) as unknown,
+      )) as Record<string, unknown>),
     }),
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>

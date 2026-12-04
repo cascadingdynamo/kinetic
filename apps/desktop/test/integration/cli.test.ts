@@ -525,6 +525,7 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
         languages: ["en", "en-GB"],
         language: "en",
         texts: { "menu.file": "File" },
+        english: { "menu.file": "File" },
       },
     ]);
     expect(r.code).toBe(0);

@@ -6,11 +6,11 @@
 export const SMOKE_TIMEOUT_MS = 60_000;
 
 /** The most keys the smoke check may ask the page for. */
-export const SMOKE_KEYS_MAX = 5;
+export const SMOKE_KEYS_MAX = 40;
 
 /**
  * The strings keys scripts/package/smoke.sh names in KINETIC_SMOKE_KEYS (a JSON array of
- * texts): the first 5, or none when the value is anything else.
+ * texts): the first 40, or none when the value is anything else.
  */
 export function smokeKeysFromEnv(env: Record<string, string | undefined>): string[] {
   try {
