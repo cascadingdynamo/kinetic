@@ -1,12 +1,21 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as shards from "../test-shards.mjs";
 
-const { splitShards, shardFiles, expandBalancedShard, guardVerdict, mergeDurations, fileSeconds } =
-  shards;
+const {
+  listIntegrationFiles,
+  measuredFromReport,
+  splitShards,
+  shardFiles,
+  expandBalancedShard,
+  guardVerdict,
+  mergeDurations,
+  fileSeconds,
+} = shards;
 
 const names = (n: number) => Array.from({ length: n }, (_, i) => `f${i}.test.ts`);
 /** A skewed sample like the real suite: a few heavy files and a tail of light ones. */
@@ -189,12 +198,39 @@ describe("the CI wiring and the checked-in list", () => {
   });
 
   it("every integration test file has a time in the list, and the list names no gone file", () => {
-    const dir = join(root, "apps", "desktop", "test", "integration");
-    const files = readdirSync(dir).filter((f) => f.endsWith(".test.ts"));
+    const files: string[] = listIntegrationFiles(root);
     const listed = Object.keys(
       JSON.parse(readFileSync(join(root, "scripts", "integration-durations.json"), "utf8")).files,
     );
-    expect(files.filter((f) => !listed.includes(f))).toEqual([]);
-    expect(listed.filter((f) => !files.includes(f))).toEqual([]);
+    expect(files.filter((f: string) => !listed.includes(f))).toEqual([]);
+    expect(listed.filter((f: string) => !files.includes(f))).toEqual([]);
+  });
+});
+
+describe("listIntegrationFiles", () => {
+  it("finds test files in subfolders too, as relative paths", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "kinetic-shards-"));
+    try {
+      const dir = join(tmp, "apps", "desktop", "test", "integration");
+      mkdirSync(join(dir, "sub"), { recursive: true });
+      for (const f of ["a.test.ts", "helper.ts", "sub/b.test.ts"]) writeFileSync(join(dir, f), "");
+      expect(listIntegrationFiles(tmp)).toEqual(["a.test.ts", "sub/b.test.ts"]);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("measuredFromReport", () => {
+  it("keys each file by its path under the integration folder", () => {
+    const root = "/w/apps/desktop/test/integration";
+    const out = measuredFromReport({
+      testResults: [
+        { name: `${root}/a.test.ts`, startTime: 1000, endTime: 3500 },
+        { name: `${root}/sub/b.test.ts`, startTime: 0, endTime: 100 },
+        { name: "/w/other/c.test.ts", startTime: 0, endTime: 100 },
+      ],
+    });
+    expect(out).toEqual({ "a.test.ts": 2500, "sub/b.test.ts": 100 });
   });
 });

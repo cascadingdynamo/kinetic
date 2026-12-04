@@ -14,7 +14,7 @@
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
 
@@ -83,9 +83,14 @@ export function expandBalancedShard(args, files, durations, dir) {
   return out;
 }
 
-/** The integration test files (`*.test.ts`) in the folder, by name. */
+/**
+ * The integration test files (`*.test.ts`) under the folder, as paths relative to it with `/`
+ * (vitest's include is recursive, so a test in a subfolder is a test file too).
+ */
 export function listIntegrationFiles(root = join(HERE, "..")) {
-  return readdirSync(join(root, INTEGRATION_DIR))
+  const base = join(root, INTEGRATION_DIR);
+  return readdirSync(base, { recursive: true })
+    .map((f) => String(f).split("\\").join("/"))
     .filter((f) => f.endsWith(".test.ts"))
     .sort();
 }
@@ -136,7 +141,14 @@ export function measuredFromReport(report) {
   for (const r of report.testResults ?? []) {
     if (typeof r.name !== "string" || !r.name.endsWith(".test.ts")) continue;
     if (!(r.endTime > r.startTime)) continue;
-    out[basename(r.name)] = r.endTime - r.startTime;
+    const at = r.name.split("\\").join("/").indexOf(`${INTEGRATION_DIR}/`);
+    if (at < 0) continue;
+    out[
+      r.name
+        .split("\\")
+        .join("/")
+        .slice(at + INTEGRATION_DIR.length + 1)
+    ] = r.endTime - r.startTime;
   }
   return out;
 }
