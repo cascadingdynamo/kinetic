@@ -66,7 +66,7 @@ Also avoid: "please", "simply", "just", "easily", "Are you sure?", "Click here",
 ## What goes unsaid
 Pro apps stay quiet when the screen already shows the result. So does Kinetic.
 - No toast for a change you can see: a layout applied, a panel shown, a project reloaded. A failure is still said.
-- No confirmation for a small undoable change; Undo is its safety net. A dangerous or sweeping action (Reset All, Import Settings, deleting) asks first.
+- No confirmation for a small undoable change; Undo is its safety net. Ask only when something would be lost: an action that would discard what the user set or made, such as Reset All, Import Settings (only when it would replace a value the user set that differs from its default; a file that changes nothing asks nothing) or deleting. Reset All and Import have Undo as well. A question is never asked because an action is merely big.
 - No tooltip that repeats a visible label, no hint that repeats the field name.
 - No product name in messages ("Internal error", not "Kinetic hit an internal error"), except where it is the subject ("Kinetic quit unexpectedly").
 - No welcome text, no feature tours, no "coming soon" inside a working panel.
