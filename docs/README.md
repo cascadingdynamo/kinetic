@@ -23,6 +23,7 @@ The hub for every doc. A doc that is not linked from here (or from [README.md](.
   - [rendering](guide/rendering.md): render host, worker, watchdog, MP4 export and how component code is contained.
   - [parallel-work](guide/parallel-work.md): rules for running several worktrees and agents on one machine at once (heavy-job lock, memory floor, git-config guard).
   - [packaging](guide/packaging.md): installing on Windows, Ubuntu-based and Arch-based Linux; building the packages; how a release is made.
+  - [orchid](guide/orchid.md): how Kinetic uses Orchid, the supervisor for long agent runs: where its config is, the commands, and why the heavy lock still decides who runs tests.
 
 ## Other folders
 - `decisions/`: numbered decision records (why, not how). Newest is [0012](decisions/0012-machine-facts.md) (machine facts: what differs by OS and install, hidden through `requires`). [0011](decisions/0011-value-homes.md): value homes. [0009](decisions/0009-settings-registry.md): the settings registry, and why `prefs` needs no format bump. [0008](decisions/0008-packaging-and-release.md): packaging and the draft-first release. [0007](decisions/0007-extension-api.md): the extension API and roadmap. The app shell: [0004](decisions/0004-docking-drag-model.md), [0005](decisions/0005-commands-extension-point.md), [0006](decisions/0006-preview-in-ui-worker-and-app-test-harness.md).

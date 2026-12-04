@@ -35,3 +35,4 @@ apps/desktop/release/
 *.log
 .DS_Store
 Thumbs.db
+.orchid/

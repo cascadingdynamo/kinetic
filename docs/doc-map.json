@@ -63,13 +63,15 @@
         ".githooks/**",
         "scripts/**",
         "cliff.toml",
-        "commitlint.config.js"
+        "commitlint.config.js",
+        "orchid.config.json"
       ],
       "docs": [
         "CLAUDE.md",
         "README.md",
         "docs/README.md",
         "docs/VERSIONING.md",
+        "docs/guide/orchid.md",
         "docs/guide/parallel-work.md"
       ]
     }

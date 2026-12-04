@@ -8,6 +8,7 @@
       "!**/out",
       "!.superpowers",
       "!.claude",
+      "!.orchid",
       "!**/*.md",
       "!.kinetic",
       "!scripts/arch-fixtures",
