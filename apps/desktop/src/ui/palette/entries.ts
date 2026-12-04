@@ -11,6 +11,7 @@
 import type { UiText } from "../../shared/strings/index.js";
 import { fuzzyScore } from "../commands/registry.js";
 import type { Text } from "../look/kit/text.js";
+import { reportSourceFailed, sourceSet } from "../source-set.js";
 
 /** What an entry is: filters and modes later pick by it. (`"template"` comes with #146.) */
 export type EntryKind = "command" | "setting" | "panel" | "layout" | "project";
@@ -64,47 +65,82 @@ export interface PaletteProvider {
   claims?(commandId: string): boolean;
 }
 
-const providers = new Map<string, PaletteProvider>();
-const listeners = new Set<() => void>();
-let version = 0;
+/** A listed entry: what its provider gave, stamped with the provider's id (modes filter by it). */
+export type ListedEntry = PaletteEntry & { readonly provider: string };
 
-function changed(): void {
-  version++;
-  for (const l of listeners) l();
-}
+const providers = sourceSet<PaletteProvider>("Palette provider", "palette entries");
 
-/** Registers a provider; returns a function that removes it again. A duplicate id throws. */
+/**
+ * Registers a provider; returns a function that removes it again (a no-op once it is gone). A
+ * duplicate id throws; one whose subscribe throws is never half-registered (`sourceSet`).
+ */
 export function registerPaletteProvider(p: PaletteProvider): () => void {
-  if (providers.has(p.id)) throw new Error(`Palette provider "${p.id}" is already registered`);
-  providers.set(p.id, p);
-  const unsubscribe = p.subscribe(changed);
-  changed();
-  return () => {
-    if (providers.get(p.id) !== p) return;
-    unsubscribe();
-    providers.delete(p.id);
-    changed();
-  };
+  return providers.register(p);
 }
 
-/** Whether a provider other than `except` claims the command (draws it its own way). */
+/** What was reported since the entries last changed: the palette reads them on every keystroke,
+    so a broken provider is reported once per change, not once per key. */
+let reported = { version: -1, keys: new Set<string>() };
+function report(msg: string, data: Record<string, string>): void {
+  if (reported.version !== providers.version())
+    reported = { version: providers.version(), keys: new Set() };
+  const key = JSON.stringify([msg, data]);
+  if (reported.keys.has(key)) return;
+  reported.keys.add(key);
+  reportSourceFailed(msg, data);
+}
+
+/** A provider's call, or `fallback` when it throws (reported to the diagnostics log). */
+function guardedCall<T>(p: PaletteProvider, what: string, call: () => T, fallback: T): T {
+  try {
+    return call();
+  } catch {
+    report("palette provider failed", { provider: p.id, call: what });
+    return fallback;
+  }
+}
+
+/** Whether a provider other than `except` claims the command (draws it its own way). A claims
+    that throws claims nothing. */
 export function claimedElsewhere(commandId: string, except: string): boolean {
-  for (const p of providers.values()) if (p.id !== except && p.claims?.(commandId)) return true;
-  return false;
+  return providers
+    .list()
+    .some(
+      (p) =>
+        p.id !== except &&
+        p.claims !== undefined &&
+        guardedCall(p, "claims", () => p.claims?.(commandId) === true, false),
+    );
 }
 
-/** Every provider's entries, in registration order. */
-export function listEntries(): PaletteEntry[] {
-  return [...providers.values()].flatMap((p) => p.entries());
+/**
+ * Every provider's entries, in registration order, each stamped with its provider. A provider
+ * whose `entries()` throws lists nothing; an id another provider listed first is dropped (both
+ * reported).
+ */
+export function listEntries(): ListedEntry[] {
+  const seen = new Set<string>();
+  const out: ListedEntry[] = [];
+  for (const p of providers.list()) {
+    for (const e of guardedCall(p, "entries", () => [...p.entries()], [] as PaletteEntry[])) {
+      if (seen.has(e.id)) {
+        report("palette entry id taken", { provider: p.id, entry: e.id });
+        continue;
+      }
+      seen.add(e.id);
+      out.push({ ...e, provider: p.id });
+    }
+  }
+  return out;
 }
 
 /**
  * Entries whose title matches `query` (`fuzzyScore`), best first. No query lists them by section
  * order, then title.
  */
-export function searchEntries(query: string): PaletteEntry[] {
+export function searchEntries(query: string): ListedEntry[] {
   const empty = query.trim() === "";
-  const scored: { e: PaletteEntry; s: number }[] = [];
+  const scored: { e: ListedEntry; s: number }[] = [];
   for (const e of listEntries()) {
     const s = fuzzyScore(query, e.title);
     if (s !== null) scored.push({ e, s });
@@ -119,9 +155,8 @@ export function searchEntries(query: string): PaletteEntry[] {
 
 /** Subscribes to entry changes (any provider's); for React's useSyncExternalStore. */
 export function subscribeEntries(l: () => void): () => void {
-  listeners.add(l);
-  return () => listeners.delete(l);
+  return providers.subscribe(l);
 }
 export function getEntriesVersion(): number {
-  return version;
+  return providers.version();
 }

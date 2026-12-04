@@ -2,7 +2,7 @@
  * The palette's entries (ui/palette/entries.ts): providers registered like the other registries,
  * the commands provider (ui/palette/commands-provider.ts), and the search the palette draws.
  */
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type Command,
   registerCommand,
@@ -72,7 +72,113 @@ const entry = (id: string, title: string): PaletteEntry => ({
   run: () => {},
 });
 
+/** The diagnostics the code under test sends, through a stand-in bridge. */
+function diags() {
+  const sent: { payload: { msg: string; data?: unknown } }[] = [];
+  (globalThis as { window?: unknown }).window = {
+    kinetic: { diagnostics: { send: (m: (typeof sent)[number]) => sent.push(m) } },
+  };
+  undo.push(() => {
+    delete (globalThis as { window?: unknown }).window;
+  });
+  return sent;
+}
+
 describe("palette providers", () => {
+  it("each listed entry carries its provider's id", () => {
+    keep(registerPaletteProvider(provider("test.stamp", [entry("panel:test.s", "Show S")]).p));
+    keep(registerCommand(cmd("test.stamped", "Stamped")));
+    const by = (id: string) => listEntries().find((e) => (e.commandId ?? e.id) === id);
+    expect(by("panel:test.s")?.provider).toBe("test.stamp");
+    expect(by("test.stamped")?.provider).toBe("commands");
+    expect(searchEntries("stamped")[0]?.provider).toBe("commands");
+  });
+
+  it("a provider whose subscribe throws is not registered", () => {
+    const bad: PaletteProvider = {
+      id: "test.badsub",
+      entries: () => [entry("panel:test.bad", "Show Bad")],
+      subscribe: () => {
+        throw new Error("no");
+      },
+    };
+    expect(() => registerPaletteProvider(bad)).toThrow("no");
+    expect(ids(listEntries())).not.toContain("panel:test.bad");
+    // the id is free again
+    keep(registerPaletteProvider(provider("test.badsub", []).p));
+  });
+
+  it("a throwing provider lists nothing, the others still list", () => {
+    const sent = diags();
+    keep(
+      registerPaletteProvider({
+        id: "test.throws",
+        entries: () => {
+          throw new Error("boom");
+        },
+        subscribe: () => () => {},
+      }),
+    );
+    keep(registerPaletteProvider(provider("test.fine", [entry("panel:test.f", "Show F")]).p));
+    expect(ids(listEntries())).toContain("panel:test.f");
+    searchEntries("show");
+    // once per change, not once per read (the palette reads on every keystroke)
+    expect(sent.filter((m) => JSON.stringify(m.payload.data).includes("test.throws"))).toHaveLength(
+      1,
+    );
+  });
+
+  it("a throwing claims counts as no claim, and is reported", () => {
+    const sent = diags();
+    keep(registerCommand(cmd("test.claimed", "Claimed Maybe")));
+    keep(
+      registerPaletteProvider(
+        provider("test.badclaims", [], () => {
+          throw new Error("boom");
+        }).p,
+      ),
+    );
+    expect(ids(listEntries())).toContain("test.claimed");
+    expect(sent.some((m) => JSON.stringify(m.payload.data).includes("test.badclaims"))).toBe(true);
+  });
+
+  it("a duplicate entry id: the first provider's stays, the second is reported", () => {
+    const sent = diags();
+    keep(registerPaletteProvider(provider("test.first", [entry("panel:test.dup", "First")]).p));
+    keep(registerPaletteProvider(provider("test.second", [entry("panel:test.dup", "Second")]).p));
+    const dups = listEntries().filter((e) => e.id === "panel:test.dup");
+    expect(dups.map((e) => e.title)).toEqual(["First"]);
+    expect(sent.some((m) => JSON.stringify(m.payload.data).includes("test.second"))).toBe(true);
+  });
+
+  it("unregister calls the provider's unsubscribe; its later callbacks change nothing", () => {
+    const stop = vi.fn();
+    let cb: (() => void) | undefined;
+    const off = registerPaletteProvider({
+      id: "test.unsub",
+      entries: () => [],
+      subscribe: (c) => {
+        cb = c;
+        return stop;
+      },
+    });
+    off();
+    expect(stop).toHaveBeenCalledTimes(1);
+    const before = getEntriesVersion();
+    cb?.();
+    expect(getEntriesVersion()).toBe(before);
+  });
+
+  it("a stale unregister is a no-op", () => {
+    const off = registerPaletteProvider(provider("test.stale", [entry("panel:test.o", "Old")]).p);
+    off();
+    keep(registerPaletteProvider(provider("test.stale", [entry("panel:test.n", "New")]).p));
+    const before = getEntriesVersion();
+    off();
+    expect(getEntriesVersion()).toBe(before);
+    expect(ids(listEntries())).toContain("panel:test.n");
+  });
+
   it("a provider's entries are listed, and leave on unregister", () => {
     const { p } = provider("test.panels", [entry("panel:test.a", "Show Alpha")]);
     const before = getEntriesVersion();
