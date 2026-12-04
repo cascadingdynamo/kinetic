@@ -1,12 +1,12 @@
 # Orchid: the supervisor for long agent runs
 
-[Orchid](https://github.com/cascadingdynamo/orchid) keeps a ledger of tasks, streams, agents and test runs, so the agent coordinating Kinetic's worktrees can be cleared and picked up again at any time. Kinetic's own rules still decide everything: CLAUDE.md, [parallel-work](parallel-work.md) and the plan. Orchid reads them; it does not replace them.
+Orchid (the owner's tool, in a private repository) keeps a ledger of tasks, streams, agents and test runs, so the agent coordinating Kinetic's worktrees can be cleared and picked up again at any time. Kinetic's own rules still decide everything: CLAUDE.md, [parallel-work](parallel-work.md) and the plan. Orchid reads them; it does not replace them.
 
 ## Where it is set up
 - `orchid.config.json` at the repo root holds the whole setup. It starts in warn mode: Orchid logs what it would refuse and refuses nothing.
 - Orchid works from the current plan, not from ROADMAP.md: `roadmap` names `docs/superpowers/plans/2026-12-03-m3-editing.md`, and only its `### Task N:` headings count as work (`roadmapTasks`). ROADMAP.md stays hand-written and checked by the Roadmap workflow.
 - `rules` lists CLAUDE.md, [parallel-work](parallel-work.md) and Orchid's worker rules (`.orchid-rules/worker.md`: run tests through `orchid run`, search the catalog before adding a file, report bugs and questions through Orchid). A plain Claude session reads the first two too.
-- `.claude/settings.json` holds Orchid's hooks (session start and end, compaction, subagents, every tool call), so every Claude session in this repo calls `orchid`: install it first (`npm link` in an Orchid checkout).
+- `.claude/settings.json` holds Orchid's hooks (session start and end, compaction, subagents, every tool call). Orchid is optional: each hook first checks that `orchid` is on PATH, and without it the hook does nothing. With it (`npm link` in an Orchid checkout), every Claude session in this repo reports to Orchid.
 - Two streams at once (`maxStreams: 2`). Raise it to 3 when M3's Window 3 opens (Code, Timeline and Inspector side by side).
 <!-- docs-check: ignore-next-line -->
 - The ledger lives in `.orchid/` under the main checkout (ignored by git and by the linter in `biome.json`), shared by every worktree. Draft task plans go in `.orchid/plans/`, each with the plan's own risk tier.
