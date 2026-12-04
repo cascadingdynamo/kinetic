@@ -146,6 +146,33 @@ describe("app harness", () => {
     expect(await a.ui(ring)).toBe(false);
   });
 
+  it("a read straight after keys sees what their handlers did (no wait needed, issue #149)", async () => {
+    const a = await start();
+    press(a, "K", ["control"]);
+    await a.waitFor(
+      `${PALETTE} && document.activeElement === document.querySelector('[data-palette] input')`,
+      { label: "palette open with its field focused" },
+    );
+    for (const text of ["a", "bc", "def"]) {
+      typeText(a, text);
+      // read at once: the harness has the page handle the keys before it evaluates this
+      expect(await a.ui("document.querySelector('[data-palette] input').value")).toMatch(
+        new RegExp(`${text}$`),
+      );
+    }
+    expect(await a.ui("document.querySelector('[data-palette] input').value")).toBe("abcdef");
+  });
+
+  it("a read after input sent to a page that then went away does not wait for it", async () => {
+    // the input's page is gone (a reload): nothing to order the read after, and it reads the new
+    // page instead of failing or hanging
+    const a = await start();
+    a.input({ type: "mouseMove", x: 10, y: 10 });
+    await a.reload();
+    // input-read: the point of the test: the page that got the input is gone
+    expect(await a.ui("document.readyState")).toBe("complete");
+  });
+
   it("expectChange resolves on the change the input causes", async () => {
     const a = await start();
     const opened = a.expectChange(PALETTE, { label: "palette opens" });
@@ -167,9 +194,13 @@ describe("app harness", () => {
     const second = a.expectChange(`window.__kineticTest.lastPointer?.y === 101`, {
       label: "e1's y, already true",
     });
+    // handled from the start: it can fail while first is still awaited
+    const secondFails = expect(second).rejects.toThrow(
+      /expectChange\(e1's y, already true\): already true/,
+    );
     a.input({ type: "mouseMove", x: 202, y: 202 });
     await expect(first).resolves.toBeUndefined();
-    await expect(second).rejects.toThrow(/expectChange\(e1's y, already true\): already true/);
+    await secondFails;
     // and the ordinary chained case still works
     const third = a.expectChange(at(150), { label: "third", timeoutMs: 300 });
     // its failure is expected: handled from the start, so it is never an unhandled rejection
