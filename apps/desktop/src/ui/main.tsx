@@ -31,7 +31,7 @@ import { followInterfaceSize } from "./settings/interface-size.js";
 import { loadLanguage } from "./settings/language.js";
 import { getValue, loadSettings, registerSetting, setValue } from "./settings/registry.js";
 import { App } from "./shell/App.js";
-import { saveForEnding } from "./shell/app-ending.js";
+import { onEnding, saveForEnding } from "./shell/app-ending.js";
 import { lastSessionAnswer } from "./shell/CrashDialog.js";
 import { startCore } from "./shell/core.js";
 import { MenuBar } from "./shell/MenuBar.js";
@@ -82,6 +82,9 @@ exposeForTests("__kineticTest", {
   settings: { registerSetting, setValue, getValue },
   /** The kit's confirmation, for a test that asks one. */
   confirm,
+  /** Adds a step to what the page saves in the ending (shell/app-ending.ts), for a test that acts
+      while the ending runs. */
+  onEnding,
   confirmEdit,
   /** Opens the Settings dialog on a target, as "Open settings" on the editor warning does. */
   openSettings,

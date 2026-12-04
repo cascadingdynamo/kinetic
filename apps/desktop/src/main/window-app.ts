@@ -37,11 +37,11 @@ import {
 import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
+import { machineFacts } from "./machine-facts.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
 import { endingPage, savePage } from "./page-ending.js";
 import { whenPrefsWritten } from "./project-local.js";
 import { createRestart, RESTART_EXIT, type RelaunchPlan, relaunchPlan } from "./restart.js";
-import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
@@ -296,7 +296,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   const smoke = installSmokeHook({
     env: process.env,
     userData,
-    sandbox: !sandboxDisabled(),
+    sandbox: machineFacts().sandbox === "on",
     // the languages this package has, the one set and what the window shows for the keys the smoke
     // check names: it starts a package set to a shipped language and compares them with its file
     facts: async () => ({
@@ -339,7 +339,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
       log: endingLog,
       boundMs,
       strict,
-      running: traced.running,
+      // what is under way, and the slow steps that came before it (the ending's timeline)
+      running: () => ({ now: traced.running(), before: traced.recent() }),
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
       saveRest: () => {
@@ -348,7 +349,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
       },
     });
-  // once the page has saved, the window goes; it comes back if the app runs on after all
+  // the window goes as the ending starts (the page saves hidden); it comes back if the app runs
+  // on after all
   const duringEnding = endingWindow(window, saveBounds);
   const runOn = () => {
     markRunning(userData);
@@ -356,6 +358,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   };
   const endRun = makeEndRun({
     boundMs: endingBoundMs,
+    hideWindow: () => duringEnding.hide(),
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
@@ -364,7 +367,6 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         boundMs,
         log: endingLog,
       }),
-    pageDone: () => duringEnding.hide(),
     finishWrites,
     flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: LOG_SLICE_MS }),
     markClean: () => markCleanExit(userData),

@@ -15,6 +15,7 @@ import type { Notice } from "../shared/notices.js";
 import {
   type FileIo,
   moveToFree,
+  numberedName,
   parseJsonText,
   RENAME_RETRY_MS,
   writeJsonSync,
@@ -111,7 +112,7 @@ export async function readPending(file: string, io: FileIo): Promise<PendingReco
   }
   if (pending) return pending;
   try {
-    await writeNewFile((n) => (n === 1 ? `${path}.corrupt` : `${path}.corrupt.${n}`), bytes, io);
+    await writeNewFile(numberedName(path, ".corrupt", 2), bytes, io);
     await io.rm(path);
   } catch {
     // left where it is; still never applied
@@ -213,9 +214,7 @@ export async function isStale(
 export async function setAsideStale(file: string, io: FileIo, log?: PendingLog): Promise<void> {
   const path = `${file}${PENDING_SUFFIX}`;
   try {
-    const aside = await moveToFree(io, path, (n) =>
-      n === 1 ? `${path}.stale` : `${path}.stale.${n}`,
-    );
+    const aside = await moveToFree(io, path, numberedName(path, ".stale", 2));
     log?.(
       "A settings file changed elsewhere while it was locked; its pending changes were set aside",
       {
@@ -312,11 +311,7 @@ export class PendingLock {
     const hash = createHash("sha256").update(bytes).digest("hex");
     if (hash === this.copied) return;
     const target = await this.io.realpath(this.file);
-    await writeNewFile(
-      (n) => (n === 1 ? `${target}.corrupt` : `${target}.corrupt.${n}`),
-      bytes,
-      this.io,
-    );
+    await writeNewFile(numberedName(target, ".corrupt", 2), bytes, this.io);
     this.copied = hash;
   }
 

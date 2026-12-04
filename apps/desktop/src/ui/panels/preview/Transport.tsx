@@ -1,8 +1,9 @@
 /**
- * The Preview's transport: a scrub bar (drag or click anywhere on it; the playhead follows) and a
- * row with the time, the play controls, loop, safe zones, zoom and full screen. Buttons run the
- * same commands as the keys, and their tooltips show those keys. Buttons do not take focus on a
- * mouse click, so Space after clicking one still plays (Tab still reaches them).
+ * The Preview's transport: a scrub bar (only while the Show Time Ruler setting is on, off by
+ * default; drag or click anywhere on it, the playhead follows) and a row with the time, the play
+ * controls, loop, safe zones, zoom and full screen. Buttons run the same commands as the keys,
+ * and their tooltips show those keys. Buttons do not take focus on a mouse click, so Space after
+ * clicking one still plays (Tab still reaches them).
  */
 
 import {
@@ -11,10 +12,11 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
-import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
+import { SAFE_ZONES_SHOW_OPTIONAL_ID, SCRUB_BAR_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import {
   formatTime,
@@ -38,6 +40,7 @@ import {
   ToEndIcon,
   ToStartIcon,
 } from "../../look/icons.js";
+import { giveFocusBack } from "../../look/kit/focus-modality.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
 import { keyName } from "../../look/kit/key-names.js";
@@ -142,9 +145,18 @@ export function ScrubBar() {
   const project = useStore((s) => s.project);
   const format = useTimeFormat();
   const resume = useRef(false);
+  const box = useRef<HTMLDivElement>(null);
+  // The setting can turn the ruler off while it has the keyboard: the focus goes to the shell's
+  // fallback (the active panel) instead of the page itself.
+  useLayoutEffect(() => {
+    const el = box.current;
+    return () => {
+      if (el?.contains(document.activeElement)) queueMicrotask(() => giveFocusBack(null));
+    };
+  }, []);
   const fps = project?.fps ?? 30;
   return (
-    <div className="k-transport-scrub" data-scrub>
+    <div className="k-transport-scrub" data-scrub ref={box}>
       <Scrubber
         frames={project?.durationFrames ?? 1}
         value={frame}
@@ -367,6 +379,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
   const zoom = useStore((s) => s.view.zoom);
   const safeZones = useStore((s) => s.view.safeZones);
   const showOptional = useSetting<boolean>(SAFE_ZONES_SHOW_OPTIONAL_ID);
+  const showScrub = useSetting<boolean>(SCRUB_BAR_ID);
   const zoneApps = useZoneApps();
   // The chooser's list is fixed while it is open: a library read that ends later (slower than
   // its wait, FRESH_WAIT_MS or FIRST_WAIT_MS) shows on the next open, so no row moves under the
@@ -399,7 +412,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
 
   return (
     <div className="k-transport" data-transport-bar>
-      <ScrubBar />
+      {showScrub && <ScrubBar />}
       <div className="k-transport-row">
         {/* seen as the status bar's badge (E26); said here, where playback is */}
         <Announce>{dropping ? t("status.dropping") : ""}</Announce>

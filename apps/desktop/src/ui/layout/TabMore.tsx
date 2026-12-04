@@ -40,18 +40,18 @@ export interface MoreSource {
 /** "2 more tabs" */
 export const moreWords = (n: number) => t("layout.more.count", { count: n });
 
-/** The list's rows. With `column` (fixed when the list opens: the shown tab was listed then)
-    every row is a choice, the shown tab the checked one, so the kit's check column is there for
-    every row until the list closes and no label moves (even when the shown tab leaves it). */
+/** The list's rows. With `choices` (fixed when the list opens: the shown tab was listed then)
+    every row is a choice, the shown tab the checked one, until the list closes (even when the
+    shown tab leaves it). */
 export function moreItems(
   listed: readonly HiddenTab[],
-  column: boolean,
+  choices: boolean,
   src: Pick<MoreSource, "show" | "close">,
 ): MenuEntry[] {
   return listed.map((tab) => ({
     id: tab.id,
     label: panelName(tab.title),
-    ...(column ? { checked: !!tab.current } : {}),
+    ...(choices ? { checked: !!tab.current } : {}),
     onSelect: () => src.show(tab.id, lastModality() === "keyboard"),
     remove: {
       label: t("layout.tab.close", { panel: tab.title }),
@@ -69,8 +69,8 @@ export const firstToShow = (listed: readonly HiddenTab[]): number =>
 
 export function TabMore({ src }: { src: MoreSource }) {
   const listed = useSyncExternalStore(src.subscribe, src.get);
-  /** where the list hangs, and whether it has the check column (fixed when it opens) */
-  const [at, setAt] = useState<{ x: number; y: number; column: boolean } | null>(null);
+  /** where the list hangs, and whether its rows are choices (fixed when it opens) */
+  const [at, setAt] = useState<{ x: number; y: number; choices: boolean } | null>(null);
   const button = useRef<HTMLButtonElement>(null);
   const open = useRef(false);
   open.current = at !== null;
@@ -127,9 +127,9 @@ export function TabMore({ src }: { src: MoreSource }) {
     }
     const r = button.current?.getBoundingClientRect();
     if (!r || count === 0) return;
-    setAt({ x: r.right, y: src.bottom(), column: listed.some((t) => t.current) });
+    setAt({ x: r.right, y: src.bottom(), choices: listed.some((t) => t.current) });
   };
-  const items = moreItems(listed, at?.column ?? false, src);
+  const items = moreItems(listed, at?.choices ?? false, src);
   const words = moreWords(count);
   return (
     <>

@@ -4,6 +4,16 @@ import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { VIDEO_FORMATS } from "@kinetic/project";
 import { cliMarkdown } from "../../apps/desktop/src/main/cli-commands.ts";
 import {
+  FACT_KEYS,
+  FACT_PROFILES,
+  FACTS,
+  type FactName,
+  factNames,
+  factValues,
+  meets,
+  PROFILE_ABOUT,
+} from "../../apps/desktop/src/shared/machine-facts.ts";
+import {
   CORE_SECTIONS,
   CORE_SETTINGS,
   LANGUAGE_ID,
@@ -159,6 +169,76 @@ export function settingsMarkdown(
 }
 
 generators.push({ out: "docs/generated/settings.md", generate: async () => settingsMarkdown() });
+
+// Machine facts (ADR 0012): every fact and its values, the machines Kinetic is tested as, and
+// everything that declares `requires`.
+
+/** Something that exists only on some machines: what kind of thing, its id, its `requires`. */
+export interface MachineDependent {
+  kind: string;
+  id: string;
+  requires: readonly FactName[];
+}
+
+/**
+ * `dependents` is everything that declares `requires`; #174 passes the commands (later settings,
+ * status items and panels) from the generator below.
+ */
+export function machineFactsMarkdown(dependents: readonly MachineDependent[] = []): string {
+  const profiles = Object.entries(FACT_PROFILES);
+  const parts = [
+    "# Machine facts\n",
+    "What differs between the machines Kinetic runs on. Main reads these facts once at startup (`apps/desktop/src/main/machine-facts.ts`); the UI reads them through `machineFacts()` and never checks the platform itself. Something that exists only on some machines declares `requires: [...]` with the names below: every fact named must hold, and two values of one fact mean either. What doesn't apply is hidden everywhere. Why: [ADR 0012](../decisions/0012-machine-facts.md).\n",
+    "## Facts\n",
+  ];
+  for (const key of FACT_KEYS) {
+    const fact = FACTS[key];
+    parts.push(
+      `### \`${key}\`\n`,
+      `${fact.about}\n`,
+      "| Name | Means |",
+      "|---|---|",
+      ...factValues(key).map(
+        (v) => `| \`${key}:${v}\` | ${cell((fact.values as Record<string, string>)[v] ?? "")} |`,
+      ),
+      "",
+    );
+  }
+  parts.push(
+    "## Machines tested\n",
+    "Equal platforms: tests that pin what each machine shows run under every one of these.\n",
+    `| Machine | ${FACT_KEYS.map((k) => `\`${k}\``).join(" | ")} | Stands for |`,
+    `|---|${FACT_KEYS.map(() => "---|").join("")}---|`,
+    ...profiles.map(
+      ([name, f]) =>
+        `| ${name} | ${factNames(f)
+          .map((n) => `\`${n}\``)
+          .join(" | ")} | ${cell(PROFILE_ABOUT[name as keyof typeof PROFILE_ABOUT])} |`,
+    ),
+    "",
+    "## What differs by machine\n",
+  );
+  if (dependents.length === 0) {
+    parts.push("Nothing declares `requires` yet.\n");
+  } else {
+    parts.push(
+      "| Kind | Id | Requires | Shows on |",
+      "|---|---|---|---|",
+      ...dependents.map((d) => {
+        const on = profiles.filter(([, f]) => meets(d.requires, f)).map(([n]) => n);
+        const req = d.requires.map((n) => `\`${n}\``).join(", ");
+        return `| ${d.kind} | \`${d.id}\` | ${req} | ${on.join(", ") || "none of these"} |`;
+      }),
+      "",
+    );
+  }
+  return parts.join("\n");
+}
+
+generators.push({
+  out: "docs/generated/machine-facts.md",
+  generate: async () => machineFactsMarkdown(),
+});
 
 async function render(g: Generator): Promise<string> {
   return `${HEADER}\n${await g.generate()}`;

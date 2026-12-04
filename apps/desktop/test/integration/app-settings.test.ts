@@ -790,6 +790,9 @@ describe("settings dialog", () => {
         await openDialog(a);
         await click(a, "[data-settings] .k-seclist-item[data-value=appearance]");
         await until(a, `!!document.querySelector('${row(LANG)}')`);
+        // the row really is changed (en-GB is not the default), so a missing reset means the
+        // setting has none, not that it is at its default
+        await until(a, `document.querySelector('${row(LANG)} select')?.value === "en-GB"`);
         await hover(a, row(LANG));
         await a.settle();
         expect(await a.ui(`!!document.querySelector('${row(LANG)} [data-reset]')`)).toBe(false);

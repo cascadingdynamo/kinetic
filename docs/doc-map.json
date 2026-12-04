@@ -27,6 +27,7 @@
         "CLAUDE.md",
         "README.md",
         "docs/generated/cli.md",
+        "docs/generated/machine-facts.md",
         "docs/generated/settings.md",
         "docs/guide/app-shell.md",
         "docs/guide/copy.md",

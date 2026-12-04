@@ -9,9 +9,9 @@
  * an ellipsis: the full words stay its accessible name, and show as its hover text when cut.
  *
  * Choosers (a menu that picks a state, like the Preview's Safe Zones):
- * - `checked` makes an item a choice (`menuitemradio`, or `menuitemcheckbox` with `toggle`); the
- *   check is drawn in a column of its own, kept for every item of the menu, so a label never moves
- *   when it gets chosen. Menus with no `checked` item have no such column.
+ * - `checked` makes an item a choice (`menuitemradio`, or `menuitemcheckbox` with `toggle`); a
+ *   chosen item's check lies in its leading padding, over no label, so labels start at the same x
+ *   in every menu, with checks or without, and never move when chosen.
  * - `{ group, items }` is a labelled group (`role="group"`, named by its label).
  * - `hint` is one sentence: the item's tooltip (beside it, on hover or keyboard focus) and its
  *   accessible description. A disabled item's hint says why.
@@ -57,7 +57,7 @@ export interface MenuItemEntry {
   id?: string;
   shortcut?: string;
   disabled?: boolean;
-  /** A choice: true draws the check (in the menu's check column), false leaves it empty. */
+  /** A choice: true draws the check (in the item's leading padding), false draws none. */
   checked?: boolean;
   /** With `checked`: an on/off item (`menuitemcheckbox`), not one of several (`menuitemradio`). */
   toggle?: boolean;
@@ -275,12 +275,10 @@ export function Menu({
   };
 
   const all = flat(items);
-  const checks = all.some((i) => i.checked !== undefined);
   const cls = [
     "k-menu",
     inline && "k-menu--inline",
     width === "chooser" && "k-menu--chooser",
-    checks && "k-menu--checks",
     all.some((i) => i.badge) && "k-menu--badges",
     all.some((i) => i.remove) && "k-menu--removes",
   ]
@@ -298,11 +296,9 @@ export function Menu({
       onKeyDown={onKeyDown}
       style={inline ? undefined : (pos ?? { left: at.x, top: at.y, visibility: "hidden" })}
     >
-      <ChecksColumn.Provider value={checks}>
-        <RemoveContext.Provider value={(item) => removeAt(all.indexOf(item))}>
-          <Entries items={items} onClose={onClose} />
-        </RemoveContext.Provider>
-      </ChecksColumn.Provider>
+      <RemoveContext.Provider value={(item) => removeAt(all.indexOf(item))}>
+        <Entries items={items} onClose={onClose} />
+      </RemoveContext.Provider>
     </div>
   );
 }
@@ -312,9 +308,6 @@ function countEntries(items: readonly MenuEntry[]): number {
   for (const e of items) n += "group" in e ? 1 + countEntries(e.items) : 1;
   return n;
 }
-
-/** True when the menu has a check column: every item keeps it, so all labels line up. */
-const ChecksColumn = createContext(false);
 
 /** Runs an item's `remove` the way the menu does (keeping the keyboard on the list). */
 const RemoveContext = createContext<(item: MenuItemEntry) => void>(() => {});
@@ -354,7 +347,6 @@ function Group({
 }
 
 function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void }): ReactNode {
-  const checks = useContext(ChecksColumn);
   const remove = useContext(RemoveContext);
   const text = useRef<HTMLSpanElement>(null);
   // the full words as hover text, only when the label is cut (then it repeats no visible text)
@@ -399,13 +391,10 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
         item.onSelect();
       }}
     >
-      {checks && (
+      {item.checked && (
+        // over the item's leading padding: it takes no room, so the label stays where it is
         <span className="k-menu-check" aria-hidden="true">
-          {item.checked && (
-            <IconSizeProvider size="sm">
-              <CheckIcon />
-            </IconSizeProvider>
-          )}
+          <CheckIcon size="sm" />
         </span>
       )}
       <span ref={text} className="k-menu-label">

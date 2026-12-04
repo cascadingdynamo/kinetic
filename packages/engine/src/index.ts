@@ -20,6 +20,7 @@ export {
   defaultProps,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
+  PROP_KIND_TRAITS,
   type PropDef,
   type PropKind,
   type PropMeta,
@@ -36,8 +37,10 @@ export {
   renderFrame,
 } from "./render.js";
 export {
+  audibleAudioClips,
   type DrawItem,
   type DrawList,
+  type ResolvableAudioClip,
   type ResolvableClip,
   type ResolvableProject,
   resolveFrame,

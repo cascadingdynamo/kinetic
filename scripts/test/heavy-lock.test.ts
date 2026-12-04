@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as heavy from "../heavy-lock.mjs";
+import { jsonMarker, markerCode, waitForMarker, writeMarker } from "./marker.js";
+import { alive, childrenOf, cmdline, killSeen, type Seen, see } from "./procs.js";
 
 const {
   CHECKOUT,
@@ -501,6 +503,33 @@ describe("lockWithMemory (lock, then the memory floor, never waiting for memory 
     expect(w.log.indexOf("pause")).toBeGreaterThan(i); // no pause while holding the lock
     expect(w.log.slice(-2)).toEqual(["lock", "mem 3000"]);
   });
+  it("hands back the lock it took last, the one still held, for its owner to guard with (#163)", async () => {
+    const taken: { n: number; released: boolean }[] = [];
+    let mem = [1000, 3000];
+    const r = await lockWithMemory({
+      floorMb: 2400,
+      acquire: async () => {
+        const l = { n: taken.length, released: false };
+        taken.push(l);
+        return Object.assign(l, {
+          release: async () => {
+            l.released = true;
+          },
+        });
+      },
+      available: () => {
+        const m = mem[0] as number;
+        mem = mem.length > 1 ? mem.slice(1) : mem;
+        return m;
+      },
+      now: () => 0,
+      pause: async () => {},
+      log: () => {},
+    });
+    expect(r.ok).toBe(true);
+    expect(taken.map((l) => l.released)).toEqual([true, false]);
+    expect(r.lock).toBe(taken[1]);
+  });
   it("refuses after the bound, without holding the lock", async () => {
     const w = world([1000]);
     const r = await lockWithMemory({ floorMb: 2400, timeoutMs: 20_000, ...w.deps });
@@ -511,21 +540,6 @@ describe("lockWithMemory (lock, then the memory floor, never waiting for memory 
     );
   });
 });
-
-/**
- * Code for a helper process that writes its pid to `marker` in one step (a temp file, then a
- * rename), so a marker that exists is never empty: a plain writeFileSync creates the file
- * before it writes, and a test that polls can read "" in between (#158).
- */
-const writeMarker = (marker: string) =>
-  `{ const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(`${marker}.tmp`)}, String(process.pid)); fs.renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)}); }`;
-
-/** The pid a helper wrote to `marker` (writeMarker); throws unless it is a real pid. */
-const markerPid = (marker: string) => {
-  const pid = Number(readFileSync(marker, "utf8"));
-  if (!Number.isInteger(pid) || pid <= 0) throw new Error(`no pid in ${marker}`);
-  return pid;
-};
 
 /** Code for a helper process that runs until its stdin closes. */
 const UNTIL_STDIN_ENDS = `process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
@@ -574,30 +588,6 @@ const ISOLATED = {
   XDG_CACHE_HOME: CACHE_HOME,
 };
 const end = (c: ChildProcess) => c.stdin?.end();
-/** The children of `pid`, from every thread of it (Linux). */
-const childrenOf = (pid: number) =>
-  readdirSync(`/proc/${pid}/task`).flatMap((t) =>
-    readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
-  );
-/** The command line of `pid`, its arguments joined by spaces ("" once it is gone). */
-const cmdline = (pid: number) => {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-  } catch {
-    return "";
-  }
-};
-/** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
-const alive = (pid: number) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 describe("heavy-lock CLI (flock)", () => {
   it.skipIf(process.platform === "win32")(
     "a second contender waits, prints the holder, then runs",
@@ -768,8 +758,7 @@ describe("heavy-lock CLI (flock)", () => {
     async () => {
       // not ended by its stdin closing with the owner: only the lock's guard can end it
       const a = contender("kill-a", {}, HELPER, UNTIL_KILLED);
-      await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
-      const commandPid = markerPid(a.marker);
+      const commandPid = await waitForMarker(a.marker);
       expect(alive(commandPid)).toBe(true);
       a.child.kill("SIGKILL");
       await a.exited;
@@ -813,6 +802,7 @@ describe("heavy-lock CLI (flock)", () => {
       expect(holder).toHaveLength(1);
       expect(cmd).toHaveLength(1);
       const started = [...holder, ...cmd];
+      const seen = started.map(see);
       try {
         owner.kill("SIGKILL");
         await ownerExited;
@@ -824,7 +814,7 @@ describe("heavy-lock CLI (flock)", () => {
         end(b.child);
         expect(await b.exited).toBe(0);
       } finally {
-        for (const pid of started.filter(alive)) process.kill(pid, "SIGKILL");
+        for (const p of seen) killSeen(p);
         owner.stdin?.end();
       }
     },
@@ -865,6 +855,130 @@ describe("heavy-lock CLI (flock)", () => {
       expect(existsSync(marker)).toBe(false);
     },
     30_000,
+  );
+
+  /** The lock taken in this test process, on the test's own lock file. */
+  const ownLock = (name: string) => {
+    const env: Record<string, string | undefined> = { ...process.env, ...ISOLATED };
+    delete env.CI;
+    delete env.KINETIC_HEAVY_LOCK_HELD;
+    env.KINETIC_HEAVY_LOCK_FILE = join(dir, `${name}.lock`);
+    return heavy.acquireHeavyLock({ env, log: () => {} });
+  };
+
+  it.skipIf(process.platform !== "linux")(
+    "guard refuses what is not a process group (0 and 1 would mean every process)",
+    async () => {
+      const lock = await ownLock("guard-bad");
+      try {
+        for (const bad of [0, 1, -5, 1.5, Number.NaN]) expect(await lock.guard(bad)).toBe(false);
+      } finally {
+        await lock.release();
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "a released lock guards nothing, so spawnGuarded never runs its command (the memory wait lets one go)",
+    async () => {
+      const lock = await ownLock("released");
+      await lock.release();
+      const marker = join(dir, "released-cmd");
+      const { child, started } = heavy.spawnGuarded(
+        lock,
+        process.execPath,
+        ["-e", writeMarker(marker)],
+        { stdio: "ignore" },
+      );
+      const code = await new Promise((r) => child.on("exit", r));
+      expect(await started).toBe(false);
+      expect(code).not.toBe(0);
+      expect(existsSync(marker)).toBe(false);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "the stop-before-guard test seam never reaches a guarded child",
+    async () => {
+      const lock = await ownLock("seam");
+      const marker = join(dir, "seam-env");
+      try {
+        const { child, started } = heavy.spawnGuarded(
+          lock,
+          process.execPath,
+          [
+            "-e",
+            markerCode(
+              marker,
+              "JSON.stringify({ seam: process.env.KINETIC_TEST_STOP_BEFORE_GUARD ?? null })",
+            ),
+          ],
+          { stdio: "ignore", env: { ...process.env, KINETIC_TEST_STOP_BEFORE_GUARD: "7" } },
+          { beforeGuard: () => {} },
+        );
+        const exited = new Promise((r) => child.on("exit", r));
+        expect(await started).toBe(true);
+        expect(await exited).toBe(0);
+        expect(jsonMarker(marker)).toEqual({ seam: null });
+      } finally {
+        await lock.release();
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "an in-process owner SIGKILLed: every group it guarded dies; one it let go, or whose number another process has, does not (#163)",
+    async () => {
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const [ma, mb, mc, md] = ["groups-a", "groups-b", "groups-c", "groups-d"].map((n) =>
+        join(dir, n),
+      ) as [string, string, string, string];
+      const cmd = (m: string) => JSON.stringify(["-e", `${writeMarker(m)} ${UNTIL_KILLED}`]);
+      const script = `
+        import(${JSON.stringify(HELPER)}).then(async (h) => {
+          const { spawn } = await import("node:child_process");
+          const lock = await h.acquireHeavyLock();
+          h.spawnGuarded(lock, process.execPath, ${cmd(ma)}, { stdio: "ignore" });
+          h.spawnGuarded(lock, process.execPath, ${cmd(mb)}, { stdio: "ignore" });
+          // guarded, then let go: the holder must forget it
+          const c = spawn(process.execPath, ${cmd(mc)}, { stdio: "ignore", detached: true });
+          await lock.guard(c.pid);
+          await lock.unguard(c.pid);
+          // guarded as another process (a leader start it never had): as if its number was reused
+          const d = spawn(process.execPath, ${cmd(md)}, { stdio: "ignore", detached: true });
+          await lock.guard(d.pid, "1");
+          setInterval(() => {}, 1000);
+        });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...base, ...ISOLATED },
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const ownerExited = new Promise((r) => owner.on("exit", r));
+      const seen: Seen[] = [];
+      try {
+        for (const m of [ma, mb, mc, md]) seen.push(see(await waitForMarker(m)));
+        const [a, b, c, d] = seen.map((p) => p.pid) as [number, number, number, number];
+        owner.kill("SIGKILL");
+        await ownerExited;
+        await vi.waitFor(() => expect([a, b].filter(alive)).toEqual([]), { timeout: 15_000 });
+        // the lock is free once they are gone, and the let-go group was never signalled
+        const next = contender("groups-next");
+        await waitForMarker(next.marker);
+        end(next.child);
+        expect(await next.exited).toBe(0);
+        expect(alive(c)).toBe(true);
+        expect(alive(d)).toBe(true);
+      } finally {
+        for (const p of seen) killSeen(p);
+        owner.kill("SIGKILL");
+      }
+    },
+    40_000,
   );
 
   it.skipIf(process.platform === "win32")(

@@ -16,7 +16,10 @@ describe("serializeProject", () => {
       {
         clips: [
           {
-            transform: { y: 1, x: { keyframes: [{ easing: "linear", value: 0, frame: 0 }] } },
+            transform: {
+              y: 1,
+              x: { keyframes: [{ easing: "linear", value: 0, frame: 0, id: "k1" }] },
+            },
             props: { size: 5, label: "hi", fill: "#ffffff" },
             duration: 10,
             from: 0,
@@ -31,7 +34,7 @@ describe("serializeProject", () => {
     ],
     assets: [{ path: "a.png", type: "image", id: "a" }],
     settings: { background: "#000000", durationFrames: 100, fps: 30, height: 10, width: 10 },
-    schemaVersion: 1,
+    schemaVersion: 2,
   };
 
   it("orders keys, indents and ends with a newline", () => {
@@ -52,8 +55,8 @@ describe("serializeProject", () => {
     expect(Object.keys(c)).toEqual(["id", "component", "from", "duration", "props", "transform"]);
     expect(Object.keys(c.props)).toEqual(["fill", "label", "size"]);
     expect(Object.keys(c.transform)).toEqual(["x", "y"]);
-    expect(Object.keys(c.transform.x.keyframes[0])).toEqual(["frame", "value", "easing"]);
-    expect(out).toContain('\n  "schemaVersion": 1,\n');
+    expect(Object.keys(c.transform.x.keyframes[0])).toEqual(["id", "frame", "value", "easing"]);
+    expect(out).toContain('\n  "schemaVersion": 2,\n');
   });
 
   it("orders audio clip keys and puts unknown keys last", () => {
