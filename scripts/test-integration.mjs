@@ -35,6 +35,12 @@ import {
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
 import { GATE_VAR, serveGate } from "./lock-gate.mjs";
+import {
+  expandBalancedShard,
+  INTEGRATION_DIR,
+  listIntegrationFiles,
+  readDurations,
+} from "./test-shards.mjs";
 
 export { findOnPath, procStart };
 
@@ -590,14 +596,28 @@ function runXvfb(lock, xvfb, extra) {
 
 if (isMain(import.meta.url)) {
   let hold;
+  let kind;
+  let key;
   let extra;
   try {
-    ({ flags: hold, rest: extra } = parseHoldFlags(process.argv.slice(2)));
+    const parsed = parseHoldFlags(process.argv.slice(2));
+    hold = parsed.flags;
+    // --balanced-shard=I/N becomes the file filters of shard I of N, split by measured run time
+    // (scripts/test-shards.mjs); the lock queue still sees it as a full-suite run, and its
+    // recorded time is kept under the shard's name, not under its (changing) file list.
+    kind = runKind(parsed.rest);
+    key = runKey(parsed.rest);
+    extra = expandBalancedShard(
+      parsed.rest,
+      listIntegrationFiles(),
+      readDurations(),
+      INTEGRATION_DIR,
+    );
   } catch (e) {
     console.error(e.message);
     process.exit(2);
   }
-  const lock = await prepareRun(runKind(extra), runKey(extra), hold);
+  const lock = await prepareRun(kind, key, hold);
   takeSignals();
   // the test files' boundary (#176): only where the lock is real; never one inherited
   delete process.env[GATE_VAR];

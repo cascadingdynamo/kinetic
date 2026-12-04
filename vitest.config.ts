@@ -1,4 +1,5 @@
 import { defineConfig } from "vitest/config";
+import DurationSequencer from "./scripts/test/duration-sequencer.ts";
 
 /**
  * The unit tests' time bound. Several make throwaway git repos and spawn git dozens of times; on
@@ -10,6 +11,9 @@ const UNIT_TIMEOUT_MS = process.platform === "win32" ? 20_000 : 5000;
 
 export default defineConfig({
   test: {
+    // a run of the integration project starts its heaviest files first (issue #179); other
+    // projects keep vitest's order (the sequencer is a root setting)
+    sequence: { sequencer: DurationSequencer },
     passWithNoTests: true,
     projects: [
       {
