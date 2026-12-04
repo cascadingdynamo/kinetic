@@ -57,6 +57,8 @@ export interface WindowAppOptions {
 
 export interface WindowApp {
   window: BrowserWindow;
+  /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
+  slowIoMs: number;
   quit(): Promise<void>;
 }
 
@@ -242,6 +244,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   return {
     window,
+    slowIoMs: slowMs,
     async quit() {
       await saveBounds.flush();
       await diagnostics.flush();

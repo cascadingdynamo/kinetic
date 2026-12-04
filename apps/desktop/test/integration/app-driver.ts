@@ -35,6 +35,7 @@ type Cmd =
   | { id: number; cmd: "clipboard" }
   | { id: number; cmd: "nativeMenu" }
   | { id: number; cmd: "desktopName" }
+  | { id: number; cmd: "slowIoMs" }
   | {
       id: number;
       cmd: "dragFiles";
@@ -423,6 +424,8 @@ startWindowApp({
         return app.window.webContents.getZoomFactor();
       case "nativeMenu":
         return Menu.getApplicationMenu() !== null || app.window.isMenuBarVisible();
+      case "slowIoMs":
+        return app.slowIoMs;
       case "desktopName":
         // app.setDesktopName() writes it here, and Chromium takes the Wayland app_id and the X11
         // WM_CLASS from it (the name without ".desktop"). Electron has no getter.
