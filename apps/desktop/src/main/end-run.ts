@@ -17,13 +17,21 @@
  */
 
 export interface EndRunSteps {
+  /** The ending's one bound (`flushBoundMs`), set when it starts: the page's saves and the writes
+      share it, each waiting only for what is left (the log has its own slice, `LOG_SLICE_MS`). */
+  boundMs: number;
+  /** The clock (a test passes its own). */
+  now?: () => number;
   /** Stops the agents' work (a no-op until M3's agent work lands). */
   stopAgents: () => Promise<void>;
-  /** The page saves what it holds (`savePage`, page-ending.ts): false when it couldn't. */
-  savePage: () => Promise<boolean>;
-  /** The last writes (`finishQuitWrites`): true once every one has landed. `strict` (a
-      restart): also true only when nothing is held in memory alone. */
-  finishWrites: (o: { strict: boolean }) => Promise<boolean>;
+  /** The page saves what it holds within `boundMs` (`savePage`, page-ending.ts): false when it
+      couldn't. */
+  savePage: (boundMs: number) => Promise<boolean>;
+  /** The page has saved (or can't): it isn't needed any more, so the window goes (hidden). */
+  pageDone?: () => void;
+  /** The last writes within `boundMs` (`finishQuitWrites`): true once every one has landed.
+      `strict` (a restart): also true only when nothing is held in memory alone. */
+  finishWrites: (o: { strict: boolean; boundMs: number }) => Promise<boolean>;
   flushLog: () => Promise<void>;
   markClean: () => void;
   /** A strict ending failed and nothing else is ending the app: the session runs on, so it is
@@ -41,15 +49,25 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * joins makes the writes strict if they haven't started. A strict ending that fails throws to its
  * strict callers; it turns back (`resumed`) only when no lax caller (a quit, which ends the app
  * anyway) has joined, so a quit never exits with the session marked running.
+ *
+ * One deadline: `boundMs` from the start. The page's saves and the writes share it, each waiting
+ * only for what is left, so a hung disk holds the whole ending (the window frozen on screen until
+ * the page has saved, then hidden) one bound plus the log's slice, not a bound per step.
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
   let current:
     | { done: Promise<boolean>; strict: boolean; quitJoined: boolean; resumedOnce?: boolean }
     | undefined;
+  const now = steps.now ?? Date.now;
   return async ({ strict = false } = {}) => {
     let run = current;
     if (run) {
+      // A strict call joining writes that already started (lax, a quit's) gets their looser
+      // result: true once they landed, without the restart's check for what is held in memory
+      // alone. The app is quitting anyway, so nothing is lost by the restart not happening.
       if (strict) run.strict = true;
+      // A quit joining a restart: the restart's strict writes go on, but the quit wins the end
+      // (the app exits, never turned back, `quitJoined`).
       else run.quitJoined = true;
     } else {
       const started: NonNullable<typeof current> = {
@@ -58,10 +76,14 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         quitJoined: !strict,
       };
       started.done = (async () => {
+        const deadline = now() + steps.boundMs;
+        const left = () => Math.max(0, deadline - now());
         try {
           await steps.stopAgents();
-          const pageSaved = await steps.savePage();
-          const written = (await steps.finishWrites({ strict: started.strict })) && pageSaved;
+          const pageSaved = await steps.savePage(left());
+          steps.pageDone?.();
+          const written =
+            (await steps.finishWrites({ strict: started.strict, boundMs: left() })) && pageSaved;
           await steps.flushLog();
           steps.markClean();
           return written;
@@ -93,7 +115,7 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
 export async function boundLogFlush(
   flush: () => Promise<void>,
   o: {
-    /** The bound (`flushBoundMs`, the ending's one rule). */
+    /** The bound (`LOG_SLICE_MS`, the log's own slice of the ending). */
     boundMs: number;
     wait?: (ms: number) => Promise<void>;
     timedOut?: (ms: number) => void;

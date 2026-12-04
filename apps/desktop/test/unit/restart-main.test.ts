@@ -130,6 +130,7 @@ describe("createRestart", () => {
         calls.push("prepare");
       }),
     endRun: makeEndRun({
+      boundMs: 5000,
       stopAgents: async () => void calls.push("agents"),
       savePage: async () => {
         calls.push("page");
@@ -229,6 +230,7 @@ describe("a restart with the window session's real ending (endRun strict)", () =
     let endingStarted: () => void = () => {};
     const started = new Promise<void>((r) => (endingStarted = r));
     const endRun = makeEndRun({
+      boundMs: 5000,
       stopAgents: async () => {},
       savePage: async () => {
         endingStarted();

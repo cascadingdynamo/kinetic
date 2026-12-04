@@ -2,7 +2,8 @@
  * The layout's autosave (Dock.tsx): a change is written `delayMs` after it settles, so a drag
  * that moves a splitter is one write. Every ending (main's `endRun` asks the page:
  * shell/app-ending.ts) calls `flush`, which writes a pending change at once; with none pending it
- * writes nothing. `begin` marks the wait as settled work (test hooks' whenSettled).
+ * writes nothing. A timed write that fails stays pending, so the ending tries it again. `begin`
+ * marks the wait as settled work (test hooks' whenSettled).
  */
 export interface LayoutAutosave {
   /** The layout changed: write it `delayMs` from now (a later change moves that on). */
@@ -42,7 +43,11 @@ export function layoutAutosave(o: {
       pending = false;
       void o
         .save()
-        .catch(() => {})
+        .catch(() => {
+          // still pending: the ending writes it again (and reports it if it is still lost there,
+          // shell/app-ending.ts); a later change writes it sooner
+          pending = true;
+        })
         .finally(end);
     }, o.delayMs);
   };

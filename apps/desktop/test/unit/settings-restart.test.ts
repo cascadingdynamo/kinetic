@@ -306,16 +306,19 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
     await rt.setValue(RUNS, 30);
     const offer = r.restartAfterwards([RUNS]);
     let settled = false;
-    void offer?.run().then(() => {
+    // the question's work mark ends once the restart is sent (main's work from then on)
+    const handedOff = vi.fn(() => expect(appRestart).toHaveBeenCalledTimes(1));
+    void offer?.run(handedOff).then(() => {
       settled = true;
     });
     await flush();
     expect(appRestart).toHaveBeenCalledTimes(1);
+    expect(handedOff).toHaveBeenCalledOnce();
     // main exits once it has saved: until then the question stays busy (it never resolves)
     expect(settled).toBe(false);
     appRestart.mockRejectedValueOnce(new Error("Couldn't save state.json"));
     // the failure is said once the question has closed: the kit calls what it resolves with
-    const say = await offer?.run();
+    const say = await offer?.run(() => {});
     expect(toasts).toEqual([]);
     say?.();
     expect(toasts.map((a) => a.slice(0, 2))).toContainEqual([
@@ -358,7 +361,7 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
 
   it("ticked, but nothing waits once the action is done: no restart", async () => {
     const offer = r.restartAfterwards([RUNS]);
-    await expect(offer?.run()).resolves.toBeUndefined();
+    await expect(offer?.run(() => {})).resolves.toBeUndefined();
     expect(appRestart).not.toHaveBeenCalled();
   });
 

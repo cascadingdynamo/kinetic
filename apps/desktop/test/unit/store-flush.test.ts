@@ -15,6 +15,7 @@ import {
   finishQuitWrites,
   flushBoundMs,
   flushStores,
+  LOG_SLICE_MS,
 } from "../../src/main/store-flush.js";
 
 let dir: string;
@@ -80,9 +81,10 @@ describe("flushStores", () => {
     expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
   });
 
-  it("the whole ending's bound covers its three bounded steps (page, writes, log), each this bound", () => {
-    expect(endingBoundMs(0, "linux")).toBe(3 * flushBoundMs(0, "linux"));
-    expect(endingBoundMs(400, "win32")).toBe(3 * flushBoundMs(400, "win32"));
+  it("the whole ending's bound is one deadline (the page's saves and the writes share it) plus the log's short slice", () => {
+    expect(LOG_SLICE_MS).toBe(2000);
+    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") + LOG_SLICE_MS);
+    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") + LOG_SLICE_MS);
   });
 });
 

@@ -21,6 +21,7 @@ const steps = (written = true, pageSaved = true) => {
   const order: string[] = [];
   return {
     order,
+    boundMs: 10_000,
     stopAgents: async () => {
       order.push("agents");
     },
@@ -28,7 +29,7 @@ const steps = (written = true, pageSaved = true) => {
       order.push("page");
       return pageSaved;
     },
-    finishWrites: async (o: { strict: boolean }) => {
+    finishWrites: async (o: { strict: boolean; boundMs: number }) => {
       order.push(o.strict ? "writes (strict)" : "writes");
       return written;
     },
@@ -62,6 +63,54 @@ describe("makeEndRun", () => {
   });
 });
 
+describe("makeEndRun keeps one deadline for the whole ending", () => {
+  it("the page's saves and the writes share one bound: each waits only for what is left of it", async () => {
+    let clock = 0;
+    const s = steps();
+    const heard: number[] = [];
+    await makeEndRun({
+      ...s,
+      boundMs: 10_000,
+      now: () => clock,
+      savePage: async (boundMs) => {
+        heard.push(boundMs);
+        clock += 3000;
+        return true;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([10_000, 7000]);
+  });
+
+  it("a page that used the whole bound leaves the writes none (never less than none)", async () => {
+    let clock = 0;
+    const heard: number[] = [];
+    await makeEndRun({
+      ...steps(),
+      boundMs: 1000,
+      now: () => clock,
+      savePage: async () => {
+        clock += 5000;
+        return false;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([0]);
+  });
+
+  it("hides the window once the page has saved, before the writes (the page isn't needed then)", async () => {
+    const s = steps();
+    await makeEndRun({ ...s, pageDone: () => s.order.push("hidden") })();
+    expect(s.order).toEqual(["agents", "page", "hidden", "writes", "log", "clean"]);
+  });
+});
+
 describe("makeEndRun and the page's saves", () => {
   it("a page that couldn't save makes the run unwritten: a quit goes on, strict (a restart) throws", async () => {
     const lax = steps(true, false);
@@ -81,7 +130,7 @@ describe("makeEndRun runs one ending at a time", () => {
     const gate = new Promise<void>((r) => (release = r));
     return {
       ...s,
-      finishWrites: async (o: { strict: boolean }) => {
+      finishWrites: async (o: { strict: boolean; boundMs: number }) => {
         await gate;
         return s.finishWrites(o);
       },
@@ -111,6 +160,33 @@ describe("makeEndRun runs one ending at a time", () => {
     s.release();
     await Promise.all([quit, restart]);
     expect(s.order).toEqual(["agents", "page", "writes (strict)", "log", "clean"]);
+  });
+
+  it("a strict call joining a quit whose writes already started gets the quit's looser result, and doesn't turn back", async () => {
+    const s = steps();
+    let writing: () => void = () => {};
+    const started = new Promise<void>((r) => (writing = r));
+    let release: () => void = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const resumed = vi.fn();
+    const endRun = makeEndRun({
+      ...s,
+      resumed,
+      finishWrites: async (o) => {
+        writing();
+        await gate;
+        return s.finishWrites(o);
+      },
+    });
+    const quit = endRun();
+    await started;
+    const restart = endRun({ strict: true });
+    release();
+    // the writes ran lax (nothing held in memory alone was checked), and the restart hears true
+    expect(await restart).toBe(true);
+    expect(await quit).toBe(true);
+    expect(s.order).toEqual(["agents", "page", "writes", "log", "clean"]);
+    expect(resumed).not.toHaveBeenCalled();
   });
 
   it("a failed strict ending turns back (the session runs on) only when no quit joined it", async () => {

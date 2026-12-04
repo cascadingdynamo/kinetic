@@ -376,10 +376,21 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     });
     await click(app, "[data-confirm-ok]");
     await app.whenSettled();
-    // a restart that failed says why (seen once under full load: no relaunch, cause not caught)
-    expect(await app.ui("window.__kineticTest.toasts()")).not.toContain(
-      "Couldn't save before restarting, so Kinetic is still running",
-    );
+    // the restart ended (relaunch and exit), or it failed and said why
+    const FAILED = "Couldn't save before restarting, so Kinetic is still running";
+    const a = app;
+    await expect
+      .poll(
+        async () =>
+          (await a.restarts()).length >= 2
+            ? "restarted"
+            : (await a.ui(`window.__kineticTest.toasts().includes(${JSON.stringify(FAILED)})`))
+              ? "failed"
+              : "waiting",
+        { timeout: OPEN_WAIT_MS },
+      )
+      .not.toBe("waiting");
+    expect(await app.ui("window.__kineticTest.toasts()")).not.toContain(FAILED);
     const steps = await app.restarts();
     expect(steps.map((s) => s.step)).toEqual(["relaunch", "exit"]);
     // imported before the restart saved

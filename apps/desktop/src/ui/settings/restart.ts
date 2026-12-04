@@ -17,7 +17,7 @@ import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { listText, t, type UiText, userText } from "../../shared/strings/index.js";
 import { getOverlay } from "../commands/overlays.js";
-import { type ConfirmAfterwards, confirm } from "../look/kit/confirm.js";
+import { type ConfirmAfterwards, confirm, type HandedOff } from "../look/kit/confirm.js";
 import { onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
 import { sayFollowUp } from "./feedback.js";
@@ -129,11 +129,11 @@ export function restartAfterwards(
   return {
     label: t("settings.restart.afterwards"),
     busy: t("settings.restart.saving"),
-    run: async () => {
+    run: async (handedOff) => {
       // the change may have set everything back to what this run started with
       if (restartPending().length === 0) return;
       try {
-        await restartThenWait();
+        await restartThenWait(handedOff);
       } catch {
         return sayRestartFailed;
       }
@@ -146,9 +146,12 @@ export function restartAfterwards(
 }
 
 /** Restarts, then never resolves: main exits once its restart has saved, and until it has the
-    question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does. */
-async function restartThenWait(): Promise<never> {
-  await restartKinetic();
+    question that asked stays busy, so nothing else starts. Rejects as `restartKinetic` does.
+    `handedOff` once the request is sent: the restart is main's work from then on. */
+async function restartThenWait(handedOff: HandedOff): Promise<never> {
+  const restarted = restartKinetic();
+  handedOff();
+  await restarted;
   return new Promise<never>(() => {});
 }
 

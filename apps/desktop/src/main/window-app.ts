@@ -46,7 +46,7 @@ import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -312,14 +312,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
    * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed; for a
    * restart (`strict`), also only once nothing is held in memory alone.
    */
-  // every bounded step of the ending (page, writes, log) waits by the one rule (store-flush.ts)
-  const endingStepMs = flushBoundMs(slowMs);
-  const finishWrites = ({ strict }: { strict: boolean }) =>
+  // the ending's one deadline (store-flush.ts): the page's saves and the writes share it
+  const endingBoundMs = flushBoundMs(slowMs);
+  const finishWrites = ({ strict, boundMs }: { strict: boolean; boundMs: number }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
       log: (message, data) => diagnostics.log("warn", message, data),
-      boundMs: endingStepMs,
+      boundMs,
       strict,
       // a restart loses nothing: what is still waiting is written now, and a file that can't be
       // saved, or holds changes in memory alone, stops it (naming the file)
@@ -329,20 +329,40 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
       },
     });
+  // once the page has saved, the window goes (a hidden window can't look frozen); it comes back
+  // if the app runs on after all (a failed restart, a quit a question cancelled)
+  let hiddenForEnding = false;
+  const hideForEnding = () => {
+    if (window.isDestroyed() || !window.isVisible()) return;
+    // its bounds as the user left them, before hiding can change what the window reports
+    saveBounds.saveNow();
+    saveBounds.hold(true);
+    hiddenForEnding = true;
+    window.hide();
+  };
+  const runOn = () => {
+    markRunning(userData);
+    if (!hiddenForEnding || window.isDestroyed()) return;
+    hiddenForEnding = false;
+    window.show();
+    saveBounds.hold(false);
+  };
   const endRun = makeEndRun({
+    boundMs: endingBoundMs,
     // M3's agent work stops here first; nothing runs yet
     stopAgents: async () => {},
     // the page saves what it holds (its layout autosave, its unanswered settings writes)
-    savePage: () =>
+    savePage: (boundMs) =>
       savePage(endingPage(window, ipcMain), {
-        boundMs: endingStepMs,
+        boundMs,
         log: (message, data) => diagnostics.log("warn", message, data),
       }),
+    pageDone: hideForEnding,
     finishWrites,
-    flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: endingStepMs }),
+    flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: LOG_SLICE_MS }),
     markClean: () => markCleanExit(userData),
     // a restart's ending that failed, with no quit joined: the app runs on
-    resumed: () => markRunning(userData),
+    resumed: runOn,
   });
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
@@ -351,7 +371,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     // a question holding the window's close cancels the quit: then nothing is ended
     closeHeld: () => closeHeld(window),
     // a question opened during the ending: the app runs on, so the session is running again
-    resumed: () => markRunning(userData),
+    resumed: runOn,
     failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
     lettingGo: () => {
       quitting = true;
@@ -460,8 +480,9 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { saveNow(): void; now(): AppState["window"] | undefined } {
+): { saveNow(): void; now(): AppState["window"] | undefined; hold(on: boolean): void } {
   let timer: NodeJS.Timeout | undefined;
+  let held = false;
   const now = (): AppState["window"] | undefined => {
     if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
@@ -483,6 +504,7 @@ function trackWindowState(
     });
   };
   const schedule = () => {
+    if (held) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(save, SAVE_DEBOUNCE_MS);
   };
@@ -505,6 +527,11 @@ function trackWindowState(
         clearTimeout(timer);
         save();
       }
+    },
+    /** On: what the window does is not saved (hidden for the ending, it may report no longer
+        being maximized); off: it is again. */
+    hold(on) {
+      held = on;
     },
   };
 }

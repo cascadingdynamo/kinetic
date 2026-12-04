@@ -37,6 +37,7 @@ import { sendDiag } from "../../diagnostics.js";
 import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue } from "../../settings/registry.js";
+import { beginWork } from "../../settled.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import type { Text } from "./text.js";
@@ -52,6 +53,11 @@ export type SayStep = () => void;
  */
 export type RunResult = boolean | undefined | { changed: boolean; say: SayStep };
 
+/** A `run` that won't resolve (a restart) calls this once the request it waits on has been sent:
+    main's work, tracked there, takes over from the page's mark (ui/settled.ts), so a test waiting
+    for the page to settle doesn't wait for an answer that never comes. */
+export type HandedOff = () => void;
+
 /** A step the dialog's checkbox offers to run after the action (see above). */
 export interface ConfirmAfterwards {
   /** The checkbox's label. */
@@ -60,8 +66,9 @@ export interface ConfirmAfterwards {
   busy: NonNullable<ConfirmDialogProps["busy"]>;
   /** Runs after `run` when the box is ticked and `run` changed something. A failure is not
       thrown but resolved as what to say once the question has closed; a rejection is a broken
-      contract, logged to diagnostics (the action itself was done). */
-  run: () => Promise<SayStep | undefined>;
+      contract, logged to diagnostics (the action itself was done). A step that never resolves
+      (a restart) calls `handedOff` once its work is with main (`HandedOff`). */
+  run: (handedOff: HandedOff) => Promise<SayStep | undefined>;
   /** Called after `run` when the box was left unticked: the user chose not to. */
   declined?: () => void;
 }
@@ -76,8 +83,8 @@ export type ConfirmOptions = Pick<
             disabled and showing `busy`, until it resolves (then `confirm` answers true) or throws
             (the dialog closes and `confirm` rejects with the error). Given together with `busy`.
             Its result (`RunResult`) says whether it changed anything and what to say after the
-            dialog has closed. */
-        run: () => Promise<RunResult>;
+            dialog has closed. A `run` that never resolves calls `handedOff` (`HandedOff`). */
+        run: (handedOff: HandedOff) => Promise<RunResult>;
         busy: NonNullable<ConfirmDialogProps["busy"]>;
         /** The checkbox's follow-up; absent, there is no checkbox (and no room kept for one). */
         afterwards?: ConfirmAfterwards | undefined;
@@ -104,35 +111,51 @@ function dropped(what: string, error: unknown): void {
  * `declined`). `phase` says which of the two runs, for the busy words. Resolves with what to say
  * once the question has closed, in order (the action's result, then the follow-up's). Rejects only
  * with `run`'s error (nothing after it runs then).
+ *
+ * Both are settled work (`begin`, ui/settled.ts), one mark from the action's start to the
+ * follow-up's end, so a test never sees the gap between the action's last reply and the
+ * follow-up's first request as "settled". A step that hands off (`HandedOff`) ends it early.
  */
 export async function settledAnswer(
   options: Pick<ConfirmOptions, "run" | "afterwards">,
   ticked: boolean,
   phase: (p: "run" | "afterwards") => void = () => {},
+  begin: (label: string) => () => void = beginWork,
 ): Promise<SayStep[]> {
   const { run, afterwards } = options;
   if (!run) return [];
-  phase("run");
-  const result = await run();
-  const says: SayStep[] = [];
-  let changed = result !== false;
-  if (typeof result === "object") {
-    changed = result.changed;
-    says.push(result.say);
-  }
-  if (!afterwards || !changed) return says;
-  if (!ticked) {
-    afterwards.declined?.();
-    return says;
-  }
-  phase("afterwards");
+  let end: (() => void) | undefined = begin("confirm: the action");
+  const handedOff = () => {
+    end?.();
+    end = undefined;
+  };
   try {
-    const said = await afterwards.run();
-    if (said) says.push(said);
-  } catch (error) {
-    dropped("a follow-up rejected", error);
+    phase("run");
+    const result = await run(handedOff);
+    const says: SayStep[] = [];
+    let changed = result !== false;
+    if (typeof result === "object") {
+      changed = result.changed;
+      says.push(result.say);
+    }
+    if (!afterwards || !changed) return says;
+    if (!ticked) {
+      afterwards.declined?.();
+      return says;
+    }
+    // the action handed off and came back: the follow-up is work again
+    end ??= begin("confirm: the follow-up");
+    phase("afterwards");
+    try {
+      const said = await afterwards.run(handedOff);
+      if (said) says.push(said);
+    } catch (error) {
+      dropped("a follow-up rejected", error);
+    }
+    return says;
+  } finally {
+    handedOff();
   }
-  return says;
 }
 
 export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy" | "afterwards"> & {

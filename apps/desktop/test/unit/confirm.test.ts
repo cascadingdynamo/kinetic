@@ -184,6 +184,91 @@ describe("the checkbox's follow-up (afterwards)", () => {
     expect(send).toHaveBeenCalledOnce();
     expect(JSON.stringify(send.mock.calls[0])).toContain("restart failed");
   });
+  /** A work mark (ui/settled.ts) a test reads: what is marked right now. */
+  const marks = () => {
+    const open = new Set<number>();
+    let next = 0;
+    return {
+      busy: () => open.size,
+      begin: (_label: string) => {
+        const id = next++;
+        open.add(id);
+        return () => open.delete(id);
+      },
+    };
+  };
+
+  it("the action and its follow-up are settled work, with no gap between them (a test can't read the end early)", async () => {
+    const m = marks();
+    const seen: number[] = [];
+    await settledAnswer(
+      {
+        run: async () => {
+          seen.push(m.busy());
+          // the action's last reply arrives, then the follow-up starts some turns later
+          await new Promise((r) => setTimeout(r, 0));
+        },
+        afterwards: {
+          ...afterwards,
+          run: async () => {
+            seen.push(m.busy());
+          },
+        },
+      },
+      true,
+      () => {},
+      m.begin,
+    );
+    expect(seen).toEqual([1, 1]);
+    expect(m.busy()).toBe(0);
+  });
+
+  it("a restart that never answers ends the mark once it is sent (main's own work takes over)", async () => {
+    const m = marks();
+    const sent: number[] = [];
+    void settledAnswer(
+      {
+        run,
+        afterwards: {
+          ...afterwards,
+          // like the restart: the IPC goes out after a delay, and the step never resolves
+          run: (handedOff) =>
+            new Promise<never>(() => {
+              setTimeout(() => {
+                sent.push(m.busy());
+                handedOff();
+                sent.push(m.busy());
+              }, 20);
+            }),
+        },
+      },
+      true,
+      () => {},
+      m.begin,
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    // the restart isn't sent yet: still marked
+    expect(m.busy()).toBe(1);
+    await vi.waitFor(() => expect(sent).toEqual([1, 0]));
+  });
+
+  it("the mark ends when the action fails, and when the follow-up rejects", async () => {
+    const m = marks();
+    const failing = async () => {
+      throw new Error("no disk");
+    };
+    await expect(
+      settledAnswer({ run: failing, afterwards }, true, () => {}, m.begin),
+    ).rejects.toThrow();
+    expect(m.busy()).toBe(0);
+    vi.stubGlobal("window", { kinetic: { settings: bridge, diagnostics: { send: vi.fn() } } });
+    const bad = { ...afterwards, run: async () => Promise.reject(new Error("restart failed")) };
+    await settledAnswer({ run, afterwards: bad }, true, () => {}, m.begin);
+    expect(m.busy()).toBe(0);
+    await settledAnswer({ run, afterwards }, false, () => {}, m.begin);
+    expect(m.busy()).toBe(0);
+  });
+
   it("what to say waits for the question to close: the action's, then the follow-up's, in order", async () => {
     const said: string[] = [];
     const says = await settledAnswer(

@@ -65,6 +65,29 @@ describe("layoutAutosave", () => {
     await expect(a.flush()).rejects.toThrow("disk full");
   });
 
+  it("a timed write that fails stays pending: the ending writes it again", async () => {
+    const save = vi.fn(async () => {});
+    save.mockRejectedValueOnce(new Error("disk full"));
+    const { a, ends } = make(save);
+    a.changed();
+    await vi.advanceTimersByTimeAsync(300);
+    expect(save).toHaveBeenCalledTimes(1);
+    expect(ends).toEqual(["begun", "ended"]);
+    await a.flush();
+    expect(save).toHaveBeenCalledTimes(2);
+    // written now: nothing pending
+    await a.flush();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it("still lost at the ending: the ending's write rejects (the page reports it)", async () => {
+    const save = vi.fn(async () => Promise.reject(new Error("disk full")));
+    const { a } = make(save);
+    a.changed();
+    await vi.advanceTimersByTimeAsync(300);
+    await expect(a.flush()).rejects.toThrow("disk full");
+  });
+
   it("held (tests): a change waits past 300 ms with no settled-work mark; the ending writes it", async () => {
     const { a, save, ends } = make();
     a.hold(true);
