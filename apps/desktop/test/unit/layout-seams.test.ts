@@ -36,6 +36,7 @@ import {
   seamLines,
   slotShare,
 } from "../../src/ui/layout/seams.js";
+import { relativeCost } from "./helpers/relative-time.js";
 
 const leaf = (id: string, tabs: string[], active?: string): DockLeaf => ({
   t: "leaf",
@@ -1060,6 +1061,9 @@ describe("describe and menuLabel: the result words", () => {
   });
 });
 
+/** A drag's planning may cost at most this many calibration loops (helpers/relative-time.ts). */
+const DRAG_BUDGET_LOOPS = 4;
+
 describe("speed", () => {
   it("evaluates every candidate and every track of a 12-group dock in one drag's budget", () => {
     // 12 groups: four columns of three
@@ -1073,10 +1077,10 @@ describe("speed", () => {
     };
     expect(leavesOf(build())).toHaveLength(12);
     const A = { x: 0, y: 0, w: 2259, h: 1271 };
-    // a fresh tree object each run, so the planner's per-tree cache starts cold, as at pick-up
-    const run = () => {
-      const tree = build();
-      const t0 = performance.now();
+    let count = 0;
+    // one drag over a fresh tree object each round, so the planner's per-tree cache starts cold,
+    // as at pick-up (building the tree is setup, not timed)
+    const drag = (tree: ReturnType<typeof build>) => {
       const lines = seamLines(tree, A, 4);
       const cache = new Map<Cand, PlanResult>(); // one drag's cache, as the drag keeps it
       const ev = (c: Cand): PlanResult => {
@@ -1087,28 +1091,28 @@ describe("speed", () => {
         }
         return r;
       };
-      let count = 0;
+      count = 0;
       for (const L of lines)
         for (const c of L.cands) {
           ev(c);
           count++;
         }
-      const tPlans = performance.now() - t0;
       for (const L of lines)
         for (let a = 0; a < L.ticks.length - 1; a++) {
           reach(L, a, ev);
           bestSpan(L, a, 0, L.ticks.length - 2, ev, 1);
         }
-      return { plans: tPlans, all: performance.now() - t0, count };
     };
-    run(); // warm up the JIT (not the cache: the next run builds a new tree)
-    const { plans, all, count } = run();
+    // Measured against a calibration loop in this process, not in milliseconds, so a busy
+    // machine slows both alike. On a Steam Deck the drag costs about 1.5 to 1.8 loops (about
+    // 21 ms; a frame is 16 ms). The bound keeps the old 50 ms limit's headroom (2.4 times) and
+    // still fails a planner that does a few times the work.
+    const cost = relativeCost(build, drag);
     console.log(
-      `seam planner, cold: ${count} candidates for one panel in ${plans.toFixed(2)} ms; ` +
-        `with reach and bestSpan for every anchor ${all.toFixed(2)} ms (budget 16 ms)`,
+      `seam planner: ${count} candidates and every track: ${cost.toFixed(2)} calibration loops`,
     );
     expect(count).toBeGreaterThan(50);
-    expect(all).toBeLessThan(50);
+    expect(cost).toBeLessThan(DRAG_BUDGET_LOOPS);
   });
 });
 
