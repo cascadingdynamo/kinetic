@@ -15,7 +15,6 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
-import * as fsp from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
@@ -25,7 +24,7 @@ import {
   validateProject,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { ioOf, reasonOf, renameWithRetry, type SettingsIo, syncFolder } from "./keyed-file.js";
+import { type FileIo, ioOf, reasonOf, renameWithRetry, syncFolder } from "./keyed-file.js";
 
 let tmpCount = 0;
 
@@ -147,18 +146,19 @@ export type InverseCheck = (inverse: OperationCall) => string | null;
 export async function applyProjectOperation(
   dir: string,
   call: OperationCall,
-  ioPart: Partial<SettingsIo> = {},
+  ioPart: Partial<FileIo> = {},
   checkInverse?: InverseCheck,
   exact?: ExactBytes,
 ): Promise<ProjectWriteResult> {
+  const io = ioOf(ioPart);
   let file = join(dir, "project.json");
   try {
-    file = await fsp.realpath(file);
+    file = await io.realpath(file);
   } catch {
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, call, ioOf(ioPart), checkInverse, exact));
+  const run = before.then(() => applyNow(file, call, io, checkInverse, exact));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -171,7 +171,7 @@ export async function applyProjectOperation(
 async function applyNow(
   file: string,
   call: OperationCall,
-  io: ReturnType<typeof ioOf>,
+  io: FileIo,
   checkInverse: InverseCheck | undefined,
   exact: ExactBytes | undefined,
 ): Promise<ProjectWriteResult> {
@@ -179,7 +179,7 @@ async function applyNow(
     let bytes: Buffer;
     let text: string;
     try {
-      bytes = await fsp.readFile(file);
+      bytes = await io.readFile(file);
       text = UTF8.decode(bytes);
     } catch (e) {
       const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
@@ -234,12 +234,12 @@ async function replaceIfUnchanged(
   file: string,
   before: Buffer,
   text: Uint8Array,
-  io: ReturnType<typeof ioOf>,
+  io: FileIo,
 ): Promise<"written" | "changed" | ProjectWriteResult> {
   let mode: number;
   try {
-    mode = (await fsp.stat(file)).mode & 0o777;
-    await fsp.access(file, constants.W_OK);
+    mode = (await io.stat(file)).mode & 0o777;
+    await io.access(file, constants.W_OK);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EACCES" || code === "EPERM")
@@ -248,7 +248,7 @@ async function replaceIfUnchanged(
   }
   try {
     // the temp file goes beside it: a folder Kinetic can't write in is read-only too
-    await fsp.access(dirname(file), constants.W_OK);
+    await io.access(dirname(file), constants.W_OK);
   } catch (e) {
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "EACCES" || code === "EPERM" || code === "EROFS")
@@ -259,16 +259,16 @@ async function replaceIfUnchanged(
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {
     await io.writeFile(tmp, text);
-    await fsp.chmod(tmp, mode).catch(() => {});
+    await io.chmod(tmp, mode).catch(() => {});
     // the last look: an editor that saved meanwhile wins, and the operation runs again on its text
-    const now = await fsp.readFile(file);
+    const now = await io.readFile(file);
     if (!now.equals(before)) {
-      await fsp.rm(tmp, { force: true });
+      await io.rm(tmp);
       return "changed";
     }
     await renameWithRetry(io, tmp, file);
   } catch (e) {
-    await fsp.rm(tmp, { force: true }).catch(() => {});
+    await io.rm(tmp).catch(() => {});
     return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
   }
   await syncFolder(dirname(file));

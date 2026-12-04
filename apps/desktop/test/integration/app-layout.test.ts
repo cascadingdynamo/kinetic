@@ -20,6 +20,7 @@ import {
   typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
+import { layoutSettled } from "./layout-settled.js";
 
 const apps: AppHarness[] = [];
 const dirs: string[] = [];
@@ -77,9 +78,8 @@ const off = (a: Rect, b: Rect) =>
     no animation). */
 async function settledRect(a: AppHarness, id: string): Promise<Rect> {
   await a.whenSettled();
-  const r = (await a.ui(groupRect(id))) as Rect | null;
-  if (!r) throw new Error(`no group holds ${id}`);
-  return r;
+  const r = await layoutSettled(a, `[data-dock] .dv-groupview:has(.k-tab[data-panel="${id}"])`);
+  return { x: r.x, y: r.y, w: r.width, h: r.height };
 }
 
 async function openMenuBar(a: AppHarness, title: string) {

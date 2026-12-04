@@ -1482,6 +1482,7 @@ describe("settings import and export (plan Task 11)", () => {
       app = await launchApp({ size: [1280, 800], userDataDir: dir, settingsFile: file });
       await app.ui("window.__kineticTest.api.runCommand('app.settings.export').then(() => 0)");
       await until(app, toastText("Settings exported"));
+      await app.whenSettled(); // the toast can come before the file is flushed
       const exported = JSON.parse(readFileSync(file, "utf8"));
       expect(exported).toEqual({
         kind: "kinetic-settings",
@@ -1552,6 +1553,7 @@ describe("settings import and export (plan Task 11)", () => {
       await openDialog(app);
       await pick(app, "Export Settings");
       await until(app, said("done", "Settings exported"));
+      await app.whenSettled(); // the notice can come before the file is flushed
       expect(JSON.parse(readFileSync(file, "utf8")).values).toEqual({ [UI]: 1.25 });
       // the same message again is said again: the live region is emptied, then filled
       await app.ui(`(() => {

@@ -11,7 +11,8 @@ import type { LastSession } from "../shared/bridge.js";
 import type { Notice } from "../shared/notices.js";
 import { coreSetting, coreSettings, LANGUAGE_ID } from "../shared/settings/core.js";
 import type { AppState } from "../shared/state-schema.js";
-import { beginSystemQuit, holdWindowClose } from "./close-hold.js";
+import { REAL_IO, slowIo } from "./atomic-file.js";
+import { beginSystemQuit, closeHeld, holdWindowClose } from "./close-hold.js";
 import {
   clearFatalCrash,
   lastSession,
@@ -20,21 +21,30 @@ import {
   markRunning,
 } from "./crash-marker.js";
 import {
+  boundLogFlush,
+  type EndRun,
+  exitAfterEnd,
+  holdQuitForWrites,
+  makeEndRun,
+} from "./end-run.js";
+import {
   type BridgeHandlers,
   registerBridgeHandlers,
   type SettingsFileDialogs,
   systemSettingsFileDialogs,
 } from "./ipc.js";
-import { reportedAppVersion } from "./launch-args.js";
+import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { whenPrefsWritten } from "./project-local.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
+import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -58,7 +68,21 @@ export interface WindowAppOptions {
 
 export interface WindowApp {
   window: BrowserWindow;
-  quit(): Promise<void>;
+  /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
+  slowIoMs: number;
+  /**
+   * The session's one ending sequence (`end-run.ts`): the agents' work stopped, the last writes,
+   * the log, the clean-exit mark. Every way out runs it and adds only its exit; a restart takes
+   * it from here (`{ strict: true }` throws when a write was still running).
+   */
+  endRun: EndRun;
+  /**
+   * `endRun`, then the exit (`exitAfterEnd`), which runs whatever fails before it.
+   * `beforeExit` hears whether every settings write landed (false: one was still running at the
+   * bound) and any error of the ending, and may hold the exit until it is done (the test driver
+   * answers first).
+   */
+  quit(beforeExit?: (written: boolean, error?: unknown) => Promise<void>): Promise<void>;
 }
 
 let currentWindow: BrowserWindow | undefined;
@@ -93,9 +117,12 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   Menu.setApplicationMenu(null);
   // The languages this build has decide which language settings are valid (main and page alike).
   const localesDir = localesDirFor(dirname(fileURLToPath(import.meta.url)), o);
+  // the one file-I/O seam for the settings stores and the project writer; KINETIC_SLOW_IO slows it
+  const slowMs = slowIoMs(process.env, app.isPackaged);
+  const io = slowMs > 0 ? slowIo(REAL_IO, slowMs) : REAL_IO;
   const stores = await SettingsStores.load(
     app.getPath("userData"),
-    {},
+    io,
     (message, data) => diagnostics.log("warn", message, data),
     coreSettings(await listLocales(localesDir)),
   );
@@ -129,8 +156,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   markRunning(userData);
   app.on("will-quit", () => {
     // a locked settings file is no longer tried; its pending file waits for the next start
+    // (the clean-exit mark is endRun's, held in before-quit)
     settings.stop();
-    markCleanExit(userData);
   });
   // The system asking us to end (logout, shutdown, Ctrl+C) is a normal quit, not a crash. On
   // Windows, logoff and shutdown come as the window's session-end instead (below).
@@ -148,6 +175,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     outputRun,
     lastSession: prior,
     settingsNotices: notices,
+    io,
     getWindow: () => currentWindow,
     onCrashSeen: () => clearFatalCrash(userData),
     localesDir,
@@ -203,8 +231,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     print: (line) => process.stdout.write(`${line}\n`),
     exit: (code) =>
       smokeExit(code, {
-        flush: () => diagnostics.flush(),
-        markCleanExit: () => markCleanExit(userData),
+        end: () => endRun(),
         drain: () => new Promise<void>((resolve) => process.stdout.write("", () => resolve())),
         exit: (c) => app.exit(c),
       }),
@@ -213,6 +240,32 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
+  /**
+   * The ending's last saves (`endRun`'s second step): the window's bounds, then every settings,
+   * state and project-local write queued so far, in flight or folded, all within one bound
+   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed.
+   */
+  const finishWrites = () =>
+    finishQuitWrites({
+      saveBounds: () => saveBounds.saveNow(),
+      waits: [() => settings.whenWritten(), whenPrefsWritten],
+      log: (message, data) => diagnostics.log("warn", message, data),
+      boundMs: flushBoundMs(slowMs),
+    });
+  const endRun = makeEndRun({
+    // M3's agent work stops here first; nothing runs yet
+    stopAgents: async () => {},
+    finishWrites,
+    flushLog: () => boundLogFlush(() => diagnostics.flush()),
+    markClean: () => markCleanExit(userData),
+  });
+  holdQuitForWrites(app, () => endRun(), {
+    // a question holding the window's close cancels the quit: then nothing is ended
+    closeHeld: () => closeHeld(window),
+    // a question opened during the ending: the app runs on, so the session is running again
+    resumed: () => markRunning(userData),
+    failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+  });
   holdWindowClose(window);
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
@@ -247,12 +300,9 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   });
   return {
     window,
-    async quit() {
-      await saveBounds.flush();
-      await diagnostics.flush();
-      markCleanExit(userData);
-      app.exit(0);
-    },
+    slowIoMs: slowMs,
+    endRun,
+    quit: (beforeExit) => exitAfterEnd({ endRun, beforeExit, exit: (code) => app.exit(code) }),
   };
 }
 
@@ -310,9 +360,8 @@ function trackWindowState(
   win: BrowserWindow,
   settings: SettingsService,
   diagnostics: { log(level: "warn", msg: string, data?: Record<string, unknown>): void },
-): { flush(): Promise<void>; now(): AppState["window"] | undefined } {
+): { saveNow(): void; now(): AppState["window"] | undefined } {
   let timer: NodeJS.Timeout | undefined;
-  let pending: Promise<void> = Promise.resolve();
   const now = (): AppState["window"] | undefined => {
     if (win.isDestroyed()) return undefined;
     const b = win.getNormalBounds();
@@ -329,7 +378,7 @@ function trackWindowState(
     timer = undefined;
     const window = now();
     if (!window) return;
-    pending = settings.state.update({ window }).catch((e: unknown) => {
+    void settings.state.update({ window }).catch((e: unknown) => {
       diagnostics.log("warn", "Could not save window state", { error: String(e) });
     });
   };
@@ -350,12 +399,12 @@ function trackWindowState(
   return {
     /** The window's bounds right now, for a synchronous save (undefined once it is gone). */
     now,
-    async flush() {
+    /** A debounced save, run now; it only queues its write (the quit's flush waits for it). */
+    saveNow() {
       if (timer) {
         clearTimeout(timer);
         save();
       }
-      await pending;
     },
   };
 }

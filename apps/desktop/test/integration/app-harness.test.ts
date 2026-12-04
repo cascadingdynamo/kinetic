@@ -15,6 +15,7 @@ import {
   launchApp,
   OPEN_WAIT_MS,
   press,
+  slowDiskMismatch,
   typeText,
 } from "./app-harness.js";
 import { gpuHoldMs } from "./electron-harness.js";
@@ -60,6 +61,19 @@ async function settleOutcome(a: AppHarness) {
   );
   return { error, ms: Date.now() - t };
 }
+
+describe("slowDiskMismatch: the slow-disk canary every launch runs", () => {
+  it("fails a launch whose app ignores a KINETIC_SLOW_IO that was set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 0)).toMatch(
+      /KINETIC_SLOW_IO=400 is set but the app's file steps are not slowed/,
+    );
+  });
+  it("passes a slowed app, and any app when it isn't set", () => {
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "400" }, 400)).toBeUndefined();
+    expect(slowDiskMismatch({}, 0)).toBeUndefined();
+    expect(slowDiskMismatch({ KINETIC_SLOW_IO: "" }, 0)).toBeUndefined();
+  });
+});
 
 describe("app harness", () => {
   it("settle waits for coalesced moves", async () => {
@@ -335,6 +349,9 @@ describe("app harness", () => {
 
   it("whenSettled fails naming the work when main keeps starting more", async () => {
     const a = await start();
+    // the start's own work first (its layout save takes a while on a slow disk): the churn is
+    // then the only thing left to name
+    await a.whenSettled();
     // Each call starts as the one before it answers, so a new one is always out before the
     // harness's next look at the page comes back. (A timer left gaps: Windows' ~15.6 ms timer
     // granularity made a 20 ms interval fire about once per look, and a look with no new call

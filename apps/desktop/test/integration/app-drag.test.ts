@@ -269,6 +269,10 @@ describe.each([
   afterEach(async () => {
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
+    // nor its layout saves still running: on a slow disk they would run into the next test's
+    // bounds (the saves fold into one write behind the one in flight, but that write still takes
+    // its time)
+    await a?.whenSettled();
   });
   beforeEach(async () => {
     await reset();
@@ -916,10 +920,15 @@ describe.each([
   it("reload restores the dragged layout", async () => {
     const { at } = await aimUnderPreview();
     await release(at, "under Preview");
-    await until(
-      `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+    // the page's layout save and main's state write, then one look: on a slow disk a poll's
+    // bound ran out before the save landed
+    await a.whenSettled();
+    expect(
+      await ui<boolean>(
+        `window.kinetic.state.get().then(s => JSON.stringify(s.layout) === JSON.stringify(${L}.serialize()))`,
+      ),
       "layout saved",
-    );
+    ).toBe(true);
     const before = await ui<string>(SIG);
     // READY is already true on this page: wait for the new one (its own page token)
     const page = await ui<string>("window.__kineticTest.input.page");
