@@ -23,8 +23,11 @@ export interface ConfirmDialogProps {
   action: Text<"button">;
   /** Styles the action as the destructive one. */
   danger?: boolean | undefined;
-  /** A "Don't ask again" box under the words (only for an action that can be undone). */
-  dontAsk?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+  /** The dialog's one optional checkbox, under the words, unticked to start ("Don't ask again"
+      from `confirmEdit`; another entry point fills it with its own label). */
+  option?:
+    | { label: Text<"label">; checked: boolean; onChange: (checked: boolean) => void }
+    | undefined;
   /** The safe button, focused first (default "Cancel"; a prompt may say "Later"). */
   cancel?: Text<"button"> | undefined;
   /** While an async action runs: the action is disabled and shows these words, Cancel, Escape
@@ -43,7 +46,7 @@ export function ConfirmDialog({
   action,
   danger,
   inline,
-  dontAsk,
+  option,
   cancel,
   busy,
   onConfirm,
@@ -92,12 +95,8 @@ export function ConfirmDialog({
           {body}
         </p>
       )}
-      {dontAsk && (
-        <Checkbox
-          label={t("kit.confirm.dontAsk")}
-          checked={dontAsk.checked}
-          onChange={dontAsk.onChange}
-        />
+      {option && (
+        <Checkbox label={option.label} checked={option.checked} onChange={option.onChange} />
       )}
     </Dialog>
   );

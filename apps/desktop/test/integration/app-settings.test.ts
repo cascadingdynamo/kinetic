@@ -706,6 +706,13 @@ describe("settings dialog", () => {
       expect(await app.ui(DIALOG)).toBe(true);
       expect(await app.ui(ASKING)).toBe(true);
       expect(await app.ui(confirmFocused)).toBe(true);
+      // app-modal: a shortcut (F11, Full Screen) does nothing behind the question
+      press(app, "F11");
+      press(app, "k", ["control"]);
+      await app.settle();
+      expect(await app.ui("window.kinetic.window.isFullScreen()")).toBe(false);
+      expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui(DIALOG)).toBe(true);
       // the OS asking the window to close: held, the question brought forward, nothing answered
       await app.ui("document.querySelector('[data-confirm-ok]').focus()");
       expect(await app.closeWindow()).toBe(true);

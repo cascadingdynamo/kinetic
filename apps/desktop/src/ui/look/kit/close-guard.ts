@@ -6,6 +6,11 @@
  * `closeHeld()` first and stops if it is true. A held close never cancels or answers the question:
  * it brings the question forward (the focus goes to it), with no animation.
  *
+ * The same hold is the app's modality: while a question is open nothing else in the app is usable
+ * (`modalOpen()`: the shortcut handler and the other global key listeners stand down; the native
+ * modal dialog already blocks the pointer and the focus behind it). One place, so a second window
+ * can join it later: it would register its holds here and report them to the others.
+ *
  * Built once here, not by each caller: `confirm` registers its hold itself, and the shell tells
  * main while a hold is open (`onHeldChange`) so main holds the window's close too and sends the
  * page back a "close blocked" (`closeHeld()` again).
@@ -31,6 +36,11 @@ export function closeHeld(): boolean {
   if (!top) return false;
   top();
   return true;
+}
+
+/** True while a question is open: every shortcut and global key does nothing. */
+export function modalOpen(): boolean {
+  return holds.length > 0;
 }
 
 /** Calls `fn` when the first hold opens (true) and the last one ends (false). */

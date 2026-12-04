@@ -27,11 +27,13 @@ import type { OperationCall } from "@kinetic/project";
 import { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { isAskSettingId } from "../../../shared/settings/define.js";
+import { t } from "../../../shared/strings/index.js";
 import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
 import { getValue, listSettings } from "../../settings/registry.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
+import type { Text } from "./text.js";
 
 export type ConfirmOptions = Pick<
   ConfirmDialogProps,
@@ -69,26 +71,26 @@ function host(): Root {
 /** The open question: it keeps its own box. */
 function Question({
   options,
-  withBox,
+  optionLabel,
   open,
   onAnswer,
 }: {
   options: ConfirmOptions;
-  withBox: boolean;
+  optionLabel: Text<"label"> | undefined;
   open: boolean;
-  onAnswer: (yes: boolean, dontAsk: boolean, error?: unknown) => void;
+  onAnswer: (yes: boolean, ticked: boolean, error?: unknown) => void;
 }) {
-  const [dontAsk, setDontAsk] = useState(false);
+  const [ticked, setTicked] = useState(false);
   const [running, setRunning] = useState(false);
   const { run, busy, ...shown } = options;
   const confirmed = async () => {
-    if (!run) return onAnswer(true, dontAsk);
+    if (!run) return onAnswer(true, ticked);
     setRunning(true);
     try {
       await run();
-      onAnswer(true, dontAsk);
+      onAnswer(true, ticked);
     } catch (error) {
-      onAnswer(true, dontAsk, error ?? new Error("failed"));
+      onAnswer(true, ticked, error ?? new Error("failed"));
     }
   };
   return (
@@ -96,7 +98,9 @@ function Question({
       open={open}
       {...shown}
       busy={running ? (busy ?? shown.action) : undefined}
-      dontAsk={withBox ? { checked: dontAsk, onChange: setDontAsk } : undefined}
+      option={
+        optionLabel ? { label: optionLabel, checked: ticked, onChange: setTicked } : undefined
+      }
       onConfirm={() => void confirmed()}
       onCancel={() => onAnswer(false, false)}
     />
@@ -104,7 +108,7 @@ function Question({
 }
 
 /** Shows the question; resolves with the answer and whether the box was ticked. */
-async function show(options: ConfirmOptions, withBox: boolean) {
+async function show(options: ConfirmOptions, optionLabel?: Text<"label">) {
   const r = host();
   const key = ++asked;
   // while it is open, whatever opened it can't close; a close attempt brings it forward
@@ -113,15 +117,15 @@ async function show(options: ConfirmOptions, withBox: boolean) {
     if (!host?.contains(document.activeElement))
       host?.querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
   });
-  const answer = await new Promise<{ yes: boolean; dontAsk: boolean; error?: unknown }>(
+  const answer = await new Promise<{ yes: boolean; ticked: boolean; error?: unknown }>(
     (resolve) => {
       r.render(
         <Question
           key={key}
           options={options}
-          withBox={withBox}
+          optionLabel={optionLabel}
           open
-          onAnswer={(yes, dontAsk, error) => resolve({ yes, dontAsk, error })}
+          onAnswer={(yes, ticked, error) => resolve({ yes, ticked, error })}
         />,
       );
     },
@@ -129,7 +133,13 @@ async function show(options: ConfirmOptions, withBox: boolean) {
   release();
   // closed, so the dialog gives the focus back before the caller acts
   r.render(
-    <Question key={key} options={options} withBox={withBox} open={false} onAnswer={() => {}} />,
+    <Question
+      key={key}
+      options={options}
+      optionLabel={optionLabel}
+      open={false}
+      onAnswer={() => {}}
+    />,
   );
   return answer;
 }
@@ -144,7 +154,7 @@ function queued<T>(run: () => Promise<T>): Promise<T> {
 /** Asks `options.title`; resolves true when the action is chosen, false for anything else. */
 export function confirm(options: ConfirmOptions): Promise<boolean> {
   return queued(async () => {
-    const { yes, error } = await show(options, false);
+    const { yes, error } = await show(options);
     if (error !== undefined) throw error;
     return yes;
   });
@@ -161,9 +171,12 @@ export function confirmEdit(options: ConfirmEditOptions): Promise<boolean> {
         throw new Error(`confirmEdit: "${id}" is not a registered defineAskSetting setting`);
       if (getValue(id) === false) return applyOp(edit, by);
     }
-    const { yes, dontAsk } = await show(question, def !== undefined);
+    const { yes, ticked } = await show(
+      question,
+      def !== undefined ? t("kit.confirm.dontAsk") : undefined,
+    );
     if (!yes) return false;
-    if (dontAsk && def) await saveSetting(def, false);
+    if (ticked && def) await saveSetting(def, false);
     return applyOp(edit, by);
   });
 }

@@ -3,7 +3,7 @@
  * checks at 1280x800 and 4K. Not a product screen.
  */
 import { type ReactNode, useCallback, useRef, useState } from "react";
-import { userText } from "../../shared/strings/index.js";
+import { t, userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -652,7 +652,7 @@ export function KitShowcase({
           open
           title={u("Delete 3 clips?")}
           action={u("Delete")}
-          dontAsk={{ checked: dontAsk, onChange: setDontAsk }}
+          option={{ label: t("kit.confirm.dontAsk"), checked: dontAsk, onChange: setDontAsk }}
           onConfirm={() => {}}
           onCancel={() => {}}
         />

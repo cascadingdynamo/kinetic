@@ -45,6 +45,7 @@ import {
   SearchIcon,
 } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
+import { modalOpen } from "../look/kit/close-guard.js";
 import { confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
@@ -142,6 +143,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (modalOpen()) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== "KeyF") return;
       const input = search.current;
       if (!input) return;
