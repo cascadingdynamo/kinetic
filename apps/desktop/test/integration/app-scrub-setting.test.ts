@@ -4,7 +4,7 @@
  * never move. The step commands scrub with the ruler gone.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, tabInto } from "./app-harness.js";
 
 let app: AppHarness | undefined;
 afterEach(async () => {
@@ -37,6 +37,8 @@ describe("the Show Time Ruler setting", () => {
     await a.waitFor("document.querySelector('[data-preview-canvas]')?.dataset.shown === '0'", {
       label: "the preview drew",
     });
+    // the settings have loaded, so "off" is what was read, not the default before the read (#149)
+    await a.whenSettled();
     expect(await present(a)).toBe(false);
     const hidden = { controls: await controls(a), view: await rect(a, ".k-preview-viewport") };
 
@@ -61,10 +63,31 @@ describe("the Show Time Ruler setting", () => {
     const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
     app = a;
     await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "the project loaded" });
+    await a.whenSettled();
     expect(await present(a)).toBe(false);
     await a.ui(`window.__kineticTest.api.runCommand("playback.stepForward").then(() => 0)`);
     await a.waitFor(`${STORE}.playback.frame === 1`, { label: "stepped" });
     await a.ui(`window.__kineticTest.api.runCommand("playback.end").then(() => 0)`);
     await a.waitFor(`${STORE}.playback.frame === 449`, { label: "at the end" });
+  });
+
+  it("moves the keyboard to the Preview panel when the ruler goes while it has the focus", async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    app = a;
+    await a.waitFor(`${STORE}.project?.name === "hello-short"`, { label: "the project loaded" });
+    await a.whenSettled();
+    await setRuler(a, true);
+    await a.waitFor("document.querySelector('[data-scrub]') !== null", {
+      label: "the ruler shows",
+    });
+    await tabInto(a, "[data-scrub]");
+    expect(await a.ui("document.activeElement.getAttribute('role')")).toBe("slider");
+    await setRuler(a, false);
+    await a.waitFor("document.querySelector('[data-scrub]') === null", { label: "the ruler goes" });
+    await a.waitFor(
+      "(() => { const e = document.activeElement, bar = document.querySelector('[data-transport-bar]'); return e !== document.body && !!bar && (e.contains(bar) || bar.contains(e)); })()",
+      { label: "the focus is in the Preview panel, not on the page" },
+    );
+    expect(await a.errors()).toEqual([]);
   });
 });
