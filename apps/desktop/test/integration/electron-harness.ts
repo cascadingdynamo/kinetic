@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 // @ts-expect-error plain .mjs script
 import * as distUse from "../../bin/dist-use.mjs";
+import { assertTestDisplay } from "./display-guard.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 /** Says so when apps/desktop/dist changed since the run's build (bin/dist-use.mjs); else "". */
@@ -227,6 +228,8 @@ export async function startDriver(
     ownedDirs?: string[];
   } = {},
 ): Promise<Driver> {
+  // no Electron window on the real screen, however the test was started (issue #154)
+  assertTestDisplay();
   buildOnce();
   const electron = createRequire(import.meta.url)("electron") as unknown as string;
   // A test may pass its own diagnostics folder (to keep it across launches); then it also owns it.
