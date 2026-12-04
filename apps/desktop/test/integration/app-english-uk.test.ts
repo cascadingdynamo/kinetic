@@ -130,6 +130,16 @@ describe("English (UK)", () => {
     // the setting applies after a restart: the running window is still US English
     press(first, "Escape");
     await first.waitFor("!document.querySelector('[data-settings]')");
+    // closing Settings asks to restart now; Later (Esc) keeps this run as it is
+    await first.waitFor("!!document.querySelector('[data-confirm-host] dialog[open]')", {
+      label: "the restart question",
+    });
+    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    press(first, "Escape");
+    await first.waitFor("!document.querySelector('[data-confirm-host] dialog[open]')", {
+      label: "the restart question closed",
+    });
+    await first.waitFor(ANIMATIONS_DONE, { label: "the question finished closing" });
     expect((await tabMenu(first)).labels).toContain("Maximize");
     await stop(first);
 
