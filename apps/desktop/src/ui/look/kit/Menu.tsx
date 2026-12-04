@@ -1,6 +1,7 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
- * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs, Escape or
+ * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs (once: held,
+ * they do not repeat), Escape or
  * Tab closes; the first item takes focus on open and focus returns to the opener on close.
  * A click outside closes it. Choosing any item closes it, a check item too.
  * A disabled item stays in the arrow order and takes focus (`aria-disabled`), so a screen reader
@@ -42,8 +43,9 @@ import {
   useState,
 } from "react";
 import { CheckIcon, CloseIcon, IconSizeProvider } from "../icons.js";
-import { focusModality, lastModality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, lastModality } from "./focus-modality.js";
 import { Kbd } from "./Kbd.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 
@@ -203,7 +205,8 @@ export function Menu({
     } else el.focus();
     return () => {
       // Reached as it was before: a button clicked to open the menu still lets Space play.
-      if (!document.activeElement || el.contains(document.activeElement)) restoreFocus(opener, how);
+      if (!document.activeElement || el.contains(document.activeElement))
+        giveFocusBack(opener, how);
     };
   }, [placed, inline]);
 
@@ -222,6 +225,12 @@ export function Menu({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     setKeys(true);
+    // A held Enter or Space chooses once: its repeats (and their keypresses) do nothing, so they
+    // can't run the item again or reach what the focus lands on after the menu closes.
+    if ((e.key === "Enter" || e.key === " ") && e.repeat) {
+      e.preventDefault();
+      return;
+    }
     const el = ref.current;
     if (!el) return;
     const list = menuItems(el);
@@ -380,6 +389,9 @@ function MenuItem({ item, onClose }: { item: MenuItemEntry; onClose: () => void 
       }}
       onClick={() => {
         if (item.disabled) return;
+        // A held Enter that chose it ends here: its repeats must not reach the opener the focus
+        // goes back to (they would open the menu again)
+        endHeldKeystrokes();
         onClose();
         item.onSelect();
       }}

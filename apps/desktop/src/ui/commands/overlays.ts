@@ -43,6 +43,10 @@ export function setOverlay(o: Exclude<Overlay, "value">): void {
 export function toggleOverlay(o: Exclude<Overlay, null | "value">): void {
   setOverlay(current === o ? null : o);
 }
+/** The open overlay, outside React. */
+export function getOverlay(): Overlay {
+  return current;
+}
 export function useOverlay(): Overlay {
   return useSyncExternalStore(subscribe, () => current);
 }

@@ -9,12 +9,23 @@ import { CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineSetting } from "../../src/shared/settings/define.js";
 import type { AnySettingDef } from "../../src/shared/settings/types.js";
 import { setLocale } from "../../src/shared/strings/index.js";
-import { getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
-import { getCommands, isAvailable, runCommand } from "../../src/ui/commands/registry.js";
+import { getOverlay, getSettingsTarget, setOverlay } from "../../src/ui/commands/overlays.js";
+import {
+  getCommands,
+  isAvailable,
+  runCommand,
+  searchCommands,
+} from "../../src/ui/commands/registry.js";
 import { createKineticApi } from "../../src/ui/extension-api/host.js";
 import { registerSettingCommands, settingCommandId } from "../../src/ui/settings/palette.js";
-import { loadSettings, registerSetting } from "../../src/ui/settings/registry.js";
+import {
+  listSections,
+  listSettings,
+  loadSettings,
+  registerSetting,
+} from "../../src/ui/settings/registry.js";
 import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
+import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 
 const UI_SCALE = "kinetic.appearance.uiScale";
 const LANGUAGE = "kinetic.appearance.language";
@@ -189,6 +200,36 @@ describe("a palette entry per setting", () => {
     await runCommand(settingCommandId(UI_SCALE));
     expect(getSettingsTarget()).toEqual({ settingId: UI_SCALE });
   });
+
+  it.each([false, true])(
+    "every entry (project open: %s): its title finds it first, and it opens Settings on its section",
+    async (open) => {
+      projectOpen = open;
+      const shown = entries().filter(isAvailable);
+      expect(shown.length).toBeGreaterThan(0);
+      for (const c of shown) {
+        const id = c.id.slice(settingCommandId("").length);
+        // typed as shown, the title picks the entry: Enter runs it
+        expect(searchCommands(c.title.toLowerCase())[0]?.id, c.title).toBe(c.id);
+        setOverlay("palette");
+        await runCommand(c.id);
+        expect(getOverlay(), id).toBe("settings");
+        expect(getSettingsTarget()).toEqual({ settingId: id });
+        const def = listSettings().find((d) => d.id === id);
+        const view = openView(getSettingsTarget(), projectOpen, listSettings());
+        expect(view.section, id).toBe(def?.section);
+        // its section shows its row
+        const section = tabView(view.tab, listSections(view.tab), listSettings()).find(
+          (s) => s.section.id === view.section,
+        );
+        expect(
+          section?.rows.some((d) => d.id === id),
+          id,
+        ).toBe(true);
+        setOverlay(null);
+      }
+    },
+  );
 
   it("follows the registrations: an extension's setting comes and goes", () => {
     const api = createKineticApi("acme", { copyText: async () => {} });

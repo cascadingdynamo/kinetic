@@ -8,7 +8,10 @@ import { t, userText } from "../../shared/strings/index.js";
 import { useOverlay } from "../commands/overlays.js";
 import { Palette } from "../commands/Palette.js";
 import { ShortcutList } from "../commands/ShortcutList.js";
+import { layout } from "../layout/api.js";
 import { KitShowcase, KitStatus } from "../look/KitShowcase.js";
+import { focusTopDialog } from "../look/kit/Dialog.js";
+import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
 import { QuickValue } from "../values/QuickValue.js";
@@ -38,6 +41,13 @@ export function App({ menuBar, children }: AppProps) {
 
   // The setup, with the project connection (the smoke "shell mounted" signal) last.
   useEffect(() => startShell(toast), [toast]);
+  // Where the keyboard goes when focus would otherwise land on the page itself (the opener is
+  // gone, or was nothing: a dialog run from the palette, whose field is gone when it closes): the
+  // topmost open dialog, the active panel, else the main region.
+  useEffect(
+    () => setFocusFallback(() => focusTopDialog() || layout.focusActivePanel() || focusMain()),
+    [],
+  );
 
   return (
     <div className="k-app">
@@ -97,4 +107,27 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   return hash;
+}
+
+/**
+ * Puts the keyboard on the main region (the dock area, or the start screen): never the body. It
+ * is focusable only while it holds the focus (until the focus moves on in the page): a lasting tabindex would let a click on its empty
+ * background take the focus too (and a focused region is not where Space plays from a click).
+ */
+function focusMain(): boolean {
+  const main = document.querySelector<HTMLElement>("main.k-dock");
+  if (!main) return false;
+  if (!main.hasAttribute("tabindex")) {
+    main.tabIndex = -1;
+    // gone once the focus moves on inside the page; kept while the window is away (the focus
+    // comes back to it when the window does)
+    const off = (e: FocusEvent) => {
+      if (e.relatedTarget === null) return;
+      main.removeAttribute("tabindex");
+      main.removeEventListener("focusout", off);
+    };
+    main.addEventListener("focusout", off);
+  }
+  main.focus({ preventScroll: true });
+  return document.activeElement === main;
 }

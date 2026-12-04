@@ -14,6 +14,7 @@ import {
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
   launchApp,
+  press,
   tabInto,
 } from "./app-harness.js";
 
@@ -26,11 +27,6 @@ afterEach(async () => {
 const STORE = "window.__kineticPreview.store.getState()";
 const playing = (a: AppHarness) => a.ui(`${STORE}.playback.playing`);
 
-function key(a: AppHarness, keyCode: string) {
-  a.input({ type: "keyDown", keyCode });
-  if (keyCode === "Space") a.input({ type: "char", keyCode: " " });
-  a.input({ type: "keyUp", keyCode });
-}
 async function click(a: AppHarness, sel: string) {
   const c =
     (await a.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
@@ -47,9 +43,9 @@ async function click(a: AppHarness, sel: string) {
 async function spacePlays(a: AppHarness) {
   await a.ui("window.__focus = document.activeElement; true");
   expect(await playing(a)).toBe(false);
-  key(a, "Space");
+  press(a, "Space");
   await vi.waitFor(async () => expect(await playing(a)).toBe(true), { timeout: INPUT_WAIT_MS });
-  key(a, "Space");
+  press(a, "Space");
   await vi.waitFor(async () => expect(await playing(a)).toBe(false), { timeout: INPUT_WAIT_MS });
   expect(await a.ui("document.activeElement === window.__focus")).toBe(true);
 }
@@ -76,7 +72,7 @@ describe("Space with keyboard focus on something Space means nothing to", () => 
     await a.ui(`${STORE}.setFrame(10)`);
     await spacePlays(a);
     await a.ui(`${STORE}.setFrame(10)`);
-    key(a, "Right");
+    press(a, "Right");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.frame`)).toBe(11), {
       timeout: INPUT_WAIT_MS,
     });
@@ -118,15 +114,13 @@ describe("Space after a mouse click on a kit control", () => {
     expect(await state()).toBe(after);
 
     // By keyboard (Shift+Tab away and Tab back): Space flips it and does not play.
-    a.input({ type: "keyDown", keyCode: "Tab", modifiers: ["shift"] });
-    a.input({ type: "keyUp", keyCode: "Tab", modifiers: ["shift"] });
-    a.input({ type: "keyDown", keyCode: "Tab" });
-    a.input({ type: "keyUp", keyCode: "Tab" });
+    press(a, "Tab", ["shift"]);
+    press(a, "Tab");
     await a.settle();
     expect(
       await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(sw)})`),
     ).toBe(true);
-    key(a, "Space");
+    press(a, "Space");
     await vi.waitFor(async () => expect(await state()).not.toBe(after), { timeout: INPUT_WAIT_MS });
     expect(await playing(a)).toBe(false);
   });
@@ -163,8 +157,7 @@ describe("Space after a mouse click on a kit control", () => {
 describe("dialogs", () => {
   it("in an open dialog, Space does not play, whatever has the focus", async () => {
     const a = await open();
-    a.input({ type: "keyDown", keyCode: ",", modifiers: ["control"] });
-    a.input({ type: "keyUp", keyCode: ",", modifiers: ["control"] });
+    press(a, ",", ["control"]);
     await a.waitFor("!!document.querySelector('dialog[open] .k-dialog-title')", {
       label: "Settings opened",
     });
@@ -172,7 +165,7 @@ describe("dialogs", () => {
     await a.waitFor(ANIMATIONS_DONE, { label: "the dialog finished opening" });
     // A pointer press inside the dialog: nothing in it was focused by keyboard since.
     await click(a, "dialog[open] .k-dialog-title");
-    key(a, "Space");
+    press(a, "Space");
     await a.settle();
     expect(await a.ui("!!document.querySelector('dialog[open]')")).toBe(true);
     expect(await playing(a)).toBe(false);
@@ -189,7 +182,7 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     });
     await click(a, opener);
     await a.waitFor("!!document.querySelector('dialog:modal')", { label: "the dialog opened" });
-    key(a, "Escape");
+    press(a, "Escape");
     await a.waitFor("!document.querySelector('dialog:modal')", { label: "the dialog closed" });
     expect(
       await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(opener)})`),
@@ -209,7 +202,7 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     });
     await click(a, opener);
     await a.waitFor(`${expanded} === 'true'`, { label: "the menu opened" });
-    key(a, "Escape");
+    press(a, "Escape");
     await a.waitFor(`${expanded} === 'false'`, { label: "the menu closed" });
     expect(
       await a.ui(`document.activeElement === document.querySelector(${JSON.stringify(opener)})`),
@@ -230,11 +223,11 @@ describe("focus given back keeps how it was reached (reached with the mouse: Spa
     await a.ui(`document.querySelector(${JSON.stringify(loopButton)}).focus(), true`);
     expect(await a.ui(isLoopButton)).toBe(true);
     const loopBefore = await loop();
-    key(a, "G");
+    press(a, "G");
     await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
       label: "the frame editor opened",
     });
-    key(a, "Enter");
+    press(a, "Enter");
     await a.waitFor(isLoopButton, { label: "focus went back to the Loop button" });
     await spacePlays(a);
     expect(await loop()).toBe(loopBefore);

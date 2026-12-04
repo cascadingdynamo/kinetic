@@ -2,7 +2,13 @@
  * Dialog: a modal sheet for a focused task (settings, crash report, shortcut list). Built on the
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
- * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
+ * then (a button clicked to open it still lets Space play after Esc closes it). When focus would
+ * otherwise land on the page itself (the opener is gone, or was nothing), it goes to the shell's
+ * fallback instead (`giveFocusBack`: the topmost open dialog, the active panel, else the main
+ * region). An element marked `data-autofocus` gets focus first.
+ * The rest of a keystroke under way when it opens or closes (its keypress, repeats, keyup) does
+ * not act in it or on the opener (`keystroke.ts`): a dialog opened by Enter is not also answered by
+ * that Enter, and the Enter that closes it does not click the button the focus returns to.
  * `lightDismiss` (the quick value box) also closes on a press outside the sheet. `bare` (the
  * quick value box too) has no header: no title bar and no close X; `title` is then its accessible
  * name only, and Esc or a light dismiss close it.
@@ -14,8 +20,9 @@
 import { type ReactNode, useEffect, useId, useRef } from "react";
 import { t } from "../../../shared/strings/index.js";
 import { CloseIcon } from "../icons.js";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
 import { IconButton } from "./IconButton.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import type { Text } from "./text.js";
 
 export interface DialogProps {
@@ -51,6 +58,36 @@ export interface DialogProps {
   /** An action is running: announced as busy, and the focus is kept inside (on the dialog
       itself when the control that had it is now disabled). */
   busy?: boolean;
+}
+
+/** How many dialogs have been shown: each one's `data-open-order`. */
+let shown = 0;
+
+/** What can take the focus in a dialog when nothing is marked `data-autofocus`. */
+const TABBABLE =
+  "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+/**
+ * Puts the keyboard in the topmost open modal dialog (the one shown last): its `data-autofocus`
+ * control, else its first control, else the dialog itself. For the shell's focus fallback: a
+ * dialog over another closes and what opened it is gone, so the one underneath takes the focus.
+ * Returns whether one took it.
+ */
+export function focusTopDialog(root: ParentNode = document): boolean {
+  let top: HTMLDialogElement | undefined;
+  for (const d of root.querySelectorAll<HTMLDialogElement>("dialog[open]"))
+    if (
+      d.matches(":modal") &&
+      Number(d.dataset.openOrder ?? 0) >= Number(top?.dataset.openOrder ?? -1)
+    )
+      top = d;
+  if (!top) return false;
+  const target =
+    top.querySelector<HTMLElement>("[data-autofocus]") ??
+    top.querySelector<HTMLElement>(TABBABLE) ??
+    top;
+  target.focus({ preventScroll: true });
+  return top.contains(document.activeElement);
 }
 
 export function Dialog({
@@ -98,17 +135,25 @@ export function Dialog({
     if (!d || inline) return;
     if (open && !d.open) {
       opener.current = { el: document.activeElement, how: focusModality(document.activeElement) };
+      // The key that opened it (Enter in the palette, a shortcut) ends outside: its keypress
+      // would otherwise click the button focused below (Settings' Done closed Settings at once).
+      endHeldKeystrokes();
       d.showModal();
+      // the order dialogs were shown in: the last is on top (the top layer is not DOM order)
+      d.dataset.openOrder = String(++shown);
       // Focus starts on the safe, closing action, not the close X.
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
     if (!open && d.open) {
+      // The key that closed it (Enter in its field, Escape) ends here too: its keypress or keyup
+      // must not activate the opener the focus goes back to.
+      endHeldKeystrokes();
       d.close();
       // The browser puts focus back on the opener (or nowhere); unless something else took it,
       // the opener gets it back as it was reached.
       const now = document.activeElement;
       if (now === null || now === document.body || now === opener.current.el)
-        restoreFocus(opener.current.el, opener.current.how);
+        giveFocusBack(opener.current.el, opener.current.how);
       opener.current = { el: null, how: undefined };
     }
   }, [open, inline]);

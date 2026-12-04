@@ -12,10 +12,12 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   newProfileDir,
+  press,
   RECORD_STRIP,
   STRIP_FRAMES,
   STRIP_NOW,
   shiftedFrames,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -28,14 +30,6 @@ afterEach(async () => {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = (a: AppHarness, js: string) => a.waitFor(js);
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
-function type(a: AppHarness, text: string) {
-  for (const ch of text) press(a, ch);
-}
 function dblclick(a: AppHarness, x: number, y: number) {
   for (const clickCount of [1, 2]) {
     a.input({ type: "mouseDown", x, y, button: "left", clickCount });
@@ -131,10 +125,8 @@ async function focusByKeys(a: AppHarness, label: string) {
 /** Picks a menu item with the keyboard: arrows down to it, then Enter. */
 async function chooseByKeys(a: AppHarness, label: string) {
   await focusByKeys(a, label);
-  // a button acts on Enter's keypress, which the char event makes
-  a.input({ type: "keyDown", keyCode: "Return" });
-  a.input({ type: "char", keyCode: "Return" });
-  a.input({ type: "keyUp", keyCode: "Return" });
+  // a button acts on Enter's keypress, which press sends
+  press(a, "Enter");
 }
 /** Clicks a menu item with the mouse, at its centre. */
 async function clickMenuItemWithMouse(a: AppHarness, label: string) {
@@ -411,6 +403,7 @@ describe.each([
     await a.ui(
       `document.querySelector('[data-dock] .k-tab[data-panel="timeline"]').closest('.dv-tab').focus()`,
     );
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Delete" });
     for (let i = 0; i < 4; i++)
       a.input({ type: "keyDown", keyCode: "Delete", modifiers: ["isautorepeat"] });
@@ -835,7 +828,7 @@ describe.each([
     await until(a, "!document.querySelector('[role=menu]')");
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "move panel");
+    typeText(a, "move panel");
     await a.settle();
     expect(
       await a.ui(
@@ -857,7 +850,7 @@ describe.each([
     expect(await a.ui(`${L}.openPanels().length`)).toBeGreaterThan(1);
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "move panel");
+    typeText(a, "move panel");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Inspector"]')`);
@@ -873,10 +866,8 @@ describe.each([
     const open = await a.ui(`${L}.openPanels().sort().join()`);
     await focusByKeys(a, "Close Others");
     expect(await a.ui("document.activeElement.getAttribute('aria-disabled')")).toBe("true");
-    a.input({ type: "keyDown", keyCode: "Return" });
-    a.input({ type: "char", keyCode: "Return" });
-    a.input({ type: "keyUp", keyCode: "Return" });
-    press(a, " ");
+    press(a, "Enter");
+    press(a, "Space");
     await a.settle();
     expect(await a.ui("!!document.querySelector('[role=menu]')")).toBe(true);
     expect(await a.ui(`${L}.openPanels().sort().join()`)).toBe(open);
@@ -950,7 +941,7 @@ describe.each([
     await a.ui(`${L}.showPanel("timeline")`);
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "move panel");
+    typeText(a, "move panel");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
@@ -1021,9 +1012,7 @@ describe.each([
     await a.settle();
     const focus = (await a.ui(GRID)) as string;
     expect(focus).not.toBe(edit);
-    a.input({ type: "keyDown", keyCode: "Return" });
-    a.input({ type: "char", keyCode: "Return" });
-    a.input({ type: "keyUp", keyCode: "Return" });
+    press(a, "Enter");
     await a.settle();
     expect(await a.ui(GRID)).toBe(focus);
     press(a, "B", ["control"]);
@@ -1046,7 +1035,7 @@ describe.each([
     await a.ui(`${L}.showPanel("timeline")`);
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "move panel");
+    typeText(a, "move panel");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Timeline"]')`);
@@ -1079,7 +1068,7 @@ describe.each([
     await a.ui(`${L}.showPanel("checks")`);
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "move panel");
+    typeText(a, "move panel");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     await until(a, `!!document.querySelector('[role=menu][aria-label="Move Live Checks"]')`);
@@ -1141,7 +1130,7 @@ describe.each([
     press(a, "Escape");
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "show late");
+    typeText(a, "show late");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
     const TAB = `!!document.querySelector('.k-tab[data-panel="t.late"]')`;
@@ -1195,7 +1184,7 @@ describe.each([
     await openMenuBar(a, "Layout");
     await clickMenuItem(a, "Save Layout Preset…");
     await until(a, "document.activeElement?.tagName === 'INPUT'");
-    type(a, "Mine");
+    typeText(a, "Mine");
     press(a, "Enter");
     await until(a, "!document.querySelector('dialog[open]')");
     await until(
@@ -1219,7 +1208,7 @@ describe.each([
       a.ui(
         `(() => { const b = ${SAVE}.getBoundingClientRect(), n = ${NOTE}.getBoundingClientRect(); return { text: ${SAVE}.innerText.trim(), hint: ${NOTE}.textContent, w: b.width, x: b.x, nh: n.height, ny: n.y }; })()`,
       ) as Promise<{ text: string; hint: string; w: number; x: number; nh: number; ny: number }>;
-    type(a, "Min");
+    typeText(a, "Min");
     await until(a, `document.querySelector('[data-save-preset] input').value === "Min"`);
     // measured once the dialog has stopped moving: its opening motion shifts every box a little
     await until(
@@ -1229,7 +1218,7 @@ describe.each([
     const fresh = await look();
     expect(fresh.text).toBe("Save");
     expect(fresh.hint).toBe("");
-    type(a, "e");
+    typeText(a, "e");
     await until(a, `${SAVE}.innerText.trim() === "Replace"`);
     const same = await look();
     expect(same.hint).toBe("Replaces the saved “Mine” layout.");
@@ -1410,7 +1399,7 @@ describe.each([
     );
     press(a, "K", ["control"]);
     await until(a, "!!document.querySelector('[data-palette]')");
-    type(a, "show crashy");
+    typeText(a, "show crashy");
     await until(a, "document.querySelectorAll('[data-palette] [role=option]').length >= 1");
     press(a, "Enter");
   }
@@ -1470,10 +1459,8 @@ describe.each([
       await a.settle();
     }
     expect(await a.ui(`document.activeElement === ${TRY_AGAIN}`)).toBe(true);
-    // a native button activates on the keypress that follows keyDown, so send the char too
-    a.input({ type: "keyDown", keyCode: "Enter" });
-    a.input({ type: "char", keyCode: "\r" });
-    a.input({ type: "keyUp", keyCode: "Enter" });
+    // a native button activates on the keypress that follows keyDown (press sends it)
+    press(a, "Enter");
     await until(a, `!${CRASH}`);
   });
 
@@ -1496,7 +1483,7 @@ describe.each([
       await until(a, `!!${CHECKS_HOST}`);
       press(a, "K", ["control"]);
       await until(a, "!!document.querySelector('[data-palette]')");
-      type(a, "show live checks");
+      typeText(a, "show live checks");
       await until(
         a,
         "document.querySelector('[data-palette] [role=option]')?.textContent.includes('Live Checks')",

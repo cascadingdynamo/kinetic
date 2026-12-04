@@ -9,7 +9,7 @@ import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { formatShortcut } from "../commands/keys.js";
 import { isTextEntry } from "../commands/registry.js";
 import { notifyAll } from "../listeners.js";
-import { lastModality } from "../look/kit/focus-modality.js";
+import { isParkedFocus, lastModality } from "../look/kit/focus-modality.js";
 import { screenChanged, setOnScreenQuery } from "../panels/on-screen.js";
 import { PanelErrorBoundary } from "../panels/PanelErrorBoundary.js";
 import { getPanel, getPanels, minOf, subscribePanels, tabBadgeOf } from "../panels/registry.js";
@@ -214,16 +214,28 @@ function focusPanel(id: string): void {
       !!host?.isConnected && host.getClientRects().length > 0 && host.childElementCount > 0;
     if (from === null && !modal()) from = document.activeElement; // where the dialog put it back
     const now = document.activeElement;
-    if (from !== null && now !== from && now !== document.body && !host?.contains(now)) return;
-    if (host && drawn && !modal()) {
-      const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
-      if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
-      target.focus({ preventScroll: true });
-      if (document.activeElement === target) return;
-    }
+    // moved by the user: not where it was, the page itself, a parked focus or the panel
+    if (
+      from !== null &&
+      now !== from &&
+      now !== document.body &&
+      !isParkedFocus(now) &&
+      !host?.contains(now)
+    )
+      return;
+    if (host && drawn && !modal() && focusHost(host)) return;
     if (tries > 0) requestAnimationFrame(() => attempt(tries - 1));
   };
   attempt(30);
+}
+
+/** Puts the keyboard in a panel's host: its first `[data-autofocus]`, else the host itself (made
+    focusable with tabIndex -1). Returns whether it took the focus. */
+function focusHost(host: HTMLElement): boolean {
+  const target = host.querySelector<HTMLElement>("[data-autofocus]") ?? host;
+  if (target === host && !host.hasAttribute("tabindex")) host.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
 }
 
 function renderPanel(panelId: string, el: HTMLElement, visibility: PanelVisibility): () => void {
@@ -814,6 +826,16 @@ export const layout = {
       );
     };
     go(30);
+  },
+
+  /** Puts the keyboard in the active panel, as showing it does; false when none is shown or can
+      take it (no project: the dock is inert). Where a closing dialog sends the keyboard when what
+      opened it is gone. */
+  focusActivePanel(): boolean {
+    const id = dock?.api.activePanel?.id;
+    const host = id ? hosts.get(id) : undefined;
+    if (!host?.isConnected || host.getClientRects().length === 0) return false;
+    return focusHost(host);
   },
 
   /** Can Move tab left (-1) / right (+1) move a shown tab now? */

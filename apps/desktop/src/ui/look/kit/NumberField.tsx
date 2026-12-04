@@ -85,8 +85,11 @@ export function NumberField({
           onChange={(e) => setText(e.target.value)}
           onBlur={() => commit(text)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") commit(text);
-            else if (e.key === "Escape") setText(String(value));
+            if (e.key === "Enter") {
+              // a cancelled keydown sends no keypress: the Enter that commits acts once
+              e.preventDefault();
+              commit(text);
+            } else if (e.key === "Escape") setText(String(value));
             else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
               e.preventDefault();
               const base = parseNumber(text) ?? value;

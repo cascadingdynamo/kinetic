@@ -13,8 +13,10 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
+  type KeyModifier,
   launchApp,
   OPEN_WAIT_MS,
+  press,
   tabInto,
 } from "./app-harness.js";
 
@@ -26,12 +28,6 @@ afterEach(async () => {
 
 const STORE = "window.__kineticPreview.store.getState()";
 
-type Mod = "shift" | "control";
-function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 /** Waits until the page has drawn `n` more animation frames (playback advances on them). */
 const pageFrames = (a: AppHarness, n: number) =>
@@ -99,6 +95,7 @@ describe("playback", () => {
 
   it("holding → keeps stepping (key auto-repeat)", async () => {
     const a = await open();
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Right" });
     for (let i = 0; i < 4; i++)
       a.input({ type: "keyDown", keyCode: "Right", modifiers: ["isautorepeat"] });
@@ -378,7 +375,7 @@ describe("the scrub bar and the time format", () => {
       ["Left", [], 100],
       ["End", [], 449],
       ["Home", [], 0],
-    ] as [string, Mod[], number][]) {
+    ] as [string, KeyModifier[], number][]) {
       press(a, key, mods);
       await a.waitFor(`${STORE}.playback.frame === ${want}`, { label: `${key} gives ${want}` });
     }
@@ -403,19 +400,23 @@ describe("the scrub bar and the time format", () => {
 
   /**
    * The time's width against the room it holds for the chosen format: its reserved characters
-   * (`--k-timecode-ch`, timeChars for the last frame) times 1ch in its own font (a probe inside
-   * it), both read in the page.
+   * (`--k-timecode-ch`, timeChars for the last frame) and the width of a probe inside it that is
+   * sized by the same expression as the time (`calc(chars * 1ch)`, in the time's own font), so
+   * both are rounded to the layout grid the same way. (Measuring one `1ch` and multiplying by
+   * the characters leaves up to a layout unit's rounding times the characters, which differs
+   * from one machine's font to the next.)
    */
   const timeRoom = (a: AppHarness) =>
     a.ui(`(() => {
       const el = document.querySelector("[data-timecode]");
       const probe = document.createElement("span");
-      probe.style.cssText = "position:absolute;visibility:hidden;width:1ch";
-      el.appendChild(probe); // in the time's own font
-      const ch = probe.getBoundingClientRect().width;
+      probe.style.cssText =
+        "position:absolute;visibility:hidden;width:calc(var(--k-timecode-ch) * 1ch)";
+      el.appendChild(probe); // in the time's own font, with its --k-timecode-ch
+      const reserved = probe.getBoundingClientRect().width;
       probe.remove();
       const chars = Number(getComputedStyle(el).getPropertyValue("--k-timecode-ch"));
-      return { chars, width: el.getBoundingClientRect().width, reserved: chars * ch };
+      return { chars, width: el.getBoundingClientRect().width, reserved };
     })()`) as Promise<{ chars: number; width: number; reserved: number }>;
 
   // Changing the time format is a deliberate settings change, not something done mid-use: the
@@ -528,9 +529,7 @@ describe.skipIf(!shots)("preview screenshots", () => {
       await a.ui(`${STORE}.setSafeZones({ set: "tiktok" })`);
       await save("safe-zones");
       await a.ui(`${STORE}.setSafeZones({ set: null })`);
-      a.input({ type: "keyDown", keyCode: "G" });
-      a.input({ type: "char", keyCode: "G" });
-      a.input({ type: "keyUp", keyCode: "G" });
+      press(a, "G");
       await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
         label: "the frame editor opened",
       });

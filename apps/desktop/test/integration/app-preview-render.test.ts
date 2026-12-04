@@ -12,7 +12,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import { afterAll, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
 import { buildOnce, removeTestDir } from "./electron-harness.js";
 
 const desktopDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -195,7 +195,7 @@ describe("preview zoom and pan (kit Viewport)", () => {
     await a.settle();
     const dragging = await look();
     expect(dragging.stage.x).toBeCloseTo(panned.stage.x + 60 / k, 0);
-    a.input({ type: "keyDown", keyCode: "Escape" });
+    press(a, "Escape");
     await a.settle();
     a.release([wx + 60, wy + 40]);
     await a.settle();
@@ -257,10 +257,8 @@ describe("preview zoom and pan (kit Viewport)", () => {
       `document.querySelector("[data-preview-canvas]")?.getBoundingClientRect().width > 0`,
     );
     const look = async () => (await a.ui(LOOK)) as Look;
-    const key = (keyCode: string, modifiers: ("control" | "shift")[] = []) => {
-      a.input({ type: "keyDown", keyCode, modifiers });
-      a.input({ type: "keyUp", keyCode, modifiers });
-    };
+    const key = (keyCode: string, modifiers: ("control" | "shift")[] = []) =>
+      press(a, keyCode, modifiers);
     // nothing focused that takes keys: the keys are the app's
     await a.ui(`(document.activeElement?.blur?.(), 0)`);
     await a.ui(`(window.__kineticPreview.store.getState().setZoom("fit"), 0)`);

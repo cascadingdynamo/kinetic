@@ -49,7 +49,8 @@ import {
 import { t } from "../../../shared/strings/index.js";
 import { motionMs } from "../motion.js";
 import { errorTip } from "./error-tip.js";
-import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
+import { focusModality, giveFocusBack, type Modality } from "./focus-modality.js";
+import { endHeldKeystrokes } from "./keystroke.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import {
   BOX_SCRUB_PX,
@@ -253,6 +254,8 @@ function InlineNumberReadout({
       return;
     }
     open.current = true;
+    // The key that opened it (G, Enter) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
     // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
     // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
     if (cued && motionMs("--k-dur") > 0) {
@@ -297,7 +300,7 @@ function InlineNumberReadout({
     if (!editing) {
       const to = refocus.current;
       refocus.current = null;
-      if (to) restoreFocus(to.el, to.how);
+      if (to) giveFocusBack(to.el, to.how);
       return;
     }
     input.current?.focus();
@@ -454,6 +457,8 @@ function InlineNumberField(props: InlineNumberFieldProps) {
 
   const openTyping = () => {
     if (disabled) return;
+    // The key that opened it (a command's) ends here: a held one's repeats type nothing into it.
+    endHeldKeystrokes();
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
     input.current?.focus();
     input.current?.select();
@@ -465,7 +470,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
     const to = back.current;
     back.current = null;
     if (to && to.el instanceof HTMLElement && to.el !== document.body && to.el !== input.current)
-      restoreFocus(to.el, to.how);
+      giveFocusBack(to.el, to.how);
     else input.current?.blur();
   };
   /** Commits `n` from the keyboard or typing (a mixed field always commits: it sets them all). */

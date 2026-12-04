@@ -20,9 +20,12 @@ import {
   type AppHarness,
   EXAMPLE_PROJECT,
   INPUT_WAIT_MS,
+  type KeyModifier,
   launchApp,
   newProfileDir,
+  press,
   tabInto,
+  typeText,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 import { machineId } from "./machine-id.js";
@@ -257,15 +260,9 @@ describe("InlineNumber field in the real window", () => {
     const r = await rect(i, sel);
     return [Math.round(r[0] + r[2] / 2), Math.round(r[1] + r[3] / 2)];
   };
-  type Mod = "shift" | "control";
-  const key = (keyCode: string, modifiers: Mod[] = []) => {
-    app.input({ type: "keyDown", keyCode, modifiers });
-    if (keyCode.length === 1) app.input({ type: "char", keyCode, modifiers });
-    app.input({ type: "keyUp", keyCode, modifiers });
-  };
-  const type = (text: string) => {
-    for (const ch of text) key(ch);
-  };
+  type Mod = Extract<KeyModifier, "shift" | "control">;
+  const key = (keyCode: string, modifiers: Mod[] = []) => press(app, keyCode, modifiers);
+  const type = (text: string) => typeText(app, text);
   const click = ([x, y]: [number, number]) => {
     app.input({ type: "mouseMove", x, y });
     app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
@@ -515,10 +512,7 @@ describe("Scrubber range in the real window", () => {
   const box = async (sel: string) =>
     (await app.ui(`(() => { const r = document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect();
       return [r.x, r.y, r.width, r.height]; })()`)) as [number, number, number, number];
-  const key = (keyCode: string, modifiers: "shift"[] = []) => {
-    app.input({ type: "keyDown", keyCode, modifiers });
-    app.input({ type: "keyUp", keyCode, modifiers });
-  };
+  const key = (keyCode: string, modifiers: "shift"[] = []) => press(app, keyCode, modifiers);
   /** Focuses a bracket by script (as Tab would) and waits for its value. */
   const focus = (sel: string) =>
     app.ui(`(document.querySelector(${JSON.stringify(sel)}).focus(), true)`);
