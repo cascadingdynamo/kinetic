@@ -22,7 +22,7 @@ import { createPortal } from "react-dom";
 import { t } from "../../../shared/strings/index.js";
 import { ariaKey } from "./key-names.js";
 import type { Text } from "./text.js";
-import { useAnchored } from "./use-anchored.js";
+import { anchoredStyle, useAnchored } from "./use-anchored.js";
 
 const HOVER_DELAY_MS = 450;
 
@@ -227,9 +227,7 @@ export function Tooltip({
             role="tooltip"
             aria-hidden="true"
             className={placement === "side" ? "k-tip k-tip--side" : "k-tip"}
-            style={
-              pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }
-            }
+            style={anchoredStyle(pos)}
           >
             {tooltipText(title, shortcut)}
           </div>,

@@ -8,7 +8,7 @@ import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
 import { tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
-import { useAnchored } from "./use-anchored.js";
+import { anchoredStyle, useAnchored } from "./use-anchored.js";
 
 /** What is wrong, and what to type. */
 export interface FieldError {
@@ -40,7 +40,7 @@ function ErrorTip({
       id={id}
       role="alert"
       className="k-tip k-inline-num-error"
-      style={at ?? { left: 0, top: 0, visibility: "hidden" }}
+      style={anchoredStyle(at)}
     >
       <span className="k-inline-num-error-icon">
         <ErrorIcon size="sm" />

@@ -444,6 +444,36 @@ describe("floating tips follow their anchor", () => {
     await scroll(0);
     await app.waitFor(`${gapUnder} === ${gap}`, { label: "and back" });
   });
+
+  it("a tip whose anchor is scrolled out of its scroll container hides, though still inside the window", async () => {
+    const kit = `document.querySelector(".k-kit")`;
+    const field = `document.querySelector("[aria-describedby='" + document.querySelector(".k-inline-num-error").id + "']")`;
+    const tipShown = `getComputedStyle(document.querySelector(".k-inline-num-error")).visibility === "visible"`;
+    await app.ui("(document.activeElement?.blur(), true)");
+    expect(await scroll(0)).toBe(0);
+    await app.waitFor(`document.querySelectorAll(".k-inline-num-error").length === 1`, {
+      label: "the held error tip is up",
+    });
+    await app.waitFor(tipShown, { label: "the tip shows" });
+    // Make the showcase end above the field: the field is clipped by it, yet still inside the
+    // window (its rectangle is on screen). A scroll then places the tip again.
+    const fieldTop = (await app.ui(`${field}.getBoundingClientRect().top`)) as number;
+    const kitTop = (await app.ui(`${kit}.getBoundingClientRect().top`)) as number;
+    await app.ui(`(${kit}.style.height = "${Math.round(fieldTop - kitTop - 60)}px", true)`);
+    try {
+      expect(await scroll(1)).toBe(1);
+      await app.waitFor(`!(${tipShown})`, { label: "the tip hid with its clipped field" });
+      const r = (await app.ui(`(() => { const r = ${field}.getBoundingClientRect();
+        return [r.top, r.bottom, ${kit}.getBoundingClientRect().bottom, innerHeight]; })()`)) as number[];
+      const [top, bottom, kitBottom, winH] = r as [number, number, number, number];
+      expect(top).toBeGreaterThanOrEqual(kitBottom);
+      expect(bottom).toBeLessThanOrEqual(winH);
+    } finally {
+      await app.ui(`(${kit}.style.height = "", true)`);
+      await scroll(0);
+    }
+    await app.waitFor(tipShown, { label: "the tip shows again once its field is back" });
+  });
 });
 
 /**
