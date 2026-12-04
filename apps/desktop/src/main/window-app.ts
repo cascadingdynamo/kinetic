@@ -35,7 +35,7 @@ import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
-import { finishQuitWrites, flushBoundMs } from "./store-flush.js";
+import { finishQuitWrites, flushBoundMs, runQuit } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -62,11 +62,12 @@ export interface WindowApp {
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
   /**
-   * The app's own quit: the last saves (`finishQuitWrites`), the log, the clean-exit mark, then
-   * the exit. `beforeExit` hears whether every settings write landed (false: one was still running
-   * at the bound) and may hold the exit until it is done (the test driver answers first).
+   * The app's own quit (`runQuit`): the last saves (`finishQuitWrites`), the log, the clean-exit
+   * mark, then the exit, which runs whatever fails before it. `beforeExit` hears whether every
+   * settings write landed (false: one was still running at the bound) and any error of the steps
+   * before it, and may hold the exit until it is done (the test driver answers first).
    */
-  quit(beforeExit?: (written: boolean) => Promise<void>): Promise<void>;
+  quit(beforeExit?: (written: boolean, error?: unknown) => Promise<void>): Promise<void>;
 }
 
 let currentWindow: BrowserWindow | undefined;
@@ -276,13 +277,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   return {
     window,
     slowIoMs: slowMs,
-    async quit(beforeExit) {
-      const written = await finishWrites();
-      await diagnostics.flush();
-      markCleanExit(userData);
-      await beforeExit?.(written);
-      app.exit(0);
-    },
+    quit: (beforeExit) =>
+      runQuit({
+        finish: finishWrites,
+        flushLog: () => diagnostics.flush(),
+        markClean: () => markCleanExit(userData),
+        beforeExit,
+        exit: (code) => app.exit(code),
+      }),
   };
 }
 

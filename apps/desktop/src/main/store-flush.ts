@@ -78,3 +78,33 @@ export async function finishQuitWrites(o: {
   }
   return flushStores(o.waits, o.log, o.boundMs);
 }
+
+/**
+ * The app's quit, in order: the last saves (`finish`, true once every write landed), the log,
+ * the clean-exit mark, then `beforeExit` (the test driver answers there) and the exit. The exit
+ * runs whatever fails before it, so a quit can't hang: code 1 when a step before `beforeExit`
+ * threw (it is told the error, then the error is thrown on), 0 otherwise.
+ */
+export async function runQuit(o: {
+  finish: () => Promise<boolean>;
+  flushLog: () => Promise<void>;
+  markClean: () => void;
+  beforeExit?: ((written: boolean, error?: unknown) => Promise<void>) | undefined;
+  exit: (code: number) => void;
+}): Promise<void> {
+  let written = false;
+  let failed: { error: unknown } | undefined;
+  try {
+    written = await o.finish();
+    await o.flushLog();
+    o.markClean();
+  } catch (error) {
+    failed = { error };
+  }
+  try {
+    await o.beforeExit?.(written, failed?.error);
+  } finally {
+    o.exit(failed ? 1 : 0);
+  }
+  if (failed) throw failed.error;
+}

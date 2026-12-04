@@ -14,6 +14,7 @@ import {
   finishQuitWrites,
   flushBoundMs,
   flushStores,
+  runQuit,
 } from "../../src/main/store-flush.js";
 
 let dir: string;
@@ -123,5 +124,69 @@ describe("finishQuitWrites", () => {
     expect(log).toHaveBeenCalledWith("Could not save the window's bounds at quit", {
       error: "Error: window gone",
     });
+  });
+});
+
+describe("runQuit", () => {
+  const steps = () => {
+    const order: string[] = [];
+    return {
+      order,
+      finish: async () => {
+        order.push("finish");
+        return true;
+      },
+      flushLog: async () => {
+        order.push("log");
+      },
+      markClean: () => {
+        order.push("clean");
+      },
+      exit: (code: number) => {
+        order.push(`exit ${code}`);
+      },
+    };
+  };
+
+  it("saves, logs, marks the clean exit, tells beforeExit, then exits 0", async () => {
+    const s = steps();
+    await runQuit({
+      ...s,
+      beforeExit: async (written, error) => {
+        s.order.push(`before ${written} ${error}`);
+      },
+    });
+    expect(s.order).toEqual(["finish", "log", "clean", "before true undefined", "exit 0"]);
+  });
+
+  it("markCleanExit throws: beforeExit still hears it, and the exit still runs (code 1)", async () => {
+    const s = steps();
+    const heard: unknown[] = [];
+    await expect(
+      runQuit({
+        ...s,
+        markClean: () => {
+          throw new Error("read-only profile");
+        },
+        beforeExit: async (written, error) => {
+          heard.push(written, String(error));
+        },
+      }),
+    ).rejects.toThrow("read-only profile");
+    expect(heard).toEqual([true, "Error: read-only profile"]);
+    expect(s.order.at(-1)).toBe("exit 1");
+  });
+
+  it("beforeExit itself throws: the exit still runs", async () => {
+    const s = steps();
+    await expect(
+      runQuit({
+        ...s,
+        beforeExit: async () => {
+          throw new Error("channel closed");
+        },
+      }),
+    ).rejects.toThrow("channel closed");
+    expect(s.order.at(-1)).toBe("exit 0");
   });
 });

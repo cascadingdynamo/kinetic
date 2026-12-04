@@ -482,13 +482,24 @@ startWindowApp({
       // and it hears whether every settings write landed. Every process of this app goes with
       // it: they end after the browser process does, and on Windows they hold files in the
       // profile until then, so the harness waits for them before removing it.
-      void app.quit(
-        (written) =>
-          new Promise<void>((sent) => {
-            const pids = appPids();
-            process.send?.({ id: m.id, result: { ok: true, written, pids }, pids }, () => sent());
-          }),
-      );
+      // A step that throws is answered as the error, and the app still exits (`runQuit`); if
+      // even the answer fails, the error goes out once more and the app exits with 1.
+      const answer = (reply: Record<string, unknown>) =>
+        new Promise<void>((sent) => {
+          process.send?.({ id: m.id, ...reply, pids: appPids() }, () => sent());
+        });
+      app
+        .quit((written, error) =>
+          answer(
+            error === undefined
+              ? { result: { ok: true, written, pids: appPids() } }
+              : { error: errInfo(error) },
+          ),
+        )
+        .catch(async (e: unknown) => {
+          await answer({ error: errInfo(e) }).catch(() => {});
+          electronApp.exit(1);
+        });
       return;
     }
     // each reply carries the app's processes now: the harness waits for them all when it ends
