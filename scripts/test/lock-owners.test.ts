@@ -5,16 +5,7 @@
  * fakes (xvfb-run, kwin_wayland, the stress runner's command); no integration test runs.
  */
 import { type ChildProcess, spawn } from "node:child_process";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -22,6 +13,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import { procState } from "../heavy-lock.mjs";
 import { waitForMarker, writeMarker } from "./marker.js";
+import { alive, childrenOf, cmdline, killSeen, type Seen, see } from "./procs.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOCK_CLI = join(HERE, "..", "heavy-lock.mjs");
@@ -61,6 +53,12 @@ require("node:net").createServer(() => {}).listen(require("node:path").join(proc
 ${writeMarker(marker("kwin"))} ${UNTIL_KILLED}`,
 );
 
+// a fake kwin that never serves its socket: the runner falls back to the real display (when told)
+const badKwinBin = join(dir, "bin-badkwin");
+mkdirSync(badKwinBin);
+writeFileSync(join(badKwinBin, "kwin_wayland"), `#!${process.execPath}\nprocess.exit(1);\n`);
+chmodSync(join(badKwinBin, "kwin_wayland"), 0o755);
+
 /** The environment of an owner: its own lock, queue and runtime folder; no CI, nothing held. */
 function ownerEnv(name: string, extra: Record<string, string> = {}) {
   const env: Record<string, string | undefined> = { ...process.env };
@@ -78,36 +76,13 @@ function ownerEnv(name: string, extra: Record<string, string> = {}) {
   };
 }
 
-/** Whether process `pid` exists (never for 0 or less). */
-const alive = (pid: number) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return procState(pid) !== "Z";
-  } catch {
-    return false;
-  }
-};
-/** The children of `pid` (Linux). */
-const childrenOf = (pid: number) =>
-  readdirSync(`/proc/${pid}/task`).flatMap((t) =>
-    readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
-  );
-const cmdline = (pid: number) => {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-  } catch {
-    return "";
-  }
-};
-
 let owners: ChildProcess[] = [];
-let strays: number[] = [];
+/** What a test saw it start; ended afterwards only if it is still that process (procs.ts). */
+let strays: Seen[] = [];
 afterEach(() => {
-  for (const pid of [...owners.map((o) => o.pid as number), ...strays])
-    try {
-      process.kill(pid, "SIGKILL");
-    } catch {}
+  // an owner still running is ours (node has not reaped it); one that exited is left alone
+  for (const o of owners) if (o.exitCode === null && o.signalCode === null) o.kill("SIGKILL");
+  for (const p of strays) killSeen(p);
   owners = [];
   strays = [];
   for (const m of ["xvfb", "kwin", "stress-cmd", "next"]) rmSync(marker(m), { force: true });
@@ -141,7 +116,7 @@ async function killAndCheck(
   started: number[],
   lock: string,
 ) {
-  strays.push(...started);
+  strays.push(...started.map(see));
   o.owner.kill("SIGKILL");
   await o.exited;
   await vi.waitFor(() => expect(started.filter(alive)).toEqual([]), { timeout: 20_000 });
@@ -187,6 +162,20 @@ describe.runIf(linux)(
       // still the gate's shell: vitest itself has not started
       expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
       await killAndCheck(o, [kwin, ...gate], "kwin-gate");
+    });
+
+    it("kwin fails, the run falls back to the real display: vitest there is guarded too", async () => {
+      const env = ownerEnv("fallback-gate", {
+        KINETIC_VDISPLAY: "fallback",
+        KINETIC_TEST_STOP_BEFORE_GUARD: "2", // kwin is the 1st guarded start, vitest the 2nd
+      });
+      env.PATH = `${badKwinBin}:${env.PATH}`;
+      const o = startOwner([RUNNER, "no-such-test"], env);
+      await vi.waitFor(() => expect(procState(o.owner.pid)).toBe("T"), { timeout: 20_000 });
+      const gate = childrenOf(o.owner.pid as number).filter((p) => cmdline(p).includes("vitest"));
+      expect(gate).toHaveLength(1);
+      expect(cmdline(gate[0] as number)).toMatch(/^\/bin\/sh -c /);
+      await killAndCheck(o, gate, "fallback-gate");
     });
 
     it("SIGKILLed between starting vitest and guarding it on the real display: vitest never runs", async () => {

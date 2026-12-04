@@ -16,7 +16,8 @@ import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
 import * as heavy from "../heavy-lock.mjs";
-import { waitForMarker, writeMarker } from "./marker.js";
+import { jsonMarker, markerCode, waitForMarker, writeMarker } from "./marker.js";
+import { alive, childrenOf, cmdline, killSeen, type Seen, see } from "./procs.js";
 
 const {
   CHECKOUT,
@@ -587,30 +588,6 @@ const ISOLATED = {
   XDG_CACHE_HOME: CACHE_HOME,
 };
 const end = (c: ChildProcess) => c.stdin?.end();
-/** The children of `pid`, from every thread of it (Linux). */
-const childrenOf = (pid: number) =>
-  readdirSync(`/proc/${pid}/task`).flatMap((t) =>
-    readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
-  );
-/** The command line of `pid`, its arguments joined by spaces ("" once it is gone). */
-const cmdline = (pid: number) => {
-  try {
-    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").join(" ");
-  } catch {
-    return "";
-  }
-};
-/** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
-const alive = (pid: number) => {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
 describe("heavy-lock CLI (flock)", () => {
   it.skipIf(process.platform === "win32")(
     "a second contender waits, prints the holder, then runs",
@@ -825,6 +802,7 @@ describe("heavy-lock CLI (flock)", () => {
       expect(holder).toHaveLength(1);
       expect(cmd).toHaveLength(1);
       const started = [...holder, ...cmd];
+      const seen = started.map(see);
       try {
         owner.kill("SIGKILL");
         await ownerExited;
@@ -836,7 +814,7 @@ describe("heavy-lock CLI (flock)", () => {
         end(b.child);
         expect(await b.exited).toBe(0);
       } finally {
-        for (const pid of started.filter(alive)) process.kill(pid, "SIGKILL");
+        for (const p of seen) killSeen(p);
         owner.stdin?.end();
       }
     },
@@ -922,16 +900,44 @@ describe("heavy-lock CLI (flock)", () => {
   );
 
   it.skipIf(process.platform !== "linux")(
-    "an in-process owner SIGKILLed: every group it guarded dies, one it let go does not (#163)",
+    "the stop-before-guard test seam never reaches a guarded child",
+    async () => {
+      const lock = await ownLock("seam");
+      const marker = join(dir, "seam-env");
+      try {
+        const { child, started } = heavy.spawnGuarded(
+          lock,
+          process.execPath,
+          [
+            "-e",
+            markerCode(
+              marker,
+              "JSON.stringify({ seam: process.env.KINETIC_TEST_STOP_BEFORE_GUARD ?? null })",
+            ),
+          ],
+          { stdio: "ignore", env: { ...process.env, KINETIC_TEST_STOP_BEFORE_GUARD: "7" } },
+          { beforeGuard: () => {} },
+        );
+        const exited = new Promise((r) => child.on("exit", r));
+        expect(await started).toBe(true);
+        expect(await exited).toBe(0);
+        expect(jsonMarker(marker)).toEqual({ seam: null });
+      } finally {
+        await lock.release();
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "an in-process owner SIGKILLed: every group it guarded dies; one it let go, or whose number another process has, does not (#163)",
     async () => {
       const base: Record<string, string | undefined> = { ...process.env };
       delete base.CI;
       delete base.KINETIC_HEAVY_LOCK_HELD;
-      const [ma, mb, mc] = ["groups-a", "groups-b", "groups-c"].map((n) => join(dir, n)) as [
-        string,
-        string,
-        string,
-      ];
+      const [ma, mb, mc, md] = ["groups-a", "groups-b", "groups-c", "groups-d"].map((n) =>
+        join(dir, n),
+      ) as [string, string, string, string];
       const cmd = (m: string) => JSON.stringify(["-e", `${writeMarker(m)} ${UNTIL_KILLED}`]);
       const script = `
         import(${JSON.stringify(HELPER)}).then(async (h) => {
@@ -943,6 +949,9 @@ describe("heavy-lock CLI (flock)", () => {
           const c = spawn(process.execPath, ${cmd(mc)}, { stdio: "ignore", detached: true });
           await lock.guard(c.pid);
           await lock.unguard(c.pid);
+          // guarded as another process (a leader start it never had): as if its number was reused
+          const d = spawn(process.execPath, ${cmd(md)}, { stdio: "ignore", detached: true });
+          await lock.guard(d.pid, "1");
           setInterval(() => {}, 1000);
         });`;
       const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
@@ -950,10 +959,10 @@ describe("heavy-lock CLI (flock)", () => {
         stdio: ["pipe", "ignore", "ignore"],
       });
       const ownerExited = new Promise((r) => owner.on("exit", r));
-      const pids: number[] = [];
+      const seen: Seen[] = [];
       try {
-        for (const m of [ma, mb, mc]) pids.push(await waitForMarker(m));
-        const [a, b, c] = pids as [number, number, number];
+        for (const m of [ma, mb, mc, md]) seen.push(see(await waitForMarker(m)));
+        const [a, b, c, d] = seen.map((p) => p.pid) as [number, number, number, number];
         owner.kill("SIGKILL");
         await ownerExited;
         await vi.waitFor(() => expect([a, b].filter(alive)).toEqual([]), { timeout: 15_000 });
@@ -963,8 +972,9 @@ describe("heavy-lock CLI (flock)", () => {
         end(next.child);
         expect(await next.exited).toBe(0);
         expect(alive(c)).toBe(true);
+        expect(alive(d)).toBe(true);
       } finally {
-        for (const pid of pids.filter(alive)) process.kill(pid, "SIGKILL");
+        for (const p of seen) killSeen(p);
         owner.kill("SIGKILL");
       }
     },

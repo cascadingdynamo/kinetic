@@ -135,13 +135,49 @@ function vitestArgs(extra) {
 const FORWARDED =
   process.platform === "win32" ? ["SIGINT", "SIGTERM"] : ["SIGINT", "SIGTERM", "SIGHUP"];
 
+/**
+ * The runner's one signal owner: what SIGINT, SIGTERM and SIGHUP do now. Each way of running
+ * (kwin, xvfb, direct) sets it for the child it has; a switch (kwin failing over to the real
+ * display) replaces it, so a signal always reaches the child that is running.
+ */
+let onSignal = (sig) => process.exit(128 + osConstants.signals[sig]);
+const signalOwner = (fn) => {
+  onSignal = fn;
+};
+function takeSignals() {
+  for (const s of FORWARDED) process.on(s, () => onSignal(s));
+}
+
+/**
+ * Ends the run with `code` once each guarded group it started is gone: the holder forgets
+ * those groups first, so it never signals their numbers after this process exits (#170).
+ */
+async function exitRun(lock, runs, code) {
+  for (const r of runs) if (r?.group && !groupAlive(r.group)) await lock.unguard(r.group);
+  process.exit(code);
+}
+
+/** Whether anything in process group `pgid` is left (POSIX). */
+function groupAlive(pgid) {
+  try {
+    process.kill(-pgid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function runDirect(lock, extra, env = process.env, realDisplay = false) {
   const run = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
     stdio: "inherit",
     env: { ...env, ...runnerMarks(realDisplay) },
   });
-  for (const s of FORWARDED) process.on(s, () => signalGuarded(run, s));
-  run.child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
+  signalOwner((s) => signalGuarded(run, s));
+  run.child.on("exit", (code, sig) => {
+    // whatever the tests left in its group goes with it
+    if (run.group) signalGuarded(run, "SIGKILL");
+    exitRun(lock, [run], exitCodeFor(code, sig));
+  });
 }
 
 /** Exit code for a child that ended by a signal (128 + signal number, as a shell reports it). */
@@ -406,6 +442,7 @@ async function runKwin(lock, kwin, extra) {
   for (const f of [socketPath, `${socketPath}.lock`]) rmSync(f, { force: true });
 
   let kwinRun;
+  let vitestRun;
   let child;
   let compDead = false;
   const cleanup = () => {
@@ -416,26 +453,19 @@ async function runKwin(lock, kwin, extra) {
       rmSync(join(runtime, f), { force: true });
   };
   process.on("exit", cleanup);
-  // Registered before kwin starts, so a signal during startup cannot leak it. The test group
-  // gets SIGTERM first and SIGKILL after a short grace period.
-  for (const sig of ["SIGINT", "SIGTERM", "SIGHUP"]) {
-    process.on(sig, () => {
-      const code = 128 + osConstants.signals[sig];
-      if (!child?.pid) {
-        cleanup();
-        process.exit(code);
-      }
-      killQuietly(-child.pid, "SIGTERM");
-      setTimeout(() => {
-        cleanup();
-        process.exit(code);
-      }, 3000).unref?.();
-      child.once("exit", () => {
-        cleanup();
-        process.exit(code);
-      });
-    });
-  }
+  const done = (code) => {
+    cleanup();
+    exitRun(lock, [kwinRun, vitestRun], code);
+  };
+  // Set before kwin starts, so a signal during startup cannot leak it. The test group gets
+  // SIGTERM first and SIGKILL after a short grace period.
+  signalOwner((sig) => {
+    const code = 128 + osConstants.signals[sig];
+    if (!child?.pid) return done(code);
+    killQuietly(-child.pid, "SIGTERM");
+    setTimeout(() => done(code), 3000).unref?.();
+    child.once("exit", () => done(code));
+  });
 
   // Guarded (spawnGuarded): if the runner is killed, even before kwin runs, the lock's holder
   // ends it before the lock goes. vitest below likewise.
@@ -470,7 +500,11 @@ async function runKwin(lock, kwin, extra) {
     await new Promise((r) => setTimeout(r, 100));
   }
   if (!ready || compDead) {
+    const gone = compDead ? null : new Promise((r) => comp.once("exit", r));
     cleanup();
+    await gone;
+    // kwin is gone: the holder forgets its group before the run goes on without it
+    if (kwinRun.group && !groupAlive(kwinRun.group)) await lock.unguard(kwinRun.group);
     if (process.env.KINETIC_VDISPLAY === "fallback") {
       console.error(
         "virtual display did not start; KINETIC_VDISPLAY=fallback: using the real display",
@@ -484,24 +518,21 @@ async function runKwin(lock, kwin, extra) {
   }
   console.error(`tests run on a private virtual display (${socket}, ${WIDTH}x${HEIGHT})`);
   // Its own process group, so a later run can kill vitest and Electron together if we are killed.
-  child = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
+  vitestRun = spawnGuarded(lock, process.execPath, vitestArgs(extra), {
     stdio: "inherit",
     env: { ...kwinEnv(process.env, socket), ...runnerMarks() },
     detached: true,
-  }).child;
+  });
+  child = vitestRun.child;
   child.on("error", (e) => {
     console.error(`could not start vitest: ${e}`);
-    cleanup();
-    process.exit(1);
+    done(1);
   });
   if (child.pid) {
     // Written in the same tick as the spawn; a kill in between is still found by its env.
     writeState(join(runtime, stateFile), { ...state, group: record(child.pid) });
   }
-  child.on("exit", (code, sig) => {
-    cleanup();
-    process.exit(exitCodeFor(code, sig));
-  });
+  child.on("exit", (code, sig) => done(exitCodeFor(code, sig)));
 }
 
 function runXvfb(lock, xvfb, extra) {
@@ -526,13 +557,17 @@ function runXvfb(lock, xvfb, extra) {
     console.error(`could not start xvfb-run, so no tests were run: ${e}`);
     process.exit(1);
   });
-  for (const s of FORWARDED) process.on(s, () => signalGuarded(run, s));
-  run.child.on("exit", (code, sig) => process.exit(exitCodeFor(code, sig)));
+  signalOwner((s) => signalGuarded(run, s));
+  run.child.on("exit", (code, sig) => {
+    if (run.group) signalGuarded(run, "SIGKILL"); // Xvfb or tests xvfb-run left behind
+    exitRun(lock, [run], exitCodeFor(code, sig));
+  });
 }
 
 if (isMain(import.meta.url)) {
   const extra = process.argv.slice(2);
   const lock = await prepareRun(runKind(extra));
+  takeSignals();
   const choice = chooseDisplay({
     platform: process.platform,
     env: process.env,

@@ -663,10 +663,13 @@ function lineReader(stream) {
 // waiter still on the old script, which blocks in flock and is woken the moment the lock goes.
 // Our process decides when to try (its turn in the queue); a closed stdin or anything else while
 // waiting ends the holder without the lock (exit 4). Once locked it reads, line by line, the
-// process groups of the work it guards (`<pgid>` to add one, `forget <pgid>` to drop one that has
-// ended) until "done". If our process dies first, stdin closes without "done": every group still
-// guarded gets SIGTERM, then SIGKILL, and only then does the lock go. Groups 0 and 1 (which would
-// mean our own group and every process) are never taken.
+// process groups of the work it guards (`<pgid> [<leader start>]` to add one, `forget <pgid>` to
+// drop one that has ended) until "done". If our process dies first, stdin closes without "done":
+// every group still guarded gets SIGTERM, then SIGKILL, and only then does the lock go. Groups 0
+// and 1 (which would mean our own group and every process) are never taken. A group whose number
+// now belongs to another process (its leader's start time differs from the one it was told) is
+// never signalled: while any member of our group lives, Linux gives its number to no one else,
+// so a live leader with another start means our group is gone and the number was reused.
 const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
 while :; do
   IFS= read -r cmd || exit 4
@@ -682,12 +685,26 @@ while IFS= read -r line; do
     "forget "*)
       n=\${line#forget }
       kept=" "
-      for p in $pgs; do [ "$p" = "$n" ] || kept="$kept$p "; done
+      for e in $pgs; do [ "\${e%%:*}" = "$n" ] || kept="$kept$e "; done
       pgs=$kept ;;
-    ""|*[!0-9]*|0|1) ;;
-    *) pgs="$pgs$line " ;;
+    *[!0-9\\ ]*) ;;
+    *)
+      p=\${line%% *}
+      t=\${line#"$p"}
+      t=\${t# }
+      case $p in ""|0|1) ;; *) pgs="$pgs$p:$t " ;; esac ;;
   esac
 done
+ours() {
+  want=$2
+  [ -n "$want" ] || return 0
+  { IFS= read -r st < "/proc/$1/stat"; } 2>/dev/null || return 0
+  set -- \${st##*") "}
+  [ "\${20}" = "$want" ]
+}
+live=" "
+for e in $pgs; do ours "\${e%%:*}" "\${e#*:}" && live="$live\${e%%:*} "; done
+pgs=$live
 [ "$pgs" = " " ] && exit 0
 for p in $pgs; do kill -TERM -"$p" 2>/dev/null; done
 i=0
@@ -868,8 +885,13 @@ export async function acquireHeavyLock({
      * Tells the holder a group to end if this process dies. Resolves true once it has been
      * told (the work may start then), false if it could not be: the holder is gone, the lock
      * was released (a memory wait lets it go and takes a new one), or `pgid` is not a group.
+     * `start` is the leader's start time (procStart, read now), so the holder never signals a
+     * process that has the number later.
      */
-    guard: (pgid) => (isGroup(pgid) ? tell(pgid) : Promise.resolve(false)),
+    guard: (pgid, start = procStart(pgid)) => {
+      if (!isGroup(pgid)) return Promise.resolve(false);
+      return tell(/^\d+$/.test(start ?? "") ? `${pgid} ${start}` : String(pgid));
+    },
     /** Takes back a group that has ended, so a later process given its number is never hit. */
     unguard: async (pgid) => {
       if (isGroup(pgid)) await tell(`forget ${pgid}`);
@@ -996,11 +1018,17 @@ let guardedSpawns = 0;
  * Test seam: KINETIC_TEST_STOP_BEFORE_GUARD=N stops this process (SIGSTOP) at its Nth guarded
  * start, after the spawn and before the guard, so a test can kill it at that exact moment.
  */
+const STOP_VAR = "KINETIC_TEST_STOP_BEFORE_GUARD";
 function testStop() {
   guardedSpawns++;
-  if (Number(process.env.KINETIC_TEST_STOP_BEFORE_GUARD) === guardedSpawns)
-    process.kill(process.pid, "SIGSTOP");
+  if (Number(process.env[STOP_VAR]) === guardedSpawns) process.kill(process.pid, "SIGSTOP");
 }
+
+/** `env` without the test seam: it stops only the owner it was set for, never its children. */
+const withoutTestStop = (env) => {
+  const { [STOP_VAR]: _stop, ...rest } = env;
+  return rest;
+};
 
 /** `stdio` as spawn takes it, with fd 3 a pipe for the gate. */
 function gateStdio(stdio = "pipe") {
@@ -1023,12 +1051,13 @@ function gateStdio(stdio = "pipe") {
  */
 export function spawnGuarded(lock, file, args, opts = {}, { beforeGuard = testStop } = {}) {
   if (lock.mode !== "flock" || process.platform === "win32") {
-    const child = spawn(file, args, opts);
+    const child = spawn(file, args, { ...opts, env: withoutTestStop(opts.env ?? process.env) });
     const group = opts.detached && process.platform !== "win32" ? (child.pid ?? null) : null;
     return { child, group, started: Promise.resolve(true) };
   }
   const child = spawn("/bin/sh", ["-c", GATE_SCRIPT, "sh", file, ...args], {
     ...opts,
+    env: withoutTestStop(opts.env ?? process.env),
     stdio: gateStdio(opts.stdio),
     detached: true,
   });
