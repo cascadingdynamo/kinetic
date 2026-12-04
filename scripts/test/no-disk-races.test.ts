@@ -563,6 +563,26 @@ describe("the repo's tests", () => {
     ]);
   });
 
+  it("mutation: fake time moved directly in a store test fails, naming the file", () => {
+    const file = "apps/desktop/test/unit/store-writes.test.ts";
+    const code = 'it("planted", async () => {\n  await vi.advanceTimersByTimeAsync(1000);\n});';
+    expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /^apps\/desktop\/test\/unit\/store-writes\.test\.ts:\d+: fake-timers-real-fs not listed: await vi\.advanceTimersByTimeAsync\(1000\);/,
+      ),
+    ]);
+  });
+
+  it("mutation: a profile read with no settle before it fails, naming the file", () => {
+    const code =
+      'it("planted", async () => {\n  const a = await launchApp({});\n  readFileSync(join(a.userDataDir, "state.json"), "utf8");\n});';
+    expect(checkDiskRaces(plant(CRASH, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /^apps\/desktop\/test\/integration\/app-crash\.test\.ts:\d+: read-without-settled not listed: readFileSync\(join\(a\.userDataDir, "state\.json"\), "utf8"\);/,
+      ),
+    ]);
+  });
+
   it("mutation: a kill with no settle before it fails, naming the file", () => {
     const code = 'it("planted", async () => {\n  await planted.kill();\n});';
     expect(checkDiskRaces(plant(CRASH, code), DISK_RACE_OPT_OUTS).over).toEqual([
