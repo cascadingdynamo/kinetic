@@ -7,7 +7,8 @@
  * label, a hint shows in that line while there is no error (a hint that comes and goes, such as
  * Save Layout Preset's "Replaces the saved … layout.", moves nothing either).
  * `prefix` (the quick value box) puts a short name inside the field's left end, in a row with
- * `start` (if any, first), the text and `end`; the label is then for assistive technology only. `figures` shows the text as a
+ * `start` (if any, first), the text and `end`; the label is then for assistive technology only,
+ * as it is with `labelHidden` (the palette's search field). `figures` shows the text as a
  * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
  * wrong and what to type, said on the one line.
  */
@@ -55,6 +56,9 @@ export interface TextFieldProps {
   prefix?: Text<"label" | "title">;
   /** The text is a value in figures: monospaced, tabular, at the extra-large text size. */
   figures?: boolean;
+  /** The label names the field for assistive technology only, taking no room (a field whose
+      place and placeholder already say what it is: the command palette's search). */
+  labelHidden?: boolean;
 }
 
 export function TextField({
@@ -77,6 +81,7 @@ export function TextField({
   search = false,
   prefix,
   figures = false,
+  labelHidden = false,
 }: TextFieldProps) {
   const id = useId();
   const own = labelledBy === undefined;
@@ -130,7 +135,10 @@ export function TextField({
   return (
     <div className="k-field">
       {own && (
-        <label className={framed ? "k-visually-hidden" : "k-field-label"} htmlFor={id}>
+        <label
+          className={framed || labelHidden ? "k-visually-hidden" : "k-field-label"}
+          htmlFor={id}
+        >
           {label}
         </label>
       )}

@@ -561,6 +561,30 @@ describe("the palette's place and height", () => {
     expect(await app.ui(FIELD_TOP)).toBe(top);
   });
 
+  // owner: hide the visible "Search Commands" label; the field keeps it as its name
+  it("the field is named Search Commands, and no visible label takes up height", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await open(app);
+    const INPUT = "document.querySelector('[data-palette] input')";
+    // its accessible name: the one label it has (no aria-label or aria-labelledby in its place)
+    expect(
+      await app.ui(`(() => {
+        const i = ${INPUT};
+        return [...i.labels].map(l => l.textContent).join('|') +
+          (i.hasAttribute('aria-label') || i.hasAttribute('aria-labelledby') ? '+other' : '');
+      })()`),
+    ).toBe("Search Commands");
+    // the label takes no room: the field's box starts where the palette starts
+    expect(
+      await app.ui(`(() => {
+        const l = ${INPUT}.labels[0].getBoundingClientRect();
+        const box = ${INPUT}.closest('.k-field-box') ?? ${INPUT};
+        const p = document.querySelector('[data-palette]').getBoundingClientRect();
+        return l.height <= 1 && l.width <= 1 && Math.abs(box.getBoundingClientRect().top - p.top) < 0.5;
+      })()`),
+    ).toBe(true);
+  });
+
   it("no title bar or X", async () => {
     app = await launchApp({ size: [1280, 800] });
     await open(app);

@@ -115,6 +115,8 @@ function PaletteBody({ close }: { close: () => void }) {
       <TextField
         label={t("palette.search")}
         value={query}
+        // owner: no visible "Search Commands" over the field; it stays the field's name
+        labelHidden
         placeholder={t("palette.placeholder")}
         onChange={(v) => {
           setQuery(v);
