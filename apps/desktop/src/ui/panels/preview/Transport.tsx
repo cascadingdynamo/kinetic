@@ -42,10 +42,15 @@ import {
 } from "../../safe-zones/library.js";
 import { useSetting } from "../../settings/use-setting.js";
 import { useStore } from "../../store.js";
+import {
+  editingName,
+  fieldParse,
+  registerValueHost,
+  type ValueRequestInit,
+} from "../../values/index.js";
 import { formatTime } from "./clock.js";
 import { useVideoSize } from "./format.js";
-import { onFrameEditRequest } from "./frame-edit.js";
-import { parseFrameInput } from "./frame-input.js";
+import { frameType, PLAYHEAD } from "./frame-kind.js";
 import { usePreviewUi } from "./playback.js";
 import { useZoneApps } from "./SafeZones.js";
 import { currentZoneApps, runZoneCommand } from "./safe-zones.js";
@@ -178,52 +183,69 @@ export function ScrubBar() {
 }
 
 /**
- * The frame number: plain text at rest, an editor in place on double-click, G (the
- * `playback.goTo` command) or Enter/Space with keyboard focus (#29). Opening pauses playback;
- * Enter seeks. In a narrow Preview the number is hidden, and the editor opens over the timecode.
+ * The frame number: plain text at rest, an editor in place on double-click or Enter/Space with
+ * keyboard focus (#29). It is the home of the `playhead` value (frame-kind.ts): while mounted it
+ * registers as its host, so G (`playback.goTo`) opens it in place, cued, named as the request
+ * ("Go to Frame, editing") and applied through the request. Parsing, bounds and error words are
+ * the `frame` type's, the same as the quick box's; this keeps only the look and the place.
+ * Opening pauses playback; Enter seeks. In a narrow Preview the number is hidden, and the editor
+ * opens over the timecode.
  */
 function FrameReadout({
   frame,
-  fps,
-  last,
   onEditingChange,
 }: {
   frame: number;
-  fps: number;
-  last: number;
   onEditingChange: (editing: boolean) => void;
 }) {
   const editor = useRef<InlineNumberHandle>(null);
-  useEffect(() => onFrameEditRequest(() => editor.current?.edit()), []);
+  // The request that opened the editor, if a command did; null for a click or a key on it.
+  const [request, setRequest] = useState<ValueRequestInit<number> | null>(null);
+  useEffect(
+    () =>
+      registerValueHost<number>(PLAYHEAD, {
+        panelId: "preview",
+        open: (req) => {
+          const handle = editor.current;
+          if (!handle) throw new Error("the frame number is not mounted");
+          setRequest(req);
+          handle.edit({ cue: true });
+        },
+      }),
+    [],
+  );
   // The accessible name holds still while playing (a name that changes 30 times a second gets
   // read out on the focused button); it catches up on pause or a seek.
   const playing = useStore((s) => s.playback.playing);
   // Numbers go in as typed and shown ("1439", not "1,439"): a comma is refused by the editor.
   const named = useRef(frame);
   if (!playing) named.current = frame;
+  // Bounds and error words, read on each render: the Transport re-renders when the project's
+  // length changes.
+  const field = frameType.field();
   const goTo = getCommands().find((c) => c.id === "playback.goTo");
   return (
     <InlineNumber
       ref={editor}
       className="k-timecode-num"
       value={frame}
-      min={0}
-      max={last}
-      parse={(text) => parseFrameInput(text, { fps, last })}
-      onCommit={(n) => useStore.getState().setFrame(n)}
+      {...field}
+      format={frameType.format}
+      parse={fieldParse(frameType)}
+      // Two commit paths, one result: G's request applies through its own `apply` (which sets the
+      // frame), a click edit sets it directly. Keep them equivalent; a change to one is a change
+      // to both.
+      onCommit={(n) => (request ? request.apply(n) : useStore.getState().setFrame(n))}
       onEditingChange={(on) => {
         const s = useStore.getState();
         if (on && s.playback.playing) s.pause();
+        if (!on) setRequest(null);
         onEditingChange(on);
       }}
       valueLabel={t("preview.frame.value", { frame: String(named.current) })}
-      label={t("preview.frame.edit")}
+      label={request ? editingName(request.title) : t("preview.frame.edit")}
       hint={t("preview.frame.hint")}
       shortcut={goTo?.shortcut ? formatShortcut(goTo.shortcut) : undefined}
-      error={{
-        what: t("preview.frame.invalid.what"),
-        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
-      }}
     />
   );
 }
@@ -382,7 +404,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
             {formatTime(frame, fps)}
           </span>
           <span className="k-timecode-frame" data-frame-readout>
-            <FrameReadout frame={frame} fps={fps} last={last} onEditingChange={setEditingFrame} />
+            <FrameReadout frame={frame} onEditingChange={setEditingFrame} />
             <span className="k-timecode-total"> / {last}</span>
           </span>
           {playing && speed !== 1 && <span className="k-transport-speed">{speed}×</span>}

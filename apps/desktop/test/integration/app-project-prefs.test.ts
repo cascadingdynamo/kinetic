@@ -8,7 +8,7 @@ import { cpSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp } from "./app-harness.js";
+import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -18,12 +18,6 @@ afterEach(async () => {
   app = undefined;
   for (const d of temps.splice(0)) removeTestDir(d);
 });
-
-function press(a: AppHarness, keyCode: string, modifiers: ("control" | "shift")[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 
 /** Clicks the element's centre, as a pointer would (real events, real hit test). */
 async function click(a: AppHarness, selector: string) {

@@ -373,6 +373,7 @@ startWindowApp({
         // The marker goes through the same input queue as every event sent before it (see
         // installTestInput in src/ui/test-hooks.ts for why it cannot overtake them).
         const marker = { keyCode: BARRIER_INPUT.keyCode, modifiers: [...BARRIER_INPUT.modifiers] };
+        // raw-key: the settle marker, a key the page swallows (never a press)
         wc.sendInputEvent({ type: "keyDown", ...marker });
         wc.sendInputEvent({ type: "keyUp", ...marker });
         // Still the page whose count picked n? A reload in between sent the marker to a new page,

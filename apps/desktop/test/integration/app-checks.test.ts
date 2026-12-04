@@ -23,6 +23,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  press,
 } from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
@@ -343,8 +344,7 @@ describe("checks", () => {
     // project that had simply ended (playback stops at its last frame) read as "playback stopped".
     await a.ui(`${STORE}.setLoop(true)`);
     expect(await a.ui(`${STORE}.playback.loop`)).toBe(true);
-    a.input({ type: "keyDown", keyCode: "Space" });
-    a.input({ type: "keyUp", keyCode: "Space" });
+    press(a, "Space");
     await vi.waitFor(async () => expect(await a.ui(`${STORE}.playback.playing`)).toBe(true), {
       timeout: INPUT_WAIT_MS,
     });

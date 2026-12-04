@@ -771,6 +771,60 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
+/* A field with a prefix (TextField `prefix`, the quick value box): the box draws the field's
+   frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
+   sit in one row inside it. */
+.k-field-box--framed {
+  height: var(--k-control-h);
+  gap: var(--k-space-2);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius);
+  background: var(--k-bg);
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-box--framed:hover {
+  border-color: var(--k-line-strong);
+}
+.k-field-box--framed:focus-within {
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+}
+.k-field-box--framed:has(.k-input[aria-invalid="true"]) {
+  border-color: var(--k-bad);
+}
+.k-field-box--framed .k-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.k-field-box--framed .k-field-start,
+.k-field-box--framed .k-field-end {
+  position: static;
+  flex: none;
+  align-items: center;
+  gap: var(--k-space-2);
+}
+/* The field's name in short, before the text: smaller and dim, so the value reads first; never
+   a target. */
+.k-field-prefix {
+  flex: none;
+  padding-right: var(--k-space-1);
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
+.k-input--figures {
+  font-family: var(--k-font-mono);
+  font-size: var(--k-text-xl);
+  font-variant-numeric: tabular-nums;
+}
 .k-number {
   position: relative;
   display: flex;
@@ -868,6 +922,27 @@ textarea {
 }
 .k-inline-num-input[aria-invalid="true"] {
   outline-color: var(--k-bad);
+}
+/* The cue (edit({ cue: true }), a command opened the field): the same ring, drawn over the
+   input's own for one fade in. Opacity only: the fill and the number are there at once, nothing
+   moves, grows or changes colour, and it never repeats. The class goes when the fade ends; under
+   reduced motion it is never set and the ring simply shows. */
+.k-inline-num--cue .k-inline-num-input {
+  outline-color: transparent;
+}
+.k-inline-num--cue::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--k-z-raise);
+  width: calc(var(--k-inline-num-len) * 1ch);
+  border-radius: var(--k-radius-sm);
+  outline: var(--k-focus);
+  outline-offset: var(--k-focus-offset);
+  pointer-events: none;
+  animation: k-fade var(--k-dur) var(--k-ease);
 }
 /* The error tip: the icon beside two lines, what is wrong and what to type. */
 .k-inline-num-error {

@@ -15,6 +15,7 @@ import {
   INPUT_WAIT_MS,
   launchApp,
   OPEN_WAIT_MS,
+  press,
 } from "./app-harness.js";
 
 let app: AppHarness | undefined;
@@ -25,12 +26,6 @@ afterEach(async () => {
 
 const STORE = "window.__kineticPreview.store.getState()";
 
-type Mod = "shift" | "control";
-function press(a: AppHarness, keyCode: string, modifiers: Mod[] = []) {
-  a.input({ type: "keyDown", keyCode, modifiers });
-  if (keyCode.length === 1) a.input({ type: "char", keyCode, modifiers });
-  a.input({ type: "keyUp", keyCode, modifiers });
-}
 const frame = async (a: AppHarness) => (await a.ui(`${STORE}.playback.frame`)) as number;
 /** Waits until the page has drawn `n` more animation frames (playback advances on them). */
 const pageFrames = (a: AppHarness, n: number) =>
@@ -98,6 +93,7 @@ describe("playback", () => {
 
   it("holding → keeps stepping (key auto-repeat)", async () => {
     const a = await open();
+    // raw-key: a held key, its auto-repeats, then its keyup
     a.input({ type: "keyDown", keyCode: "Right" });
     for (let i = 0; i < 4; i++)
       a.input({ type: "keyDown", keyCode: "Right", modifiers: ["isautorepeat"] });
@@ -300,9 +296,7 @@ describe.skipIf(!shots)("preview screenshots", () => {
       await a.ui(`${STORE}.setSafeZones({ set: "tiktok" })`);
       await save("safe-zones");
       await a.ui(`${STORE}.setSafeZones({ set: null })`);
-      a.input({ type: "keyDown", keyCode: "G" });
-      a.input({ type: "char", keyCode: "G" });
-      a.input({ type: "keyUp", keyCode: "G" });
+      press(a, "G");
       await a.waitFor("document.activeElement?.matches('.k-inline-num-input')", {
         label: "the frame editor opened",
       });

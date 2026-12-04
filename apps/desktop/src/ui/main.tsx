@@ -37,6 +37,7 @@ import { MenuBar } from "./shell/MenuBar.js";
 import { toastTimers } from "./shell/Toasts.js";
 import { useStore } from "./store.js";
 import { exposeForTests } from "./test-hooks.js";
+import { defineValueKind, defineValueType, requestValue } from "./values/index.js";
 
 // The window's own errors go to main (proc "ui"); main writes the report.
 installUiDiagnostics(window);
@@ -93,6 +94,8 @@ exposeForTests("__kineticTest", {
   get lastPointer() {
     return testInput?.lastPointer ?? null;
   },
+  /** Value homes: a test type and kind, and asking for one as a command would. */
+  values: { defineValueType, defineValueKind, requestValue },
   /** Unmounts the whole app as React would (every effect cleanup runs inside React's commit). */
   unmountApp: () => {
     disposed = true;

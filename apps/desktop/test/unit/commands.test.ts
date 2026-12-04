@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  availableCommands,
   getCommands,
+  getCommandsVersion,
   installKeyHandler,
+  isAvailable,
   matchShortcut,
   menuCommands,
   RESERVED_SHORTCUTS,
@@ -11,6 +14,7 @@ import {
   setCommandErrorReporter,
 } from "../../src/ui/commands/registry.js";
 import { noteFocus } from "../../src/ui/look/kit/focus-modality.js";
+import { screenChanged, setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 
 const undo: (() => void)[] = [];
 function reg(c: Parameters<typeof registerCommand>[0]) {
@@ -513,5 +517,46 @@ describe("the shortcut list (?)", () => {
     expect(section?.[1]).not.toContain("aria-label=");
     expect(labelledBy).toBeDefined();
     expect(section?.[2]).toContain(`id="${labelledBy}"`);
+  });
+});
+
+describe("panel-bound commands (needsPanel)", () => {
+  it("is unavailable while its panel is not on screen: no palette entry, its key does nothing", async () => {
+    const shown = new Set<string>();
+    undo.push(setOnScreenQuery((id) => shown.has(id)));
+    const run = vi.fn();
+    reg(cmd("test.zoom", { needsPanel: "x", shortcut: "Shift+Z", run }));
+    const c = getCommands().find((x) => x.id === "test.zoom");
+    if (!c) throw new Error("not registered");
+    expect(isAvailable(c)).toBe(false);
+    expect(availableCommands().map((x) => x.id)).not.toContain("test.zoom");
+    expect(matchShortcut(key("Z", { shiftKey: true }))).toBeUndefined();
+    await runCommand("test.zoom");
+    expect(run).not.toHaveBeenCalled();
+    shown.add("x");
+    expect(isAvailable(c)).toBe(true);
+    await runCommand("test.zoom");
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("needsPanel and when must both allow it", () => {
+    undo.push(setOnScreenQuery(() => true));
+    reg(cmd("test.bound", { needsPanel: "x", when: () => false }));
+    const c = getCommands().find((x) => x.id === "test.bound");
+    expect(c && isAvailable(c)).toBe(false);
+  });
+
+  it("a change in what is on screen tells the menus and the palette, while a panel-bound command exists", () => {
+    const before = getCommandsVersion();
+    screenChanged();
+    expect(getCommandsVersion()).toBe(before);
+    const off = reg(cmd("test.bound2", { needsPanel: "x" }));
+    const registered = getCommandsVersion();
+    screenChanged();
+    expect(getCommandsVersion()).toBe(registered + 1);
+    off();
+    const removed = getCommandsVersion();
+    screenChanged();
+    expect(getCommandsVersion()).toBe(removed);
   });
 });

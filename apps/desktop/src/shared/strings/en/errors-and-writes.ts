@@ -23,10 +23,20 @@ export const errorsAndWrites = {
     slot: "errorWhat",
     note: "Shown above the frame field when Enter is pressed on text that is neither a frame number nor a time.",
   },
+  "preview.frame.formats": {
+    text: "Type a frame, a time like 0:02.10, or seconds like 2s",
+    slot: "description",
+    note: "Shown under the field of the quick box where Go to Frame asks for a frame (the Preview is not on screen). 0:02.10 (minutes:seconds.frames) and 2s are examples and stay as they are.",
+  },
+  "preview.frame.range": {
+    text: "of {last}",
+    slot: "label",
+    note: "Shown dim at the end of the quick box's frame field, after the typed frame: 120 … of 449. {last} is the project's last frame number.",
+  },
   "preview.frame.invalid.fix": {
-    text: "Type {first}–{last}, or a time like 0:02.10.",
+    text: "Type {first}–{last}, a time like 0:02.10, or seconds like 2s.",
     slot: "errorFix",
-    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and stays as is.",
+    note: "Follows the error above. {first} and {last} are the project's first and last frame numbers; 0:02.10 is an example time (minutes:seconds.frames) and 2s an example in seconds; both stay as is.",
   },
   // Dock tabs and a narrow strip's hidden-tab list (layout/DockTabContent.tsx, layout/TabMore.tsx)
   "layout.tab.close": {
