@@ -1,0 +1,66 @@
+{
+    "schemaVersion": 2,
+    "settings": {
+        "width": 1280,
+        "height": 720,
+        "fps": 30,
+        "durationFrames": 120,
+        "background": "#101010"
+    },
+    "assets": [],
+    "tracks": [
+        {
+            "id": "t1",
+            "name": "Main",
+            "kind": "visual",
+            "clips": [
+                {
+                    "id": "c1",
+                    "component": "Box",
+                    "from": 0,
+                    "duration": 120,
+                    "props": {
+                        "size": {
+                            "keyframes": [
+                                {
+                                    "id": "k_0",
+                                    "frame": 0,
+                                    "value": 10
+                                },
+                                {
+                                    "id": "k_1",
+                                    "frame": 60,
+                                    "value": 80,
+                                    "easing": "easeOutCubic"
+                                },
+                                {
+                                    "id": "k_2",
+                                    "frame": 119,
+                                    "value": 20
+                                }
+                            ]
+                        },
+                        "fill": "#ff0000"
+                    },
+                    "transform": {
+                        "x": {
+                            "keyframes": [
+                                {
+                                    "id": "k_3",
+                                    "frame": 0,
+                                    "value": 100
+                                },
+                                {
+                                    "id": "k_4",
+                                    "frame": 119,
+                                    "value": 900
+                                }
+                            ]
+                        },
+                        "opacity": 1
+                    }
+                }
+            ]
+        }
+    ]
+}

@@ -177,6 +177,11 @@ export const menus = {
     slot: "title",
     note: "Window title while the open project has errors (Live Checks lists them); {project} is its folder name.",
   },
+  "app.window.titleReadOnly": {
+    text: "{project} (Read-Only) – Kinetic",
+    slot: "title",
+    note: "Window title while the open project is read-only (a newer Kinetic saved it, so this version never changes it), as office apps mark a read-only document; {project} is its folder name. Shown instead of the errors title.",
+  },
   "status.frame": {
     text: "Frame {frame} ({time})",
     slot: "status",

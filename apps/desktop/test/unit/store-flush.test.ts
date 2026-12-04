@@ -56,6 +56,27 @@ describe("flushStores", () => {
     expect(data.running[0]?.ms).toBeGreaterThanOrEqual(40);
   });
 
+  it("traceIo keeps the last slow steps, with how long each took and how long ago it ended", async () => {
+    let clock = 0;
+    const traced = traceIo(
+      ioOf({
+        stat: async () => {
+          clock += 3000;
+          return { mode: 0, mtimeMs: 0, size: 0 };
+        },
+        access: async () => {
+          clock += 1;
+        },
+      }),
+      () => clock,
+    );
+    await traced.io.stat("/a/state.json");
+    await traced.io.access("/a/state.json", 0);
+    clock += 500;
+    // the quick one isn't kept
+    expect(traced.recent()).toEqual([{ step: "stat", file: "state.json", ms: 3000, agoMs: 501 }]);
+  });
+
   it("traceIo lists only the steps under way: a finished or failed one is gone", async () => {
     const traced = traceIo(
       ioOf({
@@ -112,10 +133,10 @@ describe("flushStores", () => {
     expect(flushBoundMs(400, "win32")).toBe(5000 + 20 * 400 + 2 * retries);
   });
 
-  it("the whole ending's bound is one deadline (the page's saves and the writes share it) plus the log's short slice", () => {
+  it("the whole ending's bound: one deadline, the writes' half-bound floor past it, then the log's short slice", () => {
     expect(LOG_SLICE_MS).toBe(2000);
-    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") + LOG_SLICE_MS);
-    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") + LOG_SLICE_MS);
+    expect(endingBoundMs(0, "linux")).toBe(flushBoundMs(0, "linux") * 1.5 + LOG_SLICE_MS);
+    expect(endingBoundMs(400, "win32")).toBe(flushBoundMs(400, "win32") * 1.5 + LOG_SLICE_MS);
   });
 });
 

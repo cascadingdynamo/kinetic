@@ -1,8 +1,13 @@
 import { lerpColor } from "./color.js";
 import { type Easing, ease } from "./easing.js";
 
-/** `easing` applies to the segment leaving this keyframe; default "linear". */
+/**
+ * `easing` applies to the segment leaving this keyframe; default "linear". `id` names the keyframe
+ * for edits and selection: required in a format v2 file (the project package checks it), optional
+ * here so v1-shaped data still resolves.
+ */
 export interface Keyframe<T> {
+  id?: string;
   frame: number;
   value: T;
   easing?: Easing;

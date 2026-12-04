@@ -16,7 +16,7 @@ import type { FC } from "react";
  * Once released, bumped on every change to this file (the renames before the first release kept
  * 0.1.0: nothing outside the repo used it). While 0.x, any minor may break.
  */
-export const KINETIC_API_VERSION = "0.4.0";
+export const KINETIC_API_VERSION = "0.4.1";
 
 /** Removes what a register call added (or ends a subscription). Calling it again does nothing. */
 export type Unregister = () => void;
@@ -215,6 +215,8 @@ export interface ProjectSnapshot {
   readonly durationFrames: number;
   readonly tracks: readonly ApiTrack[];
   readonly assets: readonly ApiAsset[];
+  /** Why the project can't be changed, or null: "newer-version", a newer Kinetic saved it. */
+  readonly readOnly: "newer-version" | null;
 }
 
 /** What a feature gets. Ids it registers must start with "<owner>.", or the call throws. */

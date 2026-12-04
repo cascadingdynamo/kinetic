@@ -9,7 +9,54 @@ import { savePage } from "../../src/main/page-ending.js";
 import { finishQuitWrites, flushBoundMs, LOG_SLICE_MS } from "../../src/main/store-flush.js";
 
 describe("the ending's one deadline", () => {
-  it("with a hung disk, the whole ending stays within one bound plus the log's slice", async () => {
+  it("a page whose save waits on main's slow disk write isn't cut off while that write lands in time (#165)", async () => {
+    vi.useFakeTimers();
+    try {
+      const boundMs = flushBoundMs(0, "win32");
+      // one state.json write that takes 70% of the bound: the page's layout save waits for its
+      // reply, and the writes step waits for the same write
+      let landed: () => void = () => {};
+      const write = new Promise<void>((r) => {
+        landed = r;
+      });
+      setTimeout(() => landed(), boundMs * 0.7);
+      let answer: (id: number, saved: boolean) => void = () => {};
+      const page = {
+        ask: (id: number) => {
+          void write.then(() => answer(id, true));
+          return true;
+        },
+        onAnswer: (fn: (id: number, saved: boolean) => void) => {
+          answer = fn;
+          return () => {};
+        },
+        onGone: () => () => {},
+      };
+      const log = vi.fn();
+      const ended = makeEndRun({
+        boundMs,
+        stopAgents: async () => {},
+        savePage: (ms) => savePage(page, { boundMs: ms, log }),
+        finishWrites: ({ strict, boundMs: ms }) =>
+          finishQuitWrites({
+            saveBounds: () => {},
+            waits: [() => write],
+            log,
+            boundMs: ms,
+            strict,
+          }),
+        flushLog: async () => {},
+        markClean: () => {},
+      })();
+      await vi.advanceTimersByTimeAsync(boundMs);
+      expect(await ended).toBe(true);
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("with a hung disk, the whole ending stays within one and a half bounds plus the log's slice", async () => {
     vi.useFakeTimers();
     try {
       const boundMs = flushBoundMs(0, "linux");
@@ -36,8 +83,9 @@ describe("the ending's one deadline", () => {
       void ended.then(() => {
         done = true;
       });
-      // (+1: a timer of 0 ms takes one tick)
-      await vi.advanceTimersByTimeAsync(boundMs + LOG_SLICE_MS + 1);
+      // the page may take the whole bound, the writes then get their floor, half (+1: a timer
+      // of 0 ms takes one tick)
+      await vi.advanceTimersByTimeAsync(boundMs * 1.5 + LOG_SLICE_MS + 1);
       expect(done).toBe(true);
       expect(await ended).toBe(false);
     } finally {
