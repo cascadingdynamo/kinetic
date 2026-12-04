@@ -26,6 +26,12 @@ import {
   procStart,
 } from "./heavy-lock.mjs";
 import { isMain } from "./is-main.mjs";
+import {
+  expandBalancedShard,
+  INTEGRATION_DIR,
+  listIntegrationFiles,
+  readDurations,
+} from "./test-shards.mjs";
 
 export { findOnPath, procStart };
 
@@ -517,8 +523,18 @@ function runXvfb(xvfb, extra) {
 }
 
 if (isMain(import.meta.url)) {
-  const extra = process.argv.slice(2);
-  await prepareRun(runKind(extra));
+  const args = process.argv.slice(2);
+  // --balanced-shard=I/N becomes the file filters of shard I of N, split by measured run time
+  // (scripts/test-shards.mjs); the lock queue still sees it as a full-suite run.
+  const kind = runKind(args);
+  let extra;
+  try {
+    extra = expandBalancedShard(args, listIntegrationFiles(), readDurations(), INTEGRATION_DIR);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  await prepareRun(kind);
   const choice = chooseDisplay({
     platform: process.platform,
     env: process.env,
