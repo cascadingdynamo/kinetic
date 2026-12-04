@@ -67,6 +67,22 @@ export function typeText(a: Pick<AppHarness, "input">, text: string): void {
 }
 
 /**
+ * Closes every open menu (`[role=menu]`) with Escape, one level at a time, and waits until none
+ * is left. For an afterEach in a file whose tests share one window: a test that fails with a menu
+ * open must not leave it over what the next test clicks or drags.
+ */
+export async function closeMenus(
+  a: Pick<AppHarness, "ui" | "settle" | "waitFor" | "input">,
+): Promise<void> {
+  const OPEN = "!!document.querySelector('[role=menu]')";
+  for (let i = 0; i < 5 && (await a.ui(OPEN)); i++) {
+    press(a, "Escape");
+    await a.settle();
+  }
+  await a.waitFor(`!(${OPEN})`, { label: "no menu left open" });
+}
+
+/**
  * The bound on "the page has handled the input and drawn it": `waitFor`'s default, and the bound
  * on each of `settle()`'s two waits in turn (marker seen, then frames drawn), so one settle() can
  * take up to twice this before it fails. One number, so a settle() never gives up on a loaded

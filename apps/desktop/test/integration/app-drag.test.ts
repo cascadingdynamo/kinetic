@@ -11,6 +11,7 @@ import { GHOST_OFFSET } from "../../src/ui/layout/drag.js";
 import {
   ANIMATIONS_DONE,
   type AppHarness,
+  closeMenus,
   EXAMPLE_PROJECT,
   launchApp,
   press,
@@ -267,6 +268,9 @@ describe.each([
     await a?.quit();
   });
   afterEach(async () => {
+    // nor a menu open over the tabs: a test that failed with one open would make every later
+    // pick-up in the shared window grab the menu instead of a tab (Esc closes one menu at a time)
+    if (a) await closeMenus(a);
     // a failed test must not leave a watcher or a frame recorder running in the shared window
     await a?.ui(`(${SNAP_TO}, ${STRIP_FRAMES}, true)`);
     // nor its layout saves still running: on a slow disk they would run into the next test's
@@ -1150,10 +1154,13 @@ describe.each([
     a.input({ type: "mouseMove", x: item[0], y: item[1] });
     await previewed.catch(async (e) => {
       const seen = await ui(
-        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent) })`,
+        `({ slot: ${MARK("k-drag-slot")}, wash: ${MARK("k-drag-wash")}, overlay: ${OVERLAY}, menu: [...document.querySelectorAll('[role=menu] [role=menuitem]')].map(b => b.firstChild.textContent),
+          focus: document.hasFocus(), active: (document.activeElement?.className ?? "") + ":" + (document.activeElement?.textContent ?? "").slice(0, 20),
+          under: (() => { const u = document.elementFromPoint(${item[0]}, ${item[1]}); return u && (u.className + ":" + (u.textContent ?? "").slice(0, 20)); })(),
+          pointer: window.__kineticTest.lastPointer, menuBox: (() => { const r = document.querySelector('[role=menu]').getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; })() })`,
       );
       throw new Error(
-        `${(e as Error).message}: want ${JSON.stringify(below)}, drawn ${JSON.stringify(seen)}`,
+        `${(e as Error).message}: want ${JSON.stringify(below)} at ${item}, drawn ${JSON.stringify(seen)}`,
       );
     });
     // the slot opens up into Preview from the seam, so its edge on the seam is its bottom, on the
