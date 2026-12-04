@@ -1,5 +1,4 @@
 import {
-  type ComponentRegistry,
   isKeyframed,
   KEYFRAME_KEYS,
   KEYFRAMES_KEYS,
@@ -26,9 +25,10 @@ const numberAnimatable = propValueSchema(p.number());
  */
 const KNOWN_MODIFIER_TYPES: ReadonlySet<string> = new Set();
 
+/** `components`: each component's declared props (a `ComponentRegistry`, or the operations' table). */
 export function validateProject(
   json: unknown,
-  components: ComponentRegistry,
+  components: ReadonlyMap<string, { props: Record<string, PropDef> }>,
   file?: string,
 ): { project: Project | null; problems: Problem[] } {
   const problems: Problem[] = [];

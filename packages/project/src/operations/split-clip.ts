@@ -1,7 +1,7 @@
 import { type Animatable, PROP_KIND_TRAITS, resolveAnimatable } from "@kinetic/engine";
 import { z } from "zod";
 import {
-  clipRulesProblem,
+  clipResultProblem,
   findClip,
   frameField,
   idField,
@@ -121,7 +121,7 @@ export const splitClip: Operation<SplitClipPayload> = {
   type: "splitClip",
   schema: z.object({ clip: idField, at: frameField("at") }) as z.ZodType<SplitClipPayload>,
 
-  validate(doc, p, ctx) {
+  validate(doc, p) {
     const at = findClip(doc, p.clip);
     if (!at) return noClip(p.clip);
     const locked = lockedProblem(at.track);
@@ -132,10 +132,7 @@ export const splitClip: Operation<SplitClipPayload> = {
       return last > from
         ? `Split at a frame inside the clip (${from + 1} to ${last})`
         : "A clip 1 frame long can't be split";
-    const after = this.apply(doc, p, ctx);
-    const second = findClip(after, p.clip);
-    const newId = String(second?.track.clips[second.ci + 1]?.id);
-    return clipRulesProblem(after, new Set([p.clip, newId]), new Set([at.track.id]));
+    return null;
   },
 
   apply(doc, p, ctx) {
@@ -143,6 +140,21 @@ export const splitClip: Operation<SplitClipPayload> = {
     const clips = [...at.track.clips];
     clips.splice(at.ci, 1, ...halves(at.clip, p.at, ctx, takenIds(doc)));
     return withClips(doc, new Map([[at.ti, clips]]));
+  },
+
+  check(before, p, after, ctx) {
+    const first = findClip(after, p.clip);
+    const newId = String(first?.track.clips[first.ci + 1]?.id);
+    const halves = new Set([p.clip, newId]);
+    // the new half came from the clip: errors the clip already had are not new
+    return clipResultProblem(
+      before,
+      after,
+      halves,
+      new Set([first?.track.id ?? ""]),
+      ctx,
+      new Set([p.clip]),
+    );
   },
 
   invert(before, p, after) {

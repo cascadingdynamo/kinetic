@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  clipRulesProblem,
+  clipResultProblem,
   findClip,
   findTrack,
   idField,
@@ -24,6 +24,16 @@ export interface ReplaceClipsPayload {
 
 const idsOf = (p: ReplaceClipsPayload): Set<string> =>
   new Set([...p.remove, ...p.put.map((x) => String(x.clip.id))]);
+
+/** The tracks a replace changes: those it takes clips from, and those it puts clips on. */
+function touchedTracks(doc: ProjectDoc, p: ReplaceClipsPayload): Set<string> {
+  const out = new Set(p.put.map((x) => x.track));
+  for (const id of idsOf(p)) {
+    const at = findClip(doc, id);
+    if (at) out.add(at.track.id);
+  }
+  return out;
+}
 
 /** The puts by track index, each track's in index order. */
 function putsByTrack(
@@ -58,21 +68,13 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
     ),
   }) as z.ZodType<ReplaceClipsPayload>,
 
-  validate(doc, p, ctx) {
-    const touched = new Set<string>();
-    for (const id of p.remove) {
-      const at = findClip(doc, id);
-      if (!at) return noClip(id);
-      touched.add(at.track.id);
-    }
+  validate(doc, p) {
+    for (const id of p.remove) if (!findClip(doc, id)) return noClip(id);
     for (const x of p.put) {
       if (typeof x.clip.id !== "string" || x.clip.id === "") return "Each clip put needs an id";
       if (!findTrack(doc, x.track)) return noTrack(x.track);
-      touched.add(x.track);
-      const old = findClip(doc, x.clip.id);
-      if (old) touched.add(old.track.id);
     }
-    for (const id of touched) {
+    for (const id of touchedTracks(doc, p)) {
       const t = findTrack(doc, id)?.track;
       const locked = t ? lockedProblem(t) : null;
       if (locked) return locked;
@@ -87,8 +89,12 @@ export const replaceClips: Operation<ReplaceClipsPayload> = {
         n++;
       }
     }
-    const after = this.apply(doc, p, ctx);
-    return clipRulesProblem(after, new Set(p.put.map((x) => String(x.clip.id))), touched);
+    return null;
+  },
+
+  check(before, p, after, ctx) {
+    const put = new Set(p.put.map((x) => String(x.clip.id)));
+    return clipResultProblem(before, after, put, touchedTracks(before, p), ctx);
   },
 
   apply(doc, p) {

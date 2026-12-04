@@ -4,8 +4,12 @@
  * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
  * unique, integer frames ≥ 0, keys in order, a locked track's clips left alone.
  */
+import { BUILTIN_COMPONENTS, type PropDef } from "@kinetic/engine";
 import { z } from "zod";
+import type { Problem } from "../problems.js";
 import { audioClipSchema, visualClipSchema } from "../schema.js";
+import { validateProject } from "../validate.js";
+import type { OperationContext } from "./context.js";
 import type { ProjectDoc } from "./types.js";
 
 export type Obj = Record<string, unknown>;
@@ -282,3 +286,62 @@ export function startOrderIndex(clips: readonly Obj[], from: number): number {
 /** The index past the end of a track's clips, as a refusal. */
 export const indexProblem = (index: number, t: Track, length: number): string =>
   `index ${index} is past the end of track "${trackName(t)}" (${length} clips)`;
+
+/** The components validation knows: the built-ins, and the table when there is one. */
+function registryOf(ctx: OperationContext): Map<string, { props: Record<string, PropDef> }> {
+  return new Map<string, { props: Record<string, PropDef> }>([
+    ...BUILTIN_COMPONENTS,
+    ...(ctx.components ?? []),
+  ]);
+}
+
+/** The id of the clip a problem is about: its clipId, or the clip its path points into. */
+function problemClip(doc: ProjectDoc, x: Problem): string | undefined {
+  if (x.clipId !== undefined) return x.clipId;
+  const [a, ti, b, ci] = x.path;
+  if (a !== "tracks" || b !== "clips" || typeof ti !== "number" || typeof ci !== "number")
+    return undefined;
+  const t = (doc.tracks as unknown[] | undefined)?.[ti];
+  const c = isObj(t) && Array.isArray(t.clips) ? t.clips[ci] : undefined;
+  return isObj(c) && typeof c.id === "string" ? c.id : undefined;
+}
+
+/**
+ * The validation errors (as `validateProject` reports them, with the built-ins and the component
+ * table) about the given clips. A component that isn't known is not counted: main doesn't build
+ * components, the render worker reports it.
+ */
+function clipErrors(doc: ProjectDoc, clips: ReadonlySet<string>, ctx: OperationContext): Problem[] {
+  return validateProject(doc, registryOf(ctx)).problems.filter((x) => {
+    if (x.severity !== "error" || x.code === "unknown-component") return false;
+    const id = problemClip(doc, x);
+    return id !== undefined && clips.has(id);
+  });
+}
+
+/**
+ * Why the document after a clip change breaks a rule, or null: the rules every clip change keeps
+ * (`clipRulesProblem`), then that the clips it made or changed have no validation error they
+ * didn't have before (a prop of the wrong type, a misspelt keyframe key, an easing that doesn't
+ * exist...). A file with errors refuses every later change, its undo too, so such a change is
+ * refused here (hard rule 3). `sources`: the clips the changed ones came from, whose errors were
+ * already there (a split's new half keeps its clip's errors).
+ */
+export function clipResultProblem(
+  before: ProjectDoc,
+  after: ProjectDoc,
+  clips: ReadonlySet<string>,
+  tracks: ReadonlySet<string>,
+  ctx: OperationContext,
+  sources: ReadonlySet<string> = clips,
+): string | null {
+  const rules = clipRulesProblem(after, clips, tracks);
+  if (rules) return rules;
+  const now = clipErrors(after, clips, ctx);
+  if (now.length === 0) return null;
+  const had = new Set(clipErrors(before, sources, ctx).map((x) => `${x.code}\0${x.message}`));
+  const added = now.find((x) => !had.has(`${x.code}\0${x.message}`));
+  if (!added) return null;
+  const where = added.path.slice(4).join(".");
+  return `Clip "${problemClip(after, added)}": ${added.message}${where ? ` (at ${where})` : ""}`;
+}

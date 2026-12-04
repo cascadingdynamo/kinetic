@@ -1,7 +1,7 @@
 import { z } from "zod";
 import {
   clipFramesProblem,
-  clipRulesProblem,
+  clipResultProblem,
   findTrack,
   idField,
   indexProblem,
@@ -39,7 +39,7 @@ export const addClip: Operation<AddClipPayload> = {
     index: z.number().int().min(0).optional(),
   }) as z.ZodType<AddClipPayload>,
 
-  validate(doc, p, ctx) {
+  validate(doc, p) {
     const found = findTrack(doc, p.track);
     if (!found) return noTrack(p.track);
     const locked = lockedProblem(found.track);
@@ -50,9 +50,7 @@ export const addClip: Operation<AddClipPayload> = {
     if (frames) return frames;
     const n = found.track.clips.length;
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, found.track, n);
-    const after = this.apply(doc, p, ctx);
-    const added = (findTrack(after, p.track)?.track.clips[placeOf(doc, p)] ?? {}) as Obj;
-    return clipRulesProblem(after, new Set([String(added.id)]), new Set([p.track]));
+    return null;
   },
 
   apply(doc, p, ctx) {
@@ -75,6 +73,11 @@ export const addClip: Operation<AddClipPayload> = {
     const clips = [...track.clips];
     clips.splice(placeOf(doc, p), 0, clip);
     return withClips(doc, new Map([[ti, clips]]));
+  },
+
+  check(before, p, after, ctx) {
+    const added = findTrack(after, p.track)?.track.clips[placeOf(before, p)];
+    return clipResultProblem(before, after, new Set([String(added?.id)]), new Set([p.track]), ctx);
   },
 
   invert(before, p, after) {

@@ -23,7 +23,7 @@ export type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 /**
  * Runs one operation on a parsed document: checks the payload's shape, then `validate`, then
- * `apply`. Returns the new document and the call that undoes it, or the reason it was refused.
+ * `apply`, then `check` on the result. Returns the new document and the call that undoes it, or the reason it was refused.
  * The document given is never changed.
  */
 export function applyOperation(
@@ -43,6 +43,8 @@ export function applyOperation(
     const reason = op.validate(doc, payload, ctx);
     if (reason !== null) return { problem: reason };
     const next = op.apply(doc, payload, ctx);
+    const broken = op.check?.(doc, payload, next, ctx) ?? null;
+    if (broken !== null) return { problem: broken };
     const inverse = op.invert(doc, payload, next);
     // hard rule 3: a change is made only if its undo would be accepted on the new document
     const undo = undoProblem(next, inverse, ctx);

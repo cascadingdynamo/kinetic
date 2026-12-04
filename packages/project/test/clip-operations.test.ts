@@ -19,11 +19,14 @@ import {
 } from "../src/index.js";
 import { sameDocument } from "../src/operations/self-check.js";
 import { clip, kf, minimal, registry } from "./fixtures.js";
-import { describeOperation, testContext } from "./operation-kit.js";
+import { describeOperation, noNewIds, testContext } from "./operation-kit.js";
 
 type Obj = Record<string, unknown>;
 
-/** Two tracks: t1 (visual: c1 0–30, c2 60–90 with keys), t2 (visual, empty), a3 (audio). */
+/**
+ * Two visual tracks, t1 (c1 0–30, c2 60–90 with keys) and t2 (empty), and an audio track a3. It
+ * validates without errors, as every file main writes to does (the kit checks it).
+ */
 function doc(): ProjectDoc {
   const d = minimal();
   d.assets = [{ id: "snd", type: "audio", path: "a.wav" }];
@@ -40,15 +43,8 @@ function doc(): ProjectDoc {
             fill: "#ff0000",
           },
           transform: {
-            x: { keyframes: [kf("k4", 60, 0), kf("k5", 90, 300, { easing: "easeIn" })] },
+            x: { keyframes: [kf("k4", 60, 0), kf("k5", 90, 300, { easing: "easeInQuad" })] },
           },
-          modifiers: [
-            {
-              id: "m1",
-              type: "Blur",
-              props: { radius: { keyframes: [kf("k6", 60, 0), kf("k7", 89, 10)] } },
-            },
-          ],
         }),
       ],
     },
@@ -177,6 +173,41 @@ describeOperation(addClip, {
       payload: { track: "a3", clip: { asset: "x", from: 50, duration: 5 } },
       problem: /asset "x"/,
     },
+    // the result must not add validation errors (main refuses every later change, its undo too)
+    {
+      name: "a prop of the wrong type",
+      doc,
+      payload: { track: "t2", clip: clip("n", 0, 5, { props: { size: "big" } }) },
+      problem: /size/,
+    },
+    {
+      name: "a misspelt keyframe key",
+      doc,
+      payload: {
+        track: "t2",
+        clip: clip("n", 0, 5, {
+          props: { size: { keyframes: [{ id: "kn", frame: 0, value: 1, ease: "linear" }] } },
+        }),
+      },
+      problem: /ease/,
+    },
+    {
+      name: "an easing that doesn't exist",
+      doc,
+      payload: {
+        track: "t2",
+        clip: clip("n", 0, 5, {
+          props: { size: { keyframes: [{ id: "kn", frame: 0, value: 1, easing: "bouncy" }] } },
+        }),
+      },
+      problem: /size|easing/,
+    },
+    {
+      name: "a transform value that is text",
+      doc,
+      payload: { track: "t2", clip: clip("n", 0, 5, { transform: { x: "10" } }) },
+      problem: /transform|x/,
+    },
     {
       name: "an index past the end",
       doc,
@@ -214,8 +245,6 @@ describeOperation(moveClip, {
         expect(c.from).toBe(100);
         expect(keys((c.props as Obj).size).map((k) => k.frame)).toEqual([90, 110, 160]);
         expect(keys((c.transform as Obj).x).map((k) => k.frame)).toEqual([100, 130]);
-        const mod = (c.modifiers as { props: Obj }[])[0];
-        expect(keys(mod?.props.radius).map((k) => k.frame)).toEqual([100, 129]);
         // ids stay
         expect(keys((c.props as Obj).size).map((k) => k.id)).toEqual(["k1", "k2", "k3"]);
       },
@@ -362,6 +391,15 @@ describeOperation(replaceClips, {
   ],
   refuses: [
     {
+      name: "a clip with a prop of the wrong type",
+      doc,
+      payload: {
+        remove: [],
+        put: [{ track: "t2", index: 0, clip: clip("c9", 0, 5, { props: { size: "big" } }) }],
+      },
+      problem: /size/,
+    },
+    {
       name: "an unknown clip to remove",
       doc,
       payload: { remove: ["zz"], put: [] },
@@ -410,7 +448,7 @@ describe("splitClip keeps the motion", () => {
     ["linear number", { size: { keyframes: [kf("ka", 0, 0), kf("kb", 100, 100)] } }],
     [
       "eased number",
-      { size: { keyframes: [kf("ka", 10, 0, { easing: "easeInOut" }), kf("kb", 50, 80)] } },
+      { size: { keyframes: [kf("ka", 10, 0, { easing: "easeInOutCubic" }), kf("kb", 50, 80)] } },
     ],
     ["color", { fill: { keyframes: [kf("ka", 0, "#000000"), kf("kb", 99, "#ff8800")] } }],
     [
@@ -593,5 +631,50 @@ describe("ids from the context never collide with the document", () => {
     expect(kept).toBe("c_1");
     expect(made).toMatch(/^c_\d+$/);
     expect(made).not.toBe("c_1");
+  });
+});
+
+describe("modifier keys (modifier types arrive with the modifier registry)", () => {
+  // Until then every modifier is an unknown-modifier error; an error the clip already had is not
+  // a new one, so these changes are allowed.
+  function withBlur(): ProjectDoc {
+    const d = doc();
+    const c2 = trackOf(d, 0).clips[1] as Obj;
+    c2.modifiers = [
+      {
+        id: "m1",
+        type: "Blur",
+        props: { radius: { keyframes: [kf("k6", 60, 0), kf("k7", 89, 10)] } },
+      },
+    ];
+    return d;
+  }
+  const radius = (c: Obj, i = 0) => keys((c.modifiers as { props: Obj }[])[i]?.props.radius);
+
+  it("moveClip moves them by the delta", () => {
+    const r = applyOperation(
+      withBlur(),
+      { type: "moveClip", payload: { clip: "c2", from: 100 } },
+      testContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    expect(radius(clipIn(r.doc, "c2")).map((k) => k.frame)).toEqual([100, 129]);
+  });
+
+  it("splitClip gives the new half its own modifier and key ids, and undoes exactly", () => {
+    const before = withBlur();
+    const r = applyOperation(
+      before,
+      { type: "splitClip", payload: { clip: "c2", at: 75 } },
+      testContext(),
+    );
+    if ("problem" in r) throw new Error(r.problem);
+    const [a, b] = [trackOf(r.doc, 0).clips[1] as Obj, trackOf(r.doc, 0).clips[2] as Obj];
+    expect((b.modifiers as Obj[])[0]?.id).not.toBe("m1");
+    const ids = [...radius(a), ...radius(b)].map((k) => k.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    const undone = applyOperation(r.doc, r.inverse, noNewIds());
+    if ("problem" in undone) throw new Error(undone.problem);
+    expect(sameDocument(undone.doc, before)).toBe(true);
   });
 });

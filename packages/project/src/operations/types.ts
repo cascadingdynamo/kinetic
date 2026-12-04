@@ -18,6 +18,10 @@ export interface OperationCall {
  * Running the inverse must give back the document before exactly, and the inverse of that undo
  * must give back the change exactly, ids included (Redo runs it).
  *
+ * `check` (optional): why the document `apply` made breaks a rule, or null. It runs once, on the
+ * very document that is kept (with the ids `apply` took), so `validate` checks only what it can
+ * see before the change and never runs `apply` itself.
+ *
  * `internal`: only the app itself may run it (an undo, an outside edit); never offered to agents
  * or extensions.
  */
@@ -27,5 +31,6 @@ export interface Operation<P> {
   internal?: boolean;
   validate(doc: ProjectDoc, payload: P, ctx: OperationContext): string | null;
   apply(doc: ProjectDoc, payload: P, ctx: OperationContext): ProjectDoc;
+  check?(before: ProjectDoc, payload: P, after: ProjectDoc, ctx: OperationContext): string | null;
   invert(before: ProjectDoc, payload: P, after: ProjectDoc): OperationCall;
 }

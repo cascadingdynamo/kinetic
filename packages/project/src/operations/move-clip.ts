@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  clipRulesProblem,
+  clipResultProblem,
   findClip,
   findTrack,
   frameField,
@@ -57,7 +57,7 @@ export const moveClip: Operation<MoveClipPayload> = {
     index: z.number().int().min(0).optional(),
   }) as z.ZodType<MoveClipPayload>,
 
-  validate(doc, p, ctx) {
+  validate(doc, p) {
     if (p.from === undefined && p.track === undefined)
       return "Give the clip a new start (from), a new track, or both";
     const at = findClip(doc, p.clip);
@@ -70,8 +70,7 @@ export const moveClip: Operation<MoveClipPayload> = {
     if (targetLocked) return targetLocked;
     const n = target.track.clips.length - (target.ti === at.ti ? 1 : 0);
     if (p.index !== undefined && p.index > n) return indexProblem(p.index, target.track, n);
-    const after = this.apply(doc, p, ctx);
-    return clipRulesProblem(after, new Set([p.clip]), new Set([target.track.id]));
+    return null;
   },
 
   apply(doc, p) {
@@ -95,6 +94,11 @@ export const moveClip: Operation<MoveClipPayload> = {
         [target.ti, into],
       ]),
     );
+  },
+
+  check(before, p, after, ctx) {
+    const at = findClip(after, p.clip);
+    return clipResultProblem(before, after, new Set([p.clip]), new Set([at?.track.id ?? ""]), ctx);
   },
 
   invert(before: ProjectDoc, p) {
