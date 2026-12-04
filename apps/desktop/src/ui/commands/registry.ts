@@ -305,14 +305,15 @@ function whenPasses(c: Command): boolean {
 /**
  * Why a command that means something now can't run, when that is worth showing: a panel-bound
  * command whose `when` passes but whose panel is off screen ("Needs the Code panel on screen").
- * Undefined when it can run, or when it has no meaning now (its `when` fails: hidden, as before).
+ * Undefined when it can run, or when it has no meaning now (its `when` fails, or its panel isn't
+ * registered: hidden, as before).
  */
 export function unavailableReason(c: Command): Text<"description"> | undefined {
   if (c.needsPanel === undefined || isOnScreen(c.needsPanel) || !whenPasses(c)) return undefined;
+  // a panel that isn't registered (its extension stopped) has no name to give: hidden, as before
   const panel = getPanel(c.needsPanel);
-  return t("palette.unavailable.panel", {
-    panel: panel ? panelName(panel.title) : panelName(c.needsPanel),
-  });
+  if (!panel) return undefined;
+  return t("palette.unavailable.panel", { panel: panelName(panel.title) });
 }
 
 const stateListeners = new Set<() => void>();

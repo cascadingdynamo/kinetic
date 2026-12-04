@@ -59,6 +59,10 @@ export function registerLayoutCommands(deps: LayoutCommandDeps): () => void {
         return t("command.layout.savePreset");
       },
       category: "Layout",
+      opens: true,
+      get does() {
+        return t("palette.does.savePreset");
+      },
       run: deps.savePreset,
     },
     {

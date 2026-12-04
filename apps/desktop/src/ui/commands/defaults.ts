@@ -57,6 +57,10 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Help",
       shortcut: "?",
+      opens: true,
+      get does() {
+        return t("palette.does.openShortcuts");
+      },
       run: () => setOverlay("shortcuts"),
     },
     {
@@ -91,6 +95,10 @@ export function registerDefaultCommands(): () => void {
       // the Kinetic menu (the "Settings" category), apart from File's project items (owner)
       category: "Settings",
       shortcut: "Ctrl+,",
+      opens: true,
+      get does() {
+        return t("palette.does.openSettings");
+      },
       run: () => openSettings(),
     },
     {
@@ -103,6 +111,10 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Settings",
       menu: false,
+      opens: true,
+      get does() {
+        return t("palette.does.exportSettings");
+      },
       run: exportSettingsToFile,
     },
     {
@@ -112,6 +124,10 @@ export function registerDefaultCommands(): () => void {
       },
       category: "Settings",
       menu: false,
+      opens: true,
+      get does() {
+        return t("palette.does.importSettings");
+      },
       run: importSettingsFromFile,
     },
     {

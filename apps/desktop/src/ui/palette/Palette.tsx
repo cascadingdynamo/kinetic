@@ -5,7 +5,8 @@
  *
  * Each entry is a kit `MenuRow` (`row.ts`), so titles and key slots line up down the list (the
  * zig-zag of the old row is gone). The area shows only as quiet section headers in the unfiltered
- * list, and in each row's tooltip when filtered. An unavailable row is dimmed with its reason:
+ * list (each area a `group` of options named by its header), and in each row's tooltip when
+ * filtered (a flat list). An unavailable row is dimmed with its reason:
  * the arrows reach it, Enter on it does nothing and the palette stays open.
  *
  * The highlight follows the entry's id, not its place: when the list is rebuilt while open (a
@@ -18,7 +19,7 @@ import { setOverlay } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
-import { searchEntries } from "./entries.js";
+import { type ListedEntry, searchEntries } from "./entries.js";
 import { getLiveEntriesVersion, subscribeLiveEntries } from "./live.js";
 import { rowLook } from "./row.js";
 import "./palette.css";
@@ -62,12 +63,15 @@ function PaletteBody({ close }: { close: () => void }) {
     if (activeId !== lit.id || active !== lit.index) setLit({ id: activeId, index: active });
   }, [activeId, active, lit]);
 
-  // the highlighted row in view, with its section's header when it is the section's first row
+  // the highlighted row in view, with its section's header when it is the section's first row;
+  // only when the highlight moves, so a row that changes under it (a check flips) never scrolls
+  // the list
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the highlighted entry changes
   useEffect(() => {
     const at = (id: string) => root.current?.querySelector(`[id="${id}"]`);
     at(headId(active))?.scrollIntoView({ block: "nearest" });
     at(optionId(active))?.scrollIntoView({ block: "nearest" });
-  });
+  }, [activeId]);
 
   const run = (i: number) => {
     const entry = results[i];
@@ -112,50 +116,59 @@ function PaletteBody({ close }: { close: () => void }) {
         <p className="k-palette-empty">{t("palette.none", { query: userText(query) })}</p>
       ) : (
         <div id={listId} role="listbox" aria-label={t("palette.list")} className="k-palette-list">
-          {results.map((entry, i) => (
-            <PaletteRow
-              key={entry.id}
-              head={
-                !filtered && entry.section !== results[i - 1]?.section ? entry.section : undefined
-              }
-              headId={headId(i)}
-            >
-              <MenuRow
-                {...rowLook(entry, filtered)}
-                id={optionId(i)}
-                active={i === active}
-                onPick={() => run(i)}
-                onHover={() => {
-                  if (i !== active) highlight(i);
-                }}
-              />
-            </PaletteRow>
-          ))}
+          {sections(results, filtered).map(({ head, from, rows }) => {
+            const drawn = rows.map((entry, k) => {
+              const i = from + k;
+              return (
+                <MenuRow
+                  key={entry.id}
+                  {...rowLook(entry, filtered)}
+                  id={optionId(i)}
+                  active={i === active}
+                  onPick={() => run(i)}
+                  onHover={() => {
+                    if (i !== active) highlight(i);
+                  }}
+                />
+              );
+            });
+            // filtered: one flat list; the area is in each row's tooltip
+            if (head === undefined) return drawn;
+            // unfiltered: each area a group of options named by its header (APG "Listbox with
+            // grouped options"); the arrows skip the header
+            return (
+              // biome-ignore lint/a11y/useSemanticElements: a group of options inside a listbox (APG), not a form's fieldset
+              <div
+                key={`${head}-${from}`}
+                role="group"
+                aria-labelledby={headId(from)}
+                className="k-palette-group"
+              >
+                <div id={headId(from)} role="presentation" className="k-palette-head">
+                  {head}
+                </div>
+                {drawn}
+              </div>
+            );
+          })}
         </div>
       )}
     </div>
   );
 }
 
-/** A row, after its section's header when it starts a section (unfiltered list only). */
-function PaletteRow({
-  head,
-  headId,
-  children,
-}: {
-  head: string | undefined;
-  headId: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <>
-      {head !== undefined && (
-        // the area: a quiet header, not an option (the arrows skip it)
-        <div id={headId} role="presentation" className="k-palette-head">
-          {head}
-        </div>
-      )}
-      {children}
-    </>
-  );
+/** The rows by area, in list order: unfiltered, one part per area with its header; filtered,
+    one part with none. `from` is the part's first row's place in the list. */
+function sections(
+  rows: readonly ListedEntry[],
+  filtered: boolean,
+): { head: string | undefined; from: number; rows: ListedEntry[] }[] {
+  if (filtered) return [{ head: undefined, from: 0, rows: [...rows] }];
+  const out: { head: string; from: number; rows: ListedEntry[] }[] = [];
+  rows.forEach((e, i) => {
+    const last = out[out.length - 1];
+    if (last && last.head === e.section) last.rows.push(e);
+    else out.push({ head: e.section, from: i, rows: [e] });
+  });
+  return out;
 }

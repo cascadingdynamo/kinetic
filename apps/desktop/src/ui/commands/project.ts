@@ -28,6 +28,10 @@ export function registerProjectCommands(): () => void {
       },
       category: "File",
       shortcut: "Ctrl+O",
+      opens: true,
+      get does() {
+        return t("palette.does.openProjectPicker");
+      },
       run: chooseAndOpenProject,
     },
     {

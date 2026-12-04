@@ -1006,8 +1006,11 @@ export const layout = {
       return;
     }
     const was = d.api.toJSON();
-    if (layout.applyPreset("Focus")) beforeFocus = was;
-    commandStatesChanged(); // Focus Mode's check
+    const j = presetJson("Focus");
+    if (!j) return;
+    load(j);
+    beforeFocus = was;
+    commandStatesChanged(); // once, with Focus Mode on (applyPreset would say it with it off)
   },
 
   /** The current layout as plain JSON: what the state file stores and gives back. */

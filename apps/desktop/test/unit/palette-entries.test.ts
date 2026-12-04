@@ -255,6 +255,9 @@ describe("the commands provider", () => {
     // "Unavailable rows are dimmed, with a reason."
     expect(bound?.unavailable).toBe("Needs the X panel on screen");
     expect(ids(listEntries())).not.toContain("test.boundNever");
+    // a panel nobody registered (its extension stopped): hidden, never a raw id
+    keep(registerCommand(cmd("test.boundGone", "Bound Gone", { needsPanel: "gone.panel" })));
+    expect(ids(listEntries())).not.toContain("test.boundGone");
     const off = keep(setOnScreenQuery((id) => id === "x"));
     expect(listEntries().find((e) => e.commandId === "test.bound")?.unavailable).toBeUndefined();
     off();
@@ -455,6 +458,21 @@ describe("today's sources as providers", () => {
     );
     for (const e of opening) expect(e.does(), e.id).toMatch(/^(Opens|Shows) /);
     expect(one("Show Timeline").does()).toBe("Shows the Timeline panel");
+    // the arrow means it opens elsewhere: a dialog, a system picker, Settings
+    for (const title of [
+      "Open Project…",
+      "Import Settings…",
+      "Export Settings…",
+      "Save Layout Preset…",
+      "Settings",
+      "Keyboard Shortcuts",
+    ])
+      expect(one(title).opens, title).toBe(true);
+    // asking here (Go to Frame…) or a submenu (Move Panel…) is not opening elsewhere
+    for (const id of ["playback.goTo", "layout.movePanel"]) {
+      const e = listEntries().find((x) => x.commandId === id);
+      if (e) expect(e.opens, id).toBe(false);
+    }
     expect(one("Open Recent: Launch Teaser").does()).toBe("Opens Launch Teaser");
   });
 

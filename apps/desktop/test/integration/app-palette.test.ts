@@ -286,7 +286,7 @@ describe("the palette's Menu rows", () => {
     const x = (el) => Math.round(el.getBoundingClientRect().left * 2) / 2;
     const slot = (s) => [...new Set(rows.map((r) => x(r.querySelector('[data-slot=' + s + ']'))))];
     return { n: rows.length, title: [...new Set(rows.map((r) => x(r.querySelector('.k-menu-row-name'))))],
-      ctrl: slot('ctrl'), alt: slot('alt'), shift: slot('shift') };
+      ctrl: slot('ctrl'), alt: slot('alt'), shift: slot('shift'), key: slot('key') };
   })()`;
   const open = async (a: AppHarness) => {
     press(a, "K", ["control"]);
@@ -311,6 +311,7 @@ describe("the palette's Menu rows", () => {
       expect(c.ctrl, `${query}: ctrl`).toHaveLength(1);
       expect(c.alt, `${query}: alt`).toHaveLength(1);
       expect(c.shift, `${query}: shift`).toHaveLength(1);
+      expect(c.key, `${query}: key`).toHaveLength(1);
     }
     // "Nothing in the palette ever shows a restart badge or restart wording."
     expect(await app.ui("document.querySelector('[data-palette]').textContent")).not.toMatch(
@@ -329,12 +330,32 @@ describe("the palette's Menu rows", () => {
     expect(await app.ui(`${HEADS}.every((h) => h.getAttribute('role') === 'presentation')`)).toBe(
       true,
     );
+    // APG "Listbox with grouped options": each area is a group in the listbox, named by its
+    // header, holding that area's options
+    expect(
+      await app.ui(`(() => {
+        const list = document.querySelector('[data-palette] [role=listbox]');
+        const groups = [...list.children];
+        return groups.length > 1 && groups.every((g) => g.getAttribute('role') === 'group'
+          && document.getElementById(g.getAttribute('aria-labelledby'))?.parentElement === g
+          && g.querySelectorAll('[role=option]').length > 0)
+          && groups.reduce((n, g) => n + g.querySelectorAll('[role=option]').length, 0)
+            === list.querySelectorAll('[role=option]').length;
+      })()`),
+    ).toBe(true);
     // each area once, in the order of the list
     const heads = (await app.ui(`${HEADS}.map((h) => h.textContent)`)) as string[];
     expect(new Set(heads).size).toBe(heads.length);
     typeText(app, "loop");
     await until(app, `${ACTIVE} === "Loop Playback"`);
     expect(await app.ui(`${HEADS}.length`)).toBe(0);
+    // filtered: a flat list, options only, no groups
+    expect(
+      await app.ui(
+        "[...document.querySelector('[data-palette] [role=listbox]').children].every((c) => c.querySelector('[role=option]') || c.getAttribute('role') === 'option')",
+      ),
+    ).toBe(true);
+    expect(await app.ui("document.querySelectorAll('[data-palette] [role=group]').length")).toBe(0);
     // filtered, the row's tooltip (its described words) names the area
     expect(
       await app.ui(`(() => { const row = document.querySelector('[data-palette] .k-menu-row--active');
