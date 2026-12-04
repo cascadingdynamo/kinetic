@@ -192,6 +192,67 @@ describe("kit behaviour", () => {
       "(() => { const e = document.activeElement; const s = getComputedStyle(e); return { role: e.getAttribute('role'), text: e.textContent, outline: s.outlineStyle + ' ' + s.outlineWidth }; })()",
     ) as Promise<{ role: string | null; text: string; outline: string }>;
 
+  // The shell's focus fallback puts the keyboard in the topmost open dialog (focusTopDialog,
+  // kit/Dialog.tsx), on real dialogs in the page: the one shown last, its autofocus control, else
+  // its first control that can take the focus other than the close X, else the X, else itself.
+  it("the focus fallback's topmost dialog: shown last; a real control before the X; else the dialog", async () => {
+    const a = await openKit();
+    // Dialogs built in the page: each holds `html`, is shown in turn, and is closed by `clear()`.
+    await a.ui(`(() => {
+      window.__dialogs = [];
+      window.__show = (html, order, first = false) => {
+        const d = document.createElement('dialog');
+        d.innerHTML = html;
+        if (first) document.body.prepend(d);
+        else document.body.append(d);
+        d.showModal();
+        d.dataset.openOrder = String(order);
+        window.__dialogs.push(d);
+        return d;
+      };
+      window.__clear = () => { for (const d of window.__dialogs.splice(0)) { d.close(); d.remove(); } return true; };
+      return true;
+    })()`);
+    const top = (setup: string) =>
+      a.ui(`(() => {
+        window.__clear();
+        ${setup}
+        document.activeElement?.blur(); // showModal's own focus: the fallback starts from the page
+        const took = window.__kineticTest.kit.focusTopDialog();
+        const at = document.activeElement;
+        return { took, at: at?.id || at?.tagName.toLowerCase() || null };
+      })()`) as Promise<{ took: boolean; at: string | null }>;
+    // shown last, not last in the page (the top layer is not page order); in it the autofocus
+    // control
+    expect(
+      await top(`window.__show('<button id=a1>A</button>', 1);
+        window.__show('<button id=b1>B</button><button id=b2 data-autofocus>B2</button>', 2, true);`),
+    ).toEqual({ took: true, at: "b2" });
+    // no autofocus: a hidden input and a control that can't take the focus are passed over, and
+    // the close X comes after any other control
+    expect(
+      await top(`window.__show('<header><button id=x data-dialog-close>X</button></header>' +
+        '<input id=h type=hidden><button id=gone style="display:none">Gone</button>' +
+        '<button id=ok>OK</button>', 1);`),
+    ).toEqual({ took: true, at: "ok" });
+    // the X alone: it takes it
+    expect(
+      await top(
+        `window.__show('<button id=x data-dialog-close>X</button><input type=hidden>', 1);`,
+      ),
+    ).toEqual({ took: true, at: "x" });
+    // nothing that takes the focus: the dialog itself, even with no tabindex of its own
+    expect(await top(`window.__show('<p>Words</p>', 1).id = 'plain';`)).toEqual({
+      took: true,
+      at: "plain",
+    });
+    // none open (or none modal): nothing takes it
+    expect(
+      await top(`const d = window.__show('<button id=n>N</button>', 1); d.close(); d.show();`),
+    ).toMatchObject({ took: false });
+    await a.ui("window.__clear()");
+  });
+
   it("a menu opened from the keyboard focuses its first item; arrows move; Esc returns focus", async () => {
     const a = await openKit();
     // The showcase's View menu (the MoreButton before it opens nothing there), reached by keyboard:
@@ -998,6 +1059,7 @@ describe.each([
 
     // move away, then reach a tab with the keyboard (the focus ring and the close reveal)
     a.input({ type: "mouseMove", x: 1, y: 1 });
+    // input-read: the move only takes the pointer away; this sets the focus and reads nothing
     await a.ui("[...document.querySelectorAll('.k-menubar-btn')].at(-1).focus()");
     await tabInto(a, "[data-dock]");
     expect(await a.ui("document.activeElement?.matches('.dv-tab:focus-visible')")).toBe(true);
