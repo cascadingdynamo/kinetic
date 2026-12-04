@@ -4,6 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ImportResult } from "../../src/shared/settings-transfer.js";
+import { nextSaid, type Said } from "../../src/ui/shell/SettingsDialog.js";
 
 type Transfer = typeof import("../../src/ui/settings/transfer.js");
 type Store = typeof import("../../src/ui/store.js");
@@ -16,7 +17,22 @@ const diag = vi.fn();
 // the question is the kit's (a real window asks it: app-settings integration test)
 const ask = vi.fn(async (_options: unknown) => true);
 
-vi.mock("../../src/ui/look/kit/confirm.js", () => ({ confirm: (o: unknown) => ask(o) }));
+vi.mock("../../src/ui/look/kit/confirm.js", async (original) => ({
+  ...(await original<typeof import("../../src/ui/look/kit/confirm.js")>()),
+  confirm: (o: unknown) => ask(o),
+}));
+/** What waits for a restart, by id (the registry's own needs main's start values). */
+let waiting: string[] = [];
+vi.mock("../../src/ui/settings/registry.js", async (original) => {
+  const real = await original<typeof import("../../src/ui/settings/registry.js")>();
+  return {
+    ...real,
+    restartPending: () => real.listSettings().filter((d) => waiting.includes(d.id)),
+  };
+});
+/** The box the question's mock answers with (the kit's own order runs: action, follow-up, then
+    what to say once it has closed). */
+let ticked = false;
 const bridge = {
   exportTo: vi.fn(),
   importPlan: vi.fn(),
@@ -31,9 +47,12 @@ beforeEach(async () => {
   diag.mockReset();
   ask.mockReset();
   // the action is chosen: the question runs it (with the box unticked)
+  ticked = false;
+  waiting = [];
   ask.mockImplementation(async (o) => {
-    const { run } = o as { run?: () => Promise<unknown> };
-    await run?.();
+    const { settledAnswer } = await import("../../src/ui/look/kit/confirm.js");
+    const says = await settledAnswer(o as Parameters<typeof settledAnswer>[0], ticked);
+    for (const say of says) say();
     return true;
   });
   vi.stubGlobal("window", {
@@ -504,5 +523,51 @@ describe("the question before an import", () => {
     expect(toasts().map((t) => [t.text, t.actions?.length ?? 0])).toEqual([
       ["Nothing to import: these settings already match", 0],
     ]);
+  });
+});
+
+describe("Restart Kinetic Afterwards that fails after an import", () => {
+  it("the footer says the restart failed, and the import's Undo still works", async () => {
+    const LANGUAGE = "kinetic.appearance.language";
+    const fb = await import("../../src/ui/settings/feedback.js");
+    let said: Said | null = null;
+    const stop = fb.routeFeedback((f) => {
+      said = nextSaid(said, f);
+    });
+    bridge.importPlan.mockResolvedValue({
+      token: "t",
+      changes: [LANGUAGE],
+      lost: [LANGUAGE],
+      total: 1,
+      skipped: 0,
+    });
+    // applied, but in memory only: main's restart can't save it, so the restart fails
+    bridge.importApply.mockImplementation(async () => {
+      waiting = [LANGUAGE];
+      return result({
+        applied: [LANGUAGE],
+        previous: [{ id: LANGUAGE, had: true, value: "en" }],
+        notSaved: true,
+      });
+    });
+    bridge.restore.mockResolvedValue({ left: [] });
+    (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = {
+      restart: vi.fn(async () => {
+        throw new Error("Couldn't save settings.json");
+      }),
+    };
+    ticked = true;
+    await transfer.importSettingsFromFile();
+    stop();
+    const now = said as Said | null;
+    const f = now?.f;
+    expect(f?.kind === "done" && [f.text, f.tone, f.undo?.label]).toEqual([
+      "Couldn't save before restarting, so Kinetic is still running",
+      "warn",
+      "Undo",
+    ]);
+    // the Undo is the import's: it puts the settings back
+    if (f?.kind === "done") await f.undo?.run();
+    expect(bridge.restore).toHaveBeenCalledWith([{ id: LANGUAGE, had: true, value: "en" }]);
   });
 });

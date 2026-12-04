@@ -126,37 +126,35 @@ async function undoImport(r: ImportResult): Promise<void> {
   );
 }
 
-/** Says how an applied import went (with Undo when anything changed); true when it changed
-    something. */
-async function sayImported(r: ImportResult | { problem: SettingsFileProblem }): Promise<boolean> {
+/** How an applied import went, to say (with Undo when anything changed), and whether it changed
+    anything. Its Output lines are written now; the message is said by `say`, once whatever asked
+    has closed. */
+async function importOutcome(
+  r: ImportResult | { problem: SettingsFileProblem },
+): Promise<{ changed: boolean; say: () => void }> {
   if ("problem" in r) {
-    sayFailed(settingsFileParts(r.problem));
-    return false;
+    const problem = r.problem;
+    return { changed: false, say: () => sayFailed(settingsFileParts(problem)) };
   }
   report(r);
   // the settings main wrote are read before the Undo is offered: the dialog ends an offer when
   // a setting changes after it, and this read is no such change
   await settleSettings();
-  if (r.previous.length === 0) {
-    sayDone(t("settings.import.none"), "warn");
-    return false;
-  }
+  if (r.previous.length === 0)
+    return { changed: false, say: () => sayDone(t("settings.import.none"), "warn") };
   const undo = { label: t("settings.import.undo"), run: () => undoImport(r) };
   // in use now, but main's settings are in memory only (the file couldn't be read)
-  if (r.notSaved) sayDone(t("settings.import.notSaved"), "warn", undo);
-  else
-    sayDone(
-      r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done"),
-      "info",
-      undo,
-    );
-  return true;
+  if (r.notSaved)
+    return { changed: true, say: () => sayDone(t("settings.import.notSaved"), "warn", undo) };
+  const text = r.skipped.length > 0 ? t("settings.import.partial") : t("settings.import.done");
+  return { changed: true, say: () => sayDone(text, "info", undo) };
 }
 
 /** Asks to be sure, then for a file, imports it, and says how it went (with Undo when anything
-    changed). Cancel, Escape or a cancelled file chooser change nothing. When it asks and the
-    import changes a setting that applies after a restart, the question offers "Restart Kinetic
-    Afterwards" (`restartAfterwards`): the import runs inside the question, then the restart. */
+    changed). Cancel, Escape or a cancelled file chooser change nothing. When it asks, the import
+    runs inside the question and is said once it has closed; if the import changes a setting that
+    applies after a restart, the question offers "Restart Kinetic Afterwards"
+    (`restartAfterwards`), which follows the import there. */
 export async function importSettingsFromFile(): Promise<void> {
   // The plan main still keeps the file of: whichever way this ends without applying it (Cancel,
   // nothing to import, a failure), the file is dropped here, in one place.
@@ -180,16 +178,17 @@ export async function importSettingsFromFile(): Promise<void> {
     for (;;) {
       const next: { stale?: ImportPlan } = {};
       const token = current.token;
-      // false: nothing changed (stale, refused, or nothing usable), so nothing restarts
-      const apply = async (): Promise<boolean> => {
+      // whether it changed anything (stale, refused or nothing usable: no, so nothing restarts)
+      // and what to say, once the question (if any) has closed
+      const apply = async (): Promise<{ changed: boolean; say: () => void }> => {
         const answer = await window.kinetic.settings.importApply(token);
         if ("stale" in answer) {
           next.stale = answer.stale;
           kept = answer.stale.token;
-          return false;
+          return { changed: false, say: () => {} };
         }
         kept = undefined;
-        return await sayImported(answer);
+        return await importOutcome(answer);
       };
       if (current.lost.length > 0) {
         const yes = await confirm({
@@ -201,7 +200,7 @@ export async function importSettingsFromFile(): Promise<void> {
           afterwards: restartAfterwards(current.changes),
         });
         if (!yes) return;
-      } else await apply();
+      } else (await apply()).say();
       if (!next.stale) return;
       current = next.stale;
     }

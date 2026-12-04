@@ -183,7 +183,7 @@ describe("the editor command's error line", () => {
 describe("badges", () => {
   it("restart for Language, this computer for the editor command, none for Interface Size", () => {
     expect(rowBadges(LANGUAGE)).toEqual({
-      restart: "Applies after Kinetic restarts",
+      restart: "Applies after a restart",
       place: null,
       extension: null,
     });

@@ -304,6 +304,7 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
   });
 
   it("ticked, it restarts through the app's ending; a failed save is said, never thrown", async () => {
+    await rt.setValue(RUNS, 30);
     const offer = r.restartAfterwards([RUNS]);
     let settled = false;
     void offer?.run().then(() => {
@@ -314,7 +315,10 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
     // main exits once it has saved: until then the question stays busy (it never resolves)
     expect(settled).toBe(false);
     appRestart.mockRejectedValueOnce(new Error("Couldn't save state.json"));
-    await expect(offer?.run()).resolves.toBeUndefined();
+    // the failure is said once the question has closed: the kit calls what it resolves with
+    const say = await offer?.run();
+    expect(toasts).toEqual([]);
+    say?.();
     expect(toasts.map((a) => a.slice(0, 2))).toContainEqual([
       "Couldn't save before restarting, so Kinetic is still running",
       "warn",
@@ -340,6 +344,29 @@ describe("the restart question and the Restart Kinetic Afterwards box", () => {
     r.promptAfterSettings([]);
     expect(asked).toHaveLength(0);
     await rt.setValue(RUNS, 40);
+    r.promptAfterSettings([]);
+    expect(asked).toHaveLength(1);
+  });
+
+  it("no box when the action would leave nothing waiting: a reset to the value this run started with", async () => {
+    await start({}); // Runs Kept started at its default
+    r = await import("../../src/ui/settings/restart.js");
+    await rt.setValue(RUNS, 30);
+    expect(r.restartAfterwards([RUNS], (d) => d.default)).toBeUndefined();
+    // a value this run didn't start with does wait
+    expect(r.restartAfterwards([RUNS], () => 40)).toBeDefined();
+  });
+
+  it("ticked, but nothing waits once the action is done: no restart", async () => {
+    const offer = r.restartAfterwards([RUNS]);
+    await expect(offer?.run()).resolves.toBeUndefined();
+    expect(appRestart).not.toHaveBeenCalled();
+  });
+
+  it("unticked, only the settings this action changed count as declined", async () => {
+    await rt.setValue(SIZE, 5); // changed by hand: never turned down
+    await rt.setValue(RUNS, 30); // changed by the action
+    r.restartAfterwards([RUNS])?.declined?.();
     r.promptAfterSettings([]);
     expect(asked).toHaveLength(1);
   });

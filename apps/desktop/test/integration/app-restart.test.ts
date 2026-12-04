@@ -141,7 +141,7 @@ describe("the restart prompt and badge", () => {
     // no second prompt
     expect(await app.ui(OPEN_DIALOGS)).toBe(0);
     expect(await app.ui(`${BADGE}?.getAttribute('aria-label')`)).toBe(
-      "Runs Kept and Run Size Limit apply after Kinetic restarts",
+      "Runs Kept and Run Size Limit apply after a restart",
     );
     expect(await app.ui(RECTS)).toBe(before);
     expect(await app.restarts()).toEqual([]);
@@ -153,7 +153,7 @@ describe("the restart prompt and badge", () => {
     // set back: one waits, then none, and the badge goes
     await set(app, SIZE, 2);
     await app.waitFor(
-      `${BADGE}?.getAttribute('aria-label') === "Runs Kept applies after Kinetic restarts"`,
+      `${BADGE}?.getAttribute('aria-label') === "Runs Kept applies after a restart"`,
       { label: "the badge names the one left" },
     );
     await set(app, RUNS, 10);
@@ -407,5 +407,88 @@ describe("Restart Kinetic Afterwards on the import and Reset All questions", () 
     closed = app.expectChange(NOT_ASKING);
     await click(app, "[data-confirm-cancel]");
     await closed;
+  });
+
+  it("the action button keeps one width through every busy word (Import, Importing…, Saving…)", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await app.ui(`(() => {
+      window.__ask = () => window.__kineticTest.confirm({
+        title: "Import settings?", action: "Import", busy: "Importing…",
+        run: () => new Promise((resolve) => { window.__finishRun = () => resolve(true); }),
+        afterwards: {
+          label: "Restart Kinetic Afterwards", busy: "Saving…",
+          run: () => new Promise((resolve) => { window.__finishAfter = resolve; }),
+        },
+      });
+      return 0;
+    })()`);
+    await app.ui("(window.__ask(), 0)");
+    await app.waitFor(ASKING, { label: "the question" });
+    await app.waitFor(ANIMATIONS_DONE, { label: "the question finished opening" });
+    /** The action's width, Cancel's left edge and the word shown. */
+    const look = () =>
+      app?.ui(`(() => {
+        const ok = document.querySelector('[data-confirm-ok]').getBoundingClientRect();
+        const cancel = document.querySelector('[data-confirm-cancel]').getBoundingClientRect();
+        const shown = [...document.querySelectorAll('[data-confirm-ok] .k-confirm-swap > :not([data-off])')];
+        return JSON.stringify([ok.width, cancel.x, shown.map((e) => e.textContent)]);
+      })()`);
+    const idle = JSON.parse((await look()) as string);
+    expect(idle[2]).toEqual(["Import"]);
+    await click(app, BOX);
+    await app.waitFor(`document.querySelector(${JSON.stringify(BOX)}).checked`, {
+      label: "the box is ticked",
+    });
+    await click(app, "[data-confirm-ok]");
+    await app.waitFor("document.querySelector('[data-confirm-ok]').disabled", { label: "busy" });
+    const running = JSON.parse((await look()) as string);
+    await app.ui("(window.__finishRun(), 0)");
+    await app.waitFor(
+      "document.querySelector('[data-confirm-ok] .k-confirm-swap > :not([data-off])')?.textContent === 'Saving…'",
+      { label: "the follow-up's busy words" },
+    );
+    const following = JSON.parse((await look()) as string);
+    expect(running[2]).toEqual(["Importing…"]);
+    expect(following[2]).toEqual(["Saving…"]);
+    // nothing moves: the same width and the same Cancel position in all three
+    expect([running[0], running[1]]).toEqual([idle[0], idle[1]]);
+    expect([following[0], following[1]]).toEqual([idle[0], idle[1]]);
+    await app.ui("(window.__finishAfter(), 0)");
+    await app.waitFor(NOT_ASKING, { label: "the question closed" });
+  });
+
+  it("the import's result is said once the question has closed, where it is not inert", async () => {
+    const p = profile({ [REPORT]: false }, { [REPORT]: true });
+    app = await launchApp({ size: [1280, 800], userDataDir: p.dir, settingsFile: p.settingsFile });
+    await openSettings(app);
+    const REGION = ".k-settings-said [role=status]";
+    // when the footer first gets words (its notice, then its polite region): was the question,
+    // a modal that makes the footer inert, still open?
+    await app.ui(`(() => {
+      window.__saidWhile = [];
+      const region = document.querySelector(".k-settings-said");
+      new MutationObserver(() => {
+        if (region.textContent !== "")
+          window.__saidWhile.push(!!document.querySelector('[data-confirm-host] dialog:modal'));
+      }).observe(region, { childList: true, characterData: true, subtree: true });
+      return 0;
+    })()`);
+    await ask(app, "Import Settings");
+    // the method sees inertness: behind the open question the footer is out of the tree
+    // (Chromium names it: the footer is outside the active modal dialog)
+    expect(await app.axNode(REGION)).toMatchObject({
+      ignored: true,
+      reasons: ["activeModalDialog"],
+    });
+    const closed = app.expectChange(NOT_ASKING);
+    await click(app, "[data-confirm-ok]");
+    await closed;
+    await app.waitFor("window.__saidWhile.length > 0", { label: "the footer said it" });
+    expect(await app.ui("window.__saidWhile[0]")).toBe(false);
+    const node = await app.axNode(REGION);
+    expect(node?.ignored).toBe(false);
+    expect(await app.ui(`document.querySelector(${JSON.stringify(REGION)}).textContent`)).toContain(
+      "Settings imported",
+    );
   });
 });

@@ -139,12 +139,12 @@ export const settingsDialog = {
     note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to, as shown: 100%, On, English...",
   },
   "settings.row.restart": {
-    text: "Applies after Kinetic restarts",
+    text: "Applies after a restart",
     slot: "status",
     note: "Tooltip of the badge (a clockwise circular arrow) on a setting that takes effect the next time the app starts (Language).",
   },
   "settings.restart.pending": {
-    text: "{count, plural, one {{names} applies after Kinetic restarts} other {{names} apply after Kinetic restarts}}",
+    text: "{count, plural, one {{names} applies after a restart} other {{names} apply after a restart}}",
     slot: "status",
     note: "Tooltip and accessible name of the status bar badge (a clockwise circular arrow) shown while a changed setting waits for a restart; clicking it offers Restart Now. {names} lists the settings' names, joined as the language joins a list (Language and Runs Kept); {count} is how many.",
   },

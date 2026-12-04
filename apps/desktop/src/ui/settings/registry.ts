@@ -542,6 +542,15 @@ function differsFromStart(def: AnySettingDef): boolean {
   return !sameJson(was, getValue(def.id));
 }
 
+/** Whether `def` would wait for a restart if its value in use became `value` (it differs from
+    the one this run started with). True while the start value isn't known yet. */
+export function wouldWaitWith(def: AnySettingDef, value: unknown): boolean {
+  const start = startOf(def);
+  if (!start) return true;
+  const was = resolveValue(def, start[def.id], Object.hasOwn(start, def.id)).value;
+  return !sameJson(was, value);
+}
+
 let lastPending: readonly AnySettingDef[] = [];
 
 /**

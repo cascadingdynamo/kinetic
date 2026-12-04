@@ -37,6 +37,7 @@ import type { AnySettingDef, SectionDef, Tab } from "../../shared/settings/types
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { getSettingsTarget, setOverlay } from "../commands/overlays.js";
 import { runCommand } from "../commands/registry.js";
+import { sendDiag } from "../diagnostics.js";
 import {
   AlertIcon,
   CheckIcon,
@@ -59,7 +60,12 @@ import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
-import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
+import {
+  type Feedback,
+  resetSayLater,
+  resetWithUndo,
+  routeFeedback,
+} from "../settings/feedback.js";
 import {
   getValue,
   isChanged,
@@ -451,6 +457,20 @@ function SearchField({
   );
 }
 
+/** An action of the ⋯ menu that threw where nothing expects it: to the diagnostics log. */
+function reportDropped(msg: string, error: unknown): void {
+  sendDiag({
+    type: "log",
+    payload: {
+      t: new Date().toISOString(),
+      level: "warn",
+      proc: "ui",
+      msg,
+      data: { error: String(error) },
+    },
+  });
+}
+
 /** The dialog's ⋯ menu: Reset {section} (the shown one), Reset All (the shown tab), Export
     Settings…, Import Settings…. */
 function MoreMenu({
@@ -506,19 +526,24 @@ function MoreMenu({
               disabled: !anyChanged,
               ...(anyChanged ? {} : { hint: t("settings.dialog.resetAll.none") }),
               // the reset runs inside the question, so "Restart Kinetic Afterwards" (offered
-              // when it changes a setting that applies after a restart) can follow it there
+              // when a setting it resets would then wait for a restart) can follow it there; its
+              // result is said once the question has closed
               onSelect: () =>
                 void confirm({
                   title: t("settings.resetAll.confirm.title"),
                   body: t("settings.resetAll.confirm.body"),
                   action: t("settings.resetAll.confirm.action"),
                   variant: "danger",
-                  run: async () => (await resetWithUndo(own)) > 0,
+                  run: async () => {
+                    const { count, say } = await resetSayLater(own);
+                    return { changed: count > 0, say };
+                  },
                   busy: t("settings.resetAll.busy"),
                   afterwards: restartAfterwards(
                     own.filter((d) => isChanged(d.id)).map((d) => d.id),
+                    (d) => d.default,
                   ),
-                }),
+                }).catch((e: unknown) => reportDropped("Reset All failed", e)),
             },
             { separator: true },
             {
@@ -549,12 +574,24 @@ export type Said = { f: Feedback | null; polite: number; urgent: number };
 const hasUndo = (f: Feedback): boolean => f.kind === "reset" || (f.kind === "done" && !!f.undo);
 const NOTHING_SAID: Said = { f: null, polite: 0, urgent: 0 };
 
-/** The footer after `f` is said. */
+/** The Undo the footer offers for `f`, as a done message's (none: undefined). */
+function undoOf(
+  f: Feedback | null,
+): { label: UiText<"button">; run: () => Promise<void> } | undefined {
+  if (f?.kind === "reset") return { label: t("settings.reset.undo"), run: f.undo };
+  if (f?.kind === "done") return f.undo;
+  return undefined;
+}
+
+/** The footer after `f` is said. A follow-up (`keepUndo`) keeps the Undo still offered. */
 export function nextSaid(prev: Said | null, f: Feedback): Said {
   const p = prev ?? NOTHING_SAID;
-  return f.kind === "failed"
-    ? { f, polite: p.polite, urgent: p.urgent + 1 }
-    : { f, polite: p.polite + 1, urgent: p.urgent };
+  if (f.kind === "failed") return { f, polite: p.polite, urgent: p.urgent + 1 };
+  if (f.kind === "done" && f.keepUndo && !f.undo) {
+    const kept = undoOf(p.f);
+    if (kept) return { f: { ...f, undo: kept }, polite: p.polite + 1, urgent: p.urgent };
+  }
+  return { f, polite: p.polite + 1, urgent: p.urgent };
 }
 
 /**

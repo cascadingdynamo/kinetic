@@ -47,6 +47,7 @@ type Cmd =
     }
   | { id: number; cmd: "resize"; width: number; height: number }
   | { id: number; cmd: "reducedMotion"; on: boolean }
+  | { id: number; cmd: "axNode"; selector: string }
   | { id: number; cmd: "crashRenderer" }
   | { id: number; cmd: "reload"; timeoutMs: number }
   | { id: number; cmd: "quit" };
@@ -493,6 +494,37 @@ startWindowApp({
           features: [{ name: "prefers-reduced-motion", value: c.on ? "reduce" : "no-preference" }],
         });
         return { ok: true };
+      }
+      case "axNode": {
+        // The element as the accessibility tree has it (Chromium's own, through the DevTools
+        // protocol): ignored, and why (an inert subtree behind a modal dialog, say), and its name.
+        if (!wc.debugger.isAttached()) wc.debugger.attach("1.3");
+        const doc = (await wc.debugger.sendCommand("DOM.getDocument", { depth: 0 })) as {
+          root: { nodeId: number };
+        };
+        const { nodeId } = (await wc.debugger.sendCommand("DOM.querySelector", {
+          nodeId: doc.root.nodeId,
+          selector: c.selector,
+        })) as { nodeId: number };
+        if (!nodeId) return null;
+        const { nodes } = (await wc.debugger.sendCommand("Accessibility.getPartialAXTree", {
+          nodeId,
+          fetchRelatives: false,
+        })) as {
+          nodes: {
+            ignored: boolean;
+            ignoredReasons?: { name: string }[];
+            name?: { value?: unknown };
+          }[];
+        };
+        const n = nodes[0];
+        return n
+          ? {
+              ignored: n.ignored,
+              reasons: (n.ignoredReasons ?? []).map((r) => r.name),
+              name: n.name?.value ?? null,
+            }
+          : null;
       }
       case "reload": {
         // From main, as the app's own crash recovery does: the page's location.reload() is a

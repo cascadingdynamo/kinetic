@@ -168,9 +168,36 @@ describe("the checkbox's follow-up (afterwards)", () => {
     await expect(settledAnswer({ run: failing, afterwards }, true)).rejects.toThrow("no disk");
     expect(steps).toEqual([]);
   });
-  it("a follow-up that rejects doesn't undo the answer: the action was done", async () => {
+  it("a follow-up that rejects doesn't undo the answer; the broken contract goes to diagnostics", async () => {
+    const send = vi.fn();
+    vi.stubGlobal("window", { kinetic: { settings: bridge, diagnostics: { send } } });
     const bad = { ...afterwards, run: async () => Promise.reject(new Error("restart failed")) };
-    await expect(settledAnswer({ run, afterwards: bad }, true)).resolves.toBeUndefined();
+    await expect(settledAnswer({ run, afterwards: bad }, true)).resolves.toEqual([]);
+    expect(send).toHaveBeenCalledOnce();
+    expect(JSON.stringify(send.mock.calls[0])).toContain("restart failed");
+  });
+  it("what to say waits for the question to close: the action's, then the follow-up's, in order", async () => {
+    const said: string[] = [];
+    const says = await settledAnswer(
+      {
+        run: async () => ({ changed: true, say: () => said.push("imported") }),
+        afterwards: { ...afterwards, run: async () => () => said.push("restart failed") },
+      },
+      true,
+    );
+    // nothing said yet: the kit calls these once the dialog has closed
+    expect(said).toEqual([]);
+    for (const say of says) say();
+    expect(said).toEqual(["imported", "restart failed"]);
+  });
+  it("an action that changed nothing still has its say, and no follow-up runs", async () => {
+    const said: string[] = [];
+    const says = await settledAnswer(
+      { run: async () => ({ changed: false, say: () => said.push("nothing usable") }), afterwards },
+      true,
+    );
+    for (const say of says) say();
+    expect([said, steps]).toEqual([["nothing usable"], []]);
   });
   it("a follow-up needs an action to follow: a type error without run", () => {
     const never = () =>

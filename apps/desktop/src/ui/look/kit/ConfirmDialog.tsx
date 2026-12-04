@@ -35,6 +35,10 @@ export interface ConfirmDialogProps {
   /** While an async action runs: the action is disabled and shows these words, Cancel, Escape
       and the X do nothing, and the dialog stays open. */
   busy?: Text<"button"> | undefined;
+  /** Every busy word the action may show while it is open (`busy` at each step): the button
+      keeps room for the widest of these and the action from the start, so a busy word moves
+      nothing. `busy` itself always counts. */
+  busyWords?: readonly Text<"button">[] | undefined;
   /** Shown in place, open and not modal (the showcase). */
   inline?: boolean | undefined;
   onConfirm: () => void;
@@ -51,9 +55,14 @@ export function ConfirmDialog({
   option,
   cancel,
   busy,
+  busyWords = [],
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
+  // the action and every busy word, each once: all laid out in one grid cell, all but the one
+  // shown hidden (not read), so the button is as wide as the widest from the start
+  const shown = busy ?? action;
+  const words = [...new Set([action, ...busyWords, ...(busy !== undefined ? [busy] : [])])];
   const bodyId = useId();
   const stay = () => {};
   return (
@@ -83,13 +92,16 @@ export function ConfirmDialog({
             disabled={busy !== undefined}
             data-confirm-ok
           >
-            {/* both words hold the button's room, so the busy words move nothing; the hidden one
-                is not read */}
             <span className="k-confirm-swap">
-              <span aria-hidden={busy !== undefined} data-off={busy !== undefined || undefined}>
-                {action}
-              </span>
-              {busy !== undefined && <span className="k-confirm-swap-busy">{busy}</span>}
+              {words.map((w) => (
+                <span
+                  key={w}
+                  aria-hidden={w !== shown || undefined}
+                  data-off={w !== shown || undefined}
+                >
+                  {w}
+                </span>
+              ))}
             </span>
           </Button>
         </>

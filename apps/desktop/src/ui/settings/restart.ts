@@ -8,7 +8,7 @@
  *   waits changed while it was open and something still waits, and not for a change whose
  *   restart the user already turned down (`restartAfterwards`' unticked box);
  * - "Restart Kinetic Afterwards" (`restartAfterwards`), the checkbox a confirmation offers when
- *   its action changes a setting that applies after a restart (Import Settings, Reset All);
+ *   its action changes a setting that would then wait for a restart (Import Settings, Reset All);
  * - the restart itself (`restartKinetic`, the `app.restart` command), through the app's ending
  *   (shell/app-ending.ts): agent work stops, the page writes what it holds (the layout's pending
  *   autosave, the settings writes not answered yet), then main saves the rest and starts Kinetic
@@ -21,13 +21,14 @@ import { getOverlay } from "../commands/overlays.js";
 import { type ConfirmAfterwards, confirm } from "../look/kit/confirm.js";
 import { endApp, onEnding } from "../shell/app-ending.js";
 import { useStore } from "../store.js";
-import { sayDone } from "./feedback.js";
+import { sayFollowUp } from "./feedback.js";
 import {
   getValue,
   listSettings,
   restartPending,
   settingsWritesDone,
   subscribeSettings,
+  wouldWaitWith,
 } from "./registry.js";
 import { keyText } from "./text.js";
 
@@ -41,14 +42,9 @@ function namesOf(defs: readonly AnySettingDef[]): UiText<"data"> {
   return listText(defs.map((d) => keyText(d.title)).filter((n) => n !== ""));
 }
 
-/** "Language applies after Kinetic restarts": the badge's tooltip and accessible name. */
+/** "Language applies after a restart": the badge's tooltip and accessible name. */
 export function pendingWords(defs: readonly AnySettingDef[]): UiText<"status"> {
   return t("settings.restart.pending", { count: defs.length, names: namesOf(defs) });
-}
-
-/** The prompt's first line: the same, as a sentence. */
-export function pendingSentence(defs: readonly AnySettingDef[]): UiText<"description"> {
-  return t("settings.restart.body", { count: defs.length, names: namesOf(defs) });
 }
 
 /** The settings whose restart the user turned down, with the value they had then: while a
@@ -107,27 +103,45 @@ export function promptAfterSettings(atOpen: readonly AnySettingDef[]): void {
 }
 
 /** Says that a restart couldn't save first (Kinetic still runs): in the Settings dialog's footer
-    while it is open, else a toast. */
+    while it is open, keeping the Undo of the change it followed (an import, Reset All), else a
+    toast. */
 export function sayRestartFailed(): void {
-  sayDone(t("settings.restart.failed"), "warn");
+  sayFollowUp(t("settings.restart.failed"), "warn");
 }
 
 /**
  * The checkbox "Restart Kinetic Afterwards" for a confirmation whose action changes the settings
- * `ids`, or undefined (no checkbox) when none of them applies after a restart. Ticked: once the
- * action is done, Kinetic restarts (`restartKinetic`; a failure is said). Unticked: the change
- * waits for the next start; the badge shows it and closing Settings doesn't ask again.
+ * `ids`, or undefined (no checkbox) when none of them would wait for a restart. `after`, when the
+ * action knows it, gives the value a setting will have (Reset All: its default); a setting that
+ * would then hold the value this run started with waits for nothing. Ticked: once the action is
+ * done, Kinetic restarts (`restartKinetic`) if anything waits then; a failure is said after the
+ * question closes (`sayRestartFailed`). Unticked: the change waits for the next start; the badge
+ * shows it and closing Settings doesn't ask again about the settings this action changed.
  */
-export function restartAfterwards(ids: Iterable<string>): ConfirmAfterwards | undefined {
+export function restartAfterwards(
+  ids: Iterable<string>,
+  after?: (def: AnySettingDef) => unknown,
+): ConfirmAfterwards | undefined {
   const wanted = new Set(ids);
-  const restartOnes = listSettings().filter((d) => d.applies === "restart" && wanted.has(d.id));
-  if (restartOnes.length === 0) return undefined;
+  const mine = listSettings().filter(
+    (d) => d.applies === "restart" && wanted.has(d.id) && (!after || wouldWaitWith(d, after(d))),
+  );
+  if (mine.length === 0) return undefined;
   return {
     label: t("settings.restart.afterwards"),
     busy: t("settings.restart.saving"),
-    run: () => restartThenWait().catch(sayRestartFailed),
+    run: async () => {
+      // the change may have set everything back to what this run started with
+      if (restartPending().length === 0) return;
+      try {
+        await restartThenWait();
+      } catch {
+        return sayRestartFailed;
+      }
+    },
     declined: () => {
-      for (const d of restartPending()) declined.set(d, JSON.stringify(getValue(d.id) ?? null));
+      for (const d of restartPending())
+        if (mine.includes(d)) declined.set(d, JSON.stringify(getValue(d.id) ?? null));
     },
   };
 }

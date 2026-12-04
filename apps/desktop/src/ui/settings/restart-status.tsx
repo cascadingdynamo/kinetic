@@ -2,7 +2,7 @@
  * The status bar's restart badge: while a changed setting waits for a restart
  * (`restartPending`), a quiet state badge (the clockwise circular arrow and tone of the Settings
  * rows' restart badge: a pending restart is not a problem). Its words ("Language applies after
- * Kinetic restarts") are the tooltip and the button's name, and a polite live region says them,
+ * a restart") are the tooltip and the button's name, and a polite live region says them,
  * except for a change made while Settings is open (the restart question says it). Clicking
  * opens the restart question, which offers Restart Now. With nothing waiting it takes no room: it
  * sits first on the right side (before the sandbox warning), which grows leftward, so its coming
