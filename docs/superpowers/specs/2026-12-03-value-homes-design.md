@@ -42,8 +42,8 @@ places depending on which panel was clicked last ("the button effectively swappi
 
 - A command that opens, reveals, un-maximizes or re-tabs a panel.
 - G editing the Timeline's readout sometimes and the Preview's other times.
-- A second, differently-behaving copy of a field: the quick box uses the same kit field, parsing
-  and formatting as the home.
+- A second, differently-behaving copy of a field: the quick box and the home share the type's
+  parsing, formatting, bounds and error words (each draws its own field; see settled detail 5).
 - The quick box shifting content: it overlays, like the palette.
 
 ## Approaches considered
@@ -78,9 +78,13 @@ modular).
   (its title and apply), so it applies and announces exactly as the box would. The home's panel registers a
   host while its field is mounted. (Other panels may show the same kind without registering as
   host; a click on them still edits in place, as normal kit behaviour.)
-- **Quick box** — a small input in the palette's place (top of the window, same Dialog as the
-  palette, overlaying), titled with the command's title, holding the kind's field. Enter applies
-  and closes; Esc or clicking outside closes with nothing applied. No result list.
+- **Quick box** — the palette asking a question: a bare kit Dialog (no header, divider or X) in the
+  palette's place and width, overlaying. One wide input line with the command's title as a small
+  prefix, the number large and monospaced, the type's range and an Enter keycap at the right, and
+  one hint line from the type below that turns into the error in the same reserved spot. Enter
+  applies and closes; Esc or clicking outside closes with nothing applied. No result list.
+  (Owner asked for a palette-like box 2026-12-03; this replaces "top of the window, titled".
+  #132, owner-approved, will make it the palette's own asking stage.)
 
 ### Resolution (the whole rule)
 
@@ -190,7 +194,7 @@ small field in a corner without them noticing. So:
 2. **Preview fullscreen:** "on screen" means the home field is actually showing. If the fullscreen Preview shows the frame readout, G edits it in place; if not, the quick box. The builder checks which it is today.
 3. **Narrow Preview:** today the frame editor opens over the timecode when the number is hidden; that is an overlay (no shift) and counts as in place. With no project open the command is unavailable, as today.
 4. **One copy of the field logic.** The `frame` type owns parsing, formatting, bounds (`0 … last`, from the store's fps and duration) and the error words (`preview.frame.invalid.*`). The Transport's frame readout is refactored to use the type's definition (through the one `fieldParse` adapter the box uses too); it keeps only its look and placement.
-5. **Quick box field:** the kind's `InlineNumber`, opened into edit mode on mount through its existing `edit()` handle; no new kit mode. Only if that proves impossible may the kit gain an always-editing mode (with kit snapshots updated).
+5. **Quick box field (as built):** a palette-style kit `TextField` (new options: `prefix`, `figures`, an error pair `{ what, fix }`) in a `bare` kit `Dialog`, not the home's `InlineNumber`. The type supplies parse, format, bounds, error words, `hint()` and `range()`; the box has no frame-specific code. (Owner asked for a palette-like box 2026-12-03; the earlier call, "the kind's `InlineNumber`, no new kit mode", is replaced. #132, owner-approved, will turn the box into the palette's own asking stage.)
 6. **Overlay slot:** `overlays.ts` gains a `value` entry carrying the request (kind, title, apply). G while another overlay or dialog is open does nothing, like other commands. A second request while the box is open (a fast double G, an agent) reselects the same box; once the field has focus, keys type (text fields keep their keys), so G there is a letter. G pauses playback in its own run before asking, so the home and the box edit a playhead that holds still. Closing the box puts focus back where it was, as the palette's dialog does.
 7. **Starting content:** the current value, formatted, all selected.
 8. **API shape:** `requestValue(kind, { title, apply })`: the command passes its own title. Callable from any command run (keys, menus, palette; the palette closes first because the overlay slot holds one thing).
