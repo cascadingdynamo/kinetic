@@ -103,9 +103,10 @@ export interface KineticBridge {
     testHooks: boolean;
     sandboxDisabled: boolean;
     /**
-     * Saves everything (settings, the window, the layout state, the project's local prefs, the
-     * log), then starts Kinetic again, which reopens the open project (main/restart.ts). The page
-     * writes what it holds first (`restartKinetic`). Rejects, still running, if saving fails.
+     * Ends this run through the session's one ending (`endRun`, strict: agents stopped, settings,
+     * the window, the layout state, the project's local prefs, the log, the clean-exit mark), then
+     * starts Kinetic again, which reopens the open project (main/restart.ts). The page writes what
+     * it holds first (`restartKinetic`). Rejects, still running, if anything couldn't be saved.
      */
     restart(): Promise<void>;
   };

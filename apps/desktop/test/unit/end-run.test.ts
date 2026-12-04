@@ -24,8 +24,8 @@ const steps = (written = true) => {
     stopAgents: async () => {
       order.push("agents");
     },
-    finishWrites: async () => {
-      order.push("writes");
+    finishWrites: async (o: { strict: boolean }) => {
+      order.push(o.strict ? "writes (strict)" : "writes");
       return written;
     },
     flushLog: async () => {
@@ -44,15 +44,16 @@ describe("makeEndRun", () => {
     expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
   });
 
-  it("gives false when a write was still running at the bound; strict mode throws then", async () => {
+  it("gives false when a write wasn't saved by the bound; strict mode throws then", async () => {
     const lax = steps(false);
     expect(await makeEndRun(lax)()).toBe(false);
     expect(lax.order).toEqual(["agents", "writes", "log", "clean"]);
     const strict = steps(false);
     await expect(makeEndRun(strict)({ strict: true })).rejects.toThrow(
-      "settings writes still running at the end",
+      "settings not all saved at the end",
     );
-    expect(strict.order).toEqual(["agents", "writes", "log", "clean"]);
+    // the writes step hears it is strict (a restart: nothing may be left only in memory)
+    expect(strict.order).toEqual(["agents", "writes (strict)", "log", "clean"]);
     expect(await makeEndRun(steps(true))({ strict: true })).toBe(true);
   });
 });

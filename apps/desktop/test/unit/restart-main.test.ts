@@ -1,6 +1,6 @@
 /**
  * Main's half of "Restart now" (`main/restart.ts`): how Kinetic starts again on each system and
- * build, and that everything is saved before the relaunch.
+ * build, and that it ends through the session's one ending (`endRun` strict) before the relaunch.
  */
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,10 +8,15 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 // @ts-expect-error: a plain .mjs script without types
 import { RESTART_EXIT as WRAPPER_RESTART_EXIT } from "../../bin/restart-exit.mjs";
+import { REAL_IO, slowIo } from "../../src/main/atomic-file.js";
+import { markCleanExit, markRunning } from "../../src/main/crash-marker.js";
+import { makeEndRun } from "../../src/main/end-run.js";
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { createRestart, RESTART_EXIT, relaunchPlan } from "../../src/main/restart.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import { StateStore } from "../../src/main/state.js";
+import { finishQuitWrites } from "../../src/main/store-flush.js";
+import { realTempDir } from "../helpers/real-temp-dir.js";
 
 const base = {
   execPath: "/opt/Kinetic/kinetic",
@@ -113,28 +118,61 @@ describe("relaunchPlan", () => {
 });
 
 describe("createRestart", () => {
-  const deps = (calls: string[], save?: () => Promise<void>) => ({
-    save:
-      save ??
+  /** A restart whose ending is the real `makeEndRun`, each step noting itself in `calls`. */
+  const deps = (
+    calls: string[],
+    o: { prepare?: () => Promise<void>; written?: () => boolean } = {},
+  ) => ({
+    prepare:
+      o.prepare ??
       (async () => {
         await Promise.resolve();
-        calls.push("save");
+        calls.push("prepare");
       }),
-    relaunch: () => calls.push("relaunch"),
-    exit: () => calls.push("exit"),
+    endRun: makeEndRun({
+      stopAgents: async () => void calls.push("agents"),
+      finishWrites: async ({ strict }) => {
+        calls.push(strict ? "writes (strict)" : "writes");
+        return o.written?.() ?? true;
+      },
+      flushLog: async () => void calls.push("log"),
+      markClean: () => void calls.push("clean"),
+    }),
+    settle: async () => void calls.push("settle"),
+    resume: () => void calls.push("resume"),
+    relaunch: () => void calls.push("relaunch"),
+    exit: () => void calls.push("exit"),
   });
 
-  it("saves, then relaunches, then exits", async () => {
+  it("prepares, then runs the one ending strict, then relaunches and exits", async () => {
     const calls: string[] = [];
     await createRestart(deps(calls))();
-    expect(calls).toEqual(["save", "relaunch", "exit"]);
+    expect(calls).toEqual([
+      "prepare",
+      "agents",
+      "writes (strict)",
+      "log",
+      "clean",
+      "settle",
+      "relaunch",
+      "exit",
+    ]);
   });
 
-  it("does not relaunch when saving fails: the app keeps running and the error goes back", async () => {
+  it("a failed save stops it: no relaunch, the session marked running again, the error goes back", async () => {
+    const calls: string[] = [];
+    const restart = createRestart(deps(calls, { written: () => false }));
+    await expect(restart()).rejects.toThrow("settings not all saved at the end");
+    expect(calls).toEqual(["prepare", "agents", "writes (strict)", "log", "clean", "resume"]);
+  });
+
+  it("cancelled before the ending (preparing failed): nothing is ended, nothing to resume", async () => {
     const calls: string[] = [];
     const restart = createRestart(
-      deps(calls, async () => {
-        throw new Error("disk full");
+      deps(calls, {
+        prepare: async () => {
+          throw new Error("disk full");
+        },
       }),
     );
     await expect(restart()).rejects.toThrow("disk full");
@@ -144,23 +182,85 @@ describe("createRestart", () => {
   it("a failed restart can be tried again", async () => {
     const calls: string[] = [];
     let fail = true;
-    const restart = createRestart(
-      deps(calls, async () => {
-        if (fail) throw new Error("busy");
-        calls.push("save");
-      }),
-    );
-    await expect(restart()).rejects.toThrow("busy");
+    const restart = createRestart(deps(calls, { written: () => !fail }));
+    await expect(restart()).rejects.toThrow();
     fail = false;
+    calls.length = 0;
     await restart();
-    expect(calls).toEqual(["save", "relaunch", "exit"]);
+    expect(calls.slice(-2)).toEqual(["relaunch", "exit"]);
   });
 
   it("runs once: a second ask while the first runs gets the same restart", async () => {
     const calls: string[] = [];
     const restart = createRestart(deps(calls));
     await Promise.all([restart(), restart()]);
-    expect(calls).toEqual(["save", "relaunch", "exit"]);
+    expect(calls.filter((c) => c === "relaunch")).toEqual(["relaunch"]);
+  });
+});
+
+describe("a restart with the window session's real ending (endRun strict)", () => {
+  const temps: string[] = [];
+  afterEach(async () => {
+    await whenBackupsWritten();
+    for (const d of temps.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+  /** The session's ending as window-app.ts builds it, over a real user-data folder. */
+  const session = async (io = REAL_IO) => {
+    const dir = realTempDir("kinetic-restart-end-");
+    temps.push(dir);
+    const settings = new SettingsService(await SettingsStores.load(dir, io));
+    markRunning(dir);
+    const calls: string[] = [];
+    let restRefused = false;
+    const endRun = makeEndRun({
+      stopAgents: async () => {},
+      finishWrites: ({ strict }) =>
+        finishQuitWrites({
+          saveBounds: () => {},
+          waits: [() => settings.whenWritten()],
+          saveRest: () => {
+            calls.push("rest saved");
+            if (restRefused) throw new Error("Couldn't save state.json");
+            settings.flushOrThrow();
+          },
+          strict,
+          log: () => {},
+        }),
+      flushLog: async () => {},
+      markClean: () => markCleanExit(dir),
+    });
+    const restart = createRestart({
+      prepare: () => settings.state.update({ lastProject: "/p/open" }),
+      endRun,
+      settle: async () => {},
+      resume: () => markRunning(dir),
+      relaunch: () => void calls.push("relaunch"),
+      exit: () => void calls.push("exit"),
+    });
+    const marker = () => JSON.parse(readFileSync(join(dir, "session.marker"), "utf8")).state;
+    const refuseRest = () => {
+      restRefused = true;
+    };
+    return { dir, settings, calls, restart, marker, refuseRest };
+  };
+
+  it("finishes the pending writes and flushes the stores before the relaunch", async () => {
+    const s = await session(slowIo(REAL_IO, 20));
+    void s.settings.set("user", "kinetic.output.runsKept", 20); // still on its way to the disk
+    await s.restart();
+    expect(s.calls).toEqual(["rest saved", "relaunch", "exit"]);
+    const read = (name: string) => JSON.parse(readFileSync(join(s.dir, name), "utf8"));
+    expect(read("settings.json").values["kinetic.output.runsKept"]).toBe(20);
+    expect(read("state.json").lastProject).toBe("/p/open");
+    expect(s.marker()).toBe("clean");
+  });
+
+  it("a failed save resets the ending: the session stays running, not marked clean, and can restart later", async () => {
+    const s = await session();
+    s.refuseRest();
+    await expect(s.restart()).rejects.toThrow("settings not all saved at the end");
+    expect(s.calls).toEqual(["rest saved"]);
+    expect(s.marker()).toBe("running");
   });
 });
 

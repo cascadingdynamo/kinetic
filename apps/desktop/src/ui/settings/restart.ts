@@ -9,10 +9,10 @@
  *   restart the user already turned down (`restartAfterwards`' unticked box);
  * - "Restart Kinetic Afterwards" (`restartAfterwards`), the checkbox a confirmation offers when
  *   its action changes a setting that would then wait for a restart (Import Settings, Reset All);
- * - the restart itself (`restartKinetic`, the `app.restart` command), through the app's ending
- *   (shell/app-ending.ts): agent work stops, the page writes what it holds (the layout's pending
- *   autosave, the settings writes not answered yet), then main saves the rest and starts Kinetic
- *   again. Never on its own.
+ * - the restart itself (`restartKinetic`, the `app.restart` command): the page hands over what it
+ *   holds (shell/app-ending.ts: the layout's pending autosave, the settings writes not answered
+ *   yet), then main runs the session's one ending (`endRun`, strict) and starts Kinetic again.
+ *   Never on its own.
  */
 import { useSyncExternalStore } from "react";
 import type { AnySettingDef } from "../../shared/settings/types.js";
@@ -154,11 +154,11 @@ async function restartThenWait(): Promise<never> {
 }
 
 // a settings write not answered yet is part of what the page saves before an ending
-onEnding("save", settingsWritesDone);
+onEnding(settingsWritesDone);
 
 /**
- * Restart now, through the app's ending (shell/app-ending.ts: agent work stops, the page saves),
- * then main saves the rest and relaunches (`app.restart`). Asked again while it runs, it is the
+ * Restart now: the page hands over what it holds (shell/app-ending.ts), then main runs the one
+ * ending (`endRun`, strict) and relaunches (`app.restart`). Asked again while it runs, it is the
  * same restart. Rejects, with Kinetic still running and nothing lost, if anything couldn't be
  * saved; the caller says so (`sayRestartFailed`).
  */

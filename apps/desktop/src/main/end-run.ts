@@ -7,7 +7,8 @@
  *   until `endRun` has finished (`holdQuitForWrites`), then let go on;
  * - the test driver: `exitAfterEnd`, then `app.exit(code)`;
  * - the smoke check (`smoke.ts`): `endRun`, then stdout drained and `app.exit(code)`;
- * - later, a restart: `endRun({ strict: true })`, then relaunch and exit.
+ * - a restart (`restart.ts`): `endRun({ strict: true })`, then relaunch and exit; a strict ending
+ *   that fails throws, and the restart puts the session back to running.
  * The one exception is Windows logoff and shutdown (`session-end.ts`): Electron ends the process
  * as soon as that event's listeners return, so it writes everything synchronously instead.
  */
@@ -15,22 +16,24 @@
 export interface EndRunSteps {
   /** Stops the agents' work (a no-op until M3's agent work lands). */
   stopAgents: () => Promise<void>;
-  /** The last writes (`finishQuitWrites`): true once every one has landed. */
-  finishWrites: () => Promise<boolean>;
+  /** The last writes (`finishQuitWrites`): true once every one has landed. `strict` (a
+      restart): also true only when nothing is held in memory alone. */
+  finishWrites: (o: { strict: boolean }) => Promise<boolean>;
   flushLog: () => Promise<void>;
   markClean: () => void;
 }
 
-/** Ends the run; true once every settings write landed. `strict`: throws when one didn't. */
+/** Ends the run; true once every settings write landed. `strict`: throws when one didn't (or,
+    for a restart, a change is held in memory alone). */
 export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
 
 export function makeEndRun(steps: EndRunSteps): EndRun {
   return async ({ strict = false } = {}) => {
     await steps.stopAgents();
-    const written = await steps.finishWrites();
+    const written = await steps.finishWrites({ strict });
     await steps.flushLog();
     steps.markClean();
-    if (strict && !written) throw new Error("settings writes still running at the end");
+    if (strict && !written) throw new Error("settings not all saved at the end");
     return written;
   };
 }

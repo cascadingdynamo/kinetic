@@ -121,4 +121,66 @@ describe("finishQuitWrites", () => {
       error: "Error: window gone",
     });
   });
+
+  it("strict (a restart): waits for the pending writes, then saves what only memory holds", async () => {
+    const service = new SettingsService(await SettingsStores.load(dir, slowIo(REAL_IO, 20)));
+    void service.set("user", "kinetic.output.runsKept", 20);
+    const order: string[] = [];
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [() => service.whenWritten().then(() => void order.push("writes landed"))],
+      saveRest: () => {
+        order.push("rest saved");
+        service.flushOrThrow();
+      },
+      strict: true,
+      log: vi.fn(),
+    });
+    expect(written).toBe(true);
+    expect(order).toEqual(["writes landed", "rest saved"]);
+    expect(
+      JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")).values[
+        "kinetic.output.runsKept"
+      ],
+    ).toBe(20);
+  });
+
+  it("strict: a rest that can't be saved gives false, logged with why", async () => {
+    const log = vi.fn();
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [],
+      saveRest: () => {
+        throw new Error("Couldn't save state.json");
+      },
+      strict: true,
+      log,
+    });
+    expect(written).toBe(false);
+    expect(log).toHaveBeenCalledWith("Settings not saved at the end", {
+      error: "Error: Couldn't save state.json",
+    });
+  });
+
+  it("strict: the rest isn't tried when a write is still running at the bound", async () => {
+    const saveRest = vi.fn();
+    const written = await finishQuitWrites({
+      saveBounds: () => {},
+      waits: [() => new Promise<void>(() => {})],
+      saveRest,
+      strict: true,
+      log: vi.fn(),
+      boundMs: 20,
+    });
+    expect(written).toBe(false);
+    expect(saveRest).not.toHaveBeenCalled();
+  });
+
+  it("not strict (a quit): the rest isn't saved here", async () => {
+    const saveRest = vi.fn();
+    expect(
+      await finishQuitWrites({ saveBounds: () => {}, waits: [], saveRest, log: vi.fn() }),
+    ).toBe(true);
+    expect(saveRest).not.toHaveBeenCalled();
+  });
 });

@@ -87,10 +87,11 @@ export interface BridgeServices {
       them, the values now. */
   settingsAtStart?: ReturnType<SettingsService["all"]> | undefined;
   /**
-   * "Restart now" (main/restart.ts): saves, then starts the app again with `project` (the open
-   * project's folder, none when no project is open) as the one to reopen. `writesDone` resolves
-   * once every project write asked for so far has finished (called before and after the save, so
-   * an edit that arrives meanwhile lands before the exit). While it runs, settings writes are
+   * "Restart now" (main/restart.ts): ends the run through the one ending (`endRun`, strict), then
+   * starts the app again with `project` (the open project's folder, none when no project is open)
+   * as the one to reopen. `writesDone` resolves once every project write asked for so far has
+   * finished (called before and after the ending, so an edit that arrives meanwhile lands before
+   * the exit). While it runs, settings writes are
    * refused. Rejects, with the app still running, if anything couldn't be saved. Without it
    * `app:restart` rejects.
    */

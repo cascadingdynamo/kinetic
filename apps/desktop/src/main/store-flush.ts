@@ -66,17 +66,30 @@ export function flushBoundMs(slowMs: number): number {
  * The ending's last saves (the writes step of `endRun`, end-run.ts): the window's bounds (a
  * debounced save run now: it only queues its write), then `flushStores`, whose one bound covers
  * that write too, so a hung disk can't hold the ending past it. True once every write has landed.
+ * `strict` (a restart, which must lose nothing): once they have, `saveRest` writes what is still
+ * waiting and throws, naming it, when something couldn't be saved or is held in memory alone
+ * (`SettingsService.flushOrThrow`, the project's local prefs); that gives false, logged with why.
  */
 export async function finishQuitWrites(o: {
   saveBounds: () => void;
   waits: readonly (() => Promise<void>)[];
   log: FlushLog;
   boundMs?: number;
+  strict?: boolean;
+  saveRest?: () => void;
 }): Promise<boolean> {
   try {
     o.saveBounds();
   } catch (e) {
     o.log("Could not save the window's bounds at quit", { error: String(e) });
   }
-  return flushStores(o.waits, o.log, o.boundMs);
+  const landed = await flushStores(o.waits, o.log, o.boundMs);
+  if (!landed || o.strict !== true || !o.saveRest) return landed;
+  try {
+    o.saveRest();
+    return true;
+  } catch (e) {
+    o.log("Settings not saved at the end", { error: String(e) });
+    return false;
+  }
 }

@@ -270,9 +270,7 @@ describe("restartKinetic", () => {
       .mockResolvedValueOnce(undefined);
     (window as unknown as { kinetic: Record<string, unknown> }).kinetic.app = { restart };
     const r = await import("../../src/ui/settings/restart.js");
-    const ending = await import("../../src/ui/shell/app-ending.js");
     await expect(r.restartKinetic()).rejects.toThrow("Couldn't save state.json");
-    expect(ending.agentsRefused()).toBe(false);
     await r.restartKinetic();
     expect(restart).toHaveBeenCalledTimes(2);
   });

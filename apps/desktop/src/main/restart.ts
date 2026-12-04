@@ -1,9 +1,11 @@
 /**
- * "Restart now" (the `app.restart` command): save everything, then start Kinetic again and end
- * this run. The new run reopens what start-up always restores: the last project (state.json's
- * `lastProject`, set to the open project before the save) and the saved layout. Kept free of
- * Electron, so the plan and the order are unit-tested; window-app.ts supplies the real steps.
+ * "Restart now" (the `app.restart` command): end this run the way every ending does (`endRun`,
+ * strict), then start Kinetic again. The new run reopens what start-up always restores: the last
+ * project (state.json's `lastProject`, set to the open project before the ending) and the saved
+ * layout. Kept free of Electron, so the plan and the order are unit-tested; window-app.ts supplies
+ * the real steps.
  */
+import type { EndRun } from "./end-run.js";
 import { userArgs } from "./launch-args.js";
 
 /**
@@ -66,9 +68,16 @@ export function relaunchPlan(f: LaunchFacts): RelaunchPlan {
 }
 
 export interface RestartSteps {
-  /** Writes everything this run holds: settings, state (bounds, layout, last project), the
-      project's local prefs, the log, and the clean-exit mark. Rejects if it can't. */
-  save(): Promise<void>;
+  /** Before the ending: the project writes asked for land and the open project becomes the last
+      one. Rejects to cancel the restart; then nothing has been ended. */
+  prepare(): Promise<void>;
+  /** The session's one ending (`end-run.ts`), run strict: it throws when anything couldn't be
+      saved. */
+  endRun: EndRun;
+  /** After the ending: a project write that arrived meanwhile lands before the exit. */
+  settle(): Promise<void>;
+  /** The ending failed: the session runs on, so it is marked running again (not clean). */
+  resume(): void;
   /** Arranges the next run (it starts once this process has exited). */
   relaunch(): void;
   /** Ends this run. */
@@ -76,9 +85,11 @@ export interface RestartSteps {
 }
 
 /**
- * The restart: save, relaunch, exit, in that order. If saving fails nothing is relaunched and the
- * app keeps running (the caller says why); it can be asked again. Asked again while it runs, it
- * gives the same restart.
+ * The restart: prepare, the one ending (`endRun({ strict: true })`: agents stopped, the last
+ * writes, the log, the clean-exit mark), then relaunch and exit. If anything fails nothing is
+ * relaunched and the app keeps running (the caller says why), with the session marked running
+ * again once the ending had begun; it can be asked again. Asked again while it runs, it gives the
+ * same restart.
  */
 export function createRestart(steps: RestartSteps): () => Promise<void> {
   let running: Promise<void> | undefined;
@@ -86,10 +97,15 @@ export function createRestart(steps: RestartSteps): () => Promise<void> {
     if (running) return running;
     const run: Promise<void> = (async () => {
       await Promise.resolve(); // `running` is set before anything below can fail
+      let ending = false;
       try {
-        await steps.save();
+        await steps.prepare();
+        ending = true;
+        await steps.endRun({ strict: true });
+        await steps.settle();
       } catch (e) {
         running = undefined;
+        if (ending) steps.resume();
         throw e;
       }
       steps.relaunch();

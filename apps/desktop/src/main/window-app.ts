@@ -207,25 +207,18 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           exit: (code) => app.exit(code),
         };
   let writesDone: () => Promise<void> = async () => {};
+  // the one ending (`endRun`, strict) between the prepare and the relaunch: nothing else saves
   const restart = createRestart({
-    save: async () => {
-      // TODO(#113): once stream A merges, this save also waits for the store writes through its
-      // shared finishWrites/flushStores (one bound for every quit's last saves), not only flushOrThrow
+    prepare: async () => {
+      // the project writes asked for land first; the open project becomes the last project
       await writesDone();
-      // the open project becomes the last project, with the window's bounds; throws if any file
-      // can't be saved, and then nothing is relaunched
-      settings.flushOrThrow(() => {
-        const window = saveBounds.now();
-        return { lastProject: reopen, ...(window ? { window } : {}) };
-      });
-      if (handlers?.flushProjectPrefs() === false)
-        throw new Error("Couldn't save the project's .kinetic/prefs.json");
+      await settings.state.update({ lastProject: reopen });
       diagnostics.log("info", "Restarting", { by: plan().by });
-      await diagnostics.flush();
-      // an edit that arrived while saving lands before the exit (project.json is written by it)
-      await writesDone();
-      markCleanExit(userData);
     },
+    endRun: (o) => endRun(o),
+    // an edit that arrived during the ending lands before the exit (project.json is written by it)
+    settle: () => writesDone(),
+    resume: () => markRunning(userData),
     relaunch: () => seam.relaunch(plan()),
     exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
   });
@@ -316,14 +309,23 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   /**
    * The ending's last saves (`endRun`'s second step): the window's bounds, then every settings,
    * state and project-local write queued so far, in flight or folded, all within one bound
-   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed.
+   * (`finishQuitWrites`; on a slow disk `flushBoundMs`). True once every write has landed; for a
+   * restart (`strict`), also only once nothing is held in memory alone.
    */
-  const finishWrites = () =>
+  const finishWrites = ({ strict }: { strict: boolean }) =>
     finishQuitWrites({
       saveBounds: () => saveBounds.saveNow(),
       waits: [() => settings.whenWritten(), whenPrefsWritten],
       log: (message, data) => diagnostics.log("warn", message, data),
       boundMs: flushBoundMs(slowMs),
+      strict,
+      // a restart loses nothing: what is still waiting is written now, and a file that can't be
+      // saved, or holds changes in memory alone, stops it (naming the file)
+      saveRest: () => {
+        settings.flushOrThrow();
+        if (!bridge.flushProjectPrefs())
+          throw new Error("Couldn't save the project's .kinetic/prefs.json");
+      },
     });
   const endRun = makeEndRun({
     // M3's agent work stops here first; nothing runs yet

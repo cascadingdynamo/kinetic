@@ -82,7 +82,7 @@ export function Dock() {
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
       // an ending (Restart Now) writes the layout now, not 300 ms later (the next run reopens
       // it); a failed write stops the ending, so the layout is never lost
-      offRestart = onEnding("save", async () => {
+      offRestart = onEnding(async () => {
         clearTimeout(timer);
         try {
           await window.kinetic.state.update({ layout: layout.serialize() });
