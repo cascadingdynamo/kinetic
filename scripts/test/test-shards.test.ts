@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 // @ts-expect-error plain .mjs script
@@ -270,7 +270,7 @@ describe("DurationSequencer.sort", () => {
       spec(`${I}/app-layout-small.test.ts`),
       spec(`${I}/app-look.test.ts`),
     ]);
-    expect(out.map((f) => f.moduleId.split("/").pop())).toEqual([
+    expect(out.map((f) => basename(f.moduleId))).toEqual([
       "app-layout-small.test.ts",
       "app-look.test.ts",
       "cli.test.ts",
@@ -282,6 +282,6 @@ describe("DurationSequencer.sort", () => {
     const small = "scripts/is-main.mjs";
     const large = "scripts/heavy-lock.mjs";
     const out = await sequencer.sort([spec(small), spec(large)]);
-    expect(out.map((f) => f.moduleId.split("/").pop())).toEqual(["heavy-lock.mjs", "is-main.mjs"]);
+    expect(out.map((f) => basename(f.moduleId))).toEqual(["heavy-lock.mjs", "is-main.mjs"]);
   });
 });
