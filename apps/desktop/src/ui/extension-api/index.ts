@@ -215,6 +215,8 @@ export interface ProjectSnapshot {
   readonly durationFrames: number;
   readonly tracks: readonly ApiTrack[];
   readonly assets: readonly ApiAsset[];
+  /** Why the project can't be changed, or null: "newer-version", a newer Kinetic saved it. */
+  readonly readOnly: "newer-version" | null;
 }
 
 /**

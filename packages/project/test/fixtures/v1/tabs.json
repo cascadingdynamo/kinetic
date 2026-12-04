@@ -1,0 +1,65 @@
+{
+	"schemaVersion": 1,
+	"settings": {
+		"width": 1280,
+		"height": 720,
+		"fps": 30,
+		"durationFrames": 120,
+		"background": "#101010"
+	},
+	"assets": [],
+	"tracks": [
+		{
+			"id": "t1",
+			"name": "Main",
+			"kind": "visual",
+			"clips": [
+				{
+					"id": "c1",
+					"component": "Box",
+					"from": 0,
+					"duration": 60,
+					"props": {
+						"fill": {
+							"keyframes": [
+								{
+									"frame": 0,
+									"value": "#000000"
+								},
+								{
+									"frame": 59,
+									"value": "#ffffff",
+									"easing": "easeInOutQuad"
+								}
+							]
+						}
+					},
+					"transform": {
+						"rotation": {
+							"keyframes": [
+								{
+									"frame": 0,
+									"value": 0
+								},
+								{
+									"frame": 59,
+									"value": 90
+								}
+							]
+						}
+					}
+				},
+				{
+					"id": "c2",
+					"component": "Box",
+					"from": 60,
+					"duration": 60,
+					"props": {
+						"size": 40,
+						"shape": "circle"
+					}
+				}
+			]
+		}
+	]
+}

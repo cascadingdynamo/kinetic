@@ -12,6 +12,18 @@
  * between that read and the rename can still be lost: no portable file lock closes that gap.) A symlinked project.json is written
  * through to its target (the link stays), the file keeps its mode, and a read-only file is refused.
  * The watcher's reload follows as for any edit.
+ *
+ * A version 1 file is upgraded on its first change, never on open (spec §4.4): its original bytes
+ * are copied to `project.json.backup` (or `.backup.1`, `.backup.2`, …: an existing backup is never
+ * written over, and one that already holds these bytes is used instead), flushed, and then the
+ * upgraded text with the change is written in one atomic write. The backup sits beside the name in
+ * the project folder, also when that name is a symlink. The upgrade keeps the keyframe ids the page was sent (`project-upgrade.ts`), and it is
+ * not part of the change: its undo gives back the upgraded file without the change. If the
+ * upgrade can't be written (`upgrade-mismatch`) or the backup fails, nothing is written. A file
+ * from a newer Kinetic is read-only: every change is refused. (`backupBeforeUpgrade` checks an
+ * existing backup with `lstat`, then reads it: a regular file swapped for a FIFO or a link in the
+ * milliseconds between the two can still be read, as with the rename gap above: no portable
+ * call opens a file only if it is still the one checked.)
  */
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
@@ -19,12 +31,22 @@ import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
   applyOperationToText,
+  migrateText,
   type OperationCall,
   parseProjectText,
   validateProject,
 } from "@kinetic/project";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { type FileIo, ioOf, reasonOf, renameWithRetry, syncFolder } from "./keyed-file.js";
+import {
+  type FileIo,
+  ioOf,
+  numberedName,
+  reasonOf,
+  renameWithRetry,
+  syncFolder,
+  writeNewFile,
+} from "./keyed-file.js";
+import { isVersion1, keyframeIdsFor, readOnlyOf } from "./project-upgrade.js";
 
 let tmpCount = 0;
 
@@ -82,6 +104,64 @@ function checkProject(text: string, call: OperationCall): ProjectWriteResult | n
       '"prefs" in project.json is not an object',
     );
   return null;
+}
+
+/**
+ * Copies `file`'s bytes (`bytes`, the ones read and upgraded, or as it is now) to `<file>.backup`,
+ * or the first of `.backup.1`, `.backup.2`, … that doesn't exist (never over one), flushed to the
+ * disk. A backup already there (a regular file, not a link) with exactly these bytes is used instead (a change refused after
+ * its backup, then tried again, makes no second copy). Returns the backup's path. Rejects when
+ * the copy can't be made. `file` is the path in the project folder: for a symlinked project.json
+ * the backup is a plain copy beside the link, never beside its target.
+ */
+export async function backupBeforeUpgrade(
+  file: string,
+  io: FileIo,
+  bytes?: Uint8Array,
+): Promise<string> {
+  const data = Buffer.from(bytes ?? (await io.readFile(file)));
+  const nameOf = numberedName(file, ".backup", 1);
+  for (let n = 1; n < 1000; n++) {
+    // only a regular file of the same size is read: a link (to project.json, say), a FIFO or a
+    // folder under a backup's name is taken, never reused and never read
+    let info: Awaited<ReturnType<FileIo["lstat"]>>;
+    try {
+      info = await io.lstat(nameOf(n));
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") break; // the first free name
+      continue;
+    }
+    if (!info.isFile() || info.isSymbolicLink() || info.size !== data.length) continue;
+    try {
+      if ((await io.readFile(nameOf(n))).equals(data)) return nameOf(n);
+    } catch {
+      // one that can't be read is never the same copy
+    }
+  }
+  return writeNewFile(nameOf, data, io);
+}
+
+/** The refusal for a project from a newer Kinetic (read-only), or null. */
+function readOnlyRefusal(text: string): ProjectWriteResult | null {
+  const parsed = parseProjectText(text, "project.json");
+  if ("problem" in parsed || !readOnlyOf(parsed.json)) return null;
+  return refuse(
+    { key: "project.readOnly.newer" },
+    "project.json is from a newer version of Kinetic, so this version doesn't change it",
+  );
+}
+
+/**
+ * The text an operation runs on (`text` has passed `checkProject`): `text` itself, or for a
+ * version 1 file its upgrade, with the ids the page was sent, and a note to back up first. A
+ * refusal when the upgrade can't be written.
+ */
+function baseText(text: string): { text: string; upgrade: boolean } | ProjectWriteResult {
+  const parsed = parseProjectText(text, "project.json");
+  if ("problem" in parsed || !isVersion1(parsed.json)) return { text, upgrade: false };
+  const m = migrateText(text, keyframeIdsFor(parsed.json));
+  if ("problem" in m) return refuse({ key: "project.write.upgradeFailed" }, m.problem.message);
+  return { text: m.text, upgrade: true };
 }
 
 /** The pref id a call names, for the "can't be undone" message. */
@@ -151,14 +231,16 @@ export async function applyProjectOperation(
   exact?: ExactBytes,
 ): Promise<ProjectWriteResult> {
   const io = ioOf(ioPart);
-  let file = join(dir, "project.json");
+  /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
+  const named = join(dir, "project.json");
+  let file = named;
   try {
     file = await io.realpath(file);
   } catch {
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, call, io, checkInverse, exact));
+  const run = before.then(() => applyNow(file, named, call, io, checkInverse, exact));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -170,6 +252,7 @@ export async function applyProjectOperation(
 
 async function applyNow(
   file: string,
+  named: string,
   call: OperationCall,
   io: FileIo,
   checkInverse: InverseCheck | undefined,
@@ -185,9 +268,11 @@ async function applyNow(
       const why = e instanceof TypeError ? "it is not UTF-8 text" : reasonOf(e);
       return refuse({ key: "project.write.unreadable" }, `Couldn't read project.json: ${why}`);
     }
-    const refusal = checkProject(text, call);
+    const refusal = readOnlyRefusal(text) ?? checkProject(text, call);
     if (refusal) return refusal;
-    const r = applyOperationToText(text, call);
+    const base = baseText(text);
+    if (!("text" in base)) return base;
+    const r = applyOperationToText(base.text, call);
     if ("problem" in r) {
       if (r.kind === "undo-impossible")
         return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);
@@ -212,11 +297,29 @@ async function applyNow(
     const verbatim =
       exact !== undefined && hashOf(bytes) === exact.after ? byHash.get(exact.before) : undefined;
     const next = verbatim ?? Buffer.from(r.text, "utf8");
-    const written = await replaceIfUnchanged(file, bytes, next, io);
+    // the backup is made after every check, just before the write (one copy per bytes)
+    const backup = base.upgrade
+      ? async (): Promise<ProjectWriteResult | null> => {
+          try {
+            await backupBeforeUpgrade(named, io, bytes);
+            return null;
+          } catch (e) {
+            return refuse(
+              { key: "project.write.backupFailed" },
+              `Couldn't back up project.json before upgrading it to format 2: ${reasonOf(e)}`,
+            );
+          }
+        }
+      : undefined;
+    const written = await replaceIfUnchanged(file, bytes, next, io, backup);
     if (written === "written")
       return {
         inverse: r.inverse,
-        exact: { before: rememberBytes(bytes), after: rememberBytes(next) },
+        // the upgrade is not part of the change: its undo gives back the upgraded file
+        exact: {
+          before: rememberBytes(base.upgrade ? Buffer.from(base.text, "utf8") : bytes),
+          after: rememberBytes(next),
+        },
       };
     if (written !== "changed") return written;
   }
@@ -228,13 +331,16 @@ async function applyNow(
 
 /**
  * Replaces `file` with `text` atomically, unless its bytes are no longer `before` (another program
- * saved it): then nothing is written and the answer is "changed".
+ * saved it): then nothing is written and the answer is "changed". `first` runs once the file is
+ * known to be writable, before anything is written (the upgrade's backup); a refusal from it
+ * writes nothing.
  */
 async function replaceIfUnchanged(
   file: string,
   before: Buffer,
   text: Uint8Array,
   io: FileIo,
+  first?: () => Promise<ProjectWriteResult | null>,
 ): Promise<"written" | "changed" | ProjectWriteResult> {
   let mode: number;
   try {
@@ -255,6 +361,8 @@ async function replaceIfUnchanged(
       return refuse({ key: "project.write.readOnly" }, "the project folder is read-only");
     return refuse({ key: "project.write.failed" }, `Couldn't write project.json: ${reasonOf(e)}`);
   }
+  const stop = await first?.();
+  if (stop) return stop;
   // unique per write, so two writes never share a temp file
   const tmp = `${file}.${process.pid}.${(++tmpCount).toString(36)}${randomBytes(4).toString("hex")}.tmp`;
   try {

@@ -8,13 +8,17 @@
  * or the wheel pans, and so does dragging (left or middle button) when the picture is bigger than
  * the panel. Double-click goes back to Fit. The keyboard has the View commands (Zoom In and Out,
  * Pan). F shows the panel alone, full screen; Esc puts it back.
+ *
+ * A project from a newer Kinetic is read-only: a notice over the picture says so for as long as it
+ * is open (an overlay, so nothing moves), in the same words as the toast of a refused change.
  */
 import "./preview.css";
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { projectWriteText } from "../../../shared/project-write.js";
 import { t, userText } from "../../../shared/strings/index.js";
 import { runCommand } from "../../commands/registry.js";
-import { ErrorIcon, FolderIcon } from "../../look/icons.js";
+import { ErrorIcon, FolderIcon, LockIcon } from "../../look/icons.js";
 import { Button } from "../../look/kit/Button.js";
 import { EmptyState } from "../../look/kit/EmptyState.js";
 import { Notice } from "../../look/kit/Notice.js";
@@ -30,6 +34,8 @@ import { setPreviewViewport } from "./viewport-handle.js";
 /** The zoom gestures' limits, as the store writes a zoom (1 = 100%). */
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 8;
+/** Why a project from a newer Kinetic can't be changed: the words of a refused change too. */
+const READ_ONLY = { key: "project.readOnly.newer" } as const;
 
 export function PreviewPanel() {
   const project = useStore((s) => s.project);
@@ -51,6 +57,7 @@ function PreviewBody({ full }: { full: boolean }) {
   const { width, height } = useVideoSize();
   const zoom = useStore((s) => s.view.zoom);
   const { error } = usePreviewUi();
+  const readOnly = useStore((s) => s.project?.load.readOnly);
   const canvas = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
@@ -99,8 +106,18 @@ function PreviewBody({ full }: { full: boolean }) {
             <SafeZonesOverlay width={width} height={height} />
           </div>
         </Viewport>
+        {readOnly === "newer-version" && (
+          <div className="k-preview-float k-preview-readonly" data-preview-readonly>
+            <Notice
+              tone="warn"
+              icon={<LockIcon />}
+              live={false}
+              text={projectWriteText(READ_ONLY)}
+            />
+          </div>
+        )}
         {error && (
-          <div className="k-preview-error">
+          <div className="k-preview-float k-preview-error">
             <Notice
               tone="bad"
               icon={<ErrorIcon />}
@@ -109,11 +126,14 @@ function PreviewBody({ full }: { full: boolean }) {
             />
           </div>
         )}
-        {/* The one voice for the error: always on the page, so a new text is noticed. */}
+        {/* The one voice for the error and the read-only notice: always on the page, so a new
+            text is noticed. */}
         <Announce>
           {error
             ? t("app.error.toast", { what: t("preview.drawFailed"), fix: userText(error) })
-            : ""}
+            : readOnly === "newer-version"
+              ? projectWriteText(READ_ONLY)
+              : ""}
         </Announce>
       </div>
       <Transport fitScale={view.fitScale} />
