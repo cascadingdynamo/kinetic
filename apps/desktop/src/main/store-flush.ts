@@ -41,17 +41,20 @@ export async function flushStores(
 /** File steps one settings write takes at most through the io (`writeTextAtomic`): realpath,
     readlink (a dangling link), stat, writeFile, chmod, rename. The folder flush is not slowed. */
 export const STEPS_PER_WRITE = 6;
-/** Writes a store may still owe at a quit: the one in flight and the one folded behind it. */
+/** Writes a store may still owe at a quit: the one in flight and the one folded behind it (each
+    store folds its changes: `FoldedWrites`). */
 export const WRITES_AT_QUIT = 2;
-/** Project-local prefs' folder steps before its write (`ensureFolder`): lstat, mkdir, lstat,
+/** Project-local prefs check their folder before each write (`ensureFolder`): the first time
+    lstat, mkdir, lstat, lstat, writeNew (the folder and its `.gitignore` made); after that lstat,
     lstat, writeNew. */
-export const PREFS_FOLDER_STEPS = 5;
+export const PREFS_FOLDER_STEPS = 5 + 3;
 
 /**
  * The quit's bound when every file step first waits `slowMs` (the slow-disk mode,
- * `KINETIC_SLOW_IO`): `FLUSH_WAIT_MS` plus the steps a store may still owe, each `slowMs`. The
- * stores flush side by side, so it is one store's worth: 2 x 6 + 5 = 17 steps (at 400 ms,
- * 5000 + 6800 = 11 800 ms).
+ * `KINETIC_SLOW_IO`): `FLUSH_WAIT_MS` plus the steps the slowest store may still owe, each
+ * `slowMs`. The stores flush side by side, so the slowest one sets it: project-local, with
+ * 2 writes x 6 steps + 8 folder steps = 20 (the other stores owe 12). At 400 ms,
+ * 5000 + 8000 = 13 000 ms.
  */
 export function flushBoundMs(slowMs: number): number {
   return FLUSH_WAIT_MS + (WRITES_AT_QUIT * STEPS_PER_WRITE + PREFS_FOLDER_STEPS) * slowMs;

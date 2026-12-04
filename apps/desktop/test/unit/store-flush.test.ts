@@ -62,11 +62,13 @@ describe("flushStores", () => {
     expect(FLUSH_WAIT_MS).toBe(5000);
   });
 
-  it("on a slow disk, adds the steps a quit may still owe: 17 a store, each slowMs", () => {
-    // 2 writes (in flight + folded) x 6 steps (realpath, readlink, stat, writeFile, chmod,
-    // rename), plus 5 project-local folder steps (lstat, mkdir, lstat, lstat, writeNew)
+  it("on a slow disk, adds the steps the slowest store may still owe at a quit: 20, each slowMs", () => {
+    // every store owes at most 2 writes (in flight + folded) x 6 steps (realpath, readlink,
+    // stat, writeFile, chmod, rename) = 12; project-local checks its folder before each of its
+    // 2 writes: 5 steps the first time (lstat, mkdir, lstat, lstat, writeNew), 3 once it is
+    // there (lstat, lstat, writeNew), so 12 + 8 = 20, the most of any store
     expect(flushBoundMs(0)).toBe(5000);
-    expect(flushBoundMs(400)).toBe(5000 + 17 * 400);
+    expect(flushBoundMs(400)).toBe(5000 + 20 * 400);
   });
 });
 

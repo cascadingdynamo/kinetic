@@ -18,7 +18,15 @@ import { lstatSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { Notice } from "../shared/notices.js";
 import type { ProjectWriteProblem } from "../shared/project-write.js";
-import { type FileIo, ioOf, KeyedFile, type PlannedWrite } from "./keyed-file.js";
+import {
+  type FileIo,
+  FoldedWrites,
+  type FoldOutcome,
+  ioOf,
+  KeyedFile,
+  type PlannedWrite,
+  WriteQueue,
+} from "./keyed-file.js";
 
 export const LOCAL_DIR = ".kinetic";
 export const LOCAL_FILE = "prefs.json";
@@ -144,7 +152,12 @@ export class ProjectLocalPrefs {
   ) {}
 
   /** One write at a time (folder check, re-read and write together), in the order asked. */
-  private queue: Promise<unknown> = Promise.resolve();
+  private readonly writes = new WriteQueue();
+  /** Sets made while a write is in flight fold into the one write behind it (as `KeyedFile`'s
+      do), so a burst of sets is one more write of the latest values, however slow the disk. */
+  private readonly folded = new FoldedWrites<QueuedSet, void>(this.writes, (sets, outcomes) =>
+    this.setAll(sets, outcomes),
+  );
   /** Writes given to `set` that haven't finished, oldest first (for `flushSync`). */
   private readonly waiting: QueuedSet[] = [];
 
@@ -176,16 +189,19 @@ export class ProjectLocalPrefs {
   set(id: string, value: unknown): Promise<void> {
     const queued: QueuedSet = { id, value, given: false };
     this.waiting.push(queued);
-    const run = this.queue.then(() => this.setNow(queued));
-    const settled = run.catch(() => {});
-    void settled.then(() => {
-      const i = this.waiting.indexOf(queued);
-      if (i >= 0) this.waiting.splice(i, 1);
-    });
-    this.queue = settled;
-    lastWrite.set(this.key, settled);
-    void settled.then(() => {
-      if (lastWrite.get(this.key) === settled) lastWrite.delete(this.key);
+    // the caller reports a failure itself (the page shows its own error)
+    const run = this.folded.add(queued, { reported: true });
+    void run
+      .catch(() => {})
+      .then(() => {
+        const i = this.waiting.indexOf(queued);
+        if (i >= 0) this.waiting.splice(i, 1);
+      });
+    // every write of this folder queued so far, its own batch included
+    const idle = this.writes.whenIdle();
+    lastWrite.set(this.key, idle);
+    void idle.then(() => {
+      if (lastWrite.get(this.key) === idle) lastWrite.delete(this.key);
     });
     return run;
   }
@@ -209,8 +225,9 @@ export class ProjectLocalPrefs {
     this.file.flushSync(later);
   }
 
-  private async setNow(queued: QueuedSet): Promise<void> {
-    const { id, value } = queued;
+  /** One write for every set folded into it: the folder check and a re-read once, then the
+      latest value of each id (undefined removes it). A failure rejects every set in it. */
+  private async setAll(sets: readonly QueuedSet[], outcomes: FoldOutcome<void>[]): Promise<void> {
     await this.ensureFolder();
     if (this.file.isMemoryOnly) {
       // the file wasn't usable when it was read: read it again (the user may have fixed it)
@@ -218,10 +235,22 @@ export class ProjectLocalPrefs {
       if (again.file.isMemoryOnly) throw new LocalPrefsError("project.local.unreadable");
       this.file = again.file;
     }
+    const latest = new Map<string, unknown>();
+    for (const s of sets) {
+      latest.delete(s.id); // keeps the order of the last change
+      latest.set(s.id, s.value);
+      outcomes.push({ ok: true, value: undefined });
+    }
+    const patch: Record<string, unknown> = {};
+    const removed: string[] = [];
+    for (const [id, value] of latest) {
+      if (value === undefined) removed.push(id);
+      else patch[id] = value;
+    }
+    // from here the file has them in its own pending list (for `flushSync`)
+    for (const s of sets) s.given = true;
     try {
-      queued.given = true;
-      if (value === undefined) await this.file.remove(id);
-      else await this.file.set(id, value);
+      await this.file.setMany(patch, removed);
     } catch (e) {
       throw new LocalPrefsError("project.local.failed", e);
     }

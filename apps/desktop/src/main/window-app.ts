@@ -61,10 +61,12 @@ export interface WindowApp {
   window: BrowserWindow;
   /** How long each file step of the stores waits first (the slow-disk mode; 0 when off). */
   slowIoMs: number;
-  /** What `quit` does before the exit: the last saves (`finishQuitWrites`), the log, the clean-exit
-      mark. False when a settings write was still running at the bound. */
-  prepareQuit(): Promise<boolean>;
-  quit(): Promise<void>;
+  /**
+   * The app's own quit: the last saves (`finishQuitWrites`), the log, the clean-exit mark, then
+   * the exit. `beforeExit` hears whether every settings write landed (false: one was still running
+   * at the bound) and may hold the exit until it is done (the test driver answers first).
+   */
+  quit(beforeExit?: (written: boolean) => Promise<void>): Promise<void>;
 }
 
 let currentWindow: BrowserWindow | undefined;
@@ -271,18 +273,14 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     window.webContents.once("did-finish-load", () => resolve());
     window.webContents.once("did-fail-load", () => resolve());
   });
-  const prepareQuit = async () => {
-    const written = await finishWrites();
-    await diagnostics.flush();
-    markCleanExit(userData);
-    return written;
-  };
   return {
     window,
     slowIoMs: slowMs,
-    prepareQuit,
-    async quit() {
-      await prepareQuit();
+    async quit(beforeExit) {
+      const written = await finishWrites();
+      await diagnostics.flush();
+      markCleanExit(userData);
+      await beforeExit?.(written);
       app.exit(0);
     },
   };

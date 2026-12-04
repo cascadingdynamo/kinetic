@@ -471,19 +471,26 @@ startWindowApp({
         // hangs here without ever reporting the process gone.
         process.kill(wc.getOSProcessId(), "SIGKILL");
         return { ok: true };
-      case "quit": {
-        // the quit's last saves first (bounded), then the answer: the harness's exit bound then
-        // covers only the process ending, and it hears whether every settings write landed
-        const written = await app.prepareQuit();
-        setTimeout(() => electronApp.exit(0), 50);
-        // Every process of this app: they end after the browser process does, and on Windows
-        // they hold files in the profile until then, so the harness waits for them before
-        // removing it.
-        return { ok: true, written, pids: appPids() };
-      }
+      case "quit":
+        throw new Error("quit is answered by the app's quit itself");
     }
   };
   process.on("message", (m: Cmd) => {
+    if (m.cmd === "quit") {
+      // The app's one quit path: the last saves (bounded), then the answer, then the exit once
+      // the answer has gone out. The harness's exit bound then covers only the process ending,
+      // and it hears whether every settings write landed. Every process of this app goes with
+      // it: they end after the browser process does, and on Windows they hold files in the
+      // profile until then, so the harness waits for them before removing it.
+      void app.quit(
+        (written) =>
+          new Promise<void>((sent) => {
+            const pids = appPids();
+            process.send?.({ id: m.id, result: { ok: true, written, pids }, pids }, () => sent());
+          }),
+      );
+      return;
+    }
     // each reply carries the app's processes now: the harness waits for them all when it ends
     // the app, however it ends (`tearDown`)
     handle(m).then(
