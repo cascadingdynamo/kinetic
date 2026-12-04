@@ -12,6 +12,9 @@
  * `lightDismiss` (the quick value box) also closes on a press outside the sheet. `bare` (the
  * quick value box too) has no header: no title bar and no close X; `title` is then its accessible
  * name only, and Esc or a light dismiss close it.
+ * `place="top"` (the palette) anchors the sheet's top edge under the menu bar
+ * (`--k-palette-top`): it grows and shrinks downward with what it shows, and never reaches past the
+ * window's bottom less `--k-palette-bottom`, so what it holds must shrink to fit a short window.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -40,6 +43,8 @@ export interface DialogProps {
   inline?: boolean;
   /** "settings": one fixed size from tokens, clamped to the window; the body has no padding. */
   size?: "settings";
+  /** "top": the top edge stays under the menu bar and the sheet grows downward (the palette). */
+  place?: "top";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
   /**
@@ -100,6 +105,7 @@ export function Dialog({
   footerWrap,
   inline = false,
   size,
+  place,
   actions,
   lightDismiss = false,
   bare = false,
@@ -165,6 +171,7 @@ export function Dialog({
         "k-dialog",
         wide && "k-dialog--wide",
         size && `k-dialog--${size}`,
+        place && `k-dialog--${place}`,
         inline && "k-dialog--inline",
       ]
         .filter(Boolean)

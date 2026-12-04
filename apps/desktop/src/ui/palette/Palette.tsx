@@ -12,13 +12,21 @@
  * The highlight follows the entry's id, not its place: when the list is rebuilt while open (a
  * check flips, a recent project moves), the same entry stays highlighted; if it is gone, the
  * highlight stays at its place, on a live row.
+ *
+ * The sheet hangs from one place under the menu bar (the kit Dialog's `place="top"`) and grows
+ * downward over the app, so filtering never moves the field and nothing behind it moves. It has
+ * no title bar or X: Esc or a press outside closes it. The list is capped at the Palette Rows
+ * setting's rows (section headers count against it, it is a height) and, in a short window, at
+ * the room left: the cap is CSS against the window, so a resize re-caps it with no listener.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { PALETTE_ROWS_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
 import { setOverlay } from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
+import { useSetting } from "../settings/use-setting.js";
 import { type ListedEntry, searchEntries } from "./entries.js";
 import { getLiveEntriesVersion, subscribeLiveEntries } from "./live.js";
 import { rowLook } from "./row.js";
@@ -26,12 +34,12 @@ import "./palette.css";
 
 export function Palette({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
-  // The dialog focuses its close button when it opens (its effect runs first); the field wants it.
+  // The field takes the keyboard when the sheet opens.
   useEffect(() => {
     if (open) document.querySelector<HTMLInputElement>("[data-palette] input")?.focus();
   }, [open]);
   return (
-    <Dialog open={open} title={t("palette.title")} onClose={close}>
+    <Dialog open={open} title={t("palette.title")} onClose={close} bare lightDismiss place="top">
       {open && <PaletteBody close={close} />}
     </Dialog>
   );
@@ -47,6 +55,7 @@ function PaletteBody({ close }: { close: () => void }) {
   const [query, setQuery] = useState("");
   const [lit, setLit] = useState<Highlight>({ id: null, index: 0 });
   const root = useRef<HTMLDivElement>(null);
+  const rows = useSetting<number>(PALETTE_ROWS_ID);
   const listId = useId();
   const version = useSyncExternalStore(subscribeLiveEntries, getLiveEntriesVersion);
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-run when the entries change
@@ -96,7 +105,13 @@ function PaletteBody({ close }: { close: () => void }) {
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: arrow keys from the search field bubble up to here
-    <div ref={root} className="k-palette" data-palette onKeyDown={onKeyDown}>
+    <div
+      ref={root}
+      className="k-palette"
+      data-palette
+      onKeyDown={onKeyDown}
+      style={{ "--k-palette-rows": rows } as React.CSSProperties}
+    >
       <TextField
         label={t("palette.search")}
         value={query}

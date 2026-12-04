@@ -153,6 +153,14 @@ describe("the settings runtime", () => {
     expect(rt.getValue("kinetic.editing.timeFormat")).toBe("seconds");
   });
 
+  it("Palette Rows: a stored count is used, and reset gives 8 back", async () => {
+    await start({ user: { "kinetic.appearance.paletteRows": 12 } });
+    expect(rt.getValue("kinetic.appearance.paletteRows")).toBe(12);
+    await rt.resetValue("kinetic.appearance.paletteRows");
+    expect(bridge.settings.reset).toHaveBeenCalledWith("user", "kinetic.appearance.paletteRows");
+    expect(rt.getValue("kinetic.appearance.paletteRows")).toBe(8);
+  });
+
   it("a stored bad value gives the default and isBad", async () => {
     await start({ user: { "kinetic.appearance.uiScale": "big" } });
     expect(rt.getValue("kinetic.appearance.uiScale")).toBe(1);

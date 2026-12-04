@@ -702,6 +702,13 @@ textarea {
   overflow: hidden;
   animation: k-rise var(--k-dur) var(--k-ease);
 }
+/* Anchored at the top (the palette): the top edge stays put and the sheet grows downward with
+   what it shows, never past the window's bottom less --k-palette-bottom. */
+.k-dialog--top {
+  margin-top: var(--k-palette-top);
+  margin-bottom: auto;
+  max-height: calc(100vh - var(--k-palette-top) - var(--k-palette-bottom));
+}
 .k-dialog--inline {
   position: static;
   margin: 0;

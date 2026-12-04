@@ -463,3 +463,115 @@ describe("the palette's Menu rows", () => {
     expect(await app.ui(PALETTE)).toBe(true);
   });
 });
+
+/**
+ * The sheet's place and height (#132). Owner: the top is anchored and never moves; the list
+ * grows downward as an overlay, so nothing in the app shifts; no title bar or X; Esc and a click
+ * outside close it. "Rows can probably be a setting bc it depends on users screen size and
+ * orientation, so it's a nice option. 6-14 default 8?"
+ */
+describe("the palette's place and height", () => {
+  const ROWS_ID = "kinetic.appearance.paletteRows";
+  const FIELD_TOP = "document.querySelector('[data-palette] input').getBoundingClientRect().top";
+  const LIST = "document.querySelector('[data-palette] [role=listbox]')";
+  const LIST_H = `${LIST}?.getBoundingClientRect().height`;
+  const OPTIONS = "document.querySelectorAll('[data-palette] [role=option]').length";
+  const token = (name: string) =>
+    `parseFloat(getComputedStyle(document.documentElement).getPropertyValue('${name}'))`;
+  const ROW_H = token("--k-control-h");
+  /** The list is `n` rows tall, to the half pixel. */
+  const listIs = (n: number) => `Math.abs(${LIST_H} - ${n} * ${ROW_H}) < 0.5`;
+  const open = async (a: AppHarness) => {
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette] [role=option]')");
+    await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+  };
+  const withProject = async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(a, "!!window.__kineticPreview?.store.getState().project");
+    return a;
+  };
+
+  it("the top is anchored and never moves", async () => {
+    app = await withProject();
+    await open(app);
+    const top = (await app.ui(FIELD_TOP)) as number;
+    const all = (await app.ui(OPTIONS)) as number;
+    typeText(app, "loop");
+    await until(app, `${OPTIONS} === 1`);
+    expect(await app.ui(FIELD_TOP)).toBe(top);
+    for (let i = 0; i < 4; i++) press(app, "Backspace");
+    await until(app, `${OPTIONS} === ${all}`);
+    expect(await app.ui(FIELD_TOP)).toBe(top);
+  });
+
+  it("the sheet grows downward over the app, capped at 8 rows", async () => {
+    app = await withProject();
+    const DOCK = "JSON.stringify(document.querySelector('[data-dock]').getBoundingClientRect())";
+    const dock = await app.ui(DOCK);
+    await open(app);
+    // the empty query lists more than 8 rows' worth: the cap is a height, headers count in it
+    expect(await app.ui(listIs(8))).toBe(true);
+    expect(await app.ui(`${LIST}.scrollHeight > ${LIST}.clientHeight`)).toBe(true);
+    // an overlay: nothing outside the dialog changed its box
+    expect(await app.ui(DOCK)).toBe(dock);
+  });
+
+  it("the setting changes the cap (applies live)", async () => {
+    app = await withProject();
+    await open(app);
+    expect(await app.ui(listIs(8))).toBe(true);
+    const top = (await app.ui(FIELD_TOP)) as number;
+    await app.ui(`window.kinetic.settings.set("user", "${ROWS_ID}", 12)`);
+    await until(app, listIs(12));
+    expect(await app.ui(FIELD_TOP)).toBe(top);
+  });
+
+  it("a short window clamps the list; the field stays where it was (Review Focus 2)", async () => {
+    app = await withProject();
+    // 14 rows: more than an 800×420 window has room for
+    await app.ui(`window.kinetic.settings.set("user", "${ROWS_ID}", 14)`);
+    await until(app, `window.kinetic.settings.all().then(s => s.user["${ROWS_ID}"] === 14)`);
+    await open(app);
+    await until(app, listIs(14));
+    const top = (await app.ui(FIELD_TOP)) as number;
+    await app.resize(800, 420);
+    const SHEET_BOTTOM =
+      "document.querySelector('[data-palette]').closest('.k-dialog-sheet').getBoundingClientRect().bottom";
+    await until(
+      app,
+      `innerHeight < 500 && ${SHEET_BOTTOM} <= innerHeight - ${token("--k-palette-bottom")} + 0.5`,
+    );
+    expect(await app.ui(`${LIST_H} >= ${ROW_H} - 0.5`)).toBe(true);
+    expect(await app.ui(`${LIST_H} < 14 * ${ROW_H}`)).toBe(true);
+    expect(await app.ui(FIELD_TOP)).toBe(top);
+  });
+
+  it("no title bar or X", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await open(app);
+    const DIALOG = "document.querySelector('[data-palette]').closest('dialog')";
+    expect(await app.ui(`${DIALOG}.querySelector('.k-dialog-head, h2, button') === null`)).toBe(
+      true,
+    );
+    // the title still names it
+    expect(await app.ui(`${DIALOG}.getAttribute('aria-label')`)).toBeTruthy();
+  });
+
+  it("A click outside closes the list stage too.", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    await open(app);
+    // below the sheet, on the backdrop
+    const at = (await app.ui(`(() => {
+      const r = document.querySelector('[data-palette]').closest('.k-dialog-sheet').getBoundingClientRect();
+      return [r.left + r.width / 2, (r.bottom + innerHeight) / 2];
+    })()`)) as [number, number];
+    const zoom = await app.zoom();
+    const [x, y] = [at[0] * zoom, at[1] * zoom];
+    const done = app.expectChange(`!${PALETTE}`);
+    app.input({ type: "mouseMove", x, y });
+    app.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    app.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+    await done;
+  });
+});

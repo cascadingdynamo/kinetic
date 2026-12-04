@@ -33,6 +33,7 @@ import { parseQuery, searchSettings } from "../../src/ui/settings/search.js";
 import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 
 const UI_SCALE = "kinetic.appearance.uiScale";
+const PALETTE_ROWS = "kinetic.appearance.paletteRows";
 const LANGUAGE = "kinetic.appearance.language";
 const EDITOR = "kinetic.editing.editorCommand";
 const TIME_FORMAT = "kinetic.editing.timeFormat";
@@ -190,9 +191,18 @@ describe("a palette entry per setting", () => {
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
     expect(shown.map((c) => c.id)).toEqual(
-      [UI_SCALE, LANGUAGE, EDITOR, TIME_FORMAT, RUNS, RUN_SIZE, INCLUDE, SYSTEM, SHOW_OPTIONAL].map(
-        settingCommandId,
-      ),
+      [
+        UI_SCALE,
+        PALETTE_ROWS,
+        LANGUAGE,
+        EDITOR,
+        TIME_FORMAT,
+        RUNS,
+        RUN_SIZE,
+        INCLUDE,
+        SYSTEM,
+        SHOW_OPTIONAL,
+      ].map(settingCommandId),
     );
     expect(shown.every((c) => c.category === "Settings" && c.menu === false)).toBe(true);
     expect(shown[0]?.title).toBe("Interface Size");

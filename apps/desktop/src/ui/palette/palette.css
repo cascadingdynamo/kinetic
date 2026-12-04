@@ -3,15 +3,23 @@
  * TextField) are styled in look/kit.css and never restyled here.
  */
 
+/* A column that may shrink: in a short window the sheet (kit Dialog place="top") stops at the
+   window's bottom, and the list gives up the height, never the field. */
 .k-palette {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
   gap: var(--k-space-3);
+  min-height: 0;
 }
+/* At most the Palette Rows setting's rows (--k-palette-rows, set by Palette.tsx; headers count
+   against it), less in a short window, never under one row. */
 .k-palette-list {
   display: flex;
+  flex: 0 1 auto;
   flex-direction: column;
-  max-height: calc(8 * var(--k-control-h));
+  min-height: var(--k-control-h);
+  max-height: calc(var(--k-palette-rows, 8) * var(--k-control-h));
   overflow: auto;
 }
 /* One area's rows under its header (unfiltered list): a column like the list itself. */

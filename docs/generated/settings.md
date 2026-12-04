@@ -11,6 +11,7 @@ Applies: `live` takes effect at once, `restart` from the next launch. Agent: an 
 | Setting | Id | Scope | Type | Default | Applies | Agent |
 |---|---|---|---|---|---|---|
 | Interface Size | `kinetic.appearance.uiScale` | user | number, 80%–200%, step 1% | 100% | live | allowed |
+| Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live | allowed |
 | Language | `kinetic.appearance.language` | user | one of the locale files present (English) | English (`en`) | restart | allowed |
 
 ## Editing (App tab)

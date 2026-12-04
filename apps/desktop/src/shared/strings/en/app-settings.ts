@@ -39,6 +39,16 @@ export const appSettings = {
     slot: "label",
     note: "Settings row label: a slider that scales the whole interface, shown in percent.",
   },
+  "settings.appearance.paletteRows.title": {
+    text: "Palette Rows",
+    slot: "label",
+    note: "Settings row label, Appearance: how many results the command palette lists before it scrolls.",
+  },
+  "settings.appearance.paletteRows.description": {
+    text: "How many results the command palette lists before it scrolls. A short window lists fewer.",
+    slot: "description",
+    note: "Under Palette Rows in Settings. The palette never reaches past the window's bottom, so a short window shows fewer rows than set.",
+  },
   "settings.appearance.language.title": {
     text: "Language",
     slot: "label",

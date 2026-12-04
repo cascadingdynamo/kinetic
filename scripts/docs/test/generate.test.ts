@@ -75,6 +75,14 @@ describe("generated settings doc", () => {
     expect(lang).toContain("| English (`en`) |");
   });
 
+  it("lists Palette Rows: 6–14 whole rows, 8 by default, live", async () => {
+    const text = await settingsGen().generate();
+    const row = text.split("\n").find((l) => l.includes("`kinetic.appearance.paletteRows`"));
+    expect(row).toBe(
+      "| Palette Rows | `kinetic.appearance.paletteRows` | user | number, 6–14, step 1 | 8 | live | allowed |",
+    );
+  });
+
   it("puts App tab sections before Project tab sections", async () => {
     const text = await settingsGen().generate();
     const appearance = text.indexOf("## Appearance");
