@@ -35,6 +35,9 @@ import { clampNumber, parseNumber } from "./NumberField.js";
 import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
 
+/** Fallback if the cue's fade never reports its end (animationend). */
+const CUE_GRACE_MS = 60;
+
 export interface InlineNumberHandle {
   /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
       ring fades in once, for an editor a command opened. */
@@ -146,10 +149,11 @@ export function InlineNumber({
       return;
     }
     open.current = true;
-    // The cue lasts one fade of the ring; under reduced motion the fade is 0, so no cue at all.
+    // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
+    // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
     if (cued && motionMs("--k-dur") > 0) {
       setCue(true);
-      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur"));
+      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur") + CUE_GRACE_MS);
     }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
@@ -226,6 +230,10 @@ export function InlineNumber({
       ref={box}
       className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${editing && cue ? " k-inline-num--cue" : ""}${className ? ` ${className}` : ""}`}
       style={style}
+      onAnimationEnd={(e) => {
+        // The cue's own fade (drawn by ::after on this box) ended: the ring is the input's again.
+        if (e.target === e.currentTarget && e.pseudoElement === "::after") stopCue();
+      }}
     >
       <Tooltip title={hint} shortcut={shortcut} showOnClick disabled={editing}>
         <button
