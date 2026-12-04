@@ -1,7 +1,17 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it, vi } from "vitest";
 // @ts-expect-error plain .mjs script
@@ -10,12 +20,26 @@ import * as heavy from "../heavy-lock.mjs";
 const {
   CHECKOUT,
   DEFAULT_MIN_MEM_MB,
+  KINDS,
   liveHolder,
+  liveWaiters,
   lockFile,
+  NO_HOLDER_BACKSTOP_MS,
   lockWithMemory,
   lockPlan,
   memAvailableMb,
   memoryFloorMb,
+  openPrBranches,
+  orderWaiters,
+  parsePriority,
+  placeText,
+  prBranchesFromGh,
+  prCacheDue,
+  prCachePath,
+  priorityPath,
+  queueLines,
+  readQueue,
+  turnToTry,
   waitForMemory,
   waitingLine,
 } = heavy;
@@ -80,6 +104,279 @@ describe("waitingLine", () => {
     expect(waitingLine(null, 30_000)).toBe(
       "still waiting for another Kinetic test run to finish (30 s so far)",
     );
+  });
+});
+
+describe("waitingLine with a place in line", () => {
+  it("adds the place, also to the repeat", () => {
+    expect(waitingLine({ pid: 42, checkout: "/w/a" }, undefined, 0)).toBe(
+      "waiting for another Kinetic test run (pid 42, /w/a) to finish (1st in line)",
+    );
+    expect(waitingLine(null, 30_000, 1)).toBe(
+      "still waiting for another Kinetic test run to finish (30 s so far, 2nd in line)",
+    );
+  });
+});
+
+describe("placeText", () => {
+  it("says the place in plain ordinals", () => {
+    const places = [0, 1, 2, 3, 10, 11, 12, 20, 21, 22, 110].map(placeText);
+    expect(places).toEqual([
+      "1st in line",
+      "2nd in line",
+      "3rd in line",
+      "4th in line",
+      "11th in line",
+      "12th in line",
+      "13th in line",
+      "21st in line",
+      "22nd in line",
+      "23rd in line",
+      "111th in line",
+    ]);
+  });
+});
+
+describe("the priority list", () => {
+  it("reads one checkout folder name per line, top first, without blanks or # comments", () => {
+    const text =
+      "# release next\nfix-toast   # needed by: lock-priority\n\n  lock-priority \r\nfix-toast\n";
+    expect(parsePriority(text)).toEqual(["fix-toast", "lock-priority"]);
+    expect(parsePriority("")).toEqual([]);
+    expect(parsePriority(undefined)).toEqual([]);
+  });
+  it("lives in the config folder (it outlives a reboot), or where the override says", () => {
+    expect(priorityPath({ XDG_CONFIG_HOME: "/c" })).toBe(
+      join("/c", "kinetic", "heavy-lock-priority"),
+    );
+    expect(priorityPath({})).toMatch(/\.config[\\/]kinetic[\\/]heavy-lock-priority$/);
+    expect(priorityPath({ KINETIC_HEAVY_LOCK_PRIORITY: "/x/p", XDG_CONFIG_HOME: "/c" })).toBe(
+      "/x/p",
+    );
+  });
+});
+
+describe("orderWaiters (who gets the lock next)", () => {
+  const w = (pid: number, checkout: string, kind: string, since: number, branch = "") => ({
+    pid,
+    checkout,
+    kind,
+    since,
+    branch,
+  });
+  const pids = (ws: { pid: number }[]) => ws.map((x) => x.pid);
+
+  it("knows the kinds, shortest first", () => {
+    expect(KINDS).toEqual(["commit", "files", "suite", "other"]);
+  });
+  it("puts the checkout listed higher first, whatever its kind or arrival", () => {
+    const ws = [w(1, "low", "commit", 1), w(2, "high", "other", 9)];
+    expect(pids(orderWaiters(ws, "high\nlow\n"))).toEqual([2, 1]);
+  });
+  it("puts unlisted checkouts after every listed one", () => {
+    const ws = [w(1, "none", "commit", 1), w(2, "listed", "suite", 9)];
+    expect(pids(orderWaiters(ws, "listed"))).toEqual([2, 1]);
+  });
+  it("then the shorter kind: commit, named files, full suite, other", () => {
+    const ws = [
+      w(1, "a", "other", 1),
+      w(2, "b", "suite", 2),
+      w(3, "c", "files", 3),
+      w(4, "d", "commit", 4),
+    ];
+    expect(pids(orderWaiters(ws, ""))).toEqual([4, 3, 2, 1]);
+  });
+  it("then first come, first served, then pid", () => {
+    const ws = [w(5, "a", "suite", 20), w(3, "b", "suite", 10), w(2, "c", "suite", 20)];
+    expect(pids(orderWaiters(ws, undefined))).toEqual([3, 2, 5]);
+  });
+  it("puts branches with an open pull request first; the list orders within each group", () => {
+    const ws = [
+      w(1, "listed-top", "commit", 1, "no-pr"),
+      w(2, "unlisted-pr", "suite", 9, "pr-b"),
+      w(3, "listed-pr", "other", 9, "pr-a"),
+      w(4, "unlisted", "commit", 1, "x"),
+    ];
+    const order = orderWaiters(ws, "listed-top\nlisted-pr\n", new Set(["pr-a", "pr-b"]));
+    expect(pids(order)).toEqual([3, 2, 1, 4]);
+  });
+  it("without a PR list (no gh, offline, old cache) orders by the list alone", () => {
+    const ws = [w(1, "a", "commit", 1, "pr-b"), w(2, "b", "commit", 2, "x")];
+    expect(pids(orderWaiters(ws, "b", null))).toEqual([2, 1]);
+  });
+  it("a waiter without a branch (detached) is never in the PR group", () => {
+    const ws = [w(1, "a", "commit", 1, ""), w(2, "b", "commit", 2, "pr")];
+    expect(pids(orderWaiters(ws, "a", new Set(["", "pr"])))).toEqual([2, 1]);
+  });
+});
+
+describe("the open pull request cache", () => {
+  const now = 10 * 60 * 60 * 1000;
+  const cache = (fetchedAt: number, attemptedAt = fetchedAt) =>
+    JSON.stringify({ fetchedAt, attemptedAt, branches: ["fix/a", "chore/b"] });
+  it("lives in the cache folder", () => {
+    expect(prCachePath({ XDG_CACHE_HOME: "/k" })).toBe(join("/k", "kinetic", "open-prs.json"));
+  });
+  it("gives the open branches while fresh", () => {
+    expect(openPrBranches(cache(now - 30 * 60 * 1000), now)).toEqual(new Set(["fix/a", "chore/b"]));
+  });
+  it("gives no floor when missing, unreadable, or over an hour old", () => {
+    expect(openPrBranches("", now)).toBeNull();
+    expect(openPrBranches("{not json", now)).toBeNull();
+    expect(openPrBranches(JSON.stringify({ branches: [] }), now)).toBeNull();
+    expect(openPrBranches(cache(now - 61 * 60 * 1000), now)).toBeNull();
+  });
+  it("is due for a refresh 5 minutes after the last fetch", () => {
+    expect(prCacheDue("", now)).toBe(true);
+    expect(prCacheDue(cache(now - 4 * 60 * 1000), now)).toBe(false);
+    expect(prCacheDue(cache(now - 6 * 60 * 1000), now)).toBe(true);
+  });
+  it("keeps only same-repository pull requests (a fork's branch name means nothing here)", () => {
+    const out = JSON.stringify([
+      { headRefName: "fix/a", isCrossRepository: false },
+      { headRefName: "main", isCrossRepository: true },
+      { headRefName: "fix/b" },
+      null,
+    ]);
+    expect(prBranchesFromGh(out)).toEqual(["fix/a"]);
+    expect(() => prBranchesFromGh("{}")).toThrow();
+  });
+});
+
+describe("turnToTry (who tries the lock)", () => {
+  const w = (pid: number, stopped = false) => ({ pid, stopped });
+  it("the first in line tries; the others wait", () => {
+    const order = [w(1), w(2), w(3)];
+    expect(turnToTry(order, 1, 0)).toBe(true);
+    expect(turnToTry(order, 2, 0)).toBe(false);
+  });
+  it("passes over a stopped waiter", () => {
+    const order = [w(1, true), w(2), w(3)];
+    expect(turnToTry(order, 2, 0)).toBe(true);
+    expect(turnToTry(order, 3, 0)).toBe(false);
+  });
+  it("lets every eligible waiter try once no holder has been seen for 10 s (backstop)", () => {
+    const order = [w(1), w(2), w(3), w(4, true)];
+    expect(NO_HOLDER_BACKSTOP_MS).toBe(10_000);
+    expect(turnToTry(order, 2, 9_999)).toBe(false);
+    expect(turnToTry(order, 3, 9_999)).toBe(false);
+    expect(turnToTry(order, 2, 10_000)).toBe(true);
+    // two wedged waiters ahead do not keep the third from a free lock
+    expect(turnToTry(order, 3, 10_000)).toBe(true);
+    expect(turnToTry(order, 4, 60_000)).toBe(false); // stopped: never
+    expect(turnToTry(order, 99, 60_000)).toBe(false); // not in line
+  });
+});
+
+describe("liveWaiters", () => {
+  const rec = { pid: 42, procStart: "100", checkout: "a", kind: "commit", since: 1 };
+  it("keeps a waiter whose process is the one recorded", () => {
+    const r = liveWaiters([rec], { alive: () => true, start: () => "100" });
+    expect(r).toEqual({ live: [rec], stale: [] });
+  });
+  it("drops a waiter whose process is gone or was reused, and junk", () => {
+    expect(liveWaiters([rec], { alive: () => false, start: () => null }).live).toEqual([]);
+    const reused = liveWaiters([rec, null, { pid: "x" }], { alive: () => true, start: () => "9" });
+    expect(reused.live).toEqual([]);
+    expect(reused.stale).toHaveLength(3);
+  });
+  it("keeps a kind it does not know (a newer script's), which then ranks last", () => {
+    const d = { alive: () => true, start: () => "100" };
+    const future = { ...rec, pid: 43, kind: "huge", since: 0 };
+    expect(liveWaiters([future], d)).toEqual({ live: [future], stale: [] });
+    const order = orderWaiters([future, { ...rec, kind: "other", since: 9 }], "");
+    expect(order.map((x: { kind: string }) => x.kind)).toEqual(["other", "huge"]);
+  });
+  it("drops a record with a bad kind, a bad time or a bad branch", () => {
+    const d = { alive: () => true, start: () => "100" };
+    const bad = [
+      { ...rec, kind: 7 },
+      { ...rec, since: "2026-12-03" },
+      { ...rec, since: Number.NaN },
+      { ...rec, branch: 7 },
+      { ...rec, checkout: null },
+      "text",
+    ];
+    expect(liveWaiters(bad, d).live).toEqual([]);
+  });
+  it("keeps a stopped waiter (T, t) but marks it; drops a zombie (Z)", () => {
+    const at = (state: string) => ({ alive: () => true, start: () => "100", state: () => state });
+    expect(liveWaiters([rec], at("T")).live).toEqual([{ ...rec, stopped: true }]);
+    expect(liveWaiters([rec], at("t")).live).toEqual([{ ...rec, stopped: true }]);
+    expect(liveWaiters([rec], at("S")).live).toEqual([rec]);
+    expect(liveWaiters([rec], at("Z"))).toEqual({ live: [], stale: [rec] });
+  });
+});
+
+describe("the queue folder", () => {
+  it.skipIf(process.platform === "win32")(
+    "removes every junk or stale file by its own name, keeping live waiters",
+    () => {
+      const lock = join(dir, "junk.lock");
+      const q = `${lock}.waiters`;
+      mkdirSync(q, { recursive: true });
+      writeFileSync(join(q, "11.json"), "{not json");
+      writeFileSync(join(q, "12.json"), "also junk");
+      writeFileSync(join(q, "13.json"), JSON.stringify({ pid: 13, kind: "weird" }));
+      const me = { pid: process.pid, checkout: "x", kind: "commit", since: 5 };
+      writeFileSync(join(q, `${process.pid}.json`), JSON.stringify(me));
+      const r = readQueue({ ...process.env, ...ISOLATED, KINETIC_HEAVY_LOCK_FILE: lock });
+      expect(r.waiters.map((w: { pid: number }) => w.pid)).toEqual([process.pid]);
+      expect(readdirSync(q)).toEqual([`${process.pid}.json`]);
+      expect(queueLines(r, 5)).toEqual([`1st  x  commit  waiting 0 s`]);
+    },
+  );
+});
+
+describe("queueLines (--queue)", () => {
+  const now = 1_000_000;
+  it("shows the holder, then each waiter in order with its kind and wait", () => {
+    const lines = queueLines(
+      {
+        holder: {
+          pid: 1,
+          checkout: "/w/main-co",
+          kind: "suite",
+          since: new Date(now - 90_000).toISOString(),
+        },
+        waiters: [
+          { pid: 2, checkout: "fix-toast", kind: "commit", since: now - 5000, branch: "fix/toast" },
+          { pid: 3, checkout: "lock-priority", kind: "files", since: now - 65_000, branch: "x" },
+        ],
+        openPrs: new Set(["fix/toast"]),
+      },
+      now,
+    );
+    expect(lines).toEqual([
+      "running  main-co        suite       for 1 min 30 s",
+      "1st      fix-toast      commit  PR  waiting 5 s",
+      "2nd      lock-priority  files       waiting 1 min 5 s",
+    ]);
+  });
+  it("leaves the PR column out when no waiter has one, and says when nothing is going", () => {
+    const lines = queueLines(
+      { holder: null, waiters: [{ pid: 2, checkout: "a", kind: "other", since: now }] },
+      now,
+    );
+    expect(lines).toEqual(["1st  a  other  waiting 0 s"]);
+    const stopped = queueLines(
+      {
+        holder: { pid: 1, checkout: 7, kind: null, since: "junk" },
+        waiters: [
+          { pid: 2, checkout: "a", kind: "other", since: now, stopped: true },
+          { pid: 3, checkout: "b", kind: "suite", since: now },
+        ],
+      },
+      now,
+    );
+    expect(stopped).toEqual([
+      "running  ?  unknown",
+      "1st      b  suite    waiting 0 s",
+      "stopped  a  other    waiting 0 s",
+    ]);
+    expect(queueLines({ holder: null, waiters: [] }, now)).toEqual([
+      "no heavy job is running or waiting",
+    ]);
   });
 });
 
@@ -215,14 +512,14 @@ describe("lockWithMemory (lock, then the memory floor, never waiting for memory 
  * Starts the helper around a child that writes its pid to `name` and runs until its stdin
  * closes.
  */
-function contender(name: string, env: Record<string, string | undefined> = {}) {
+function contender(name: string, env: Record<string, string | undefined> = {}, helper = HELPER) {
   const marker = join(dir, name);
   const script = `require("node:fs").writeFileSync(${JSON.stringify(marker)}, String(process.pid)); process.stdin.resume(); process.stdin.on("end", () => process.exit(0));`;
   const base: Record<string, string | undefined> = { ...process.env };
   delete base.CI;
   delete base.KINETIC_HEAVY_LOCK_HELD;
-  const child = spawn(process.execPath, [HELPER, process.execPath, "-e", script], {
-    env: { ...base, KINETIC_HEAVY_LOCK_FILE: LOCK, ...env },
+  const child = spawn(process.execPath, [helper, process.execPath, "-e", script], {
+    env: { ...base, ...ISOLATED, ...env },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let err = "";
@@ -234,6 +531,19 @@ function contender(name: string, env: Record<string, string | undefined> = {}) {
 }
 
 const LOCK = join(dir, "heavy.lock");
+const PRIORITY = join(dir, "priority");
+// a fresh, empty PR cache: no test runs gh or touches the user's own cache or list
+const CACHE_HOME = join(dir, "cache");
+mkdirSync(join(CACHE_HOME, "kinetic"), { recursive: true });
+writeFileSync(
+  join(CACHE_HOME, "kinetic", "open-prs.json"),
+  JSON.stringify({ fetchedAt: Date.now(), attemptedAt: Date.now(), branches: [] }),
+);
+const ISOLATED = {
+  KINETIC_HEAVY_LOCK_FILE: LOCK,
+  KINETIC_HEAVY_LOCK_PRIORITY: PRIORITY,
+  XDG_CACHE_HOME: CACHE_HOME,
+};
 const end = (c: ChildProcess) => c.stdin?.end();
 const alive = (pid: number) => {
   try {
@@ -267,6 +577,56 @@ describe("heavy-lock CLI (flock)", () => {
   );
 
   it.skipIf(process.platform === "win32")(
+    "a later waiter listed higher in the priority list goes before an earlier one",
+    async () => {
+      // two checkouts with their own copy of the script: folders "co-low" and "co-high"
+      const copy = (name: string) => {
+        const scripts = join(dir, name, "scripts");
+        mkdirSync(scripts, { recursive: true });
+        for (const f of ["heavy-lock.mjs", "is-main.mjs"])
+          copyFileSync(join(HERE, "..", f), join(scripts, f));
+        return join(scripts, "heavy-lock.mjs");
+      };
+      writeFileSync(PRIORITY, "# controller's order\nco-high  # needed by: nothing\n");
+      try {
+        const a = contender("prio-a");
+        await vi.waitFor(() => expect(existsSync(a.marker)).toBe(true), { timeout: 10_000 });
+        const low = contender("prio-low", {}, copy("co-low"));
+        await vi.waitFor(() => expect(low.err()).toMatch(/waiting for .* \(1st in line\)/), {
+          timeout: 10_000,
+        });
+        const high = contender("prio-high", {}, copy("co-high"));
+        await vi.waitFor(() => expect(high.err()).toMatch(/\(1st in line\)/), { timeout: 10_000 });
+        // the earlier waiter has seen the later one go ahead of it: it no longer tries the lock
+        await vi.waitFor(() => expect(low.err()).toMatch(/2nd in line\)/), { timeout: 10_000 });
+        const queue = execFileSync(process.execPath, [HELPER, "--queue"], {
+          env: { ...process.env, ...ISOLATED },
+          encoding: "utf8",
+        });
+        expect(
+          queue
+            .trim()
+            .split("\n")
+            .map((l) => l.split(/\s+/).slice(0, 3).join(" ")),
+        ).toEqual([`running ${basename(CHECKOUT)} other`, "1st co-high other", "2nd co-low other"]);
+        end(a.child);
+        expect(await a.exited).toBe(0);
+        await vi.waitFor(() => expect(existsSync(high.marker)).toBe(true), { timeout: 10_000 });
+        expect(existsSync(low.marker)).toBe(false);
+        end(high.child);
+        expect(await high.exited).toBe(0);
+        await vi.waitFor(() => expect(existsSync(low.marker)).toBe(true), { timeout: 10_000 });
+        end(low.child);
+        expect(await low.exited).toBe(0);
+        expect(existsSync(join(`${LOCK}.waiters`, `${low.child.pid}.json`))).toBe(false);
+      } finally {
+        rmSync(PRIORITY, { force: true });
+      }
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform === "win32")(
     "does not deadlock when run inside itself",
     async () => {
       const base: Record<string, string | undefined> = { ...process.env };
@@ -275,7 +635,10 @@ describe("heavy-lock CLI (flock)", () => {
       const child = spawn(
         process.execPath,
         [HELPER, process.execPath, HELPER, process.execPath, "-e", "process.exit(7)"],
-        { env: { ...base, KINETIC_HEAVY_LOCK_FILE: join(dir, "nested.lock") }, stdio: "ignore" },
+        {
+          env: { ...base, ...ISOLATED, KINETIC_HEAVY_LOCK_FILE: join(dir, "nested.lock") },
+          stdio: "ignore",
+        },
       );
       const code = await new Promise((r) => child.on("exit", r));
       expect(code).toBe(7); // the inner command ran and its exit code came through both
@@ -313,7 +676,7 @@ describe("heavy-lock CLI (flock)", () => {
       const code = await b.exited;
       expect(code).toBe(75);
       expect(b.err()).toMatch(
-        /still waiting for another Kinetic test run \(pid \d+, .*\) to finish \(\d+ s so far\)/,
+        /still waiting for another Kinetic test run \(pid \d+, .*\) to finish \(\d+ s so far, 1st in line\)/,
       );
       expect(b.err()).toMatch(/gave up after 3 s/);
       expect(b.err()).not.toMatch(/no-verify/);
@@ -346,7 +709,7 @@ describe("heavy-lock CLI (flock)", () => {
       const lock = join(dir, "exit.lock");
       const script = `import(${JSON.stringify(HELPER)}).then(async (h) => { await h.acquireHeavyLock(); process.exit(0); });`;
       const child = spawn(process.execPath, ["-e", script], {
-        env: { ...base, KINETIC_HEAVY_LOCK_FILE: lock },
+        env: { ...base, ...ISOLATED, KINETIC_HEAVY_LOCK_FILE: lock },
         stdio: "ignore",
       });
       expect(await new Promise((r) => child.on("exit", r))).toBe(0);
