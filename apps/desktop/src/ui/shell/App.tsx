@@ -14,6 +14,7 @@ import { focusTopDialog } from "../look/kit/Dialog.js";
 import { setFocusFallback } from "../look/kit/focus-modality.js";
 import { StatusItem } from "../look/kit/StatusItem.js";
 import { useStore } from "../store.js";
+import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
@@ -88,6 +89,7 @@ export function App({ menuBar, children }: AppProps) {
         }
       />
       <Palette open={overlay === "palette"} />
+      <QuickValue />
       <ShortcutList open={overlay === "shortcuts"} />
       <SettingsDialog open={overlay === "settings"} />
       <CrashDialog />

@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver, withNotes } from "./electron-harness.js";
+import { settledLoop } from "./settled-loop.js";
 
 /**
  * A new, empty test profile (userData) folder. All of them live under one parent, so the
@@ -228,6 +229,8 @@ export interface AppHarness {
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** Asks the window to close, as the OS's close button does; true when it is still open after. */
+  closeWindow(): Promise<boolean>;
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
@@ -351,43 +354,19 @@ export async function launchApp(o: {
     while (held) await held;
     await barrier();
   };
-  const whenSettled = async (timeoutMs = INPUT_WAIT_MS) => {
-    const t0 = Date.now();
-    await settle();
-    const deadline = Date.now() + timeoutMs;
-    const left = () => Math.max(1, deadline - Date.now());
-    const fail = (why: string) =>
-      new Error(`whenSettled: ${why} (bound ${timeoutMs}ms, ${Date.now() - t0}ms in all)`);
-    let seen = -1;
-    let started: string[] = [];
-    for (;;) {
-      if (seen >= 0 && Date.now() > deadline) {
-        throw fail(`main kept starting work: ${started.join(", ")}`);
-      }
-      const page = (await evalUi(
-        `window.__kineticSettled?.whenSettled(${left()}) ?? { ok: false, busy: ["(no test hooks)"] }`,
-      )) as { ok: boolean; busy?: string[] };
-      if (!page.ok) {
-        const busy = `the page is still busy: ${page.busy?.join(", ")}`;
-        // The look at the page got only what was left of the bound: main's churn is the news.
-        throw fail(
-          started.length > 0 ? `main kept starting work: ${started.join(", ")}; ${busy}` : busy,
-        );
-      }
-      const main = await driver
-        .call<{ started: number; labels: string[] }>({
-          cmd: "idle",
-          timeoutMs: left(),
-          since: Math.max(0, seen),
-        })
-        .catch((e: unknown) => {
-          throw fail((e as Error).message);
-        });
-      if (main.started === seen) return;
-      seen = main.started;
-      started = main.labels;
-    }
-  };
+  const whenSettled = (timeoutMs = INPUT_WAIT_MS) =>
+    settledLoop(
+      {
+        settle,
+        page: async (ms) =>
+          (await evalUi(
+            `window.__kineticSettled?.whenSettled(${ms}) ?? { ok: false, busy: ["(no test hooks)"] }`,
+          )) as { ok: boolean; busy?: string[] },
+        idle: (ms, since) =>
+          driver.call<{ started: number; labels: string[] }>({ cmd: "idle", timeoutMs: ms, since }),
+      },
+      timeoutMs,
+    );
   const waitFor = async (js: string, opts: WaitOptions = {}) => {
     const timeoutMs = opts.timeoutMs ?? INPUT_WAIT_MS;
     const label = opts.label ?? js;
@@ -465,6 +444,9 @@ export async function launchApp(o: {
     },
     async title() {
       return await driver.call<string>({ cmd: "title" });
+    },
+    async closeWindow() {
+      return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
     async zoom() {
       return await driver.call<number>({ cmd: "zoom" });

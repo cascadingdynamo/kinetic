@@ -1,26 +1,33 @@
 // One machine-wide lock for heavy jobs (check:fast, the Electron integration runs), so several
 // worktrees on one machine take turns instead of running the machine out of memory together.
-// Usage: node scripts/heavy-lock.mjs <command> [args...]   (runs the command while holding it)
+// Usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] <command> [args...]
+//          (runs the command while holding it)
+//        node scripts/heavy-lock.mjs --queue   (prints the holder and the waiters, in order)
 // The lock file does not depend on the checkout or TMPDIR, so every checkout and worktree
 // shares it. Skipped in CI. Re-entrant: a command run under the lock sees
 // KINETIC_HEAVY_LOCK_HELD and does not lock again. Uses flock(1); without it (Windows) the
 // command runs unlocked, with a notice (on Windows by design, see the guide). Waits at most
 // KINETIC_HEAVY_LOCK_WAIT_S (default 20 min for a command; 0 waits for ever), repeating who it
-// waits for every 30 s.
+// waits for every 30 s and whenever its place in line changes.
+// Waiters queue in <lock>.waiters/ and take turns in the order of `orderWaiters`: branches with
+// an open pull request first, then the controller's priority list (priorityPath), then the kind
+// of job, then arrival.
 // Guide: docs/guide/parallel-work.md
-import { spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import {
   accessSync,
   constants as fsConstants,
   lstatSync,
+  mkdirSync,
+  readdirSync,
   readFileSync,
   renameSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { freemem, constants as osConstants, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
+import { freemem, homedir, constants as osConstants, tmpdir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, resolve, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isMain } from "./is-main.mjs";
 
@@ -104,6 +111,16 @@ export function procStart(pid) {
   }
 }
 
+/** A process's state letter (/proc field 3: R, S, D, T, t, Z...), or null if unknown. */
+export function procState(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 const isDir = (d) => {
   try {
     return statSync(d).isDirectory();
@@ -130,6 +147,164 @@ export function lockFile(
   return join(tmpdir(), `${name}.lock`); // Windows: no flock, so the lock is never taken
 }
 const holderFile = (lock) => `${lock}.holder.json`;
+const waitersDir = (lock) => `${lock}.waiters`;
+
+/**
+ * The controller's priority list: KINETIC_HEAVY_LOCK_PRIORITY, else
+ * $XDG_CONFIG_HOME/kinetic/heavy-lock-priority (~/.config by default). Not beside the lock: the
+ * runtime folder is emptied on every reboot.
+ */
+export function priorityPath(env = process.env) {
+  if (env.KINETIC_HEAVY_LOCK_PRIORITY) return env.KINETIC_HEAVY_LOCK_PRIORITY;
+  return join(env.XDG_CONFIG_HOME || join(homedir(), ".config"), "kinetic", "heavy-lock-priority");
+}
+
+/** The cache of open pull requests' branches: $XDG_CACHE_HOME/kinetic/open-prs.json. */
+export function prCachePath(env = process.env) {
+  return join(env.XDG_CACHE_HOME || join(homedir(), ".cache"), "kinetic", "open-prs.json");
+}
+
+/** A cache older than this gives no PR floor (order by the list alone). */
+export const PR_CACHE_MAX_AGE_MS = 60 * 60 * 1000;
+/** A waiter refreshes the cache in the background at most this often (across all waiters). */
+export const PR_REFRESH_MS = 5 * 60 * 1000;
+
+/**
+ * The branches with an open pull request, from the cache's text, or null (no floor) when the
+ * cache is missing, unreadable or older than PR_CACHE_MAX_AGE_MS.
+ */
+export function openPrBranches(cacheText, now = Date.now()) {
+  let c;
+  try {
+    c = JSON.parse(cacheText);
+  } catch {
+    return null;
+  }
+  if (!c || !Number.isFinite(c.fetchedAt) || !Array.isArray(c.branches)) return null;
+  if (now - c.fetchedAt > PR_CACHE_MAX_AGE_MS || c.fetchedAt > now + 60_000) return null;
+  return new Set(c.branches.filter((b) => typeof b === "string"));
+}
+
+/** Whether the cache is old enough to refresh (fetched PR_REFRESH_MS ago, or never). */
+export function prCacheDue(cacheText, now = Date.now()) {
+  let c = null;
+  try {
+    c = JSON.parse(cacheText);
+  } catch {}
+  const last = Number(c?.fetchedAt) || 0;
+  return now - last >= PR_REFRESH_MS || last > now + 60_000;
+}
+
+/** Same-repository open pull requests' head branches, from `gh pr list --json` output. */
+export function prBranchesFromGh(out) {
+  const list = JSON.parse(out);
+  if (!Array.isArray(list)) throw new Error("not a list");
+  return list
+    .filter((p) => p && p.isCrossRepository === false && typeof p.headRefName === "string")
+    .map((p) => p.headRefName);
+}
+
+/**
+ * Kinds of job, shortest first: a commit check (check:fast, the pre-commit hook), an
+ * integration run of named test files, a full integration run, anything else. Among waiters of
+ * equal priority the shorter kind goes first (the controller's default tie-break; dropping it
+ * means emptying this rule in `orderWaiters`).
+ */
+export const KINDS = ["commit", "files", "suite", "other"];
+
+/** The checkout folder names in a priority file, top first (blank lines and # comments out). */
+export function parsePriority(text) {
+  const names = [];
+  for (const raw of (text ?? "").split(/\r?\n/)) {
+    const name = raw.replace(/#.*/, "").trim();
+    if (name && !names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+/**
+ * The waiters in the order they get the lock: those whose branch has an open pull request
+ * first (`openPrs`, a Set of branch names; null: no such floor), then by the checkout's line in
+ * the priority list (unlisted after every listed one in its group), then by kind (KINDS order),
+ * then first come, then pid.
+ */
+export function orderWaiters(waiters, priorityText, openPrs = null) {
+  const names = parsePriority(priorityText);
+  const group = (w) => (inPrGroup(w, openPrs) ? 0 : 1);
+  const rank = (w) => {
+    const i = names.indexOf(w.checkout);
+    return i < 0 ? names.length : i;
+  };
+  const kind = (w) => {
+    const i = KINDS.indexOf(w.kind);
+    return i < 0 ? KINDS.length : i; // a newer script's kind: after every known one
+  };
+  const since = (w) => (Number.isFinite(w.since) ? w.since : Number.MAX_SAFE_INTEGER);
+  return [...waiters].sort(
+    (a, b) =>
+      group(a) - group(b) ||
+      rank(a) - rank(b) ||
+      kind(a) - kind(b) ||
+      since(a) - since(b) ||
+      a.pid - b.pid,
+  );
+}
+
+/** Whether a waiter's branch has an open pull request (by the cached list). */
+export const inPrGroup = (w, openPrs) => Boolean(openPrs && w.branch && openPrs.has(w.branch));
+
+/**
+ * Splits waiter records into those whose process is still the one recorded (alive, same start)
+ * and stale ones (gone, reused pid, a zombie, or not a valid record). A stopped process (state T
+ * or t: Ctrl-Z, a debugger) stays in line but is marked `stopped`: it cannot take a turn, so
+ * the turn passes over it (`eligible`). Pure: `d` says what is alive, its start and its state.
+ */
+export function liveWaiters(records, d = { alive: pidAlive, start: procStart, state: procState }) {
+  const live = [];
+  const stale = [];
+  for (const r of records) {
+    const valid =
+      r !== null &&
+      typeof r === "object" &&
+      Number.isInteger(r.pid) &&
+      r.pid > 0 &&
+      typeof r.checkout === "string" &&
+      typeof r.kind === "string" && // a kind this copy does not know ranks last, not out
+      Number.isFinite(r.since) &&
+      (r.branch === undefined || typeof r.branch === "string") &&
+      (r.procStart === undefined || r.procStart === null || typeof r.procStart === "string");
+    const ok = valid && d.alive(r.pid) && (!r.procStart || d.start(r.pid) === r.procStart);
+    const state = ok ? d.state?.(r.pid) : null;
+    if (!ok || state === "Z") stale.push(r);
+    else live.push(state === "T" || state === "t" ? { ...r, stopped: true } : r);
+  }
+  return { live, stale };
+}
+
+/** The waiters that can take a turn now (not stopped), in queue order. */
+export const eligible = (order) => order.filter((w) => !w.stopped);
+
+/** With no live holder for this long, every eligible waiter tries too (backstop). */
+export const NO_HOLDER_BACKSTOP_MS = 10_000;
+
+/**
+ * Whether waiter `pid` tries the lock now, given the queue `order`: the first eligible one
+ * does; once this waiter has seen no live holder record for NO_HOLDER_BACKSTOP_MS, every
+ * eligible one does (those ahead are stuck in a way the queue cannot see; flock still lets
+ * only one in). Pure.
+ */
+export function turnToTry(order, pid, noHolderMs) {
+  const i = eligible(order).findIndex((w) => w.pid === pid);
+  return i === 0 || (i > 0 && noHolderMs >= NO_HOLDER_BACKSTOP_MS);
+}
+
+/** "1st in line", "2nd in line", ... from a 0-based place. */
+export function placeText(index) {
+  const n = index + 1;
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const suffix = teen ? "th" : ({ 1: "st", 2: "nd", 3: "rd" }[n % 10] ?? "th");
+  return `${n}${suffix} in line`;
+}
 
 /** How to run: "skip" (CI), "held" (an outer run holds it), "flock", or "unlocked" + notice. */
 export function lockPlan({ env, platform, flock }) {
@@ -150,12 +325,22 @@ const duration = (ms) => {
   return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`;
 };
 
-/** The line printed while waiting for the lock; with `elapsedMs`, the repeat that says how long. */
-export function waitingLine(holder, elapsedMs) {
+/**
+ * The line printed while waiting for the lock; with `elapsedMs`, the repeat that says how long;
+ * with `place` (0-based), the waiter's place in line.
+ */
+export function waitingLine(holder, elapsedMs, place) {
   const who =
     holder && Number.isInteger(holder.pid) ? ` (pid ${holder.pid}, ${holder.checkout})` : "";
   const line = `waiting for another Kinetic test run${who} to finish`;
-  return elapsedMs ? `still ${line} (${duration(elapsedMs)} so far)` : line;
+  const notes = [
+    elapsedMs ? `${duration(elapsedMs)} so far` : "",
+    Number.isInteger(place) ? placeText(place) : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+  const tail = notes ? ` (${notes})` : "";
+  return elapsedMs ? `still ${line}${tail}` : `${line}${tail}`;
 }
 
 const pidAlive = (pid) => {
@@ -197,17 +382,294 @@ function checkLockPath(lock) {
     throw new Error(`refusing to use the lock ${lock}: it belongs to another user.`);
 }
 
-// The lock holder, a detached sh with the lock on fd 9. It prints "wait" if it has to wait and
-// "locked" once it holds the lock ($3: longest wait in seconds, 0 for ever; exit 4 when it runs
-// out). It then reads the process group of the command it guards ($pg, from the CLI; empty for
-// in-process use) and waits for "done". If our process dies first, stdin closes without "done":
-// the command's group gets SIGTERM, then SIGKILL, and only then does the lock go. A holder still
-// waiting when we die dies of SIGPIPE on "locked".
+/** Refuses a queue folder that is a symlink, not a folder, or someone else's; makes it if missing. */
+function ensureWaitersDir(dir) {
+  try {
+    mkdirSync(dir, { mode: 0o700 });
+  } catch (e) {
+    if (e?.code !== "EEXIST") throw e;
+  }
+  const st = lstatSync(dir);
+  if (st.isSymbolicLink() || !st.isDirectory())
+    throw new Error(`refusing to use the lock queue ${dir}: it is not a plain folder. Remove it.`);
+  const uid = process.getuid?.();
+  if (uid !== undefined && st.uid !== uid)
+    throw new Error(`refusing to use the lock queue ${dir}: it belongs to another user.`);
+}
+
+/** The waiter records in the queue folder: live ones (stale ones are removed on the way). */
+function readWaiters(lock) {
+  const dir = waitersDir(lock);
+  let names;
+  try {
+    names = readdirSync(dir).filter((n) => /^\d+\.json$/.test(n));
+  } catch {
+    return [];
+  }
+  const live = [];
+  for (const n of names) {
+    let r;
+    try {
+      r = JSON.parse(readFileSync(join(dir, n), "utf8"));
+    } catch {
+      r = null; // written by rename, so a bad file is junk, not half written
+    }
+    const one = liveWaiters([r]);
+    if (one.live.length > 0) live.push(one.live[0]);
+    else {
+      try {
+        unlinkSync(join(dir, n)); // by its own name: junk records may look alike
+      } catch {}
+    }
+  }
+  return live;
+}
+
+const readText = (file) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
+
+/** The order inputs read fresh: the priority list and the open-PR set (null: no floor). */
+const orderInputs = (env) => ({
+  priority: readText(priorityPath(env)),
+  openPrs: openPrBranches(readText(prCachePath(env))),
+});
+
+/** The holder (if live), the live waiters in the order they get the lock, and the PR set. */
+export function readQueue(env = process.env) {
+  const lock = lockFile(env);
+  const { priority, openPrs } = orderInputs(env);
+  return {
+    holder: readHolder(lock),
+    waiters: orderWaiters(readWaiters(lock), priority, openPrs),
+    openPrs,
+  };
+}
+
+/**
+ * Starts a background refresh of the open-PR cache when it is due (at most every
+ * PR_REFRESH_MS, across all waiters): `gh pr list`, 10 s at most. Never waits for it and never
+ * fails: without gh, a login or the network the cache just ages out (no PR floor).
+ */
+function refreshPrCache(env) {
+  const file = prCachePath(env);
+  const text = readText(file);
+  if (!prCacheDue(text)) return;
+  if (!claimRefresh(`${file}.claim`)) return;
+  const write = (data) => {
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      const tmp = `${file}.${process.pid}.tmp`;
+      try {
+        unlinkSync(tmp);
+      } catch {}
+      writeFileSync(tmp, JSON.stringify(data), { flag: "wx" });
+      renameSync(tmp, file);
+    } catch {}
+  };
+  const gh = findOnPath(process.platform === "win32" ? "gh.exe" : "gh", env);
+  if (!gh) return;
+  try {
+    const child = execFile(
+      gh,
+      [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "headRefName,isCrossRepository",
+      ],
+      { cwd: CHECKOUT, timeout: 10_000, env: gitFreeEnv(env), windowsHide: true },
+      (err, out) => {
+        if (err) return;
+        try {
+          write({ fetchedAt: Date.now(), branches: prBranchesFromGh(out) });
+        } catch {}
+      },
+    );
+    // the job must not wait for gh to end
+    child.unref();
+    child.stdout?.unref?.();
+    child.stderr?.unref?.();
+    child.stdin?.unref?.();
+    child.on("error", () => {});
+  } catch {}
+}
+
+/**
+ * Claims this round of the PR refresh for this process: creates `marker` exclusively (O_EXCL),
+ * so of the waiters that find the cache due at once only one runs gh. The marker stays as the
+ * time of the last attempt (failed ones too); one older than PR_REFRESH_MS is replaced. False
+ * when another process has the round.
+ */
+function claimRefresh(marker) {
+  try {
+    mkdirSync(dirname(marker), { recursive: true });
+  } catch {}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(marker, String(process.pid), { flag: "wx" });
+      return true;
+    } catch (e) {
+      if (e?.code !== "EEXIST") return false;
+    }
+    try {
+      if (Date.now() - lstatSync(marker).mtimeMs < PR_REFRESH_MS) return false;
+      unlinkSync(marker);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/** `env` without git's per-repo variables (a hook's GIT_DIR would point git -C elsewhere). */
+const gitFreeEnv = (env) =>
+  Object.fromEntries(Object.entries(env).filter(([k]) => !/^GIT_/.test(k)));
+
+/** The branch checked out in this checkout, or "" (detached, or no git). */
+function currentBranch(env) {
+  try {
+    return execFileSync("git", ["-C", CHECKOUT, "branch", "--show-current"], {
+      encoding: "utf8",
+      timeout: 5000,
+      env: gitFreeEnv(env),
+      stdio: ["ignore", "pipe", "ignore"],
+      windowsHide: true,
+    }).trim();
+  } catch {
+    return "";
+  }
+}
+
+/** `--queue` output: the holder, then each waiter in order (checkout, kind, how long). */
+export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()) {
+  const rows = [];
+  if (holder) {
+    const since = Date.parse(holder.since);
+    rows.push([
+      "running",
+      typeof holder.checkout === "string" ? basename(holder.checkout) : "?",
+      typeof holder.kind === "string" ? holder.kind : "unknown",
+      "",
+      Number.isFinite(since) ? `for ${duration(now - since)}` : "",
+    ]);
+  }
+  const stopped = waiters.filter((w) => w.stopped);
+  for (const [i, w] of [...eligible(waiters), ...stopped].entries()) {
+    rows.push([
+      w.stopped ? "stopped" : placeText(i).replace(/ in line$/, ""),
+      String(w.checkout),
+      String(w.kind),
+      inPrGroup(w, openPrs) ? "PR" : "",
+      `waiting ${duration(now - w.since)}`,
+    ]);
+  }
+  if (rows.length === 0) return ["no heavy job is running or waiting"];
+  const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
+  return rows.map((r) =>
+    r
+      .map((cell, c) => cell.padEnd(widths[c]))
+      .filter((_, c) => widths[c] > 0) // no PR column when no waiter has one
+      .join("  ")
+      .trimEnd(),
+  );
+}
+
+/** Registers this process as a waiter; `order()` re-reads the queue, `leave()` unregisters. */
+function joinQueue(lock, me, env) {
+  const dir = waitersDir(lock);
+  ensureWaitersDir(dir);
+  const file = join(dir, `${me.pid}.json`);
+  const write = () => {
+    const tmp = join(dir, `.${me.pid}.tmp`);
+    try {
+      unlinkSync(tmp);
+    } catch {}
+    writeFileSync(tmp, JSON.stringify(me), { flag: "wx" }); // wx: never through a planted link
+    renameSync(tmp, file);
+  };
+  const leave = () => {
+    process.off("exit", leave);
+    try {
+      if (JSON.parse(readFileSync(file, "utf8")).pid === me.pid) unlinkSync(file);
+    } catch {}
+  };
+  write();
+  process.on("exit", leave);
+  return {
+    order: () => {
+      const live = readWaiters(lock);
+      // our own entry went (removed by hand, or by a reader that saw it half replaced): back in
+      if (!live.some((w) => w.pid === me.pid)) {
+        write();
+        live.push(me);
+      }
+      const { priority, openPrs } = orderInputs(env);
+      return orderWaiters(live, priority, openPrs);
+    },
+    leave,
+  };
+}
+
+/** Reads `stream` line by line: `next()` resolves to the next line, or null once it has ended. */
+function lineReader(stream) {
+  let buf = "";
+  let ended = false;
+  const lines = [];
+  let waiting = null;
+  const flush = () => {
+    if (waiting && (lines.length > 0 || ended)) {
+      const w = waiting;
+      waiting = null;
+      w(lines.length > 0 ? lines.shift() : null);
+    }
+  };
+  stream.on("data", (d) => {
+    buf += d;
+    for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) {
+      lines.push(buf.slice(0, i));
+      buf = buf.slice(i + 1);
+    }
+    flush();
+  });
+  stream.on("end", () => {
+    ended = true;
+    flush();
+  });
+  stream.on("close", () => {
+    ended = true;
+    flush();
+  });
+  return () =>
+    new Promise((r) => {
+      waiting = r;
+      flush();
+    });
+}
+
+// The lock holder, a detached sh with the lock file on fd 9. For each "try" on its stdin it
+// waits up to 1 s for the lock: "busy" if another process kept it, else it says "locked" and
+// keeps it. Waiting in flock (not polling with -n) gives the first in line the same chance as a
+// waiter still on the old script, which blocks in flock and is woken the moment the lock goes. Our process decides when to try (its turn in the queue); a closed stdin or anything
+// else while waiting ends the holder without the lock (exit 4). Once locked it reads the
+// process group of the command it guards ($pg, from the CLI; empty for in-process use) and
+// waits for "done". If our process dies first, stdin closes without "done": the command's group
+// gets SIGTERM, then SIGKILL, and only then does the lock go.
 const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
-if ! "$2" -n 9; then
-  echo wait
-  if [ "$3" -gt 0 ]; then "$2" -w "$3" 9 || exit 4; else "$2" 9 || exit 4; fi
-fi
+while :; do
+  IFS= read -r cmd || exit 4
+  [ "$cmd" = try ] || exit 4
+  "$2" -w 1 9 && break
+  echo busy
+done
 echo locked
 IFS= read -r pg || pg=
 IFS= read -r done || done=
@@ -217,6 +679,9 @@ if [ -n "$pg" ] && [ "$done" != done ]; then
   while kill -0 -"$pg" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
   kill -KILL -"$pg" 2>/dev/null
 fi`;
+
+/** How often a waiter not first in line re-reads the queue (the first waits in flock, 1 s). */
+const POLL_MS = 1000;
 
 /** The longest wait for the lock, in seconds: KINETIC_HEAVY_LOCK_WAIT_S, else `fallback`. */
 export function maxWaitS(env = process.env, fallback = DEFAULT_MAX_WAIT_S) {
@@ -228,16 +693,19 @@ export function maxWaitS(env = process.env, fallback = DEFAULT_MAX_WAIT_S) {
 /**
  * Takes the machine-wide lock for this process. Resolves to { mode, release, guard }: `guard(pgid)`
  * hands the holder a process group to kill if this process dies holding the lock. Sets
- * KINETIC_HEAVY_LOCK_HELD in process.env, so children run under it do not lock again. Rejects
- * with `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what
- * to do.
+ * KINETIC_HEAVY_LOCK_HELD in process.env, so children run under it do not lock again. Waits in
+ * the queue as a job of `kind` (KINDS); only the first in line tries the lock. Rejects with
+ * `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what to do.
  */
 export async function acquireHeavyLock({
   env = process.env,
   command = process.argv.slice(1).join(" "),
+  kind = "other",
+  since = Date.now(),
   maxWait = maxWaitS(env),
   log = (line) => console.error(line),
 } = {}) {
+  if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
   const plan = lockPlan({ env, platform: process.platform, flock });
   const none = { mode: plan.mode, release: async () => {}, guard: () => {} };
@@ -249,50 +717,94 @@ export async function acquireHeavyLock({
   }
   const lock = lockFile(env);
   checkLockPath(lock);
-  const holder = spawn("/bin/sh", ["-c", HOLDER_SCRIPT, "sh", lock, flock, String(maxWait)], {
+  const queue = joinQueue(
+    lock,
+    {
+      pid: process.pid,
+      procStart: procStart(process.pid),
+      checkout: basename(CHECKOUT),
+      kind,
+      branch: currentBranch(env),
+      since,
+    },
+    env,
+  );
+  const holder = spawn("/bin/sh", ["-c", HOLDER_SCRIPT, "sh", lock, flock], {
     stdio: ["pipe", "pipe", "inherit"],
     detached: true, // outlives a kill of our process group, to clean up after us
   });
+  const exited = new Promise((r) => {
+    holder.on("exit", (code) => r(code));
+    holder.on("error", (e) => r(e));
+  });
+  holder.stdin.on("error", () => {}); // a holder that already exited: its exit says why
+  const next = lineReader(holder.stdout);
   const reportMs = (Number(env.KINETIC_HEAVY_LOCK_REPORT_S) || 30) * 1000;
-  let timer;
+  // a signal while waiting: leave the queue, then die of it as we would have
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  const onSignal = (s) => {
+    queue.leave();
+    for (const x of signals) process.off(x, onSignal);
+    process.kill(process.pid, s);
+  };
+  for (const s of signals) process.on(s, onSignal);
+  const t0 = Date.now();
   try {
-    await new Promise((ok, fail) => {
-      let buf = "";
-      holder.on("error", fail);
-      holder.on("exit", (code) => {
-        const who = waitingLine(readHolder(lock)).replace(/^waiting for /, "");
-        fail(
-          code === 4
-            ? Object.assign(
-                new Error(
-                  `gave up after ${duration(maxWait * 1000)} waiting for ${who}. Nothing was run. ` +
-                    "Wait for that run to end, then try again (KINETIC_HEAVY_LOCK_WAIT_S sets " +
-                    "the longest wait, 0 waits for ever).",
-                ),
-                { code: "GAVE_UP" },
-              )
-            : new Error(`could not take the lock ${lock} (exit ${code})`),
-        );
-      });
-      holder.stdout.on("data", (d) => {
-        buf += d;
-        if (buf.includes("wait\n")) {
-          buf = buf.replace("wait\n", "");
-          const t0 = Date.now();
-          log(waitingLine(readHolder(lock)));
-          timer = setInterval(() => log(waitingLine(readHolder(lock), Date.now() - t0)), reportMs);
+    let lastPlace = null;
+    let lastReport = 0;
+    let holderSeen = Date.now();
+    for (;;) {
+      const order = queue.order();
+      if (readHolder(lock)) holderSeen = Date.now();
+      // the place among those who can take a turn (a stopped waiter is passed over)
+      const place = eligible(order).findIndex((w) => w.pid === process.pid);
+      let waited = false;
+      if (turnToTry(order, process.pid, Date.now() - holderSeen)) {
+        waited = true;
+        holder.stdin.write("try\n");
+        const line = await next();
+        if (line === "locked") break;
+        if (line !== "busy") {
+          const why = await exited;
+          throw new Error(`could not take the lock ${lock} (${why?.message ?? `exit ${why}`})`);
         }
-        if (buf.includes("locked\n")) ok();
-      });
-    });
+      }
+      const now = Date.now();
+      if (lastPlace === null) {
+        log(waitingLine(readHolder(lock), undefined, place));
+        lastReport = now;
+      } else if (place !== lastPlace || now - lastReport >= reportMs) {
+        log(waitingLine(readHolder(lock), now - t0, place));
+        lastReport = now;
+      }
+      lastPlace = place;
+      refreshPrCache(env); // only a job that has to wait looks for open pull requests
+      if (maxWait > 0 && now - t0 >= maxWait * 1000) {
+        const who = waitingLine(readHolder(lock)).replace(/^waiting for /, "");
+        throw Object.assign(
+          new Error(
+            `gave up after ${duration(maxWait * 1000)} waiting for ${who}. Nothing was run. ` +
+              "Wait for that run to end, then try again (KINETIC_HEAVY_LOCK_WAIT_S sets " +
+              "the longest wait, 0 waits for ever).",
+          ),
+          { code: "GAVE_UP" },
+        );
+      }
+      if (!waited) await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  } catch (e) {
+    holder.stdin.end();
+    throw e;
   } finally {
-    clearInterval(timer);
+    for (const s of signals) process.off(s, onSignal);
+    queue.leave();
   }
   holder.removeAllListeners("exit");
   const record = {
     pid: process.pid,
     start: procStart(process.pid),
     checkout: CHECKOUT,
+    kind,
     command,
     since: new Date().toISOString(),
   };
@@ -429,14 +941,30 @@ export async function lockWithMemory({
 }
 
 if (isMain(import.meta.url)) {
-  const argv = process.argv.slice(2);
+  const usage =
+    "usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] <command> [args...]\n" +
+    "       node scripts/heavy-lock.mjs --queue";
+  let argv = process.argv.slice(2);
+  if (argv[0] === "--queue" && argv.length === 1) {
+    for (const line of queueLines(readQueue())) console.log(line);
+    process.exit(0);
+  }
+  let kind = "other";
+  if (argv[0] === "--kind") {
+    kind = argv[1];
+    argv = argv.slice(2);
+    if (!KINDS.includes(kind)) {
+      console.error(usage);
+      process.exit(2);
+    }
+  }
   if (argv.length === 0) {
-    console.error("usage: node scripts/heavy-lock.mjs <command> [args...]");
+    console.error(usage);
     process.exit(2);
   }
   let lock;
   try {
-    lock = await acquireHeavyLock({ command: argv.join(" ") });
+    lock = await acquireHeavyLock({ command: argv.join(" "), kind });
   } catch (e) {
     console.error(e.message);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 1);

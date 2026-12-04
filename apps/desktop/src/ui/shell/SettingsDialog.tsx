@@ -17,7 +17,9 @@
  * empties it first; the next Escape closes the dialog. Nothing moves as the query changes.
  * The footer's left holds the dialog's own feedback, one at a time, in a slot always reserved: a
  * reset ("Interface Size reset") with Undo, an export or an import (with its Undo), or a failure. It takes the place of a toast,
- * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts).
+ * which would sit behind the modal dialog (`routeFeedback`, settings/feedback.ts). An Undo stays
+ * offered until the dialog closes or another setting change is the newest; closing never raises a
+ * toast. Reset All and Import Settings… ask first (kit `confirm`).
  */
 import {
   type ReactNode,
@@ -43,6 +45,8 @@ import {
   SearchIcon,
 } from "../look/icons.js";
 import { Button } from "../look/kit/Button.js";
+import { modalOpen } from "../look/kit/close-guard.js";
+import { confirm } from "../look/kit/confirm.js";
 import { Dialog } from "../look/kit/Dialog.js";
 import { EmptyState } from "../look/kit/EmptyState.js";
 import { IconButton } from "../look/kit/IconButton.js";
@@ -53,13 +57,14 @@ import { SegmentedControl } from "../look/kit/SegmentedControl.js";
 import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
+import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
 import {
-  type Feedback,
-  raisePendingUndo,
-  resetWithUndo,
-  routeFeedback,
-} from "../settings/feedback.js";
-import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
+  getValue,
+  isChanged,
+  listSections,
+  listSettings,
+  subscribeSettings,
+} from "../settings/registry.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
   isEmptyQuery,
@@ -68,7 +73,7 @@ import {
   searchSettings,
   textsOf,
 } from "../settings/search.js";
-import { keyText, rowsOf, visibleSections } from "../settings/text.js";
+import { fromExtension, keyText, rowsOf, visibleSections } from "../settings/text.js";
 import { useStore } from "../store.js";
 
 /** The Project tab's section of read-only video facts (not settings until M3). */
@@ -82,6 +87,9 @@ subscribeSettings(() => {
 function useSettingsVersion(): number {
   return useSyncExternalStore(subscribeSettings, () => version);
 }
+
+/** Every setting's value in use, as one string, to tell whether anything changed. */
+const valuesNow = (): string => JSON.stringify(listSettings().map((d) => [d.id, getValue(d.id)]));
 
 /** The sections shown on `tab`, and the rows of each. */
 export function tabView(
@@ -115,18 +123,28 @@ export function SettingsDialog({ open }: { open: boolean }) {
   // What the footer says; its counts run through the dialog's life, never reset, so a repeat is
   // said again.
   const [said, setSaid] = useState<Said>(NOTHING_SAID);
-  const saidNow = useRef<Said>(NOTHING_SAID);
-  saidNow.current = said;
-  // While open, a reset or a failed save is said in the footer; each opening starts empty. On
-  // closing, an Undo still offered there comes back as a toast, so it stays reachable.
+  // While open, a reset, an import or a failed save is said in the footer; each opening starts
+  // empty and closing drops what is left (an Undo is never turned into a toast). Another setting
+  // change makes an Undo offer go: it would no longer be the newest change.
+  // "Another change" is read off the registry itself (any write, from anywhere): the values as
+  // they were when the offer was made are kept, and a notification that finds others ends it. The
+  // dialog's own writes (the reset, the undo) are done before the offer is made or end it anyway,
+  // and a notification that carries no new value (main's echo of a write) changes nothing.
+  const offered = useRef("");
   useEffect(() => {
     if (!open) return;
     setSaid((s) => ({ ...s, f: null }));
-    const off = routeFeedback((f) => setSaid((s) => nextSaid(s, f)));
+    const stopRoute = routeFeedback((f) => {
+      if (hasUndo(f)) offered.current = valuesNow();
+      setSaid((s) => nextSaid(s, f));
+    });
+    const stopWatch = subscribeSettings(() => {
+      const now = valuesNow();
+      setSaid((s) => (s.f && hasUndo(s.f) && now !== offered.current ? { ...s, f: null } : s));
+    });
     return () => {
-      off();
-      raisePendingUndo(saidNow.current.f ?? undefined);
-      saidNow.current = { ...saidNow.current, f: null };
+      stopRoute();
+      stopWatch();
     };
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
@@ -147,6 +165,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
+      if (modalOpen()) return;
       if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.code !== "KeyF") return;
       const input = search.current;
       if (!input) return;
@@ -198,15 +217,7 @@ export function SettingsDialog({ open }: { open: boolean }) {
       }
       footer={
         <div className="k-settings-foot">
-          <FooterSaid
-            said={said}
-            onUndone={() => {
-              // at once, not at the next render: an Escape right after Undo must not bring the
-              // undone message back as a toast
-              saidNow.current = { ...saidNow.current, f: null };
-              setSaid((s) => ({ ...s, f: null }));
-            }}
-          />
+          <FooterSaid said={said} onUndone={() => setSaid((s) => ({ ...s, f: null }))} />
           <Button variant="primary" onClick={close} data-autofocus data-settings-done>
             {t("settings.dialog.done")}
           </Button>
@@ -443,7 +454,9 @@ function MoreMenu({
   rows: readonly AnySettingDef[];
 }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
-  const anyChanged = rows.some((d) => isChanged(d.id));
+  // Reset All is for Kinetic's own settings; each extension has its own Reset {section}
+  const own = rows.filter((d) => !fromExtension(d));
+  const anyChanged = own.some((d) => isChanged(d.id));
   const sectionChanged = section?.rows.some((d) => isChanged(d.id)) ?? false;
   const name = section?.title ?? "";
   return (
@@ -485,7 +498,15 @@ function MoreMenu({
               label: t("settings.dialog.resetAll"),
               disabled: !anyChanged,
               ...(anyChanged ? {} : { hint: t("settings.dialog.resetAll.none") }),
-              onSelect: () => void resetWithUndo(rows),
+              onSelect: () =>
+                void confirm({
+                  title: t("settings.resetAll.confirm.title"),
+                  body: t("settings.resetAll.confirm.body"),
+                  action: t("settings.resetAll.confirm.action"),
+                  variant: "danger",
+                }).then(async (yes) => {
+                  if (yes) await resetWithUndo(own);
+                }),
             },
             { separator: true },
             {
@@ -497,6 +518,7 @@ function MoreMenu({
             {
               id: "import",
               label: t("command.app.settings.import"),
+              // asks first (in the command, so the palette's Import asks too)
               onSelect: () => void runCommand("app.settings.import"),
             },
           ]}
@@ -511,6 +533,8 @@ function MoreMenu({
     the last (`Announce nth`). A failure counts only in the urgent region and anything else only
     in the polite one, so neither region's pacing holds up the other's next message. */
 export type Said = { f: Feedback | null; polite: number; urgent: number };
+/** Whether the footer offers an Undo for `f`. */
+const hasUndo = (f: Feedback): boolean => f.kind === "reset" || (f.kind === "done" && !!f.undo);
 const NOTHING_SAID: Said = { f: null, polite: 0, urgent: 0 };
 
 /** The footer after `f` is said. */

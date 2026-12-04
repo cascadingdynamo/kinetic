@@ -172,11 +172,14 @@ describe("app harness", () => {
     await expect(second).rejects.toThrow(/expectChange\(e1's y, already true\): already true/);
     // and the ordinary chained case still works
     const third = a.expectChange(at(150), { label: "third", timeoutMs: 300 });
+    // its failure is expected: handled from the start, so it is never an unhandled rejection
+    // while fourth is still awaited (it can fail first, 300 ms on)
+    const thirdFails = expect(third).rejects.toThrow(/waitFor\(third\): still false/);
     const fourth = a.expectChange(at(303), { label: "fourth" });
     a.input({ type: "mouseMove", x: 303, y: 303 });
     // third never comes true (the pointer skips 150), fourth does
     await expect(fourth).resolves.toBeUndefined();
-    await expect(third).rejects.toThrow(/waitFor\(third\): still false/);
+    await thirdFails;
   });
 
   it("expectChange's first check sees input sent before it, even unsettled", async () => {

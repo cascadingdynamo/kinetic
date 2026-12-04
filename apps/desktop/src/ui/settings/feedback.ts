@@ -1,6 +1,9 @@
 /**
- * What the page says when a setting it asked to change couldn't be saved, and a reset with Undo:
- * in the Settings dialog's footer while it is open (`routeFeedback`), else as a toast. One
+ * What the page says when a setting it asked to change couldn't be saved, and a reset or an
+ * import with Undo: in the Settings dialog's footer while it is open (`routeFeedback`), else as a
+ * toast (a failure) or a toast with its Undo (an import run with the dialog closed). The footer's
+ * Undo is offered until the dialog closes or another setting change is the newest (the settings registry's change subscription, in the dialog);
+ * closing never turns it into a toast. One
  * failure is said once: main's own notice (`settings.notice.saveFailed`) is only
  * for writes nobody asked for (state, a migration); a write the page asks for rejects, and its
  * caller reports it here.
@@ -43,7 +46,8 @@ export type Feedback =
 
 let sink: ((f: Feedback) => void) | null = null;
 
-/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the undo. */
+/** While the dialog is open, its feedback goes to `fn`, never to a toast. Returns the stop
+    function. */
 export function routeFeedback(fn: (f: Feedback) => void): () => void {
   sink = fn;
   return () => {
@@ -65,21 +69,6 @@ export function sayDone(
       tone === "info" ? "ok" : "warn",
       undo ? [{ label: undo.label, run: () => void undo.run() }] : undefined,
     );
-}
-
-/**
- * The dialog closed while its footer still offered Undo (a reset, an import): the same message
- * comes back as a toast with that Undo, so the undo stays reachable. Anything else is dropped.
- */
-export function raisePendingUndo(f: Feedback | undefined): void {
-  if (f?.kind === "reset")
-    toast(f.text, "ok", [{ label: t("settings.reset.undo"), run: () => void f.undo() }]);
-  else if (f?.kind === "done" && f.undo) {
-    const undo = f.undo;
-    toast(f.text, f.tone === "info" ? "ok" : "warn", [
-      { label: undo.label, run: () => void undo.run() },
-    ]);
-  }
 }
 
 /** Says that something failed, in two sentences: in the open dialog's footer, else a toast. */
