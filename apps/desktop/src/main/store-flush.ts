@@ -83,12 +83,13 @@ const RENAME_RETRY_TOTAL_MS = RENAME_RETRY_MS.reduce((a, b) => a + b, 0);
 export const LOG_SLICE_MS = 2000;
 
 /** The whole ending's bound: the one deadline (`flushBoundMs`) the page's saves and the writes
-    share, then the log's slice (a hang guard waiting for a quit uses it). */
+    share, the writes' floor of half a bound past it when the page took all of it, then the log's
+    slice (a hang guard waiting for a quit uses it). */
 export function endingBoundMs(
   slowMs: number,
   platform: NodeJS.Platform = process.platform,
 ): number {
-  return flushBoundMs(slowMs, platform) + LOG_SLICE_MS;
+  return flushBoundMs(slowMs, platform) * 1.5 + LOG_SLICE_MS;
 }
 
 /**
