@@ -121,7 +121,12 @@ describe("createRestart", () => {
   /** A restart whose ending is the real `makeEndRun`, each step noting itself in `calls`. */
   const deps = (
     calls: string[],
-    o: { prepare?: () => Promise<void>; written?: () => boolean } = {},
+    o: {
+      prepare?: () => Promise<void>;
+      written?: () => boolean;
+      settle?: () => Promise<void>;
+      relaunch?: () => void;
+    } = {},
   ) => ({
     prepare:
       o.prepare ??
@@ -145,9 +150,11 @@ describe("createRestart", () => {
       // the ending turned back: the session runs on
       resumed: () => void calls.push("resume"),
     }),
-    settle: async () => void calls.push("settle"),
-    relaunch: () => void calls.push("relaunch"),
+    settle: o.settle ?? (async () => void calls.push("settle")),
+    relaunch: o.relaunch ?? (() => void calls.push("relaunch")),
     exit: () => void calls.push("exit"),
+    // a later step failed after the ending passed: the app runs on
+    resume: () => void calls.push("resume after"),
   });
 
   it("prepares, then runs the one ending strict, then relaunches and exits", async () => {
@@ -192,6 +199,24 @@ describe("createRestart", () => {
     );
     await expect(restart()).rejects.toThrow("disk full");
     expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ["the settle", { settle: async () => Promise.reject(new Error("disk full")) }],
+    [
+      "the relaunch",
+      {
+        relaunch: () => {
+          throw new Error("no executable");
+        },
+      },
+    ],
+  ])("fails after its ending (%s): it turns back, so the app runs on; no exit", async (_, o) => {
+    const calls: string[] = [];
+    await expect(createRestart(deps(calls, o))()).rejects.toThrow();
+    expect(calls).toContain("clean");
+    expect(calls.at(-1)).toBe("resume after");
+    expect(calls).not.toContain("exit");
   });
 
   it("a failed restart can be tried again", async () => {
@@ -258,6 +283,7 @@ describe("a restart with the window session's real ending (endRun strict)", () =
       settle: async () => {},
       relaunch: () => void calls.push("relaunch"),
       exit: () => void calls.push("exit"),
+      resume: () => markRunning(dir),
     });
     const marker = () => JSON.parse(readFileSync(join(dir, "session.marker"), "utf8")).state;
     const refuseRest = () => {

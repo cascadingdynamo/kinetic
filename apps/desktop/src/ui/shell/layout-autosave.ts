@@ -8,8 +8,8 @@
 export interface LayoutAutosave {
   /** The layout changed: write it `delayMs` from now (a later change moves that on). */
   changed(): void;
-  /** Writes a pending change now (an ending); nothing when none is pending. Rejects when the
-      write fails. */
+  /** Writes a pending change now (an ending); nothing when none is pending. A timed write under
+      way is waited for, and written again if it failed. Rejects when the write fails. */
   flush(): Promise<void>;
   /** Tests: while held, a change waits for `flush` (no timer, no settled-work mark). */
   hold(on: boolean): void;
@@ -25,6 +25,8 @@ export function layoutAutosave(o: {
   let pending = false;
   let held = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  /** A timed write under way (settles either way: a failure only sets `pending` again). */
+  let inFlight: Promise<void> | undefined;
   let endWork = () => {};
   const stopWaiting = () => {
     clearTimeout(timer);
@@ -41,14 +43,18 @@ export function layoutAutosave(o: {
       timer = undefined;
       endWork = () => {};
       pending = false;
-      void o
+      const writing: Promise<void> = o
         .save()
         .catch(() => {
           // still pending: the ending writes it again (and reports it if it is still lost there,
           // shell/app-ending.ts); a later change writes it sooner
           pending = true;
         })
-        .finally(end);
+        .finally(() => {
+          if (inFlight === writing) inFlight = undefined;
+          end();
+        });
+      inFlight = writing;
     }, o.delayMs);
   };
   return {
@@ -57,6 +63,8 @@ export function layoutAutosave(o: {
       arm();
     },
     async flush() {
+      // a timed write under way: wait for it, then write again only if it failed
+      if (inFlight) await inFlight;
       if (!pending) return;
       pending = false;
       const end = endWork;

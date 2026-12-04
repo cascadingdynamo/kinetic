@@ -27,6 +27,7 @@ import {
   holdQuitForWrites,
   makeEndRun,
 } from "./end-run.js";
+import { endingWindow } from "./ending-window.js";
 import {
   type BridgeHandlers,
   registerBridgeHandlers,
@@ -208,6 +209,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           exit: (code) => app.exit(code),
         };
   let writesDone: () => Promise<void> = async () => {};
+  /** A quit's ending is under way (it may have joined a restart's): the app is exiting. */
+  let quitEnding = false;
   // the one ending (`endRun`, strict) between the prepare and the relaunch: nothing else saves
   const restart = createRestart({
     prepare: async () => {
@@ -221,6 +224,10 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     settle: () => writesDone(),
     relaunch: () => seam.relaunch(plan()),
     exit: () => seam.exit(plan().by === "parent" ? RESTART_EXIT : 0),
+    // failed after its ending: the app runs on (unless a quit is ending it anyway)
+    resume: () => {
+      if (!quitEnding) runOn();
+    },
   });
   handlers = registerBridgeHandlers({
     settings,
@@ -329,23 +336,11 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
           throw new Error("Couldn't save the project's .kinetic/prefs.json");
       },
     });
-  // once the page has saved, the window goes (a hidden window can't look frozen); it comes back
-  // if the app runs on after all (a failed restart, a quit a question cancelled)
-  let hiddenForEnding = false;
-  const hideForEnding = () => {
-    if (window.isDestroyed() || !window.isVisible()) return;
-    // its bounds as the user left them, before hiding can change what the window reports
-    saveBounds.saveNow();
-    saveBounds.hold(true);
-    hiddenForEnding = true;
-    window.hide();
-  };
+  // once the page has saved, the window goes; it comes back if the app runs on after all
+  const duringEnding = endingWindow(window, saveBounds);
   const runOn = () => {
     markRunning(userData);
-    if (!hiddenForEnding || window.isDestroyed()) return;
-    hiddenForEnding = false;
-    window.show();
-    saveBounds.hold(false);
+    duringEnding.runOn();
   };
   const endRun = makeEndRun({
     boundMs: endingBoundMs,
@@ -357,7 +352,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
         boundMs,
         log: (message, data) => diagnostics.log("warn", message, data),
       }),
-    pageDone: hideForEnding,
+    pageDone: () => duringEnding.hide(),
     finishWrites,
     flushLog: () => boundLogFlush(() => diagnostics.flush(), { boundMs: LOG_SLICE_MS }),
     markClean: () => markCleanExit(userData),
@@ -367,16 +362,26 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   // the close button is the quit: the ending runs while the page can still save (lettingGo: the
   // quit's own close after the ending passes)
   let quitting = false;
-  holdQuitForWrites(app, () => endRun(), {
-    // a question holding the window's close cancels the quit: then nothing is ended
-    closeHeld: () => closeHeld(window),
-    // a question opened during the ending: the app runs on, so the session is running again
-    resumed: runOn,
-    failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
-    lettingGo: () => {
-      quitting = true;
+  holdQuitForWrites(
+    app,
+    () => {
+      quitEnding = true;
+      return endRun();
     },
-  });
+    {
+      // a question holding the window's close cancels the quit: then nothing is ended
+      closeHeld: () => closeHeld(window),
+      // a question opened during the ending: the app runs on, so the session is running again
+      resumed: () => {
+        quitEnding = false;
+        runOn();
+      },
+      failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
+      lettingGo: () => {
+        quitting = true;
+      },
+    },
+  );
   holdWindowClose(window, {
     quitFirst: {
       quitting: () => quitting,

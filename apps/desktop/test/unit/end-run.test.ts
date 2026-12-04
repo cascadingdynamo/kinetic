@@ -64,7 +64,7 @@ describe("makeEndRun", () => {
 });
 
 describe("makeEndRun keeps one deadline for the whole ending", () => {
-  it("the page's saves and the writes share one bound: each waits only for what is left of it", async () => {
+  it("the page's saves and the writes share one bound: the page at most half, the writes what is left", async () => {
     let clock = 0;
     const s = steps();
     const heard: number[] = [];
@@ -82,19 +82,37 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
         return true;
       },
     })();
-    expect(heard).toEqual([10_000, 7000]);
+    expect(heard).toEqual([5000, 7000]);
   });
 
-  it("a page that used the whole bound leaves the writes none (never less than none)", async () => {
+  it("a page that doesn't answer (a busy page) uses its whole share; the writes still get at least half", async () => {
+    let clock = 0;
+    const heard: number[] = [];
+    await makeEndRun({
+      ...steps(),
+      boundMs: 10_000,
+      now: () => clock,
+      savePage: async (boundMs) => {
+        clock += boundMs;
+        return false;
+      },
+      finishWrites: async (o) => {
+        heard.push(o.boundMs);
+        return true;
+      },
+    })();
+    expect(heard).toEqual([5000]);
+  });
+
+  it("past the deadline the writes get none (never less than none)", async () => {
     let clock = 0;
     const heard: number[] = [];
     await makeEndRun({
       ...steps(),
       boundMs: 1000,
       now: () => clock,
-      savePage: async () => {
+      stopAgents: async () => {
         clock += 5000;
-        return false;
       },
       finishWrites: async (o) => {
         heard.push(o.boundMs);

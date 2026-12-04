@@ -88,6 +88,38 @@ describe("layoutAutosave", () => {
     await expect(a.flush()).rejects.toThrow("disk full");
   });
 
+  it("an ending during a timed write waits for it; written, nothing more", async () => {
+    let finish: () => void = () => {};
+    const save = vi.fn(() => new Promise<void>((r) => (finish = r)));
+    const { a } = make(save);
+    a.changed();
+    await vi.advanceTimersByTimeAsync(300);
+    let flushed = false;
+    void a.flush().then(() => {
+      flushed = true;
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flushed).toBe(false);
+    finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(flushed).toBe(true);
+    expect(save).toHaveBeenCalledTimes(1);
+  });
+
+  it("an ending during a timed write that then fails writes it again, and rejects if it is still lost", async () => {
+    let fail: (e: Error) => void = () => {};
+    const save = vi.fn(() => new Promise<void>((_, r) => (fail = r)));
+    const { a } = make(save);
+    a.changed();
+    await vi.advanceTimersByTimeAsync(300);
+    const flushed = a.flush();
+    fail(new Error("disk full"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(save).toHaveBeenCalledTimes(2);
+    fail(new Error("still full"));
+    await expect(flushed).rejects.toThrow("still full");
+  });
+
   it("held (tests): a change waits past 300 ms with no settled-work mark; the ending writes it", async () => {
     const { a, save, ends } = make();
     a.hold(true);

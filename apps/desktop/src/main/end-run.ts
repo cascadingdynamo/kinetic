@@ -18,7 +18,8 @@
 
 export interface EndRunSteps {
   /** The ending's one bound (`flushBoundMs`), set when it starts: the page's saves and the writes
-      share it, each waiting only for what is left (the log has its own slice, `LOG_SLICE_MS`). */
+      share it, the page at most half, the writes what is left (the log has its own slice,
+      `LOG_SLICE_MS`). */
   boundMs: number;
   /** The clock (a test passes its own). */
   now?: () => number;
@@ -50,8 +51,8 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * strict callers; it turns back (`resumed`) only when no lax caller (a quit, which ends the app
  * anyway) has joined, so a quit never exits with the session marked running.
  *
- * One deadline: `boundMs` from the start. The page's saves and the writes share it, each waiting
- * only for what is left, so a hung disk holds the whole ending (the window frozen on screen until
+ * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page at
+ * most half (a page that doesn't answer can't take the writes' time), the writes what is left, so a hung disk holds the whole ending (the window frozen on screen until
  * the page has saved, then hidden) one bound plus the log's slice, not a bound per step.
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
@@ -80,7 +81,9 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
         const left = () => Math.max(0, deadline - now());
         try {
           await steps.stopAgents();
-          const pageSaved = await steps.savePage(left());
+          // the page gets at most half, so a page that doesn't answer (busy, not a slow disk)
+          // still leaves the writes queued before the ending at least half the bound
+          const pageSaved = await steps.savePage(Math.min(left(), steps.boundMs / 2));
           steps.pageDone?.();
           const written =
             (await steps.finishWrites({ strict: started.strict, boundMs: left() })) && pageSaved;
