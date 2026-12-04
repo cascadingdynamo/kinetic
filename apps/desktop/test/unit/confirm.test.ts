@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CORE_SECTIONS, CORE_SETTINGS } from "../../src/shared/settings/core.js";
 import { defineAskSetting, isAskSettingId } from "../../src/shared/settings/define.js";
+import type { BooleanSetting } from "../../src/shared/settings/types.js";
 
 const applyOp = vi.fn(async (..._args: unknown[]) => true);
 vi.mock("../../src/ui/history.js", async (original) => ({
@@ -93,20 +94,37 @@ describe("confirmEdit and its askSetting", () => {
         title: text("Delete 3 clips?"),
         action: text("Delete"),
         edit: EDIT,
-        askSetting: ASK.id,
+        askSetting: ASK,
       }),
-    ).resolves.toBe(true);
+    ).resolves.toBeUndefined();
     expect(applyOp).toHaveBeenCalledWith(EDIT, "you");
   });
-  it("a setting that isn't a registered askBefore boolean is the caller's mistake", async () => {
-    const options = { title: text("Delete?"), action: text("Delete"), edit: EDIT };
-    await expect(confirmEdit({ ...options, askSetting: "kinetic.test.nothing" })).rejects.toThrow(
-      /defineAskSetting/,
-    );
-    await expect(
-      confirmEdit({ ...options, askSetting: "kinetic.appearance.uiScale" }),
-    ).rejects.toThrow(/defineAskSetting/);
-    expect(applyOp).not.toHaveBeenCalled();
+  it("only defineAskSetting makes an askSetting: another setting is a type error", () => {
+    const plain: BooleanSetting = ASK;
+    const never = () =>
+      confirmEdit({
+        title: text("Delete?"),
+        action: text("Delete"),
+        edit: EDIT,
+        // @ts-expect-error a plain setting, or an id string, is not an AskSetting
+        askSetting: plain,
+      });
+    const alsoNever = () =>
+      confirmEdit({
+        title: text("Delete?"),
+        action: text("Delete"),
+        edit: EDIT,
+        // @ts-expect-error an id string is not an AskSetting
+        askSetting: ASK.id,
+      });
+    expect([never, alsoNever]).toHaveLength(2);
+  });
+  it("confirmEdit answers nothing, so its answer can't gate something else", () => {
+    const never = async () => {
+      // @ts-expect-error confirmEdit resolves to void: there is no answer to test
+      if (await confirmEdit({ title: text("Delete?"), action: text("Delete"), edit: EDIT })) return;
+    };
+    expect(never).toBeTypeOf("function");
   });
 });
 
@@ -118,28 +136,59 @@ describe("guards", () => {
       return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(n) ? [p] : [];
     });
 
-  /** The ids in `ids` that no source naming `confirmEdit(` mentions (by id or constant). */
-  const unreferenced = (ids: string[], sources: string[]) =>
-    ids.filter((id) => !sources.some((s) => s.includes("confirmEdit(") && s.includes(id)));
+  /**
+   * Every `export const NAME = defineAskSetting({ ..., section: "x" })` in `sources` must be named
+   * as `askSetting: NAME` by a file of its own area. An area is a folder or file name of the
+   * calling file's path; the check is approximate (the section string is matched to a path
+   * segment, case-insensitively), because the code cannot know at run time who calls it.
+   * Returns what is wrong, as sentences.
+   */
+  const askProblems = (sources: { path: string; text: string }[]) => {
+    const problems: string[] = [];
+    for (const { text } of sources) {
+      for (const m of text.matchAll(
+        /export const (\w+)\s*=\s*defineAskSetting\(\{[^}]*?section:\s*"([^"]+)"/gs,
+      )) {
+        const [, name, section] = m;
+        const users = sources.filter((s) => new RegExp(`askSetting:\\s*${name}\\b`).test(s.text));
+        if (users.length === 0) problems.push(`${name}: no confirmEdit names it`);
+        else if (
+          !users.some((u) =>
+            u.path
+              .toLowerCase()
+              .split(/[^a-z0-9]+/)
+              .includes((section ?? "").toLowerCase()),
+          )
+        )
+          problems.push(
+            `${name}: named only outside the "${section}" area (${users.map((u) => u.path).join(", ")})`,
+          );
+      }
+    }
+    return problems;
+  };
+  const readSources = () => walk(src).map((f) => ({ path: f, text: readFileSync(f, "utf8") }));
 
-  it("every askBefore setting is named by a confirmEdit", () => {
-    const sources = walk(src).map((f) => readFileSync(f, "utf8"));
-    const ids = [...CORE_SETTINGS, ...listSettings()]
-      .map((d) => d.id)
-      .filter(isAskSettingId)
-      .filter((id) => id !== ASK.id);
-    expect(unreferenced(ids, sources)).toEqual([]);
+  it("every defineAskSetting constant is named by a confirmEdit in its own area", () => {
+    expect(askProblems(readSources())).toEqual([]);
   });
-  it("the guard catches an askBefore setting nothing asks about", () => {
-    expect(unreferenced(["kinetic.timeline.askBeforeDeleteClips"], ["confirmEdit({ x })"])).toEqual(
-      ["kinetic.timeline.askBeforeDeleteClips"],
-    );
+  it("the guard catches a setting nothing asks about, and one asked from another area", () => {
+    const def = `export const ASK_X = defineAskSetting({ owner: "kinetic", section: "timeline", name: "X" });`;
+    expect(askProblems([{ path: "a/timeline/def.ts", text: def }])).toEqual([
+      "ASK_X: no confirmEdit names it",
+    ]);
     expect(
-      unreferenced(
-        ["kinetic.timeline.askBeforeDeleteClips"],
-        ['confirmEdit({ askSetting: "kinetic.timeline.askBeforeDeleteClips" })'],
-      ),
+      askProblems([
+        { path: "a/timeline/def.ts", text: def },
+        { path: "a/ui/timeline/Clips.tsx", text: "confirmEdit({ askSetting: ASK_X })" },
+      ]),
     ).toEqual([]);
+    expect(
+      askProblems([
+        { path: "a/timeline/def.ts", text: def },
+        { path: "a/ui/output/Panel.tsx", text: "confirmEdit({ askSetting: ASK_X })" },
+      ]),
+    ).toHaveLength(1);
   });
   it("no setting, section or command switches every question off at once", () => {
     const ids = [...CORE_SETTINGS.map((d) => d.id), ...CORE_SECTIONS.map((x) => x.id)];

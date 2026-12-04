@@ -643,7 +643,7 @@ export function KitShowcase({
           title={u("Delete layout preset?")}
           body={u("The preset is removed from this computer.")}
           action={u("Delete")}
-          danger
+          variant="danger"
           onConfirm={() => {}}
           onCancel={() => {}}
         />

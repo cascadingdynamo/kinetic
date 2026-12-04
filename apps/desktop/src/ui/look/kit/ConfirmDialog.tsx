@@ -12,6 +12,7 @@ import { Button } from "./Button.js";
 import { Checkbox } from "./Checkbox.js";
 import { Dialog } from "./Dialog.js";
 import type { Text } from "./text.js";
+import { Announce } from "./VisuallyHidden.js";
 
 export interface ConfirmDialogProps {
   open: boolean;
@@ -21,8 +22,8 @@ export interface ConfirmDialogProps {
   body?: Text<"description"> | undefined;
   /** The action's button, named. */
   action: Text<"button">;
-  /** Styles the action as the destructive one. */
-  danger?: boolean | undefined;
+  /** "danger" styles the action as the destructive one (as `Button`'s). */
+  variant?: "primary" | "danger" | undefined;
   /** The dialog's one optional checkbox, under the words, unticked to start ("Don't ask again"
       from `confirmEdit`; another entry point fills it with its own label). */
   option?:
@@ -44,7 +45,7 @@ export function ConfirmDialog({
   title,
   body,
   action,
-  danger,
+  variant = "primary",
   inline,
   option,
   cancel,
@@ -62,6 +63,8 @@ export function ConfirmDialog({
       {...(body !== undefined ? { describedBy: bodyId } : {})}
       onClose={busy ? stay : onCancel}
       closeDisabled={busy !== undefined}
+      role="alertdialog"
+      busy={busy !== undefined}
       inline={inline ?? false}
       footer={
         <>
@@ -74,7 +77,7 @@ export function ConfirmDialog({
             {cancel ?? t("kit.confirm.cancel")}
           </Button>
           <Button
-            variant={danger ? "danger" : "primary"}
+            variant={variant}
             onClick={onConfirm}
             disabled={busy !== undefined}
             data-confirm-ok
@@ -96,6 +99,8 @@ export function ConfirmDialog({
           {body}
         </p>
       )}
+      {/* the busy words, read once when the action starts (the disabled button is not) */}
+      <Announce>{busy ?? ""}</Announce>
       {option && (
         <Checkbox label={option.label} checked={option.checked} onChange={option.onChange} />
       )}

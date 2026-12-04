@@ -502,6 +502,10 @@ textarea {
 /* The <dialog> is only the frame the browser places (in the top layer, with the backdrop); the
    sheet inside it is what you see, and it is what animates. The dialog itself is never
    transformed and never clips, so a tooltip placed in it is placed against the window. */
+.k-dialog:focus {
+  outline: none;
+}
+
 .k-dialog {
   width: min(var(--k-dialog-w), calc(100vw - 2 * var(--k-space-5)));
   max-height: calc(100vh - 2 * var(--k-space-6));

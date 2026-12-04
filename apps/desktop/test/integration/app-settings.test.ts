@@ -608,6 +608,8 @@ describe("settings dialog", () => {
       await until(app, NOT_ASKING);
       expect(await app.ui(DIALOG)).toBe(true);
       expect(await app.ui(`${stored("user", INCLUDE)}.then(v => v)`)).toBe(false);
+      // the focus is back on the ⋯ button that started the question
+      expect(await app.ui("document.activeElement?.hasAttribute('data-settings-more')")).toBe(true);
       expect(await app.ui("!!document.querySelector('[data-settings-undo]')")).toBe(false);
     });
     it("the action resets and offers Undo; another change takes the offer away; closing says nothing", async () => {
@@ -635,15 +637,16 @@ describe("settings dialog", () => {
     const start = () =>
       app?.ui(`(() => {
         const k = window.__kineticTest;
-        k.settings.registerSetting({
+        const ask = {
           id: "${ID}", section: "editing", scope: "user", kind: { type: "boolean" },
           default: true, title: "settings.editing.editorCommand.title", since: "0.7.0",
-        });
+        };
+        k.settings.registerSetting(ask);
         window.__asked = [];
         window.__ask = () => k.confirmEdit({
-          title: "Delete 3 clips?", action: "Delete", askSetting: "${ID}",
+          title: "Delete 3 clips?", action: "Delete", askSetting: ask,
           edit: { type: "setProjectPref", payload: { id: "kinetic.test.x", value: 1 } },
-        }).then((yes) => { window.__asked.push(yes); return yes; }, (e) => { window.__asked.push(String(e)); });
+        }).then(() => { window.__asked.push("done"); }, (e) => { window.__asked.push(String(e)); });
         return 0;
       })()`);
     const ask = () => app?.ui("(window.__ask(), 0)");
@@ -664,7 +667,8 @@ describe("settings dialog", () => {
       );
       await click(app, "[data-confirm-cancel]");
       await until(app, "window.__asked.length === 1");
-      expect(await app.ui("window.__asked[0]")).toBe(false);
+      // cancelled: nothing applied, nothing said
+      expect(await app.ui("window.__asked[0]")).toBe("done");
       expect(await app.ui(`window.__kineticTest.settings.getValue("${ID}")`)).toBe(true);
       // asked again, ticked, confirmed: answers true and the setting goes off
       await ask();
@@ -678,7 +682,7 @@ describe("settings dialog", () => {
       await click(app, "[data-confirm-ok]");
       await until(app, "window.__asked.length === 2");
       await until(app, `window.__kineticTest.settings.getValue("${ID}") === false`);
-      // now it shows nothing and says yes
+      // now it shows nothing and applies the edit
       await ask();
       await until(app, "window.__asked.length === 3");
       expect(await app.ui(NOT_ASKING)).toBe(true);
@@ -802,6 +806,20 @@ describe("settings dialog", () => {
       ).toBe("Later");
       await click(app, "[data-confirm-ok]");
       await until(app, "document.querySelector('[data-confirm-ok]').disabled");
+      await until(
+        app,
+        "document.querySelector('[data-confirm-host] [role=status]')?.textContent === 'Saving…'",
+      );
+      // announced as busy to assistive technology; the question is an alert dialog; the focus
+      // is kept in the dialog although Cancel is now disabled
+      expect(
+        await app.ui(`(() => {
+          const d = document.querySelector('[data-confirm-host] dialog');
+          return [d.getAttribute('role'), d.getAttribute('aria-busy'), d.contains(document.activeElement),
+            document.activeElement?.disabled === true,
+            d.querySelector('[role=status]')?.textContent];
+        })()`),
+      ).toEqual(["alertdialog", "true", true, false, "Saving…"]);
       expect(
         await app.ui("document.querySelector('[data-confirm-ok]').textContent.includes('Saving…')"),
       ).toBe(true);
@@ -811,9 +829,14 @@ describe("settings dialog", () => {
           "document.querySelector('[data-confirm-host] .k-dialog-head button:last-of-type').disabled",
         ),
       ).toBe(true);
-      press(app, "Escape");
-      await app.settle();
+      // a second Escape too: Chromium closes a modal dialog on it without asking, so the kit
+      // opens it again
+      for (let i = 0; i < 3; i++) {
+        press(app, "Escape");
+        await app.settle();
+      }
       expect(await app.ui(ASKING)).toBe(true);
+      expect(await app.ui("document.querySelector('[data-confirm-host] dialog').open")).toBe(true);
       await app.ui("(window.__finish(), 0)");
       await until(app, NOT_ASKING);
       await until(app, "window.__answers.length === 1");
@@ -821,7 +844,7 @@ describe("settings dialog", () => {
     });
   });
 
-  describe("Import Settings asks first", () => {
+  describe("Import Settings asks after the file is chosen, only if it would replace something", () => {
     it("a file that matches every current value says so, with no question and no Undo", async () => {
       const dir = newProfileDir();
       const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
@@ -879,7 +902,7 @@ describe("settings dialog", () => {
         removeTestDir(out);
       }
     });
-    it("Cancel and Escape open no file chooser and change nothing", async () => {
+    it("Cancel and Escape apply nothing: the chosen file changes no setting", async () => {
       const dir = newProfileDir();
       const out = mkdtempSync(join(tmpdir(), "kinetic-export-"));
       const file = join(out, "kinetic-settings.json");
@@ -909,7 +932,7 @@ describe("settings dialog", () => {
         press(app, "Escape");
         await until(app, NOT_ASKING);
         await app.settle();
-        // no file was read: nothing said in the footer, nothing changed
+        // nothing was applied: nothing said in the footer, nothing changed
         expect(
           await app.ui("document.querySelector('.k-settings-said').dataset.settingsSaid ?? null"),
         ).toBe(null);

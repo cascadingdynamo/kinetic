@@ -173,9 +173,17 @@ export function defineSetting(def: AnySettingDef): AnySettingDef {
   return def;
 }
 
+declare const askBrand: unique symbol;
+/**
+ * A setting made by `defineAskSetting` and nothing else: a boolean typed with a brand that only
+ * that function can give, so `confirmEdit` takes it without checking an id string at run time.
+ */
+export type AskSetting = BooleanSetting & { readonly [askBrand]: true };
+
 /**
  * The "Ask before <name>" setting of a confirmation that offers "Don't ask again": a user
- * boolean, default true, in the settings section `section` of the area that asks, with the id
+ * boolean, default true, in the settings section `section` of the area that asks (a guard test checks that the code that
+ * names it with `askSetting:` lives in that area), with the id
  * `<owner>.<section>.askBefore<Name>`. Only `confirmEdit` (ui/look/kit/confirm.tsx) takes it, and
  * a guard test fails for one no `confirmEdit` names. `title` is the setting's strings key.
  */
@@ -187,7 +195,7 @@ export function defineAskSetting(args: {
   title: string;
   since: string;
   description?: string;
-}): BooleanSetting {
+}): AskSetting {
   const { owner, section, name, title, since, description } = args;
   return defineSetting({
     id: `${owner}.${section}.askBefore${name}`,
@@ -198,7 +206,7 @@ export function defineAskSetting(args: {
     title,
     since,
     ...(description !== undefined ? { description } : {}),
-  } as BooleanSetting);
+  } as BooleanSetting) as AskSetting;
 }
 
 /**

@@ -2,7 +2,7 @@
  * The kit's questions. Ask only when something would be lost: an action that would discard what
  * the user set or made. Two entry points, so "Don't ask again" can't be offered where it must not:
  *
- * - `confirm({ title, body?, action, danger? })` answers true (the action's button) or false
+ * - `confirm({ title, body?, action, variant? })` answers true (the action's button) or false
  *   (Cancel, Escape, the X). For anything that is not an undoable edit (Reset All, an import,
  *   files, snapshots). It has no `askSetting`: it always asks (a type test pins that).
  * - `confirmEdit({ ..., edit, askSetting? })`: the confirmed thing is an edit that goes through
@@ -15,7 +15,7 @@
  * nothing; Enter acts on the focused button only.
  *
  * "Don't ask again" appears only on `confirmEdit`, i.e. only for edits that Ctrl+Z can undo.
- * `askSetting` is the id of a user boolean setting made with `defineAskSetting`
+ * `askSetting` is a user boolean setting made with `defineAskSetting`
  * (shared/settings/define.ts: "Ask before deleting several clips", default true) in the settings
  * section of the area that asks. While it is false the edit is applied at once and nothing is
  * shown; the box, unticked, sets it false when the action is chosen (never on Cancel), and the
@@ -26,32 +26,37 @@
 import type { OperationCall } from "@kinetic/project";
 import { useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { isAskSettingId } from "../../../shared/settings/define.js";
+import type { AskSetting } from "../../../shared/settings/define.js";
 import { t } from "../../../shared/strings/index.js";
 import { applyOp, type ChangeBy } from "../../history.js";
 import { saveSetting } from "../../settings/feedback.js";
-import { getValue, listSettings } from "../../settings/registry.js";
+import { getValue } from "../../settings/registry.js";
 import { ConfirmDialog, type ConfirmDialogProps } from "./ConfirmDialog.js";
 import { holdClose } from "./close-guard.js";
 import type { Text } from "./text.js";
 
 export type ConfirmOptions = Pick<
   ConfirmDialogProps,
-  "title" | "body" | "action" | "danger" | "cancel"
-> & {
-  /** An async action to run when the action is chosen: the dialog stays open, its action
-      disabled and showing `busy`, until it resolves (then `confirm` answers true) or throws
-      (the dialog closes and `confirm` rejects with the error). */
-  run?: () => Promise<void>;
-  busy?: ConfirmDialogProps["busy"];
-};
+  "title" | "body" | "action" | "variant" | "cancel"
+> &
+  (
+    | {
+        /** An async action to run when the action is chosen: the dialog stays open, its action
+            disabled and showing `busy`, until it resolves (then `confirm` answers true) or throws
+            (the dialog closes and `confirm` rejects with the error). Given together with `busy`. */
+        run: () => Promise<void>;
+        busy: NonNullable<ConfirmDialogProps["busy"]>;
+      }
+    | { run?: undefined; busy?: undefined }
+  );
 
 export type ConfirmEditOptions = Omit<ConfirmOptions, "run" | "busy"> & {
   /** The edit to apply when confirmed: it goes through the undo history. */
   edit: OperationCall;
   by?: ChangeBy;
-  /** The id of the `defineAskSetting` boolean that holds whether to ask (see above). */
-  askSetting?: string;
+  /** The `defineAskSetting` setting that holds whether to ask (see above). Only that function
+      makes one, so there is nothing to check at run time. */
+  askSetting?: AskSetting;
 };
 
 let root: Root | null = null;
@@ -161,22 +166,21 @@ export function confirm(options: ConfirmOptions): Promise<boolean> {
 }
 
 /** Asks, then applies `edit` through the undo history when confirmed (at once, with no question,
-    while its `askSetting` is off). Resolves true when the edit was applied. */
-export function confirmEdit(options: ConfirmEditOptions): Promise<boolean> {
-  const { edit, by = "you", askSetting: id, ...question } = options;
+    while its `askSetting` is off). It applies the edit itself and answers nothing, so its answer
+    can't gate something else. */
+export function confirmEdit(options: ConfirmEditOptions): Promise<void> {
+  const { edit, by = "you", askSetting: def, ...question } = options;
   return queued(async () => {
-    const def = id === undefined ? undefined : listSettings().find((d) => d.id === id);
-    if (id !== undefined) {
-      if (!def || def.kind.type !== "boolean" || def.scope !== "user" || !isAskSettingId(id))
-        throw new Error(`confirmEdit: "${id}" is not a registered defineAskSetting setting`);
-      if (getValue(id) === false) return applyOp(edit, by);
+    if (def !== undefined && getValue(def.id) === false) {
+      await applyOp(edit, by);
+      return;
     }
     const { yes, ticked } = await show(
       question,
       def !== undefined ? t("kit.confirm.dontAsk") : undefined,
     );
-    if (!yes) return false;
+    if (!yes) return;
     if (ticked && def) await saveSetting(def, false);
-    return applyOp(edit, by);
+    await applyOp(edit, by);
   });
 }
