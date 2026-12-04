@@ -93,7 +93,13 @@ const MENU_ROWS: SampleRow[] = [
   { title: "Loop Playback", gutter: "check", checked: true, shortcut: "Shift+L" },
   { title: "Go to Frame…", gutter: null, shortcut: "G" },
   { title: "Redo", gutter: null, shortcut: "Ctrl+Shift+Z" },
-  { title: "Refresh Checks", gutter: null, shortcut: "Ctrl+Alt+Shift+R", source: "Check Count" },
+  {
+    title: "Refresh Checks",
+    gutter: null,
+    shortcut: "Ctrl+Alt+Shift+R",
+    source: "Check Count",
+    tip: u("Added by Check Count"),
+  },
   { title: "Go to Line…", gutter: null, shortcut: "Ctrl+L", dimmed: true },
   { title: "Open Recent: Intro", gutter: "folder", opens: true },
   { title: "Open Project…", gutter: null, opens: true, shortcut: "Ctrl+O" },
@@ -106,6 +112,8 @@ const MENU_ROWS: SampleRow[] = [
   { title: "Edit Layout", gutter: "layout" },
   { title: "Full Screen", gutter: "check", checked: false, shortcut: "F11" },
   { title: "Back 1 Second", gutter: null, shortcut: "Shift+ArrowLeft" },
+  // a key name wider than its slot: the slot widens, the cap is never cut
+  { title: "Next Page", gutter: null, shortcut: "Ctrl+PageDown" },
   {
     title: "Language of menus, dialogs and every other word",
     gutter: "setting",

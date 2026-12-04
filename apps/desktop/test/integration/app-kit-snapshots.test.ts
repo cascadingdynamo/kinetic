@@ -268,8 +268,9 @@ describe("Menu row in the real window", () => {
           title: x(".k-menu-row-name"),
           slots: [...row.querySelectorAll("[data-slot]")].map((s) => s.getBoundingClientRect().left),
           keysEnd: r.right - keys.right,
+          wide: row.querySelector("[data-slot=key]").getBoundingClientRect().width > 40,
         };
-      }))`) as Promise<{ title: number; slots: number[]; keysEnd: number }[][]>;
+      }))`) as Promise<{ title: number; slots: number[]; keysEnd: number; wide: boolean }[][]>;
   const rowOf = (title: string, list = 0) =>
     `[...document.querySelectorAll(${JSON.stringify(LISTS)})[${list}].querySelectorAll(".k-menu-row")].find((r) => r.querySelector(".k-menu-row-name").textContent === ${JSON.stringify(title)})`;
 
@@ -280,7 +281,9 @@ describe("Menu row in the real window", () => {
     await settledRect("[data-kit-menurows]");
     const lists = await geometry();
     expect(lists).toHaveLength(2);
-    for (const rows of lists) {
+    for (const all of lists) {
+      // a key name wider than its slot widens that row's key slot (tested below): the rest line up
+      const rows = all.filter((r) => !r.wide);
       expect(rows.length).toBeGreaterThan(2);
       const first = rows[0] as (typeof rows)[0];
       for (const r of rows) {
@@ -291,6 +294,18 @@ describe("Menu row in the real window", () => {
         expect(r.keysEnd).toBe(first.keysEnd);
       }
     }
+    // the one long key ("Page Down"): its slot widens to fit it, the keys stay flush right, and
+    // the modifiers move left by just the extra width
+    const wide = lists[0]?.filter((r) => r.wide) ?? [];
+    expect(wide).toHaveLength(1);
+    const [w, base] = [wide[0], lists[0]?.find((r) => !r.wide)] as [
+      (typeof wide)[0],
+      (typeof wide)[0],
+    ];
+    expect(w.keysEnd).toBe(base.keysEnd);
+    const extra = (base.slots[3] as number) - (w.slots[3] as number);
+    expect(extra).toBeGreaterThan(0);
+    expect(w.slots.map((x) => x + extra)).toEqual(base.slots);
     // never truncated: each cap shows whole, inside its slot, in both lists
     const caps =
       (await app.ui(`[...document.querySelectorAll("[data-kit-menurows] .k-kbd--cap")].map((c) => {
@@ -356,6 +371,12 @@ describe("Menu row in the real window", () => {
       text: "Deutsch",
       visible: false,
     });
+    // ...and is still read: a visually hidden copy is in the row's name
+    expect(
+      await app.ui(
+        `[...${rowOf("Language of menus, dialogs and every other word")}.querySelectorAll(".k-visually-hidden")].map((v) => v.textContent)`,
+      ),
+    ).toEqual(["Deutsch"]);
     expect(await shown("Time Format")).toEqual({
       text: "Timecode with frames and fields",
       visible: false,
@@ -384,6 +405,44 @@ describe("Menu row in the real window", () => {
           return seen.every((s) => s === before); })()`),
         title,
       ).toBe(true);
+  });
+});
+
+/**
+ * A floating tip stays at its anchor while the page scrolls under it (use-anchored.ts): the
+ * showcase holds one ColorField in its error, its tip always up. Scrolling the showcase (a scroll
+ * container, not the window) moves the field; the tip must move with it.
+ */
+describe("floating tips follow their anchor", () => {
+  const gapUnder = `(() => {
+    const tip = document.querySelector(".k-inline-num-error");
+    const field = document.querySelector("[aria-describedby='" + tip.id + "']");
+    return Math.round(tip.getBoundingClientRect().top - field.getBoundingClientRect().bottom);
+  })()`;
+  const scroll = (y: number) =>
+    app.ui(
+      `(document.querySelector(".k-kit").scrollTop = ${y}, document.querySelector(".k-kit").scrollTop)`,
+    );
+
+  it("a held error tip keeps its place under its field when the page scrolls", async () => {
+    await app.ui("(document.activeElement?.blur(), true)");
+    expect(await scroll(0)).toBe(0);
+    await app.waitFor(`document.querySelectorAll(".k-inline-num-error").length === 1`, {
+      label: "the held error tip is up",
+    });
+    await settledRect(".k-inline-num-error");
+    const gap = (await app.ui(gapUnder)) as number;
+    const top0 = (await app.ui(
+      `document.querySelector(".k-inline-num-error").getBoundingClientRect().top`,
+    )) as number;
+    const moved = (await scroll(120)) as number;
+    expect(moved).toBeGreaterThan(0);
+    await app.waitFor(`${gapUnder} === ${gap}`, { label: "the tip followed its field" });
+    expect(
+      await app.ui(`document.querySelector(".k-inline-num-error").getBoundingClientRect().top`),
+    ).toBeCloseTo(top0 - moved, 0);
+    await scroll(0);
+    await app.waitFor(`${gapUnder} === ${gap}`, { label: "and back" });
   });
 });
 

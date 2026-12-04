@@ -110,7 +110,7 @@ const OPT_OUTS: Record<string, OptOut> = {
   'look/kit/Kbd.tsx: <kbd className={["k-kbd", cap && "k-kbd--cap", className].filter(Boolean).join(" ")}>':
     CLASS_LIST,
   'look/kit/MenuRow.tsx: .join(" ")}': { reason: CLASS_LIST, count: 2 },
-  'look/kit/MenuRow.tsx: const words = [cut ? title : "", tip ?? ""].filter(Boolean).join("\\n");':
+  'look/kit/MenuRow.tsx: return [cut ? title : "", tip ?? ""].filter(Boolean).join("\\n");':
     CALLER_WORDS,
   'layout/api.ts: .map((b) => `${[b.x, b.y, b.w, b.h].map(Math.round).join(",")}:${b.panels.join(",")}`)':
     { reason: "a layout signature to compare two layouts, never shown", count: 2 },

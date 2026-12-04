@@ -24,7 +24,9 @@
  * (`tabIndex={-1}`, a press keeps the focus where it is), `aria-selected` when `active`,
  * `aria-disabled` and dimmed when `dimmed` (a click picks nothing then), described by what Enter
  * does (`description`, `aria-description`), with its shortcut as `aria-keyshortcuts`. `tip` is the
- * hover text beside it, and describes the row too (a cut title's whole words come first in it). Styling: kit.css only; a
+ * hover text beside it (a cut title's whole words come first in it); a row with a tip is described
+ * by both, what Enter does and then the tip. A value or source hidden for want of room is still read
+ * (a visually hidden copy). Styling: kit.css only; a
  * caller sets placement only.
  */
 import { type ReactNode, useRef } from "react";
@@ -34,6 +36,7 @@ import { KeyCaps } from "./KeyCaps.js";
 import { ariaKeyShortcuts, Tooltip } from "./Tooltip.js";
 import { shownTip, type Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
+import { VisuallyHidden } from "./VisuallyHidden.js";
 
 /** A kind icon for the gutter. */
 export type MenuRowIcon = "setting" | "panel" | "layout" | "folder";
@@ -108,6 +111,7 @@ export function MenuRow({
       aria-checked={isCheck ? checked === true : undefined}
       aria-disabled={dimmed ? true : undefined}
       aria-description={description}
+      aria-describedby={tip ? `${id}-does ${id}-tip` : undefined}
       aria-keyshortcuts={shortcut ? ariaKeyShortcuts(formatShortcut(shortcut)) : undefined}
       className={["k-menu-row", active && "k-menu-row--active", dimmed && "k-menu-row--dimmed"]
         .filter(Boolean)
@@ -117,6 +121,8 @@ export function MenuRow({
       onClick={() => {
         if (!dimmed) onPick();
       }}
+      // the keys are the field's (aria-activedescendant): the row never has the focus, so it
+      // handles no key itself; the handler only answers the click-needs-a-key lint
       onKeyDown={() => {}}
     >
       <span
@@ -153,6 +159,7 @@ export function MenuRow({
             {value}
           </span>
         )}
+        {hasValue && valueGone && <VisuallyHidden>{value}</VisuallyHidden>}
         {hasSource && (
           <span
             ref={sourceEl}
@@ -163,21 +170,34 @@ export function MenuRow({
             {source}
           </span>
         )}
+        {hasSource && sourceGone && <VisuallyHidden>{source}</VisuallyHidden>}
       </span>
       <KeyCaps shortcut={shortcut} />
     </div>
   );
 
-  // Always wrapped, so the row is never remounted when its title becomes cut or whole.
-  const words = [cut ? title : "", tip ?? ""].filter(Boolean).join("\n");
+  // Always wrapped, so the row is never remounted when its title becomes cut or whole. With a
+  // tip the row is described through aria-describedby, which wins over aria-description: so it
+  // names both, what Enter does first, then the tip's words.
+  const words = menuRowTip(title, tip, cut);
   return (
-    <Tooltip
-      title={tip && !cut ? tip : shownTip(words)}
-      placement="side"
-      disabled={!words}
-      describe={!!tip}
-    >
+    <Tooltip title={shownTip(words)} placement="side" disabled={!words} describe={false}>
       {row}
+      {tip && (
+        <>
+          <VisuallyHidden id={`${id}-does`} describes>
+            {description}
+          </VisuallyHidden>
+          <VisuallyHidden id={`${id}-tip`} describes>
+            {tip}
+          </VisuallyHidden>
+        </>
+      )}
     </Tooltip>
   );
+}
+
+/** A row's hover text: a cut title's whole words, then the tip; "" when there is neither. */
+export function menuRowTip(title: string, tip: string | undefined, cut: boolean): string {
+  return [cut ? title : "", tip ?? ""].filter(Boolean).join("\n");
 }

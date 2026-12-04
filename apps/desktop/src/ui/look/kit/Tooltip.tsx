@@ -22,9 +22,12 @@ import { createPortal } from "react-dom";
 import { t } from "../../../shared/strings/index.js";
 import { ariaKey } from "./key-names.js";
 import type { Text } from "./text.js";
+import { useAnchored } from "./use-anchored.js";
 
 const HOVER_DELAY_MS = 450;
-const GAP = 6;
+
+export { placeTip } from "./use-anchored.js";
+
 /** What in the wrapped content gets the description: the control, not a decoration around it. */
 const FOCUSABLE = "button, [href], input, select, textarea, [tabindex]";
 
@@ -90,29 +93,6 @@ export interface TooltipProps {
   describe?: boolean;
 }
 
-/** Where a floating tip goes: below `a`, or above when there is no room, inside the window.
-    `side`: beside `a`, to the right, or to the left when there is no room. */
-export function placeTip(
-  a: DOMRect,
-  t: DOMRect,
-  placement: "below" | "side" = "below",
-): { left: number; top: number } {
-  if (placement === "side") {
-    const right = a.right + GAP + t.width <= window.innerWidth - GAP;
-    return {
-      left: right ? a.right + GAP : Math.max(GAP, a.left - GAP - t.width),
-      top: Math.max(GAP, Math.min(a.top, window.innerHeight - t.height - GAP)),
-    };
-  }
-  const below = a.bottom + GAP + t.height <= window.innerHeight;
-  const top = below ? a.bottom + GAP : a.top - GAP - t.height;
-  const left = Math.min(
-    Math.max(GAP, a.left + a.width / 2 - t.width / 2),
-    window.innerWidth - t.width - GAP,
-  );
-  return { left, top };
-}
-
 /** Where a floating bubble near `anchor` is rendered (a portal): the open modal dialog it is in,
     which is in the top layer, else `document.body`. */
 export function tipLayer(anchor: Element | null): Element {
@@ -134,7 +114,6 @@ export function Tooltip({
   const tip = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const off = useRef(disabled === true);
   off.current = disabled === true;
 
@@ -148,14 +127,12 @@ export function Tooltip({
   const hide = () => {
     clearTimeout(timer.current);
     setOpen(false);
-    setPos(null);
   };
 
   useEffect(() => {
     if (!disabled) return;
     clearTimeout(timer.current);
     setOpen(false);
-    setPos(null);
   }, [disabled]);
   useEffect(() => () => clearTimeout(timer.current), []);
   // Shown from outside while `shown` holds, hidden again when it stops.
@@ -215,16 +192,8 @@ export function Tooltip({
     return () => watch.disconnect();
   }, []);
 
-  useLayoutEffect(() => {
-    if (!open || !anchor.current || !tip.current) return;
-    setPos(
-      placeTip(
-        anchor.current.getBoundingClientRect(),
-        tip.current.getBoundingClientRect(),
-        placement,
-      ),
-    );
-  }, [open, placement]);
+  // placed beside the control, and kept there while the page scrolls or resizes
+  const pos = useAnchored(anchor, tip, open, placement);
 
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: it listens to events bubbling up from the control it wraps

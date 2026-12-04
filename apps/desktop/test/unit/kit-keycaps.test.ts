@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { userText as u } from "../../src/shared/strings/index.js";
 import { KeyCaps } from "../../src/ui/look/kit/KeyCaps.js";
-import { MenuRow, type MenuRowProps } from "../../src/ui/look/kit/MenuRow.js";
+import { MenuRow, type MenuRowProps, menuRowTip } from "../../src/ui/look/kit/MenuRow.js";
 
 /** A node of the server-rendered markup: enough of a DOM to read children and attributes. */
 interface Node {
@@ -217,6 +217,50 @@ describe("MenuRow", () => {
     expect(plain.attrs["aria-selected"]).toBe("false");
     expect(plain.attrs["aria-disabled"]).toBeUndefined();
     expect(plain.attrs["aria-keyshortcuts"]).toBeUndefined();
+  });
+
+  it("a row with a tip is described by both: what Enter does, then the tip", () => {
+    const html = renderToStaticMarkup(
+      h(MenuRow, {
+        id: "r",
+        title: u("Refresh Checks"),
+        gutter: null,
+        active: false,
+        description: u("Runs the checks again"),
+        tip: u("Added by Check Count"),
+        onPick: () => {},
+        onHover: () => {},
+      }),
+    );
+    const tree = parse(html);
+    const r = must(tree, "k-menu-row");
+    // aria-describedby wins over aria-description, so it names both
+    const ids = (r.attrs["aria-describedby"] ?? "").split(" ");
+    expect(ids).toHaveLength(2);
+    const said = (id: string) => {
+      const all: Node[] = [];
+      const walk = (n: Node) => {
+        if (n.attrs.id === id) all.push(n);
+        n.children.forEach(walk);
+      };
+      walk(tree);
+      return all.map((n) => [n.text, n.attrs["aria-hidden"]]);
+    };
+    expect(ids.map(said)).toEqual([
+      [["Runs the checks again", "true"]],
+      [["Added by Check Count", "true"]],
+    ]);
+    // the hidden copies are not part of the option's name (they sit outside it)
+    expect(r.text).not.toContain("Added by");
+    // without a tip, aria-description alone
+    expect(row().attrs["aria-describedby"]).toBeUndefined();
+  });
+
+  it("a cut title's whole words come first in the tip, then the tip's own words", () => {
+    expect(menuRowTip("Safe Zones: Agency kit", "View", true)).toBe("Safe Zones: Agency kit\nView");
+    expect(menuRowTip("Safe Zones: Agency kit", undefined, true)).toBe("Safe Zones: Agency kit");
+    expect(menuRowTip("Loop Playback", "Playback", false)).toBe("Playback");
+    expect(menuRowTip("Loop Playback", undefined, false)).toBe("");
   });
 
   it("Nothing in the palette ever shows a restart badge or restart wording.", () => {

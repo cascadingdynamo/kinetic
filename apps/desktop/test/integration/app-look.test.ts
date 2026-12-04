@@ -44,7 +44,7 @@ type TipPlace = {
   inside: boolean;
   clippers: string[];
 };
-/** The kit Tooltip's gap under its control (Tooltip.tsx, GAP). */
+/** The kit Tooltip's gap under its control (use-anchored.ts, GAP). */
 const TIP_GAP = 6;
 function expectTipUnder(t: TipPlace | null, text: string): void {
   expect(t).not.toBeNull();

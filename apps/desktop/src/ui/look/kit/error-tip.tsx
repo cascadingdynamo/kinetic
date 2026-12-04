@@ -3,11 +3,12 @@
  * not a value. It floats, so showing or clearing it moves nothing. Text slots as TextField's
  * error: what is wrong and what to type.
  */
-import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useRef } from "react";
 import { createPortal } from "react-dom";
 import { ErrorIcon } from "../icons.js";
-import { placeTip, tipLayer } from "./Tooltip.js";
+import { tipLayer } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { useAnchored } from "./use-anchored.js";
 
 /** What is wrong, and what to type. */
 export interface FieldError {
@@ -31,11 +32,8 @@ function ErrorTip({
   error: FieldError;
 }) {
   const bubble = useRef<HTMLSpanElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!anchor.current || !bubble.current) return;
-    setAt(placeTip(anchor.current.getBoundingClientRect(), bubble.current.getBoundingClientRect()));
-  }, [anchor]);
+  // kept under the field while the page scrolls (a held error stays with its field)
+  const at = useAnchored(anchor, bubble, true);
   return createPortal(
     <span
       ref={bubble}
