@@ -6,7 +6,8 @@ import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
 import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
-import { requestFrameEdit } from "./frame-edit.js";
+import { requestValue } from "../../values/index.js";
+import { defineFrameValues, PLAYHEAD } from "./frame-kind.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
 import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
@@ -34,6 +35,8 @@ export function togglePlayback(): void {
 }
 
 export function registerPlaybackCommands(): () => void {
+  // The playhead G asks for (its home, the Preview's frame number, registers when it mounts).
+  const offValues = defineFrameValues();
   const defs: Command[] = [
     {
       id: "playback.toggle",
@@ -136,8 +139,18 @@ export function registerPlaybackCommands(): () => void {
       },
       category: "Playback",
       shortcut: "G",
+      // Asks for the playhead: the Preview's frame number when it is on screen, else the quick
+      // box. Paused first, so either one edits a playhead that holds still.
       run: () => {
-        requestFrameEdit();
+        const st = s();
+        if (st.playback.playing) st.pause();
+        requestValue<number>(PLAYHEAD, {
+          title: t("command.playback.goTo"),
+          apply: (frame) => {
+            if (s().playback.playing) s().pause();
+            s().setFrame(frame);
+          },
+        });
       },
     },
     {
@@ -202,18 +215,18 @@ export function registerPlaybackCommands(): () => void {
   return () => {
     offSafeZones();
     for (const off of offs) off();
+    offValues();
   };
 }
 
 /**
  * Zoom In and Out (one Ctrl+wheel notch, at the centre) and keyboard pan (a quarter of the
  * panel, Shift a whole one; WCAG 2.1.1 and 2.5.7: everything a drag or the wheel does), through
- * the Preview's viewport while it is on screen. Keys: = and - zoom (free; Ctrl+= is left to the
+ * the Preview's viewport while it is on screen (`needsPanel: "preview"`). Keys: = and - zoom (free; Ctrl+= is left to the
  * system's sense of page zoom), Ctrl+arrows pan (the bare arrows step frames, Alt is never used).
  * The whole-panel steps stay out of the menu (the palette and the shortcut list have them).
  */
 function viewportCommands(): Command[] {
-  const on = () => previewViewport() !== null;
   const def = (
     id: string,
     title: () => string,
@@ -231,7 +244,9 @@ function viewportCommands(): Command[] {
     ...(altShortcuts.length ? { altShortcuts } : {}),
     repeat: true,
     ...(inMenu ? {} : { menu: false as const }),
-    when: on,
+    // Not on screen (closed, or a background tab): unavailable, no palette entry, its key does
+    // nothing, and nothing opens the Preview. The viewport is only the bridge to the hook.
+    needsPanel: "preview",
     run: () => {
       const v = previewViewport();
       if (v) run(v);

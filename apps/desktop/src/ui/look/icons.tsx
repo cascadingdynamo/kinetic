@@ -313,15 +313,6 @@ export function LockIcon({ size }: IconProps) {
   );
 }
 
-/** Changed from its default: a filled dot. */
-export function ChangedIcon({ size }: IconProps) {
-  return (
-    <Svg size={size}>
-      <circle cx="8" cy="8" r="3" fill="currentColor" stroke="none" />
-    </Svg>
-  );
-}
-
 /** Back one step: a chevron pointing left (the keyframe arrows). */
 export function ChevronLeftIcon({ size }: IconProps) {
   return (

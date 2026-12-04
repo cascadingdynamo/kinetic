@@ -7,7 +7,9 @@
  * click shows that tooltip at once and changes nothing else. It is a button: double-click, Enter
  * or Space with keyboard focus, a screen reader's click, or `edit()` through `ref` (a command's
  * shortcut) open the editor: the same box, baseline and right edge, the ring drawn outside it,
- * the number selected. Enter commits (parsed and clamped by `parse`); text that is not a value is
+ * the number selected. `edit({ cue: true })` (a command opened it, so the eye may be elsewhere)
+ * fades the ring in once, opacity only, over `--k-dur`; with reduced motion that is 0 and the
+ * ring simply appears. A click or key on the field never cues. Enter commits (parsed and clamped by `parse`); text that is not a value is
  * shown in place (a red ring and an error tip, announced) and the editor stays open. Esc or a
  * click away restores the value. An entry longer than the box grows to the left as an overlay.
  * Closing gives the focus back to where it was when the editor opened, reached as it was then
@@ -45,6 +47,7 @@ import {
   useState,
 } from "react";
 import { t } from "../../../shared/strings/index.js";
+import { motionMs } from "../motion.js";
 import { errorTip } from "./error-tip.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
@@ -62,9 +65,13 @@ import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
 import { useIsCut } from "./use-is-cut.js";
 
+/** Fallback if the cue's fade never reports its end (animationend). */
+const CUE_GRACE_MS = 60;
+
 export interface InlineNumberHandle {
-  /** Opens the editor (as a double-click would; in a field, as a click on the box would). */
-  edit(): void;
+  /** Opens the editor (as a double-click would); open already, selects all again. `cue`: the
+      ring fades in once, for an editor a command opened. */
+  edit(opts?: { cue?: boolean }): void;
 }
 
 interface SharedProps {
@@ -102,6 +109,9 @@ export interface InlineNumberReadoutProps extends SharedProps {
   /** The shortcut that opens the editor, shown in the tooltip ("G", "Ctrl+G") and given to
    * assistive tech as aria-keyshortcuts. */
   shortcut?: string | undefined;
+  /** How the value is written, at rest and as the editor's starting text. Default: the number
+      (at `decimals`, when given). The widest of `format(min)` and `format(max)` is the room held. */
+  format?: (value: number) => string;
 }
 
 /** The field form: a name, a quiet value box and a unit (an Inspector row). */
@@ -201,6 +211,7 @@ function InlineNumberReadout({
   min = -Infinity,
   max = Infinity,
   parse,
+  format,
   onCommit,
   onEditingChange,
   valueLabel,
@@ -226,15 +237,28 @@ function InlineNumberReadout({
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState("");
   const [invalid, setInvalid] = useState(false);
-  const shown = formatNumber(value, decimals);
+  const shown = format ? format(value) : formatNumber(value, decimals);
+  const [cue, setCue] = useState(false);
+  const cueTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const begin = () => {
+  const stopCue = () => {
+    clearTimeout(cueTimer.current);
+    cueTimer.current = undefined;
+    setCue(false);
+  };
+  const begin = ({ cue: cued = false }: { cue?: boolean } = {}) => {
     if (open.current) {
       input.current?.focus();
       input.current?.select();
       return;
     }
     open.current = true;
+    // The cue lasts one fade of the ring and ends with it (animationend, below); the timer is
+    // only a fallback for an end that never comes. Under reduced motion the fade is 0: no cue.
+    if (cued && motionMs("--k-dur") > 0) {
+      setCue(true);
+      cueTimer.current = setTimeout(stopCue, motionMs("--k-dur") + CUE_GRACE_MS);
+    }
     // And how it got there: a control reached with the mouse gets it back as such (Space plays).
     back.current = { el: document.activeElement, how: focusModality(document.activeElement) };
     setText(shown);
@@ -245,6 +269,7 @@ function InlineNumberReadout({
   const end = (giveBack: boolean) => {
     if (!open.current) return;
     open.current = false;
+    stopCue();
     setEditing(false);
     setInvalid(false);
     onEditingChange?.(false);
@@ -258,12 +283,15 @@ function InlineNumberReadout({
   const commit = () => {
     if (text.trim() === "") return end(true);
     const n = readEntry(text, min, max, parse, decimals);
-    if (n === undefined) return setInvalid(true);
+    if (n === undefined) {
+      stopCue();
+      return setInvalid(true);
+    }
     if (n !== value) onCommit(n);
     end(true);
   };
 
-  useImperativeHandle(ref, () => ({ edit: begin }));
+  useImperativeHandle(ref, () => ({ edit: (opts) => begin(opts) }));
 
   useLayoutEffect(() => {
     if (!editing) {
@@ -278,7 +306,9 @@ function InlineNumberReadout({
 
   useEndOnUnmount(open, onEditingChange);
 
-  const reserve = chars ?? reservedChars(min, max, value, decimals);
+  useEffect(() => () => clearTimeout(cueTimer.current), []);
+
+  const reserve = chars ?? reservedChars(min, max, value, decimals, undefined, format);
   const style = {
     "--k-inline-num-ch": reserve,
     "--k-inline-num-len": Math.max(reserve, text.length + 1),
@@ -287,8 +317,12 @@ function InlineNumberReadout({
   return (
     <span
       ref={box}
-      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${className ? ` ${className}` : ""}`}
+      className={`k-inline-num${editing ? " k-inline-num--editing" : ""}${editing && cue ? " k-inline-num--cue" : ""}${className ? ` ${className}` : ""}`}
       style={style}
+      onAnimationEnd={(e) => {
+        // The cue's own fade (drawn by ::after on this box) ended: the ring is the input's again.
+        if (e.target === e.currentTarget && e.pseudoElement === "::after") stopCue();
+      }}
     >
       <Tooltip title={hint} shortcut={shortcut} showOnClick disabled={editing}>
         <button
@@ -301,7 +335,7 @@ function InlineNumberReadout({
             // Enter, Space or a screen reader's click (detail 0) opens it; a mouse click only shows the tip.
             if (e.detail === 0) begin();
           }}
-          onDoubleClick={begin}
+          onDoubleClick={() => begin()}
           onKeyDown={(e) => {
             // Enter opens it on the press itself, as Enter in the editor commits on the press. A
             // held key's repeats do nothing, so holding Enter never opens and then commits.

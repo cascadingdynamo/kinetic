@@ -46,7 +46,7 @@ export const settingsDialog = {
   "settings.dialog.resetAll": {
     text: "Reset All",
     slot: "menu",
-    note: "Item of the Settings dialog's ⋯ menu: puts every setting of the shown tab (App or Project) back to its default. The dialog's footer then offers Undo.",
+    note: "Item of the Settings dialog's ⋯ menu: puts every Kinetic setting of the shown tab (App or Project) back to its default; an extension's settings are left alone (each extension section has its own Reset {section}). The dialog's footer then offers Undo.",
   },
   "settings.dialog.resetSection": {
     text: "Reset {section}",
@@ -59,14 +59,39 @@ export const settingsDialog = {
     note: "Tooltip of the greyed-out Reset {section} item: nothing in the shown section differs from its default. {section} is the section's name (Appearance).",
   },
   "settings.dialog.resetAll.none": {
-    text: "Every setting here is at its default.",
+    text: "Every Kinetic setting here is at its default.",
     slot: "tooltip",
-    note: "Tooltip of the greyed-out Reset All item: nothing on the shown tab differs from its default.",
+    note: "Tooltip of the greyed-out Reset All item: no Kinetic setting on the shown tab differs from its default (extension settings don't count).",
   },
-  "settings.dialog.section.changed": {
-    text: "{count, plural, one {# changed setting} other {# changed settings}}",
-    slot: "status",
-    note: "Tooltip and accessible description of the badge (a dot and a number) beside a section name in the Settings dialog. {count} is how many of the section's settings differ from their defaults (1 or more).",
+  "settings.resetAll.confirm.title": {
+    text: "Reset all settings?",
+    slot: "confirm",
+    note: "Title of the question the Settings dialog asks after Reset All in its ⋯ menu, before anything changes.",
+  },
+  "settings.resetAll.confirm.body": {
+    text: "Every Kinetic setting on this tab goes back to its default. Extension settings stay as they are.",
+    slot: "description",
+    note: "Line under the 'Reset all settings?' title: what Reset All does. 'This tab' is the App or Project tab shown in the Settings dialog; extension settings are not reset.",
+  },
+  "settings.resetAll.confirm.action": {
+    text: "Reset All",
+    slot: "button",
+    note: "Button of the 'Reset all settings?' question: resets the settings of the shown tab. Next to Cancel.",
+  },
+  "settings.import.confirm.title": {
+    text: "Import settings?",
+    slot: "confirm",
+    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
+  },
+  "settings.import.confirm.body": {
+    text: "Settings in this file replace ones you changed.",
+    slot: "description",
+    note: "Line under the 'Import settings?' title: what an import does to settings the user changed. The file is already chosen.",
+  },
+  "settings.import.confirm.action": {
+    text: "Import",
+    slot: "button",
+    note: "Button of the 'Import settings?' question: applies the chosen file. Next to Cancel.",
   },
   "settings.search.label": {
     text: "Search Settings",
@@ -108,15 +133,10 @@ export const settingsDialog = {
     slot: "status",
     note: "Tooltip and accessible description of the lock badge beside the Video section: its values are shown but can only be changed in the project's file project.json for now. project.json is a file name: don't translate it.",
   },
-  "settings.row.changed": {
-    text: "Changed; the default is {value}",
-    slot: "tooltip",
-    note: "Tooltip of the dot before a setting's name when its value differs from the default. {value} is the default as shown: 100%, On, English...",
-  },
   "settings.row.reset": {
-    text: "Reset to {value}",
-    slot: "button",
-    note: "Tooltip and accessible name of the round-arrow button at the end of a changed setting's row. {value} is the default it goes back to: 100%, On, English...",
+    text: "Reset to Default ({value})",
+    slot: "aria",
+    note: "Tooltip and accessible name of the round-arrow button at the end of a setting's row, there while the value differs from the default and shown while the pointer is over the row or the focus is in it. {value} is the default it goes back to, as shown: 100%, On, English...",
   },
   "settings.row.restart": {
     text: "Applies after Kinetic restarts",
@@ -129,9 +149,9 @@ export const settingsDialog = {
     note: "Tooltip of the badge (a computer screen) on a setting kept per computer, such as the editor command; Export Settings… leaves it out.",
   },
   "settings.row.history": {
-    text: "Changed in this project; Ctrl+Z undoes it",
+    text: "Saved in this project; Ctrl+Z undoes changes to it",
     slot: "status",
-    note: "Tooltip of the badge (a curled arrow) on a changed project setting: the change is in the project's undo history.",
+    note: "Tooltip of the badge (a curled arrow) on every project setting: it is saved in the project, and a change to it is in the project's undo history.",
   },
   "settings.row.extension": {
     text: "Added by the extension “{extension}”",
@@ -146,22 +166,22 @@ export const settingsDialog = {
   "settings.value.on": {
     text: "On",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Changed; the default is On' and 'Reset to On'.",
+    note: "How an on/off setting's default is named in 'Reset to Default (On)'.",
   },
   "settings.value.off": {
     text: "Off",
     slot: "label",
-    note: "How an on/off setting's default is named in 'Changed; the default is Off' and 'Reset to Off'.",
+    note: "How an on/off setting's default is named in 'Reset to Default (Off)'.",
   },
   "settings.value.empty": {
     text: "Empty",
     slot: "label",
-    note: "How an empty text setting's default is named in 'Changed; the default is Empty' and 'Reset to Empty'.",
+    note: "How an empty text setting's default is named in 'Reset to Default (Empty)'.",
   },
   "settings.value.mb": {
     text: "{value, number} MB",
     slot: "label",
-    note: "A size in megabytes, shown with a setting's slider and in its default ('Reset to 2 MB'). {value} is the number.",
+    note: "A size in megabytes, shown with a setting's slider and in its default ('Reset to Default (2 MB)'). {value} is the number.",
   },
   "settings.unit.mb": {
     text: "MB",
@@ -171,12 +191,12 @@ export const settingsDialog = {
   "settings.reset.done": {
     text: "{setting} reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. A toast with the same Undo if the dialog closes first. {setting} is the setting's or section's name (Interface Size, Appearance).",
+    note: "Settings dialog, at the left of its footer, after a reset button or Reset {section} put things back to their defaults; an Undo button follows. {setting} is the setting's or section's name (Interface Size, Appearance).",
   },
   "settings.resetAll.done": {
     text: "Settings reset",
     slot: "toast",
-    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows. A toast with the same Undo if the dialog closes first.",
+    note: "Settings dialog, at the left of its footer, after Reset All put every setting of the shown tab back to its default; an Undo button follows.",
   },
   "settings.reset.undo": {
     text: "Undo",

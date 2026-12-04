@@ -57,7 +57,8 @@ function charsOf(n: number, decimals: number): number {
 /**
  * The room a field holds, in characters, so its width never follows the value: the wider of min
  * and max at `decimals` places. An open range holds `open` when given (a field), else what the
- * value needs (the frame number's old behaviour, whose range is always closed in the app).
+ * value needs (the frame number's old behaviour, whose range is always closed in the app). With
+ * a `format`, the longer of the formatted ends ("0042" for 0..500 padded to four).
  */
 export function reservedChars(
   min: number,
@@ -65,11 +66,12 @@ export function reservedChars(
   value: number,
   decimals = 0,
   open?: number,
+  format?: (value: number) => string,
 ): number {
   const ends = [min, max].filter(Number.isFinite);
   if (ends.length < 2 && open !== undefined) return open;
   const all = ends.length === 2 ? ends : [...ends, value];
-  return Math.max(1, ...all.map((n) => charsOf(n, decimals)));
+  return Math.max(1, ...all.map((n) => (format ? format(n).length : charsOf(n, decimals))));
 }
 
 export interface StepRange {

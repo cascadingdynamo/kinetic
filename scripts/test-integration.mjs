@@ -319,16 +319,38 @@ export function liveRefs() {
 }
 
 /**
+ * The kind of job for the lock queue: "files" when the run names test files (a plain argument
+ * that is not the value of an option before it: `--reporter dot`, `-t name`), else "suite".
+ */
+export function runKind(extra) {
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (a.startsWith("-")) {
+      // `--opt value` (not `--opt=value`): the value is not a file
+      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
+      continue;
+    }
+    return "files";
+  }
+  return "suite";
+}
+
+/**
  * Before any Electron starts: the machine-wide heavy-job lock (one run at a time across all
  * checkouts), then the memory floor (waited for without holding the lock).
  */
-async function prepareRun() {
+async function prepareRun(kind) {
+  // fixed once: a run that lets the lock go to wait for memory keeps its place in line
+  const since = Date.now();
   try {
     if (process.env.CI) {
-      await acquireHeavyLock();
+      await acquireHeavyLock({ kind, since });
       return;
     }
-    const r = await lockWithMemory({ floorMb: memoryFloorMb() });
+    const r = await lockWithMemory({
+      floorMb: memoryFloorMb(),
+      acquire: () => acquireHeavyLock({ kind, since }),
+    });
     if (!r.ok) {
       console.error(r.message);
       process.exit(2);
@@ -475,7 +497,7 @@ function runXvfb(xvfb, extra) {
 
 if (isMain(import.meta.url)) {
   const extra = process.argv.slice(2);
-  await prepareRun();
+  await prepareRun(runKind(extra));
   const choice = chooseDisplay({
     platform: process.platform,
     env: process.env,

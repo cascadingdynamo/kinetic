@@ -753,7 +753,16 @@ export const TEXT_PROPS = [
  * Object keys whose value is shown text: the props above except `alt` and `content` (as keys they
  * are a key map and CSS), and these.
  */
-export const TEXT_KEYS = ["description", "message", "what", "fix", "disabledReason"];
+export const TEXT_KEYS = [
+  "description",
+  "message",
+  "what",
+  "fix",
+  "disabledReason",
+  // a `confirm({ title, body, action })` question's words
+  "body",
+  "action",
+];
 const OBJECT_TEXT_KEYS = [
   ...TEXT_PROPS.filter((p) => p !== "alt" && p !== "content"),
   ...TEXT_KEYS,
@@ -842,6 +851,8 @@ export function textLiterals(src: string): TextHit[] {
   }
   for (const m of text.matchAll(new RegExp(`(?<![\\w$])(?:${TEXT_CALLS.join("|")})\\s*\\(`, "g"))) {
     const start = (m.index ?? 0) + m[0].length;
+    // an object argument (`confirm({ title: …, variant: "danger" })`): its keys are the rule
+    if (/^\s*\{/.test(text.slice(start, start + 40))) continue;
     out.push(...literalsIn(text, "call", start, valueEnd(text, start)));
   }
   const pushed = new RegExp(`(?<![\\w$])(?:${TEXT_ARRAYS.join("|")})\\s*\\.\\s*push\\s*\\(`, "g");

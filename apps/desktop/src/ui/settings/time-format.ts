@@ -4,6 +4,7 @@
  * setting rewrites them all at once.
  */
 import { TIME_FORMAT_ID, TIME_FORMATS, type TimeFormat } from "../../shared/time-format.js";
+import { getValue } from "./registry.js";
 import { useSetting } from "./use-setting.js";
 
 const known = (v: unknown): TimeFormat =>
@@ -12,4 +13,9 @@ const known = (v: unknown): TimeFormat =>
 /** The time format in use, kept current in a component. */
 export function useTimeFormat(): TimeFormat {
   return known(useSetting<TimeFormat>(TIME_FORMAT_ID));
+}
+
+/** The time format in use right now, for a value type's words (not kept current: read on use). */
+export function currentTimeFormat(): TimeFormat {
+  return known(getValue(TIME_FORMAT_ID));
 }

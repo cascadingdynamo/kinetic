@@ -107,3 +107,12 @@ function unsigned(t: string, perSecond: number): number | undefined {
   if (s) return Math.round(Number(s[1]) * perSecond);
   return undefined;
 }
+
+/** An example time for an error that tells what to type, in the user's format (seconds for
+    frames, whose example is the range itself): two seconds and a third, or the last frame if
+    shorter. */
+export function timeExample(fps: number, last: number, format: TimeFormat): string {
+  const perSecond = framesPerSecond(fps);
+  const f = Math.min(last, perSecond * 2 + Math.floor(perSecond / 3));
+  return formatTime(f, fps, format === "frames" ? "seconds" : format);
+}

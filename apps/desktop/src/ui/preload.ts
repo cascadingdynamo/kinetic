@@ -32,7 +32,9 @@ const bridge: KineticBridge = {
     },
     notice: () => ipcRenderer.invoke("settings:notice"),
     exportTo: () => ipcRenderer.invoke("settings:exportTo"),
-    importFrom: () => ipcRenderer.invoke("settings:importFrom"),
+    importPlan: () => ipcRenderer.invoke("settings:importPlan"),
+    importApply: (token) => ipcRenderer.invoke("settings:importApply", token),
+    importDrop: (token) => ipcRenderer.invoke("settings:importDrop", token),
     restore: (previous) => ipcRenderer.invoke("settings:restore", previous),
     onNotice(cb) {
       const on = (_e: unknown, notice: Notice) => cb(notice);
@@ -66,6 +68,12 @@ const bridge: KineticBridge = {
     setFullScreen: (on) => ipcRenderer.invoke("window:setFullScreen", on),
     isFullScreen: () => ipcRenderer.invoke("window:isFullScreen"),
     setTitle: (title) => ipcRenderer.invoke("window:setTitle", title),
+    setCloseHeld: (held) => ipcRenderer.invoke("window:setCloseHeld", held),
+    onCloseBlocked(cb) {
+      const on = () => cb();
+      ipcRenderer.on("window:closeBlocked", on);
+      return () => ipcRenderer.off("window:closeBlocked", on);
+    },
   },
   library: {
     safeZones: () => ipcRenderer.invoke("library:safeZones"),

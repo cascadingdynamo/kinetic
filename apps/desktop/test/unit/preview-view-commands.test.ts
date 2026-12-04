@@ -4,19 +4,33 @@
  * it is not (a closed panel stays closed).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { getCommands, matchShortcut, runCommand } from "../../src/ui/commands/registry.js";
+import {
+  availableCommands,
+  getCommands,
+  isAvailable,
+  matchShortcut,
+  runCommand,
+} from "../../src/ui/commands/registry.js";
+import { setOnScreenQuery } from "../../src/ui/panels/on-screen.js";
 import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
 import { setPreviewViewport } from "../../src/ui/panels/preview/viewport-handle.js";
 import { useStore } from "../../src/ui/store.js";
 
 const handle = () => ({ zoomBy: vi.fn(), stepBy: vi.fn() });
 let off: () => void = () => {};
+let offScreen: () => void = () => {};
+/** The panels on screen (a Preview in a background tab is not in it). */
+const shown = new Set<string>(["preview"]);
 beforeEach(() => {
+  shown.clear();
+  shown.add("preview");
+  offScreen = setOnScreenQuery((id) => shown.has(id));
   useStore.setState({ project: { durationFrames: 300, fps: 30 } as never });
   off = registerPlaybackCommands();
 });
 afterEach(() => {
   off();
+  offScreen();
   setPreviewViewport(null);
   useStore.setState({ project: null });
 });
@@ -94,11 +108,31 @@ describe("Preview zoom and pan commands", () => {
     }
   });
 
-  it("do nothing with no Preview on screen: it is not opened", () => {
+  it("do nothing while the Preview is not on screen (closed or a background tab): no entry, no key, nothing opens", async () => {
+    const h = handle();
+    setPreviewViewport(h);
     const byId = new Map(getCommands().map((c) => [c.id, c]));
-    for (const id of ["view.zoomIn", "view.zoomOut", ...PAN.map((p) => p[0])])
-      expect(byId.get(id)?.when?.(), id).toBe(false);
-    setPreviewViewport(handle());
-    expect(byId.get("view.zoomIn")?.when?.()).toBe(true);
+    const ids = ["view.zoomIn", "view.zoomOut", ...PAN.map((p) => p[0])];
+    for (const id of ids) expect(byId.get(id)?.needsPanel, id).toBe("preview");
+    for (const id of ids) expect(isAvailable(byId.get(id) as never), id).toBe(true);
+    shown.delete("preview"); // the Preview's tab is in the background
+    for (const id of ids) {
+      expect(isAvailable(byId.get(id) as never), id).toBe(false);
+      expect(availableCommands().map((c) => c.id)).not.toContain(id);
+      await runCommand(id);
+    }
+    const press = (key: string, ctrlKey = false) =>
+      matchShortcut({
+        key,
+        ctrlKey,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+      } as KeyboardEvent);
+    expect(press("=")).toBeUndefined();
+    expect(press("-")).toBeUndefined();
+    expect(press("ArrowLeft", true)).toBeUndefined();
+    expect(h.zoomBy).not.toHaveBeenCalled();
+    expect(h.stepBy).not.toHaveBeenCalled();
   });
 });

@@ -97,7 +97,7 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     keywords: ["timecode", "frames", "seconds", "ruler", "units"],
     applies: "live",
     agent: "allowed",
-    since: "0.10.0",
+    since: "0.11.0",
   }),
   defineSetting({
     id: "kinetic.layout.presets",
