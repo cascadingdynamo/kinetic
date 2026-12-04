@@ -2,7 +2,7 @@
  * Main's half of "Restart now" (`main/restart.ts`): how Kinetic starts again on each system and
  * build, and that everything is saved before the relaunch.
  */
-import { chmodSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { RESTART_EXIT as WRAPPER_RESTART_EXIT } from "../../bin/restart-exit.mjs
 import { whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { createRestart, RESTART_EXIT, relaunchPlan } from "../../src/main/restart.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
+import { StateStore } from "../../src/main/state.js";
 
 const base = {
   execPath: "/opt/Kinetic/kinetic",
@@ -206,6 +207,25 @@ describe("SettingsService.flushOrThrow (a restart's save)", () => {
           "kinetic.output.runsKept"
         ],
       ).toBe(20);
+    },
+  );
+
+  it.skipIf(noChmod)(
+    "a memory-only state: fine with nothing to save, an error once it holds a change",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "kinetic-restart-"));
+      temps.push(dir);
+      writeFileSync(join(dir, "state.json"), "{}");
+      chmodSync(join(dir, "state.json"), 0o000);
+      try {
+        const { store } = await StateStore.load(dir);
+        expect(store.flushSync()).toBe(true);
+        await store.update({ lastProject: "/p" });
+        expect(store.flushSync()).toBe(false);
+        expect(store.flushSync({ lastProject: "/q" })).toBe(false);
+      } finally {
+        chmodSync(join(dir, "state.json"), 0o644);
+      }
     },
   );
 });

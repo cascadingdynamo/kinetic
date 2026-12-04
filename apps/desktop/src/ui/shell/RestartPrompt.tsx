@@ -4,7 +4,7 @@
  * A small modal over the window (nothing behind it moves): which settings wait, that nothing is
  * lost, and Later or Restart Now. Later (also Esc and the X) leaves the restart to the user; the
  * badge stays while anything waits. Restart Now runs `app.restart`; while it saves the prompt
- * stays, busy (Saving…, nothing can be pressed, Esc does nothing) until the app exits, or closes
+ * stays, busy (Saving…, both buttons disabled, Esc and the X do nothing) until the app exits, or closes
  * with a toast if saving failed. Focus starts on Later, the safe choice. Kinetic never restarts on
  * its own. Its parts (title, text, two buttons) are a confirmation's, so it can move onto the
  * kit's shared confirmation dialog when that lands.

@@ -8,7 +8,7 @@
  * sits first on the right side (before the sandbox warning), which grows leftward, so its coming
  * and going never moves another item.
  */
-import { useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useOverlay } from "../commands/overlays.js";
 import type { KineticApi, Unregister } from "../extension-api/index.js";
 import { RestartIcon } from "../look/icons.js";
@@ -24,9 +24,13 @@ function RestartStatus() {
   // (the prompt says it when Settings closes); one made with neither open is (a value set back, an
   // agent's change).
   const overlay = useOverlay();
-  const said = useRef({ spoken: "", known: words });
-  if (overlay === "settings" || overlay === "restart") said.current.known = words;
-  else if (words !== said.current.known) said.current = { spoken: words, known: words };
+  const known = useRef(words);
+  const [spoken, setSpoken] = useState("");
+  useEffect(() => {
+    if (words === known.current) return;
+    known.current = words;
+    if (overlay !== "settings" && overlay !== "restart") setSpoken(words);
+  }, [words, overlay]);
   return (
     <span data-status="restart" data-count={pending.length > 0 ? pending.length : undefined}>
       {words !== "" && (
@@ -38,10 +42,11 @@ function RestartStatus() {
           badges={[<Badge key="restart" name="restart" tone="dim" icon={<RestartIcon />} />]}
         />
       )}
-      <Announce>{said.current.spoken}</Announce>
+      <Announce>{spoken}</Announce>
     </span>
   );
 }
+
 /** Registers the badge through `api` (owner "settings"), first on the right side. */
 export function registerRestartStatus(api: KineticApi): Unregister {
   return api.registerStatusItem({

@@ -257,6 +257,9 @@ describe("buttons", () => {
     expect(lint("button", "Saving…")).toEqual([]);
     expect(rules("button", "Saving Now…")).toEqual(["button-verb"]);
     expect(rules("button", "Saving")).toEqual(["button-verb"]);
+    // only the listed busy words
+    expect(rules("button", "Setting…")).toEqual(["button-verb"]);
+    expect(rules("button", "Pricing…")).toEqual(["button-verb"]);
     expect(rules("button", "Settings")).toEqual(["button-verb"]);
   });
 });

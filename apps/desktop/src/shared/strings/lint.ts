@@ -246,8 +246,11 @@ export const PROPER_NOUNS: readonly string[] = [
     (leaves a suggested action to the user). Each only alone. */
 export const STANDALONE_BUTTONS: readonly string[] = ["Done", "Later"];
 
-/** A button's first word. A word of STANDALONE_BUTTONS, or a busy word ("Saving…", one word in
-    -ing with the ellipsis, shown while the button's own action runs), is allowed only alone. */
+/** Busy words: a button's text while its own action runs. Each only alone; a new one is added
+    here, by name. */
+export const BUSY_WORDS: readonly string[] = ["Saving…"];
+
+/** A button's first word. A word of STANDALONE_BUTTONS or BUSY_WORDS is allowed only alone. */
 export const BUTTON_VERBS: readonly string[] = [
   "Open",
   "Close",
@@ -602,7 +605,7 @@ function rawFindings(key: string, entry: StringEntry, names: readonly string[]):
       add("button-verb", `never "${firstWord}": name the action (verb + object)`);
     else if (STANDALONE_BUTTONS.includes(firstWord)) {
       if (words.length > 1) add("button-verb", `"${firstWord}" stands alone`);
-    } else if (/^[A-Z][a-z]+ing…$/.test(words[0] ?? "")) {
+    } else if (BUSY_WORDS.includes(words[0] ?? "")) {
       if (words.length > 1) add("button-verb", `a busy word ("${words[0]}") stands alone`);
     } else if (!BUTTON_VERBS.includes(firstWord))
       add("button-verb", `"${firstWord}" is not a button verb (BUTTON_VERBS)`);
