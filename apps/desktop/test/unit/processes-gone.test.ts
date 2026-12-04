@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { describe, expect, it } from "vitest";
 import { processesGone } from "../integration/electron-harness.js";
 
@@ -12,8 +13,13 @@ describe("processesGone", () => {
 
   it("waits for a process that is still ending", async () => {
     const c = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300)"]);
-    await processesGone([c.pid ?? -1], 5000);
-    expect(c.exitCode !== null || c.signalCode !== null).toBe(true);
+    const pid = c.pid ?? -1;
+    await processesGone([pid], 5000);
+    // the pid is gone from the system; Node's own `exit` for it may come a moment later (on
+    // Windows it often does), so the test asks the system, then waits for that event if it
+    // hasn't come yet (the test's timeout bounds it)
+    expect(() => process.kill(pid, 0)).toThrow();
+    if (c.exitCode === null && c.signalCode === null) await once(c, "exit");
   });
 
   it("fails naming a process that outlives the bound", async () => {
