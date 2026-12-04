@@ -86,6 +86,8 @@ export function setFocusFallback(f: () => boolean): () => void {
  */
 export function giveFocusBack(el: unknown, how?: Modality): boolean {
   if (restoreFocus(el, how)) {
+    unwatchParked();
+    unwatchParked = () => {};
     parked = null;
     return true;
   }

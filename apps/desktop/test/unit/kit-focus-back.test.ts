@@ -151,6 +151,18 @@ describe("giveFocusBack", () => {
     expect(isParkedFocus(null)).toBe(false);
   });
 
+  it("a restore that works stops watching the parked focus", () => {
+    const region = new FakeEl();
+    offs.push(setFocusFallback(() => (region.focus(), true)));
+    giveFocusBack(null);
+    expect(region.listening("focusout")).toBe(1);
+    // the region goes from the page without a focus event (removed), then a restore works
+    region.isConnected = false;
+    doc.activeElement = doc.body;
+    expect(giveFocusBack(new FakeEl())).toBe(true);
+    expect(region.listening("focusout")).toBe(0);
+  });
+
   it("a parked focus stops being parked when it leaves that element", () => {
     const region = new FakeEl();
     offs.push(setFocusFallback(() => (region.focus(), true)));
