@@ -5,8 +5,9 @@
  *
  * Zoom: Fit (the default) or a scale where 100% is one video pixel per screen pixel, on the kit
  * Viewport: Ctrl+wheel and a trackpad or touch pinch zoom around the pointer; a two-finger scroll
- * or the wheel pans, and so does dragging when the picture is bigger than the panel. Double-click
- * goes back to Fit. F shows the panel alone, full screen; Esc puts it back.
+ * or the wheel pans, and so does dragging (left or middle button) when the picture is bigger than
+ * the panel. Double-click goes back to Fit. The keyboard has the View commands (Zoom In and Out,
+ * Pan). F shows the panel alone, full screen; Esc puts it back.
  */
 import "./preview.css";
 import { useEffect, useRef } from "react";
@@ -24,6 +25,7 @@ import { useVideoSize } from "./format.js";
 import { attachCanvas, usePreviewUi } from "./playback.js";
 import { SafeZonesOverlay } from "./SafeZones.js";
 import { Transport } from "./Transport.js";
+import { setPreviewViewport } from "./viewport-handle.js";
 
 /** The zoom gestures' limits, as the store writes a zoom (1 = 100%). */
 const MIN_ZOOM = 0.1;
@@ -56,8 +58,9 @@ function PreviewBody({ full }: { full: boolean }) {
     return c ? attachCanvas(c) : undefined;
   }, []);
 
-  // The zoom is the store's (100% is one video pixel per device pixel); the kit Viewport works
-  // in CSS pixels, so it takes and gives the zoom divided by the device pixel ratio.
+  // The zoom and the pan are the store's (100% is one video pixel per device pixel); the kit
+  // Viewport works in CSS pixels, so it takes and gives the zoom divided by the device pixel ratio.
+  const center = useStore((s) => s.view.center);
   const dpr = window.devicePixelRatio || 1;
   const view = useViewport({
     axis: "xy",
@@ -65,8 +68,14 @@ function PreviewBody({ full }: { full: boolean }) {
     max: MAX_ZOOM / dpr,
     content: { w: width, h: height },
     scale: zoom === "fit" ? "fit" : zoom / dpr,
-    onScale: (s) => useStore.getState().setZoom(s * dpr),
+    onScale: (s) => useStore.getState().setZoom(s === "fit" ? "fit" : s * dpr),
+    center,
+    onCenter: (c) => useStore.getState().setCenter(c),
+    leftDrag: true,
   });
+  // The View commands' zoom and keyboard pan reach this viewport while it is on screen.
+  const { zoomBy, stepBy } = view;
+  useEffect(() => setPreviewViewport({ zoomBy, stepBy }), [zoomBy, stepBy]);
   const stageW = Math.round(width * view.scale);
   const stageH = Math.round(height * view.scale);
 
@@ -77,11 +86,7 @@ function PreviewBody({ full }: { full: boolean }) {
       {...(full ? { "data-preview-full": "" } : {})}
     >
       <div className="k-preview-area">
-        <Viewport
-          view={view}
-          className="k-preview-viewport"
-          onDoubleClick={() => useStore.getState().setZoom("fit")}
-        >
+        <Viewport view={view} className="k-preview-viewport" onDoubleClick={view.fit}>
           <div className="k-preview-stage" style={{ width: stageW, height: stageH }}>
             <canvas
               ref={canvas}

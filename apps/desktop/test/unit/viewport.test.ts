@@ -6,12 +6,16 @@ import { describe, expect, it, vi } from "vitest";
 import { wireScrub } from "../../src/ui/look/kit/number-scrub.js";
 import {
   canPan,
+  centerOf,
   clampView,
   fitScale,
   fitView,
   panView,
   pinchView,
+  pressPans,
+  stepView,
   type View,
+  viewAt,
   WHEEL_LINE_PX,
   wheelIntent,
   zoomScale,
@@ -168,9 +172,18 @@ describe("wheelIntent: what a wheel event means", () => {
     const z8 = eight && "zoom" in eight ? eight.zoom : 0;
     expect(z8).toBeCloseTo(z1 ** 8, 6);
   });
-  it("a pinch's small deltas follow the fingers: e^(-deltaY/100), as Chromium makes them", () => {
-    const pinch = wheelIntent(ev({ deltaY: -8, ctrlKey: true }), "xy", port);
-    expect(pinch && "zoom" in pinch ? pinch.zoom : 0).toBeCloseTo(Math.exp(0.08), 9);
+  it("a notch zooms the same on any mouse: small deltas add up to the same zoom", () => {
+    const zoomOf = (deltas: number[]) =>
+      deltas.reduce((z, d) => {
+        const w = wheelIntent(ev({ deltaY: d, ctrlKey: true }), "xy", port);
+        return z * (w && "zoom" in w ? w.zoom : Number.NaN);
+      }, 1);
+    const notch = zoomOf([-120]);
+    // a high-resolution wheel: eight eighths, sixteen fractional sixteenths, uneven pieces
+    expect(zoomOf(Array(8).fill(-15))).toBeCloseTo(notch, 9);
+    expect(zoomOf(Array(16).fill(-7.5))).toBeCloseTo(notch, 9);
+    expect(zoomOf([-0.4, -33.3, -50, -36.3])).toBeCloseTo(notch, 9);
+    expect(zoomOf([60, 60])).toBeCloseTo(1 / notch, 9);
   });
   it("a two-finger scroll or plain wheel pans, the content following the fingers", () => {
     expect(wheelIntent(ev({ deltaX: 4, deltaY: -6 }), "xy", port)).toEqual({
@@ -193,6 +206,18 @@ describe("wheelIntent: what a wheel event means", () => {
     expect(wheelIntent(ev({ deltaX: 12, deltaY: 3 }), "x", port)).toEqual({
       pan: { x: -12, y: 0 },
     });
+  });
+  it("nothing to pan to means null: no preventDefault, no re-render", () => {
+    const none = { x: false, y: false };
+    expect(wheelIntent(ev({ deltaX: 4, deltaY: -6 }), "xy", port, none)).toBeNull();
+    // only the axis that can move moves
+    expect(wheelIntent(ev({ deltaX: 4, deltaY: -6 }), "xy", port, { x: false, y: true })).toEqual({
+      pan: { x: 0, y: 6 },
+    });
+    expect(wheelIntent(ev({ deltaY: -6 }), "xy", port, { x: true, y: false })).toBeNull();
+    // a zoom does not need room to pan
+    const z = wheelIntent(ev({ deltaY: -6, ctrlKey: true }), "xy", port, none);
+    expect(z && "zoom" in z).toBe(true);
   });
   it("no movement means nothing", () => {
     expect(wheelIntent(ev({}), "xy", port)).toBeNull();
@@ -231,5 +256,67 @@ describe("the pan drag shares the scrub gesture (wireScrub)", () => {
       }),
     );
     expect(pan.move).toHaveBeenCalledWith(12, expect.anything(), 34);
+  });
+});
+
+describe("pressPans: which press starts a pan drag", () => {
+  const press = (o: Partial<Parameters<typeof pressPans>[0]> = {}) =>
+    pressPans({
+      pointerType: "mouse",
+      button: 0,
+      defaultPrevented: false,
+      noDrag: false,
+      leftDrag: true,
+      ...o,
+    });
+  it("the middle button always pans; the left one only where the caller turns it on", () => {
+    expect(press({ button: 1, leftDrag: false })).toBe(true);
+    expect(press({ button: 0, leftDrag: false })).toBe(false);
+    expect(press({ button: 0 })).toBe(true);
+    expect(press({ button: 2 })).toBe(false);
+  });
+  it("touch and pen pan as the left button does", () => {
+    expect(press({ pointerType: "touch" })).toBe(true);
+    expect(press({ pointerType: "pen", leftDrag: false })).toBe(false);
+  });
+  it("an inner part can claim the press: handled first, or inside [data-viewport-nodrag]", () => {
+    expect(press({ defaultPrevented: true })).toBe(false);
+    expect(press({ noDrag: true })).toBe(false);
+    expect(press({ button: 1, noDrag: true })).toBe(false);
+  });
+});
+
+describe("viewAt and centerOf: the pan kept as the content point at the box's centre", () => {
+  it("null is the content's centre; a point stays at the box's centre at any scale", () => {
+    const v = viewAt(1, null, port, video, "xy");
+    expect(centerOf(v, port)).toEqual({ x: 960, y: 540 });
+    const at = viewAt(2, { x: 500, y: 300 }, port, video, "xy");
+    expect(screenOf(at, { x: 500, y: 300 })).toEqual({ x: 400, y: 300 });
+  });
+  it("survives a resize: the same point is at the new centre", () => {
+    const wide = { w: 1000, h: 700 };
+    const at = viewAt(2, { x: 500, y: 300 }, wide, video, "xy");
+    expect(screenOf(at, { x: 500, y: 300 })).toEqual({ x: 500, y: 350 });
+  });
+  it("keeps the pan limits: a centre too near an edge is clamped", () => {
+    const at = viewAt(1, { x: 0, y: 0 }, port, video, "xy");
+    expect(at.offset).toEqual({ x: 0, y: 0 });
+  });
+  it("round-trips through centerOf", () => {
+    const v = clampView({ scale: 1.5, offset: { x: -700, y: -300 } }, port, video, "xy");
+    expect(viewAt(1.5, centerOf(v, port), port, video, "xy")).toEqual(v);
+  });
+});
+
+describe("stepView: keyboard pan by parts of the box", () => {
+  it("a quarter of the box: right shows what is to the right (the content moves left)", () => {
+    const v: View = { scale: 1, offset: { x: -500, y: -200 } };
+    expect(stepView(v, 0.25, 0, port, "xy").offset).toEqual({ x: -700, y: -200 });
+    expect(stepView(v, 0, -0.25, port, "xy").offset).toEqual({ x: -500, y: -50 });
+    expect(stepView(v, 1, 0, port, "xy").offset).toEqual({ x: -1300, y: -200 });
+  });
+  it("on axis x, up and down do nothing", () => {
+    const v: View = { scale: 1, offset: { x: -500, y: 0 } };
+    expect(stepView(v, 0, 1, port, "x").offset).toEqual({ x: -500, y: 0 });
   });
 });

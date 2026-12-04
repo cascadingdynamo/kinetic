@@ -204,6 +204,36 @@ describe("preview zoom and pan (kit Viewport)", () => {
     const kept = await look();
     expect(kept.stage.x).toBeCloseTo(panned.stage.x - 50 / k, 0);
 
+    // the middle button drags to pan too
+    a.input({ type: "mouseDown", x: wx, y: wy, button: "middle", clickCount: 1 });
+    a.input({ type: "mouseMove", x: wx + 30, y: wy, modifiers: ["middlebuttondown"] });
+    a.input({ type: "mouseMove", x: wx + 40, y: wy + 10, modifiers: ["middlebuttondown"] });
+    a.input({ type: "mouseUp", x: wx + 40, y: wy + 10, button: "middle", clickCount: 1 });
+    await a.settle();
+    const middle = await look();
+    expect(middle.stage.x).toBeCloseTo(kept.stage.x + 40 / k, 0);
+    expect(middle.stage.y).toBeCloseTo(kept.stage.y + 10 / k, 0);
+
+    // an inner part inside [data-viewport-nodrag] keeps its presses: no pan, no Fit
+    await a.ui(`(() => {
+      const d = document.createElement("div");
+      d.dataset.viewportNodrag = "";
+      d.dataset.testNodrag = "";
+      d.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%";
+      document.querySelector("[data-preview-canvas]").parentElement.append(d);
+      return 0;
+    })()`);
+    await a.drag([wx, wy], [wx + 70, wy + 30]);
+    for (const n of [1, 2]) {
+      a.input({ type: "mouseDown", x: wx, y: wy, button: "left", clickCount: n });
+      a.input({ type: "mouseUp", x: wx, y: wy, button: "left", clickCount: n });
+    }
+    await a.settle();
+    const kept2 = await look();
+    expect(kept2.zoom).toBe(middle.zoom);
+    expect([kept2.stage.x, kept2.stage.y]).toEqual([middle.stage.x, middle.stage.y]);
+    await a.ui(`(document.querySelector("[data-test-nodrag]").remove(), 0)`);
+
     // double-click goes back to Fit, the picture where it was at the start
     a.input({ type: "mouseDown", x: wx, y: wy, button: "left", clickCount: 1 });
     a.input({ type: "mouseUp", x: wx, y: wy, button: "left", clickCount: 1 });
@@ -213,6 +243,70 @@ describe("preview zoom and pan (kit Viewport)", () => {
     const fitted = await look();
     expect(fitted.zoom).toBe("fit");
     expect(fitted.stage).toEqual(at.stage);
+    expect(await a.errors()).toEqual([]);
+  });
+
+  // WCAG 2.1.1 / 2.5.7: everything the pointer does, the keyboard does through View commands
+  it("a keyboard-only user zooms with = and - and reaches every corner at 400% (Ctrl+arrows)", async () => {
+    live ??= await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    const a = live;
+    await a.waitFor(
+      `document.querySelector("[data-preview-canvas]")?.getBoundingClientRect().width > 0`,
+    );
+    const look = async () => (await a.ui(LOOK)) as Look;
+    const key = (keyCode: string, modifiers: ("control" | "shift")[] = []) => {
+      a.input({ type: "keyDown", keyCode, modifiers });
+      a.input({ type: "keyUp", keyCode, modifiers });
+    };
+    // nothing focused that takes keys: the keys are the app's
+    await a.ui(`(document.activeElement?.blur?.(), 0)`);
+    await a.ui(`(window.__kineticPreview.store.getState().setZoom("fit"), 0)`);
+    await a.settle();
+    const fit = await look();
+
+    // = zooms in one notch at the centre, - back out
+    key("=");
+    await a.settle();
+    const zin = await look();
+    expect(typeof zin.zoom).toBe("number");
+    expect(zin.stage.w / fit.stage.w).toBeCloseTo(Math.exp(0.25), 1);
+    key("-");
+    await a.settle();
+    expect((await look()).stage.w).toBeCloseTo(fit.stage.w, -1);
+
+    await a.ui(`(window.__kineticPreview.store.getState().setZoom(4), 0)`);
+    await a.settle();
+    const big = await look();
+    expect(big.stage.w).toBeGreaterThan(big.port.w * 2);
+
+    // one Ctrl+arrow is a quarter of the panel
+    key("Right", ["control"]);
+    await a.settle();
+    const quarter = await look();
+    // within a pixel: the place snaps to device pixels
+    expect(Math.abs(quarter.stage.x - (big.stage.x - big.port.w / 4))).toBeLessThanOrEqual(1);
+
+    // Ctrl+Shift+arrows a whole panel at a time, until each corner is in view
+    const corner = async (h: "Left" | "Right", v: "Up" | "Down") => {
+      // a 9:16 picture at 400% is about 19 panels tall here
+      for (let i = 0; i < 30; i++) {
+        key(h, ["control", "shift"]);
+        key(v, ["control", "shift"]);
+      }
+      await a.settle();
+      const c = await look();
+      const edgeX =
+        h === "Left" ? c.stage.x - c.port.x : c.stage.x + c.stage.w - (c.port.x + c.port.w);
+      const edgeY =
+        v === "Up" ? c.stage.y - c.port.y : c.stage.y + c.stage.h - (c.port.y + c.port.h);
+      expect(Math.abs(edgeX), `${h} ${v}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(edgeY), `${h} ${v}`).toBeLessThanOrEqual(1);
+      expect(c.zoom).toBe(4);
+    };
+    await corner("Left", "Up");
+    await corner("Right", "Up");
+    await corner("Right", "Down");
+    await corner("Left", "Down");
     expect(await a.errors()).toEqual([]);
   });
 });

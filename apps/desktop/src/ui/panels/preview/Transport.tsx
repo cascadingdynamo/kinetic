@@ -5,7 +5,15 @@
  * mouse click, so Space after clicking one still plays (Tab still reaches them).
  */
 
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { SAFE_ZONES_SHOW_OPTIONAL_ID } from "../../../shared/settings/core.js";
 import { currentLocale, t, type UiText, userText } from "../../../shared/strings/index.js";
 import {
@@ -32,8 +40,10 @@ import {
 } from "../../look/icons.js";
 import { IconButton } from "../../look/kit/IconButton.js";
 import { InlineNumber, type InlineNumberHandle } from "../../look/kit/InlineNumber.js";
+import { keyName } from "../../look/kit/key-names.js";
 import { Menu, type MenuEntry } from "../../look/kit/Menu.js";
 import { Scrubber } from "../../look/kit/Scrubber.js";
+import { Tooltip } from "../../look/kit/Tooltip.js";
 import type { Text } from "../../look/kit/text.js";
 import { Announce } from "../../look/kit/VisuallyHidden.js";
 import type { ZoneApp } from "../../safe-zones/apps.js";
@@ -235,6 +245,7 @@ function FrameReadout({
  */
 function MenuButton({
   label,
+  tip,
   children,
   text,
   caption,
@@ -245,6 +256,8 @@ function MenuButton({
   onOpenChange,
 }: {
   label: UiText<"aria">;
+  /** A tooltip that says more than the name (the zoom's gesture); default: the name. */
+  tip?: Text<"tooltip">;
   items: MenuEntry[];
   pressed?: boolean;
   width?: "chooser";
@@ -293,23 +306,31 @@ function MenuButton({
     text === undefined
       ? { icon: children, ...(caption === undefined ? {} : { caption }) }
       : { text };
+  const common = {
+    ...look,
+    label,
+    "aria-haspopup": "menu" as const,
+    "aria-expanded": at !== null,
+    on: pressed === true,
+    "aria-busy": busy || undefined,
+    onMouseDown: keepFocus,
+    onClick: (e: ReactMouseEvent<HTMLButtonElement>) => void open(e.currentTarget),
+    onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+      if (e.key !== "ArrowUp" || at) return;
+      e.preventDefault();
+      void open(e.currentTarget);
+    },
+  };
   return (
     <>
-      <IconButton
-        {...look}
-        label={label}
-        aria-haspopup="menu"
-        aria-expanded={at !== null}
-        on={pressed === true}
-        aria-busy={busy || undefined}
-        onMouseDown={keepFocus}
-        onClick={(e) => void open(e.currentTarget)}
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowUp" || at) return;
-          e.preventDefault();
-          void open(e.currentTarget);
-        }}
-      />
+      {tip ? (
+        // the tip says more than the name: its own tooltip, the button's name unchanged
+        <Tooltip title={tip}>
+          <IconButton {...common} tooltip={false} />
+        </Tooltip>
+      ) : (
+        <IconButton {...common} />
+      )}
       {at && (
         <Menu
           at={at}
@@ -428,6 +449,7 @@ export function Transport({ fitScale }: { fitScale: number }) {
           </MenuButton>
           <MenuButton
             label={t("preview.zoom")}
+            tip={t("preview.zoom.tip", { ctrl: keyName("Ctrl") })}
             items={zoomItems}
             text={zoom === "fit" ? t("preview.zoom.fitValue") : percent(zoomPct / 100)}
           />

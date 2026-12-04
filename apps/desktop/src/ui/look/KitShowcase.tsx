@@ -2,14 +2,7 @@
  * The kit on one page (shown at `#kit`), for reviewing the look with the owner and for screenshot
  * checks at 1280x800 and 4K. Not a product screen.
  */
-import {
-  type CSSProperties,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
+import { type CSSProperties, type ReactNode, useCallback, useRef, useState } from "react";
 import { userText } from "../../shared/strings/index.js";
 import {
   AlertIcon,
@@ -103,20 +96,28 @@ export function KitStatus() {
   );
 }
 
-/** A Viewport over a 16:9 sheet of squares, at 100% (drag to pan, Ctrl+wheel to zoom). */
+/**
+ * A Viewport over a sheet of 16 by 9 units (`--k-kit-viewport-unit` each at scale 1). It starts
+ * at 32 pixels a unit, bigger than its box, so there is something to drag, wheel or pinch to;
+ * double-click fits it. The view is
+ * the demo's own state: the Viewport is always controlled.
+ */
 function ViewportDemo() {
-  const view = useViewport({ axis: "xy", min: 0.25, max: 4, content: { w: 16, h: 9 } });
-  // starts at four times fit once measured, so there is something to pan to
-  const measured = view.size.w > 0;
-  const { setScale, fitScale } = view;
-  const started = useRef(false);
-  useEffect(() => {
-    if (!measured || started.current) return;
-    started.current = true;
-    setScale(fitScale * 4);
-  }, [measured, setScale, fitScale]);
+  const [scale, setScale] = useState<number | "fit">(32);
+  const [center, setCenter] = useState<{ x: number; y: number } | null>(null);
+  const view = useViewport({
+    axis: "xy",
+    min: 2,
+    max: 64,
+    content: { w: 16, h: 9 },
+    scale,
+    onScale: setScale,
+    center,
+    onCenter: setCenter,
+    leftDrag: true,
+  });
   return (
-    <Viewport view={view} className="k-kit-viewport" onDoubleClick={() => view.fit()}>
+    <Viewport view={view} className="k-kit-viewport" onDoubleClick={view.fit}>
       <div
         className="k-kit-viewport-sheet"
         style={{ "--k-kit-vp-unit": view.scale } as CSSProperties}

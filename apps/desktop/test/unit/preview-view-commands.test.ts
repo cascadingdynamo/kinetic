@@ -1,0 +1,77 @@
+/**
+ * The Preview's view commands (panels/preview/commands.ts): zoom in and out and keyboard pan,
+ * each through the Preview's viewport while it is on screen (viewport-handle.ts), nothing when
+ * it is not (a closed panel stays closed).
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getCommands, runCommand } from "../../src/ui/commands/registry.js";
+import { registerPlaybackCommands } from "../../src/ui/panels/preview/commands.js";
+import { setPreviewViewport } from "../../src/ui/panels/preview/viewport-handle.js";
+import { useStore } from "../../src/ui/store.js";
+
+const handle = () => ({ zoomBy: vi.fn(), stepBy: vi.fn() });
+let off: () => void = () => {};
+beforeEach(() => {
+  useStore.setState({ project: { durationFrames: 300, fps: 30 } as never });
+  off = registerPlaybackCommands();
+});
+afterEach(() => {
+  off();
+  setPreviewViewport(null);
+  useStore.setState({ project: null });
+});
+
+const PAN: [string, string, number, number][] = [
+  ["view.panLeft", "Ctrl+ArrowLeft", -0.25, 0],
+  ["view.panRight", "Ctrl+ArrowRight", 0.25, 0],
+  ["view.panUp", "Ctrl+ArrowUp", 0, -0.25],
+  ["view.panDown", "Ctrl+ArrowDown", 0, 0.25],
+  ["view.panLeftPage", "Ctrl+Shift+ArrowLeft", -1, 0],
+  ["view.panRightPage", "Ctrl+Shift+ArrowRight", 1, 0],
+  ["view.panUpPage", "Ctrl+Shift+ArrowUp", 0, -1],
+  ["view.panDownPage", "Ctrl+Shift+ArrowDown", 0, 1],
+];
+
+describe("Preview zoom and pan commands", () => {
+  it("are View commands with their keys; the quarter steps and the zooms are in the menu", () => {
+    const byId = new Map(getCommands().map((c) => [c.id, c]));
+    expect(byId.get("view.zoomIn")?.shortcut).toBe("=");
+    expect(byId.get("view.zoomOut")?.shortcut).toBe("-");
+    for (const [id, key] of PAN) {
+      const c = byId.get(id);
+      expect(c?.category, id).toBe("View");
+      expect(c?.shortcut, id).toBe(key);
+      expect(c?.repeat, id).toBe(true);
+      expect(c?.menu, id).toBe(id.endsWith("Page") ? false : undefined);
+    }
+    expect(byId.get("view.zoomIn")?.menu).toBeUndefined();
+  });
+
+  it("pan by a quarter of the panel, Shift by a whole one", async () => {
+    const h = handle();
+    setPreviewViewport(h);
+    for (const [id, , fx, fy] of PAN) {
+      h.stepBy.mockClear();
+      await runCommand(id);
+      expect(h.stepBy, id).toHaveBeenCalledWith(fx, fy);
+    }
+  });
+
+  it("zoom in and out by one Ctrl+wheel notch, at the centre", async () => {
+    const h = handle();
+    setPreviewViewport(h);
+    await runCommand("view.zoomIn");
+    await runCommand("view.zoomOut");
+    const [[zin], [zout]] = h.zoomBy.mock.calls as [[number], [number]];
+    expect(zin).toBeCloseTo(Math.exp(0.25), 9);
+    expect(zout).toBeCloseTo(Math.exp(-0.25), 9);
+  });
+
+  it("do nothing with no Preview on screen: it is not opened", () => {
+    const byId = new Map(getCommands().map((c) => [c.id, c]));
+    for (const id of ["view.zoomIn", "view.zoomOut", ...PAN.map((p) => p[0])])
+      expect(byId.get(id)?.when?.(), id).toBe(false);
+    setPreviewViewport(handle());
+    expect(byId.get("view.zoomIn")?.when?.()).toBe(true);
+  });
+});

@@ -985,30 +985,6 @@ textarea {
 /* A time ruler (look page option D): labels on top, ticks along the bottom, an accent playhead
    with a triangle, and brackets for the in and out points with what lies outside dimmed. Every
    part sits in the ruler's fixed box: no value, range or format moves anything. */
-/* ---- Viewport (Viewport.tsx): pan and zoom over content; the content sits at the view's offset ---- */
-.k-viewport {
-  position: relative;
-  overflow: hidden;
-  /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
-  touch-action: none;
-}
-.k-viewport--x {
-  touch-action: pan-y;
-}
-.k-viewport--pannable {
-  cursor: grab;
-}
-.k-viewport--panning {
-  cursor: grabbing;
-}
-.k-viewport-content {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: max-content;
-  transform-origin: 0 0;
-}
-
 .k-scrubber {
   position: relative;
   height: var(--k-scrubber-h);
@@ -1150,6 +1126,31 @@ textarea {
 .k-scrubber--dragging,
 .k-scrubber--dragging .k-scrubber-ruler {
   cursor: ew-resize;
+}
+
+/* ---------- Viewport (look/kit/Viewport.tsx) ---------- */
+/* Pan and zoom over content; the content layer sits at the view's offset. */
+.k-viewport {
+  position: relative;
+  overflow: hidden;
+  /* the viewport has every pointer gesture; on axis x a vertical touch scroll stays the page's */
+  touch-action: none;
+}
+.k-viewport--x {
+  touch-action: pan-y;
+}
+.k-viewport--grab {
+  cursor: grab;
+}
+.k-viewport--panning {
+  cursor: grabbing;
+}
+.k-viewport-content {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  transform-origin: 0 0;
 }
 
 /* ---------- SegmentedControl ---------- */

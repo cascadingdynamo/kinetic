@@ -185,3 +185,18 @@ describe("store", () => {
     expect(s().playback.frame).toBe(0);
   });
 });
+
+describe("the Preview's view: zoom and pan", () => {
+  it("keeps the pan as the content point at the box's centre, null when centred", () => {
+    expect(useStore.getState().view.center).toBeNull();
+    useStore.getState().setZoom(4);
+    useStore.getState().setCenter({ x: 100, y: 200 });
+    expect(useStore.getState().view).toMatchObject({ zoom: 4, center: { x: 100, y: 200 } });
+  });
+  it("Fit drops the pan: the next zoom starts from the centre", () => {
+    useStore.getState().setZoom(4);
+    useStore.getState().setCenter({ x: 100, y: 200 });
+    useStore.getState().setZoom("fit");
+    expect(useStore.getState().view).toMatchObject({ zoom: "fit", center: null });
+  });
+});

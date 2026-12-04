@@ -4,10 +4,12 @@
  */
 import { t } from "../../../shared/strings/index.js";
 import { type Command, registerCommand } from "../../commands/registry.js";
+import { NOTCH_ZOOM } from "../../look/kit/viewport-math.js";
 import { useStore } from "../../store.js";
 import { requestFrameEdit } from "./frame-edit.js";
 import { getPreviewUi, setPreviewFull } from "./playback.js";
 import { registerSafeZoneCommands } from "./safe-zones.js";
+import { type PreviewViewport, previewViewport } from "./viewport-handle.js";
 
 const s = () => useStore.getState();
 const hasProject = () => s().project !== null;
@@ -193,6 +195,7 @@ export function registerPlaybackCommands(): () => void {
       category: "View",
       run: () => s().setZoom(1),
     },
+    ...viewportCommands(),
   ];
   const offs = defs.map((d) => registerCommand(withProject(d)));
   const offSafeZones = registerSafeZoneCommands();
@@ -200,6 +203,86 @@ export function registerPlaybackCommands(): () => void {
     offSafeZones();
     for (const off of offs) off();
   };
+}
+
+/**
+ * Zoom In and Out (one Ctrl+wheel notch, at the centre) and keyboard pan (a quarter of the
+ * panel, Shift a whole one; WCAG 2.1.1 and 2.5.7: everything a drag or the wheel does), through
+ * the Preview's viewport while it is on screen. Keys: = and - zoom (free; Ctrl+= is left to the
+ * system's sense of page zoom), Ctrl+arrows pan (the bare arrows step frames, Alt is never used).
+ * The whole-panel steps stay out of the menu (the palette and the shortcut list have them).
+ */
+function viewportCommands(): Command[] {
+  const on = () => previewViewport() !== null;
+  const def = (
+    id: string,
+    title: () => string,
+    shortcut: string,
+    run: (v: PreviewViewport) => void,
+    inMenu = true,
+  ): Command => ({
+    id,
+    get title() {
+      return title();
+    },
+    category: "View",
+    shortcut,
+    repeat: true,
+    ...(inMenu ? {} : { menu: false as const }),
+    when: on,
+    run: () => {
+      const v = previewViewport();
+      if (v) run(v);
+    },
+  });
+  const pan = (fx: number, fy: number) => (v: PreviewViewport) => v.stepBy(fx, fy);
+  const q = 0.25;
+  return [
+    def(
+      "view.zoomIn",
+      () => t("command.view.zoomIn"),
+      "=",
+      (v) => v.zoomBy(NOTCH_ZOOM),
+    ),
+    def(
+      "view.zoomOut",
+      () => t("command.view.zoomOut"),
+      "-",
+      (v) => v.zoomBy(1 / NOTCH_ZOOM),
+    ),
+    def("view.panLeft", () => t("command.view.panLeft"), "Ctrl+ArrowLeft", pan(-q, 0)),
+    def("view.panRight", () => t("command.view.panRight"), "Ctrl+ArrowRight", pan(q, 0)),
+    def("view.panUp", () => t("command.view.panUp"), "Ctrl+ArrowUp", pan(0, -q)),
+    def("view.panDown", () => t("command.view.panDown"), "Ctrl+ArrowDown", pan(0, q)),
+    def(
+      "view.panLeftPage",
+      () => t("command.view.panLeftPage"),
+      "Ctrl+Shift+ArrowLeft",
+      pan(-1, 0),
+      false,
+    ),
+    def(
+      "view.panRightPage",
+      () => t("command.view.panRightPage"),
+      "Ctrl+Shift+ArrowRight",
+      pan(1, 0),
+      false,
+    ),
+    def(
+      "view.panUpPage",
+      () => t("command.view.panUpPage"),
+      "Ctrl+Shift+ArrowUp",
+      pan(0, -1),
+      false,
+    ),
+    def(
+      "view.panDownPage",
+      () => t("command.view.panDownPage"),
+      "Ctrl+Shift+ArrowDown",
+      pan(0, 1),
+      false,
+    ),
+  ];
 }
 
 /** Every preview command needs an open project. */

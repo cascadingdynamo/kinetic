@@ -1,41 +1,52 @@
 /**
  * The kit Viewport: pan and zoom over content bigger or smaller than its box, shared by the
- * Preview (axis "xy") and, later, the Timeline (axis "x"). `useViewport` holds the view and the
- * gestures; `<Viewport>` is the surface that takes them and places its children at the view's
- * offset (the children size themselves at the view's scale).
+ * Preview (axis "xy") and, later, the Timeline (axis "x"). `useViewport` turns the caller's view
+ * (a scale and a pan) and the gestures into an offset; `<Viewport>` is the surface that takes the
+ * gestures and places its children at that offset (the children size themselves at the scale).
  *
- * Gestures: Ctrl+wheel and a trackpad pinch (Chromium sends it as a Ctrl+wheel) zoom around the
- * pointer; a two-finger scroll or a plain wheel pans (Shift+wheel sideways); dragging pans when
- * the content is bigger than the box; two touch fingers pinch and pan at once. A drag is one
- * gesture through `wireScrub`: Esc, a lost pointer or unmounting put the view back where the
- * drag started. No keys: zoom keys are commands (the command registry) that set the scale, and
- * Space is never taken (the owner's Space rule: no Space-drag pan).
+ * The view is the caller's, always (controlled): `scale` (a number, or "fit": follow the box) with
+ * `onScale`, and `center`, the content point at the box's centre (null: the content's centre, so
+ * a pan survives a resize) with `onCenter`. The Preview keeps both in the store.
  *
- * The scale is the viewport's own, or the caller's (`scale` + `onScale`, a store value such as
- * the Preview's zoom); `"fit"` follows the box. Fit leaves `--k-viewport-pad` around the content.
+ * Gestures (the owner's wheel rule, 2026-12-03): Ctrl+wheel and a trackpad pinch (Chromium sends
+ * it as a Ctrl+wheel) zoom around the pointer; a plain wheel or two-finger scroll pans (Shift+wheel
+ * sideways); the middle button drags to pan, and so does the left one (touch, pen) where the caller
+ * turns `leftDrag` on; two touch fingers pinch and pan at once. A drag is one gesture through
+ * `wireScrub`: Esc, a lost pointer or unmounting put the view back where the drag started. An
+ * inner part keeps a press (and a double-click) for itself by handling it first
+ * (preventDefault) or by sitting inside `[data-viewport-nodrag]`.
+ *
+ * No keys: the caller's commands call `zoomBy` and `stepBy` (the command registry holds the keys),
+ * and Space is never taken (the owner's Space rule: no Space-drag pan). Fit leaves
+ * `--k-viewport-pad` around the content, read with the box's size (on mount and on resize).
  */
 import {
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type PointerEvent as ReactPointerEvent,
   useCallback,
   useEffect,
-  useReducer,
   useRef,
   useState,
 } from "react";
 import { wireScrub } from "./number-scrub.js";
 import {
   type Axis,
-  anchored,
   canPan,
+  centerOf,
   clampView,
   fitScale as fitScaleOf,
+  fitView,
   type PinchStart,
   type Point,
+  panRoom,
   panView,
   pinchView,
+  pressPans,
   type Size,
+  stepView,
   type View,
+  viewAt,
   wheelIntent,
   zoomView,
 } from "./viewport-math.js";
@@ -48,10 +59,16 @@ export interface ViewportOptions {
   max: number;
   /** The content's size in its own units (video pixels, frames): fit and the pan limits use it. */
   content: Size;
-  /** The caller's scale ("fit": follow the box); left out, the viewport keeps its own. */
-  scale?: number | "fit";
-  /** A gesture changed the scale (the caller keeps it when it passes `scale`). */
-  onScale?: (scale: number) => void;
+  /** The scale: screen pixels per content unit, or "fit" (follow the box, centred). */
+  scale: number | "fit";
+  /** A gesture changed the scale; `fit()` hands back "fit". */
+  onScale: (scale: number | "fit") => void;
+  /** The content point at the box's centre; null: the content's centre. */
+  center: Point | null;
+  /** A gesture moved the view. */
+  onCenter: (center: Point | null) => void;
+  /** The left button (and a touch or pen) drags to pan too; the middle button always does. */
+  leftDrag?: boolean;
 }
 
 export interface ViewportBind {
@@ -64,93 +81,92 @@ export interface ViewportBind {
 
 export interface ViewportApi {
   axis: Axis;
-  /** Screen pixels per content unit, as shown now. */
+  /** Screen pixels per content unit, as shown now ("fit" resolved). */
   scale: number;
   /** Where the content's top-left corner is in the box (pixels). */
   offset: Point;
-  /** The box's size (pixels; 0 until measured). */
-  size: Size;
   /** The scale at which the content fits the box. */
   fitScale: number;
   /** Is the content bigger than the box (something to drag to)? */
   pannable: boolean;
+  /** A left-button drag would pan here (the grab cursor). */
+  grab: boolean;
   /** A drag is panning now. */
   panning: boolean;
   /** Zoom by `factor` around `point` (box pixels): the content under it stays put. */
   zoomAt(point: Point, factor: number): void;
+  /** Zoom by `factor` around the box's centre (Zoom In and Out commands). */
+  zoomBy(factor: number): void;
   /** Move the content by (dx, dy) pixels, inside the pan limits. */
   panBy(dx: number, dy: number): void;
-  /** Fit `content` (default: the options' content) in the box, centred. */
-  fit(content?: Size): void;
-  /** Set the scale, keeping the box's centre in place. */
-  setScale(scale: number): void;
+  /** Move the view by parts of the box, as a scroll (keyboard pan): +x shows what is right. */
+  stepBy(fx: number, fy: number): void;
+  /** Back to "fit": the caller's scale follows the box again. */
+  fit(): void;
   /** For `<Viewport view>`: the surface's ref and pointer handlers. */
   bind: ViewportBind;
 }
 
-/** Equal but for float noise (a scale through a store and back). */
-const near = (a: number, b: number) => Math.abs(a - b) <= Math.abs(b) * 1e-9;
+const centreOf = (s: Size): Point => ({ x: s.w / 2, y: s.h / 2 });
 
-const centre = (s: Size): Point => ({ x: s.w / 2, y: s.h / 2 });
+/** Is the press or click inside an inner part that keeps it (`[data-viewport-nodrag]`)? */
+function inNoDrag(e: { target: EventTarget; currentTarget: Element }): boolean {
+  const t = e.target as Element | null;
+  const nd = typeof t?.closest === "function" ? t.closest("[data-viewport-nodrag]") : null;
+  return nd !== null && e.currentTarget.contains(nd);
+}
 
 export function useViewport(o: ViewportOptions): ViewportApi {
-  const [own, setOwn] = useState(1);
   const [box, setBox] = useState({ w: 0, h: 0, pad: 0 });
   const [panning, setPanning] = useState(false);
-  const [, rerender] = useReducer((n: number) => n + 1, 0);
   const size: Size = { w: box.w, h: box.h };
   const fitScale = fitScaleOf(size, o.content, box.pad, o.axis);
-  const wanted = o.scale === undefined ? own : o.scale === "fit" ? fitScale : o.scale;
+  const v =
+    o.scale === "fit"
+      ? fitView(size, o.content, box.pad, o.axis)
+      : viewAt(o.scale, o.center, size, o.content, o.axis);
 
-  // The view as the gestures last left it. A scale that changed from outside (a command, the
-  // box resizing at Fit) keeps the box's centre in place; then the pan limits apply.
-  const model = useRef<View>({ scale: wanted, offset: { x: 0, y: 0 } });
-  let v = model.current;
-  if (!near(v.scale, wanted))
-    v = { scale: wanted, offset: anchored(v, centre(size), wanted, o.axis) };
-  v = clampView(v, size, o.content, o.axis);
+  // The view the gestures start from. Written here, in render, from the caller's values (the
+  // truth); a gesture writes it too, so a second wheel event before the caller's update has
+  // rendered builds on the first instead of on stale props.
+  const model = useRef<View>(v);
   model.current = v;
-
-  const latest = useRef({ o, size, fitScale, pad: box.pad });
-  latest.current = { o, size, fitScale, pad: box.pad };
+  const latest = useRef({ o, size, pad: box.pad });
+  latest.current = { o, size, pad: box.pad };
 
   const commit = useCallback((next: View) => {
     const { o: opts, size: s } = latest.current;
     const before = model.current.scale;
-    model.current = clampView(next, s, opts.content, opts.axis);
-    if (!near(before, next.scale)) {
-      if (opts.scale === undefined) setOwn(next.scale);
-      opts.onScale?.(next.scale);
-    }
-    rerender();
+    const view = clampView(next, s, opts.content, opts.axis);
+    model.current = view;
+    if (opts.scale === "fit" || view.scale !== before) opts.onScale(view.scale);
+    opts.onCenter(centerOf(view, s));
   }, []);
 
   const zoomAt = useCallback(
-    (p: Point, factor: number) => {
-      const { o: opts } = latest.current;
-      commit(zoomView(model.current, p, factor, opts));
-    },
+    (p: Point, factor: number) => commit(zoomView(model.current, p, factor, latest.current.o)),
     [commit],
+  );
+  const zoomBy = useCallback(
+    (factor: number) => zoomAt(centreOf(latest.current.size), factor),
+    [zoomAt],
   );
   const panBy = useCallback(
     (dx: number, dy: number) => commit(panView(model.current, dx, dy, latest.current.o.axis)),
     [commit],
   );
-  const setScale = useCallback(
-    (scale: number) => {
+  const stepBy = useCallback(
+    (fx: number, fy: number) => {
       const { o: opts, size: s } = latest.current;
-      commit({ scale, offset: anchored(model.current, centre(s), scale, opts.axis) });
+      commit(stepView(model.current, fx, fy, s, opts.axis));
     },
     [commit],
   );
-  const fit = useCallback(
-    (content?: Size) => {
-      const { o: opts, size: s, pad } = latest.current;
-      const scale = fitScaleOf(s, content ?? opts.content, pad, opts.axis);
-      commit({ scale, offset: { x: opts.axis === "x" ? pad : 0, y: 0 } });
-    },
-    [commit],
-  );
+  const fit = useCallback(() => {
+    const { o: opts } = latest.current;
+    opts.onScale("fit");
+    opts.onCenter(null);
+  }, []);
 
   // The surface: measured (with its fit padding), and the wheel, which must not be passive.
   const el = useRef<HTMLDivElement | null>(null);
@@ -172,7 +188,8 @@ export function useViewport(o: ViewportOptions): ViewportApi {
       ro.observe(node);
       const onWheel = (e: WheelEvent) => {
         const { o: opts, size: s } = latest.current;
-        const intent = wheelIntent(e, opts.axis, s);
+        const room = panRoom(model.current, s, opts.content, opts.axis);
+        const intent = wheelIntent(e, opts.axis, s, room);
         if (!intent) return;
         e.preventDefault();
         if ("zoom" in intent) {
@@ -191,6 +208,8 @@ export function useViewport(o: ViewportOptions): ViewportApi {
 
   // A drag pans (one gesture, wireScrub); two touch fingers pinch.
   const abort = useRef<(() => void) | null>(null);
+  /** Set before `abort` to end the drag where it is instead of putting the view back. */
+  const keepOnAbort = useRef(false);
   const touches = useRef(new Map<number, Point>());
   const pinch = useRef<PinchStart | null>(null);
   useEffect(
@@ -215,11 +234,14 @@ export function useViewport(o: ViewportOptions): ViewportApi {
   };
 
   const onPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "mouse" && e.button !== 0) return;
-    if (e.pointerType === "touch") {
+    const claimed = e.defaultPrevented || inNoDrag(e);
+    if (e.pointerType === "touch" && !claimed) {
       touches.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (touches.current.size === 2) {
-        abort.current?.(); // the one-finger pan becomes a pinch
+        // the one-finger pan ends where it is; the pinch starts from the view as it is now
+        keepOnAbort.current = true;
+        abort.current?.();
+        keepOnAbort.current = false;
         const f = twoFingers();
         if (f) pinch.current = { view: model.current, ...f };
         // both fingers, the first's capture having gone with its pan
@@ -229,7 +251,16 @@ export function useViewport(o: ViewportOptions): ViewportApi {
       if (touches.current.size > 2) return;
     }
     const { o: opts, size: s } = latest.current;
-    if (abort.current || !canPan(model.current, s, opts.content, opts.axis)) return;
+    const pans = pressPans({
+      pointerType: e.pointerType,
+      button: e.button,
+      defaultPrevented: e.defaultPrevented,
+      noDrag: claimed,
+      leftDrag: opts.leftDrag === true,
+    });
+    if (!pans || abort.current || !canPan(model.current, s, opts.content, opts.axis)) return;
+    // the middle button: no autoscroll or paste
+    if (e.button === 1) e.preventDefault();
     const start = model.current;
     const x0 = e.clientX;
     const y0 = e.clientY;
@@ -254,7 +285,7 @@ export function useViewport(o: ViewportOptions): ViewportApi {
         },
         cancel: () => {
           if (done) return;
-          commit(start);
+          if (!keepOnAbort.current) commit(start);
           finish();
         },
       },
@@ -272,18 +303,20 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     if (touches.current.size < 2) pinch.current = null;
   };
 
+  const pannable = canPan(v, size, o.content, o.axis);
   return {
     axis: o.axis,
     scale: v.scale,
     offset: v.offset,
-    size,
     fitScale,
-    pannable: canPan(v, size, o.content, o.axis),
+    pannable,
+    grab: pannable && o.leftDrag === true,
     panning,
     zoomAt,
+    zoomBy,
     panBy,
+    stepBy,
     fit,
-    setScale,
     bind: { ref, onPointerDown, onPointerMove, onPointerUp, onPointerCancel: onPointerUp },
   };
 }
@@ -300,7 +333,7 @@ export function Viewport({
 }: {
   view: ViewportApi;
   className?: string;
-  /** A double-click on the surface (the Preview's: back to Fit). */
+  /** A double-click on the surface (the Preview's: back to Fit); not one an inner part kept. */
   onDoubleClick?: () => void;
   children: ReactNode;
 }) {
@@ -309,7 +342,7 @@ export function Viewport({
   const cls = [
     "k-viewport",
     `k-viewport--${view.axis}`,
-    view.pannable && "k-viewport--pannable",
+    view.grab && "k-viewport--grab",
     view.panning && "k-viewport--panning",
     className,
   ]
@@ -325,7 +358,9 @@ export function Viewport({
       onPointerMove={view.bind.onPointerMove}
       onPointerUp={view.bind.onPointerUp}
       onPointerCancel={view.bind.onPointerCancel}
-      onDoubleClick={onDoubleClick}
+      onDoubleClick={(e: ReactMouseEvent<HTMLDivElement>) => {
+        if (onDoubleClick && !e.defaultPrevented && !inNoDrag(e)) onDoubleClick();
+      }}
     >
       <div
         className="k-viewport-content"

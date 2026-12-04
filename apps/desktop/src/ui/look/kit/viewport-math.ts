@@ -27,15 +27,16 @@ export interface Limits {
 
 /** Pixels one wheel line (deltaMode 1) counts as. */
 export const WHEEL_LINE_PX = 33;
-/** A trackpad pinch's rate: Chromium sends a pinch by scale s as deltaY = -100 ln(s), so
-    e^(-deltaY / 100) follows the fingers exactly. */
-const PINCH_RATE = 0.01;
-/** Deltas up to this are a pinch (or a precise trackpad), zoomed at PINCH_RATE. */
-const PINCH_MAX_PX = 25;
-/** A mouse notch (about 100-120 px): one even step of e^0.25 (about 1.28x); a fast spin the page
-    merged into one event counts every notch it holds. */
+/**
+ * A mouse notch (120 px of delta) zooms one step of e^0.25 (about 1.28x). The zoom is in
+ * proportion to the delta, so it adds up the same however the wheel splits it: a high-resolution
+ * wheel's small pieces, a fast spin the page merged into one event, a trackpad pinch. (A pinch so
+ * follows the fingers more slowly than they move: a ctrlKey wheel event does not say which made it.)
+ */
 const NOTCH_PX = 120;
 const NOTCH_STEP = 0.25;
+/** One notch's zoom, for the Zoom In and Zoom Out commands. */
+export const NOTCH_ZOOM = Math.exp(NOTCH_STEP);
 /** The smallest scale fit gives, so an unmeasured viewport never yields 0 or NaN. */
 const MIN_FIT = 0.01;
 
@@ -109,8 +110,8 @@ export function panView(v: View, dx: number, dy: number, axis: Axis): View {
 
 /** Is there anything to pan to (the content bigger than the viewport on an axis that moves)? */
 export function canPan(v: View, port: Size, content: Size, axis: Axis): boolean {
-  if (content.w * v.scale > port.w) return true;
-  return axis === "xy" && content.h * v.scale > port.h;
+  const r = panRoom(v, port, content, axis);
+  return r.x || r.y;
 }
 
 /** What a wheel event carries that matters here (a WheelEvent has it). */
@@ -122,16 +123,33 @@ export interface WheelLike {
   shiftKey: boolean;
 }
 
+/** Which axes have somewhere to pan to (canPan, per axis). */
+export interface PanRoom {
+  x: boolean;
+  y: boolean;
+}
+
+/** Room on each axis: the content bigger than the box on an axis that moves. */
+export function panRoom(v: View, port: Size, content: Size, axis: Axis): PanRoom {
+  return {
+    x: content.w * v.scale > port.w,
+    y: axis === "xy" && content.h * v.scale > port.h,
+  };
+}
+
 /**
- * What a wheel event means: Ctrl+wheel, and a trackpad pinch (Chromium sends it as a wheel event
- * with ctrlKey), zoom by a factor; any other wheel or two-finger scroll pans, the content
- * following the fingers (Shift turns a vertical wheel sideways). On axis x a scroll with no
- * sideways part is not the viewport's (null): the page scrolls as usual.
+ * What a wheel event means (the owner's wheel rule, 2026-12-03, for the Preview and the
+ * Timeline): Ctrl+wheel, and a trackpad pinch (Chromium sends it as a wheel event with ctrlKey),
+ * zoom by a factor; any other wheel or two-finger scroll pans, the content following the fingers
+ * (Shift turns a vertical wheel sideways). Null when it means nothing here: no movement, no room
+ * to pan on the axes it moves (`room`), or on axis x a scroll with no sideways part (the page
+ * scrolls as usual). Null is never prevented and re-renders nothing.
  */
 export function wheelIntent(
   e: WheelLike,
   axis: Axis,
   page: Size,
+  room: PanRoom = { x: true, y: true },
 ): { zoom: number } | { pan: Point } | null {
   const unitX = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? page.w : 1;
   const unitY = e.deltaMode === 1 ? WHEEL_LINE_PX : e.deltaMode === 2 ? page.h : 1;
@@ -139,18 +157,71 @@ export function wheelIntent(
   let dy = e.deltaY * unitY;
   if (e.ctrlKey) {
     if (dy === 0) return null;
-    const a = Math.abs(dy);
-    const step =
-      a <= PINCH_MAX_PX ? a * PINCH_RATE : Math.max(NOTCH_STEP, (a / NOTCH_PX) * NOTCH_STEP);
-    return { zoom: Math.exp(-Math.sign(dy) * step) };
+    return { zoom: Math.exp((-dy / NOTCH_PX) * NOTCH_STEP) };
   }
   if (e.shiftKey && dx === 0) {
     dx = e.deltaY * unitX;
     dy = 0;
   }
-  if (axis === "x") return dx === 0 ? null : { pan: { x: z(-dx), y: 0 } };
+  if (axis === "x") dy = 0;
+  if (!room.x) dx = 0;
+  if (!room.y) dy = 0;
   if (dx === 0 && dy === 0) return null;
   return { pan: { x: z(-dx), y: z(-dy) } };
+}
+
+/** What `pressPans` reads from a pointerdown. */
+export interface PressLike {
+  pointerType: string;
+  button: number;
+  /** An inner part handled the press first. */
+  defaultPrevented: boolean;
+  /** The press is inside `[data-viewport-nodrag]` (an inner part that drags itself). */
+  noDrag: boolean;
+  /** The caller lets the left button (and a touch or pen) drag-pan. */
+  leftDrag: boolean;
+}
+
+/** Does this press start a pan drag? The middle button always; the left one (touch, pen) where
+    the caller turns it on; never a press an inner part claimed. */
+export function pressPans(p: PressLike): boolean {
+  if (p.defaultPrevented || p.noDrag) return false;
+  if (p.pointerType === "mouse" && p.button === 1) return true;
+  return p.button === 0 && p.leftDrag;
+}
+
+/**
+ * The view at `scale` with content point `center` at the box's centre (null: the content's own
+ * centre), inside the pan limits. Keeping the pan as that point makes it survive a resize.
+ */
+export function viewAt(
+  scale: number,
+  center: Point | null,
+  port: Size,
+  content: Size,
+  axis: Axis,
+): View {
+  const c = center ?? { x: content.w / 2, y: content.h / 2 };
+  return clampView(
+    { scale, offset: { x: port.w / 2 - c.x * scale, y: port.h / 2 - c.y * scale } },
+    port,
+    content,
+    axis,
+  );
+}
+
+/** The content point at the box's centre in `v` (the pan as `viewAt` takes it). */
+export function centerOf(v: View, port: Size): Point {
+  return {
+    x: z((port.w / 2 - v.offset.x) / v.scale),
+    y: z((port.h / 2 - v.offset.y) / v.scale),
+  };
+}
+
+/** The view moved as a scroll by parts of the box (keyboard pan): +x shows what is to the
+    right, +y what is below; y does nothing on axis x. */
+export function stepView(v: View, fx: number, fy: number, port: Size, axis: Axis): View {
+  return panView(v, z(-fx * port.w), z(-fy * port.h), axis);
 }
 
 /** A two-finger touch pinch as it started: the view, the fingers' midpoint and distance. */
