@@ -2,6 +2,7 @@
 
 import { t } from "../../shared/strings/index.js";
 import { canRedo, canUndo, redo, undo } from "../history.js";
+import { machineFacts } from "../machine-facts.js";
 import { registerSettingCommands } from "../settings/palette.js";
 import { restartKinetic, sayRestartFailed } from "../settings/restart.js";
 import { exportSettingsToFile, importSettingsFromFile } from "../settings/transfer.js";
@@ -76,7 +77,8 @@ export function registerDefaultCommands(): () => void {
         return t("command.help.sandboxGuide");
       },
       category: "Help",
-      when: () => window.kinetic?.app?.sandboxDisabled === true,
+      // #174 moves this to `requires: ["sandbox:off"]` (hidden where it can't apply, ADR 0012)
+      when: () => machineFacts().sandbox === "off",
       run: () => window.kinetic.help.openSandboxGuide(),
     },
     {

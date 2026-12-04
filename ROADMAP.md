@@ -49,7 +49,9 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
 
 **Alongside M3, a patch release: English (UK)** ([#139](https://github.com/cascadingdynamo/kinetic/issues/139), side stream). The built-in English is US spelling, English (US) and English (UK) are two languages in the Language setting, and `en-GB` is the first real language file through the pipeline. A new `lang` commit type makes adding a language a patch release (owner, 2026-12-04).
 
-**Alongside M3, tooling: the heavy lock takes turns** ([#176](https://github.com/cascadingdynamo/kinetic/issues/176), smaller work, in review). Every hold states an estimate (over 30 min needs a reason), long holds give way between their units (stress runs, integration files) unless other work needs them, an overdue hold re-justifies or stops at its next unit, and `heavy-lock status` shows it all without joining the queue. Guide: `docs/guide/parallel-work.md`.
+**Alongside M3, groundwork for the palette asks: machine facts** ([#175](https://github.com/cascadingdynamo/kinetic/issues/175), part of [#174](https://github.com/cascadingdynamo/kinetic/issues/174)). What differs by OS or install (OS, install kind, sandbox) is read once at startup and given to the UI as typed values; UI code may not check the platform itself (a guard), and `docs/generated/machine-facts.md` lists the facts. Why: ADR 0012. Ordered before #174 because #174's `requires` on commands (Sandbox Guide hidden where it can't apply) and its per-OS command-list test are built on these facts. Branch `feat/machine-facts`.
+
+**Alongside M3, tooling: the heavy lock takes turns** ([#176](https://github.com/cascadingdynamo/kinetic/issues/176), smaller work, in review). Every hold states an estimate (an `--estimate` over 30 min needs a reason), long holds give way between their units (stress runs, integration files) unless other work needs them, an overdue hold re-justifies or stops at its next unit, and `heavy-lock status` shows it all without joining the queue. Guide: `docs/guide/parallel-work.md`.
 
 ## Next, in this order
 
@@ -84,6 +86,7 @@ In the spec's old order:
 - **M6 Hardware-adaptive performance.** Kinetic measures what the machine can do and picks preview and export settings to match: real test encodes, encoder ranking, a Performance settings section. Issue: [#17](https://github.com/cascadingdynamo/kinetic/issues/17).
 - **M7 AI, part 2.** Kinetic works with Claude from inside the app: generated agent docs in each project, example projects, then the in-app AI panel with choice cards and clickable references ([#23](https://github.com/cascadingdynamo/kinetic/issues/23)). The `inspect` command shipped in v0.1.0.
 - **Smaller work, not ordered:** code signing ([#30](https://github.com/cascadingdynamo/kinetic/issues/30), once others download releases), an example under Recent on fresh installs ([#31](https://github.com/cascadingdynamo/kinetic/issues/31), once M3 makes it worth showing), click-to-type frame number ([#29](https://github.com/cascadingdynamo/kinetic/issues/29): the in-place editor ships; related: with value homes, #126, G works with the Preview closed), custom keyboard shortcuts ([#45](https://github.com/cascadingdynamo/kinetic/issues/45): rebind any command; needs the settings registry #22 and the strings file #21).
+- **Show Time Ruler setting** ([#178](https://github.com/cascadingdynamo/kinetic/issues/178)): the Preview's scrub bar is hidden by default and shown by a setting (branch `feat/preview-scrub-setting`).
 
 ## Ideas inbox
 

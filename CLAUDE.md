@@ -71,6 +71,7 @@ Adding to one of these must not need edits elsewhere.
 | Project format changes | **`schemaVersion` + migrations** |
 | New setting (an option the user can change) | **Settings registry** (`apps/desktop/src/shared/settings/`, ADR 0009) |
 | New UI text | **Strings files** (`apps/desktop/src/shared/strings/en/`, one file per area) |
+| Something that differs by OS or install | **Machine facts** (`apps/desktop/src/shared/machine-facts.ts`, ADR 0012): read with `machineFacts()`, declare `requires: [...]`; UI code never checks the platform itself (a guard) |
 
 ### How to add one
 - **Panel:** make a component file in the desktop panels folder. Register `{ id, title, component }` in the panel registry. Read and write only through the store. Add a test that the panel appears in the registry. Import its own stylesheet from the panel module. Guide: `docs/guide/app-shell.md`.

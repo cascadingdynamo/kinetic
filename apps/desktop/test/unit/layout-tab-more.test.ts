@@ -12,7 +12,7 @@ const rowsOf = (items: ReturnType<typeof moreItems>) =>
   items.map((i) => ("label" in i ? [i.label, i.checked] : null));
 
 describe("the More list's rows", () => {
-  it("with the check column, the shown tab is the checked row and every other row a choice", () => {
+  it("with choices, the shown tab is the checked row and every other row a choice", () => {
     expect(rowsOf(moreItems(bare, true, src))).toEqual([
       ["Live Checks", true],
       ["Output", false],
@@ -20,7 +20,7 @@ describe("the More list's rows", () => {
     ]);
   });
 
-  it("the column stays for every row while the list is open, even with no shown tab listed now", () => {
+  it("every row stays a choice while the list is open, even with no shown tab listed now", () => {
     // opened with the shown tab listed; it closed and the next shown tab has room for its X
     expect(rowsOf(moreItems(bare.slice(1), true, src))).toEqual([
       ["Output", false],
@@ -28,7 +28,7 @@ describe("the More list's rows", () => {
     ]);
   });
 
-  it("without the column no row is a choice", () => {
+  it("without choices no row is a choice", () => {
     expect(rowsOf(moreItems(bare.slice(1), false, src))).toEqual([
       ["Output", undefined],
       ["Timeline", undefined],
