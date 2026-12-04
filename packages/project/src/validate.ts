@@ -11,7 +11,7 @@ import {
 import type { z } from "zod";
 import { migrate } from "./migrate.js";
 import { hasErrors, type Problem, type ProblemCode } from "./problems.js";
-import { type Project, projectSchema } from "./schema.js";
+import { type Modifier, type Project, projectSchema } from "./schema.js";
 
 type Path = (string | number)[];
 
@@ -19,6 +19,12 @@ const toPath = (path: readonly PropertyKey[]): Path =>
   path.map((s) => (typeof s === "number" ? s : String(s)));
 
 const numberAnimatable = propValueSchema(p.number());
+
+/**
+ * Modifier types this version knows. None yet: the modifier registry arrives with the first
+ * modifiers, so until then every modifier is an `unknown-modifier` error (never silently ignored).
+ */
+const KNOWN_MODIFIER_TYPES: ReadonlySet<string> = new Set();
 
 export function validateProject(
   json: unknown,
@@ -43,6 +49,8 @@ export function validateProject(
   if ("problem" in migrated) {
     return { project: null, problems: [file ? { ...migrated.problem, file } : migrated.problem] };
   }
+
+  for (const pr of migrated.problems) problems.push(file ? { ...pr, file } : pr);
 
   const parsed = projectSchema.safeParse(migrated.json);
   if (!parsed.success) {
@@ -80,6 +88,10 @@ export function validateProject(
     checkId(a.id, ["assets", i, "id"]);
   });
   const assetById = new Map(project.assets.map((a) => [a.id, a]));
+  // Keyframe ids are unique in the whole project (selection and edits name a keyframe by id).
+  const keyframeIds = new Set<string>();
+  const groups = new Map<string, { path: Path; clipId: string }[]>();
+  const clipIds = new Set<string>();
   const { durationFrames } = project.settings;
 
   // H.264 export needs even sizes; the preview still works, so this is only a warning.
@@ -99,6 +111,12 @@ export function validateProject(
     checkId(t.id, ["tracks", ti, "id"]);
     t.clips.forEach((c, ci) => {
       checkId(c.id, ["tracks", ti, "clips", ci, "id"], c.id);
+      clipIds.add(c.id);
+      if (c.group !== undefined) {
+        const members = groups.get(c.group) ?? [];
+        members.push({ path: ["tracks", ti, "clips", ci, "group"], clipId: c.id });
+        groups.set(c.group, members);
+      }
     });
 
     // Overlap: walk clips by start frame, flag any that starts before the previous one ends.
@@ -155,15 +173,60 @@ export function validateProject(
         component: string;
         props: Record<string, unknown>;
         transform?: Record<string, unknown>;
+        modifiers?: Modifier[];
       };
       checkTransform(vc.transform, [...cp, "transform"], c.id);
       checkProps(vc, cp, c.id);
+      checkModifiers(vc.modifiers, [...cp, "modifiers"], c.id);
     });
   });
 
-  function checkKeyframeOrder(value: unknown, path: Path, clipId: string): void {
+  for (const [group, members] of groups) {
+    const [only] = members;
+    if (members.length === 1 && only) {
+      add(
+        "warning",
+        "group-single-clip",
+        `Group "${group}" has only this clip. Give another clip the same group, or remove it.`,
+        only.path,
+        only.clipId,
+      );
+    }
+  }
+
+  project.checks?.muted?.forEach((m, i) => {
+    if (!clipIds.has(m.clip)) {
+      add(
+        "warning",
+        "unknown-clip",
+        `Muted check "${m.check}" is for clip "${m.clip}", which is not in the project`,
+        ["checks", "muted", i, "clip"],
+      );
+    }
+  });
+
+  /**
+   * Keyframe rules the value schema can't see: frames strictly increase, and (format v2) every
+   * keyframe has an id (a non-empty string) that no other keyframe in the project has. This is
+   * the one place ids are checked: the value schemas accept any id, and don't cover every value.
+   */
+  function checkKeyframes(value: unknown, path: Path, clipId: string): void {
     if (!isKeyframed(value as never)) return;
     const kfs = (value as { keyframes: unknown[] }).keyframes;
+    kfs.forEach((kf, i) => {
+      if (typeof kf !== "object" || kf === null) return;
+      const kid = (kf as { id?: unknown }).id;
+      const idPath = [...path, "keyframes", i, "id"];
+      if (kid === undefined) {
+        add("error", "invalid-prop", 'Keyframe has no "id"', idPath, clipId);
+      } else if (typeof kid !== "string" || kid === "") {
+        add("error", "invalid-prop", 'A keyframe "id" must be a non-empty string', idPath, clipId);
+      } else {
+        if (keyframeIds.has(kid))
+          add("error", "duplicate-id", `Duplicate keyframe id "${kid}"`, idPath, clipId);
+        keyframeIds.add(kid);
+      }
+    });
     let prev = Number.NEGATIVE_INFINITY;
     kfs.forEach((kf, i) => {
       const frame = (kf as { frame?: unknown } | null)?.frame;
@@ -231,8 +294,29 @@ export function validateProject(
       }
       const r = numberAnimatable.safeParse(value);
       if (!r.success) reportZod(r.error, path, clipId, isKeyframed(value as never));
-      checkKeyframeOrder(value, path, clipId);
+      checkKeyframes(value, path, clipId);
     }
+  }
+
+  function checkModifiers(mods: Modifier[] | undefined, base: Path, clipId: string): void {
+    if (!mods) return;
+    const ids = new Set<string>();
+    mods.forEach((m, i) => {
+      const mp = [...base, i];
+      if (ids.has(m.id))
+        add(
+          "error",
+          "duplicate-id",
+          `Duplicate modifier id "${m.id}" in this clip`,
+          [...mp, "id"],
+          clipId,
+        );
+      ids.add(m.id);
+      if (!KNOWN_MODIFIER_TYPES.has(m.type))
+        add("error", "unknown-modifier", `Unknown modifier "${m.type}"`, [...mp, "type"], clipId);
+      for (const [key, value] of Object.entries(m.props))
+        checkKeyframes(value, [...mp, "props", key], clipId);
+    });
   }
 
   function checkProps(
@@ -241,7 +325,7 @@ export function validateProject(
     clipId: string,
   ): void {
     for (const [key, value] of Object.entries(c.props))
-      checkKeyframeOrder(value, [...cp, "props", key], clipId);
+      checkKeyframes(value, [...cp, "props", key], clipId);
     const def = components.get(c.component);
     if (!def) {
       add(
@@ -265,16 +349,25 @@ export function validateProject(
         reportZod(r.error, path, clipId, isKeyframed(value as never));
         continue;
       }
-      if (pd.kind === "asset" && typeof value === "string" && value !== "") {
-        const asset = assetById.get(value);
+      if (pd.kind !== "asset") continue;
+      // A keyframed asset names one asset per keyframe; check each where it is written.
+      const uses: [unknown, Path][] = isKeyframed(value as never)
+        ? (value as { keyframes: { value: unknown }[] }).keyframes.map((k, i) => [
+            k.value,
+            [...path, "keyframes", i, "value"],
+          ])
+        : [[value, path]];
+      for (const [name, at] of uses) {
+        if (typeof name !== "string" || name === "") continue;
+        const asset = assetById.get(name);
         const want = pd.meta.assetKind;
-        if (!asset) add("error", "unknown-asset", `Unknown asset "${value}"`, path, clipId);
+        if (!asset) add("error", "unknown-asset", `Unknown asset "${name}"`, at, clipId);
         else if (want && asset.type !== want)
           add(
             "error",
             "asset-kind-mismatch",
-            `Asset "${value}" is ${asset.type}, expected ${want}`,
-            path,
+            `Asset "${name}" is ${asset.type}, expected ${want}`,
+            at,
             clipId,
           );
       }
