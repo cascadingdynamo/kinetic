@@ -188,6 +188,8 @@ export interface AppHarness {
   clipboardText(): Promise<string>;
   /** The native window's title. */
   title(): Promise<string>;
+  /** Asks the window to close, as the OS's close button does; true when it is still open after. */
+  closeWindow(): Promise<boolean>;
   /** The page's zoom factor (Interface Size). Input events take window coordinates: multiply a
       `getBoundingClientRect` point by it. */
   zoom(): Promise<number>;
@@ -427,6 +429,9 @@ export async function launchApp(o: {
     },
     async title() {
       return await driver.call<string>({ cmd: "title" });
+    },
+    async closeWindow() {
+      return (await driver.call<{ open: boolean }>({ cmd: "closeWindow" })).open;
     },
     async zoom() {
       return await driver.call<number>({ cmd: "zoom" });

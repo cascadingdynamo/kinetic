@@ -30,6 +30,7 @@ import { SANDBOX_GUIDE_URL } from "../shared/sandbox.js";
 import { coreSetting } from "../shared/settings/core.js";
 import { schemaOf } from "../shared/settings/define.js";
 import { type AppState, StateSchema } from "../shared/state-schema.js";
+import { setCloseHeld } from "./close-hold.js";
 import { findClipSource, openInEditor } from "./editor.js";
 import { asWorker, HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { listSafeZoneSets } from "./library.js";
@@ -162,7 +163,9 @@ const CHANNELS = [
   "settings:reset",
   "settings:notice",
   "settings:exportTo",
-  "settings:importFrom",
+  "settings:importPlan",
+  "settings:importApply",
+  "settings:importDrop",
   "settings:restore",
   "state:get",
   "state:update",
@@ -172,6 +175,7 @@ const CHANNELS = [
   "window:setFullScreen",
   "window:isFullScreen",
   "window:setTitle",
+  "window:setCloseHeld",
   "clipboard:writeText",
   "library:safeZones",
   "library:showSafeZonesFolder",
@@ -266,19 +270,27 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       return { problem: { key: "settings.export.failed" } };
     }
   });
-  ipcMain.handle("settings:importFrom", async (e) => {
-    requireUi(e, "settings:importFrom");
-    refuseWhileRestarting("settings:importFrom");
+  ipcMain.handle("settings:importPlan", async (e) => {
+    requireUi(e, "settings:importPlan");
     const path = await pickers.chooseImport(winOf(e));
     if (!path) return { cancelled: true };
     const read = await readImportFile(path);
     if ("problem" in read) return read;
-    const r = await transfer.importText(read.text);
+    return transfer.plan(read.text);
+  });
+  ipcMain.handle("settings:importApply", async (e, token: unknown) => {
+    requireUi(e, "settings:importApply");
+    refuseWhileRestarting("settings:importApply");
+    const r = await transfer.applyPlan(token);
     if ("problem" in r)
       services.diagnostics?.log("warn", "Settings weren't imported", {
         problem: r.problem.key,
       });
     return r;
+  });
+  ipcMain.handle("settings:importDrop", (e, token: unknown) => {
+    requireUi(e, "settings:importDrop");
+    transfer.dropPlan(token);
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");
@@ -314,6 +326,11 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
       throw new Error("window:setZoom expects a number from 0.8 to 2");
     }
     e.sender.setZoomFactor(factor);
+  });
+  // a question is open in the page: the window's close is held (main/close-hold.ts)
+  ipcMain.handle("window:setCloseHeld", (e, held: unknown) => {
+    if (typeof held !== "boolean") throw new Error("window:setCloseHeld expects true or false");
+    setCloseHeld(e.sender, held);
   });
   ipcMain.handle("window:setFullScreen", (e, on: unknown) => {
     if (typeof on !== "boolean") throw new Error("window:setFullScreen expects true or false");

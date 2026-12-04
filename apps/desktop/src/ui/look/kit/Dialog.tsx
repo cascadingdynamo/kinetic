@@ -17,7 +17,7 @@ import type { Text } from "./text.js";
 
 export interface DialogProps {
   open: boolean;
-  title: Text<"title">;
+  title: Text<"title" | "confirm">;
   onClose: () => void;
   children: ReactNode;
   /** Buttons at the bottom, right-aligned; the primary action goes last. */
@@ -32,6 +32,15 @@ export interface DialogProps {
   size?: "settings";
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
+  /** The id of the element that describes the dialog (its sentence), for a screen reader. */
+  describedBy?: string;
+  /** The X stays in place but can't be used (an action is running); Escape is held by `onClose`. */
+  closeDisabled?: boolean;
+  /** "alertdialog": a question that needs an answer (the kit's `ConfirmDialog`). */
+  role?: "alertdialog";
+  /** An action is running: announced as busy, and the focus is kept inside (on the dialog
+      itself when the control that had it is now disabled). */
+  busy?: boolean;
 }
 
 export function Dialog({
@@ -45,6 +54,10 @@ export function Dialog({
   inline = false,
   size,
   actions,
+  describedBy,
+  closeDisabled,
+  role,
+  busy,
 }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const titleId = useId();
@@ -52,6 +65,21 @@ export function Dialog({
     el: null,
     how: undefined,
   });
+
+  // The latest `open`, and where focus was inside, for the native close below.
+  const wanted = useRef(open);
+  wanted.current = open;
+  const lastFocus = useRef<HTMLElement | null>(null);
+
+  // The control that had the focus may be disabled now (a Cancel while an action runs): the
+  // dialog itself keeps it, so Escape and Tab still act inside the dialog.
+  useEffect(() => {
+    const d = ref.current;
+    if (!d || !busy || inline) return;
+    const at = document.activeElement;
+    if (!at || at === document.body || !d.contains(at) || (at as HTMLButtonElement).disabled)
+      d.focus();
+  }, [busy, inline]);
 
   useEffect(() => {
     const d = ref.current;
@@ -85,7 +113,27 @@ export function Dialog({
         .filter(Boolean)
         .join(" ")}
       open={inline || undefined}
-      aria-labelledby={titleId}
+      // only while the title and sentence are on the page: a closed dialog renders neither, and a
+      // name or description that points at nothing is read as an empty one
+      aria-labelledby={open || inline ? titleId : undefined}
+      aria-describedby={open || inline ? describedBy : undefined}
+      aria-busy={busy || undefined}
+      {...(role ? { role } : {})}
+      tabIndex={-1}
+      onFocus={(e) => {
+        lastFocus.current = e.target as HTMLElement;
+      }}
+      // Chromium closes a modal dialog on a second Escape without asking (no user activation, so
+      // `cancel` is not cancelable). When it closes while the app still wants it open, open it
+      // again where focus was.
+      onClose={() => {
+        const d = ref.current;
+        if (!d || inline || !wanted.current || d.open) return;
+        d.showModal();
+        const back = lastFocus.current;
+        if (back && d.contains(back)) back.focus();
+        else d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
+      }}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -106,6 +154,7 @@ export function Dialog({
               label={t("kit.dialog.close")}
               tooltip={false}
               onClick={onClose}
+              disabled={closeDisabled ?? false}
             />
           </header>
           <div className="k-dialog-body">{children}</div>

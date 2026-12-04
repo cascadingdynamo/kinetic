@@ -489,6 +489,19 @@ function readAgain(): Promise<void> {
   return rereading;
 }
 
+/**
+ * Resolves once the page holds what main holds, after a write main made (an import): the
+ * announced change has been read. Never rejects. Whoever offers an Undo for such a write waits
+ * for it first, so the late read is not mistaken for a newer change.
+ */
+export async function settleSettings(): Promise<void> {
+  try {
+    await readAgain();
+  } catch {
+    // reported by the change listener
+  }
+}
+
 /** A warning in the diagnostics log (the page's own lines, proc "ui"). */
 function warn(msg: string, error?: unknown): void {
   sendDiag({

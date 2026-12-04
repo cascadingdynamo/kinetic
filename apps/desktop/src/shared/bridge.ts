@@ -10,7 +10,12 @@ import type { Notice } from "./notices.js";
 import type { OutputEntry } from "./output-entry.js";
 import type { OpenCause } from "./project-error.js";
 import type { ProjectWriteProblem } from "./project-write.js";
-import type { ImportResult, PreviousValue, SettingsFileProblem } from "./settings-transfer.js";
+import type {
+  ImportPlan,
+  ImportResult,
+  PreviousValue,
+  SettingsFileProblem,
+} from "./settings-transfer.js";
 import type { AppState } from "./state-schema.js";
 
 /** What main sends the UI when a project opens, reloads or disappears. */
@@ -138,9 +143,16 @@ export interface KineticBridge {
         non-default user-scope settings there (docs/guide/settings.md). Machine settings, state
         and project prefs are never written. */
     exportTo(): Promise<{ path: string } | { cancelled: true } | { problem: SettingsFileProblem }>;
-    /** Asks for a file (at most 1 MiB) and imports the settings in it, each id checked on its
-        own: only ids in the file change, all in one write. Skipped ids come with their reason. */
-    importFrom(): Promise<ImportResult | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Asks for a file (at most 1 MiB) and says what importing it would change, writing nothing:
+        the ids that really change and which of those would replace a value the user set. */
+    importPlan(): Promise<ImportPlan | { cancelled: true } | { problem: SettingsFileProblem }>;
+    /** Imports the file of a plan (once): only ids that really change are written, all in one
+        write. Skipped ids come with their reason. */
+    importApply(
+      token: string,
+    ): Promise<ImportResult | { problem: SettingsFileProblem } | { stale: ImportPlan }>;
+    /** The user said no to a plan: main forgets the file it kept. */
+    importDrop(token: string): Promise<void>;
     /** Undoes one import: `previous` must be that import's answer (once). Settings changed
         since the import keep their value and are listed in `left`. Rejects for any other list, or
         if the write fails. */
@@ -195,6 +207,11 @@ export interface KineticBridge {
     isFullScreen(): Promise<boolean>;
     /** Sets the window title (the title bar and task switcher). */
     setTitle(title: string): Promise<void>;
+    /** Tells main whether a question is open in the page: while true, main holds the window's
+        close (the OS's close, Ctrl+Q) and sends `onCloseBlocked` instead. */
+    setCloseHeld(held: boolean): Promise<void>;
+    /** Calls `cb` when main held a close of the window; returns the unsubscribe function. */
+    onCloseBlocked(cb: () => void): () => void;
   };
   library: {
     /** The user's safe-zone set files (`<userData>/library/safe-zones/*.json`), read-only, in
