@@ -91,20 +91,54 @@ export function giveFocusBack(el: unknown, how?: Modality): boolean {
   }
   const took = fallback?.() ?? false;
   const at = took && typeof document !== "undefined" ? document.activeElement : null;
+  unwatchParked();
   parked = at;
-  // parked only while it keeps the focus
-  at?.addEventListener(
-    "focusout",
-    () => {
+  // parked only while it keeps the focus (the window going away and back keeps it)
+  if (at)
+    unwatchParked = whenFocusMovesOn(at, () => {
       if (parked === at) parked = null;
-    },
-    { once: true },
-  );
+    });
   return took;
 }
 
 /** Where the fallback last put the focus. */
 let parked: Element | null = null;
+/** Stops watching the last parked focus. */
+let unwatchParked = () => {};
+
+/**
+ * Calls `moved` once, when the focus has moved on from `el` to somewhere else in the page; returns
+ * a function that stops watching. The one rule for "the focus left": a `focusout` that names where
+ * the focus went (`relatedTarget`) is that move. One that names nowhere is either the window going
+ * to the background, when the focus comes back to `el` with the window, or a script's blur to the
+ * page itself: the next `focusin` in the page tells which (back on `el` keeps watching, anywhere
+ * else is the move). So a focus parked by the fallback, or main's temporary tabindex, outlasts a
+ * switch to another app but not a script's blur.
+ */
+export function whenFocusMovesOn(el: Element, moved: () => void): () => void {
+  const doc = el.ownerDocument;
+  let away = false;
+  const stop = () => {
+    el.removeEventListener("focusout", out);
+    if (away) doc.removeEventListener("focusin", into, true);
+    away = false;
+  };
+  const done = () => {
+    stop();
+    moved();
+  };
+  const into = (e: Event) => {
+    if (e.target !== el) done();
+  };
+  const out = (e: Event) => {
+    if ((e as FocusEvent).relatedTarget !== null) return done();
+    if (away) return;
+    away = true;
+    doc.addEventListener("focusin", into, true);
+  };
+  el.addEventListener("focusout", out);
+  return stop;
+}
 
 /**
  * Whether `el` has the focus only because the fallback parked it there: a component with a better
