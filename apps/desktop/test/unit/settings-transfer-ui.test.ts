@@ -21,6 +21,7 @@ const bridge = {
   exportTo: vi.fn(),
   importPlan: vi.fn(),
   importApply: vi.fn(),
+  importDrop: vi.fn(),
   restore: vi.fn(),
 };
 
@@ -390,7 +391,32 @@ describe("the question before an import", () => {
     await transfer.importSettingsFromFile();
     expect(ask).toHaveBeenCalledOnce();
     expect(bridge.importApply).not.toHaveBeenCalled();
+    // main forgets the file it kept
+    expect(bridge.importDrop).toHaveBeenCalledWith("t");
     expect(toasts()).toEqual([]);
+  });
+  it("a plan gone stale (a setting changed meanwhile) asks again, then applies the new plan", async () => {
+    plan({});
+    bridge.importApply
+      .mockResolvedValueOnce({
+        stale: {
+          token: "t2",
+          changes: ["kinetic.appearance.uiScale"],
+          lost: ["kinetic.appearance.uiScale"],
+          total: 1,
+          skipped: 0,
+        },
+      })
+      .mockResolvedValueOnce(
+        result({
+          applied: ["kinetic.appearance.uiScale"],
+          previous: [{ id: "kinetic.appearance.uiScale", had: true, value: 1.25 }],
+        }),
+      );
+    await transfer.importSettingsFromFile();
+    expect(ask).toHaveBeenCalledOnce();
+    expect(bridge.importApply.mock.calls.map((c) => c[0])).toEqual(["t", "t2"]);
+    expect(toasts().map((t) => t.text)).toEqual(["Settings imported"]);
   });
   it("the action applies the planned file", async () => {
     plan({ lost: ["kinetic.appearance.uiScale"] });

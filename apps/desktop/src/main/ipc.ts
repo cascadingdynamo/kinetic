@@ -149,6 +149,7 @@ const CHANNELS = [
   "settings:exportTo",
   "settings:importPlan",
   "settings:importApply",
+  "settings:importDrop",
   "settings:restore",
   "state:get",
   "state:update",
@@ -259,6 +260,10 @@ export function registerBridgeHandlers(services: BridgeServices): BridgeHandlers
         problem: r.problem.key,
       });
     return r;
+  });
+  ipcMain.handle("settings:importDrop", (e, token: unknown) => {
+    requireUi(e, "settings:importDrop");
+    transfer.dropPlan(token);
   });
   ipcMain.handle("settings:restore", async (e, previous: unknown) => {
     requireUi(e, "settings:restore");

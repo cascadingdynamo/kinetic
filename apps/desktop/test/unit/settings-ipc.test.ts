@@ -571,6 +571,7 @@ describe("settings import and export (plan Task 11)", () => {
       "settings:exportTo",
       "settings:importPlan",
       "settings:importApply",
+      "settings:importDrop",
       "settings:restore",
     ])
       await expect(call(ch, other, [])).rejects.toThrow("only available to the Kinetic window");

@@ -58,7 +58,13 @@ import { TextField } from "../look/kit/TextField.js";
 import { Announce, VisuallyHidden } from "../look/kit/VisuallyHidden.js";
 import { formatTime } from "../panels/preview/clock.js";
 import { type Feedback, resetWithUndo, routeFeedback } from "../settings/feedback.js";
-import { isChanged, listSections, listSettings, subscribeSettings } from "../settings/registry.js";
+import {
+  getValue,
+  isChanged,
+  listSections,
+  listSettings,
+  subscribeSettings,
+} from "../settings/registry.js";
 import { FOCUSABLE, ReadOnlyRow, SettingRow } from "../settings/SettingRow.js";
 import {
   isEmptyQuery,
@@ -81,6 +87,9 @@ subscribeSettings(() => {
 function useSettingsVersion(): number {
   return useSyncExternalStore(subscribeSettings, () => version);
 }
+
+/** Every setting's value in use, as one string, to tell whether anything changed. */
+const valuesNow = (): string => JSON.stringify(listSettings().map((d) => [d.id, getValue(d.id)]));
 
 /** The sections shown on `tab`, and the rows of each. */
 export function tabView(
@@ -117,13 +126,26 @@ export function SettingsDialog({ open }: { open: boolean }) {
   // While open, a reset, an import or a failed save is said in the footer; each opening starts
   // empty and closing drops what is left (an Undo is never turned into a toast). Another setting
   // change makes an Undo offer go: it would no longer be the newest change.
+  // "Another change" is read off the registry itself (any write, from anywhere): the values as
+  // they were when the offer was made are kept, and a notification that finds others ends it. The
+  // dialog's own writes (the reset, the undo) are done before the offer is made or end it anyway,
+  // and a notification that carries no new value (main's echo of a write) changes nothing.
+  const offered = useRef("");
   useEffect(() => {
     if (!open) return;
     setSaid((s) => ({ ...s, f: null }));
-    return routeFeedback(
-      (f) => setSaid((s) => nextSaid(s, f)),
-      () => setSaid((s) => (s.f && hasUndo(s.f) ? { ...s, f: null } : s)),
-    );
+    const stopRoute = routeFeedback((f) => {
+      if (hasUndo(f)) offered.current = valuesNow();
+      setSaid((s) => nextSaid(s, f));
+    });
+    const stopWatch = subscribeSettings(() => {
+      const now = valuesNow();
+      setSaid((s) => (s.f && hasUndo(s.f) && now !== offered.current ? { ...s, f: null } : s));
+    });
+    return () => {
+      stopRoute();
+      stopWatch();
+    };
   }, [open]);
   const projectOpen = useStore((s) => s.project !== null);
   const [query, setQuery] = useState("");
@@ -481,7 +503,7 @@ function MoreMenu({
                   title: t("settings.resetAll.confirm.title"),
                   body: t("settings.resetAll.confirm.body"),
                   action: t("settings.resetAll.confirm.action"),
-                  danger: true,
+                  variant: "danger",
                 }).then(async (yes) => {
                   if (yes) await resetWithUndo(own);
                 }),

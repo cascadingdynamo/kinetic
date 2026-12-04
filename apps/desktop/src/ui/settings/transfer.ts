@@ -8,14 +8,18 @@
  */
 
 import { isSettingId } from "../../shared/settings/define.js";
-import type { ImportResult, SettingsFileProblem } from "../../shared/settings-transfer.js";
+import type {
+  ImportPlan,
+  ImportResult,
+  SettingsFileProblem,
+} from "../../shared/settings-transfer.js";
 import { settingsFileParts } from "../../shared/settings-transfer.js";
 import { t } from "../../shared/strings/index.js";
 import { sendDiag } from "../diagnostics.js";
 import { confirm } from "../look/kit/confirm.js";
 import { appendOutput } from "../output/log.js";
 import { sayDone, sayFailed } from "./feedback.js";
-import { listSettings } from "./registry.js";
+import { listSettings, settleSettings } from "./registry.js";
 
 const RESTORE_FAILED: SettingsFileProblem = { key: "settings.import.restoreFailed" };
 
@@ -138,16 +142,29 @@ export async function importSettingsFromFile(): Promise<void> {
       sayDone(t("settings.import.nothing"), "info");
       return;
     }
-    // ask only when a value the user set would be replaced
-    if (plan.lost.length > 0) {
-      const yes = await confirm({
-        title: t("settings.import.confirm.title"),
-        body: t("settings.import.confirm.body"),
-        action: t("settings.import.confirm.action"),
-      });
-      if (!yes) return;
+    // ask only when a value the user set would be replaced; if one more is at risk by the time
+    // it is applied (a setting changed meanwhile), main answers `stale` and the page asks again
+    let current: ImportPlan = plan;
+    for (;;) {
+      if (current.lost.length > 0) {
+        const yes = await confirm({
+          title: t("settings.import.confirm.title"),
+          body: t("settings.import.confirm.body"),
+          action: t("settings.import.confirm.action"),
+        });
+        if (!yes) {
+          await window.kinetic.settings.importDrop(current.token);
+          return;
+        }
+      }
+      const answer = await window.kinetic.settings.importApply(current.token);
+      if ("stale" in answer) {
+        current = answer.stale;
+        continue;
+      }
+      r = answer;
+      break;
     }
-    r = await window.kinetic.settings.importApply(plan.token);
   } catch (e) {
     // as for an export: nothing was imported, said where the dialog says things
     bridgeFailed("settings import failed", e);
@@ -159,6 +176,9 @@ export async function importSettingsFromFile(): Promise<void> {
     return;
   }
   report(r);
+  // the settings main wrote are read before the Undo is offered: the dialog ends an offer when
+  // a setting changes after it, and this read is no such change
+  await settleSettings();
   if (r.previous.length === 0) {
     sayDone(t("settings.import.none"), "warn");
     return;

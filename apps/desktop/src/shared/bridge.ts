@@ -135,7 +135,11 @@ export interface KineticBridge {
     importPlan(): Promise<ImportPlan | { cancelled: true } | { problem: SettingsFileProblem }>;
     /** Imports the file of a plan (once): only ids that really change are written, all in one
         write. Skipped ids come with their reason. */
-    importApply(token: string): Promise<ImportResult | { problem: SettingsFileProblem }>;
+    importApply(
+      token: string,
+    ): Promise<ImportResult | { problem: SettingsFileProblem } | { stale: ImportPlan }>;
+    /** The user said no to a plan: main forgets the file it kept. */
+    importDrop(token: string): Promise<void>;
     /** Undoes one import: `previous` must be that import's answer (once). Settings changed
         since the import keep their value and are listed in `left`. Rejects for any other list, or
         if the write fails. */

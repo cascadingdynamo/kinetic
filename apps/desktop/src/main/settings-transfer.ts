@@ -429,7 +429,7 @@ export class SettingsTransfer {
   }
 
   /** The newest chosen file, kept for `applyPlan` (once). */
-  private chosen: { token: string; text: string } | undefined;
+  private chosen: { token: string; text: string; lost: string[] } | undefined;
   private tokens = 0;
 
   /** A dry run of importing `text` (nothing is written); the file is kept for `applyPlan`. */
@@ -437,17 +437,32 @@ export class SettingsTransfer {
     const r = planImport(this.service.userStore, text);
     if ("problem" in r) return r;
     const token = `import-${++this.tokens}`;
-    this.chosen = { token, text };
+    this.chosen = { token, text, lost: r.lost };
     return { token, ...r };
   }
 
-  /** Imports the file of the plan `token` (once). */
-  async applyPlan(token: unknown): Promise<ImportResult | { problem: ImportProblem }> {
+  /** Imports the file of the plan `token` (once). If settings changed since the plan so that the
+      import would now replace a value the page was not asked about, nothing is written and the
+      fresh plan comes back as `stale`: the page asks again. */
+  async applyPlan(
+    token: unknown,
+  ): Promise<ImportResult | { problem: ImportProblem } | { stale: ImportPlan }> {
     const chosen = this.chosen;
     if (!chosen || chosen.token !== token)
       throw new Error("settings:importApply expects the token of a plan");
+    const now = planImport(this.service.userStore, chosen.text);
+    if (!("problem" in now) && now.lost.some((id) => !chosen.lost.includes(id))) {
+      const fresh = `import-${++this.tokens}`;
+      this.chosen = { token: fresh, text: chosen.text, lost: now.lost };
+      return { stale: { token: fresh, ...now } };
+    }
     this.chosen = undefined;
     return this.importText(chosen.text);
+  }
+
+  /** The user said no: the chosen file's text is not kept. */
+  dropPlan(token: unknown): void {
+    if (this.chosen?.token === token) this.chosen = undefined;
   }
 
   /** Imports `text`; the page gets the result only (never the written values). One change

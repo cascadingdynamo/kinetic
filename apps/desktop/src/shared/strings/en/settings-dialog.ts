@@ -81,17 +81,17 @@ export const settingsDialog = {
   "settings.import.confirm.title": {
     text: "Import settings?",
     slot: "confirm",
-    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, before the file chooser opens.",
+    note: "Title of the question the Settings dialog asks after Import Settings… in its ⋯ menu, after the user chose a file whose settings would replace ones they changed.",
   },
   "settings.import.confirm.body": {
-    text: "Settings in the file you choose replace the ones you have now.",
+    text: "Settings in this file replace ones you changed.",
     slot: "description",
-    note: "Line under the 'Import settings?' title: what an import does. The file chooser opens after the Import button.",
+    note: "Line under the 'Import settings?' title: what an import does to settings the user changed. The file is already chosen.",
   },
   "settings.import.confirm.action": {
     text: "Import",
     slot: "button",
-    note: "Button of the 'Import settings?' question: opens the file chooser. Next to Cancel.",
+    note: "Button of the 'Import settings?' question: applies the chosen file. Next to Cancel.",
   },
   "settings.search.label": {
     text: "Search Settings",

@@ -808,3 +808,44 @@ describe("import is change-only", () => {
     expect([plan.changes, plan.lost, plan.total, plan.skipped]).toEqual([[], [], 1, 0]);
   });
 });
+
+describe("a plan applied after settings changed", () => {
+  async function session() {
+    const service = new SettingsService(await SettingsStores.load(dir));
+    return { service, transfer: new SettingsTransfer(service, "1.0.0") };
+  }
+  const planOf = (r: ReturnType<SettingsTransfer["plan"]>) => {
+    if ("problem" in r) throw new Error(r.problem.key);
+    return r;
+  };
+  it("a value set after the plan that the file would replace: nothing is written, a fresh plan comes back", async () => {
+    const { service, transfer } = await session();
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    expect(p.lost).toEqual([]);
+    await service.set("user", UI, 1.25);
+    const r = await transfer.applyPlan(p.token);
+    if (!("stale" in r)) throw new Error("expected stale");
+    expect(r.stale.lost).toEqual([UI]);
+    expect(r.stale.token).not.toBe(p.token);
+    expect(onDisk()).toEqual({ [UI]: 1.25 });
+    // asked again and applied with the new token
+    const done = await transfer.applyPlan(r.stale.token);
+    expect("applied" in done && done.applied).toEqual([UI]);
+    expect(onDisk()).toEqual({ [UI]: 1.5 });
+  });
+  it("a value the page was already asked about does not make it stale", async () => {
+    const { service, transfer } = await session();
+    await service.set("user", UI, 1.25);
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    expect(p.lost).toEqual([UI]);
+    await service.set("user", UI, 1.75);
+    const r = await transfer.applyPlan(p.token);
+    expect("applied" in r).toBe(true);
+  });
+  it("a dropped plan keeps no file: its token is refused", async () => {
+    const { transfer } = await session();
+    const p = planOf(transfer.plan(file({ [UI]: 1.5 })));
+    transfer.dropPlan(p.token);
+    await expect(transfer.applyPlan(p.token)).rejects.toThrow("token of a plan");
+  });
+});
