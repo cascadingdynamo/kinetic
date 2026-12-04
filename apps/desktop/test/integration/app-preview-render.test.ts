@@ -149,9 +149,11 @@ describe("preview zoom and pan (kit Viewport)", () => {
     // a point on the picture, off its centre, in whole window pixels (as the input lands)
     const [wx, wy] = win({ x: at.stage.x + at.stage.w * 0.3, y: at.stage.y + at.stage.h * 0.4 });
     // enough notches that the picture outgrows the panel both ways (smaller, it is centred)
-    for (let i = 0; i < 8; i++)
+    // one at a time: the page may merge notches sent together, and each event is one step at most
+    for (let i = 0; i < 8; i++) {
       a.input({ type: "mouseWheel", x: wx, y: wy, deltaX: 0, deltaY: 120, modifiers: ["control"] });
-    await a.settle();
+      await a.settle();
+    }
     const big = await look();
     expect(typeof big.zoom).toBe("number");
     expect(big.stage.w).toBeGreaterThan(big.port.w);
@@ -160,9 +162,10 @@ describe("preview zoom and pan (kit Viewport)", () => {
     const [px, py] = win({ x: big.port.x + big.port.w * 0.7, y: big.port.y + big.port.h * 0.35 });
     const p = { x: px / k, y: py / k };
     const c = { x: (p.x - big.stage.x) / big.stage.w, y: (p.y - big.stage.y) / big.stage.h };
-    for (let i = 0; i < 2; i++)
+    for (let i = 0; i < 2; i++) {
       a.input({ type: "mouseWheel", x: px, y: py, deltaX: 0, deltaY: 120, modifiers: ["control"] });
-    await a.settle();
+      await a.settle();
+    }
     const zoomed = await look();
     expect(zoomed.stage.w).toBeGreaterThan(big.stage.w * 1.4);
     const back = {
@@ -263,6 +266,14 @@ describe("preview zoom and pan (kit Viewport)", () => {
     await a.ui(`(window.__kineticPreview.store.getState().setZoom("fit"), 0)`);
     await a.settle();
     const fit = await look();
+
+    // in Fit there is nothing to pan to: Ctrl+arrows leave Fit and the centre alone
+    key("Right", ["control"]);
+    key("Down", ["control", "shift"]);
+    await a.settle();
+    expect(await a.ui("window.__kineticPreview.store.getState().view.zoom")).toBe("fit");
+    expect(await a.ui("window.__kineticPreview.store.getState().view.center")).toBeNull();
+    expect((await look()).stage).toEqual(fit.stage);
 
     // = zooms in one notch at the centre, - back out
     key("=");

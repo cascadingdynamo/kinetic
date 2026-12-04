@@ -10,12 +10,14 @@ import {
   clampView,
   fitScale,
   fitView,
+  NOTCH_ZOOM,
   panView,
   pinchView,
   pressPans,
   stepView,
   type View,
   viewAt,
+  viewChange,
   WHEEL_LINE_PX,
   wheelIntent,
   zoomScale,
@@ -165,25 +167,32 @@ describe("wheelIntent: what a wheel event means", () => {
     expect(l).toBeGreaterThan(1.1);
     expect(l).toBeLessThan(1.4);
   });
-  it("a fast spin the page merged into one event still counts every notch", () => {
-    const one = wheelIntent(ev({ deltaY: -120, ctrlKey: true }), "xy", port);
-    const eight = wheelIntent(ev({ deltaY: -960, ctrlKey: true }), "xy", port);
-    const z1 = one && "zoom" in one ? one.zoom : 0;
-    const z8 = eight && "zoom" in eight ? eight.zoom : 0;
-    expect(z8).toBeCloseTo(z1 ** 8, 6);
-  });
-  it("a notch zooms the same on any mouse: small deltas add up to the same zoom", () => {
+  it("a pinch follows the fingers: Chromium's deltas sum to e^(-deltaY/100)", () => {
     const zoomOf = (deltas: number[]) =>
       deltas.reduce((z, d) => {
         const w = wheelIntent(ev({ deltaY: d, ctrlKey: true }), "xy", port);
         return z * (w && "zoom" in w ? w.zoom : Number.NaN);
       }, 1);
-    const notch = zoomOf([-120]);
-    // a high-resolution wheel: eight eighths, sixteen fractional sixteenths, uneven pieces
-    expect(zoomOf(Array(8).fill(-15))).toBeCloseTo(notch, 9);
-    expect(zoomOf(Array(16).fill(-7.5))).toBeCloseTo(notch, 9);
-    expect(zoomOf([-0.4, -33.3, -50, -36.3])).toBeCloseTo(notch, 9);
-    expect(zoomOf([60, 60])).toBeCloseTo(1 / notch, 9);
+    // spreading the fingers to twice the distance: about 70 px of delta in small events
+    expect(zoomOf(Array(14).fill(-5))).toBeCloseTo(Math.exp(0.7), 9);
+    expect(zoomOf(Array(14).fill(-5))).toBeCloseTo(2, 1);
+    expect(zoomOf([-2.5, -7.25, -0.25])).toBeCloseTo(Math.exp(0.1), 9);
+  });
+  it("a mouse notch (120 px) is capped at one step of e^0.25, the Zoom In command's", () => {
+    const w = wheelIntent(ev({ deltaY: -120, ctrlKey: true }), "xy", port);
+    expect(w && "zoom" in w ? w.zoom : 0).toBeCloseTo(NOTCH_ZOOM, 9);
+    const out = wheelIntent(ev({ deltaY: 960, ctrlKey: true }), "xy", port);
+    expect(out && "zoom" in out ? out.zoom : 0).toBeCloseTo(1 / NOTCH_ZOOM, 9);
+  });
+  it("the trade-off: a high-resolution wheel's split notch zooms more than a whole one", () => {
+    // its pieces are pinch-sized, and the app cannot tell them from a pinch
+    const split = Array(8)
+      .fill(-15)
+      .reduce((z: number, d: number) => {
+        const w = wheelIntent(ev({ deltaY: d, ctrlKey: true }), "xy", port);
+        return z * (w && "zoom" in w ? w.zoom : Number.NaN);
+      }, 1);
+    expect(split).toBeCloseTo(Math.exp(1.2), 9);
   });
   it("a two-finger scroll or plain wheel pans, the content following the fingers", () => {
     expect(wheelIntent(ev({ deltaX: 4, deltaY: -6 }), "xy", port)).toEqual({
@@ -318,5 +327,23 @@ describe("stepView: keyboard pan by parts of the box", () => {
   it("on axis x, up and down do nothing", () => {
     const v: View = { scale: 1, offset: { x: -500, y: 0 } };
     expect(stepView(v, 0, 1, port, "x").offset).toEqual({ x: -500, y: 0 });
+  });
+});
+
+describe("viewChange: what a gesture hands back to the caller", () => {
+  it("only what moved: a pan in Fit that the limits undo hands back nothing (Fit stays)", () => {
+    const fit = fitView(port, video, 24, "xy");
+    const stepped = clampView(stepView(fit, 0.25, 0, port, "xy"), port, video, "xy");
+    expect(viewChange(fit, stepped, port)).toEqual({});
+  });
+  it("a pan hands back the centre only; a zoom the scale and the centre", () => {
+    const v = clampView({ scale: 1, offset: { x: -500, y: -200 } }, port, video, "xy");
+    const panned = clampView(panView(v, -40, 0, "xy"), port, video, "xy");
+    expect(viewChange(v, panned, port)).toEqual({ center: centerOf(panned, port) });
+    const zoomed = clampView(zoomView(v, { x: 10, y: 10 }, 1.5, lim), port, video, "xy");
+    expect(viewChange(v, zoomed, port)).toEqual({
+      scale: zoomed.scale,
+      center: centerOf(zoomed, port),
+    });
   });
 });

@@ -33,7 +33,6 @@ import { wireScrub } from "./number-scrub.js";
 import {
   type Axis,
   canPan,
-  centerOf,
   clampView,
   fitScale as fitScaleOf,
   fitView,
@@ -47,6 +46,7 @@ import {
   stepView,
   type View,
   viewAt,
+  viewChange,
   wheelIntent,
   zoomView,
 } from "./viewport-math.js";
@@ -136,11 +136,12 @@ export function useViewport(o: ViewportOptions): ViewportApi {
 
   const commit = useCallback((next: View) => {
     const { o: opts, size: s } = latest.current;
-    const before = model.current.scale;
     const view = clampView(next, s, opts.content, opts.axis);
+    // only what moved goes back: a no-op (a pan in Fit) leaves the caller's Fit and centre alone
+    const change = viewChange(model.current, view, s);
     model.current = view;
-    if (opts.scale === "fit" || view.scale !== before) opts.onScale(view.scale);
-    opts.onCenter(centerOf(view, s));
+    if (change.scale !== undefined) opts.onScale(change.scale);
+    if (change.center !== undefined) opts.onCenter(change.center);
   }, []);
 
   const zoomAt = useCallback(
@@ -152,12 +153,17 @@ export function useViewport(o: ViewportOptions): ViewportApi {
     [zoomAt],
   );
   const panBy = useCallback(
-    (dx: number, dy: number) => commit(panView(model.current, dx, dy, latest.current.o.axis)),
+    (dx: number, dy: number) => {
+      const { o: opts, size: s } = latest.current;
+      if (!canPan(model.current, s, opts.content, opts.axis)) return;
+      commit(panView(model.current, dx, dy, opts.axis));
+    },
     [commit],
   );
   const stepBy = useCallback(
     (fx: number, fy: number) => {
       const { o: opts, size: s } = latest.current;
+      if (!canPan(model.current, s, opts.content, opts.axis)) return;
       commit(stepView(model.current, fx, fy, s, opts.axis));
     },
     [commit],

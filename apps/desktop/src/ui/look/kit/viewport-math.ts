@@ -28,13 +28,16 @@ export interface Limits {
 /** Pixels one wheel line (deltaMode 1) counts as. */
 export const WHEEL_LINE_PX = 33;
 /**
- * A mouse notch (120 px of delta) zooms one step of e^0.25 (about 1.28x). The zoom is in
- * proportion to the delta, so it adds up the same however the wheel splits it: a high-resolution
- * wheel's small pieces, a fast spin the page merged into one event, a trackpad pinch. (A pinch so
- * follows the fingers more slowly than they move: a ctrlKey wheel event does not say which made it.)
+ * A Ctrl+wheel or pinch event zooms by e^(-deltaY / 100), each event's delta capped at 25 px.
+ * Chromium sends a trackpad pinch by scale s as deltaY = -100 ln(s) in small events, so a pinch
+ * follows the fingers (about 70 px summed is 2x), and a mouse notch (100-120 px, over the cap)
+ * is one step of e^0.25 (about 1.28x). The trade-off (owner's ruling, 2026-12-03): a
+ * high-resolution wheel that splits a notch into small events zooms more per notch, since the
+ * app cannot tell its pieces from a pinch, and laptop trackpads are common.
  */
-const NOTCH_PX = 120;
-const NOTCH_STEP = 0.25;
+const ZOOM_RATE = 0.01;
+const ZOOM_CAP_PX = 25;
+const NOTCH_STEP = ZOOM_CAP_PX * ZOOM_RATE;
 /** One notch's zoom, for the Zoom In and Zoom Out commands. */
 export const NOTCH_ZOOM = Math.exp(NOTCH_STEP);
 /** The smallest scale fit gives, so an unmeasured viewport never yields 0 or NaN. */
@@ -157,7 +160,8 @@ export function wheelIntent(
   let dy = e.deltaY * unitY;
   if (e.ctrlKey) {
     if (dy === 0) return null;
-    return { zoom: Math.exp((-dy / NOTCH_PX) * NOTCH_STEP) };
+    const d = Math.max(-ZOOM_CAP_PX, Math.min(ZOOM_CAP_PX, dy));
+    return { zoom: Math.exp(-d * ZOOM_RATE) };
   }
   if (e.shiftKey && dx === 0) {
     dx = e.deltaY * unitX;
@@ -216,6 +220,18 @@ export function centerOf(v: View, port: Size): Point {
     x: z((port.w / 2 - v.offset.x) / v.scale),
     y: z((port.h / 2 - v.offset.y) / v.scale),
   };
+}
+
+/**
+ * What a gesture hands back to the caller: the scale only when it changed, the centre only when
+ * the content moved. A pan the limits undo (any pan in Fit) hands back nothing, so Fit stays Fit.
+ */
+export function viewChange(prev: View, next: View, port: Size): { scale?: number; center?: Point } {
+  const out: { scale?: number; center?: Point } = {};
+  if (next.scale !== prev.scale) out.scale = next.scale;
+  if (out.scale !== undefined || next.offset.x !== prev.offset.x || next.offset.y !== prev.offset.y)
+    out.center = centerOf(next, port);
+  return out;
 }
 
 /** The view moved as a scroll by parts of the box (keyboard pan): +x shows what is to the

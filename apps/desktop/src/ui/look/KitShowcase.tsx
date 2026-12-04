@@ -99,8 +99,7 @@ export function KitStatus() {
 /**
  * A Viewport over a sheet of 16 by 9 units (`--k-kit-viewport-unit` each at scale 1). It starts
  * at 32 pixels a unit, bigger than its box, so there is something to drag, wheel or pinch to;
- * double-click fits it. The view is
- * the demo's own state: the Viewport is always controlled.
+ * double-click fits it. The view is the demo's own state: the Viewport is always controlled.
  */
 function ViewportDemo() {
   const [scale, setScale] = useState<number | "fit">(32);

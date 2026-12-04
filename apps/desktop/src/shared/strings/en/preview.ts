@@ -248,7 +248,7 @@ export const preview = {
   "command.view.panUp": {
     text: "Pan Preview Up",
     slot: "menu",
-    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it to the up, a quarter of the panel at a time.",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it above, a quarter of the panel at a time.",
   },
   "command.view.panUpPage": {
     text: "Pan Preview Page Up",
@@ -258,7 +258,7 @@ export const preview = {
   "command.view.panDown": {
     text: "Pan Preview Down",
     slot: "menu",
-    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it to the down, a quarter of the panel at a time.",
+    note: "Command and menu item: when the zoomed picture is bigger than the Preview, shows more of it below, a quarter of the panel at a time.",
   },
   "command.view.panDownPage": {
     text: "Pan Preview Page Down",
