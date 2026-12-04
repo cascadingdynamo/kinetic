@@ -3,10 +3,15 @@
  * `requestValue` (or, when it only means something with its panel open, declares `needsPanel`).
  * Nothing else may open a panel's editor: so no command module reaches into a panel's components
  * (where a field's editor handle lives, private to its module) or opens a kit field's editor
- * itself, and no panel module exports an editor opener (the shape G used before:
- * `requestFrameEdit` / `onFrameEditRequest`). An import scan, run over every module that
- * registers commands; the scan is checked against the old shape so it cannot pass by matching
- * nothing.
+ * itself, and no UI module outside values/ and the kit exports an editor opener (the shape G
+ * used before: `requestFrameEdit` / `onFrameEditRequest`; any exported name, or `export { … as … }`
+ * alias, like `(request|open|on|start|begin|focus|show)…(Edit|Editor|Field)…`). A command module is
+ * one that registers commands or builds Command objects (`: Command[]`, `satisfies Command`). The
+ * scan is checked against the old shape so it cannot pass by matching nothing.
+ *
+ * Known limits (ADR 0011): it reads names and imports, so a back door that has neither is not
+ * seen: a store flag a panel watches to open its own editor ("editingFrame: true"), or an event
+ * bus message a panel listens for. Reviews catch those; the rule they break is the same.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -38,21 +43,43 @@ export function commandFindings(file: string, code: string): string[] {
   return out;
 }
 
-/** Editor openers a panel module exports (`requestFrameEdit`, `onFrameEditRequest`, `openNameEditor`). */
+const OPENER = /^(?:request|open|on|start|begin|focus|show)\w*(?:Edit|Editor|Field)\w*$/;
+
+/** Editor openers a module exports (`requestFrameEdit`, `onFrameEditRequest`, `openNameEditor`,
+    `focusNameField`), declared or in an export list (`export { x as requestFrameEdit }`). */
 export function openerFindings(file: string, code: string): string[] {
   const text = stripComments(code, "ts");
-  return [
-    ...text.matchAll(
-      /\bexport\s+(?:async\s+)?(?:function\*?|const|let)\s+((?:request|open|on|start|begin)\w*Edit\w*)/g,
-    ),
-  ].map((m) => `${relPath(file)} exports the editor opener ${m[1]}`);
+  const names: string[] = [];
+  for (const m of text.matchAll(
+    /\bexport\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|class)\s+([A-Za-z_$][\w$]*)/g,
+  ))
+    names.push(m[1] as string);
+  for (const m of text.matchAll(/\bexport\s+(?:type\s+)?\{([^}]*)\}/g))
+    for (const part of (m[1] as string).split(",")) {
+      const name = part
+        .trim()
+        .split(/\s+as\s+/)
+        .pop()
+        ?.trim();
+      if (name) names.push(name);
+    }
+  return names
+    .filter((n) => OPENER.test(n))
+    .map((n) => `${relPath(file)} exports the editor opener ${n}`);
 }
 
 const scripts = uiSources("script");
 const read = (f: string) => readFileSync(f, "utf8");
+/** Whether `code` registers commands or builds Command objects. */
+export const buildsCommands = (code: string) =>
+  /\bregister(?:Extension)?Command\b|:\s*Command\[\]|\bsatisfies\s+Command\b/.test(
+    stripComments(code, "ts"),
+  );
 const isCommandModule = (f: string) =>
-  relPath(f) !== "commands/registry.ts" &&
-  /\bregister(?:Extension)?Command\b/.test(stripComments(read(f), "ts"));
+  relPath(f) !== "commands/registry.ts" && buildsCommands(read(f));
+/** Where an opener could live: every UI module but the value-request layer and the kit itself
+    (InlineNumber's `edit` handle is the home's own, reached only through registerValueHost). */
+const openerScope = (f: string) => !/^(?:values|look\/kit)\//.test(relPath(f));
 
 describe("value requests: the only way a command opens a field", () => {
   it("finds the modules that register commands", () => {
@@ -66,9 +93,33 @@ describe("value requests: the only way a command opens a field", () => {
     expect(scripts.filter(isCommandModule).flatMap((f) => commandFindings(f, read(f)))).toEqual([]);
   });
 
-  it("no panel module exports an editor opener", () => {
-    const panels = scripts.filter((f) => relPath(f).startsWith("panels/"));
-    expect(panels.flatMap((f) => openerFindings(f, read(f)))).toEqual([]);
+  it("no UI module outside values/ and the kit exports an editor opener", () => {
+    const mods = scripts.filter(openerScope);
+    expect(mods.length).toBeGreaterThan(
+      scripts.filter((f) => relPath(f).startsWith("panels/")).length,
+    );
+    expect(mods.flatMap((f) => openerFindings(f, read(f)))).toEqual([]);
+  });
+
+  it("catches the wider shapes: other verbs and nouns, export lists, Command[] builders", () => {
+    const f = join(UI_DIR, "shell", "x.ts");
+    expect(
+      openerFindings(
+        f,
+        "export const focusNameField = () => {};\nexport class showFrameEditor {}\nconst a = 1;\nexport { a as beginTitleEdit, a as frameEditable };\nexport function onFieldChange() {}",
+      ),
+    ).toEqual([
+      "shell/x.ts exports the editor opener focusNameField",
+      "shell/x.ts exports the editor opener showFrameEditor",
+      "shell/x.ts exports the editor opener onFieldChange",
+      "shell/x.ts exports the editor opener beginTitleEdit",
+    ]);
+    expect(openerScope(join(UI_DIR, "values", "requests.ts"))).toBe(false);
+    expect(openerScope(join(UI_DIR, "look", "kit", "InlineNumber.tsx"))).toBe(false);
+    expect(openerScope(f)).toBe(true);
+    expect(buildsCommands("const cmds: Command[] = [];")).toBe(true);
+    expect(buildsCommands("const go = { id: 'x' } satisfies Command;")).toBe(true);
+    expect(buildsCommands("// satisfies Command\nconst x = 1;")).toBe(false);
   });
 
   it("catches the old shape: an exported opener, and a command importing the Transport", () => {
