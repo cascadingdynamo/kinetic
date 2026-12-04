@@ -520,6 +520,16 @@ describe("the shortcut list (?)", () => {
   });
 });
 
+describe("canonicalShortcut: the plus key", () => {
+  it("reads a lone + as the plus key, and a trailing + after modifiers as the key", async () => {
+    const { canonicalShortcut } = await import("../../src/ui/commands/keys.js");
+    expect(canonicalShortcut("+")).toBe("+");
+    expect(canonicalShortcut("Ctrl++")).toBe("Ctrl++");
+    expect(canonicalShortcut("ctrl+shift++")).toBe("Ctrl++"); // Shift is part of typing +
+    expect(canonicalShortcut("Shift++")).toBe("+");
+  });
+});
+
 describe("panel-bound commands (needsPanel)", () => {
   it("is unavailable while its panel is not on screen: no palette entry, its key does nothing", async () => {
     const shown = new Set<string>();

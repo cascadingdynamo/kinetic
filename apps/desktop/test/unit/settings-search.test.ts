@@ -30,6 +30,7 @@ import { openView, tabView } from "../../src/ui/shell/SettingsDialog.js";
 const UI_SCALE = "kinetic.appearance.uiScale";
 const LANGUAGE = "kinetic.appearance.language";
 const EDITOR = "kinetic.editing.editorCommand";
+const TIME_FORMAT = "kinetic.editing.timeFormat";
 const RUNS = "kinetic.output.runsKept";
 const RUN_SIZE = "kinetic.output.runSizeMb";
 const INCLUDE = "kinetic.output.reportIncludeOutput";
@@ -179,7 +180,7 @@ describe("a palette entry per setting", () => {
   it("one per setting with a row, in the Settings group, palette only, named by its title", () => {
     const shown = entries();
     expect(shown.map((c) => c.id)).toEqual(
-      [UI_SCALE, LANGUAGE, EDITOR, RUNS, RUN_SIZE, INCLUDE, SYSTEM, SHOW_OPTIONAL].map(
+      [UI_SCALE, LANGUAGE, EDITOR, TIME_FORMAT, RUNS, RUN_SIZE, INCLUDE, SYSTEM, SHOW_OPTIONAL].map(
         settingCommandId,
       ),
     );

@@ -2,11 +2,13 @@
  * The `frame` value type and the `playhead` kind of value (value homes,
  * `apps/desktop/src/ui/values/`). The type is how a frame is typed, shared by every kind that is a
  * frame (later the in and out points, a clip's start): whole frames in 0..last of the open
- * project, read as a frame number, the readout's timecode or seconds, and the Preview's error
+ * project, read as a frame number, a time in any of the time formats, and the Preview's error
  * words. The playhead's home is the Preview's frame number (the Transport registers it while
  * mounted); G (`playback.goTo`) asks for it.
  */
-import { t } from "../../../shared/strings/index.js";
+import { t, userText } from "../../../shared/strings/index.js";
+import { parseTime, timeExample } from "../../../shared/time-format.js";
+import { currentTimeFormat } from "../../settings/time-format.js";
 import { useStore } from "../../store.js";
 import {
   BUILT_IN_OWNER,
@@ -15,7 +17,6 @@ import {
   type ValueKind,
   type ValueType,
 } from "../../values/index.js";
-import { parseFrameInput } from "./frame-input.js";
 
 export const FRAME_TYPE = "frame";
 export const PLAYHEAD = "playhead";
@@ -35,15 +36,22 @@ export const frameType: ValueType<number> = {
       max: last,
       error: {
         what: t("preview.frame.invalid.what"),
-        fix: t("preview.frame.invalid.fix", { first: "0", last: String(last) }),
+        fix: t("preview.frame.invalid.fix", {
+          first: "0",
+          last: String(last),
+          example: userText(timeExample(fps(), last, currentTimeFormat())),
+        }),
       },
     };
   },
   format: (frame) => String(frame),
-  hint: () => t("preview.frame.formats"),
+  hint: () =>
+    t("preview.frame.formats", {
+      example: userText(timeExample(fps(), lastFrame(), currentTimeFormat())),
+    }),
   range: () => t("preview.frame.range", { last: String(lastFrame()) }),
-  // One line on purpose: the shared time format's parser replaces this one (M3 Task 10).
-  parse: (text) => ok(parseFrameInput(text, { fps: fps(), last: lastFrame() })),
+  // Any time format whatever the setting: frames, seconds, timecode or m:ss.ff (`parseTime`).
+  parse: (text) => ok(parseTime(text, fps(), lastFrame())),
 };
 
 const ok = (v: number | undefined) =>

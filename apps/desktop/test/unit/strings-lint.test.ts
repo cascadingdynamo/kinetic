@@ -492,7 +492,7 @@ describe("edge cases", () => {
   });
 
   it("checks an =N branch with its own number", () => {
-    expect(rules("status", "{n, plural, =7 {Seven Frames} other {# frames}}")).toEqual(["case"]);
+    expect(rules("status", "{n, plural, =7 {Seven Apples} other {# apples}}")).toEqual(["case"]);
   });
 
   it("measures numbers with their thousands separator", () => {

@@ -283,7 +283,8 @@ describe("agent access and owners", () => {
 
 describe("the core settings", () => {
   it("are the plan's table", () => {
-    for (const s of CORE_SETTINGS) expect(s.since, s.id).toBe("0.7.0");
+    for (const s of CORE_SETTINGS)
+      expect(s.since, s.id).toBe(s.id === "kinetic.editing.timeFormat" ? "0.11.0" : "0.7.0");
     const rows = CORE_SETTINGS.map((s) => [
       s.id,
       s.scope,
@@ -296,6 +297,7 @@ describe("the core settings", () => {
       ["kinetic.appearance.uiScale", "user", "number", 1, "live", "allowed"],
       ["kinetic.appearance.language", "user", "enum", "en", "restart", "allowed"],
       ["kinetic.editing.editorCommand", "machine", "string", "", "live", "blocked"],
+      ["kinetic.editing.timeFormat", "user", "enum", "seconds", "live", "allowed"],
       ["kinetic.layout.presets", "user", "json", [], "live", "ask"],
       ["kinetic.output.runsKept", "user", "number", 10, "restart", "allowed"],
       ["kinetic.output.runSizeMb", "user", "number", 2, "restart", "allowed"],
@@ -326,6 +328,7 @@ describe("the core settings", () => {
       "kinetic.appearance.uiScale": ["zoom", "scale", "text size"],
       "kinetic.appearance.language": ["locale", "translation"],
       "kinetic.editing.editorCommand": ["code editor", "vs code", "kate"],
+      "kinetic.editing.timeFormat": ["timecode", "frames", "seconds", "ruler", "units"],
       "kinetic.layout.presets": undefined,
       "kinetic.output.runsKept": ["log", "history"],
       "kinetic.output.runSizeMb": ["log", "size"],
@@ -457,5 +460,27 @@ describe("the setting-id rule", () => {
       ...CORE_SETTINGS.map((s) => s.id),
     ];
     for (const id of ids) expect(isPrefId(id), id).toBe(isSettingId(id));
+  });
+});
+
+describe("the time format setting (#53)", () => {
+  const def = byId("kinetic.editing.timeFormat");
+  it("defaults to seconds, offers seconds, timecode and frames, each with English words", () => {
+    expect(def.default).toBe("seconds");
+    expect(def.kind.type === "enum" && def.kind.options.map((o) => o.value)).toEqual([
+      "seconds",
+      "timecode",
+      "frames",
+    ]);
+    if (def.kind.type !== "enum") return;
+    for (const o of def.kind.options)
+      expect(en[o.title as keyof typeof en]?.text, o.value).toBeTruthy();
+    expect(en[def.title as keyof typeof en]?.text).toBe("Time Format");
+  });
+  it("rejects any other value: the default is used and the value is bad", () => {
+    expect(resolveValue(def, "timecode", true)).toEqual({ value: "timecode", bad: false });
+    for (const bad of ["minutes", "", 3, null])
+      expect(resolveValue(def, bad, true), String(bad)).toEqual({ value: "seconds", bad: true });
+    expect(resolveValue(def, undefined, false)).toEqual({ value: "seconds", bad: false });
   });
 });

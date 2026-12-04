@@ -1,33 +1,29 @@
-name: Windows tooling
-# The dev tooling (hooks, check:fast, the heavy-job lock, the temp guard, the integration runner)
-# on Windows, and the app's Windows program launcher (.cmd editors through cmd.exe). No developer machine runs it there, so this job is its only Windows coverage
-# (docs/guide/parallel-work.md, Windows). Pull requests that change tooling files only: a run on
-# main would test the merge result a PR run already tested.
+name: Windows
+# The app and its dev tooling on Windows: the hooks, check:fast, the heavy-job lock, the temp
+# guard and the integration runner, then every integration test of the real window. The owner
+# uses Windows as much as Linux and no developer machine runs it, so this job is its only Windows
+# coverage (docs/guide/parallel-work.md, Windows). Pull requests that change the app, its
+# packages, its tests or the tooling: UI changes once reached main without a Windows run, and two
+# Windows-only failures came in that way. Not on pushes to main: that would test the merge result
+# a PR run already tested.
 on:
   pull_request:
     paths:
+      # the app (code and tests, the .cmd launcher, the export's .partial claim, the integration
+      # harness) and the packages it is built on
+      - "apps/**"
+      - "packages/**"
       - "scripts/**"
       - ".githooks/**"
       - "package.json"
       - "package-lock.json"
       - "vitest.config.ts"
       - ".gitattributes"
-      # how the app starts .cmd editors through cmd.exe: only Windows can test it for real
-      - "apps/desktop/src/main/win-command.ts"
-      - "apps/desktop/src/main/editor.ts"
-      - "apps/desktop/test/unit/win-command.test.ts"
-      - "apps/desktop/test/unit/editor.test.ts"
-      # how an export claims and removes its .partial: Windows rename, file ids and in-use errors differ
-      - "apps/desktop/src/main/export-partial.ts"
-      - "apps/desktop/test/unit/export-partial.test.ts"
-      # the integration harness: how the app is started, quit and cleaned up differs on Windows
-      - "apps/desktop/test/integration/electron-harness.ts"
-      - "apps/desktop/test/integration/app-driver.ts"
-      - ".github/workflows/windows-tooling.yml"
+      - ".github/workflows/windows.yml"
 permissions:
   contents: read
 concurrency:
-  group: windows-tooling-${{ github.ref }}
+  group: windows-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   windows:

@@ -40,7 +40,7 @@ const bad = { what: "Not a frame" as UiText<"errorWhat">, fix: "Type one" as UiT
 
 const frameType: ValueType<number> = {
   id: "frame",
-  field: () => ({ min: 0, max: 100, digits: 3, error: bad }),
+  field: () => ({ min: 0, max: 100, chars: 3, error: bad }),
   format: (v) => String(v),
   hint: () => "Type a frame" as UiText<"description">,
   parse: (text) => {
