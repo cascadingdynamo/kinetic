@@ -44,9 +44,8 @@ describe("flushStores", () => {
     const service = new SettingsService(await SettingsStores.load(dir, stuck));
     void service.state.update({ lastProject: "/p/a" });
     const log = vi.fn();
-    const start = Date.now();
+    // false and the bound in the log: it gave up at the bound (a hang would hit the test timeout)
     expect(await flushStores([() => service.whenWritten()], log, 50)).toBe(false);
-    expect(Date.now() - start).toBeLessThan(2000);
     expect(log).toHaveBeenCalledWith(
       "Settings writes still running at quit",
       expect.objectContaining({ waitedMs: 50 }),
@@ -83,7 +82,6 @@ describe("finishQuitWrites", () => {
     void service.state.update({ lastProject: "/p/a" });
     let boundsSaved = false;
     const log = vi.fn();
-    const start = Date.now();
     const written = await finishQuitWrites({
       // the debounced bounds save, run now: it only queues its write
       saveBounds: () => {
@@ -96,7 +94,6 @@ describe("finishQuitWrites", () => {
     });
     expect(written).toBe(false);
     expect(boundsSaved).toBe(true);
-    expect(Date.now() - start).toBeLessThan(2000);
     expect(log).toHaveBeenCalledWith("Settings writes still running at quit", { waitedMs: 50 });
   });
 

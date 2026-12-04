@@ -136,14 +136,14 @@ describe("fakeTimeIo", () => {
     // a real-time wait would hide the work: it must be an io step, a file request or a timer
     const t = fakeTimeIo();
     let flag = false;
-    void realWait(300).then(() => {
+    // real work that would make done() true, long after: the helper must not wait for it
+    realSetTimeout(() => {
       flag = true;
-    });
-    const start = Date.now();
+    }, 60_000).unref();
     await expect(t.advanceUntil(() => flag, 500)).rejects.toThrow(
       "no timer due and no file step in flight: work outside the io?",
     );
-    expect(Date.now() - start).toBeLessThan(250);
+    expect(flag).toBe(false);
   });
 
   it("advanceUntil fails by name when nothing can make done() true", async () => {

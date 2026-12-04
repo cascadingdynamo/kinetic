@@ -371,6 +371,45 @@ describe("poll-file", () => {
   });
 });
 
+describe("wall-clock", () => {
+  it("finds elapsed real time compared to a number in a unit test that touches the disk or io", () => {
+    const s = src(
+      'import { KeyedFile } from "../../src/main/keyed-file.js";',
+      "const t0 = Date.now();",
+      "expect(Date.now() - t0).toBeLessThan(2000);", // 3
+      "expect(performance.now() - t0).toBeLessThanOrEqual(50);", // 4
+      "const took = performance.now() - t0;",
+      "expect(took).toBeLessThan(100);", // 6
+      "expect(Date.now() - t0).toBeGreaterThanOrEqual(45);", // 7
+    );
+    expect(found(s, UNIT)).toEqual([
+      { line: 3, rule: "wall-clock" },
+      { line: 4, rule: "wall-clock" },
+      { line: 6, rule: "wall-clock" },
+      { line: 7, rule: "wall-clock" },
+    ]);
+  });
+
+  it("keeps a comparison marked with a reason, and passes files that touch no disk", () => {
+    const disk = 'import { readFileSync } from "node:fs";';
+    const marked = src(
+      disk,
+      "// wall-clock: slowIo's own delay, a lower bound a timer never undercuts by much",
+      "expect(Date.now() - t0).toBeGreaterThanOrEqual(45);",
+      "expect(Date.now() - t0).toBeLessThan(9); // wall-clock: pure CPU, a loose bound",
+    );
+    expect(found(marked, UNIT)).toEqual([]);
+    const noReason = src(disk, "// wall-clock:", "expect(Date.now() - t0).toBeLessThan(9);");
+    expect(found(noReason, UNIT)).toEqual([{ line: 3, rule: "wall-clock" }]);
+    const cpu = src(
+      'import { x } from "../src/a.js";',
+      "expect(performance.now() - t).toBeLessThan(50);",
+    );
+    expect(found(cpu, "packages/project/test/a.test.ts")).toEqual([]);
+    expect(found(src(disk, "expect(Date.now() - t0).toBeLessThan(9);"), INTEGRATION)).toEqual([]);
+  });
+});
+
 describe("poll-file in unit tests", () => {
   it("finds a poll whose callback reads a file, in a unit test too", () => {
     const s = src(
@@ -510,6 +549,17 @@ describe("the repo's tests", () => {
       'it("planted", async () => {\n  await vi.waitFor(() => expect(readFileSync(join(dir, "state.json"), "utf8")).toContain("x"));\n});';
     expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
       expect.stringMatching(/store-writes\.test\.ts:\d+: poll-file not listed/),
+    ]);
+  });
+
+  it("mutation: a wall-clock bound planted in settings-transfer fails, naming the file", () => {
+    const file = "apps/desktop/test/unit/settings-transfer.test.ts";
+    const code =
+      'it("planted", async () => {\n  const t1 = performance.now();\n  expect(performance.now() - t1).toBeLessThan(2000);\n});';
+    expect(checkDiskRaces(plant(file, code), DISK_RACE_OPT_OUTS).over).toEqual([
+      expect.stringMatching(
+        /settings-transfer\.test\.ts:\d+: wall-clock not listed: expect\(performance\.now\(\) - t1\)\.toBeLessThan\(2000\);/,
+      ),
     ]);
   });
 

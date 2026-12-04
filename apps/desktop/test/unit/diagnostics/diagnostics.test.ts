@@ -272,9 +272,8 @@ describe("hostile data and failing providers", () => {
   it("a hanging sink times out, is named in a warn, and reporting still returns", async () => {
     const d = init();
     d.addSink({ name: "stuck", onCrash: () => new Promise(() => {}) });
-    const t0 = Date.now();
+    // it returns (a hang would run into the test's own timeout); the warn below says why
     await d.reportCrash({ kind: "exception", proc: "cli", message: "h" });
-    expect(Date.now() - t0).toBeLessThan(4000);
     await d.flush();
     const log = readFileSync(join(dir, "logs", sessionFiles()[0] as string), "utf8");
     expect(log).toMatch(/"level":"warn".*stuck.*timed out/);

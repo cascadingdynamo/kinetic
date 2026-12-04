@@ -4,7 +4,7 @@
  * in a file) instead of from "every write has finished", so it passes on a fast disk and fails
  * on a slow one (the Windows runner, or `KINETIC_SLOW_IO`). The scan works on the source with
  * comments removed (and, for calls, string contents masked), so a call in a fixture string or a
- * comment is not one. Four rules:
+ * comment is not one. Five rules:
  *
  * 1. **fake-timers-real-fs**: a unit test file (apps/desktop/test/unit, packages/*\/test) that
  *    touches the disk (imports `node:fs`, `node:fs/promises` or one of the app's stores in
@@ -30,6 +30,13 @@
  *    of ticks is no bound on a disk step running on the threadpool. Wait on a signal the step
  *    gives (a promise it resolves), or on `fakeTimeIo`'s `settle`/`advanceUntil`. A fixed count
  *    of turns with no condition (`i < 20`) only lets queued callbacks run, and passes.
+ * 5. **wall-clock**: in a unit test file that touches the disk or the io (as in rule 4), an
+ *    `expect` of elapsed real time (`Date.now() - t`, `performance.now() - t`, or a const set to
+ *    one) compared to a number (`toBeLessThan`, `toBeGreaterThan`, `...OrEqual`). A loaded
+ *    runner's disk can take any time; assert the work done instead (the steps counted through
+ *    the io, a refusal before any id was checked). A comparison that must stay is marked
+ *    `// wall-clock: <reason>` on its line or the line before (a lower bound on a delay the code
+ *    itself makes, a loose bound on pure CPU work).
  */
 import { maskStrings, matchClose, splitTop, stripComments } from "./sleep-scan.js";
 
@@ -37,7 +44,8 @@ export type DiskRaceRule =
   | "fake-timers-real-fs"
   | "read-without-settled"
   | "poll-file"
-  | "tick-poll";
+  | "tick-poll"
+  | "wall-clock";
 export interface DiskRace {
   line: number;
   rule: DiskRaceRule;
@@ -319,6 +327,27 @@ function loopAround(masked: string, at: number): [number, number] | undefined {
   return best;
 }
 
+const NOW_DIFF = /\b(?:Date|performance)\.now\(\s*\)\s*-/;
+const COMPARE = /^\s*\.\s*toBe(?:LessThan|GreaterThan)(?:OrEqual)?\s*\(/;
+const WALL_CLOCK_MARK = /\/\/\s*wall-clock:\s*\S.{2,}/;
+
+/** `expect`s of elapsed real time compared to a number (rule 5), by their start. */
+function wallClocks(masked: string): number[] {
+  const elapsed = new Set<string>();
+  for (const m of masked.matchAll(/\b(?:const|let)\s+(\w+)\s*=\s*([^;\n]*)/g))
+    if (NOW_DIFF.test(m[2] as string)) elapsed.add(m[1] as string);
+  const out: number[] = [];
+  for (const m of masked.matchAll(/(?<![\w$.])expect\s*\(/g)) {
+    const open = (m.index ?? 0) + m[0].length - 1;
+    const close = matchClose(masked, open);
+    if (close < 0) continue;
+    const arg = masked.slice(open + 1, close);
+    if (!NOW_DIFF.test(arg) && !elapsed.has(arg.trim())) continue;
+    if (COMPARE.test(masked.slice(close + 1))) out.push(m.index ?? 0);
+  }
+  return out;
+}
+
 /** The file's own functions that await a tick (directly or through another such function). */
 function tickHelpers(masked: string): Set<string> {
   const helpers = helpersOf(masked);
@@ -402,8 +431,15 @@ export function scanDiskRaces(src: string, file: string): DiskRace[] {
     const specs = imports(code);
     const disk = specs.some((s) => FS_MODULES.has(s) || STORE_SPEC.test(s));
     if (disk) for (const i of indexes(masked, MOVE_TIME)) add(i, "fake-timers-real-fs");
-    if (disk || specs.some((s) => IO_HELPER.test(s)))
+    if (disk || specs.some((s) => IO_HELPER.test(s))) {
       for (const i of tickPolls(masked)) add(i, "tick-poll");
+      const lines = src.split("\n");
+      for (const i of wallClocks(masked)) {
+        const n = lineAt(starts, i);
+        const marked = [lines[n - 1], lines[n - 2]].some((l) => WALL_CLOCK_MARK.test(l ?? ""));
+        if (!marked) add(i, "wall-clock");
+      }
+    }
   }
 
   if (isUnitTest(file)) {

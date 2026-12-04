@@ -13,6 +13,7 @@ describe("slowIo", () => {
     const p = io.writeFile("/x/y", "data");
     expect(writeFile).not.toHaveBeenCalled();
     await p;
+    // wall-clock: slowIo's own delay, a lower bound (a timer never fires much before its time)
     expect(Date.now() - t0).toBeGreaterThanOrEqual(45);
     expect(writeFile).toHaveBeenCalledTimes(1);
     expect(writeFile).toHaveBeenCalledWith("/x/y", "data");

@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { type FileIo, REAL_IO } from "../../src/main/atomic-file.js";
 import { KeyedFile, whenBackupsWritten } from "../../src/main/keyed-file.js";
 import { SettingsService, SettingsStores } from "../../src/main/settings.js";
 import {
@@ -53,11 +54,15 @@ const EDITOR = "kinetic.editing.editorCommand";
 const LANGUAGE = "kinetic.appearance.language";
 const PRESETS = "kinetic.layout.presets";
 
-async function stores(user: Record<string, unknown> = {}, machine: Record<string, unknown> = {}) {
+async function stores(
+  user: Record<string, unknown> = {},
+  machine: Record<string, unknown> = {},
+  io: Partial<FileIo> = {},
+) {
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ version: 2, values: user }));
   writeFileSync(join(dir, "machine.json"), JSON.stringify({ version: 2, values: machine }));
   return {
-    user: (await KeyedFile.load(dir, "settings.json")).file,
+    user: (await KeyedFile.load(dir, "settings.json", io)).file,
     machine: (await KeyedFile.load(dir, "machine.json")).file,
     core: coreSettings(["en", "de"]),
   };
@@ -470,11 +475,11 @@ describe("readImportFile", () => {
     "a symlink to /dev/zero is refused at once, never read",
     async () => {
       symlinkSync("/dev/zero", join(dir, "zero.json"));
-      const started = Date.now();
+      // notSettings comes from the stat (not a file), before any read: a read of /dev/zero
+      // would give tooLarge instead
       expect(await readImportFile(join(dir, "zero.json"))).toEqual({
         problem: { key: "settings.import.notSettings" },
       });
-      expect(Date.now() - started).toBeLessThan(2000);
     },
   );
 
@@ -483,11 +488,10 @@ describe("readImportFile", () => {
     async () => {
       const fifo = join(dir, "pipe.json");
       execFileSync("mkfifo", [fifo]);
-      const started = Date.now();
+      // refused by the stat (not a file); waiting on it would hang into the test's timeout
       expect(await readImportFile(fifo)).toEqual({
         problem: { key: "settings.import.notSettings" },
       });
-      expect(Date.now() - started).toBeLessThan(2000);
     },
   );
 });
@@ -552,16 +556,36 @@ describe("Task 11 review fixes", () => {
         len += p.length + 1;
       }
       const text = `{"kind":"kinetic-settings","version":1,"values":{${parts.join(",")}}}`;
-      const s = await stores();
-      const started = performance.now();
-      expect(await importSettings(s, text)).toEqual({
+      // the user file's temp writes, counted through the io
+      let writes = 0;
+      const s = await stores(
+        {},
+        {},
+        {
+          writeFile: async (path, data) => {
+            if (path.startsWith(join(dir, "settings.json.")) && path.endsWith(".tmp")) writes++;
+            await REAL_IO.writeFile(path, data);
+          },
+        },
+      );
+      // refused before any id is checked: the settings list is never looked at
+      let looked = 0;
+      const core = new Proxy(s.core, {
+        get(target, key, receiver) {
+          looked++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      expect(await importSettings({ ...s, core }, text)).toEqual({
         problem: { key: "settings.import.tooMany" },
       });
-      expect(performance.now() - started).toBeLessThan(2000);
+      expect(looked).toBe(0);
       expect(onDisk()).toEqual({});
-      const t1 = performance.now();
+      expect(writes).toBe(0);
+      // later sets stay cheap: they fold into at most two writes (one in flight, one behind it)
       await Promise.all(Array.from({ length: 20 }, (_, k) => s.user.set(`z.z.z${k}`, k)));
-      expect(performance.now() - t1).toBeLessThan(2000);
+      expect(writes).toBeLessThanOrEqual(2);
+      expect(Object.keys(onDisk())).toHaveLength(20);
     }
   });
 
