@@ -8,9 +8,15 @@
 import { cpSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { migrateText } from "@kinetic/project";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { realTempDir } from "../helpers/real-temp-dir.js";
-import { type AppHarness, EXAMPLE_PROJECT, launchApp, press } from "./app-harness.js";
+import {
+  type AppHarness,
+  EXAMPLE_PROJECT,
+  INPUT_WAIT_MS,
+  launchApp,
+  press,
+} from "./app-harness.js";
 import { removeTestDir } from "./electron-harness.js";
 
 let app: AppHarness | undefined;
@@ -87,7 +93,10 @@ describe("an old project is upgraded on its first change", () => {
     await a.whenSettled();
     expect(readFileSync(file, "utf8")).toBe(original);
     // an old project can be changed: no read-only state in the title or the status bar
-    expect(await a.title()).toBe("hello-short – Kinetic");
+    // the title goes to main over IPC after the page's state: wait for it, as app-checks does
+    await vi.waitFor(async () => expect(await a.title()).toBe("hello-short – Kinetic"), {
+      timeout: INPUT_WAIT_MS,
+    });
     expect(await a.ui(`!!${READ_ONLY_BADGE}`)).toBe(false);
     expect(await a.ui("!!document.querySelector('[data-status=\"read-only\"]')")).toBe(true);
     expect(readdirSync(proj).filter((n) => n.includes("backup"))).toEqual([]);
@@ -132,7 +141,10 @@ describe("a project from a newer Kinetic", () => {
     });
     expect(await a.ui("document.querySelector('[data-preview-readonly]').textContent")).toBe(words);
     // a lasting state, also in the window title and as a lock badge in the status bar
-    expect(await a.title()).toBe("hello-short (Read-Only) – Kinetic");
+    await vi.waitFor(
+      async () => expect(await a.title()).toBe("hello-short (Read-Only) – Kinetic"),
+      { timeout: INPUT_WAIT_MS },
+    );
     expect(await a.ui(`${READ_ONLY_BADGE}?.dataset.badge ?? null`)).toBe("read-only");
     expect(await a.ui("document.querySelector('[data-status=\"read-only\"]').textContent")).toBe(
       READ_ONLY_WORDS,

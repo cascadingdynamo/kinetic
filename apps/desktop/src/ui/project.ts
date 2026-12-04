@@ -257,7 +257,8 @@ export function connectProject(): () => void {
     titleFor(
       s.project?.name ?? null,
       allProblems(s).some((p) => p.severity === "error"),
-      s.project?.load.readOnly !== undefined,
+      // the same check as the badge's and the Preview notice's, so the three never disagree
+      s.project?.load.readOnly === "newer-version",
     );
   let shown = titleOf(useStore.getState());
   void win.setTitle(shown).catch(() => {});

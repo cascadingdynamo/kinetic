@@ -48,8 +48,8 @@ describe("sandbox-status extension", () => {
     // Leftmost on the right: the side grows leftward, so its appearing moves nothing.
     expect(statusItems("right").map((i) => i.id)).toEqual([
       "sandbox-status.status",
-      "check-count.status",
       "read-only-status.status",
+      "check-count.status",
     ]);
   });
 
