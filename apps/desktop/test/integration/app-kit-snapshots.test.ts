@@ -477,14 +477,32 @@ describe("InlineNumber field in the real window", () => {
   });
 
   it("a cut name ends in an ellipsis inside its column", async () => {
-    const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
-    const [boxX] = await rect(2, ".k-inline-num-box");
-    expect(nameX + nameW).toBeLessThanOrEqual(boxX);
-    expect(
-      await app.ui(
-        `(() => { const n = document.querySelector(${part(2, ".k-inline-num-name")}); return n.scrollWidth > n.clientWidth; })()`,
-      ),
-    ).toBe(true);
+    // Whether "Letter spacing" fits the 84 px column depends on the system font (Noto Sans
+    // cuts it, the narrower Segoe UI on Windows does not), so the column is narrowed to half
+    // the name's width in the real font: the name is cut on every system.
+    const name = `document.querySelector(${part(2, ".k-inline-num-name")})`;
+    const fieldEl = `${name}.closest(".k-inline-num--field")`;
+    const natural = (await app.ui(`${name}.scrollWidth`)) as number;
+    await app.ui(
+      `(${fieldEl}.style.setProperty("--k-num-name-w", "${Math.floor(natural / 2)}px"), true)`,
+    );
+    try {
+      // the cut name moves into its tooltip's anchor (a new element, measured after a render)
+      await app.waitFor(`${name}.parentElement.classList.contains("k-tip-anchor")`, {
+        label: "the cut name has its tooltip",
+      });
+      const [nameX, , nameW] = await rect(2, ".k-inline-num-name");
+      const [boxX] = await rect(2, ".k-inline-num-box");
+      expect(nameX + nameW).toBeLessThanOrEqual(boxX);
+      expect(
+        await app.ui(
+          `(() => { const n = ${name}; return n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === "ellipsis"; })()`,
+        ),
+      ).toBe(true);
+    } finally {
+      await app.ui(`(${fieldEl}.style.removeProperty("--k-num-name-w"), true)`);
+      await app.settle();
+    }
   });
 
   it("a disabled field takes no focus, no typing and no scrub", async () => {
