@@ -301,8 +301,7 @@ export async function startDriver(
   /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
       its bounded steps included (the page and the writes share one deadline, the writes keep a
       floor of half past it, then the log's slice: `endingBoundMs`, longer on a slow disk and on
-      Windows), so this hang guard is that
-      plus the exit's own 3 s. */
+      Windows), so this hang guard is that plus the exit's own 3 s. */
   const endBy = async (start: () => unknown) => {
     await endOrThrow(async () => {
       const t = setTimeout(() => child.kill("SIGKILL"), endingBoundMs(slowIoMs(env, false)) + 3000);

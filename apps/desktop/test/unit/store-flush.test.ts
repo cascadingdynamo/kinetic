@@ -74,7 +74,7 @@ describe("flushStores", () => {
     await traced.io.access("/a/state.json", 0);
     clock += 500;
     // the quick one isn't kept
-    expect(traced.recent()).toEqual([{ step: "stat", file: "state.json", ms: 3000, endedAt: 501 }]);
+    expect(traced.recent()).toEqual([{ step: "stat", file: "state.json", ms: 3000, agoMs: 501 }]);
   });
 
   it("traceIo lists only the steps under way: a finished or failed one is gone", async () => {

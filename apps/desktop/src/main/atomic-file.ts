@@ -145,7 +145,8 @@ export function traceIo(
   now: () => number = Date.now,
 ): { io: FileIo; running: () => RunningStep[]; recent: () => FinishedStep[] } {
   const under = new Set<{ step: keyof FileIo; file: string; at: number }>();
-  const finished: FinishedStep[] = [];
+  /** The slow steps that ended, with when (`at`, the clock's time); `recent` gives how long ago. */
+  const finished: (RunningStep & { endedAt: number })[] = [];
   const traced =
     <K extends keyof FileIo>(name: K) =>
     async (...args: Parameters<FileIo[K]>): Promise<Awaited<ReturnType<FileIo[K]>>> => {
@@ -156,9 +157,10 @@ export function traceIo(
         return await step.apply(io, args);
       } finally {
         under.delete(entry);
-        const ms = now() - entry.at;
+        const ended = now();
+        const ms = ended - entry.at;
         if (ms >= SLOW_STEP_MS) {
-          finished.push({ step: entry.step, file: entry.file, ms, endedAt: now() });
+          finished.push({ step: entry.step, file: entry.file, ms, endedAt: ended });
           if (finished.length > RECENT_STEPS) finished.shift();
         }
       }
@@ -168,13 +170,16 @@ export function traceIo(
   return {
     io: wrapped,
     running: () => [...under].map((e) => ({ step: e.step, file: e.file, ms: now() - e.at })),
-    recent: () => finished.map((f) => ({ ...f, endedAt: now() - f.endedAt })),
+    recent: () => {
+      const t = now();
+      return finished.map(({ endedAt, ...f }) => ({ ...f, agoMs: t - endedAt }));
+    },
   };
 }
 
-/** A file step that took a while (`traceIo`'s `recent`): `endedAt` is how long ago it ended. */
+/** A file step that took a while (`traceIo`'s `recent`): `agoMs` is how long ago it ended. */
 export interface FinishedStep extends RunningStep {
-  endedAt: number;
+  agoMs: number;
 }
 
 /** Steps faster than this are not kept in `recent`. */
