@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   symlinkSync,
@@ -23,6 +24,7 @@ const {
   liveHolder,
   liveWaiters,
   lockFile,
+  NO_HOLDER_BACKSTOP_MS,
   lockWithMemory,
   lockPlan,
   memAvailableMb,
@@ -31,10 +33,13 @@ const {
   orderWaiters,
   parsePriority,
   placeText,
+  prBranchesFromGh,
   prCacheDue,
   prCachePath,
   priorityPath,
   queueLines,
+  readQueue,
+  turnToTry,
   waitForMemory,
   waitingLine,
 } = heavy;
@@ -221,11 +226,41 @@ describe("the open pull request cache", () => {
     expect(openPrBranches(JSON.stringify({ branches: [] }), now)).toBeNull();
     expect(openPrBranches(cache(now - 61 * 60 * 1000), now)).toBeNull();
   });
-  it("is refreshed at most every 5 minutes, counting attempts that failed", () => {
+  it("is due for a refresh 5 minutes after the last fetch", () => {
     expect(prCacheDue("", now)).toBe(true);
     expect(prCacheDue(cache(now - 4 * 60 * 1000), now)).toBe(false);
     expect(prCacheDue(cache(now - 6 * 60 * 1000), now)).toBe(true);
-    expect(prCacheDue(cache(now - 2 * 60 * 60 * 1000, now - 60 * 1000), now)).toBe(false);
+  });
+  it("keeps only same-repository pull requests (a fork's branch name means nothing here)", () => {
+    const out = JSON.stringify([
+      { headRefName: "fix/a", isCrossRepository: false },
+      { headRefName: "main", isCrossRepository: true },
+      { headRefName: "fix/b" },
+      null,
+    ]);
+    expect(prBranchesFromGh(out)).toEqual(["fix/a"]);
+    expect(() => prBranchesFromGh("{}")).toThrow();
+  });
+});
+
+describe("turnToTry (who tries the lock)", () => {
+  const w = (pid: number, stopped = false) => ({ pid, stopped });
+  it("the first in line tries; the others wait", () => {
+    const order = [w(1), w(2), w(3)];
+    expect(turnToTry(order, 1, 0)).toBe(true);
+    expect(turnToTry(order, 2, 0)).toBe(false);
+  });
+  it("passes over a stopped waiter", () => {
+    const order = [w(1, true), w(2), w(3)];
+    expect(turnToTry(order, 2, 0)).toBe(true);
+    expect(turnToTry(order, 3, 0)).toBe(false);
+  });
+  it("lets the second try too once no holder has been seen for 10 s (backstop)", () => {
+    const order = [w(1), w(2), w(3)];
+    expect(NO_HOLDER_BACKSTOP_MS).toBe(10_000);
+    expect(turnToTry(order, 2, 9_999)).toBe(false);
+    expect(turnToTry(order, 2, 10_000)).toBe(true);
+    expect(turnToTry(order, 3, 60_000)).toBe(false);
   });
 });
 
@@ -241,6 +276,45 @@ describe("liveWaiters", () => {
     expect(reused.live).toEqual([]);
     expect(reused.stale).toHaveLength(3);
   });
+  it("drops a record with an unknown kind, a bad time or a bad branch", () => {
+    const d = { alive: () => true, start: () => "100" };
+    const bad = [
+      { ...rec, kind: "huge" },
+      { ...rec, since: "2026-12-03" },
+      { ...rec, since: Number.NaN },
+      { ...rec, branch: 7 },
+      { ...rec, checkout: null },
+      "text",
+    ];
+    expect(liveWaiters(bad, d).live).toEqual([]);
+  });
+  it("keeps a stopped waiter (T, t) but marks it; drops a zombie (Z)", () => {
+    const at = (state: string) => ({ alive: () => true, start: () => "100", state: () => state });
+    expect(liveWaiters([rec], at("T")).live).toEqual([{ ...rec, stopped: true }]);
+    expect(liveWaiters([rec], at("t")).live).toEqual([{ ...rec, stopped: true }]);
+    expect(liveWaiters([rec], at("S")).live).toEqual([rec]);
+    expect(liveWaiters([rec], at("Z"))).toEqual({ live: [], stale: [rec] });
+  });
+});
+
+describe("the queue folder", () => {
+  it.skipIf(process.platform === "win32")(
+    "removes every junk or stale file by its own name, keeping live waiters",
+    () => {
+      const lock = join(dir, "junk.lock");
+      const q = `${lock}.waiters`;
+      mkdirSync(q, { recursive: true });
+      writeFileSync(join(q, "11.json"), "{not json");
+      writeFileSync(join(q, "12.json"), "also junk");
+      writeFileSync(join(q, "13.json"), JSON.stringify({ pid: 13, kind: "weird" }));
+      const me = { pid: process.pid, checkout: "x", kind: "commit", since: 5 };
+      writeFileSync(join(q, `${process.pid}.json`), JSON.stringify(me));
+      const r = readQueue({ ...process.env, ...ISOLATED, KINETIC_HEAVY_LOCK_FILE: lock });
+      expect(r.waiters.map((w: { pid: number }) => w.pid)).toEqual([process.pid]);
+      expect(readdirSync(q)).toEqual([`${process.pid}.json`]);
+      expect(queueLines(r, 5)).toEqual([`1st  x  commit  waiting 0 s`]);
+    },
+  );
 });
 
 describe("queueLines (--queue)", () => {
@@ -274,6 +348,21 @@ describe("queueLines (--queue)", () => {
       now,
     );
     expect(lines).toEqual(["1st  a  other  waiting 0 s"]);
+    const stopped = queueLines(
+      {
+        holder: { pid: 1, checkout: 7, kind: null, since: "junk" },
+        waiters: [
+          { pid: 2, checkout: "a", kind: "other", since: now, stopped: true },
+          { pid: 3, checkout: "b", kind: "suite", since: now },
+        ],
+      },
+      now,
+    );
+    expect(stopped).toEqual([
+      "running  ?  unknown",
+      "1st      b  suite    waiting 0 s",
+      "stopped  a  other    waiting 0 s",
+    ]);
     expect(queueLines({ holder: null, waiters: [] }, now)).toEqual([
       "no heavy job is running or waiting",
     ]);

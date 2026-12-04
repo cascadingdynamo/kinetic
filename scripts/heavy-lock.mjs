@@ -111,6 +111,16 @@ export function procStart(pid) {
   }
 }
 
+/** A process's state letter (/proc field 3: R, S, D, T, t, Z...), or null if unknown. */
+export function procState(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0] || null;
+  } catch {
+    return null;
+  }
+}
+
 const isDir = (d) => {
   try {
     return statSync(d).isDirectory();
@@ -175,14 +185,23 @@ export function openPrBranches(cacheText, now = Date.now()) {
   return new Set(c.branches.filter((b) => typeof b === "string"));
 }
 
-/** Whether a waiter should refresh the cache now (last fetch or attempt PR_REFRESH_MS ago). */
+/** Whether the cache is old enough to refresh (fetched PR_REFRESH_MS ago, or never). */
 export function prCacheDue(cacheText, now = Date.now()) {
   let c = null;
   try {
     c = JSON.parse(cacheText);
   } catch {}
-  const last = Math.max(Number(c?.fetchedAt) || 0, Number(c?.attemptedAt) || 0);
+  const last = Number(c?.fetchedAt) || 0;
   return now - last >= PR_REFRESH_MS || last > now + 60_000;
+}
+
+/** Same-repository open pull requests' head branches, from `gh pr list --json` output. */
+export function prBranchesFromGh(out) {
+  const list = JSON.parse(out);
+  if (!Array.isArray(list)) throw new Error("not a list");
+  return list
+    .filter((p) => p && p.isCrossRepository === false && typeof p.headRefName === "string")
+    .map((p) => p.headRefName);
 }
 
 /**
@@ -236,21 +255,46 @@ export const inPrGroup = (w, openPrs) => Boolean(openPrs && w.branch && openPrs.
 
 /**
  * Splits waiter records into those whose process is still the one recorded (alive, same start)
- * and stale ones (gone, reused pid, or not a record at all). Pure: `d` says what is alive.
+ * and stale ones (gone, reused pid, a zombie, or not a valid record). A stopped process (state T
+ * or t: Ctrl-Z, a debugger) stays in line but is marked `stopped`: it cannot take a turn, so
+ * the turn passes over it (`eligible`). Pure: `d` says what is alive, its start and its state.
  */
-export function liveWaiters(records, d = { alive: pidAlive, start: procStart }) {
+export function liveWaiters(records, d = { alive: pidAlive, start: procStart, state: procState }) {
   const live = [];
   const stale = [];
   for (const r of records) {
-    const ok =
-      r &&
+    const valid =
+      r !== null &&
+      typeof r === "object" &&
       Number.isInteger(r.pid) &&
+      r.pid > 0 &&
       typeof r.checkout === "string" &&
-      d.alive(r.pid) &&
-      (!r.procStart || d.start(r.pid) === r.procStart);
-    (ok ? live : stale).push(r);
+      KINDS.includes(r.kind) &&
+      Number.isFinite(r.since) &&
+      (r.branch === undefined || typeof r.branch === "string") &&
+      (r.procStart === undefined || r.procStart === null || typeof r.procStart === "string");
+    const ok = valid && d.alive(r.pid) && (!r.procStart || d.start(r.pid) === r.procStart);
+    const state = ok ? d.state?.(r.pid) : null;
+    if (!ok || state === "Z") stale.push(r);
+    else live.push(state === "T" || state === "t" ? { ...r, stopped: true } : r);
   }
   return { live, stale };
+}
+
+/** The waiters that can take a turn now (not stopped), in queue order. */
+export const eligible = (order) => order.filter((w) => !w.stopped);
+
+/** With no live holder for this long, the second eligible waiter tries too (backstop). */
+export const NO_HOLDER_BACKSTOP_MS = 10_000;
+
+/**
+ * Whether waiter `pid` tries the lock now, given the queue `order`: the first eligible one
+ * does; the second does too once no live holder record has been seen for
+ * NO_HOLDER_BACKSTOP_MS (the first then is stuck in a way the queue cannot see). Pure.
+ */
+export function turnToTry(order, pid, noHolderMs) {
+  const i = eligible(order).findIndex((w) => w.pid === pid);
+  return i === 0 || (i === 1 && noHolderMs >= NO_HOLDER_BACKSTOP_MS);
 }
 
 /** "1st in line", "2nd in line", ... from a 0-based place. */
@@ -361,8 +405,7 @@ function readWaiters(lock) {
   } catch {
     return [];
   }
-  const records = [];
-  const files = new Map();
+  const live = [];
   for (const n of names) {
     let r;
     try {
@@ -370,14 +413,13 @@ function readWaiters(lock) {
     } catch {
       r = null; // written by rename, so a bad file is junk, not half written
     }
-    records.push(r);
-    files.set(r, n);
-  }
-  const { live, stale } = liveWaiters(records);
-  for (const r of stale) {
-    try {
-      unlinkSync(join(dir, files.get(r)));
-    } catch {}
+    const one = liveWaiters([r]);
+    if (one.live.length > 0) live.push(one.live[0]);
+    else {
+      try {
+        unlinkSync(join(dir, n)); // by its own name: junk records may look alike
+      } catch {}
+    }
   }
   return live;
 }
@@ -416,10 +458,7 @@ function refreshPrCache(env) {
   const file = prCachePath(env);
   const text = readText(file);
   if (!prCacheDue(text)) return;
-  let old = {};
-  try {
-    old = JSON.parse(text) ?? {};
-  } catch {}
+  if (!claimRefresh(`${file}.claim`)) return;
   const write = (data) => {
     try {
       mkdirSync(dirname(file), { recursive: true });
@@ -431,20 +470,26 @@ function refreshPrCache(env) {
       renameSync(tmp, file);
     } catch {}
   };
-  // claim this round first, so other waiters do not start their own
-  write({ ...old, attemptedAt: Date.now() });
   const gh = findOnPath(process.platform === "win32" ? "gh.exe" : "gh", env);
   if (!gh) return;
   try {
     const child = execFile(
       gh,
-      ["pr", "list", "--state", "open", "--limit", "200", "--json", "headRefName"],
+      [
+        "pr",
+        "list",
+        "--state",
+        "open",
+        "--limit",
+        "200",
+        "--json",
+        "headRefName,isCrossRepository",
+      ],
       { cwd: CHECKOUT, timeout: 10_000, env: gitFreeEnv(env), windowsHide: true },
       (err, out) => {
         if (err) return;
         try {
-          const branches = JSON.parse(out).map((p) => p.headRefName);
-          write({ fetchedAt: Date.now(), attemptedAt: Date.now(), branches });
+          write({ fetchedAt: Date.now(), branches: prBranchesFromGh(out) });
         } catch {}
       },
     );
@@ -455,6 +500,33 @@ function refreshPrCache(env) {
     child.stdin?.unref?.();
     child.on("error", () => {});
   } catch {}
+}
+
+/**
+ * Claims this round of the PR refresh for this process: creates `marker` exclusively (O_EXCL),
+ * so of the waiters that find the cache due at once only one runs gh. The marker stays as the
+ * time of the last attempt (failed ones too); one older than PR_REFRESH_MS is replaced. False
+ * when another process has the round.
+ */
+function claimRefresh(marker) {
+  try {
+    mkdirSync(dirname(marker), { recursive: true });
+  } catch {}
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      writeFileSync(marker, String(process.pid), { flag: "wx" });
+      return true;
+    } catch (e) {
+      if (e?.code !== "EEXIST") return false;
+    }
+    try {
+      if (Date.now() - lstatSync(marker).mtimeMs < PR_REFRESH_MS) return false;
+      unlinkSync(marker);
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** `env` without git's per-repo variables (a hook's GIT_DIR would point git -C elsewhere). */
@@ -483,21 +555,22 @@ export function queueLines({ holder, waiters, openPrs = null }, now = Date.now()
     const since = Date.parse(holder.since);
     rows.push([
       "running",
-      basename(holder.checkout ?? "?"),
-      holder.kind ?? "unknown",
+      typeof holder.checkout === "string" ? basename(holder.checkout) : "?",
+      typeof holder.kind === "string" ? holder.kind : "unknown",
       "",
       Number.isFinite(since) ? `for ${duration(now - since)}` : "",
     ]);
   }
-  waiters.forEach((w, i) => {
+  const stopped = waiters.filter((w) => w.stopped);
+  for (const [i, w] of [...eligible(waiters), ...stopped].entries()) {
     rows.push([
-      placeText(i).replace(/ in line$/, ""),
-      w.checkout,
-      w.kind,
+      w.stopped ? "stopped" : placeText(i).replace(/ in line$/, ""),
+      String(w.checkout),
+      String(w.kind),
       inPrGroup(w, openPrs) ? "PR" : "",
       `waiting ${duration(now - w.since)}`,
     ]);
-  });
+  }
   if (rows.length === 0) return ["no heavy job is running or waiting"];
   const widths = rows[0].map((_, c) => Math.max(...rows.map((r) => r[c].length)));
   return rows.map((r) =>
@@ -627,6 +700,7 @@ export async function acquireHeavyLock({
   env = process.env,
   command = process.argv.slice(1).join(" "),
   kind = "other",
+  since = Date.now(),
   maxWait = maxWaitS(env),
   log = (line) => console.error(line),
 } = {}) {
@@ -650,7 +724,7 @@ export async function acquireHeavyLock({
       checkout: basename(CHECKOUT),
       kind,
       branch: currentBranch(env),
-      since: Date.now(),
+      since,
     },
     env,
   );
@@ -677,11 +751,14 @@ export async function acquireHeavyLock({
   try {
     let lastPlace = null;
     let lastReport = 0;
+    let holderSeen = Date.now();
     for (;;) {
       const order = queue.order();
-      const place = order.findIndex((w) => w.pid === process.pid);
+      if (readHolder(lock)) holderSeen = Date.now();
+      // the place among those who can take a turn (a stopped waiter is passed over)
+      const place = eligible(order).findIndex((w) => w.pid === process.pid);
       let waited = false;
-      if (place === 0) {
+      if (turnToTry(order, process.pid, Date.now() - holderSeen)) {
         waited = true;
         holder.stdin.write("try\n");
         const line = await next();

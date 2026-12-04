@@ -390,4 +390,10 @@ describe("runKind (the integration run's kind in the heavy-lock queue)", () => {
     expect(wrapper.runKind(["--reporter=dot"])).toBe("suite");
     expect(wrapper.runKind(["apps/desktop/test/integration/x.test.ts"])).toBe("files");
   });
+  it("does not take an option's value for a file", () => {
+    expect(wrapper.runKind(["--reporter", "dot"])).toBe("suite");
+    expect(wrapper.runKind(["-t", "drag"])).toBe("suite");
+    expect(wrapper.runKind(["--reporter", "dot", "x.test.ts"])).toBe("files");
+    expect(wrapper.runKind(["--reporter=dot", "x.test.ts"])).toBe("files");
+  });
 });

@@ -319,11 +319,20 @@ export function liveRefs() {
 }
 
 /**
- * The kind of job for the lock queue: "files" when the run names test files (or any other
- * filter given as a plain argument, which also narrows the run), else "suite" (every file).
+ * The kind of job for the lock queue: "files" when the run names test files (a plain argument
+ * that is not the value of an option before it: `--reporter dot`, `-t name`), else "suite".
  */
 export function runKind(extra) {
-  return extra.some((a) => !a.startsWith("-")) ? "files" : "suite";
+  for (let i = 0; i < extra.length; i++) {
+    const a = extra[i];
+    if (a.startsWith("-")) {
+      // `--opt value` (not `--opt=value`): the value is not a file
+      if (!a.includes("=") && i + 1 < extra.length && !extra[i + 1].startsWith("-")) i++;
+      continue;
+    }
+    return "files";
+  }
+  return "suite";
 }
 
 /**
@@ -331,14 +340,16 @@ export function runKind(extra) {
  * checkouts), then the memory floor (waited for without holding the lock).
  */
 async function prepareRun(kind) {
+  // fixed once: a run that lets the lock go to wait for memory keeps its place in line
+  const since = Date.now();
   try {
     if (process.env.CI) {
-      await acquireHeavyLock({ kind });
+      await acquireHeavyLock({ kind, since });
       return;
     }
     const r = await lockWithMemory({
       floorMb: memoryFloorMb(),
-      acquire: () => acquireHeavyLock({ kind }),
+      acquire: () => acquireHeavyLock({ kind, since }),
     });
     if (!r.ok) {
       console.error(r.message);
