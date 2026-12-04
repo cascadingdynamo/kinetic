@@ -107,6 +107,9 @@ export function createRestart(steps: RestartSteps): () => Promise<void> {
         await steps.endRun({ strict: true });
         ended = true;
         await steps.settle();
+        // A relaunch that throws after arranging the next run (Electron's `app.relaunch` takes
+        // effect at whatever exit comes) can't be taken back: the app runs on, and a later quit
+        // may start Kinetic again. Rare (the plan is checked before), so accepted.
         steps.relaunch();
       } catch (e) {
         running = undefined;

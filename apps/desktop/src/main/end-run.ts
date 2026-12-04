@@ -52,7 +52,8 @@ export type EndRun = (o?: { strict?: boolean }) => Promise<boolean>;
  * anyway) has joined, so a quit never exits with the session marked running.
  *
  * One deadline: `boundMs` from the start. The page's saves and the writes share it: the page at
- * most half (a page that doesn't answer can't take the writes' time), the writes what is left, so a hung disk holds the whole ending (the window frozen on screen until
+ * most half (a page that doesn't answer can't take the writes' time), the writes what is left
+ * and never less than half, so a hung disk holds the whole ending (the window frozen on screen until
  * the page has saved, then hidden) one bound plus the log's slice, not a bound per step.
  */
 export function makeEndRun(steps: EndRunSteps): EndRun {
@@ -85,8 +86,11 @@ export function makeEndRun(steps: EndRunSteps): EndRun {
           // still leaves the writes queued before the ending at least half the bound
           const pageSaved = await steps.savePage(Math.min(left(), steps.boundMs / 2));
           steps.pageDone?.();
+          // the writes' floor is half the bound, whatever came before them took. M3: the agents'
+          // stop gets its own bounded slice before the deadline starts (it isn't part of it).
+          const writesMs = Math.max(left(), steps.boundMs / 2);
           const written =
-            (await steps.finishWrites({ strict: started.strict, boundMs: left() })) && pageSaved;
+            (await steps.finishWrites({ strict: started.strict, boundMs: writesMs })) && pageSaved;
           await steps.flushLog();
           steps.markClean();
           return written;

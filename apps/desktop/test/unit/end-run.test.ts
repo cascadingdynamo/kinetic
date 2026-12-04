@@ -104,7 +104,7 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
     expect(heard).toEqual([5000]);
   });
 
-  it("past the deadline the writes get none (never less than none)", async () => {
+  it("a slow step before them that uses up the deadline still leaves the writes half the bound", async () => {
     let clock = 0;
     const heard: number[] = [];
     await makeEndRun({
@@ -119,7 +119,7 @@ describe("makeEndRun keeps one deadline for the whole ending", () => {
         return true;
       },
     })();
-    expect(heard).toEqual([0]);
+    expect(heard).toEqual([500]);
   });
 
   it("hides the window once the page has saved, before the writes (the page isn't needed then)", async () => {
