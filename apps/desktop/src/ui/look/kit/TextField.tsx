@@ -21,7 +21,7 @@ export interface TextFieldProps {
   /** Shown instead of the hint, and marks the field invalid. */
   error?: Text<"errorWhat" | "errorFix"> | undefined;
   disabled?: boolean;
-  /** Commit on Enter (the field keeps its value). */
+  /** Commit on Enter (the field keeps its value); that Enter's keydown is cancelled, so it has no keypress. */
   onEnter?: () => void;
   /** Focus left the field. */
   onBlur?: () => void;
@@ -96,7 +96,11 @@ export function TextField({
       onChange={(e) => onChange(e.target.value)}
       onBlur={onBlur}
       onKeyDown={(e) => {
-        if (e.key === "Enter") onEnter?.();
+        if (e.key !== "Enter" || !onEnter) return;
+        // a cancelled keydown sends no keypress: the Enter that commits (and may open a dialog,
+        // in the palette) cannot also click what has the focus next
+        e.preventDefault();
+        onEnter();
       }}
     />
   );

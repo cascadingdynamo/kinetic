@@ -11,6 +11,7 @@ import {
   EXAMPLE_PROJECT,
   launchApp,
   press,
+  tabInto,
   typeText,
 } from "./app-harness.js";
 
@@ -97,5 +98,30 @@ describe("palette → another overlay", () => {
     expect(await app.ui(PALETTE)).toBe(false);
     // the keyboard is in the list's dialog
     expect(await app.ui("!!document.activeElement?.closest('dialog[open]')")).toBe(true);
+  });
+
+  it("the Enter that saves in a dialog's field closes it and activates nothing else", async () => {
+    app = await launchApp({ size: [1280, 800] });
+    // a button holds the keyboard: an Enter keypress landing on it would open its menu
+    await tabInto(app, ".k-menubar-btn");
+    await find(app, "save layout", "Save Layout Preset…");
+    press(app, "Enter");
+    await until(
+      app,
+      "document.activeElement === document.querySelector('[data-save-preset] input')",
+    );
+    await app.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    typeText(app, "Mine");
+    press(app, "Enter");
+    await until(
+      app,
+      `window.kinetic.settings.all().then(s => (s.user["kinetic.layout.presets"] ?? []).some(x => x.name === 'Mine'))`,
+    );
+    await until(app, "!document.querySelector('[data-save-preset]')");
+    await app.settle();
+    await frames(app);
+    expect(await app.ui("document.querySelectorAll('[role=menu]').length")).toBe(0);
+    expect(await app.ui("!!document.querySelector('dialog[open]')")).toBe(false);
+    expect(await app.ui(PALETTE)).toBe(false);
   });
 });

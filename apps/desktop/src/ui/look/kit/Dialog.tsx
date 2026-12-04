@@ -3,8 +3,9 @@
  * native <dialog> (showModal), which traps focus and makes the page behind it inert. Escape, the
  * close button and `onClose` all close it; focus returns to what had it before, reached as it was
  * then (a button clicked to open it still lets Space play after Esc closes it). An element marked `data-autofocus` gets focus first.
- * The rest of a keystroke under way when it opens (its keypress, repeats, keyup) does not act in
- * it (`keystroke.ts`): a dialog opened by Enter is not also answered by that Enter.
+ * The rest of a keystroke under way when it opens or closes (its keypress, repeats, keyup) does
+ * not act in it or on the opener (`keystroke.ts`): a dialog opened by Enter is not also answered by
+ * that Enter, and the Enter that closes it does not click the button the focus returns to.
  * `size="settings"` is one fixed width and height (`--k-dialog-settings-w`, `-h`), clamped to the
  * window, whatever it shows, with a body that has no padding of its own (the caller lays it out
  * and scrolls inside it): switching what it shows never resizes it. `actions` go in the header,
@@ -69,6 +70,9 @@ export function Dialog({
       d.querySelector<HTMLElement>("[data-autofocus]")?.focus();
     }
     if (!open && d.open) {
+      // The key that closed it (Enter in its field, Escape) ends here too: its keypress or keyup
+      // must not activate the opener the focus goes back to.
+      endHeldKeystrokes();
       d.close();
       // The browser puts focus back on the opener (or nowhere); unless something else took it,
       // the opener gets it back as it was reached.

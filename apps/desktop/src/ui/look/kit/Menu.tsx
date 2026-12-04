@@ -1,6 +1,7 @@
 /**
  * Menu: a floating list of actions (menu bar menus and right-click menus). Opens at a point and
- * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs, Escape or
+ * stays inside the window. Keyboard: Up/Down (wrapping), Home/End, Enter/Space runs (once: held,
+ * they do not repeat), Escape or
  * Tab closes; the first item takes focus on open and focus returns to the opener on close.
  * A click outside closes it. Choosing any item closes it, a check item too.
  * A disabled item stays in the arrow order and takes focus (`aria-disabled`), so a screen reader
@@ -222,6 +223,12 @@ export function Menu({
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     setKeys(true);
+    // A held Enter or Space chooses once: its repeats (and their keypresses) do nothing, so they
+    // can't run the item again or reach what the focus lands on after the menu closes.
+    if ((e.key === "Enter" || e.key === " ") && e.repeat) {
+      e.preventDefault();
+      return;
+    }
     const el = ref.current;
     if (!el) return;
     const list = menuItems(el);

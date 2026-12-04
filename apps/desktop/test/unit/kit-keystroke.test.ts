@@ -3,7 +3,7 @@
  * its keypress and repeats are dropped, its keyup's default too; a new press acts. The real window
  * is `test/integration/app-palette.test.ts`.
  */
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { endHeldKeystrokes, trackKeystrokes } from "../../src/ui/look/kit/keystroke.js";
 
 type Init = { key: string; code: string; repeat?: boolean };
@@ -26,6 +26,11 @@ describe("a keystroke under way when an overlay opens", () => {
   beforeEach(() => {
     win = new EventTarget();
     trackKeystrokes(win as unknown as Window);
+  });
+  afterEach(() => {
+    // nothing carries over to the next test
+    win.dispatchEvent(new Event("blur"));
+    vi.useRealTimers();
   });
 
   it("its keypress and repeats are dropped, its keyup keeps listeners but loses its default", () => {
@@ -68,5 +73,43 @@ describe("a keystroke under way when an overlay opens", () => {
     endHeldKeystrokes();
     win.dispatchEvent(new Event("blur"));
     expect(send(win, "keypress", ENTER)).toEqual({ reached: true, prevented: false });
+  });
+  it("a keypress without a code: only the first, in the same task, is dropped", () => {
+    vi.useFakeTimers();
+    const NO_CODE = { key: "Enter", code: "" };
+    send(win, "keydown", ENTER);
+    endHeldKeystrokes();
+    expect(send(win, "keypress", NO_CODE)).toEqual({ reached: false, prevented: true });
+    expect(send(win, "keypress", NO_CODE)).toEqual({ reached: true, prevented: false });
+    send(win, "keyup", ENTER);
+    // a later task: no longer dropped
+    send(win, "keydown", ENTER);
+    endHeldKeystrokes();
+    vi.runAllTimers();
+    expect(send(win, "keypress", NO_CODE)).toEqual({ reached: true, prevented: false });
+    send(win, "keyup", ENTER);
+    // nothing held when it ended: nothing armed
+    endHeldKeystrokes();
+    expect(send(win, "keypress", NO_CODE)).toEqual({ reached: true, prevented: false });
+  });
+
+  it("a fresh keydown after a missed keyup acts", () => {
+    send(win, "keydown", ENTER);
+    endHeldKeystrokes();
+    // its keyup never came (another window had it); the key goes down again
+    expect(send(win, "keydown", ENTER)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keypress", ENTER)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keyup", ENTER)).toEqual({ reached: true, prevented: false });
+  });
+
+  it("a key pressed while another is ending acts; the ending one is still dropped", () => {
+    send(win, "keydown", ENTER);
+    endHeldKeystrokes();
+    const A = { key: "a", code: "KeyA" };
+    expect(send(win, "keydown", A)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keypress", A)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keyup", A)).toEqual({ reached: true, prevented: false });
+    expect(send(win, "keypress", ENTER)).toEqual({ reached: false, prevented: true });
+    expect(send(win, "keyup", ENTER).prevented).toBe(true);
   });
 });
