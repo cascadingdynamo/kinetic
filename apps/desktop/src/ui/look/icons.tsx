@@ -344,10 +344,10 @@ export type KeyframeShape = "linear" | "eased" | "hold" | "custom";
 export type KeyframeMark = "off" | "between" | "on-key";
 
 /**
- * A keyframe: the shape says how the value moves on from it (linear: a diamond; eased: a rounded
- * diamond; hold: a square; custom: a diamond with a dot at each side), the fill says where the
- * playhead is (off: outline; between: outline with a dot in it; on a key: filled). Same box
- * for all of them, so a state change moves nothing.
+ * A keyframe (look page option A): the shape says how the value moves on from it (linear: a
+ * diamond; eased: an hourglass; hold: a square; custom: a circle), the mark says where the
+ * playhead is (off and between: an outline, on a key: filled). Colour is the caller's (the
+ * outline is the text colour). Same box for all of them, so a state change moves nothing.
  */
 export function KeyframeIcon({
   size,
@@ -357,21 +357,10 @@ export function KeyframeIcon({
   const fill = mark === "on-key" ? "currentColor" : "none";
   return (
     <Svg size={size}>
-      {shape === "linear" && <path d="M8 2.5 13.5 8 8 13.5 2.5 8z" fill={fill} />}
-      {shape === "eased" && (
-        <path
-          d="M8 2.5C10 2.5 13.5 6 13.5 8S10 13.5 8 13.5 2.5 10 2.5 8 6 2.5 8 2.5z"
-          fill={fill}
-        />
-      )}
-      {shape === "hold" && <rect x="3.5" y="3.5" width="9" height="9" rx="1" fill={fill} />}
-      {shape === "custom" && (
-        <>
-          <path d="M8 3 12.5 8 8 13 3.5 8z" fill={fill} />
-          <path d="M1 8h.01M15 8h.01" strokeWidth="2" />
-        </>
-      )}
-      {mark === "between" && <path d="M8 8h.01" strokeWidth="2.4" />}
+      {shape === "linear" && <path d="M8 1.6 14.4 8 8 14.4 1.6 8z" fill={fill} />}
+      {shape === "eased" && <path d="M2.4 2h11.2L8 8l5.6 6H2.4L8 8z" fill={fill} />}
+      {shape === "hold" && <path d="M2.7 2.7h10.6v10.6H2.7z" fill={fill} />}
+      {shape === "custom" && <circle cx="8" cy="8" r="6.1" fill={fill} />}
     </Svg>
   );
 }

@@ -44,9 +44,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 import { t } from "../../../shared/strings/index.js";
-import { ErrorIcon } from "../icons.js";
 import { focusModality, type Modality, restoreFocus } from "./focus-modality.js";
 import { clampNumber, parseNumber } from "./NumberField.js";
 import {
@@ -59,8 +57,9 @@ import {
   startScrub,
   wireScrub,
 } from "./number-scrub.js";
-import { placeTip, Tooltip, tipLayer } from "./Tooltip.js";
+import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { errorTip } from "./use-error-tip.js";
 import { useIsCut } from "./use-is-cut.js";
 
 export interface InlineNumberHandle {
@@ -174,47 +173,6 @@ export function readEntry(
   if (read === undefined) return undefined;
   const n = clampNumber(read, min, max);
   return decimals === undefined ? n : clampNumber(roundTo(n, decimals), min, max);
-}
-
-/**
- * The error tip under an entry that is not a value: the icon beside two lines, what is wrong and
- * what to type. A portal, as the tooltip's (Tooltip.tsx): a transformed or clipping ancestor (a
- * sliding dock group, the timecode's clip) must neither move nor clip it. The input's
- * aria-describedby still reaches it by id.
- */
-function ErrorTip({
-  id,
-  anchor,
-  error,
-}: {
-  id: string;
-  anchor: RefObject<HTMLElement | null>;
-  error: SharedProps["error"];
-}) {
-  const bubble = useRef<HTMLSpanElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!anchor.current || !bubble.current) return;
-    setAt(placeTip(anchor.current.getBoundingClientRect(), bubble.current.getBoundingClientRect()));
-  }, [anchor]);
-  return createPortal(
-    <span
-      ref={bubble}
-      id={id}
-      role="alert"
-      className="k-tip k-inline-num-error"
-      style={at ?? { left: 0, top: 0, visibility: "hidden" }}
-    >
-      <span className="k-inline-num-error-icon">
-        <ErrorIcon size="sm" />
-      </span>
-      <span className="k-inline-num-error-text">
-        <span>{error.what}</span>
-        <span>{error.fix}</span>
-      </span>
-    </span>,
-    tipLayer(anchor.current),
-  );
 }
 
 /** Calls `onEditingChange(false)` if the editor is still open when the component goes away (the
@@ -384,7 +342,7 @@ function InlineNumberReadout({
           onBlur={() => end(false)}
         />
       )}
-      {editing && invalid && <ErrorTip id={`${id}-error`} anchor={box} error={error} />}
+      {errorTip(`${id}-error`, box, editing && invalid ? error : null)}
     </span>
   );
 }
@@ -702,7 +660,7 @@ function InlineNumberField(props: InlineNumberFieldProps) {
           unitSlot
         )}
       </span>
-      {invalid && <ErrorTip id={errorId} anchor={box} error={error} />}
+      {errorTip(errorId, box, invalid ? error : null)}
     </span>
   );
 }

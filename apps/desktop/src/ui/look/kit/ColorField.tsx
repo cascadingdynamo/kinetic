@@ -1,47 +1,57 @@
 /**
- * ColorField: a colour edited three ways at once, in one row: a swatch that opens the system
- * picker (RGB), the hex code typed in a box, and the alpha as a percent (a compact InlineNumber).
- * The value is the engine's colour text: `#rrggbb` when alpha is 100%, else `#rrggbbaa`
- * (`parseColor` reads what is typed, `formatColor` writes what is kept). The swatch shows the
- * alpha over a checker, so a see-through colour reads as see-through.
+ * ColorField: a colour edited in InlineNumber's field vocabulary (look page option C): the name
+ * in the same `--k-num-name-w` column, then in one row a swatch that opens the system picker
+ * (RGB), the hex code typed in a quiet box, and the alpha as a percent (a compact InlineNumber).
+ * Every part is `--k-num-field-h` high, so a colour row is as tall as a number row. The value is
+ * the engine's colour text: `#rrggbb` when alpha is 100%, else `#rrggbbaa` (`parseColor` reads
+ * what is typed, `formatColor` writes what is kept). The swatch shows the alpha over a checker.
  *
- * A typed code is kept on Enter or when the box loses focus; until then it is a draft and the
- * box shows it as typed. Esc puts back the last kept colour. A code that is not a colour keeps
- * the draft, marks the box invalid and says what is wrong and what to type in the one error
- * line under the row. That line always holds its height (`--k-field-error-h`), so an error
- * appearing or clearing moves nothing. A change of `value` from outside (undo) drops the draft.
- * `name` names the group (the colour's own name: "Fill").
+ * The hex box shows and takes `#rrggbb` only (a missing `#` is added); alpha is the % field's,
+ * and typing a code keeps the current alpha. A typed code is kept on Enter or when the box loses
+ * focus; until then it is a draft. Esc puts back the last kept colour. A code that is not a
+ * colour keeps the draft, rings the box and shows InlineNumber's floating error tip (what is
+ * wrong, what to type), so nothing moves. A change of `value` from outside (undo) drops the
+ * draft. `mixed` (several clips, different colours) shows a split swatch and an empty box with
+ * a dash; typing a code or picking sets them all, each keeping its own alpha is the caller's.
+ * `name` is the visible name, cut with an ellipsis at its fixed width (its tooltip then).
  * One drag in the system picker is one gesture: `onGestureStart` on its first change,
  * `onGestureEnd(true)` when the picker closes with a colour or the swatch loses focus (the
- * picker's own cancel is not reported, so none is promised). The alpha's scrub uses the same two.
- * `onChange` gets every live value in between.
+ * picker's own cancel is not reported, so none is promised); `onChange` gets every live value
+ * in between, as InlineNumber's `onCommit` does. The alpha's scrub uses the same two.
  */
-import { useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, useEffect, useId, useRef, useState } from "react";
 import { t } from "../../../shared/strings/index.js";
-import { ErrorIcon } from "../icons.js";
 import {
   alphaPercent,
   escapeHex,
-  formatHex,
   HEX_IDLE,
   type HexState,
   pickerSession,
   readColor,
+  rgbHex,
   settleHex,
   typeHex,
   withAlphaPercent,
   withPicked,
 } from "./color-field-logic.js";
 import { InlineNumber } from "./InlineNumber.js";
+import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { errorTip } from "./use-error-tip.js";
+import { useIsCut } from "./use-is-cut.js";
+
+/** The mark the hex box shows for several different colours (a symbol, not words). */
+const MIXED_MARK = "–";
 
 export interface ColorFieldProps {
   /** `#rrggbb` or `#rrggbbaa`. */
   value: string;
-  /** A new colour, in the same form. */
+  /** A new colour, in the same form (live, inside a gesture). */
   onChange: (value: string) => void;
-  /** The colour's name ("Fill"): names the group. */
-  name: Text<"aria">;
+  /** The colour's visible name ("Fill"): also names the group. */
+  name: Text<"label">;
+  /** Several clips with different colours. */
+  mixed?: boolean;
   disabled?: boolean;
   onGestureStart?: () => void;
   onGestureEnd?: (committed: boolean) => void;
@@ -53,15 +63,21 @@ export function ColorField({
   value,
   onChange,
   name,
+  mixed = false,
   disabled,
   onGestureStart,
   onGestureEnd,
   className,
 }: ColorFieldProps) {
   const id = useId();
+  const nameId = `${id}-name`;
+  const errorId = `${id}-error`;
   const color = readColor(value);
   const [hex, setHex] = useState<HexState>(HEX_IDLE);
-  const shown = hex.draft ?? formatHex(color);
+  const shown = hex.draft ?? (mixed ? "" : rgbHex(color));
+  const hexEl = useRef<HTMLInputElement>(null);
+  const nameEl = useRef<HTMLSpanElement>(null);
+  const nameCut = useIsCut(nameEl, [name]);
 
   // A new value from outside (an undo): what was being typed no longer applies.
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the value changes
@@ -94,81 +110,94 @@ export function ColorField({
     };
   }, [session]);
 
+  const label = (
+    <span ref={nameEl} id={nameId} className="k-inline-num-name">
+      {name}
+    </span>
+  );
+
   return (
-    // biome-ignore lint/a11y/useSemanticElements: a group of three controls, named once
+    // biome-ignore lint/a11y/useSemanticElements: a group of three controls, named by its visible name
     <div
       role="group"
-      aria-label={name}
-      className={`k-colorfield${className ? ` ${className}` : ""}`}
+      aria-labelledby={nameId}
+      className={`k-colorfield${disabled ? " k-colorfield--disabled" : ""}${className ? ` ${className}` : ""}`}
     >
-      <span className="k-colorfield-swatch">
-        <span
-          className="k-colorfield-fill"
-          style={{ "--k-colorfield": formatHex(color) } as never}
-        />
+      {nameCut ? (
+        <Tooltip title={name} describe={false}>
+          {label}
+        </Tooltip>
+      ) : (
+        label
+      )}
+      <span className="k-colorfield-parts">
+        <span className="k-colorfield-swatch" data-mixed={mixed || undefined}>
+          <span
+            className="k-colorfield-fill"
+            style={{ "--k-colorfield": mixed ? "transparent" : value } as CSSProperties}
+          />
+          <input
+            ref={pick}
+            type="color"
+            className="k-colorfield-pick"
+            aria-label={t("kit.colorField.pick")}
+            disabled={disabled}
+            value={rgbHex(color)}
+            onChange={(e) => {
+              const next = withPicked(color, e.target.value);
+              if (next === undefined) return;
+              session.input();
+              onChange(next);
+            }}
+            onBlur={session.end}
+          />
+        </span>
         <input
-          ref={pick}
-          type="color"
-          className="k-colorfield-pick"
-          aria-label={t("kit.colorField.pick")}
+          ref={hexEl}
+          className="k-colorfield-hex"
+          type="text"
+          spellCheck={false}
+          maxLength={7}
+          placeholder={mixed ? MIXED_MARK : undefined}
+          aria-label={t("kit.colorField.hex")}
+          aria-invalid={hex.invalid || undefined}
+          aria-describedby={hex.invalid ? errorId : undefined}
           disabled={disabled}
-          value={formatHex([color[0], color[1], color[2], 255])}
-          onChange={(e) => {
-            const next = withPicked(color, e.target.value);
-            if (next === undefined) return;
-            session.input();
-            onChange(next);
+          value={shown}
+          onChange={(e) => setHex(typeHex(e.target.value))}
+          onBlur={settle}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") settle();
+            else if (e.key === "Escape") {
+              const r = escapeHex(hex);
+              if (!r.handled) return; // not ours: a dialog's
+              e.preventDefault();
+              e.stopPropagation();
+              setHex(r.state);
+            }
           }}
-          onBlur={session.end}
+        />
+        <InlineNumber
+          name={t("kit.colorField.alpha")}
+          unit={t("kit.colorField.alphaUnit")}
+          value={alphaPercent(color[3])}
+          min={0}
+          max={100}
+          decimals={0}
+          disabled={disabled ?? false}
+          compact
+          scrub
+          onCommit={(pct) => onChange(withAlphaPercent(color, pct))}
+          {...(onGestureStart ? { onGestureStart } : {})}
+          {...(onGestureEnd ? { onGestureEnd } : {})}
+          error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}
         />
       </span>
-      <input
-        className="k-input k-colorfield-hex"
-        type="text"
-        spellCheck={false}
-        aria-label={t("kit.colorField.hex")}
-        aria-invalid={hex.invalid || undefined}
-        aria-describedby={hex.invalid ? `${id}-error` : undefined}
-        disabled={disabled}
-        value={shown}
-        onChange={(e) => setHex(typeHex(e.target.value))}
-        onBlur={settle}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") settle();
-          else if (e.key === "Escape") {
-            const r = escapeHex(hex);
-            if (!r.handled) return; // not ours: a dialog's
-            e.preventDefault();
-            e.stopPropagation();
-            setHex(r.state);
-          }
-        }}
-      />
-      <InlineNumber
-        name={t("kit.colorField.alpha")}
-        unit={t("kit.colorField.alphaUnit")}
-        value={alphaPercent(color[3])}
-        min={0}
-        max={100}
-        decimals={0}
-        disabled={disabled ?? false}
-        compact
-        scrub
-        onCommit={(pct) => onChange(withAlphaPercent(color, pct))}
-        {...(onGestureStart ? { onGestureStart } : {})}
-        {...(onGestureEnd ? { onGestureEnd } : {})}
-        error={{ what: t("kit.colorField.alphaWhat"), fix: t("kit.colorField.alphaFix") }}
-      />
-      <span id={`${id}-error`} className="k-field-error k-field-error--line k-colorfield-error">
-        {hex.invalid && (
-          <>
-            <ErrorIcon size="sm" />
-            <span className="k-field-error-text">
-              {t("kit.colorField.hexWhat")} {t("kit.colorField.hexFix")}
-            </span>
-          </>
-        )}
-      </span>
+      {errorTip(
+        errorId,
+        hexEl,
+        hex.invalid ? { what: t("kit.colorField.hexWhat"), fix: t("kit.colorField.hexFix") } : null,
+      )}
     </div>
   );
 }

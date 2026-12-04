@@ -232,7 +232,7 @@
   --k-num-unit-w: 3ch; /* an InlineNumber field's unit slot, held whether it shows a unit or not */
   --k-colorfield-hex-w: 96px; /* a colour field's hex box, at least: #rrggbbaa whole */
   --k-swatch-check: 6px; /* one square of the checker behind a colour swatch */
-  --k-kit-colorfield-w: 280px; /* a showcase tile that holds a colour field */
+  --k-kit-colorfield-w: 330px; /* a showcase tile that holds a colour field */
   --k-kit-tile-min: 200px; /* a showcase tile */
   --k-kit-viewport-h: 120px; /* the showcase's Viewport */
   --k-kit-viewport-unit: 1px; /* one content unit of the showcase's Viewport at scale 1 */

@@ -250,11 +250,11 @@ describe("kit behaviour", () => {
     return { x: c[0] as number, y: c[1] as number };
   };
 
-  it("a colour field: Enter keeps a typed code, a bad one keeps its draft until Esc; a dimmed arrow keeps the focus", async () => {
+  it("a colour field: Enter keeps a typed code, a bad one keeps its draft and shows a floating tip until Esc; a dimmed arrow keeps the focus", async () => {
     const a = await openKit();
     const FIELD = "[data-kit-colorkey] .k-colorfield:nth-child(1)";
     const hex = `document.querySelector(${JSON.stringify(`${FIELD} .k-colorfield-hex`)})`;
-    const errorBox = `document.querySelector(${JSON.stringify(`${FIELD} .k-colorfield-error`)})`;
+    const field = `document.querySelector(${JSON.stringify(FIELD)})`;
     const typeText = (text: string) => {
       for (const ch of text) {
         a.input({ type: "keyDown", keyCode: ch });
@@ -268,10 +268,17 @@ describe("kit behaviour", () => {
     };
     const hexValue = () => a.ui(`${hex}.value`);
     const invalid = () => a.ui(`${hex}.getAttribute('aria-invalid')`);
-    const errorHeight = () => a.ui(`${errorBox}.getBoundingClientRect().height`);
-    const room = await errorHeight();
+    const tip = () => a.ui("document.querySelector('[role=alert]')?.textContent ?? ''");
+    const rowBox = () => a.ui(`JSON.stringify(${field}.getBoundingClientRect())`);
+    const before = await rowBox();
+    // the row is as tall as a number row (the parts are --k-num-field-h)
+    expect(await a.ui(`${hex}.getBoundingClientRect().height`)).toBe(
+      await a.ui(
+        "document.querySelector('[data-kit-fields] .k-inline-num-box').getBoundingClientRect().height",
+      ),
+    );
 
-    await replaceWith("#00FF00");
+    await replaceWith("00FF00"); // a missing # is added
     key(a, "Enter");
     await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
       timeout: INPUT_WAIT_MS,
@@ -282,16 +289,17 @@ describe("kit behaviour", () => {
     key(a, "Enter");
     await vi.waitFor(async () => expect(await invalid()).toBe("true"), { timeout: INPUT_WAIT_MS });
     expect(await hexValue()).toBe("#12"); // the draft stays
-    expect(await a.ui(`${errorBox}.textContent`)).toBe(
-      "Not a colour. Type # and 6 or 8 digits, like #ff6a4d.",
-    );
-    expect(await errorHeight()).toBe(room); // the line was always there: nothing moved
+    await vi.waitFor(async () => expect(await tip()).toContain("Not a colour."), {
+      timeout: INPUT_WAIT_MS,
+    });
+    expect(await tip()).toContain("Type 6 digits, like #ff6a4d.");
+    expect(await rowBox()).toBe(before); // the tip floats: nothing moved
     key(a, "Escape");
     await vi.waitFor(async () => expect(await hexValue()).toBe("#00ff00"), {
       timeout: INPUT_WAIT_MS,
     });
     expect(await invalid()).toBeNull();
-    expect(await a.ui(`${errorBox}.textContent`)).toBe("");
+    expect(await tip()).toBe("");
 
     // leaving the box keeps a good code too
     await replaceWith("#0000ff");

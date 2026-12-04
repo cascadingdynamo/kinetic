@@ -989,22 +989,28 @@ textarea {
 
 /* ---------- ColorField (look/kit/ColorField.tsx) ---------- */
 
-/* A swatch, the hex box and the alpha field in one row; the error line under them always holds
-   its height, so nothing moves when it shows. */
+/* InlineNumber's field vocabulary: the name column, then swatch, hex box and alpha in one row of
+   --k-num-field-h parts, so a colour row is as tall as a number row. */
 .k-colorfield {
   display: grid;
-  grid-template-columns: var(--k-control-h) minmax(var(--k-colorfield-hex-w), 1fr) auto;
+  grid-template-columns: var(--k-num-name-w) minmax(0, 1fr);
   align-items: center;
   gap: var(--k-space-2);
 }
+.k-colorfield-parts {
+  display: flex;
+  align-items: center;
+  gap: var(--k-space-2);
+  min-width: 0;
+}
 .k-colorfield-swatch {
   position: relative;
-  display: block;
-  width: var(--k-control-h);
-  height: var(--k-control-h);
+  flex: none;
+  width: var(--k-num-field-h);
+  height: var(--k-num-field-h);
   overflow: hidden;
-  border: var(--k-line-w) solid var(--k-line);
-  border-radius: var(--k-radius);
+  border: var(--k-line-w) solid var(--k-line-strong);
+  border-radius: var(--k-radius-sm);
   background-color: var(--k-panel-2);
   background-image: conic-gradient(
     var(--k-line) 25%,
@@ -1013,16 +1019,17 @@ textarea {
     transparent 0
   );
   background-size: calc(2 * var(--k-swatch-check)) calc(2 * var(--k-swatch-check));
-  transition: border-color var(--k-dur-fast) var(--k-ease);
 }
-.k-colorfield-swatch:hover {
-  border-color: var(--k-line-strong);
+/* several colours: a diagonal split of two text tones */
+.k-colorfield-swatch[data-mixed] {
+  background-image: linear-gradient(135deg, var(--k-dim) 50%, var(--k-faint) 50%);
 }
 .k-colorfield-swatch:has(.k-colorfield-pick:focus-visible) {
   outline: var(--k-focus);
   outline-offset: var(--k-focus-offset);
 }
-.k-colorfield-swatch:has(.k-colorfield-pick:disabled) {
+.k-colorfield--disabled .k-colorfield-swatch,
+.k-colorfield--disabled .k-inline-num-name {
   opacity: 0.5;
 }
 .k-colorfield-fill {
@@ -1045,12 +1052,39 @@ textarea {
 .k-colorfield-pick:disabled {
   cursor: default;
 }
+/* The hex box: InlineNumber's quiet box (no border at rest; hover, accent focus, error ring). */
 .k-colorfield-hex {
-  font-family: var(--k-font-mono);
-  font-size: var(--k-text-sm);
+  flex: 1 1 var(--k-colorfield-hex-w);
+  min-width: var(--k-colorfield-hex-w);
+  height: var(--k-num-field-h);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid transparent;
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
 }
-.k-colorfield-error {
-  grid-column: 1 / -1;
+.k-colorfield-hex::placeholder {
+  color: var(--k-faint);
+}
+.k-colorfield-hex:hover {
+  border-color: var(--k-line-strong);
+}
+.k-colorfield-hex:focus {
+  outline: none;
+  border-color: var(--k-accent);
+  box-shadow: var(--k-shadow-field-focus);
+}
+.k-colorfield-hex[aria-invalid="true"] {
+  border-color: var(--k-bad);
+}
+.k-colorfield-hex:disabled {
+  color: var(--k-faint);
+  border-color: transparent;
+  background: transparent;
 }
 
 /* ---------- KeyButton (look/kit/KeyButton.tsx) ---------- */
@@ -1058,6 +1092,33 @@ textarea {
 .k-keybutton {
   display: inline-flex;
   align-items: center;
+}
+/* The arrows' room is kept while the value is not animated: hidden, not removed, and out of the
+   Tab order (visibility). */
+.k-keybutton:not([data-animated]) .k-keybutton-arrow {
+  visibility: hidden;
+}
+/* The diamond's state is its colour and fill (an outline, a hollow accent one, an accent fill);
+   the button draws no background square, pressed or not. */
+.k-keybutton-key[data-state="off"] {
+  color: var(--k-faint);
+}
+.k-keybutton-key[data-state="between"],
+.k-keybutton-key[data-state="on-key"] {
+  color: var(--k-accent);
+}
+.k-keybutton .k-keybutton-key[aria-pressed="true"] {
+  background: transparent;
+}
+.k-keybutton .k-keybutton-key[aria-pressed="true"]:hover {
+  background: var(--k-hover);
+}
+.k-keybutton-key[data-state="off"]:hover {
+  color: var(--k-dim);
+}
+.k-keybutton-key[data-state="between"]:hover,
+.k-keybutton-key[data-state="on-key"]:hover {
+  color: var(--k-accent-hover);
 }
 
 /* ---------- Scrubber (look/kit/Scrubber.tsx) ---------- */

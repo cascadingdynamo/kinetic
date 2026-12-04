@@ -50,6 +50,23 @@ describe("KeyButton diamond", () => {
   });
 });
 
+describe("KeyButton look (option A)", () => {
+  it("shows the arrows once animated, and keeps their room before", () => {
+    expect(render({ state: "off" })).not.toContain("data-animated");
+    expect(render({ state: "between" })).toContain("data-animated");
+    expect(render({ state: "on-key" })).toContain("data-animated");
+    // animated says it outright, whatever the state
+    expect(render({ state: "off", animated: true })).toContain("data-animated");
+    // always three buttons: the arrows are hidden by style, never removed
+    expect(render({ state: "off" }).match(/<button/g)).toHaveLength(3);
+  });
+  it("the diamond carries its state for the look, and every part is the 24 px row size", () => {
+    for (const state of ["off", "between", "on-key"] as const)
+      expect(button(render({ state }), "Keyframe")).toContain(`data-state="${state}"`);
+    expect(render({}).match(/k-iconbtn--row/g)).toHaveLength(3);
+  });
+});
+
 describe("KeyButton arrows", () => {
   const prev = (p: Partial<KeyButtonProps>) => button(render(p), "Previous Keyframe");
   const next = (p: Partial<KeyButtonProps>) => button(render(p), "Next Keyframe");

@@ -12,6 +12,8 @@ const UNREADABLE: Rgba = [0, 0, 0, 255];
 export const readColor = (value: string): Rgba => parseColor(value) ?? UNREADABLE;
 /** A colour as the engine writes it (lowercase `#rrggbb`, `#rrggbbaa` below full alpha). */
 export const formatHex = (color: Rgba): string => formatColor(color);
+/** The colour's RGB alone, `#rrggbb`: what the hex box shows (alpha is the % field's). */
+export const rgbHex = (color: Rgba): string => formatColor([color[0], color[1], color[2], 255]);
 export const alphaPercent = (a: number): number => Math.round((a / 255) * 100);
 export const alphaByte = (pct: number): number => Math.round((pct / 100) * 255);
 
@@ -38,15 +40,19 @@ export const typeHex = (text: string): HexState => ({ draft: text, invalid: fals
 /**
  * Enter or leaving the box: a colour is kept (`commit` is its text, undefined when it is the value
  * already) and the box shows the value again; anything else keeps the draft and marks it invalid.
+ * The box takes `#rrggbb`; a missing `#` is added; the value's alpha is kept (it is the % field's).
  */
 export function settleHex(
   state: HexState,
   value: string,
 ): { state: HexState; commit: string | undefined } {
   if (state.draft === null) return { state, commit: undefined };
-  const read = parseColor(state.draft.trim());
+  const typed = state.draft.trim();
+  const code = typed.startsWith("#") ? typed : `#${typed}`;
+  const read = code.length === 7 ? parseColor(code) : null;
   if (!read) return { state: { draft: state.draft, invalid: true }, commit: undefined };
-  const next = formatColor(read);
+  const alpha = readColor(value)[3];
+  const next = formatColor([read[0], read[1], read[2], alpha]);
   return { state: HEX_IDLE, commit: next === formatColor(readColor(value)) ? undefined : next };
 }
 

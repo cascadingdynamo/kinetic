@@ -7,7 +7,7 @@ import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { userText } from "../../src/shared/strings/index.js";
-import { ColorField } from "../../src/ui/look/kit/ColorField.js";
+import { ColorField, type ColorFieldProps } from "../../src/ui/look/kit/ColorField.js";
 import {
   alphaByte,
   alphaPercent,
@@ -15,43 +15,68 @@ import {
   HEX_IDLE,
   pickerSession,
   readColor,
+  rgbHex,
   settleHex,
   typeHex,
   withAlphaPercent,
   withPicked,
 } from "../../src/ui/look/kit/color-field-logic.js";
 
-const render = (value: string) =>
-  renderToStaticMarkup(h(ColorField, { name: userText("Fill"), value, onChange: () => {} }));
+const render = (value: string, extra: Partial<ColorFieldProps> = {}) =>
+  renderToStaticMarkup(
+    h(ColorField, { name: userText("Fill"), value, onChange: () => {}, ...extra }),
+  );
 
 describe("ColorField markup", () => {
-  it("is a named group with a named swatch, hex box and alpha field", () => {
+  it("is a group named by its visible name, with a named swatch, hex box and alpha field", () => {
     const html = render("#ff6a4d");
     expect(html).toContain('role="group"');
-    expect(html).toContain('aria-label="Fill"');
+    expect(html).toMatch(/aria-labelledby="([^"]+)-name"/);
+    expect(html).toMatch(/id="[^"]+-name" class="k-inline-num-name">Fill</);
     expect(html).toContain('aria-label="Pick Colour"');
     expect(html).toContain('aria-label="Hex Colour"');
     expect(html).toContain("Alpha");
   });
-  it("shows the code as kept and alpha 100% for an opaque colour", () => {
-    const html = render("#FF6A4D");
-    expect(html).toContain('value="#ff6a4d"');
-    expect(html).toContain('value="100"');
-  });
-  it("shows #rrggbbaa and the alpha as a percent for a see-through colour", () => {
+  it("the hex box shows and takes #rrggbb only", () => {
     const html = render("#2a6df480");
-    expect(html).toContain('value="#2a6df480"');
-    expect(html).toContain('value="50"');
-    expect(html).toContain('type="color"');
+    expect(html).toMatch(
+      /class="k-colorfield-hex"[^>]*maxLength="7"|maxLength="7"[^>]*class="k-colorfield-hex"/,
+    );
     expect(html).toContain('value="#2a6df4"');
+    expect(html).not.toContain('value="#2a6df480"');
   });
-  it("holds the one error line's room with no error, and marks nothing invalid", () => {
+  it("shows alpha as a percent, and the opaque colour as 100", () => {
+    expect(render("#FF6A4D")).toContain('value="100"');
+    const half = render("#2a6df480");
+    expect(half).toContain('value="50"');
+    expect(half).toContain("--k-colorfield:#2a6df480");
+  });
+  it("the swatch is the picker's own colour input, RGB only", () => {
+    const html = render("#2a6df480");
+    expect(html).toContain('type="color"');
+    expect(
+      html.match(/type="color"[^>]*value="#2a6df4"|value="#2a6df4"[^>]*type="color"/),
+    ).not.toBeNull();
+  });
+  it("gives the alpha no name column of its own, and reserves no error line", () => {
     const html = render("#ff6a4d");
-    expect(html.match(/k-colorfield-error/g)).toHaveLength(1);
+    expect(html).toContain("k-inline-num--compact");
+    expect(html).not.toContain("k-field-error");
     expect(html).not.toContain("aria-invalid");
+    expect(html).not.toContain('role="alert"');
   });
-  it("gives the alpha no name column of its own", () => {
-    expect(render("#ff6a4d")).toContain("k-inline-num--compact");
+  it("mixed: a split swatch and an empty hex box with a dash", () => {
+    const html = render("#3a8dde", { mixed: true });
+    expect(html).toContain("data-mixed");
+    expect(html).toContain('placeholder="\u2013"'.replace("\u2013", "–"));
+    expect(html).toMatch(
+      /class="k-colorfield-hex"[^>]*value=""|value=""[^>]*class="k-colorfield-hex"/,
+    );
+  });
+  it("disabled disables the parts", () => {
+    const html = render("#ff6a4d", { disabled: true });
+    expect(html).toContain("k-colorfield--disabled");
+    expect(html.match(/disabled=""/g)?.length).toBeGreaterThanOrEqual(3);
   });
 });
 
@@ -60,23 +85,36 @@ describe("the hex box", () => {
   it("typing makes a draft, not yet wrong", () => {
     expect(typeHex("#12")).toEqual({ draft: "#12", invalid: false });
   });
+  it("shows and takes RGB only: #rrggbb", () => {
+    expect(rgbHex(readColor("#2a6df480"))).toBe("#2a6df4");
+    expect(rgbHex(readColor("#FF6A4D"))).toBe("#ff6a4d");
+  });
   it("Enter or leaving keeps a colour as the engine writes it", () => {
     expect(settleHex(typeHex("#00FF00"), value)).toEqual({ state: HEX_IDLE, commit: "#00ff00" });
-    expect(settleHex(typeHex(" #00ff0080 "), value)).toEqual({
+    expect(settleHex(typeHex(" #00ff00 "), value)).toEqual({ state: HEX_IDLE, commit: "#00ff00" });
+  });
+  it("a missing # is added", () => {
+    expect(settleHex(typeHex("00ff00"), value).commit).toBe("#00ff00");
+  });
+  it("keeps the value's alpha: alpha is the % field's", () => {
+    expect(settleHex(typeHex("#00ff00"), "#ff6a4d80")).toEqual({
       state: HEX_IDLE,
       commit: "#00ff0080",
     });
-    // alpha 100%, written long, is written short
-    expect(settleHex(typeHex("#00ff00ff"), value).commit).toBe("#00ff00");
   });
-  it("the value typed again commits nothing, and shows the value", () => {
+  it("the value's own RGB typed again commits nothing", () => {
     expect(settleHex(typeHex("#FF6A4D"), value)).toEqual({ state: HEX_IDLE, commit: undefined });
+    expect(settleHex(typeHex("#ff6a4d"), "#ff6a4d80")).toEqual({
+      state: HEX_IDLE,
+      commit: undefined,
+    });
   });
   it("nothing typed settles to nothing", () => {
     expect(settleHex(HEX_IDLE, value)).toEqual({ state: HEX_IDLE, commit: undefined });
   });
   it("a code that is not a colour keeps the draft and is invalid", () => {
-    for (const bad of ["red", "#12", "#gggggg", "ff6a4d", ""]) {
+    // eight digits are not taken: alpha is not typed here
+    for (const bad of ["red", "#12", "#gggggg", "#ff6a4d80", ""]) {
       const r = settleHex(typeHex(bad), value);
       expect(r.commit, bad).toBeUndefined();
       expect(r.state, bad).toEqual({ draft: bad, invalid: true });

@@ -305,9 +305,9 @@ export const outputChecks = {
     note: "Under a colour field when the typed hex code is not a colour.",
   },
   "kit.colorField.hexFix": {
-    text: "Type # and 6 or 8 digits, like #ff6a4d.",
+    text: "Type 6 digits, like #ff6a4d.",
     slot: "errorFix",
-    note: "After 'Not a colour.': the hex forms that work (#rrggbb, or #rrggbbaa with alpha). Keep the example code as it is.",
+    note: "After 'Not a colour.': the hex form that works (# and six digits; the # may be left out). Keep the example code as it is.",
   },
   "kit.keyButton.label": {
     text: "Keyframe",

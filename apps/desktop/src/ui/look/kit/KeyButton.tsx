@@ -1,14 +1,15 @@
 /**
- * KeyButton: a property's keyframe control, three buttons in a row: the previous keyframe's
- * arrow, the diamond, the next keyframe's arrow. The diamond's picture is the state: an outline
- * (no keyframe here), an outline with a dot (the playhead is between keyframes), filled (on a
- * keyframe); its shape is the easing (linear a diamond, eased a rounded one, hold a square,
- * custom a diamond with a dot at each side). For assistive tech the diamond is a toggle named
- * "Keyframe" (aria-pressed on a keyframe), described by its easing, or by "Between Keyframes"
- * when the playhead is between two. The arrows are `aria-disabled` at the ends (`hasPrev`,
- * `hasNext`): they look dimmed and ignore a press, but a focused arrow keeps the focus. Every
- * part keeps its size in every state. The button only reports presses; the commands behind
- * them belong to the caller.
+ * KeyButton (look page option A): a property's keyframe control, three buttons in a row, each a
+ * 24 px target (WCAG 2.5.8; `--k-num-field-h`, one Inspector row). The diamond's picture is the
+ * state, in colour and fill: off is a faint outline (`--k-faint`), between keyframes a hollow
+ * accent outline, on a keyframe an accent fill, with no button background; its shape is the
+ * easing (linear a diamond, eased an hourglass, hold a square, custom a circle). The previous
+ * and next arrows show once the value is animated (`animated`, default: the state is not off),
+ * and are `visibility: hidden` before, so their room is kept and nothing moves. At the ends
+ * they are `aria-disabled` (`hasPrev`, `hasNext`): dimmed, a press ignored, a focused arrow
+ * keeps the focus. For assistive tech the diamond is a toggle named "Keyframe" (aria-pressed on
+ * a keyframe), described by its easing, or by "Between Keyframes" between two. The button only
+ * reports presses; the commands behind them belong to the caller.
  */
 import { t } from "../../../shared/strings/index.js";
 import {
@@ -28,6 +29,8 @@ export interface KeyButtonProps {
   onToggle: () => void;
   onPrev: () => void;
   onNext: () => void;
+  /** The value is animated (it has keyframes): shows the arrows. Default: the state is not off. */
+  animated?: boolean;
   hasPrev: boolean;
   hasNext: boolean;
   disabled?: boolean;
@@ -55,6 +58,7 @@ export function KeyButton({
   onToggle,
   onPrev,
   onNext,
+  animated = state !== "off",
   hasPrev,
   hasNext,
   disabled,
@@ -67,33 +71,41 @@ export function KeyButton({
         ? t("kit.keyButton.between")
         : undefined;
   return (
-    <span className={`k-keybutton${className ? ` ${className}` : ""}`}>
+    <span
+      className={`k-keybutton${className ? ` ${className}` : ""}`}
+      data-animated={animated || undefined}
+    >
+      <span className="k-keybutton-arrow">
+        <IconButton
+          size="row"
+          icon={<ChevronLeftIcon size="sm" />}
+          label={t("kit.keyButton.prev")}
+          disabled={disabled ?? false}
+          {...(hasPrev ? {} : { "aria-disabled": true })}
+          onClick={hasPrev ? onPrev : undefined}
+        />
+      </span>
       <IconButton
-        size="sm"
-        icon={<ChevronLeftIcon size="sm" />}
-        label={t("kit.keyButton.prev")}
-        disabled={disabled ?? false}
-        {...(hasPrev ? {} : { "aria-disabled": true })}
-        onClick={hasPrev ? onPrev : undefined}
-      />
-      <IconButton
-        size="sm"
+        size="row"
+        className="k-keybutton-key"
+        data-state={state}
         icon={<KeyframeIcon shape={easing} mark={state} />}
         label={t("kit.keyButton.label")}
         pressed={state === "on-key"}
-        on={state === "on-key"}
         {...(description ? { "aria-description": description } : {})}
         disabled={disabled}
         onClick={onToggle}
       />
-      <IconButton
-        size="sm"
-        icon={<ChevronRightIcon size="sm" />}
-        label={t("kit.keyButton.next")}
-        disabled={disabled ?? false}
-        {...(hasNext ? {} : { "aria-disabled": true })}
-        onClick={hasNext ? onNext : undefined}
-      />
+      <span className="k-keybutton-arrow">
+        <IconButton
+          size="row"
+          icon={<ChevronRightIcon size="sm" />}
+          label={t("kit.keyButton.next")}
+          disabled={disabled ?? false}
+          {...(hasNext ? {} : { "aria-disabled": true })}
+          onClick={hasNext ? onNext : undefined}
+        />
+      </span>
     </span>
   );
 }

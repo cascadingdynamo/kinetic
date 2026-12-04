@@ -132,16 +132,25 @@ function ViewportDemo() {
   );
 }
 
-/** A colour field and the four keyframe diamonds: the Inspector's rows, on their own state. */
+/** Colour rows and keyframe buttons: the Inspector's rows, on their own state. */
 function ColorKeyDemo() {
   const [fill, setFill] = useState(formatColor([255, 106, 77, 255]));
-  const [sky, setSky] = useState(formatColor([42, 109, 244, 128]));
+  const [stroke, setStroke] = useState<string | null>(null);
+  const [shadow, setShadow] = useState(formatColor([0, 0, 0, 153]));
   const [key, setKey] = useState<"off" | "between" | "on-key">("between");
   const easings = ["linear", "eased", "hold", "custom"] as const;
+  const noop = () => {};
   return (
     <div className="k-kit-colors" data-kit-colorkey>
       <ColorField name={u("Fill")} value={fill} onChange={setFill} />
-      <ColorField name={u("Sky")} value={sky} onChange={setSky} />
+      <ColorField
+        name={u("Stroke")}
+        value={stroke ?? formatColor([58, 141, 222, 255])}
+        mixed={stroke === null}
+        onChange={setStroke}
+      />
+      <ColorField name={u("Shadow")} value={shadow} onChange={setShadow} />
+      <ColorField name={u("Disabled")} value={fill} onChange={noop} disabled />
       <div className="k-kit-row">
         {easings.map((easing) => (
           <KeyButton
@@ -155,18 +164,28 @@ function ColorKeyDemo() {
             hasNext={easing !== "custom"}
           />
         ))}
-        <ChevronLeftIcon />
-        <ChevronRightIcon />
-        <KeyframeIcon shape="linear" mark="off" />
         <KeyButton
           state="off"
           easing="linear"
-          onToggle={() => {}}
-          onPrev={() => {}}
-          onNext={() => {}}
+          onToggle={noop}
+          onPrev={noop}
+          onNext={noop}
           hasPrev={false}
           hasNext={false}
         />
+        <KeyButton
+          state="between"
+          easing="eased"
+          onToggle={noop}
+          onPrev={noop}
+          onNext={noop}
+          hasPrev
+          hasNext
+          disabled
+        />
+        <ChevronLeftIcon />
+        <ChevronRightIcon />
+        <KeyframeIcon shape="linear" mark="off" />
       </div>
     </div>
   );

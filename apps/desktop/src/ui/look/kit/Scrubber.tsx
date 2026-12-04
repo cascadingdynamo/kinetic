@@ -49,8 +49,8 @@ export interface ScrubberProps {
   outPoint?: number;
   /** Shows the range's brackets (with inPoint and outPoint); called as an end moves. */
   onRangeChange?: (inPoint: number, outPoint: number) => void;
-  /** Where ticks and labels go: "auto" fits them to the width (the only kind today). */
-  ticks: "auto";
+  /** Where ticks and labels go: "auto" (the default) fits them to the width, the only kind today. */
+  ticks?: "auto";
   /** The playhead slider's accessible name. */
   label: Text<"aria">;
   /** Frames per second, for the labels and the whole-second ticks. */
