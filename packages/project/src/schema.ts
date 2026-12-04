@@ -50,7 +50,7 @@ const modifierSchema = z.looseObject({
   props: z.record(z.string(), z.unknown()),
 });
 
-const visualClipSchema = z.looseObject({
+export const visualClipSchema = z.looseObject({
   id,
   ...clipMeta,
   component: z.string().min(1),
@@ -62,7 +62,7 @@ const visualClipSchema = z.looseObject({
   modifiers: z.array(modifierSchema).optional(),
 });
 
-const audioClipSchema = z.looseObject({
+export const audioClipSchema = z.looseObject({
   id,
   ...clipMeta,
   asset: z.string().min(1),

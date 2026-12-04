@@ -32,6 +32,7 @@ import { RENDER_HOST_CSP } from "../host/csp.js";
 import type { ComponentInfo } from "../worker/describe-components.js";
 import type { HostJob, HostReply, JobLimits, LoadPayload } from "../worker/protocol.js";
 import { JOB_CHANNEL, REPLY_CHANNEL } from "../worker/protocol.js";
+import { type ComponentTable, tableAfterLoad } from "./component-table.js";
 import { claimPartial, writeVideo } from "./export-partial.js";
 import { HostDiagnosticsRelay } from "./host-diagnostics.js";
 import { HeartbeatMonitor, ReopenTimer, RestartPolicy } from "./liveness.js";
@@ -126,6 +127,9 @@ export class RenderHost {
   private readonly relay: HostDiagnosticsRelay;
   /** `${project dir}\0${clipId}` -> hash of the component code the watchdog stopped it with */
   private readonly skips = new Map<string, string>();
+  /** The component table of each project, from its last load (`componentTable`). */
+  private readonly tables = new Map<string, ComponentTable | null>();
+  private readonly tableListeners = new Set<(dir: string, table: ComponentTable | null) => void>();
   private nextJob = 1;
   private closed = false;
 
@@ -341,9 +345,13 @@ export class RenderHost {
     const p = this.pending.get(msg.jobId);
     if (!p) return;
     switch (msg.type) {
-      case "loaded":
+      case "loaded": {
         p.problems.push(...msg.problems);
+        const table = tableAfterLoad([...p.loadProblems, ...msg.problems], msg.components);
+        this.tables.set(p.project, table);
+        for (const l of [...this.tableListeners]) l(p.project, table);
         return;
+      }
       case "progress":
         this.heartbeat.warm();
         p.onProgress?.(msg.done, msg.total);
@@ -424,6 +432,21 @@ export class RenderHost {
     const limits: JobLimits = { ...this.limits, skip: this.skipsFor(project, codeHash) };
     this.win.webContents.send(JOB_CHANNEL, job(jobId, limits));
     return { jobId, result, problems };
+  }
+
+  /**
+   * The props each component of the project at `dir` declares, from the last time a job loaded it
+   * (spec §4.1: published after each compile, for the operations' context). Null when its
+   * components failed to compile, or no job has loaded it yet.
+   */
+  componentTable(dir: string): ComponentTable | null {
+    return this.tables.get(resolve(dir)) ?? null;
+  }
+
+  /** Calls `listener` each time a job loads a project, with its new table. Returns the unsubscribe. */
+  onComponentTable(listener: (dir: string, table: ComponentTable | null) => void): () => void {
+    this.tableListeners.add(listener);
+    return () => this.tableListeners.delete(listener);
   }
 
   /**

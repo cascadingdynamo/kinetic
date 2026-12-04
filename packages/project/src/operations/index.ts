@@ -1,9 +1,15 @@
 import { setMemberAt } from "../json-edit.js";
+import type { OperationContext } from "./context.js";
 import { getOperation } from "./registry.js";
 import { sameDocument } from "./self-check.js";
 import type { OperationCall, ProjectDoc } from "./types.js";
 
-export { getOperation, registerOperation } from "./registry.js";
+export { type AddClipPayload, addClip } from "./add-clip.js";
+export { createOperationContext, type IdPrefix, type OperationContext } from "./context.js";
+export { type MoveClipPayload, moveClip } from "./move-clip.js";
+export { getOperation, operationTypes, registerOperation } from "./registry.js";
+export { type RemoveClipPayload, removeClip } from "./remove-clip.js";
+export { type ReplaceClipsPayload, replaceClips } from "./replace-clips.js";
 export {
   isSettingId,
   MAX_PREF_BYTES,
@@ -11,6 +17,8 @@ export {
   type SetProjectPrefPayload,
   setProjectPref,
 } from "./set-project-pref.js";
+export { type SplitClipPayload, splitClip } from "./split-clip.js";
+export { type TrimClipPayload, trimClip } from "./trim-clip.js";
 export type { Operation, OperationCall, ProjectDoc } from "./types.js";
 
 /**
@@ -21,6 +29,7 @@ export type { Operation, OperationCall, ProjectDoc } from "./types.js";
 export function applyOperation(
   doc: ProjectDoc,
   call: OperationCall,
+  ctx: OperationContext,
 ): { doc: ProjectDoc; inverse: OperationCall } | OperationProblem {
   try {
     const op = getOperation(call.type);
@@ -31,12 +40,12 @@ export function applyOperation(
         problem: `Bad ${call.type} payload: ${parsed.error.issues[0]?.message ?? "wrong shape"}`,
       };
     const payload = parsed.data;
-    const reason = op.validate(doc, payload);
+    const reason = op.validate(doc, payload, ctx);
     if (reason !== null) return { problem: reason };
-    const next = op.apply(doc, payload);
-    const inverse = op.invert(doc, payload);
+    const next = op.apply(doc, payload, ctx);
+    const inverse = op.invert(doc, payload, next);
     // hard rule 3: a change is made only if its undo would be accepted on the new document
-    const undo = undoProblem(next, inverse);
+    const undo = undoProblem(next, inverse, ctx);
     if (undo !== null)
       return {
         kind: "undo-impossible",
@@ -46,6 +55,33 @@ export function applyOperation(
   } catch (e) {
     return { problem: `${call.type} failed: ${e instanceof Error ? e.message : String(e)}` };
   }
+}
+
+/**
+ * Runs several operations as one change: each on the document the one before it made. All or
+ * nothing: if one is refused, the batch is refused with its reason (which call, when there are
+ * several) and no document is returned. The undo calls come in reverse order, so running them as
+ * a batch gives back the document before. Every call gets the same context, so ids made by one
+ * call are never made again by the next.
+ */
+export function applyBatch(
+  doc: ProjectDoc,
+  calls: readonly OperationCall[],
+  ctx: OperationContext,
+): { doc: ProjectDoc; inverse: OperationCall[] } | OperationProblem {
+  let current = doc;
+  const inverse: OperationCall[] = [];
+  for (let i = 0; i < calls.length; i++) {
+    const call = calls[i] as OperationCall;
+    const r = applyOperation(current, call, ctx);
+    if ("problem" in r) {
+      if (calls.length === 1) return r;
+      return { ...r, problem: `Change ${i + 1} of ${calls.length} (${call.type}): ${r.problem}` };
+    }
+    current = r.doc;
+    inverse.unshift(r.inverse);
+  }
+  return { doc: current, inverse };
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> =>
@@ -63,12 +99,12 @@ export interface OperationProblem {
 }
 
 /** The reason `call` would be refused on `doc`, or null. */
-function undoProblem(doc: ProjectDoc, call: OperationCall): string | null {
+function undoProblem(doc: ProjectDoc, call: OperationCall, ctx: OperationContext): string | null {
   const op = getOperation(call.type);
   if (!op) return `unknown operation "${call.type}"`;
   const parsed = op.schema.safeParse(call.payload);
   if (!parsed.success) return parsed.error.issues[0]?.message ?? "wrong shape";
-  return op.validate(doc, parsed.data);
+  return op.validate(doc, parsed.data, ctx);
 }
 
 /**
@@ -126,6 +162,7 @@ function diff(a: Record<string, unknown>, b: Record<string, unknown>, path: stri
 export function applyOperationToText(
   text: string,
   call: OperationCall,
+  ctx: OperationContext,
 ): { text: string; inverse: OperationCall } | OperationProblem {
   const src = text.startsWith("﻿") ? text.slice(1) : text;
   let doc: unknown;
@@ -135,7 +172,7 @@ export function applyOperationToText(
     return { problem: "project.json is not valid JSON" };
   }
   if (!isObject(doc)) return { problem: "project.json is not a JSON object" };
-  const r = applyOperation(doc, call);
+  const r = applyOperation(doc, call, ctx);
   if ("problem" in r) return r;
 
   let edits: Edit[];

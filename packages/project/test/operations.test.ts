@@ -4,8 +4,9 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  applyOperation,
-  applyOperationToText,
+  applyOperationToText as applyToTextWith,
+  applyOperation as applyWith,
+  createOperationContext,
   getOperation,
   isPlainJson,
   isSettingId,
@@ -18,6 +19,12 @@ import {
 } from "../src/index.js";
 import { sameDocument } from "../src/operations/self-check.js";
 import { minimal } from "./fixtures.js";
+import { describeOperation } from "./operation-kit.js";
+
+// setProjectPref needs nothing from the context: every call here runs with the one main uses
+const ctx = createOperationContext();
+const applyOperation = (doc: ProjectDoc, call: OperationCall) => applyWith(doc, call, ctx);
+const applyOperationToText = (t: string, call: OperationCall) => applyToTextWith(t, call, ctx);
 
 const set = (id: string, value?: unknown): OperationCall =>
   value === undefined
@@ -485,4 +492,34 @@ describe("the self-check", () => {
     const deepB = JSON.parse(`${"[".repeat(20000)}${"]".repeat(20000)}`);
     expect(sameDocument(deepA, deepB)).toBe(true);
   });
+});
+
+describeOperation(setProjectPref, {
+  applies: [
+    { name: "a new pref", doc: minimal, payload: { id: "acme.a.b", value: { x: [1, "two"] } } },
+    {
+      name: "a changed pref",
+      doc: () => ({ ...minimal(), prefs: { "acme.a.b": 1, "acme.z.z": true } }),
+      payload: { id: "acme.a.b", value: 2 },
+    },
+    {
+      name: "the last pref removed",
+      doc: () => ({ ...minimal(), prefs: { "acme.a.b": 1 } }),
+      payload: { id: "acme.a.b" },
+    },
+  ],
+  refuses: [
+    {
+      name: "an id without three parts",
+      doc: minimal,
+      payload: { id: "acme.a", value: 1 },
+      problem: /id/,
+    },
+    {
+      name: "prefs that aren't an object",
+      doc: () => ({ ...minimal(), prefs: [] }),
+      payload: { id: "acme.a.b", value: 1 },
+      problem: /prefs/,
+    },
+  ],
 });

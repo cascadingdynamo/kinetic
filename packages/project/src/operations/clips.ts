@@ -1,0 +1,284 @@
+/**
+ * Shared parts of the clip operations: finding tracks and clips, copying the document along the
+ * path of a change (every other object is shared, never changed), walking a clip's keyframed
+ * values, and the rules every clip change must keep (spec §4.1): no overlap on a track, ids
+ * unique, integer frames ≥ 0, keys in order, a locked track's clips left alone.
+ */
+import { z } from "zod";
+import { audioClipSchema, visualClipSchema } from "../schema.js";
+import type { ProjectDoc } from "./types.js";
+
+export type Obj = Record<string, unknown>;
+
+export const isObj = (v: unknown): v is Obj =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** An id in a payload. */
+export const idField = z.string().min(1);
+
+/** A frame in a payload: a whole number ≥ 0. A fraction is refused, never rounded. */
+export const frameField = (name: string) =>
+  z
+    .number({ error: `${name} must be a whole number of frames (0 or more)` })
+    .int({ error: `${name} must be a whole number of frames (0 or more)` })
+    .min(0, { error: `${name} must be a whole number of frames (0 or more)` });
+
+export interface Track extends Obj {
+  id: string;
+  kind: "visual" | "audio";
+  clips: Obj[];
+}
+
+export interface ClipAt {
+  track: Track;
+  ti: number;
+  clip: Obj;
+  ci: number;
+}
+
+/** The tracks, if the document has a tracks array; the parts it can't read are skipped. */
+export function tracksOf(doc: ProjectDoc): Track[] {
+  const ts = doc.tracks;
+  if (!Array.isArray(ts)) return [];
+  return ts.filter(
+    (t): t is Track =>
+      isObj(t) &&
+      typeof t.id === "string" &&
+      (t.kind === "visual" || t.kind === "audio") &&
+      Array.isArray(t.clips),
+  );
+}
+
+export function findTrack(doc: ProjectDoc, id: string): { track: Track; ti: number } | undefined {
+  const ts = Array.isArray(doc.tracks) ? (doc.tracks as unknown[]) : [];
+  const ti = ts.findIndex((t) => isObj(t) && t.id === id);
+  const track = ts[ti];
+  if (ti < 0 || !isObj(track) || !Array.isArray(track.clips)) return undefined;
+  if (track.kind !== "visual" && track.kind !== "audio") return undefined;
+  return { track: track as Track, ti };
+}
+
+export function findClip(doc: ProjectDoc, id: string): ClipAt | undefined {
+  const ts = Array.isArray(doc.tracks) ? (doc.tracks as unknown[]) : [];
+  for (let ti = 0; ti < ts.length; ti++) {
+    const t = ts[ti];
+    if (!isObj(t) || !Array.isArray(t.clips)) continue;
+    if (t.kind !== "visual" && t.kind !== "audio") continue;
+    const ci = (t.clips as unknown[]).findIndex((c) => isObj(c) && c.id === id);
+    if (ci >= 0) return { track: t as Track, ti, clip: t.clips[ci] as Obj, ci };
+  }
+  return undefined;
+}
+
+export const noTrack = (id: string) => `There is no track "${id}"`;
+export const noClip = (id: string) => `There is no clip "${id}"`;
+
+const trackName = (t: Track): string =>
+  typeof t.name === "string" && t.name !== "" ? t.name : t.id;
+
+/** The reason when `t` is locked, or null. */
+export function lockedProblem(t: Track): string | null {
+  return t.locked === true
+    ? `Track "${trackName(t)}" is locked. Unlock it to change its clips.`
+    : null;
+}
+
+/** The document with the clips of the tracks at the given indices replaced. */
+export function withClips(doc: ProjectDoc, changes: ReadonlyMap<number, Obj[]>): ProjectDoc {
+  const ts = doc.tracks as unknown[];
+  return {
+    ...doc,
+    tracks: ts.map((t, i) => {
+      const clips = changes.get(i);
+      return clips ? { ...(t as Obj), clips } : t;
+    }),
+  };
+}
+
+/** Where a keyframed value sits in a clip. */
+export type Place =
+  | { in: "props"; name: string }
+  | { in: "transform"; name: string }
+  | { in: "modifier"; index: number; name: string };
+
+export interface Keyed extends Obj {
+  keyframes: Obj[];
+}
+
+export const isKeyed = (v: unknown): v is Keyed =>
+  isObj(v) && Array.isArray(v.keyframes) && v.keyframes.every(isObj);
+
+/** Copies an object, mapping its values (an own "__proto__" key stays data). */
+function mapValues(o: Obj, fn: (k: string, v: unknown) => unknown): Obj {
+  return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fn(k, v)]));
+}
+
+/**
+ * The clip with every keyframed value (props, transform, modifier props) passed through `fn`;
+ * everything else is shared as it is.
+ */
+export function mapKeyed(clip: Obj, fn: (v: Keyed, at: Place) => Keyed): Obj {
+  const out: Obj = { ...clip };
+  if (isObj(clip.props))
+    out.props = mapValues(clip.props, (name, v) => (isKeyed(v) ? fn(v, { in: "props", name }) : v));
+  if (isObj(clip.transform))
+    out.transform = mapValues(clip.transform, (name, v) =>
+      isKeyed(v) ? fn(v, { in: "transform", name }) : v,
+    );
+  if (Array.isArray(clip.modifiers))
+    out.modifiers = clip.modifiers.map((m, index) =>
+      isObj(m) && isObj(m.props)
+        ? {
+            ...m,
+            props: mapValues(m.props, (name, v) =>
+              isKeyed(v) ? fn(v, { in: "modifier", index, name }) : v,
+            ),
+          }
+        : m,
+    );
+  return out;
+}
+
+/** Calls `fn` on every keyframed value of the clip. */
+export function eachKeyed(clip: Obj, fn: (v: Keyed, at: Place) => void): void {
+  mapKeyed(clip, (v, at) => {
+    fn(v, at);
+    return v;
+  });
+}
+
+/** Every id the document holds (assets, tracks, clips, modifiers, keyframes): ids to avoid. */
+export function takenIds(doc: ProjectDoc): Set<string> {
+  const out = new Set<string>();
+  const add = (v: unknown) => {
+    if (isObj(v) && typeof v.id === "string") out.add(v.id);
+  };
+  if (Array.isArray(doc.assets)) doc.assets.forEach(add);
+  for (const t of tracksOf(doc)) {
+    add(t);
+    for (const c of t.clips) {
+      if (!isObj(c)) continue;
+      add(c);
+      if (Array.isArray(c.modifiers)) c.modifiers.forEach(add);
+      eachKeyed(c, (v) => {
+        v.keyframes.forEach(add);
+      });
+    }
+  }
+  return out;
+}
+
+/** A zod issue in plain words, with where it is. */
+function issueText(err: z.ZodError): string {
+  const i = err.issues[0];
+  if (!i) return "has the wrong shape";
+  return i.path.length > 0 ? `${i.path.join(".")}: ${i.message}` : i.message;
+}
+
+/**
+ * Why the document after a clip change breaks a rule, or null. `clips` are the clips the change
+ * made or changed (their shape, keys and asset are checked), `tracks` the tracks it changed
+ * (checked for overlap). Ids are checked across the whole project.
+ */
+export function clipRulesProblem(
+  doc: ProjectDoc,
+  clips: ReadonlySet<string>,
+  tracks: ReadonlySet<string>,
+): string | null {
+  const ids = new Set<string>();
+  const keyIds = new Set<string>();
+  const taken = (id: string) => `The id "${id}" is already used in this project`;
+  if (Array.isArray(doc.assets))
+    for (const a of doc.assets) {
+      if (!isObj(a) || typeof a.id !== "string") continue;
+      if (ids.has(a.id)) return taken(a.id);
+      ids.add(a.id);
+    }
+  const assets = new Map(
+    (Array.isArray(doc.assets) ? doc.assets : []).filter(isObj).map((a) => [a.id, a]),
+  );
+  for (const t of tracksOf(doc)) {
+    if (ids.has(t.id)) return taken(t.id);
+    ids.add(t.id);
+    for (const c of t.clips) {
+      if (!isObj(c)) return `A clip on track "${t.id}" is not an object`;
+      if (typeof c.id === "string") {
+        if (ids.has(c.id)) return taken(c.id);
+        ids.add(c.id);
+      }
+      let keyProblem: string | null = null;
+      const mine = typeof c.id === "string" && clips.has(c.id);
+      eachKeyed(c, (v) => {
+        let prev = Number.NEGATIVE_INFINITY;
+        for (const k of v.keyframes) {
+          if (typeof k.id === "string" && k.id !== "") {
+            if (keyIds.has(k.id)) keyProblem ??= `The keyframe id "${k.id}" is already used`;
+            keyIds.add(k.id);
+          } else if (mine) keyProblem ??= `A key of clip "${String(c.id)}" has no id`;
+          if (!mine) continue;
+          const f = k.frame;
+          if (typeof f !== "number" || !Number.isInteger(f))
+            keyProblem ??= `A key of clip "${String(c.id)}" is not at a whole frame`;
+          else if (f < 0) keyProblem ??= `A key of clip "${String(c.id)}" would be before frame 0`;
+          else if (f <= prev)
+            keyProblem ??= `The keys of clip "${String(c.id)}" are not in frame order`;
+          if (typeof f === "number") prev = f;
+        }
+      });
+      if (keyProblem) return keyProblem;
+      if (!mine) continue;
+      const r = (t.kind === "visual" ? visualClipSchema : audioClipSchema).safeParse(c);
+      if (!r.success) {
+        const other = t.kind === "visual" ? "an audio" : "a visual";
+        const wrongKind =
+          t.kind === "visual" ? "asset" in c && !("component" in c) : "component" in c;
+        if (wrongKind)
+          return `Clip "${String(c.id)}" is ${other} clip and track "${trackName(t)}" is ${t.kind === "visual" ? "a visual" : "an audio"} track`;
+        return `Clip "${String(c.id)}": ${issueText(r.error)}`;
+      }
+      if (t.kind === "audio") {
+        const a = assets.get(c.asset);
+        if (!a)
+          return `Clip "${String(c.id)}" uses asset "${String(c.asset)}", which is not in the project`;
+        if (a.type !== "audio") return `Asset "${String(c.asset)}" is not audio`;
+      }
+    }
+    if (!tracks.has(t.id)) continue;
+    const byStart = t.clips
+      .filter(isObj)
+      .map((c) => ({
+        id: String(c.id),
+        from: Number(c.from),
+        end: Number(c.from) + Number(c.duration),
+      }))
+      .sort((a, b) => a.from - b.from);
+    for (let i = 1; i < byStart.length; i++) {
+      const a = byStart[i - 1];
+      const b = byStart[i];
+      if (a && b && b.from < a.end) {
+        const [moved, other] = clips.has(b.id) ? [b, a] : [a, b];
+        return `Clip "${moved.id}" would overlap clip "${other.id}" on track "${trackName(t)}"`;
+      }
+    }
+  }
+  return null;
+}
+
+/** Why a clip's `from` or `duration` is not a whole number of frames (from ≥ 0, duration ≥ 1). */
+export function clipFramesProblem(clip: Obj): string | null {
+  const whole = (v: unknown, min: number) =>
+    typeof v === "number" && Number.isInteger(v) && v >= min;
+  if (!whole(clip.from, 0)) return "from must be a whole number of frames (0 or more)";
+  if (!whole(clip.duration, 1)) return "duration must be a whole number of frames (1 or more)";
+  return null;
+}
+
+/** Where a clip starting at `from` goes in `clips`: before the first clip that starts later. */
+export function startOrderIndex(clips: readonly Obj[], from: number): number {
+  const i = clips.findIndex((c) => Number(c.from) > from);
+  return i < 0 ? clips.length : i;
+}
+
+/** The index past the end of a track's clips, as a refusal. */
+export const indexProblem = (index: number, t: Track, length: number): string =>
+  `index ${index} is past the end of track "${trackName(t)}" (${length} clips)`;

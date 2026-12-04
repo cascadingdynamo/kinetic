@@ -31,8 +31,10 @@ import { dirname, join } from "node:path";
 import { BUILTIN_COMPONENTS } from "@kinetic/engine";
 import {
   applyOperationToText,
+  createOperationContext,
   migrateText,
   type OperationCall,
+  type OperationContext,
   parseProjectText,
   validateProject,
 } from "@kinetic/project";
@@ -221,7 +223,8 @@ export type InverseCheck = (inverse: OperationCall) => string | null;
 /**
  * Runs `call` on `<dir>/project.json` and writes the result. Never throws: every failure is a
  * problem (a strings key for the toast) plus a plain reason for the log. Calls on the same file
- * run one at a time, so two at once both land.
+ * run one at a time, so two at once both land. `ctx`: what the operation may know besides the
+ * file (the component table, new ids); by default no component table.
  */
 export async function applyProjectOperation(
   dir: string,
@@ -229,6 +232,7 @@ export async function applyProjectOperation(
   ioPart: Partial<FileIo> = {},
   checkInverse?: InverseCheck,
   exact?: ExactBytes,
+  ctx: OperationContext = createOperationContext(),
 ): Promise<ProjectWriteResult> {
   const io = ioOf(ioPart);
   /** The name in the project folder (a link, maybe): where the upgrade's backup goes. */
@@ -240,7 +244,7 @@ export async function applyProjectOperation(
     // missing (or a dangling link): the read below says so
   }
   const before = inFlight.get(file) ?? Promise.resolve();
-  const run = before.then(() => applyNow(file, named, call, io, checkInverse, exact));
+  const run = before.then(() => applyNow(file, named, call, io, checkInverse, exact, ctx));
   const settled = run.catch(() => {});
   inFlight.set(file, settled);
   try {
@@ -257,6 +261,7 @@ async function applyNow(
   io: FileIo,
   checkInverse: InverseCheck | undefined,
   exact: ExactBytes | undefined,
+  ctx: OperationContext,
 ): Promise<ProjectWriteResult> {
   for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
     let bytes: Buffer;
@@ -272,7 +277,7 @@ async function applyNow(
     if (refusal) return refusal;
     const base = baseText(text);
     if (!("text" in base)) return base;
-    const r = applyOperationToText(base.text, call);
+    const r = applyOperationToText(base.text, call, ctx);
     if ("problem" in r) {
       if (r.kind === "undo-impossible")
         return refuse({ key: "project.write.undoImpossible", id: prefIdOf(call) }, r.problem);

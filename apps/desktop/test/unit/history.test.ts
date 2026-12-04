@@ -3,7 +3,7 @@
  * operation applied through main, with its inverse kept for Undo and Redo. The bridge is faked by
  * running the real `applyOperationToText` on an in-memory project.json.
  */
-import { applyOperationToText, type OperationCall } from "@kinetic/project";
+import { applyOperationToText, createOperationContext, type OperationCall } from "@kinetic/project";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type History = typeof import("../../src/ui/history.js");
@@ -38,7 +38,7 @@ beforeEach(async () => {
             refuseNext = undefined;
             return { problem, reason: "refused for the test" };
           }
-          const r = applyOperationToText(file, call);
+          const r = applyOperationToText(file, call, createOperationContext());
           if ("problem" in r)
             return { problem: { key: "project.write.refused" }, reason: r.problem };
           file = r.text;
