@@ -202,9 +202,8 @@ describe("a project that won't open, with the start screen up", () => {
     cpSync(join(desktopDir, "test", "fixtures", "ok"), dir, { recursive: true });
     app = await launchApp({ size: [1280, 800], userDataDir, folder: dir });
     await until(app, `!${START}`);
-    // the open's last-project write lands before the quit: quit() does not wait for a settings
-    // write still in flight (on a slow disk it was lost, and the next start had nothing to restore)
-    await app.whenSettled();
+    // no settle first: quit() itself waits for the open's last-project write (flushStores); on a
+    // slow disk that write was once lost, and the next start had nothing to restore
     await app.quit();
     removeTestDir(dir);
     app = await launchApp({ size: [1280, 800], userDataDir });

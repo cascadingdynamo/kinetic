@@ -15,7 +15,7 @@
  * 2. **read-without-settled**: in an integration test that drives the app (it imports
  *    app-harness.js or calls `launchApp(`), a file read (`readFile*`/`readJson*`, after the app
  *    started) or an app `kill`/`crash…`/`forceQuit` call (not a child process's `kill`) with no
- *    `whenSettled(` (a `quit(` is not one) earlier in the same `it(`/`test(` block and after the
+ *    `whenSettled(` (or clean `quit(`) earlier in the same `it(`/`test(` block and after the
  *    test's last file write before it (the app reacts to that write with writes of its own). A
  *    function in the same file that reads counts as a read where it is called; one that calls
  *    `whenSettled(` (before any read of its own) counts as a settle; one that writes, as a write.
@@ -72,8 +72,8 @@ const WRITE =
   /(?<![\w$])(writeFile\w*|writeJson\w*|appendFile\w*|rename\w*|rm\w*|unlink\w*|mkdir\w*|copyFile\w*|cpSync|cp|utimes\w*)\s*\(/g;
 /** Every way a test moves fake time itself. */
 const MOVE_TIME = /\bvi\.(advanceTimers\w*|runAllTimers\w*|runOnlyPendingTimers\w*)\s*\(/g;
-/** `whenSettled()`. Not a quit: it does not wait for a settings write still in flight. */
-const SETTLE = /\bwhenSettled\s*\(/g;
+/** `whenSettled()`, or a clean quit (it waits for every settings write: `flushStores`). */
+const SETTLE = /\b(whenSettled|quit)\s*\(/g;
 const LAUNCH = /\blaunchApp\s*\(/g;
 const BLOCK = /(?<![\w$.])(it|test)(\.\w+)*\s*\(/g;
 const POLL = /(?<![\w$])(expect\.poll|vi\.waitFor)\s*\(/g;

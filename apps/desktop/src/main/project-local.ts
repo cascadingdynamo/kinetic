@@ -97,6 +97,11 @@ async function openFile(
  */
 const lastWrite = new Map<string, Promise<unknown>>();
 
+/** Resolves once every project-local write queued so far, in any folder, has ended. */
+export function whenPrefsWritten(): Promise<void> {
+  return Promise.all([...lastWrite.values()]).then(() => {});
+}
+
 /** The project folder's real path (its `.kinetic` may not exist yet); its resolved path if the
     folder can't be resolved. */
 async function writeKey(projectDir: string): Promise<string> {

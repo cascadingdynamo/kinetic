@@ -946,7 +946,6 @@ describe("the language (plan Task 8)", () => {
       // main had nothing to say: no "unusable values" toast for a missing language file
       expect(await app.ui("window.kinetic.settings.notice()")).toBeNull();
       expect(await app.ui(toasts("unusable values"))).toBe(0);
-      await app.whenSettled();
       await app.quit();
       app = undefined;
       const stored = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8"));

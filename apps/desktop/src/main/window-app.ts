@@ -28,12 +28,14 @@ import { reportedAppVersion, slowIoMs } from "./launch-args.js";
 import { safeZonesDir } from "./library.js";
 import { listLocales, localesDirFor } from "./locales.js";
 import { type OutputRun, outputLimits, REPORT_OUTPUT_LINES, startOutputRun } from "./output-log.js";
+import { whenPrefsWritten } from "./project-local.js";
 import { sandboxDisabled } from "./sandbox.js";
 import { handleSessionEnd } from "./session-end.js";
 import { clampBounds, SettingsService, SettingsStores } from "./settings.js";
 import { DEFAULT_EXPORT_NAME } from "./settings-transfer.js";
 import { installSmokeHook, readyWhenShellMounts, smokeExit } from "./smoke.js";
 import { startApp } from "./start.js";
+import { flushStores } from "./store-flush.js";
 import { createUiWindow } from "./ui-window.js";
 
 export interface WindowAppOptions {
@@ -211,6 +213,28 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   readyWhenShellMounts(ipcMain, window.webContents, smoke);
   recoverFromRendererCrash(window, userData, diagnostics, handlers);
   const saveBounds = trackWindowState(window, settings, diagnostics);
+  /**
+   * Every quit's last saves, the one sequence for each way out (a closed window, Ctrl+C or
+   * SIGTERM, the test driver): the window's bounds, then every settings, state and project-local
+   * write still in flight or folded, within `FLUSH_WAIT_MS` (`flushStores`).
+   */
+  const finishWrites = async () => {
+    await saveBounds.flush();
+    await flushStores([() => settings.whenWritten(), whenPrefsWritten], (message, data) =>
+      diagnostics.log("warn", message, data),
+    );
+  };
+  // `will-quit` can't wait for a write: hold the quit here until they have landed, then go on
+  let finishing: Promise<void> | undefined;
+  let finished = false;
+  app.on("before-quit", (e) => {
+    if (finished) return;
+    e.preventDefault();
+    finishing ??= finishWrites().finally(() => {
+      finished = true;
+      app.quit();
+    });
+  });
   // Windows logoff or shutdown sends neither will-quit nor SIGTERM, only this, and Electron ends
   // the process right after it: everything it does is synchronous.
   handleSessionEnd({
@@ -246,7 +270,7 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
     window,
     slowIoMs: slowMs,
     async quit() {
-      await saveBounds.flush();
+      await finishWrites();
       await diagnostics.flush();
       markCleanExit(userData);
       app.exit(0);

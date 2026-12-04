@@ -255,6 +255,15 @@ export class SettingsService {
     return () => this.noticeListeners.delete(cb);
   }
 
+  /** Resolves once every write asked for so far, in all three files, has ended (written or failed). */
+  whenWritten(): Promise<void> {
+    return Promise.all([
+      this.stores.user.whenWritten(),
+      this.stores.machine.whenWritten(),
+      this.stores.state.whenWritten(),
+    ]).then(() => {});
+  }
+
   /** Ends the background reads of locked files (the app quits); their pending files stay. */
   stop(): void {
     this.stores.user.stop();
