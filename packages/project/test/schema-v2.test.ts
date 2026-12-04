@@ -26,7 +26,6 @@ function full(): Json {
         kind: "visual",
         locked: true,
         hidden: false,
-        muted: false,
         clips: [
           clip("c1", 0, 30, {
             name: "Title card",
@@ -46,7 +45,6 @@ function full(): Json {
         name: "Sound",
         kind: "audio",
         locked: false,
-        hidden: true,
         muted: true,
         clips: [
           {
@@ -93,7 +91,8 @@ describe("format v2", () => {
     expect(r.project?.schemaVersion).toBe(2);
     const c = r.project?.tracks[0]?.clips[0];
     expect(c).toMatchObject({ name: "Title card", label: "teal", enabled: false, group: "g1" });
-    expect(r.project?.tracks[1]).toMatchObject({ locked: false, hidden: true, muted: true });
+    expect(r.project?.tracks[0]).toMatchObject({ locked: true, hidden: false });
+    expect(r.project?.tracks[1]).toMatchObject({ locked: false, muted: true });
     expect(r.project?.checks?.muted?.[0]?.reason).toBe("dark on purpose");
   });
 
@@ -154,7 +153,7 @@ describe("format v2", () => {
     ["audio clip enabled", (j) => (audioClip(j).enabled = 0), "tracks.1.clips.0.enabled"],
     ["audio clip group", (j) => (audioClip(j).group = ""), "tracks.1.clips.0.group"],
     ["track locked", (j) => (((j.tracks as Json[])[0] as Json).locked = 1), "tracks.0.locked"],
-    ["track hidden", (j) => (((j.tracks as Json[])[1] as Json).hidden = "yes"), "tracks.1.hidden"],
+    ["track hidden", (j) => (((j.tracks as Json[])[0] as Json).hidden = "yes"), "tracks.0.hidden"],
     ["track muted", (j) => (((j.tracks as Json[])[1] as Json).muted = null), "tracks.1.muted"],
     ["checks", (j) => (j.checks = []), "checks"],
     ["checks.muted", (j) => (j.checks = { muted: {} }), "checks.muted"],
@@ -182,6 +181,17 @@ describe("format v2", () => {
       expect(errors.map((x) => x.path.join("."))).toEqual([path]);
     });
   }
+
+  it("takes each track flag only on the kind of track it is for", () => {
+    const j = full();
+    ((j.tracks as Json[])[0] as Json).muted = false; // a visual track has no sound
+    ((j.tracks as Json[])[1] as Json).hidden = true; // an audio track draws nothing
+    const errors = validateProject(j, registry).problems.filter((x) => x.severity === "error");
+    expect(errors.map((x) => [x.path.join("."), x.message])).toEqual([
+      ["tracks.0.muted", "Only an audio track can be muted; this is a visual track"],
+      ["tracks.1.hidden", "Only a visual track can be hidden; this is an audio track"],
+    ]);
+  });
 
   it("needs an id on every keyframe of a v2 file", () => {
     const j = minimal();

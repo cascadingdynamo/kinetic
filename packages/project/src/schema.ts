@@ -71,16 +71,26 @@ const audioClipSchema = z.looseObject({
   volume: z.number().min(0).max(2).optional(),
 });
 
-const trackFlags = {
+/** A flag that belongs to the other kind of track: present at all is an error that says so. */
+const notOnThisKind = (message: string) => z.undefined({ error: message }).optional();
+
+// Each kind takes only the flags that mean something for it: a visual track has no sound to
+// mute, an audio track draws nothing to hide. Locking (an editing rule) is for both.
+const visualTrackFlags = {
   locked: z.boolean().optional(),
   hidden: z.boolean().optional(),
+  muted: notOnThisKind("Only an audio track can be muted; this is a visual track"),
+};
+const audioTrackFlags = {
+  locked: z.boolean().optional(),
+  hidden: notOnThisKind("Only a visual track can be hidden; this is an audio track"),
   muted: z.boolean().optional(),
 };
 
 const visualTrackSchema = z.looseObject({
   id,
   name: z.string(),
-  ...trackFlags,
+  ...visualTrackFlags,
   kind: z.literal("visual"),
   clips: z.array(visualClipSchema),
 });
@@ -88,7 +98,7 @@ const visualTrackSchema = z.looseObject({
 const audioTrackSchema = z.looseObject({
   id,
   name: z.string(),
-  ...trackFlags,
+  ...audioTrackFlags,
   kind: z.literal("audio"),
   clips: z.array(audioClipSchema),
 });
@@ -161,21 +171,19 @@ export interface AudioClip extends ClipMeta {
   volume?: number;
 }
 
-/** Track toggles (format v2); absent means false. */
-interface TrackFlags {
+/** Track toggles (format v2); absent means false. Each kind has only the ones it can use. */
+export interface VisualTrack {
   locked?: boolean;
   hidden?: boolean;
-  muted?: boolean;
-}
-
-export interface VisualTrack extends TrackFlags {
   id: string;
   name: string;
   kind: "visual";
   clips: VisualClip[];
 }
 
-export interface AudioTrack extends TrackFlags {
+export interface AudioTrack {
+  locked?: boolean;
+  muted?: boolean;
   id: string;
   name: string;
   kind: "audio";
