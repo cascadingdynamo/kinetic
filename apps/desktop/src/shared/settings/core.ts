@@ -61,6 +61,8 @@ export const CORE_SETTINGS: AnySettingDef[] = [
     title: "settings.appearance.language.title",
     keywords: ["locale", "translation"],
     applies: "restart",
+    // the language is individual: its row never offers "back to English"
+    rowReset: false,
     // chosen by the page before its first render (ui/settings/language.ts)
     appliesIn: "page",
     agent: "allowed",

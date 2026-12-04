@@ -20,7 +20,7 @@
  *   label when it is cut), so a keyboard user sees what a pointer user sees on hover.
  */
 import { type ReactNode, useId, useLayoutEffect, useRef, useState } from "react";
-import { ownerOf } from "../../shared/settings/define.js";
+import { hasRowReset, ownerOf } from "../../shared/settings/define.js";
 import type { AnySettingDef } from "../../shared/settings/types.js";
 import { t, type UiText, userText } from "../../shared/strings/index.js";
 import { ComputerIcon, ExtensionIcon, HistoryIcon, ResetIcon, RestartIcon } from "../look/icons.js";
@@ -183,7 +183,7 @@ export function SettingRow({ def }: { def: AnySettingDef }) {
         <BadgeSlotOf words={badges.extension} icon={<ExtensionIcon />} name="extension" />
       </span>
       <span className="k-settings-reset">
-        {changed && (
+        {changed && hasRowReset(def) && (
           <ResetButton
             label={t("settings.row.reset", { value: defaultText })}
             onReset={reset}

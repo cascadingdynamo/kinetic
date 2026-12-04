@@ -59,6 +59,7 @@ Started 2026-12-03, the moment v0.8.0 (settings and strings) merged; the side st
      - [#26](https://github.com/cascadingdynamo/kinetic/issues/26) Test reliability: the vitest-poll guard, the crash and render-host sleep debts and the first-frame launch wait ([#77](https://github.com/cascadingdynamo/kinetic/issues/77)) are done in PR #92; hermetic tests are left.
      - [#8](https://github.com/cascadingdynamo/kinetic/issues/8) User-made safe zones: the built-in library and hand-written user sets ship with drag and dock; the in-app editor and fit vs cover are left. Related: [#85](https://github.com/cascadingdynamo/kinetic/issues/85), a Preview zoom that crops to the chosen set's screen.
    - Small follow-ups, nothing shipped yet:
+     - [#177](https://github.com/cascadingdynamo/kinetic/issues/177) Language has no per-row reset (`rowReset: false`): the default is not neutral for an individual choice; Reset All and Reset Section still reset it (done in the side stream).
      - [#24](https://github.com/cascadingdynamo/kinetic/issues/24) Look guard hardening, including the `linux-ci` kit baselines. (In the side stream now.)
      - [#72](https://github.com/cascadingdynamo/kinetic/issues/72) Accessible names: one app-wide rule and a guard. (Last in the side stream.)
      - [#81](https://github.com/cascadingdynamo/kinetic/issues/81) Menus: should toggling a checkbox item keep the menu open?

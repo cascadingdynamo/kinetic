@@ -127,7 +127,7 @@ export function settingsMarkdown(
   const parts = [
     "# Settings\n",
     "Every setting Kinetic declares, from the settings registry. How scopes, files and import and export work: [the settings guide](../guide/settings.md). Only `user` settings travel in an exported settings file.\n",
-    "Applies: `live` takes effect at once, `restart` from the next launch. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.\n",
+    "Applies: `live` takes effect at once, `restart` from the next launch. Row reset: `none` means its row has no reset button (the language is individual, so the row never offers the default); Reset All and Reset Section still reset it. Agent: an agent may change it (`allowed`), must ask you first (`ask`) or may not change it (`blocked`); declared only, nothing enforces it yet.\n",
   ];
   for (const sec of ordered) {
     const rows = settings.filter((d) => d.section === sec.id);
@@ -137,8 +137,8 @@ export function settingsMarkdown(
       continue;
     }
     parts.push(
-      "| Setting | Id | Scope | Type | Default | Applies | Agent |",
-      "|---|---|---|---|---|---|---|",
+      "| Setting | Id | Scope | Type | Default | Applies | Row reset | Agent |",
+      "|---|---|---|---|---|---|---|---|",
       ...rows.map((d) => {
         const cells = [
           english(d.title),
@@ -147,6 +147,7 @@ export function settingsMarkdown(
           settingType(d),
           settingDefault(d),
           d.applies ?? "live",
+          d.rowReset === false ? "none" : "",
           agentAccessOf(d),
         ];
         return `| ${cells.map(cell).join(" | ")} |`;
