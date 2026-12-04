@@ -9,6 +9,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { KeyboardInputEvent, MouseInputEvent, MouseWheelInputEvent } from "electron";
 import { startDriver, withNotes } from "./electron-harness.js";
+import { charOf, type KeyModifier, keyFor } from "./key-chars.js";
 import { settledLoop } from "./settled-loop.js";
 import { TABBABLE, tabFailure, tabLimit } from "./tab-limit.js";
 
@@ -36,27 +37,7 @@ export const EXAMPLE_PROJECT = join(
 
 export type AppInput = MouseInputEvent | MouseWheelInputEvent | KeyboardInputEvent;
 
-/** A modifier held through a key press. */
-export type KeyModifier = "control" | "shift" | "alt" | "meta";
-
-/**
- * The text a key types (its keypress, the `char` event), as a keyboard sends it: a printable key
- * its character (lowercase, uppercase with Shift held), Space a space, Enter a carriage return;
- * nothing with Ctrl, Alt or Meta held (Ctrl+K types no "k"), and nothing for any other key
- * (Escape, Tab, the arrows, Delete, F-keys). A button acts on Enter's keypress and on Space's
- * keyup.
- */
-export function charOf(
-  keyCode: string,
-  modifiers: readonly KeyModifier[] = [],
-): string | undefined {
-  if (modifiers.some((m) => m === "control" || m === "alt" || m === "meta")) return undefined;
-  if (keyCode.length === 1)
-    return modifiers.includes("shift") ? keyCode.toUpperCase() : keyCode.toLowerCase();
-  if (keyCode === "Space") return " ";
-  if (keyCode === "Enter" || keyCode === "Return") return "\r";
-  return undefined;
-}
+export { charOf, type KeyModifier } from "./key-chars.js";
 
 /**
  * One key press as a real keyboard sends it: keyDown, then the char it types (if any: the
@@ -75,12 +56,12 @@ export function press(
   a.input({ type: "keyUp", keyCode, modifiers });
 }
 
-/** Types `text` one key press at a time (a space with the Space key, a capital with Shift). */
+/** Types `text` one key press at a time (a space with the Space key, a capital or a symbol such
+    as "!" with Shift, as a US keyboard does). */
 export function typeText(a: Pick<AppHarness, "input">, text: string): void {
   for (const ch of text) {
-    if (ch === " ") press(a, "Space");
-    else if (ch !== ch.toLowerCase()) press(a, ch, ["shift"]);
-    else press(a, ch);
+    const { keyCode, shift } = keyFor(ch);
+    press(a, keyCode, shift ? ["shift"] : []);
   }
 }
 

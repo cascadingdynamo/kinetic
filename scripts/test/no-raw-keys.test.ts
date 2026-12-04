@@ -68,6 +68,61 @@ describe("findRawKeys", () => {
   });
 });
 
+describe("findRawKeys: literals over several lines, and types not written out", () => {
+  it("a literal over several lines is one statement, found at its first line", () => {
+    const s = src(
+      "it('x', () => {",
+      "  a.input({",
+      '    type: "keyDown",',
+      '    keyCode: "Escape",',
+      "  });",
+      "});",
+    );
+    expect(findRawKeys(s)).toEqual([2]);
+  });
+
+  it("a marker above a literal over several lines covers it", () => {
+    const s = src(
+      "  // raw-key: Escape mid-drag",
+      "  a.input({",
+      '    type: "keyDown",',
+      '    keyCode: "Escape",',
+      "  });",
+      "  a.input({",
+      '    type: "keyUp",',
+      '    keyCode: "Escape",',
+      "  });",
+    );
+    expect(findRawKeys(s)).toEqual([]);
+    // mutation: without the marker, both statements are reported
+    expect(findRawKeys(s.replace("// raw-key: Escape mid-drag", "// Escape mid-drag"))).toEqual([
+      2, 6,
+    ]);
+  });
+
+  it("finds a key event whose type is not written out: only key events carry a keyCode", () => {
+    expect(findRawKeys('for (const type of kinds) a.input({ type, keyCode: "G" });')).toEqual([1]);
+    expect(findRawKeys('a.input({ keyCode: "G", type: down ? "keyDown" : "keyUp" });')).toEqual([
+      1,
+    ]);
+    expect(findRawKeys('a.input({ type: "rawKeyDown", keyCode: "G" });')).toEqual([1]);
+    expect(findRawKeys("const ev = {\n  type: t,\n  keyCode: k,\n};")).toEqual([1]);
+  });
+
+  it("a parameter typed keyCode and mouse input are not key events; in-page text is read too", () => {
+    expect(
+      findRawKeys(
+        src(
+          "const key = (keyCode: string, type: Kind) => press(app, keyCode);",
+          'a.input({ type: "mouseDown", x: 1, y: 2, button: "left" });',
+          "a.input({ type, x: 1, y: 2 });",
+          'const text = `{ type: "keyDown" }`; // in-page text counts too',
+        ),
+      ),
+    ).toEqual([4]);
+  });
+});
+
 describe("the real-window tests", () => {
   it("send keys only through press, or under a raw-key marker", () => {
     const bad: string[] = [];
