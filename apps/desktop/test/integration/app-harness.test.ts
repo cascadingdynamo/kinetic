@@ -336,6 +336,9 @@ describe("app harness", () => {
 
   it("whenSettled fails naming the work when main keeps starting more", async () => {
     const a = await start();
+    // the start's own work first (its layout save takes a while on a slow disk): the churn is
+    // then the only thing left to name
+    await a.whenSettled();
     // Each call starts as the one before it answers, so a new one is always out before the
     // harness's next look at the page comes back. (A timer left gaps: Windows' ~15.6 ms timer
     // granularity made a 20 ms interval fire about once per look, and a look with no new call

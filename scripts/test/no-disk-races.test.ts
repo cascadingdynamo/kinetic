@@ -140,7 +140,7 @@ describe("read-without-settled", () => {
     expect(found(s, INTEGRATION)).toEqual([{ line: 8, rule: "read-without-settled" }]);
   });
 
-  it("a read before the app starts (here or in a helper) is no race; a clean quit settles", () => {
+  it("a read before the app starts (here or in a helper) is no race; a quit does not settle", () => {
     const s = src(
       'import { launchApp } from "./app-harness.js";',
       "async function openCopy(): Promise<{ file: string; a: AppHarness }> {",
@@ -153,10 +153,14 @@ describe("read-without-settled", () => {
       "  const { a } = await openCopy();",
       '  const after = readFileSync(join(dir, "project.json"), "utf8");', // 10
       "  await a.quit();",
-      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);',
+      '  expect(readFileSync(join(dir, "settings.json"), "utf8")).toBe(before);', // 12
       "});",
     );
-    expect(found(s, INTEGRATION)).toEqual([{ line: 10, rule: "read-without-settled" }]);
+    // quit() does not wait for a settings write still in flight
+    expect(found(s, INTEGRATION)).toEqual([
+      { line: 10, rule: "read-without-settled" },
+      { line: 12, rule: "read-without-settled" },
+    ]);
   });
 
   it("a read in a poll's callback is reported once, as the poll", () => {
