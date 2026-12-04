@@ -63,7 +63,6 @@ describe("vitest started directly on the integration tests", () => {
       WAYLAND_DISPLAY: "kinetic-no-display",
       ELECTRON_RUN_AS_NODE: "1",
     };
-    const t = Date.now();
     // its own process group, so a timeout ends it and everything it started
     const child = spawn(
       process.execPath,
@@ -77,13 +76,19 @@ describe("vitest started directly on the integration tests", () => {
     child.stderr?.on("data", (d) => {
       out += d;
     });
-    const timer = setTimeout(() => child.pid && killTree(child.pid), 30_000);
+    let killed = false;
+    const timer = setTimeout(() => {
+      killed = true;
+      if (child.pid) killTree(child.pid);
+    }, 30_000);
     const code = await new Promise<number | null>((r) => child.on("exit", (c) => r(c)));
     clearTimeout(timer);
     if (child.pid) killTree(child.pid);
     expect(code).not.toBe(0);
     expect(out).toMatch(/npm run test:integration/);
-    // nothing was built or launched: it stopped in the global setup
-    expect(Date.now() - t).toBeLessThan(30_000);
+    // nothing was built or launched: it stopped in the global setup by itself, with an exit
+    // code, and the 30 s bound never had to end it
+    expect(killed).toBe(false);
+    expect(code).toEqual(expect.any(Number));
   }, 60_000);
 });

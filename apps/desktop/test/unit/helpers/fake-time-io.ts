@@ -108,6 +108,7 @@ export function fakeTimeIo(
       for (let i = 0; i < TICKS; i++) await realTick();
       if (!inFlight()) return;
       while (inFlight()) {
+        // timing-budget: a hang bound (10 s for one file step), not a speed claim
         if (nowMs() - start >= stepWaitMs) {
           const steps = running.size > 0 ? [...running.values()] : [...fileRequests.values()];
           throw new Error(`file step ${steps.join(", ")} still running after ${stepWaitMs} ms`);

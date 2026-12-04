@@ -660,11 +660,16 @@ function lineReader(stream) {
 // The lock holder, a detached sh with the lock file on fd 9. For each "try" on its stdin it
 // waits up to 1 s for the lock: "busy" if another process kept it, else it says "locked" and
 // keeps it. Waiting in flock (not polling with -n) gives the first in line the same chance as a
-// waiter still on the old script, which blocks in flock and is woken the moment the lock goes. Our process decides when to try (its turn in the queue); a closed stdin or anything
-// else while waiting ends the holder without the lock (exit 4). Once locked it reads the
-// process group of the command it guards ($pg, from the CLI; empty for in-process use) and
-// waits for "done". If our process dies first, stdin closes without "done": the command's group
-// gets SIGTERM, then SIGKILL, and only then does the lock go.
+// waiter still on the old script, which blocks in flock and is woken the moment the lock goes.
+// Our process decides when to try (its turn in the queue); a closed stdin or anything else while
+// waiting ends the holder without the lock (exit 4). Once locked it reads, line by line, the
+// process groups of the work it guards (`<pgid> [<leader start>]` to add one, `forget <pgid>` to
+// drop one that has ended) until "done". If our process dies first, stdin closes without "done":
+// every group still guarded gets SIGTERM, then SIGKILL, and only then does the lock go. Groups 0
+// and 1 (which would mean our own group and every process) are never taken. A group whose number
+// now belongs to another process (its leader's start time differs from the one it was told) is
+// never signalled: while any member of our group lives, Linux gives its number to no one else,
+// so a live leader with another start means our group is gone and the number was reused.
 const HOLDER_SCRIPT = `exec 9>>"$1" || exit 3
 while :; do
   IFS= read -r cmd || exit 4
@@ -673,14 +678,44 @@ while :; do
   echo busy
 done
 echo locked
-IFS= read -r pg || pg=
-IFS= read -r done || done=
-if [ -n "$pg" ] && [ "$done" != done ]; then
-  kill -TERM -"$pg" 2>/dev/null
-  i=0
-  while kill -0 -"$pg" 2>/dev/null && [ $i -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
-  kill -KILL -"$pg" 2>/dev/null
-fi`;
+pgs=" "
+while IFS= read -r line; do
+  case $line in
+    done) exit 0 ;;
+    "forget "*)
+      n=\${line#forget }
+      kept=" "
+      for e in $pgs; do [ "\${e%%:*}" = "$n" ] || kept="$kept$e "; done
+      pgs=$kept ;;
+    *[!0-9\\ ]*) ;;
+    *)
+      p=\${line%% *}
+      t=\${line#"$p"}
+      t=\${t# }
+      case $p in ""|0|1) ;; *) pgs="$pgs$p:$t " ;; esac ;;
+  esac
+done
+ours() {
+  want=$2
+  [ -n "$want" ] || return 0
+  { IFS= read -r st < "/proc/$1/stat"; } 2>/dev/null || return 0
+  set -- \${st##*") "}
+  [ "\${20}" = "$want" ]
+}
+live=" "
+for e in $pgs; do ours "\${e%%:*}" "\${e#*:}" && live="$live\${e%%:*} "; done
+pgs=$live
+[ "$pgs" = " " ] && exit 0
+for p in $pgs; do kill -TERM -"$p" 2>/dev/null; done
+i=0
+while [ $i -lt 50 ]; do
+  left=
+  for p in $pgs; do kill -0 -"$p" 2>/dev/null && left=1; done
+  [ -n "$left" ] || break
+  sleep 0.2
+  i=$((i + 1))
+done
+for p in $pgs; do kill -KILL -"$p" 2>/dev/null; done`;
 
 /** How often a waiter not first in line re-reads the queue (the first waits in flock, 1 s). */
 const POLL_MS = 1000;
@@ -692,9 +727,14 @@ export function maxWaitS(env = process.env, fallback = DEFAULT_MAX_WAIT_S) {
   return raw && Number.isInteger(n) && n >= 0 ? n : fallback;
 }
 
+/** A process group the holder may be told to end: a whole number above 1. */
+const isGroup = (pgid) => Number.isInteger(pgid) && pgid > 1;
+
 /**
- * Takes the machine-wide lock for this process. Resolves to { mode, release, guard }: `guard(pgid)`
- * hands the holder a process group to kill if this process dies holding the lock. Sets
+ * Takes the machine-wide lock for this process. Resolves to { mode, release, guard, unguard }:
+ * `guard(pgid)` hands the holder a process group to end if this process dies holding the lock,
+ * `unguard(pgid)` takes back one that has ended (its number may be reused). Start children with
+ * `spawnGuarded`, which guards them before they run. Sets
  * KINETIC_HEAVY_LOCK_HELD in process.env, so children run under it do not lock again. Waits in
  * the queue as a job of `kind` (KINDS); only the first in line tries the lock. Rejects with
  * `code: "GAVE_UP"` after `maxWait` seconds (0: no limit), with a message that says what to do.
@@ -710,7 +750,12 @@ export async function acquireHeavyLock({
   if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
   const plan = lockPlan({ env, platform: process.platform, flock });
-  const none = { mode: plan.mode, release: async () => {}, guard: async () => true };
+  const none = {
+    mode: plan.mode,
+    release: async () => {},
+    guard: async (pgid) => isGroup(pgid),
+    unguard: async () => {},
+  };
   if (plan.mode === "skip" || plan.mode === "held") return none;
   if (plan.mode === "unlocked") {
     log(plan.notice);
@@ -822,7 +867,11 @@ export async function acquireHeavyLock({
   holder.unref();
   holder.stdin.unref?.();
   holder.stdout.destroy();
-  let guarded = false;
+  const tell = (line) =>
+    new Promise((r) => {
+      if (holder.stdin.writableEnded) r(false);
+      else holder.stdin.write(`${line}\n`, (err) => r(!err));
+    });
   // the record goes with the lock, also when this process exits without releasing
   const dropRecord = () => {
     try {
@@ -833,19 +882,29 @@ export async function acquireHeavyLock({
   return {
     mode: "flock",
     /**
-     * Tells the holder the group to end if this process dies. Resolves true once it has been
-     * told (the command may start then), false if it could not be (the holder is gone).
+     * Tells the holder a group to end if this process dies. Resolves true once it has been
+     * told (the work may start then), false if it could not be: the holder is gone, the lock
+     * was released (a memory wait lets it go and takes a new one), or `pgid` is not a group.
+     * `start` is the leader's start time (procStart, read now), so the holder never signals a
+     * process that has the number later.
      */
-    guard: (pgid) => {
-      guarded = true;
-      return new Promise((r) => holder.stdin.write(`${pgid}\n`, (err) => r(!err)));
+    guard: (pgid, start = procStart(pgid)) => {
+      if (!isGroup(pgid)) return Promise.resolve(false);
+      return tell(/^\d+$/.test(start ?? "") ? `${pgid} ${start}` : String(pgid));
+    },
+    /** Takes back a group that has ended, so a later process given its number is never hit. */
+    unguard: async (pgid) => {
+      if (isGroup(pgid)) await tell(`forget ${pgid}`);
     },
     /** Lets the lock go; resolves once the holder has been told (before a process.exit). */
     release: () => {
       dropRecord();
       process.off("exit", dropRecord);
       delete env[HELD_VAR];
-      return new Promise((r) => holder.stdin.end(guarded ? "done\n" : "\n\n", r));
+      return new Promise((r) => {
+        if (holder.stdin.writableEnded) r();
+        else holder.stdin.end("done\n", r);
+      });
     },
   };
 }
@@ -947,50 +1006,119 @@ export async function lockWithMemory({
 }
 
 // Starts a POSIX command behind a gate: sh waits for "go" on fd 3, then execs the command (same
-// pid, so its process group is known before it runs). The CLI says "go" only once the lock's
-// holder knows that group; if the CLI dies first, fd 3 closes and the command never runs.
+// pid, so its process group is known before it runs). The owner says "go" only once the lock's
+// holder knows that group; if the owner dies first, fd 3 closes and the command never runs.
 const GATE_SCRIPT = `IFS= read -r go <&3 && [ "$go" = go ] || exit 1
 exec 3<&-
 command -v "$1" >/dev/null || { echo "could not start $1: not found" >&2; exit 127; }
 exec "$@"`;
 
+let guardedSpawns = 0;
+/**
+ * Test seam: KINETIC_TEST_STOP_BEFORE_GUARD=N stops this process (SIGSTOP) at its Nth guarded
+ * start, after the spawn and before the guard, so a test can kill it at that exact moment.
+ */
+const STOP_VAR = "KINETIC_TEST_STOP_BEFORE_GUARD";
+function testStop() {
+  guardedSpawns++;
+  if (Number(process.env[STOP_VAR]) === guardedSpawns) process.kill(process.pid, "SIGSTOP");
+}
+
+/** `env` without the test seam: it stops only the owner it was set for, never its children. */
+const withoutTestStop = (env) => {
+  const { [STOP_VAR]: _stop, ...rest } = env;
+  return rest;
+};
+
+/** `stdio` as spawn takes it, with fd 3 a pipe for the gate. */
+function gateStdio(stdio = "pipe") {
+  const three = typeof stdio === "string" ? [stdio, stdio, stdio] : [...stdio];
+  if (three.length !== 3) throw new Error("spawnGuarded takes stdin, stdout and stderr only");
+  return [...three, "pipe"];
+}
+
+/**
+ * Starts a child of a lock owner so that it never runs unguarded: `spawn(file, args, opts)`, but
+ * while this process holds the lock (`lock` from acquireHeavyLock or lockWithMemory: the one held
+ * now, not one let go) the child runs in its own process group and starts only once the lock's
+ * holder has been told that group. A kill of this process at any moment, SIGKILL included, then
+ * ends the child too before the lock goes, or keeps it from starting. Returns { child, group,
+ * started }: `group` is the child's process group when it leads its own (signal it with
+ * `signalGuarded`), else null; `started` resolves true once it may run, false if the holder could
+ * not be told (it then exits 1 without running, and says why). Without the lock here (CI, an
+ * outer owner holds it, Windows) it is a plain spawn: an outer owner's guard covers it, and
+ * Windows has no lock. `beforeGuard` runs between the spawn and the guard (tests stop there).
+ */
+export function spawnGuarded(lock, file, args, opts = {}, { beforeGuard = testStop } = {}) {
+  if (lock.mode !== "flock" || process.platform === "win32") {
+    const child = spawn(file, args, { ...opts, env: withoutTestStop(opts.env ?? process.env) });
+    const group = opts.detached && process.platform !== "win32" ? (child.pid ?? null) : null;
+    return { child, group, started: Promise.resolve(true) };
+  }
+  const child = spawn("/bin/sh", ["-c", GATE_SCRIPT, "sh", file, ...args], {
+    ...opts,
+    env: withoutTestStop(opts.env ?? process.env),
+    stdio: gateStdio(opts.stdio),
+    detached: true,
+  });
+  const gate = child.stdio[3];
+  gate?.on("error", () => {}); // a gate already gone: its exit says why
+  if (!child.pid) return { child, group: null, started: Promise.resolve(false) };
+  beforeGuard();
+  const started = lock.guard(child.pid).then((guarded) => {
+    if (guarded) gate?.end("go\n");
+    else {
+      // nothing could end it if we died, and the lock may be gone with its holder: never run
+      console.error(`could not start ${file}: the heavy lock's holder is gone, so it was not run`);
+      gate?.end();
+    }
+    return guarded;
+  });
+  return { child, group: child.pid, started };
+}
+
+/** Sends `sig` to a child from spawnGuarded: its whole group when it leads one. Never throws. */
+export function signalGuarded({ child, group }, sig) {
+  try {
+    if (group) process.kill(-group, sig);
+    else child.kill(sig);
+  } catch {}
+}
+
 /**
  * Runs `argv` while holding `lock` (from acquireHeavyLock), as the CLI does, and exits with its
  * exit code. On POSIX the command runs in its own process group, and only after the lock's
- * holder has been told that group, so a kill of this process at any moment (SIGKILL included)
- * ends the command too, or keeps it from starting. `beforeGuard` runs after the spawn and before
- * the guard (tests use it to stop this process at that moment).
+ * holder has been told that group (spawnGuarded), so a kill of this process at any moment
+ * (SIGKILL included) ends the command too, or keeps it from starting. `beforeGuard` runs after
+ * the spawn and before the guard (tests use it to stop this process at that moment).
  */
-export async function runCommand(argv, lock, { beforeGuard = () => {} } = {}) {
+export async function runCommand(argv, lock, { beforeGuard } = {}) {
   const win = process.platform === "win32";
-  // Its own process group, so the holder can end the whole command if we are killed. On
-  // Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
-  let child;
+  // On Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
+  let run;
   try {
     if (win) {
       const w = winSpawn(argv);
-      child = w.shell
-        ? spawn(w.file, { stdio: "inherit", env: process.env, shell: true })
-        : spawn(w.file, w.args, { stdio: "inherit", env: process.env });
+      run = w.shell
+        ? spawnGuarded(lock, w.file, [], { stdio: "inherit", env: process.env, shell: true })
+        : spawnGuarded(lock, w.file, w.args, { stdio: "inherit", env: process.env });
     } else {
-      child = spawn("/bin/sh", ["-c", GATE_SCRIPT, "sh", ...argv], {
-        stdio: ["inherit", "inherit", "inherit", "pipe"],
-        env: process.env,
-        detached: true,
-      });
+      run = spawnGuarded(
+        lock,
+        argv[0],
+        argv.slice(1),
+        // its own process group either way, so the holder can end the whole command
+        { stdio: "inherit", env: process.env, detached: true },
+        beforeGuard ? { beforeGuard } : {},
+      );
     }
   } catch (e) {
     console.error(e.message);
     await lock.release();
     process.exit(1);
   }
-  const forward = (s) => {
-    try {
-      if (win) child.kill(s);
-      else process.kill(-child.pid, s);
-    } catch {}
-  };
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => forward(s));
+  const { child } = run;
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => signalGuarded(run, s));
   child.on("error", (e) => {
     console.error(`could not start ${argv[0]}: ${e.message}`);
     process.exit(1);
@@ -1000,19 +1128,7 @@ export async function runCommand(argv, lock, { beforeGuard = () => {} } = {}) {
     if (code !== null) process.exit(code);
     process.exit(128 + (osConstants.signals[sig] ?? 1));
   });
-  beforeGuard();
-  if (!win && child.pid) {
-    const guarded = await lock.guard(child.pid);
-    child.stdio[3].on("error", () => {}); // a gate already gone: its exit says why
-    if (guarded) child.stdio[3].end("go\n");
-    else {
-      // nothing could end it if we died, and the lock may be gone with its holder: never run
-      console.error(
-        `could not start ${argv[0]}: the heavy lock's holder is gone, so it was not run`,
-      );
-      child.stdio[3].end();
-    }
-  }
+  await run.started;
 }
 
 if (isMain(import.meta.url)) {

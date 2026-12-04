@@ -114,12 +114,15 @@ function sync(s: StoreState, prev: StoreState): void {
     loaded = load;
     failedFrame = null;
     shown = null;
-    if (!load) {
+    if (!load || load.readOnly) {
+      // no project, or one from a newer Kinetic: nothing to draw. The worker never sees a newer
+      // project, so the Preview's read-only notice is the one place that says why.
       worker?.dispose();
       worker = undefined;
       inFlight = false;
       setUi({ error: null });
-      if (ui.full) void setPreviewFull(false);
+      if (load) clearCanvas();
+      else if (ui.full) void setPreviewFull(false);
     } else {
       worker ??= new PreviewWorker();
       const w = worker;
@@ -256,6 +259,14 @@ function present(bitmap: ImageBitmap, frame: number): void {
   bitmap.close(); // already handed to the canvas; closing frees nothing twice
   shown = frame;
   c.dataset.shown = String(frame);
+}
+
+/** Empties the picture (an earlier project's frame must not stay on screen). */
+function clearCanvas(): void {
+  const c = canvas;
+  if (!c) return;
+  c.getContext("bitmaprenderer")?.transferFromImageBitmap(null);
+  delete c.dataset.shown;
 }
 
 function messageOf(e: unknown): string {

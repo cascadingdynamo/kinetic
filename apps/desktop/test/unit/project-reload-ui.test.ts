@@ -71,6 +71,9 @@ describe("window title", () => {
     expect(titleFor("p")).toBe("p – Kinetic");
     expect(titleFor("p", true)).toBe("p (Errors) – Kinetic");
     expect(titleFor(null, true)).toBe("Kinetic");
+    // a lasting state, as Excel's "[Read-Only]": it wins over errors (a newer file isn't checked)
+    expect(titleFor("p", false, true)).toBe("p (Read-Only) – Kinetic");
+    expect(titleFor("p", true, true)).toBe("p (Read-Only) – Kinetic");
   });
 
   const initial = useStore.getState();
@@ -107,6 +110,13 @@ describe("window title", () => {
     push(payload({ load: null, problems: [bad] }));
     expect(titles.at(-1)).toBe("p (Errors) – Kinetic");
     push(payload());
+    expect(titles.at(-1)).toBe("p – Kinetic");
+  });
+
+  it("says Read-Only while the open project is from a newer Kinetic, and not after", () => {
+    push(payload({ reason: "open", load: { ...load, readOnly: "newer-version" } }));
+    expect(titles.at(-1)).toBe("p (Read-Only) – Kinetic");
+    push(payload({ reason: "open" }));
     expect(titles.at(-1)).toBe("p – Kinetic");
   });
 });

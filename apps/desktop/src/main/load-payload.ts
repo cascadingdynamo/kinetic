@@ -2,11 +2,13 @@
 import { readFile } from "node:fs/promises";
 import type { LoadAsset, LoadPayload } from "../worker/protocol.js";
 import type { LoadedProject } from "./project-folder.js";
+import { readOnlyOf } from "./project-upgrade.js";
 
 /**
  * The worker's load message for a project, or null when the project cannot be rendered at all
  * (project.json missing, unparsable or failing the schema, or the components do not build).
- * That is the same rule as `RenderBlockedError`; any other problem still renders.
+ * That is the same rule as `RenderBlockedError`; any other problem still renders. A project from a
+ * newer Kinetic is sent as it is, marked `readOnly` (the worker reports it and draws nothing).
  */
 export async function buildLoadPayload(p: LoadedProject): Promise<LoadPayload | null> {
   if (p.json === null || p.componentCode === null) return null;
@@ -19,5 +21,11 @@ export async function buildLoadPayload(p: LoadedProject): Promise<LoadPayload | 
     if (!file) continue;
     assets.push({ id, kind: type, bytes: new Uint8Array(await readFile(file)) });
   }
-  return { project: p.json, componentCode: p.componentCode, assets };
+  const readOnly = readOnlyOf(p.json);
+  return {
+    project: p.json,
+    componentCode: p.componentCode,
+    assets,
+    ...(readOnly ? { readOnly } : {}),
+  };
 }

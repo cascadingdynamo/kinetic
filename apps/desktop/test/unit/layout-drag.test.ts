@@ -883,6 +883,99 @@ describe("drag: bump", () => {
     t.m.move(t.pt(x, g5.y + g5.h / 2));
     expect(t.view()?.bar).toMatchObject({ bump: 1, bumps: 2 });
   });
+
+  // Issue #122: the slide from Output down to Timeline crosses Timeline's tab strip, where the
+  // strip wins (a tab target). Whether a pointer sample lands there depends on how many moves the
+  // page gets (Chromium merges moves on a busy frame). The bump must not: it is judged against the
+  // selection being slid (kept across the notch), not against the last sample's target.
+  it("bumps the same whether or not a move lands in a tab strip's notch on the way (#122)", () => {
+    const bars = [true, false].map((throughStrip) => {
+      const t = setup(stacked());
+      t.pick("problems");
+      const x = AREA.x + AREA.w - 5;
+      const g3 = t.box("g3");
+      const g4 = t.box("g4");
+      const g5 = t.box("g5");
+      t.m.move(t.pt(x, g3.y + g3.h / 2));
+      t.m.move(t.pt(x, g4.y + g4.h / 2));
+      if (throughStrip) {
+        t.m.move(t.pt(x, g5.y + STRIP_H / 2));
+        expect(t.target().k).toBe("tab");
+      }
+      t.m.move(t.pt(x, g5.y + g5.h / 2));
+      return t.view()?.bar;
+    });
+    expect(bars[0]).toMatchObject({ o: "v", bump: 1, bumps: 1 });
+    expect(bars[0]).toEqual(bars[1]);
+  });
+
+  // The guard for #122's class: what a slide shows may depend on where it went, never on how
+  // many pointer samples the page got on the way (a busy frame merges moves into one). Seeded
+  // slides along every seam (both halves of its band) and every edge the drag offers, down the
+  // vertical ones and across the horizontal ones, each sample kept or merged at random: the last
+  // view's bar (its bump too), slot and target must be the same as with every sample.
+  it("a slide shows the same whether its moves come one by one or merged (#122)", () => {
+    const tree = stacked();
+    const R = layoutRects(tree, AREA, GAP);
+    const right = AREA.x + AREA.w;
+    const bottom = AREA.y + AREA.h;
+    // [orientation, the fixed coordinate]: inner seams on both halves of their band, and each
+    // edge's lane both inside the dock and in its outer gutter (the drag hits the whole dock,
+    // outer gutter included: hostOf; the pointer in app-drag.test.ts slides there, past the tab
+    // strips' ends)
+    const lines: ["v" | "h", number][] = [
+      ["v", AREA.x + 5],
+      ["v", AREA.x - GAP / 2],
+      ["v", right - 5],
+      ["v", right + GAP / 2],
+      ["h", bottom - 5],
+      ["h", bottom + GAP / 2],
+    ];
+    for (const r of R.values()) {
+      if (r.x + r.w < right - 1)
+        for (const d of [-1, 1]) lines.push(["v", r.x + r.w + GAP / 2 + d]);
+      if (r.y + r.h < bottom - 1)
+        for (const d of [-1, 1]) lines.push(["h", r.y + r.h + GAP / 2 + d]);
+    }
+    // a seeded random number in [0, 1) (mulberry32), so a failing slide can be replayed
+    let seed = 122;
+    const rand = () => {
+      seed = (seed + 0x6d2b79f5) >>> 0;
+      let t = seed;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const along = (o: "v" | "h") => {
+      const out: number[] = [];
+      if (o === "v") for (let y = AREA.y + STRIP_H + 4; y < bottom - 4; y += 3) out.push(y);
+      else for (let x = AREA.x + 4; x < right - 4; x += 3) out.push(x);
+      return out;
+    };
+    for (const [o, at] of lines) {
+      const steps = along(o);
+      const pt = (q: number): [number, number] => (o === "v" ? [at, q] : [q, at]);
+      for (let run = 0; run < 8; run++) {
+        const from = Math.floor(rand() * (steps.length - 2));
+        const to = from + 1 + Math.floor(rand() * (steps.length - from - 1));
+        const all = steps.slice(from, to + 1);
+        const some = all.filter((_, i) => i === 0 || i === all.length - 1 || rand() < 0.3);
+        const shown = (path: number[]) => {
+          const t = setup(tree);
+          t.pick("problems");
+          for (const q of path) t.m.move(t.pt(...pt(q)));
+          const v = t.view();
+          const k = t.target();
+          return {
+            bar: v?.bar ?? null,
+            slot: v?.slot ? { ...v.slot, fresh: undefined } : null,
+            target: k.k === "seam" ? `${k.k}:${k.at}:${k.lo}-${k.hi}` : k.k,
+          };
+        };
+        expect(shown(some), `${o} ${at}, ${some.join(" ")}`).toEqual(shown(all));
+      }
+    }
+  });
 });
 
 describe("drag: a second press", () => {
