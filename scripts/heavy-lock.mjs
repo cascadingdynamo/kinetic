@@ -343,7 +343,9 @@ export function waitingLine(holder, elapsedMs, place) {
   return elapsedMs ? `still ${line}${tail}` : `${line}${tail}`;
 }
 
+// pid 0 or less is never a process: kill(0) and kill(-1) test our own group and every process
 const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
   try {
     process.kill(pid, 0);
     return true;
@@ -708,7 +710,7 @@ export async function acquireHeavyLock({
   if (!KINDS.includes(kind)) throw new Error(`unknown kind of job ${kind} (${KINDS.join(", ")})`);
   const flock = process.platform === "win32" ? null : findOnPath("flock", env);
   const plan = lockPlan({ env, platform: process.platform, flock });
-  const none = { mode: plan.mode, release: async () => {}, guard: () => {} };
+  const none = { mode: plan.mode, release: async () => {}, guard: async () => {} };
   if (plan.mode === "skip" || plan.mode === "held") return none;
   if (plan.mode === "unlocked") {
     log(plan.notice);
@@ -830,9 +832,10 @@ export async function acquireHeavyLock({
   process.on("exit", dropRecord);
   return {
     mode: "flock",
+    /** Resolves once the holder has been told the group (the command may start then). */
     guard: (pgid) => {
       guarded = true;
-      holder.stdin.write(`${pgid}\n`);
+      return new Promise((r) => holder.stdin.write(`${pgid}\n`, () => r()));
     },
     /** Lets the lock go; resolves once the holder has been told (before a process.exit). */
     release: () => {
@@ -940,6 +943,68 @@ export async function lockWithMemory({
   }
 }
 
+// Starts a POSIX command behind a gate: sh waits for "go" on fd 3, then execs the command (same
+// pid, so its process group is known before it runs). The CLI says "go" only once the lock's
+// holder knows that group; if the CLI dies first, fd 3 closes and the command never runs.
+const GATE_SCRIPT = `IFS= read -r go <&3 && [ "$go" = go ] || exit 1
+exec 3<&-
+command -v "$1" >/dev/null || { echo "could not start $1: not found" >&2; exit 127; }
+exec "$@"`;
+
+/**
+ * Runs `argv` while holding `lock` (from acquireHeavyLock), as the CLI does, and exits with its
+ * exit code. On POSIX the command runs in its own process group, and only after the lock's
+ * holder has been told that group, so a kill of this process at any moment (SIGKILL included)
+ * ends the command too, or keeps it from starting. `beforeGuard` runs after the spawn and before
+ * the guard (tests use it to stop this process at that moment).
+ */
+export async function runCommand(argv, lock, { beforeGuard = () => {} } = {}) {
+  const win = process.platform === "win32";
+  // Its own process group, so the holder can end the whole command if we are killed. On
+  // Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
+  let child;
+  try {
+    if (win) {
+      const w = winSpawn(argv);
+      child = w.shell
+        ? spawn(w.file, { stdio: "inherit", env: process.env, shell: true })
+        : spawn(w.file, w.args, { stdio: "inherit", env: process.env });
+    } else {
+      child = spawn("/bin/sh", ["-c", GATE_SCRIPT, "sh", ...argv], {
+        stdio: ["inherit", "inherit", "inherit", "pipe"],
+        env: process.env,
+        detached: true,
+      });
+    }
+  } catch (e) {
+    console.error(e.message);
+    await lock.release();
+    process.exit(1);
+  }
+  const forward = (s) => {
+    try {
+      if (win) child.kill(s);
+      else process.kill(-child.pid, s);
+    } catch {}
+  };
+  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => forward(s));
+  child.on("error", (e) => {
+    console.error(`could not start ${argv[0]}: ${e.message}`);
+    process.exit(1);
+  });
+  child.on("exit", async (code, sig) => {
+    await lock.release();
+    if (code !== null) process.exit(code);
+    process.exit(128 + (osConstants.signals[sig] ?? 1));
+  });
+  beforeGuard();
+  if (!win && child.pid) {
+    await lock.guard(child.pid);
+    child.stdio[3].on("error", () => {}); // a gate already gone: its exit says why
+    child.stdio[3].end("go\n");
+  }
+}
+
 if (isMain(import.meta.url)) {
   const usage =
     "usage: node scripts/heavy-lock.mjs [--kind commit|files|suite|other] <command> [args...]\n" +
@@ -969,39 +1034,5 @@ if (isMain(import.meta.url)) {
     console.error(e.message);
     process.exit(e.code === "GAVE_UP" ? GAVE_UP : 1);
   }
-  const win = process.platform === "win32";
-  // Its own process group, so the holder can end the whole command if we are killed. On
-  // Windows, a program directly and a .cmd shim (npm) through cmd.exe (winSpawn).
-  let child;
-  try {
-    if (win) {
-      const w = winSpawn(argv);
-      child = w.shell
-        ? spawn(w.file, { stdio: "inherit", env: process.env, shell: true })
-        : spawn(w.file, w.args, { stdio: "inherit", env: process.env });
-    } else {
-      child = spawn(argv[0], argv.slice(1), { stdio: "inherit", env: process.env, detached: true });
-    }
-  } catch (e) {
-    console.error(e.message);
-    await lock.release();
-    process.exit(1);
-  }
-  if (!win && child.pid) lock.guard(child.pid);
-  const forward = (s) => {
-    try {
-      if (win) child.kill(s);
-      else process.kill(-child.pid, s);
-    } catch {}
-  };
-  for (const s of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(s, () => forward(s));
-  child.on("error", (e) => {
-    console.error(`could not start ${argv[0]}: ${e.message}`);
-    process.exit(1);
-  });
-  child.on("exit", async (code, sig) => {
-    await lock.release();
-    if (code !== null) process.exit(code);
-    process.exit(128 + (osConstants.signals[sig] ?? 1));
-  });
+  await runCommand(argv, lock);
 }

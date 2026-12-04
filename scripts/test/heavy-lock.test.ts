@@ -37,6 +37,7 @@ const {
   prCacheDue,
   prCachePath,
   priorityPath,
+  procState,
   queueLines,
   readQueue,
   turnToTry,
@@ -390,6 +391,9 @@ describe("liveHolder", () => {
     expect(liveHolder(rec, { alive: () => true, start: () => "999" })).toBeNull();
     expect(liveHolder(null, { alive: () => true, start: () => "100" })).toBeNull();
   });
+  it("never takes pid 0 or less as alive (kill(0) would test our own process group)", () => {
+    for (const pid of [0, -1]) expect(liveHolder({ ...rec, pid, start: undefined })).toBeNull();
+  });
 });
 
 describe("memory floor", () => {
@@ -570,6 +574,11 @@ const ISOLATED = {
   XDG_CACHE_HOME: CACHE_HOME,
 };
 const end = (c: ChildProcess) => c.stdin?.end();
+/** The children of `pid`, from every thread of it (Linux). */
+const childrenOf = (pid: number) =>
+  readdirSync(`/proc/${pid}/task`).flatMap((t) =>
+    readFileSync(`/proc/${pid}/task/${t}/children`, "utf8").split(" ").filter(Boolean).map(Number),
+  );
 /** Whether process `pid` exists. Never true for 0 or less (kill(0) means our own group). */
 const alive = (pid: number) => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -764,6 +773,47 @@ describe("heavy-lock CLI (flock)", () => {
       expect(b.err()).not.toContain(`pid ${a.child.pid},`);
       end(b.child);
       expect(await b.exited).toBe(0);
+    },
+    30_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "when the lock owner is SIGKILLed after starting its command but before guarding it, the command never runs",
+    async () => {
+      // The owner stops itself between starting the command and handing its process group to
+      // the holder (a busy machine can pause it there for any time), then is SIGKILLed.
+      const base: Record<string, string | undefined> = { ...process.env };
+      delete base.CI;
+      delete base.KINETIC_HEAVY_LOCK_HELD;
+      const marker = join(dir, "unguarded-a");
+      const command = `${writeMarker(marker)} ${UNTIL_KILLED}`;
+      const script =
+        `import(${JSON.stringify(HELPER)}).then(async (h) => {` +
+        ` const lock = await h.acquireHeavyLock();` +
+        ` await h.runCommand(${JSON.stringify([process.execPath, "-e", command])}, lock,` +
+        ` { beforeGuard: () => process.kill(process.pid, "SIGSTOP") }); });`;
+      const owner = spawn(process.execPath, ["--input-type=module", "-e", script], {
+        env: { ...base, ...ISOLATED },
+        stdio: ["pipe", "ignore", "ignore"],
+      });
+      const ownerExited = new Promise((r) => owner.on("exit", r));
+      await vi.waitFor(() => expect(procState(owner.pid)).toBe("T"), { timeout: 10_000 });
+      const started = childrenOf(owner.pid as number);
+      expect(started).toHaveLength(2); // the lock's holder and the command
+      try {
+        owner.kill("SIGKILL");
+        await ownerExited;
+        await vi.waitFor(() => expect(started.filter(alive)).toEqual([]), { timeout: 10_000 });
+        // it never ran, so it never ran unguarded (nor unlocked: the lock went with the owner)
+        expect(existsSync(marker)).toBe(false);
+        const b = contender("unguarded-b");
+        await vi.waitFor(() => expect(existsSync(b.marker)).toBe(true), { timeout: 10_000 });
+        end(b.child);
+        expect(await b.exited).toBe(0);
+      } finally {
+        for (const pid of started.filter(alive)) process.kill(pid, "SIGKILL");
+        owner.stdin?.end();
+      }
     },
     30_000,
   );
