@@ -807,6 +807,61 @@ describe("menu highlight", () => {
     expect(await a.ui(ACTIVE)).toBe(item);
     press(a, "Escape");
   });
+
+  it("labels start at one x in every menu; a check sits in the item's leading padding", async () => {
+    const a = await open();
+    // Full Screen on, so Window has a checked item (its check drawn) beside unchecked ones
+    press(a, "F11");
+    await vi.waitFor(
+      async () => expect(await a.ui("window.kinetic.window.isFullScreen()")).toBe(true),
+      { timeout: INPUT_WAIT_MS },
+    );
+    /** Opens a menu bar menu by its title and reads each item: its label's left edge, its
+        check's box (when drawn), and the menu's left edge. */
+    const read = async (title: string) => {
+      await a.ui(
+        `[...document.querySelectorAll('.k-menubar-btn')].find(b => b.textContent === ${JSON.stringify(title)}).click()`,
+      );
+      await a.waitFor("!!document.querySelector('[role=menu]')", { label: `${title} menu open` });
+      await a.waitFor(ANIMATIONS_DONE, { label: "the menu's fade finished" });
+      const r =
+        (await a.ui(`(() => { const m = document.querySelector('[role=menu]').getBoundingClientRect();
+        return [...document.querySelectorAll('[role=menu] [role^=menuitem]')].map(b => {
+          const l = b.querySelector('.k-menu-label').getBoundingClientRect();
+          const c = b.querySelector('.k-menu-check svg')?.getBoundingClientRect();
+          return { text: b.querySelector('.k-menu-label').textContent, checked: b.getAttribute('aria-checked'),
+            menu: m.left, label: l.left - m.left, check: c ? { left: c.left - m.left, right: c.right - m.left } : null };
+        }); })()`)) as {
+          text: string;
+          checked: string | null;
+          menu: number;
+          label: number;
+          check: { left: number; right: number } | null;
+        }[];
+      return r;
+    };
+    const win = await read("Window");
+    await shot(a, "menu-window-checked.png");
+    press(a, "Escape");
+    await a.waitFor("!document.querySelector('[role=menu]')", { label: "Window menu closed" });
+    const help = await read("Help");
+    await shot(a, "menu-help.png");
+    press(a, "Escape");
+    const on = win.find((i) => i.checked === "true");
+    const off = win.find((i) => i.checked !== "true");
+    expect(on, "a checked item in Window").toBeDefined();
+    expect(off, "an unchecked item in Window").toBeDefined();
+    // Window (with checks) and Help (none) start their labels at the same x
+    expect(win[0]?.label).toBe(help[0]?.label);
+    // a checked label sits where an unchecked one does
+    expect(on?.label).toBe(off?.label);
+    // the check lies inside the menu, left of its label, and only the checked item draws one
+    expect(on?.check).not.toBeNull();
+    expect(on?.check?.left).toBeGreaterThanOrEqual(0);
+    expect(on?.check?.right).toBeLessThanOrEqual(on?.label ?? 0);
+    expect(win.filter((i) => i.check).map((i) => i.text)).toEqual([on?.text]);
+    press(a, "F11");
+  });
 });
 
 const shots = process.env.KINETIC_LOOK_SHOTS;
