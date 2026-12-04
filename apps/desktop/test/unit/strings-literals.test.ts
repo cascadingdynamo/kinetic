@@ -130,7 +130,7 @@ const OPT_OUTS: Record<string, OptOut> = {
     { reason: "tests whether a key has case (a letter), not words", count: 2 },
   "commands/keys.ts: const alias = KEY_ALIASES[key.toLowerCase()];": KEY_MATCH,
   "commands/keys.ts: const m = MODIFIER_ALIASES[p.toLowerCase()];": KEY_MATCH,
-  'palette/Palette.tsx: } else if (e.ctrlKey && e.key.toLowerCase() === "k") {': KEY_MATCH,
+  'palette/keys.ts: return e.ctrlKey && e.key.toLowerCase() === "k";': KEY_MATCH,
   'commands/registry.ts: const q = query.toLowerCase().replace(/\\s+/g, "");': SEARCH,
   "commands/registry.ts: const t = text.toLowerCase();": SEARCH,
   'look/motion.ts: return Math.round(Number(m[1]) * (m[2]?.toLowerCase() === "s" ? 1000 : 1));':

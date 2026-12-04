@@ -36,13 +36,15 @@ export interface PaletteListPlace {
 
 /**
  * The palette's stage. In `ask`, `back` is the list it came from (Back returns there), or null
- * when it opened straight into the ask (G with no palette open, an agent's request).
+ * when it opened straight into the ask (G with no palette open, an agent's request). In `list`,
+ * `at` is the query and highlighted row it opens with: the list an ask came from, after Back;
+ * null for a fresh list (empty query, first row).
  */
 export type PaletteStage =
-  | { readonly stage: "list" }
+  | { readonly stage: "list"; readonly at: PaletteListPlace | null }
   | { readonly stage: "ask"; readonly ask: AskRequest; readonly back: PaletteListPlace | null };
 
-const LIST: PaletteStage = { stage: "list" };
+const LIST: PaletteStage = { stage: "list", at: null };
 let current: Overlay = null;
 let stage: PaletteStage = LIST;
 const listeners = new Set<() => void>();
@@ -88,7 +90,16 @@ export function openPaletteAsk(ask: AskRequest, back: PaletteListPlace | null): 
   notify();
   return true;
 }
-/** The palette's stage (the list while the palette is closed), outside React. */
+/**
+ * Back from the ask stage (Backspace on its empty field, a click on its chip): the list it came
+ * from, as it was, or a fresh list when it opened straight into the ask. Nothing while it lists.
+ */
+export function paletteBack(): void {
+  if (current !== "palette" || stage.stage !== "ask") return;
+  stage = { stage: "list", at: stage.back };
+  notify();
+}
+/** The palette's stage (a fresh list while the palette is closed), outside React. */
 export function getPaletteStage(): PaletteStage {
   return current === "palette" ? stage : LIST;
 }

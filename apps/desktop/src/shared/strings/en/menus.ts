@@ -190,11 +190,11 @@ export const menus = {
     slot: "tooltip",
     note: "Command palette, the tooltip of a row whose command has a second shortcut (the row shows the first); {shortcut} is that key, such as Ctrl+Y.",
   },
-  // The quick value box (values/QuickValue.tsx) and a value's home field in edit mode
+  // The command palette's ask stage (palette/AskStage.tsx) and a value's home field in edit mode
   "values.editing": {
     text: "{title}, editing",
     slot: "aria",
-    note: "Accessible name of the field where a command asks for a value: the quick value box's field, or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
+    note: "Accessible name of the field where a command asks for a value: the command palette's field where it asks, or the value's own field (such as the frame number under the Preview) opened by the command. {title} is the command's name without its ellipsis (Go to Frame). Screen readers hear the same words in both places.",
   },
   "shortcuts.title": {
     text: "Keyboard Shortcuts",

@@ -943,7 +943,7 @@ textarea {
   color: var(--k-faint);
   background: var(--k-panel);
 }
-/* A field with a prefix (TextField `prefix`, the quick value box): the box draws the field's
+/* A field with a prefix (TextField `prefix`, the palette's ask stage): the box draws the field's
    frame, the same border, fill and focus ring as `.k-input`, and the prefix, the text and the end
    sit in one row inside it. */
 .k-field-box--framed {
@@ -981,15 +981,58 @@ textarea {
   align-items: center;
   gap: var(--k-space-2);
 }
-/* The field's name in short, before the text: smaller and dim, so the value reads first; never
-   a target. */
-.k-field-prefix {
+/* The field's name in short, before the text, as a chip (TextField `prefix`: the palette's ask
+   stage names the asking command): smaller than the value, so the value reads first; at most
+   --k-palette-chip-w wide, a longer name ending in "…" (its whole words in the tooltip). */
+.k-field-box--framed > .k-tip-anchor {
   flex: none;
-  padding-right: var(--k-space-1);
-  color: var(--k-dim);
+  min-width: 0;
+  max-width: var(--k-palette-chip-w);
+}
+.k-field-prefix {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--k-palette-chip-h);
+  padding: 0 var(--k-space-2);
+  border: var(--k-line-w) solid var(--k-line);
+  border-radius: var(--k-radius-sm);
+  background: var(--k-panel-2);
+  color: var(--k-text);
+  font: inherit;
   font-size: var(--k-text-sm);
+  line-height: calc(var(--k-palette-chip-h) - 2 * var(--k-line-w));
   white-space: nowrap;
-  pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* A chip that goes somewhere (TextField `onPrefix`, the ask stage's Back): a pointer target. */
+.k-field-prefix--button {
+  cursor: pointer;
+  transition: border-color var(--k-dur-fast) var(--k-ease);
+}
+.k-field-prefix--button:hover {
+  border-color: var(--k-line-strong);
+}
+/* The Enter key at an asking field's end (TextField `enterButton`): quiet like the range beside
+   it, lit when the pointer is on it; a touch target of --k-field-enter-h. */
+.k-field-enter {
+  display: inline-flex;
+  align-items: center;
+  height: var(--k-field-enter-h);
+  padding: 0 var(--k-space-1);
+  border: 0;
+  border-radius: var(--k-radius-sm);
+  background: none;
+  color: var(--k-dim);
+  font: inherit;
+  cursor: pointer;
+}
+.k-field-enter:hover {
+  background: var(--k-press);
+}
+.k-field-enter:hover .k-field-enter-key {
+  color: var(--k-text);
 }
 /* A value in figures (TextField `figures`): monospaced and tabular, so digits never shift. */
 .k-input--figures {

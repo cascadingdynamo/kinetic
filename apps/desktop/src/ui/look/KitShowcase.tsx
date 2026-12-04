@@ -432,12 +432,16 @@ export function KitShowcase({
           />
         </div>
         <div className="k-kit-row">
-          {/* The quick value box's parts: a bare Dialog (no header) holding a TextField with a
-              prefix, figures and an error pair on its reserved line */}
-          <Dialog inline open bare title={u("Go to Frame")} onClose={() => {}}>
+          {/* The palette's ask stage: a bare Dialog (no header) holding a TextField with the
+              command's name as a chip (a pointer-only Back), figures, an error pair on its
+              reserved line and the Enter key as a pointer-only button */}
+          <Dialog inline open bare title={u("Command Palette")} onClose={() => {}}>
             <TextField
               label={u("Go to Frame, editing")}
               prefix={u("Go to Frame")}
+              onPrefix={() => {}}
+              enterButton
+              onEnter={() => {}}
               figures
               reserveError
               value="4x0"
@@ -447,7 +451,21 @@ export function KitShowcase({
                 what: u("Not a frame."),
                 fix: u("Type 0–1439, a time like 0:02.10, or seconds like 2s."),
               }}
-              end={<Kbd>Enter</Kbd>}
+            />
+          </Dialog>
+          {/* a name longer than the chip's widest ends in "…" (its whole words in the tooltip) */}
+          <Dialog inline open bare title={u("Command Palette")} onClose={() => {}}>
+            <TextField
+              label={u("Set Preview Zoom Percentage, editing")}
+              prefix={u("Set Preview Zoom Percentage")}
+              onPrefix={() => {}}
+              enterButton
+              onEnter={() => {}}
+              figures
+              reserveError
+              value="100"
+              onChange={() => {}}
+              hint={u("Type a percentage")}
             />
           </Dialog>
         </div>

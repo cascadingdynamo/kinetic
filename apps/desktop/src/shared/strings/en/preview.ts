@@ -183,7 +183,7 @@ export const preview = {
   "command.playback.goTo": {
     text: "Go to Frame…",
     slot: "menu",
-    note: "Command and menu item: opens the frame number for typing a frame or a time (G). Also the tooltip of its button under the Preview, followed by the shortcut. With the Preview not on screen it also titles the quick value box (without the ellipsis), and names its field: Go to Frame, editing.",
+    note: "Command and menu item: opens the frame number for typing a frame or a time (G). Also the tooltip of its button under the Preview, followed by the shortcut. Where the command palette asks for the frame (picked there, or G with the Preview not on screen) it also shows as the chip in the field (without the ellipsis), and names the field: Go to Frame, editing.",
   },
   "command.playback.stopAndReturn": {
     text: "Stop and Return",

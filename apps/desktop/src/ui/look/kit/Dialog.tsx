@@ -9,8 +9,8 @@
  * The rest of a keystroke under way when it opens or closes (its keypress, repeats, keyup) does
  * not act in it or on the opener (`keystroke.ts`): a dialog opened by Enter is not also answered by
  * that Enter, and the Enter that closes it does not click the button the focus returns to.
- * `lightDismiss` (the quick value box) also closes on a press outside the sheet. `bare` (the
- * quick value box too) has no header: no title bar and no close X; `title` is then its accessible
+ * `lightDismiss` (the command palette) also closes on a press outside the sheet. `bare` (the
+ * command palette too) has no header: no title bar and no close X; `title` is then its accessible
  * name only, and Esc or a light dismiss close it.
  * `place="top"` (the palette) anchors the sheet's top edge under the menu bar
  * (`--k-palette-top`): it grows and shrinks downward with what it shows, and never reaches past the
@@ -48,11 +48,11 @@ export interface DialogProps {
   /** Controls in the header, after the title and before the close X. */
   actions?: ReactNode;
   /**
-   * Light dismiss (the quick value box): a press outside the sheet closes it, as Esc does, and a
+   * Light dismiss (the command palette): a press outside the sheet closes it, as Esc does, and a
    * press on the sheet outside a text field leaves the focus in the field.
    */
   lightDismiss?: boolean;
-  /** No header (title bar, close X): the title only names it. The quick value box. */
+  /** No header (title bar, close X): the title only names it. The command palette. */
   bare?: boolean;
   /** The id of the element that describes the dialog (its sentence), for a screen reader. */
   describedBy?: string;

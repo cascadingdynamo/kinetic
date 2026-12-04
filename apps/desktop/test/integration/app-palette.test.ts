@@ -613,3 +613,237 @@ describe("the palette's place and height", () => {
     await done;
   });
 });
+
+/**
+ * The ask stage (#132, owner's look A): a row that asks turns the palette's search field into the
+ * value field in the same place, the command's name as a chip at its start. Back (Backspace on an
+ * already-empty field, or a click on the chip) returns to the list as it was; Esc and Ctrl+K close
+ * everything; the Enter cap is a button for touch.
+ */
+describe("the ask stage", () => {
+  const STORE = "window.__kineticPreview.store.getState()";
+  const FRAME = `${STORE}.playback.frame`;
+  const L = "window.__kineticLayout";
+  const ASK = "[data-palette-ask]";
+  const ASK_INPUT = `${ASK} input`;
+  const CHIP = `document.querySelector('${ASK} .k-field-prefix')`;
+  const ENTER_CAP = `document.querySelector('${ASK} .k-field-enter')`;
+  const SEARCH = "document.querySelector('[data-palette] [role=combobox]')";
+  const DIALOGS = "document.querySelectorAll('dialog[open]').length";
+  /** The ask stage holds the keyboard with `value` in its field, all selected. */
+  const asking = (value: string) => `(() => { const i = document.activeElement;
+    return !!i?.matches('${ASK_INPUT}') && i.value === ${JSON.stringify(value)}
+      && i.selectionStart === 0 && i.selectionEnd === i.value.length; })()`;
+  /** The list holds the keyboard with `query`, and `title` highlighted. */
+  const listing = (query: string, title: string) => `(() => { const i = document.activeElement;
+    return !!i && i === ${SEARCH} && i.value === ${JSON.stringify(query)}
+      && !document.querySelector('${ASK}') && ${ACTIVE} === ${JSON.stringify(title)}; })()`;
+
+  const withProject = async () => {
+    const a = await launchApp({ size: [1280, 800], folder: EXAMPLE_PROJECT });
+    await until(a, "!!window.__kineticPreview?.store.getState().project");
+    await a.whenSettled();
+    await a.ui(`${STORE}.setFrame(120), 0`);
+    await until(a, `${FRAME} === 120`);
+    return a;
+  };
+  /** Ctrl+K, "go to", Down to Go to Frame… (not the first "go to" row, so Back's return to the
+      highlighted row is seen). */
+  const toGoToFrame = async (a: AppHarness) => {
+    press(a, "K", ["control"]);
+    await until(a, "!!document.querySelector('[data-palette] input')");
+    typeText(a, "go to");
+    await until(a, "document.querySelectorAll('[data-palette] [role=option]').length > 1");
+    for (let i = 0; i < 8 && (await a.ui(ACTIVE)) !== "Go to Frame…"; i++) {
+      press(a, "Down");
+      await a.settle();
+    }
+    expect(await a.ui(ACTIVE)).toBe("Go to Frame…");
+  };
+  /** Ctrl+K, "go to", Go to Frame…, Enter: the ask stage. Returns the list field's top, read
+      before Enter. */
+  const askFromList = async (a: AppHarness) => {
+    await toGoToFrame(a);
+    await a.waitFor(ANIMATIONS_DONE, { label: "the open animation finished" });
+    const top = (await a.ui(`${SEARCH}.getBoundingClientRect().top`)) as number;
+    press(a, "Enter");
+    await a.waitFor(asking("120"), { label: "the ask stage holds 120, selected" });
+    return top;
+  };
+  /** A left click at a CSS point of the page. */
+  const clickAt = async (a: AppHarness, js: string) => {
+    const [cx, cy] = (await a.ui(`(() => { const r = (${js}).getBoundingClientRect();
+      return [r.left + r.width / 2, r.top + r.height / 2]; })()`)) as [number, number];
+    const zoom = await a.zoom();
+    const [x, y] = [cx * zoom, cy * zoom];
+    a.input({ type: "mouseMove", x, y });
+    a.input({ type: "mouseDown", x, y, button: "left", clickCount: 1 });
+    a.input({ type: "mouseUp", x, y, button: "left", clickCount: 1 });
+  };
+
+  it("look A, the command's name as a chip in the field", async () => {
+    app = await withProject();
+    const top = await askFromList(app);
+    expect(await app.ui(`${CHIP}.textContent`)).toBe("Go to Frame");
+    // the chip is the field's name said again: hidden from assistive technology
+    expect(await app.ui(`${CHIP}.getAttribute('aria-hidden')`)).toBe("true");
+    // the field's top equals the list stage's; one sheet, still named Command Palette
+    expect(
+      await app.ui(`document.querySelector('${ASK} .k-field-box').getBoundingClientRect().top`),
+    ).toBe(top);
+    expect(await app.ui(DIALOGS)).toBe(1);
+    expect(
+      await app.ui(`document.querySelector('${ASK}').closest('dialog').getAttribute('aria-label')`),
+    ).toBe("Command Palette");
+    // a new input, so the change is heard: "Go to Frame, editing, 120, selected"
+    expect(
+      await app.ui(`[...document.activeElement.labels].map((l) => l.textContent).join(' ')`),
+    ).toBe("Go to Frame, editing");
+  });
+
+  it("Backspace on an empty field goes back", async () => {
+    app = await withProject();
+    await askFromList(app);
+    press(app, "Backspace");
+    await until(app, `document.querySelector('${ASK_INPUT}')?.value === ''`);
+    press(app, "Backspace");
+    await app.waitFor(listing("go to", "Go to Frame…"), {
+      label: "the list as it was: 'go to', Go to Frame… highlighted",
+    });
+    expect(await app.ui(DIALOGS)).toBe(1);
+    expect(await app.ui(FRAME)).toBe(120);
+  });
+
+  it("a held Backspace clears the field and stays in the ask stage", async () => {
+    app = await withProject();
+    await askFromList(app);
+    press(app, "End");
+    // raw-key: a held key's repeats (Backspace held to clear "120", then on past the empty field)
+    app.input({ type: "keyDown", keyCode: "Backspace" });
+    for (let i = 0; i < 6; i++)
+      app.input({ type: "keyDown", keyCode: "Backspace", modifiers: ["isautorepeat"] });
+    app.input({ type: "keyUp", keyCode: "Backspace" });
+    await until(app, `document.querySelector('${ASK_INPUT}')?.value === ''`);
+    await app.settle();
+    expect(await app.ui(`document.activeElement?.matches('${ASK_INPUT}')`)).toBe(true);
+    expect(await app.ui(`${SEARCH} === null`)).toBe(true);
+  });
+
+  it("a click on the chip goes back", async () => {
+    app = await withProject();
+    await askFromList(app);
+    await clickAt(app, CHIP);
+    await app.waitFor(listing("go to", "Go to Frame…"), { label: "back on the list" });
+  });
+
+  it("Esc closes everything", async () => {
+    app = await withProject();
+    await askFromList(app);
+    typeText(app, "45");
+    press(app, "Escape");
+    await until(app, `${DIALOGS} === 0`);
+    await app.settle();
+    expect(await app.ui(FRAME)).toBe(120);
+  });
+
+  it("Ctrl+K in the ask stage closes it", async () => {
+    app = await withProject();
+    await askFromList(app);
+    typeText(app, "45");
+    press(app, "K", ["control"]);
+    await until(app, `${DIALOGS} === 0`);
+    await app.settle();
+    expect(await app.ui(FRAME)).toBe(120);
+  });
+
+  it("Back from a G-opened ask shows a fresh list", async () => {
+    app = await withProject();
+    await app.ui(`${L}.closePanel("preview")`);
+    await until(app, `!${L}.openPanels().includes("preview")`);
+    press(app, "G");
+    await app.waitFor(asking("120"), { label: "G asks in the palette" });
+    press(app, "Backspace");
+    await until(app, `document.querySelector('${ASK_INPUT}')?.value === ''`);
+    press(app, "Backspace");
+    const FIRST =
+      "document.querySelector('[data-palette] [role=option] .k-menu-row-name')?.textContent";
+    await app.waitFor(
+      `(() => { const i = document.activeElement;
+        return !!i && i === ${SEARCH} && i.value === '' && ${ACTIVE} === ${FIRST}; })()`,
+      { label: "a fresh list: empty query, the first row highlighted" },
+    );
+  });
+
+  it("a held Enter on the row moves to the ask stage and applies nothing", async () => {
+    app = await withProject();
+    await toGoToFrame(app);
+    // raw-key: a held Enter, its auto-repeats (each with its keypress), then its keyup
+    app.input({ type: "keyDown", keyCode: "Return" });
+    app.input({ type: "char", keyCode: "\r" });
+    for (let i = 0; i < 3; i++) {
+      app.input({ type: "keyDown", keyCode: "Return", modifiers: ["isautorepeat"] });
+      app.input({ type: "char", keyCode: "\r", modifiers: ["isautorepeat"] });
+    }
+    app.input({ type: "keyUp", keyCode: "Return" });
+    await app.waitFor(asking("120"), { label: "the ask stage holds 120" });
+    await app.settle();
+    await frames(app);
+    expect(await app.ui(asking("120"))).toBe(true);
+    expect(await app.ui(DIALOGS)).toBe(1);
+  });
+
+  it("Enter is a real button for touch", async () => {
+    app = await withProject();
+    await askFromList(app);
+    // pointer-only: the keyboard has Enter
+    expect(
+      await app.ui(`[${ENTER_CAP}.tabIndex, ${ENTER_CAP}.getAttribute('aria-hidden')]`),
+    ).toEqual([-1, "true"]);
+    typeText(app, "240");
+    await until(app, `document.querySelector('${ASK_INPUT}')?.value === '240'`);
+    await clickAt(app, ENTER_CAP);
+    await until(app, `${FRAME} === 240`);
+    await until(app, `${DIALOGS} === 0`);
+  });
+
+  it("invalid text: the error takes the hint's place, is announced, and the stage stays", async () => {
+    app = await withProject();
+    await askFromList(app);
+    const LINE = `document.querySelector('${ASK} .k-field-error--line')`;
+    const BOX = `JSON.stringify(${LINE}.getBoundingClientRect())`;
+    const hint = (await app.ui(`${LINE}.textContent`)) as string;
+    const box = await app.ui(BOX);
+    typeText(app, "12x");
+    press(app, "Enter");
+    await until(
+      app,
+      `document.querySelector('${ASK_INPUT}').getAttribute('aria-invalid') === 'true'`,
+    );
+    const error = (await app.ui(`${LINE}.textContent`)) as string;
+    expect(error).not.toBe(hint);
+    expect(await app.ui(BOX)).toBe(box);
+    await app.waitFor(
+      `[...document.querySelectorAll('[role=alert]')].some((e) => e.textContent === ${JSON.stringify(error)})`,
+      { label: "the error is announced" },
+    );
+    expect(await app.ui(`${CHIP}.textContent`)).toBe("Go to Frame");
+    expect(await app.ui(FRAME)).toBe(120);
+  });
+
+  it("the project closes while it asks: the palette closes, nothing applies, and Ctrl+K lists afresh (Review Focus 4)", async () => {
+    app = await withProject();
+    await askFromList(app);
+    typeText(app, "45");
+    await app.ui(
+      `window.__sets = []; window.__kineticPreview.store.subscribe((s, p) => { if (s.playback.frame !== p.playback.frame) window.__sets.push(s.playback.frame); }); ${STORE}.closeProject(); 0`,
+    );
+    await until(app, `${DIALOGS} === 0`);
+    press(app, "Enter");
+    await app.settle();
+    expect(await app.ui("window.__sets.includes(45)")).toBe(false);
+    press(app, "K", ["control"]);
+    await until(app, "!!document.querySelector('[data-palette] [role=option]')");
+    expect(await app.ui(`${SEARCH}.value`)).toBe("");
+    expect(await app.ui(`document.querySelector('${ASK}') === null`)).toBe(true);
+  });
+});

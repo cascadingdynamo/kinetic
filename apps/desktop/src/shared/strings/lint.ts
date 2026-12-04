@@ -411,7 +411,7 @@ export const LINT_OPT_OUTS: LintOptOuts = {
   "values.editing": {
     rule: "case",
     reason:
-      "A name then its state, as a screen reader says it (Go to Frame, editing): the state word stays lower case. The design's announcement, the same in the home field and the quick box.",
+      "A name then its state, as a screen reader says it (Go to Frame, editing): the state word stays lower case. The design's announcement, the same in the home field and the palette's ask stage.",
   },
   "preview.frame.range": {
     rule: "case",

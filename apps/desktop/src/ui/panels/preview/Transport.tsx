@@ -183,7 +183,7 @@ export function ScrubBar() {
  * keyboard focus (#29). It is the home of the `playhead` value (frame-kind.ts): while mounted it
  * registers as its host, so G (`playback.goTo`) opens it in place, cued, named as the request
  * ("Go to Frame, editing") and applied through the request. Parsing, bounds and error words are
- * the `frame` type's, the same as the quick box's; this keeps only the look and the place.
+ * the `frame` type's, the same as the palette's ask stage's; this keeps only the look and the place.
  * Opening pauses playback; Enter seeks. In a narrow Preview the number is hidden, and the editor
  * opens over the timecode.
  */

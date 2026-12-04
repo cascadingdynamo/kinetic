@@ -6,16 +6,25 @@
  * icon and the words, one line, and is the field's description while it shows. With its own
  * label, a hint shows in that line while there is no error (a hint that comes and goes, such as
  * Save Layout Preset's "Replaces the saved … layout.", moves nothing either).
- * `prefix` (the quick value box) puts a short name inside the field's left end, in a row with
- * `start` (if any, first), the text and `end`; the label is then for assistive technology only,
- * as it is with `labelHidden` (the palette's search field). `figures` shows the text as a
+ * `prefix` (the palette's ask stage) puts a short name inside the field's left end as a chip, in
+ * a row with `start` (if any, first), the text and `end`; the label is then for assistive
+ * technology only, as it is with `labelHidden` (the palette's search field). The chip has a
+ * fixed most width and ends in "…" when cut, its whole words then in its tooltip; it is
+ * `aria-hidden` (the field's name already says it). `onPrefix` makes it a pointer-only button
+ * (the ask stage's Back): a press on it keeps the focus in the field. `enterButton` draws the
+ * Enter key at the field's end as a pointer-only button that does what Enter does (`onEnter`),
+ * for touch: the keyboard has Enter. `figures` shows the text as a
  * value in figures: monospaced, tabular, at the extra-large text size. An error may be a pair, what is
  * wrong and what to type, said on the one line.
  */
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useRef } from "react";
+import { formatShortcut } from "../../commands/keys.js";
 import { ErrorIcon } from "../icons.js";
 import { idList } from "./ids.js";
+import { Kbd } from "./Kbd.js";
+import { Tooltip } from "./Tooltip.js";
 import type { Text } from "./text.js";
+import { useIsCut } from "./use-is-cut.js";
 
 /** What is wrong and what to type, said together on the field's one error line. */
 type ErrorPair = { what: Text<"errorWhat">; fix: Text<"errorFix"> };
@@ -51,9 +60,16 @@ export interface TextFieldProps {
   start?: ReactNode;
   /** A search field: its role is `searchbox` (it stays a text input). */
   search?: boolean;
-  /** A short name inside the field's left end, after `start`, in a row with the text and `end` (the quick value
-      box's command); the label is then not shown, only named. */
+  /** A short name inside the field's left end, as a chip, after `start`, in a row with the text
+      and `end` (the palette's ask stage: the asking command); the label is then not shown, only
+      named. */
   prefix?: Text<"label" | "title">;
+  /** A press on the prefix chip (pointer only: it stays out of the Tab order and hidden from
+      assistive technology, so the keyboard needs another way to the same thing). */
+  onPrefix?: () => void;
+  /** The Enter key at the field's end, after `end`, as a pointer-only button that does what
+      Enter does (`onEnter`): for touch. */
+  enterButton?: boolean;
   /** The text is a value in figures: monospaced, tabular, at the extra-large text size. */
   figures?: boolean;
   /** The label names the field for assistive technology only, taking no room (a field whose
@@ -82,8 +98,15 @@ export function TextField({
   prefix,
   figures = false,
   labelHidden = false,
+  onPrefix,
+  enterButton = false,
 }: TextFieldProps) {
   const id = useId();
+  const chip = useRef<HTMLElement | null>(null);
+  const chipAt = (el: HTMLElement | null) => {
+    chip.current = el;
+  };
+  const chipCut = useIsCut(chip, [prefix]);
   const own = labelledBy === undefined;
   const framed = prefix !== undefined;
   const errorText =
@@ -149,11 +172,33 @@ export function TextField({
               {start}
             </span>
           )}
-          <span className="k-field-prefix" aria-hidden="true">
-            {prefix}
-          </span>
+          <Tooltip title={prefix} disabled={!chipCut} describe={false}>
+            {onPrefix ? (
+              <button
+                ref={chipAt}
+                type="button"
+                className="k-field-prefix k-field-prefix--button"
+                tabIndex={-1}
+                aria-hidden="true"
+                // the field keeps the focus (and its caret) through the press
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={onPrefix}
+              >
+                {prefix}
+              </button>
+            ) : (
+              <span ref={chipAt} className="k-field-prefix" aria-hidden="true">
+                {prefix}
+              </span>
+            )}
+          </Tooltip>
           {input}
-          {end !== undefined && <span className="k-field-end">{end}</span>}
+          {(end !== undefined || enterButton) && (
+            <span className="k-field-end">
+              {end}
+              {enterButton && <EnterButton onEnter={onEnter} />}
+            </span>
+          )}
         </div>
       ) : end === undefined && start === undefined ? (
         input
@@ -194,5 +239,23 @@ export function TextField({
         )
       )}
     </div>
+  );
+}
+
+/** The Enter key at an asking field's end: a press does what Enter does. Pointer only (out of
+    the Tab order, hidden from assistive technology: the keyboard has Enter), and the press
+    keeps the focus in the field. */
+function EnterButton({ onEnter }: { onEnter: (() => void) | undefined }) {
+  return (
+    <button
+      type="button"
+      className="k-field-enter"
+      tabIndex={-1}
+      aria-hidden="true"
+      onPointerDown={(e) => e.preventDefault()}
+      onClick={() => onEnter?.()}
+    >
+      <Kbd className="k-field-enter-key">{formatShortcut("Enter")}</Kbd>
+    </button>
   );
 }

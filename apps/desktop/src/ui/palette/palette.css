@@ -50,3 +50,10 @@
   margin: 0;
   color: var(--k-dim);
 }
+/* The ask stage's range at the field's end (AskStage.tsx): said quietly, after the typed value. */
+.k-palette-range {
+  color: var(--k-dim);
+  font-size: var(--k-text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

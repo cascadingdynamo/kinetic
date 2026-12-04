@@ -18,29 +18,65 @@
  * no title bar or X: Esc or a press outside closes it. The list is capped at the Palette Rows
  * setting's rows (section headers count against it, it is a height) and, in a short window, at
  * the room left: the cap is CSS against the window, so a resize re-caps it with no listener.
+ *
+ * One sheet, two stages (`usePaletteStage`): the list, and asking for a value in place
+ * (`AskStage.tsx`), its field where the search field was. A row that asks turns the list into the
+ * ask; Back returns to the list as it was (its query and highlighted row), or to a fresh list when
+ * the ask opened straight away (G with the Preview off screen). Either way the rest of the
+ * keystroke that moved it (a held Enter, a held Backspace) ends there, so only a new press acts
+ * in the new stage. The dialog keeps its name, Command Palette, in both.
  */
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { PALETTE_ROWS_ID } from "../../shared/settings/core.js";
 import { t, userText } from "../../shared/strings/index.js";
-import { runFromPaletteList, setOverlay } from "../commands/overlays.js";
+import {
+  getPaletteStage,
+  type PaletteListPlace,
+  paletteBack,
+  runFromPaletteList,
+  setOverlay,
+  usePaletteStage,
+} from "../commands/overlays.js";
 import { Dialog } from "../look/kit/Dialog.js";
+import { endHeldKeystrokes } from "../look/kit/keystroke.js";
 import { MenuRow } from "../look/kit/MenuRow.js";
 import { TextField } from "../look/kit/TextField.js";
 import { useSetting } from "../settings/use-setting.js";
+import { useValueRequest, type ValueRequest } from "../values/registry.js";
+import { AskStage } from "./AskStage.js";
 import { type ListedEntry, searchEntries } from "./entries.js";
+import { isCloseKey } from "./keys.js";
 import { getLiveEntriesVersion, subscribeLiveEntries } from "./live.js";
 import { rowLook } from "./row.js";
 import "./palette.css";
 
 export function Palette({ open }: { open: boolean }) {
   const close = () => setOverlay(null);
-  // The field takes the keyboard when the sheet opens.
+  const stage = usePaletteStage();
+  const req = useValueRequest() as ValueRequest<number> | null;
+  // The stage's field takes the keyboard when the sheet opens and whenever the stage changes;
+  // an ask's value all selected, again for each request. After the dialog's own effect has shown
+  // the sheet (this parent's effect runs after it).
   useEffect(() => {
-    if (open) document.querySelector<HTMLInputElement>("[data-palette] input")?.focus();
-  }, [open]);
+    if (!open) return;
+    const input = document.querySelector<HTMLInputElement>("[data-palette] input");
+    input?.focus();
+    if (stage.stage === "ask") input?.select();
+  }, [open, stage]);
+  const back = () => {
+    paletteBack();
+    // a held Backspace's repeats must not eat the query it returns to
+    endHeldKeystrokes();
+  };
   return (
     <Dialog open={open} title={t("palette.title")} onClose={close} bare lightDismiss place="top">
-      {open && <PaletteBody close={close} />}
+      {open &&
+        (stage.stage === "ask" ? (
+          // keyed by the kind: the same kind asked again keeps its field (and its typed text)
+          req && <AskStage key={req.kind.id} req={req} back={back} />
+        ) : (
+          <PaletteBody close={close} at={stage.at} />
+        ))}
     </Dialog>
   );
 }
@@ -51,9 +87,10 @@ interface Highlight {
   index: number;
 }
 
-function PaletteBody({ close }: { close: () => void }) {
-  const [query, setQuery] = useState("");
-  const [lit, setLit] = useState<Highlight>({ id: null, index: 0 });
+function PaletteBody({ close, at }: { close: () => void; at: PaletteListPlace | null }) {
+  // a fresh list, or the one an ask came from (Back), as it was
+  const [query, setQuery] = useState(at?.query ?? "");
+  const [lit, setLit] = useState<Highlight>({ id: null, index: at?.index ?? 0 });
   const root = useRef<HTMLDivElement>(null);
   const rows = useSetting<number>(PALETTE_ROWS_ID);
   const listId = useId();
@@ -88,6 +125,9 @@ function PaletteBody({ close }: { close: () => void }) {
     close();
     // a command that asks in place gets this list as the place Back returns to
     runFromPaletteList({ query, index: i }, () => entry.run("palette"));
+    // the list turned into the ask in the same open sheet: the rest of the Enter that did it (a
+    // held Enter's repeats) ends here, or it would apply at once
+    if (getPaletteStage().stage === "ask") endHeldKeystrokes();
   };
   const highlight = (i: number) => setLit({ id: results[i]?.id ?? null, index: i });
 
@@ -96,7 +136,7 @@ function PaletteBody({ close }: { close: () => void }) {
       if (results.length === 0) return;
       const step = e.key === "ArrowDown" ? 1 : -1;
       highlight((active + step + results.length) % results.length);
-    } else if (e.ctrlKey && e.key.toLowerCase() === "k") {
+    } else if (isCloseKey(e)) {
       close();
     } else {
       return;
