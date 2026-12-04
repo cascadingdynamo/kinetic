@@ -18,6 +18,7 @@ import { QuickValue } from "../values/QuickValue.js";
 import { CrashDialog } from "./CrashDialog.js";
 import { Dock } from "./Dock.js";
 import { FileDropOverlay } from "./FileDropOverlay.js";
+import { focusMain } from "./focus-main.js";
 import { PlaybackStatus, VideoSizeStatus } from "./PlaybackStatus.js";
 import { SettingsDialog } from "./SettingsDialog.js";
 import { StartScreen } from "./StartScreen.js";
@@ -107,27 +108,4 @@ function useHash(): string {
     return () => window.removeEventListener("hashchange", on);
   }, []);
   return hash;
-}
-
-/**
- * Puts the keyboard on the main region (the dock area, or the start screen): never the body. It
- * is focusable only while it holds the focus (until the focus moves on in the page): a lasting tabindex would let a click on its empty
- * background take the focus too (and a focused region is not where Space plays from a click).
- */
-function focusMain(): boolean {
-  const main = document.querySelector<HTMLElement>("main.k-dock");
-  if (!main) return false;
-  if (!main.hasAttribute("tabindex")) {
-    main.tabIndex = -1;
-    // gone once the focus moves on inside the page; kept while the window is away (the focus
-    // comes back to it when the window does)
-    const off = (e: FocusEvent) => {
-      if (e.relatedTarget === null) return;
-      main.removeAttribute("tabindex");
-      main.removeEventListener("focusout", off);
-    };
-    main.addEventListener("focusout", off);
-  }
-  main.focus({ preventScroll: true });
-  return document.activeElement === main;
 }
