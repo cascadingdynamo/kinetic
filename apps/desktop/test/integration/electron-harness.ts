@@ -21,6 +21,9 @@ export interface Driver {
   call<T = Record<string, unknown>>(cmd: Record<string, unknown>): Promise<T>;
   /** Sends a signal to Electron and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
+  /** Closes the window as the OS's close button does and waits for the app to quit by itself
+      (the user's own quit: `window-all-closed`, then the before-quit hold). */
+  closeToQuit(): Promise<void>;
   /** Kills Electron the hard way (no clean exit); the diagnostics folder is kept. */
   kill(): Promise<void>;
   /** Stops Electron and deletes `diagDir` (unless KEEP_TEST_DIAGNOSTICS is set). */
@@ -292,6 +295,22 @@ export async function startDriver(
     const notes = await end(stop);
     if (notes.length > 0) throw new Error(`ending the app: ${notes.join("; ")}`);
   };
+  /** Starts the app's own quit (`start`) and waits for its exit: a quit ends the session first,
+      its last saves included, so on a slow disk their bound grows (flushBoundMs), and so does
+      this hang guard. */
+  const endBy = async (start: () => unknown) => {
+    await endOrThrow(async () => {
+      const extra = flushBoundMs(slowIoMs(env, false)) - FLUSH_WAIT_MS;
+      const t = setTimeout(() => child.kill("SIGKILL"), 8000 + extra);
+      try {
+        await start();
+        await exited;
+      } finally {
+        clearTimeout(t);
+      }
+      return undefined;
+    });
+  };
   await new Promise<void>((resolve, reject) => {
     // A launch that fails is ended, and rejects only once Electron has exited and its diagnostics
     // folder is gone: rejected at once, the test file could end (and its worker with it) before
@@ -363,15 +382,19 @@ export async function startDriver(
       });
     },
     async signal(sig) {
-      await endOrThrow(async () => {
+      await endBy(() => {
         if (!ended()) child.kill(sig);
-        // a signal quits as a user's quit does, its last saves first: on a slow disk their bound
-        // grows (flushBoundMs), and so does this hang guard
-        const extra = flushBoundMs(slowIoMs(env, false)) - FLUSH_WAIT_MS;
-        const t = setTimeout(() => child.kill("SIGKILL"), 8000 + extra);
-        await exited;
-        clearTimeout(t);
-        return undefined;
+      });
+    },
+    async closeToQuit() {
+      await endBy(async () => {
+        if (ended()) return;
+        // The window goes a moment after close() (its answer may still say open), and the app
+        // may exit before the answer arrives (a pending call is then rejected): both fine. A
+        // close that stays held never exits, and the hang guard kills the app.
+        await driver.call({ cmd: "closeWindow" }).catch((error: unknown) => {
+          if (!ended()) throw error;
+        });
       });
     },
     async kill() {

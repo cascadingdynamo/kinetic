@@ -262,6 +262,8 @@ export async function startWindowApp(o: WindowAppOptions = {}): Promise<WindowAp
   holdQuitForWrites(app, () => endRun(), {
     // a question holding the window's close cancels the quit: then nothing is ended
     closeHeld: () => closeHeld(window),
+    // a question opened during the ending: the app runs on, so the session is running again
+    resumed: () => markRunning(userData),
     failed: (error) => diagnostics.log("warn", "Could not end the session cleanly", { error }),
   });
   holdWindowClose(window);

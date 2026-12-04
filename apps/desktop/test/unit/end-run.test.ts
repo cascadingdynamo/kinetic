@@ -274,3 +274,82 @@ describe("boundLogFlush", () => {
     expect(LOG_FLUSH_WAIT_MS).toBe(2000);
   });
 });
+
+describe("holdQuitForWrites and the close guard", () => {
+  function app() {
+    let handler: ((e: { preventDefault(): void }) => void) | undefined;
+    const a = {
+      quits: 0,
+      on: (_e: "before-quit", fn: (e: { preventDefault(): void }) => void) => {
+        handler = fn;
+      },
+      quit: () => {
+        let prevented = false;
+        handler?.({ preventDefault: () => (prevented = true) });
+        if (!prevented) a.quits++;
+      },
+    };
+    return a;
+  }
+
+  it("a guard that throws counts as not held: the ending runs, and it is logged once", async () => {
+    const a = app();
+    const s = steps();
+    const failed = vi.fn();
+    holdQuitForWrites(a, makeEndRun(s), {
+      closeHeld: () => {
+        throw new Error("Object has been destroyed");
+      },
+      failed,
+    });
+    a.quit();
+    await vi.waitFor(() => expect(a.quits).toBe(1));
+    expect(s.order).toEqual(["agents", "writes", "log", "clean"]);
+    a.quit();
+    await vi.waitFor(() => expect(a.quits).toBe(2));
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(failed).toHaveBeenCalledWith("Error: Object has been destroyed");
+  });
+
+  it("a question that opens while the ending runs: the session goes back to running, no re-quit", async () => {
+    const a = app();
+    let held = false;
+    const s = steps();
+    const resumed = vi.fn();
+    // each ending's writes wait until the test lets them go; `writing` says they have started
+    let release = () => {};
+    let writing = Promise.resolve();
+    let started = () => {};
+    const nextWrite = () => {
+      writing = new Promise<void>((r) => {
+        started = r;
+      });
+    };
+    nextWrite();
+    holdQuitForWrites(
+      a,
+      makeEndRun({
+        ...s,
+        finishWrites: () =>
+          new Promise<boolean>((r) => {
+            release = () => r(true);
+            started();
+          }),
+      }),
+      { closeHeld: () => held, resumed },
+    );
+    a.quit();
+    await writing;
+    held = true; // a question opens during the writes' wait
+    release();
+    await vi.waitFor(() => expect(resumed).toHaveBeenCalledTimes(1));
+    expect(a.quits).toBe(0);
+    held = false; // answered: the next quit ends the session again and goes through
+    nextWrite();
+    a.quit();
+    await writing;
+    release();
+    await vi.waitFor(() => expect(a.quits).toBe(1));
+    expect(resumed).toHaveBeenCalledTimes(1);
+  });
+});

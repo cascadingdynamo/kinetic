@@ -116,10 +116,26 @@ export interface QuitApp {
 export function holdQuitForWrites(
   app: QuitApp,
   finish: () => Promise<unknown>,
-  o: { closeHeld?: () => boolean; failed?: (error: string) => void } = {},
+  o: {
+    closeHeld?: () => boolean;
+    /** The session runs on after all (a question opened during the ending): mark it running. */
+    resumed?: () => void;
+    failed?: (error: string) => void;
+  } = {},
 ): void {
-  const closeHeld = o.closeHeld ?? (() => false);
   const failed = o.failed ?? (() => {});
+  const resumed = o.resumed ?? (() => {});
+  let guardFailed = false;
+  /** Asks the close guard; one that throws counts as "not held" (the ending must run), said once. */
+  const closeHeld = () => {
+    try {
+      return o.closeHeld?.() ?? false;
+    } catch (error) {
+      if (!guardFailed) failed(String(error));
+      guardFailed = true;
+      return false;
+    }
+  };
   /** The ending is running (a quit made meanwhile joins it). */
   let waiting = false;
   /** The ending is over: the next `before-quit` is the quit after it. */
@@ -139,6 +155,14 @@ export function holdQuitForWrites(
       .catch((error: unknown) => failed(String(error)))
       .finally(() => {
         waiting = false;
+        if (closeHeld()) {
+          // A question opened while the ending ran: the close would be cancelled, so the app
+          // runs on. The session goes back to running, there is no quit again, and the hold is
+          // armed for the next one. stopAgents is a no-op until M3: agent work added then must
+          // make its stop resumable (or block input during the hold), since it was stopped.
+          resumed();
+          return;
+        }
         finished = true;
         app.quit();
       });

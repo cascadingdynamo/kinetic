@@ -202,6 +202,9 @@ export interface AppHarness {
   crashRenderer(): Promise<void>;
   /** Sends the app a signal (SIGTERM as at logout) and waits for it to exit. */
   signal(sig: NodeJS.Signals): Promise<void>;
+  /** Closes the window with no question open, as its close button does, and waits for the app
+      to quit by itself (the last window gone quits it). */
+  closeToQuit(): Promise<void>;
   /** Kills the app without letting it quit (as a crash or a power cut would). */
   kill(): Promise<void>;
   quit(): Promise<void>;
@@ -471,6 +474,9 @@ export async function launchApp(o: {
     },
     async signal(sig) {
       await driver.signal(sig);
+    },
+    async closeToQuit() {
+      await driver.closeToQuit();
     },
     async kill() {
       await driver.kill();

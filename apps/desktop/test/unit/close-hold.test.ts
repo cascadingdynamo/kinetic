@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { beginSystemQuit, holdWindowClose, setCloseHeld } from "../../src/main/close-hold.js";
+import {
+  beginSystemQuit,
+  closeHeld,
+  holdWindowClose,
+  setCloseHeld,
+} from "../../src/main/close-hold.js";
 
 function fakeWindow() {
   const handlers: Record<string, ((e: { preventDefault(): void }) => void)[]> = {};
@@ -10,6 +15,7 @@ function fakeWindow() {
   };
   const win = {
     webContents: wc,
+    isDestroyed: () => false,
     on: (ev: string, fn: (e: { preventDefault(): void }) => void) => {
       handlers[ev] = [...(handlers[ev] ?? []), fn];
     },
@@ -59,5 +65,18 @@ describe("holding the window's close", () => {
     expect(close()).toBe(true);
     emit("session-end");
     expect(close()).toBe(false);
+  });
+});
+
+describe("closeHeld", () => {
+  it("a destroyed window is never held, and asking never throws (its webContents getter does)", () => {
+    // a normal close: the window is gone by the time window-all-closed quits the app
+    const gone = {
+      isDestroyed: () => true,
+      get webContents(): never {
+        throw new Error("Object has been destroyed");
+      },
+    };
+    expect(closeHeld(gone as never)).toBe(false);
   });
 });

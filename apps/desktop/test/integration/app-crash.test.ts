@@ -284,6 +284,21 @@ describe("closed unexpectedly", () => {
     await third.waitFor(`!${DIALOG}`, { label: "the dialog closed" });
   }, 120000);
 
+  it("closing the window (no question open) quits cleanly → no dialog", async () => {
+    const userDataDir = temp();
+    const diagnosticsDir = temp();
+    const first = await launch({ userDataDir, diagnosticsDir, folder: EXAMPLE_PROJECT });
+    await recorded(first, EXAMPLE_PROJECT);
+    // the user's own quit: the window goes, window-all-closed quits the app, and the quit's
+    // hold asks about a window already destroyed; the session must still end clean
+    await first.closeToQuit();
+    expect(JSON.parse(readFileSync(join(userDataDir, "session.marker"), "utf8")).state).toBe(
+      "clean",
+    );
+    const second = await launch({ userDataDir, diagnosticsDir });
+    await expectNoDialog(second);
+  }, 90000);
+
   it("a window error in a session that then quit cleanly → no dialog", async () => {
     const userDataDir = temp();
     const diagnosticsDir = temp();
