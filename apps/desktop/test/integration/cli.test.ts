@@ -521,7 +521,7 @@ describe("the window app's smoke check (KINETIC_SMOKE=1)", () => {
         smoke: "ok",
         userData,
         sandbox: expect.any(Boolean),
-        languages: ["en"],
+        languages: ["en", "en-GB"],
         language: "en",
         menu: expect.arrayContaining(["Kinetic", "File"]),
       },

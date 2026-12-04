@@ -117,14 +117,23 @@ printf '%s' "$lines" | jq -e --arg p "$profile/" '.userData | startswith($p)' >/
 [ "$code" -eq 0 ] || fail "the app reported ok but exited $code"
 
 # 1b. A language the package ships is read from inside it (app.asar): start again with a profile
-#     set to the first one that isn't English and look for one of its menu texts in the menu bar.
+#     set to the first one that isn't English and has menu texts, and look for one of them in the menu bar.
 #     The texts expected come from the repo's own file of that language.
-lang="$(printf '%s' "$lines" | jq -r '[.languages // [] | .[] | select(. != "en")] | first // empty')"
-if [ -n "$lang" ]; then
-  src="${SMOKE_LOCALES_DIR:-$repo/apps/desktop/src/shared/strings/locales}/$lang.json"
-  [ -f "$src" ] || fail "the package ships $lang but the repo has no $src"
+# A file of differences only (en-GB) has no menu texts to find: skipped, the next language is used.
+lang=""
+others="$(printf '%s' "$lines" | jq -r '[.languages // [] | .[] | select(. != "en")] | .[]')"
+for candidate in $others; do
+  src="${SMOKE_LOCALES_DIR:-$repo/apps/desktop/src/shared/strings/locales}/$candidate.json"
+  [ -f "$src" ] || fail "the package ships $candidate but the repo has no $src"
   want_menu="$(jq -c '[to_entries[] | select(.key | startswith("menu.")) | .value]' "$src")"
-  [ "$want_menu" != "[]" ] || fail "$lang.json has no menu texts to look for"
+  if [ "$want_menu" = "[]" ]; then
+    echo "language: $candidate has no menu texts to look for; skipped"
+    continue
+  fi
+  lang="$candidate"
+  break
+done
+if [ -n "$lang" ]; then
   rel="$(printf '%s' "$lines" | jq -r --arg p "$profile/" '.userData | ltrimstr($p)')"
   lprofile="$work/profile-language"
   mkdir -p "$lprofile/$rel"

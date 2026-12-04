@@ -73,6 +73,14 @@ ${english ? "" : `[ "$lang" = de ] && menu='["Kinetic","Datei"]'`}
 printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":["de","en"],"language":"%s","menu":%s}\n' "$d" "$lang" "$menu"
 `,
   );
+/** A package that ships only English (UK): a file of the texts that differ, with no menu texts. */
+const withEnGb = script(
+  "fake-kinetic-en-gb",
+  `if [ "$1" = export ]; then echo x >"$4"; echo '{"type":"done","ok":true}'; exit 0; fi
+d="$XDG_CONFIG_HOME/Kinetic"
+printf '{"smoke":"ok","sandbox":true,"userData":"%s","languages":["en","en-GB"],"language":"en","menu":["Kinetic","File"]}\\n' "$d"
+`,
+);
 const locales = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-locales-")) : "";
 afterAll(() => {
   if (locales) rmSync(locales, { recursive: true, force: true });
@@ -81,6 +89,15 @@ if (enabled)
   writeFileSync(
     join(locales, "de.json"),
     JSON.stringify({ "menu.file": "Datei", "settings.section.appearance": "Darstellung" }),
+  );
+const enGbLocales = enabled ? mkdtempSync(join(tmpdir(), "kinetic-smoke-en-gb-")) : "";
+afterAll(() => {
+  if (enGbLocales) rmSync(enGbLocales, { recursive: true, force: true });
+});
+if (enabled)
+  writeFileSync(
+    join(enGbLocales, "en-GB.json"),
+    JSON.stringify({ "layout.tab.maximize": "Maximise" }),
   );
 
 const runSmoke = (want: string, env: Record<string, string> = {}, bin = launcher) =>
@@ -124,6 +141,13 @@ describe.runIf(enabled)("smoke.sh", () => {
     const r = runSmoke("true", { SMOKE_LOCALES_DIR: locales }, withGerman(true));
     expect(r.status).toBe(1);
     expect(r.stderr).toContain("the menu bar shows none of de.json's menu texts");
+  });
+
+  it("passes a package whose only other language holds no menu texts, and says so", () => {
+    const r = runSmoke("true", { SMOKE_LOCALES_DIR: enGbLocales }, withEnGb);
+    expect(r.stderr).not.toContain("smoke FAIL");
+    expect(r.stdout).toContain("language: en-GB has no menu texts to look for; skipped");
+    expect(r.status).toBe(0);
   });
 
   it("says there is nothing to read when the package ships English only", () => {
