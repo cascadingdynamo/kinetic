@@ -80,6 +80,8 @@ export function Dock() {
         );
       });
       offResize = suggestCompactOnce(s.dismissedCompactHint, toast);
+      // the suggestion is watching: a test's "nothing was raised" counts from here
+      exposeForTests("__kineticCompactHint", { armed: true });
       // every ending (a quit, a closed window, Restart Now) writes a pending change now, not
       // 300 ms later (the next run reopens it); a failed write stops a restart, so nothing is lost
       offRestart = onEnding(() => autosave.flush());

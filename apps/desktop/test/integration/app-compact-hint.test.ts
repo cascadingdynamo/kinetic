@@ -53,11 +53,15 @@ const clickToastButton = (a: AppHarness, label: string) =>
     `[...document.querySelectorAll('.k-toasts .k-toast button')].find(b => b.textContent === ${JSON.stringify(label)}).click(), 0`,
   );
 
+/** The suggestion code is watching (it starts once the saved state is read). */
+const ARMED = "window.__kineticCompactHint?.armed === true";
+
 /** A profile whose last run closed its project: the next launch starts on the start screen
-    with the example in Recent. */
-async function primed(): Promise<string> {
+    with the example in Recent. It runs at the size the test then launches at: the window
+    comes back at its saved size, which wins over the size a launch asks for. */
+async function primed(size: [number, number]): Promise<string> {
   const userDataDir = profile();
-  const a = await launch({ size: [1500, 900], userDataDir, folder: EXAMPLE_PROJECT });
+  const a = await launch({ size, userDataDir, folder: EXAMPLE_PROJECT });
   await a.waitFor(`!${START}`);
   await closeProject(a);
   await a.quit();
@@ -67,9 +71,11 @@ async function primed(): Promise<string> {
 
 describe("the Compact layout suggestion", () => {
   it("is not shown on the start screen; it shows once the project is open, and Use Compact applies", async () => {
-    const userDataDir = await primed();
+    const userDataDir = await primed([1280, 800]);
     const a = await launch({ size: [1280, 800], userDataDir });
-    await a.waitFor(`${START} && !!document.querySelector('.k-start-recent-item')`);
+    await a.waitFor(`${START} && !!document.querySelector('.k-start-recent-item') && ${ARMED}`);
+    // narrow enough to suggest Compact, so the silence is the start screen's doing
+    await a.waitFor("window.innerWidth < 1400");
     await a.settle();
     expect(await a.ui(RAISED)).toBe(0);
     await openRecent(a);
@@ -84,9 +90,10 @@ describe("the Compact layout suggestion", () => {
   });
 
   it("a resize on the start screen asks nothing; the open project then gets the one suggestion", async () => {
-    const userDataDir = await primed();
+    const userDataDir = await primed([1500, 900]);
     const a = await launch({ size: [1500, 900], userDataDir });
-    await a.waitFor(`${START} && !!document.querySelector('.k-start-recent-item')`);
+    await a.waitFor(`${START} && !!document.querySelector('.k-start-recent-item') && ${ARMED}`);
+    expect(await a.ui("window.innerWidth >= 1400")).toBe(true);
     await a.resize(1200, 800);
     await a.waitFor("window.innerWidth < 1400");
     await a.settle();
@@ -117,7 +124,7 @@ describe("the Compact layout suggestion", () => {
     await a.quit();
     apps.splice(apps.indexOf(a), 1);
     a = await launch({ size: [1280, 800], userDataDir, folder: EXAMPLE_PROJECT });
-    await a.waitFor(`!${START} && ${L} !== undefined`);
+    await a.waitFor(`!${START} && ${ARMED}`);
     await a.settle();
     expect(await a.ui(RAISED)).toBe(0);
   });
