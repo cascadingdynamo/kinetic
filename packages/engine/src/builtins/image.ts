@@ -14,6 +14,13 @@ export const Image = defineComponent<{
     h: p.number({ min: 0, default: 400 }),
     fit: p.select({ options: ["cover", "contain", "stretch"], default: "cover" }),
   },
+  // The w × h box (with "contain" the picture may fill less of it).
+  bounds: (props, env) => ({
+    x: env.width / 2 - props.w / 2,
+    y: env.height / 2 - props.h / 2,
+    width: props.w,
+    height: props.h,
+  }),
   draw(ctx, props, time, h) {
     const img = h.image(props.asset);
     if (img.width <= 0 || img.height <= 0 || props.w <= 0 || props.h <= 0) return;

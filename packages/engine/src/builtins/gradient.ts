@@ -9,6 +9,7 @@ export const Gradient = defineComponent<{ from: string; to: string; angle: numbe
     // CSS convention: 0 = toward the top, 90 = toward the right, 180 = toward the bottom.
     angle: p.number({ default: 180 }),
   },
+  bounds: (_props, env) => ({ x: 0, y: 0, width: env.width, height: env.height }),
   draw(ctx, props, time) {
     const { width, height } = time;
     const a = (props.angle * Math.PI) / 180;

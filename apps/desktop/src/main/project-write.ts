@@ -28,7 +28,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { constants } from "node:fs";
 import { dirname, join } from "node:path";
-import { BUILTIN_COMPONENTS } from "@kinetic/engine";
+import { BUILTIN_COMPONENTS, BUILTIN_MODIFIERS } from "@kinetic/engine";
 import {
   applyOperationToText,
   migrateText,
@@ -88,9 +88,11 @@ function checkProject(text: string, call: OperationCall): ProjectWriteResult | n
   const parsed = parseProjectText(text, "project.json");
   if ("problem" in parsed)
     return refuse({ key: "project.write.hasErrors" }, `project.json: ${parsed.problem.message}`);
-  const errors = validateProject(parsed.json, BUILTIN_COMPONENTS).problems.filter(
-    (p) => p.severity === "error" && p.code !== "unknown-component",
-  );
+  const errors = validateProject(
+    parsed.json,
+    BUILTIN_COMPONENTS,
+    BUILTIN_MODIFIERS,
+  ).problems.filter((p) => p.severity === "error" && p.code !== "unknown-component");
   const first = errors[0];
   if (first)
     return refuse(

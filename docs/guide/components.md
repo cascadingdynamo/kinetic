@@ -8,6 +8,10 @@ A component is a props schema plus a `draw(ctx, props, time, h)` function. Built
 - `props` is a frozen copy; mutating it throws.
 - Load assets only through `h.image(id)` and `h.font(id)`; a missing asset draws a placeholder (no fallback font). `h.font(id)` returns a CSS family name; use it quoted, e.g. `` ctx.font = `64px "${h.font("title")}"` ``.
 - Unbalanced `ctx.save()` calls are unwound after the clip, but balance them yourself.
+- A clip with modifiers (Shadow, Blur...) is drawn on its own transparent layer first, so `ctx.globalCompositeOperation` (multiply, screen, destination-out...) inside `draw` mixes only with what the same clip drew, not with the clips below; the finished clip then lands on the frame normally. Without modifiers it mixes with the frame as usual.
+
+## bounds()
+Optional, and every built-in has one: `bounds(props, env)` returns the content box `{ x, y, width, height }` in the clip's own units, before its transform; the Preview draws its handles around it (without it they are a small gizmo at the anchor). `env` gives the frame size (`env.width`, `env.height`), `env.font(id)` and `env.measureText(text, { font, letterSpacing?, textAlign?, textBaseline? })`. Keep it in step with `draw`'s layout; the same purity rules apply, and a bounds that throws or returns a non-finite box counts as none. `examples/hello-short/components/TitleSlam.ts` is a worked example. `bounds` has no time argument: it describes the settled layout, not an intro or exit motion. For text, take the height from the font (`fontBoundingBoxAscent` and `fontBoundingBoxDescent`, or the size and line height), not the ink, so the box does not jump while the text is typed; `actualBoundingBox*` widths can reach a few pixels past the ink on curved letters.
 
 The sandbox only catches accidental impurity. It cannot catch references stashed at module top level before drawing or Intl date formatting of the current time; the worker is the real isolation boundary (no Node, no network, a watchdog for frozen draws: see [rendering](rendering.md)).
 
