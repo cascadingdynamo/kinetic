@@ -372,6 +372,6 @@ export const outputChecks = {
   "read-only-status.label": {
     text: "Read-only: this project is from a newer version of Kinetic",
     slot: "status",
-    note: "Status bar badge (a lock icon, beside the check count), tooltip and accessible name, while the open project was saved by a newer Kinetic: this version shows it but never changes it. The same state is in the window title ('(Read-Only)') and the notice over the Preview.",
+    note: "Status bar badge (a lock icon, right after the check count), tooltip and accessible name, while the open project was saved by a newer Kinetic: this version shows it but never changes it. The same state is in the window title ('(Read-Only)') and the notice over the Preview.",
   },
 } as const satisfies Record<string, StringEntry>;

@@ -52,13 +52,13 @@ const onScreen = (html: string) =>
     .replace(/<[^>]+>/g, "");
 
 describe("read-only-status extension", () => {
-  it("sits right beside the check count, after the sandbox badge", () => {
+  it("sits right after the check count, last of the items (the version follows)", () => {
     const r = activateExtensions(BUILT_IN_EXTENSIONS, deps);
     off = r.deactivate;
     expect(statusItems("right").map((i) => i.id)).toEqual([
       "sandbox-status.status",
-      "read-only-status.status",
       "check-count.status",
+      "read-only-status.status",
     ]);
   });
 
