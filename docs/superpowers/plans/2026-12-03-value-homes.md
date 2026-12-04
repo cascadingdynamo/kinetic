@@ -26,7 +26,7 @@
 
 1. Preview closed while G's box is open, then the user opens the Preview from the menu: the box stays the one place being edited (no second editor opens in the Preview).
 2. The project closes or the duration shrinks while the box is open: Enter must not set a frame past the new end or on no project (re-validate on apply; close the box when the project closes).
-3. G pressed twice quickly: one box, not two; G while the box is open selects all again rather than stacking.
+3. A second request while the box is open (a fast double G, an agent) reselects the same box; once the field has focus, keys type (ruling: text fields keep their keys), so G typed in the box is a letter, not a request.
 4. The home panel becomes visible while a request is being resolved (tab switch mid-keypress): resolution reads on-screen state once, at request time.
 5. A host registered by a panel that unmounted without unregistering (error boundary): resolution must not call a dead host; registration returns a dispose and the panel error path disposes.
 
@@ -69,7 +69,7 @@ Each line's test is in the owning task (Tasks 2 and 4).
   - `requestValue<T>(kindId: string, req: { title: Text<"menu" | "title">; apply(v: T): void }): "home" | "box" | "none"` — "none" when `current()` is null (no project) or the kind's type is gone.
   - `useValueRequest()` hook for the box: the pending request as `{ kind, type, title, apply }`, or null.
 
-- [ ] **Step 1: Failing tests**: home on screen → `open()` called, returns "home"; home registered but not on screen → overlay "value" set, returns "box"; no host → "box"; focus elsewhere never changes the answer (call twice with different `document.activeElement`); duplicate kind rejected; `acme.speed` with home `other.panel` rejected; dot-less id via `defineValueKind` rejected; a host whose dispose ran is never called; a host whose `open` throws → falls back to the box and logs once (Review Focus 5); a second `requestValue` while the box is open replaces the request, never stacks (Review Focus 3); `needsPanel: "x"` command unavailable while `isPanelOnScreen("x")` is false.
+- [ ] **Step 1: Failing tests**: home on screen → `open()` called, returns "home"; home registered but not on screen → overlay "value" set, returns "box"; no host → "box"; focus elsewhere never changes the answer (call twice with different `document.activeElement`); duplicate kind rejected; `acme.speed` with home `other.panel` rejected; dot-less id via `defineValueKind` rejected; a host whose dispose ran is never called; a host whose `open` throws → falls back to the box and logs once (Review Focus 5); a second `requestValue` while the box is open replaces the request, never stacks (Review Focus 3; Task 4's G test pins that a second G reselects the same box, and that G typed in the field is a letter); `needsPanel: "x"` command unavailable while `isPanelOnScreen("x")` is false.
 - [ ] **Step 2: Run** `npx vitest run apps/desktop/test/unit/values.test.ts` → fail.
 - [ ] **Step 3: Implement.** On-screen state is read once per request (Review Focus 4).
 - [ ] **Step 4: Run** → pass; `npm run check:fast` green.
@@ -109,6 +109,7 @@ Each line's test is in the owning task (Tasks 2 and 4).
 
 - [ ] **Step 1: Failing tests**: Preview on screen → G opens its frame number in place (existing behaviour); Preview closed / background tab / other group maximized / hidden by focus mode → G opens the box and `layout.serialize()` is equal before and after; typing `45` + Enter in the box goes to frame 45; Preview fullscreen → in place if the readout shows (Task 1's answer); a dialog open → G does nothing; no project → G unavailable; box open, then the Preview is opened from the View menu → only the box edits (Review Focus 1); box open, project closed → box closes, nothing applied (Review Focus 2).
 - [ ] **Step 1b: Failing tests for attention and consistency**: a command-opened home field shows the editing ring with the cue class for ≤ 300 ms and a click-opened one does not; with `prefers-reduced-motion: reduce` emulated, no animation runs (computed `animation-name` is `none`); the cue's CSS animates only `opacity` (assert the keyframes' properties); the box and the home field announce the same accessible description ("<title>, editing"); a unit guard iterates every registered command and fails if any imports a panel's internal editor opener (the Transport's opener is module-private; test by `npm run arch` rule or an import scan).
+- **G pauses playback in its own `run`, before `requestValue`**, so the home and the box both edit a playhead that holds still (the box follows the value while open, so a moving playhead would also work, but it would be hard to type against). No request hook for it: pausing is the command's business, not the registry's.
 - [ ] **Step 2: Run** `npm run test:integration -- app-values` → fail.
 - [ ] **Step 3: Implement**; the Transport keeps only look and placement. Add the attention cue to the kit (`InlineNumber` gets `edit({ cue: true })`) so every future home uses the same one.
 - [ ] **Step 4: Run** the touched integration files plus `npm run check` (full) → green; `npm run docs:check` green.
